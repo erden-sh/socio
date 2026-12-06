@@ -110,3 +110,27 @@ it('takes only the six operations, each with its fields', () => {
     // A missing value is an error, not undefined written into the document.
     expect(() => applyJsonPatch(doc(), [{ op: 'add', path: '/x', value: undefined }])).toThrow(/missing/);
 });
+
+it('stops a patch that grows the document past its budget, before copying it', () => {
+    const big = { text: 'x'.repeat(1_000) };
+    // Each copy of the root doubles the document: refused once it would pass 10 kB.
+    const doubling = Array.from({ length: 30 }, (_, i) => ({ op: 'copy' as const, from: '', path: `/copy${i}` }));
+    let failure: unknown;
+    try {
+        applyJsonPatch(big, doubling, { maxBytes: 10_000 });
+    } catch (error) {
+        failure = error;
+    }
+    expect(failure).toBeInstanceOf(JsonPatchError);
+    expect(failure).toMatchObject({ index: 3, message: expect.stringMatching(/size limit/) });
+    // An added or a replacing value over the room left is refused too; within it, it applies.
+    expect(() =>
+        applyJsonPatch(big, [{ op: 'add', path: '/more', value: 'y'.repeat(9_500) }], { maxBytes: 10_000 }),
+    ).toThrow(/size limit/);
+    expect(() =>
+        applyJsonPatch(big, [{ op: 'replace', path: '/text', value: 'y'.repeat(10_000) }], { maxBytes: 10_000 }),
+    ).toThrow(/size limit/);
+    expect(
+        applyJsonPatch(big, [{ op: 'replace', path: '/text', value: 'y'.repeat(8_000) }], { maxBytes: 10_000 }),
+    ).toEqual({ text: 'y'.repeat(8_000) });
+});

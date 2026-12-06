@@ -14,6 +14,7 @@
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import { errorParamsOf } from '@socio/foundation/http/error-body';
 import type { DashboardSummary } from '@socio/shared/dashboards/api';
+import { DASHBOARD_LIMITS } from '@socio/shared/dashboards/definition';
 
 import { writerReader, type DataReader, type DataTableViewsShape, type DataWriter } from '../dataspace/contract.js';
 
@@ -138,7 +139,10 @@ export function dataWrites({ dashboards, views }: { dashboards: Dashboards; view
                         };
                     }
                     try {
-                        definition = applyJsonPatch(dashboard.definition, operations.data);
+                        // No step may take it past a definition's size: a patch that doubles it is refused early.
+                        definition = applyJsonPatch(dashboard.definition, operations.data, {
+                            maxBytes: DASHBOARD_LIMITS.bytes,
+                        });
                     } catch (error) {
                         if (error instanceof JsonPatchError) {
                             return { outcome: 'error' as const, message: error.message, operation: error.index };

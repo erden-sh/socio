@@ -116,12 +116,24 @@ function sameJson(a: unknown, b: unknown): boolean {
     );
 }
 
-/** A value as plain JSON: a copy, so the patch never shares it with the document. */
-function jsonOf(value: unknown, path: string): Json {
+/** A value's JSON, in UTF-8 bytes. */
+const bytesOf = (text: string) => Buffer.byteLength(text);
+
+/**
+ * A value as plain JSON: a copy, so the patch never shares it with the
+ * document. Refused when the document with it would be over `room`
+ * bytes, before it is copied, so no patch grows a document past its
+ * budget, even one doubling itself with `copy`.
+ */
+function jsonOf(value: unknown, path: string, room = Number.POSITIVE_INFINITY): Json {
     if (value === undefined) {
         throw new Error(`The value for "${path}" is missing.`);
     }
-    return JSON.parse(JSON.stringify(value)) as Json;
+    const text = JSON.stringify(value);
+    if (bytesOf(text) > room) {
+        throw new Error(`The document would be over its size limit with "${path}".`);
+    }
+    return JSON.parse(text) as Json;
 }
 
 function add(doc: Json, tokens: readonly string[], value: Json, path: string): Json {
@@ -154,31 +166,40 @@ function remove(doc: Json, tokens: readonly string[], path: string): Json {
 
 /**
  * The document after every operation, applied to a copy. Throws a
- * `JsonPatchError` naming the first operation that can't apply.
+ * `JsonPatchError` naming the first operation that can't apply. No
+ * operation may take the document over `maxBytes` of JSON: each value is
+ * measured against the room left before it is copied in.
  */
-export function applyJsonPatch(document: unknown, operations: readonly JsonPatchOperation[]): unknown {
+export function applyJsonPatch(
+    document: unknown,
+    operations: readonly JsonPatchOperation[],
+    { maxBytes = Number.POSITIVE_INFINITY }: { maxBytes?: number } = {},
+): unknown {
     let doc = jsonOf(document, '');
+    let bytes = bytesOf(JSON.stringify(doc));
+    /** The bytes a value added at the end of an operation may take. */
+    const room = () => maxBytes - bytes;
     operations.forEach((operation, index) => {
         try {
             const tokens = tokensOf(operation.path);
             switch (operation.op) {
                 case 'add':
-                    doc = add(doc, tokens, jsonOf(operation.value, operation.path), operation.path);
+                    doc = add(doc, tokens, jsonOf(operation.value, operation.path, room()), operation.path);
                     break;
                 case 'remove':
                     doc = remove(doc, tokens, operation.path);
                     break;
-                case 'replace':
-                    get(doc, tokens, operation.path);
+                case 'replace': {
+                    const value = jsonOf(
+                        operation.value,
+                        operation.path,
+                        room() + bytesOf(JSON.stringify(get(doc, tokens, operation.path))),
+                    );
                     doc = tokens.length
-                        ? add(
-                              remove(doc, tokens, operation.path),
-                              tokens,
-                              jsonOf(operation.value, operation.path),
-                              operation.path,
-                          )
-                        : jsonOf(operation.value, operation.path);
+                        ? add(remove(doc, tokens, operation.path), tokens, value, operation.path)
+                        : value;
                     break;
+                }
                 case 'move': {
                     const from = tokensOf(operation.from);
                     if (operation.path !== operation.from && operation.path.startsWith(`${operation.from}/`)) {
@@ -192,7 +213,7 @@ export function applyJsonPatch(document: unknown, operations: readonly JsonPatch
                     doc = add(
                         doc,
                         tokens,
-                        jsonOf(get(doc, tokensOf(operation.from), operation.from), operation.from),
+                        jsonOf(get(doc, tokensOf(operation.from), operation.from), operation.from, room()),
                         operation.path,
                     );
                     break;
@@ -201,6 +222,10 @@ export function applyJsonPatch(document: unknown, operations: readonly JsonPatch
                         throw new Error(`"${operation.path}" doesn't have the value the test expects.`);
                     }
                     break;
+            }
+            bytes = bytesOf(JSON.stringify(doc));
+            if (bytes > maxBytes) {
+                throw new Error('The document would be over its size limit.');
             }
         } catch (error) {
             throw new JsonPatchError(index, error instanceof Error ? error.message : String(error));
