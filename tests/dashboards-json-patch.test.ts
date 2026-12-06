@@ -134,3 +134,21 @@ it('stops a patch that grows the document past its budget, before copying it', (
         applyJsonPatch(big, [{ op: 'replace', path: '/text', value: 'y'.repeat(8_000) }], { maxBytes: 10_000 }),
     ).toEqual({ text: 'y'.repeat(8_000) });
 });
+
+it('counts what a value takes the place of: adding over a member or copying onto one may shrink the document', () => {
+    const full = { a: 'x'.repeat(4_000), b: 'y'.repeat(4_000), list: ['z'.repeat(1_000)] };
+    const limit = { maxBytes: 10_000 };
+    // Over an existing member, the old value's bytes are room again, as for replace.
+    expect(applyJsonPatch(full, [{ op: 'add', path: '/a', value: 'w'.repeat(4_500) }], limit)).toMatchObject({
+        a: 'w'.repeat(4_500),
+    });
+    expect(applyJsonPatch(full, [{ op: 'copy', from: '/b', path: '/a' }], limit)).toMatchObject({
+        a: 'y'.repeat(4_000),
+    });
+    expect(applyJsonPatch(full, [{ op: 'add', path: '', value: { small: true } }], limit)).toEqual({ small: true });
+    // An array element is inserted: it displaces none.
+    expect(() => applyJsonPatch(full, [{ op: 'add', path: '/list/0', value: 'v'.repeat(2_000) }], limit)).toThrow(
+        /size limit/,
+    );
+    expect(() => applyJsonPatch(full, [{ op: 'copy', from: '/a', path: '/c' }], limit)).toThrow(/size limit/);
+});

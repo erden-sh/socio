@@ -177,24 +177,44 @@ export function applyJsonPatch(
 ): unknown {
     let doc = jsonOf(document, '');
     let bytes = bytesOf(JSON.stringify(doc));
-    /** The bytes a value added at the end of an operation may take. */
-    const room = () => maxBytes - bytes;
+    /**
+     * The bytes a value written at `tokens` may take: the room left, plus
+     * what it takes the place of (an object's existing member, or the
+     * whole document at ""). An array element is inserted, displacing none.
+     */
+    const room = (tokens: readonly string[]) => {
+        if (!tokens.length) {
+            return maxBytes;
+        }
+        const parent = get(doc, tokens.slice(0, -1), '');
+        const key = tokens[tokens.length - 1]!;
+        const displaced =
+            isContainer(parent) && !Array.isArray(parent) && Object.hasOwn(parent, key)
+                ? bytesOf(JSON.stringify(parent[key]))
+                : 0;
+        return maxBytes - bytes + displaced;
+    };
+    /** `room` where the target may not exist yet: its parent's errors are the operation's own, later. */
+    const roomAt = (tokens: readonly string[]) => {
+        try {
+            return room(tokens);
+        } catch {
+            return maxBytes - bytes;
+        }
+    };
     operations.forEach((operation, index) => {
         try {
             const tokens = tokensOf(operation.path);
             switch (operation.op) {
                 case 'add':
-                    doc = add(doc, tokens, jsonOf(operation.value, operation.path, room()), operation.path);
+                    doc = add(doc, tokens, jsonOf(operation.value, operation.path, roomAt(tokens)), operation.path);
                     break;
                 case 'remove':
                     doc = remove(doc, tokens, operation.path);
                     break;
                 case 'replace': {
-                    const value = jsonOf(
-                        operation.value,
-                        operation.path,
-                        room() + bytesOf(JSON.stringify(get(doc, tokens, operation.path))),
-                    );
+                    get(doc, tokens, operation.path);
+                    const value = jsonOf(operation.value, operation.path, room(tokens));
                     doc = tokens.length
                         ? add(remove(doc, tokens, operation.path), tokens, value, operation.path)
                         : value;
@@ -213,7 +233,7 @@ export function applyJsonPatch(
                     doc = add(
                         doc,
                         tokens,
-                        jsonOf(get(doc, tokensOf(operation.from), operation.from), operation.from, room()),
+                        jsonOf(get(doc, tokensOf(operation.from), operation.from), operation.from, roomAt(tokens)),
                         operation.path,
                     );
                     break;
