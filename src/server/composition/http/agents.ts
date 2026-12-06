@@ -8,7 +8,7 @@ import type { AppEnv } from '@socio/foundation/http/app-env';
 import { AgentTokens } from '../../agents/contract.js';
 import { type AgentMcpSources, mcpRoutes } from '../../agents/mcp.js';
 import { agentGrantRoutes } from '../../agents/routes.js';
-import { dashboardDataReads } from '../../dashboards/module.js';
+import { dashboardDataReads, dashboardDataWrites } from '../../dashboards/module.js';
 import { Flags } from '../../flags/contract.js';
 import { SqliteBoardService } from '../../issues/layer.js';
 import type { AppEdge } from '../../main.js';
@@ -38,6 +38,8 @@ export function mountAgentMcp(app: Hono<AppEnv>, edge: AppEdge, origin: string |
         flags: Context.get(services, Flags),
         // The read-only data tools (`data:read`, CB-452): datasets and dashboards as the person.
         data: dashboardDataReads(context),
+        // The writing ones (`dashboards:write`, step 14b) and list_views: drafts for the person.
+        writes: dashboardDataWrites(context),
         get agentTokens() {
             return Context.get(services, AgentTokens);
         },

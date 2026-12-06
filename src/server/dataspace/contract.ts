@@ -43,6 +43,12 @@ import type {
 } from '@socio/shared/data-types';
 import type { SpecResult, SpecRunBody } from '@socio/shared/dataset-query/result';
 import type { SpecProblem, SpecValidateBody, SpecValidation } from '@socio/shared/dataset-query/spec';
+import type {
+    ViewDefinitionResponse,
+    ViewDraftSaved,
+    ViewListResponse,
+    ViewSaved,
+} from '@socio/shared/dataset-views/contract';
 import type { DataLimits } from '@socio/shared/dataspace/limits';
 import type { DataQueryRun } from '@socio/shared/operations/operations-data-sources';
 import type {
@@ -954,6 +960,39 @@ export interface DataSpecsShape {
 }
 
 export class DataSpecs extends Context.Service<DataSpecs, DataSpecsShape>()('socio/dataspace/DataSpecs') {}
+
+/**
+ * A table's views for a reader or a writer (CB-452, step 14): the same
+ * work as the view routes (`…/views`), for an agent's or a socio's tools.
+ * An agent or a socio makes personal views for the person, or writes the
+ * person's draft of a shared view, never a shared save (decision 9); a
+ * socio reaches only its scratch dataset and the datasets granted to it.
+ * Each throws the data space's errors (`DataError`, `ViewRefusal`).
+ */
+export interface DataTableViewsShape {
+    list(who: string | DataReader, datasetId: string, table: string, schema: unknown): ViewListResponse;
+    get(
+        who: string | DataReader,
+        datasetId: string,
+        table: string,
+        viewId: string,
+        schema: unknown,
+    ): ViewDefinitionResponse;
+    create(who: string | DataWriter, datasetId: string, table: string, raw: unknown): ViewSaved;
+    save(who: string | DataWriter, datasetId: string, table: string, viewId: string, raw: unknown): ViewSaved;
+    saveDraft(
+        who: string | DataWriter,
+        datasetId: string,
+        table: string,
+        viewId: string,
+        raw: unknown,
+        options?: { draftUpdatedAt?: number },
+    ): ViewDraftSaved;
+}
+
+export class DataTableViews extends Context.Service<DataTableViews, DataTableViewsShape>()(
+    'socio/dataspace/DataTableViews',
+) {}
 
 /**
  * The data views the live state and the web reads serve (`GET /api/data`

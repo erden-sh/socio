@@ -372,6 +372,7 @@ it('is discoverable: protected resource metadata, then the authorization server,
             'pages:write',
             'docs:read',
             'data:read',
+            'dashboards:write',
             'plugins:read',
             'plugins:write',
             // The calendar was offered on every instance before CB-371, so an

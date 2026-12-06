@@ -24,7 +24,15 @@ import {
 } from '../storage/contract.js';
 import { Audit, Conversations, People, Socios, Spaces } from '../workspace/contract.js';
 
-import { Data, DataConfig, DataSpecs, DataspaceViews, type DataLimits, type DataSettings } from './contract.js';
+import {
+    Data,
+    DataConfig,
+    DataSpecs,
+    DataTableViews,
+    DataspaceViews,
+    type DataLimits,
+    type DataSettings,
+} from './contract.js';
 import { dataspaceViews } from './data-views.js';
 import { sharedSpecRunner } from './query-spec/run.js';
 import { describeSource, readerSources } from './query-spec/sources.js';
@@ -152,8 +160,16 @@ export const DataSpecsLive = Layer.effect(
     }),
 );
 
+/** A table's views for a reader or a writer (`DataTableViews`, step 14), over the data space. */
+export const DataTableViewsLive = Layer.effect(
+    DataTableViews,
+    Effect.gen(function* () {
+        return (yield* DataSpaceInstance).tableViews;
+    }),
+);
+
 /**
- * `Data`, `DataspaceViews` and `DataSpecs`, over the one data space, which
+ * `Data`, `DataspaceViews`, `DataSpecs` and `DataTableViews`, over the one data space, which
  * it also offers as the class (`DataSpaceInstance`).
  */
 export const DataLive = Layer.effect(
@@ -161,4 +177,9 @@ export const DataLive = Layer.effect(
     Effect.gen(function* () {
         return yield* DataSpaceInstance;
     }),
-).pipe(Layer.provideMerge(DataspaceViewsLive), Layer.provideMerge(DataSpecsLive), Layer.provideMerge(DataSpaceLive));
+).pipe(
+    Layer.provideMerge(DataspaceViewsLive),
+    Layer.provideMerge(DataSpecsLive),
+    Layer.provideMerge(DataTableViewsLive),
+    Layer.provideMerge(DataSpaceLive),
+);

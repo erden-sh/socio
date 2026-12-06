@@ -12,6 +12,8 @@ export const AGENT_SCOPE_LABELS: Record<string, string> = {
     'pages:write': 'Create, edit, append to and delete pages in Spaces you can read',
     'docs:read': 'Read product help articles available to your role',
     'data:read': 'Read the datasets and dashboards you can read, and preview their figures',
+    'dashboards:write':
+        'Make draft dashboards and personal views for you, and change drafts; only you publish them or share them',
     'plugins:read':
         'Read data in the Social strategy plugin, if you may use it (other plugins ask for their own permission)',
     'plugins:write':

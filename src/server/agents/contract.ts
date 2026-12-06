@@ -82,7 +82,47 @@ export interface AgentDataReads {
     listDashboards(reader: AgentReader, space?: string): Promise<object>;
     readDashboard(reader: AgentReader, id: string): Promise<object>;
     validateDashboard(reader: AgentReader, definition: unknown): Promise<object>;
-    previewDashboard(reader: AgentReader, id: string, params?: DashboardRunBody['params']): Promise<object>;
+    previewDashboard(
+        reader: AgentReader,
+        target: { id: string } | { definition: unknown },
+        params?: DashboardRunBody['params'],
+    ): Promise<object>;
+}
+
+/** A connected agent as a data writer (step 14): its person, and the grant its writes came through. */
+export interface AgentWriter {
+    kind: 'user';
+    userId: string;
+    agent: { grantId: string };
+}
+
+/**
+ * The data tools that write (`dashboards:write`, CB-452 step 14b) and
+ * `list_views` (`data:read`), which the composition fills from dashboards
+ * (`dashboards/agent-write.ts`). What they make is a draft only the person
+ * sees until they publish it (decision 9).
+ */
+export interface AgentDataWrites {
+    createDashboard(writer: AgentWriter, input: { definition: unknown; space?: string }): Promise<object>;
+    updateDashboard(
+        writer: AgentWriter,
+        id: string,
+        input: { baseVersion: number; definition?: unknown; patch?: Array<Record<string, unknown>> },
+    ): Promise<object>;
+    listViews(reader: AgentReader, source: string, table: string): Promise<object>;
+    createView(
+        writer: AgentWriter,
+        source: string,
+        table: string,
+        input: { definition: Record<string, unknown> },
+    ): Promise<object>;
+    updateView(
+        writer: AgentWriter,
+        source: string,
+        table: string,
+        view: string,
+        input: { definition: Record<string, unknown>; baseVersion: number; draftUpdatedAt?: number },
+    ): Promise<object>;
 }
 
 /** The same audience-filtered catalog used by the web documentation. */

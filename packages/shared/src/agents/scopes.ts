@@ -14,6 +14,8 @@ export const AGENT_SCOPES = [
     'docs:read',
     // Datasets and dashboards, read only (CB-452, decision 10): behind its flag (AGENT_SCOPE_FLAGS).
     'data:read',
+    // Draft dashboards and views for the person to publish (CB-452 step 14, decision 9): behind the same flag.
+    'dashboards:write',
     // Legacy plugin scopes (v0.22.0): the social planner's tools only
     // (LEGACY_SCOPE_PLUGINS). Every other plugin has its own scopes,
     // `plugins:<id>:read|write` (isGrantableScope).
@@ -26,7 +28,10 @@ export type AgentScope = (typeof AGENT_SCOPES)[number];
  * Scopes behind a flag while it is in development: a person may grant one,
  * and a connection uses it, only while its flag is on for them.
  */
-export const AGENT_SCOPE_FLAGS: Partial<Record<AgentScope, FlagKey>> = { 'data:read': 'dashboards' };
+export const AGENT_SCOPE_FLAGS: Partial<Record<AgentScope, FlagKey>> = {
+    'data:read': 'dashboards',
+    'dashboards:write': 'dashboards',
+};
 
 /** Whether a scope is usable now: it has no flag, or `enabled` says its flag is on (for the person asking). */
 export function scopeFlagOn(scope: string, enabled: (flag: FlagKey) => boolean) {

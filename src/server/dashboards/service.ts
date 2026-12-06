@@ -584,6 +584,37 @@ export class Dashboards {
     }
 
     /**
+     * An unsaved definition run as the reader (step 14b, an agent's
+     * `preview_dashboard` with a definition): checked first, as a save
+     * would be (`400 dashboards.invalid` with its problems), then run past
+     * the result cache with its defaults and `params`. Saves nothing,
+     * remembers no parameter values; the same caps and rate as a run.
+     */
+    async preview(
+        who: string | DataReader,
+        input: unknown,
+        params?: DashboardRunBody['params'],
+    ): Promise<Omit<DashboardRunResponse, 'version'>> {
+        const checked = checkDashboardDefinition(input);
+        if (!checked.ok) {
+            throw invalid(checked.problems);
+        }
+        const live = this.liveProblems(who, checked.definition);
+        if (live.length) {
+            throw invalid(live);
+        }
+        const def = readDashboardDefinition(checked.definition);
+        if (!def) {
+            throw invalid([{ path: '$', message: 'This definition can’t be read.' }]);
+        }
+        const values = resolveParams(def, undefined, params);
+        const ctx = { workspaceTimeZone: this.ports.workspaceTimeZone() };
+        const at = this.now();
+        const { blocks, checks } = await this.runs.run(who, def, values, ctx, { fresh: true, at });
+        return { schema: DASHBOARDS_SCHEMA, params: values, timeZone: dashboardTimeZone(def, ctx), blocks, checks, at };
+    }
+
+    /**
      * `POST /dashboards/:id/detail`: a table row's nested table, its
      * `detail` query narrowed to the row's groups. The row is found by
      * its key in the block's own result, as the person reads it now.

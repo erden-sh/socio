@@ -585,8 +585,15 @@ export class TableViews {
     }
 
     /** `GET …/views/:viewId`: one view, the person's draft of it, and what was skipped. */
-    get(userId: string, datasetId: string, table: string, viewId: string, schema: unknown): ViewDefinitionResponse {
-        const t = this.sources.table(userId, datasetId, table);
+    get(
+        who: string | DataReader,
+        datasetId: string,
+        table: string,
+        viewId: string,
+        schema: unknown,
+    ): ViewDefinitionResponse {
+        const userId = readerOf(who).userId;
+        const t = this.tableFor(who, datasetId, table);
         const { view, draft } = this.resolve(t, userId, viewId);
         return {
             schema: answerSchema(schema),
