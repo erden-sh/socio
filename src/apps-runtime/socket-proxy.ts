@@ -1102,7 +1102,7 @@ export function parseSecretNames(raw: string | undefined) {
     return names;
 }
 
-const HEALTH_REFUSAL = 'A healthcheck must be the runtime fetch check, with no shell and no extra arguments.';
+const HEALTH_REFUSAL = 'A healthcheck must be the runtime health check, with no shell and no extra arguments.';
 
 function healthErrors(value: unknown, port: number) {
     const health = asRecord(value);
@@ -1117,8 +1117,8 @@ function healthErrors(value: unknown, port: number) {
     if (!Array.isArray(test) || test.some((part) => typeof part !== 'string')) {
         return [HEALTH_REFUSAL];
     }
-    const prefix = `fetch('http://127.0.0.1:'+(process.env.PORT||${port})+'`;
-    const suffix = "').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))";
+    // The script around the health path, from the one generator.
+    const [prefix = '', suffix = ''] = pluginHealthTest(port, '\0')[3]!.split('\0');
     const script = test[3];
     if (
         test.length !== 4 ||
