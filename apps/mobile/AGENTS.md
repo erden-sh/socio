@@ -239,7 +239,12 @@ A root native stack, with a native stack per tab, in `src/navigation/`:
   (CB-431) is one row, no large title (`tabRoot(title, { large: false })`): the workspace's logo, name and
   chevron lead it (`WorkspaceBarButton`, a `bare` custom `left` item, the name truncating), the account
   and ⋯ at its end, no Compose (the owner: each socio row starts a chat); its first run hides the bar
-  (`hidden`) and keeps its own top.
+  (`hidden`) and keeps its own top. The other tabs' roots (Chats, Spaces, More, Search) lead their bars
+  with the same button (a TestFlight ask, 2026-12-05; `useTabWorkspaceBar`, `screens/tab-workspace-bar.tsx`,
+  testID `open-workspaces-<tab>`), sized by `navigation/tab-workspace.ts`: the logo, name and chevron on
+  iOS, where the large title has its own row, only the logo and chevron on Android, where the title
+  shares it (the name still in its label); the name truncates before the end buttons and before the
+  middle a collapsed inline title keeps (`workspaceSelectorMaxWidth`). Pushed pages keep Back there.
 - **A page fills its bar in with `useNativeBar`** (`native-bar.tsx`, over `bar-items.ts`): its title, a
   title view (the chat's socio), the buttons at its end, a search field and its module's tone. A button
   says its label, an SF Symbol for iOS (a UIBarButtonItem, `iosBarItem`: native-stack's `sfSymbol`

@@ -5,6 +5,7 @@ import type { Role } from '@socio/shared/types';
 
 import { useSay } from '../i18n/use-t';
 import { useCollections, useHasWorkspaceScope, useLiveQuery, useUnsent } from '../live';
+import { useNativeBar } from '../navigation/native-bar';
 import { moreItemAction, moreRows } from '../navigation/tabs';
 import { dashboardsOn } from '../shell/dashboards';
 import { ACCOUNT_LINE, accountLabel, WORKSPACE_LINE } from '../shell/more';
@@ -17,6 +18,7 @@ import { AppSymbol, Screen, Squircle, ToneTile } from '../ui';
 import { MODULE_ICONS } from './module-icons';
 import { CountBadge, ListRow, Section, useRememberScreen } from './shell-parts';
 import { TAB_ROOT_KEYBOARD, TAB_STACK_EDGES } from './tab-edges';
+import { useTabWorkspaceBar } from './tab-workspace-bar';
 
 // The More tab: the account sheet, and the modules with no tab of
 // their own (tabs.ts, MORE_ITEMS), each pushed as a page that shows where it
@@ -30,6 +32,9 @@ export function MoreScreen() {
 function More() {
     const collections = useCollections();
     useRememberScreen('More');
+    // The workspace selector leads the bar, as Home's (tab-workspace.ts); the title stays the preset's.
+    const left = useTabWorkspaceBar('More', 0);
+    useNativeBar({ left });
     const { data: shell } = useLiveQuery({ query: shellQuery(collections) });
     const count = useUnsent().writes.length;
     const workspace = shellRows(shell).workspace;

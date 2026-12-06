@@ -5,7 +5,19 @@ build's "What to Test" in TestFlight (AGENTS.md, Versions). An entry is `## <ver
 <YYYY-MM-DD>)`, or `(build pending)` until it is uploaded, then a short **What to test** list in plain
 words, grouped by screen.
 
-## 0.2.12 (build pending)
+## 0.2.13 (build pending)
+
+The workspace switcher at the top left of every tab.
+
+**What to test**
+
+Workspace switcher
+
+- Open Chats, Spaces, More and Search: each shows your workspace's logo at the top left, as Home does. On iPhone its name and a small arrow are next to it; on Android the logo and the arrow. Tap it: the list of your workspaces opens. Pick another one, or close the list.
+- With a long workspace name, the name is cut short with "…" and never covers the buttons on the right or the page title.
+- Open something inside a tab (a Space, a page, a chat): the top left shows Back there instead.
+
+## 0.2.12 (build 4619, 2026-12-05)
 
 Dashboards on the phone, the rest of the dataset views in the app, and fixes for links and the keyboard on Android.
 

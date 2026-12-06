@@ -7,6 +7,7 @@ import { useSay } from '../i18n/use-t';
 import { useCollections, useLiveQuery, useUnsent, useWorkspaceScope } from '../live';
 import type { BarMenu } from '../navigation/bar-items';
 import { useDrawer } from '../navigation/drawer-context';
+import { workspaceSelectorMaxWidth, type WorkspaceSelectorForm } from '../navigation/tab-workspace';
 import { moreItemAction, moreRows, tabAction } from '../navigation/tabs';
 import {
     type HomeMenuName,
@@ -149,12 +150,25 @@ export function WorkspaceButton({ withName, size = 44 }: { withName: boolean; si
 }
 
 /**
- * Home's bar's leading item (CB-431): the workspace's logo, its name in a
- * semibold title size and the switcher's chevron, left-aligned on the bar's
- * row; the name truncates to leave the bar's end its items. Opens the
- * workspace drawer, as the old header's button did.
+ * Home's bar's leading item (CB-431), and each tab root's (tab-workspace.ts):
+ * the workspace's logo, its name in a semibold title size and the switcher's
+ * chevron, left-aligned on the bar's row; the name truncates to leave the bar's
+ * end its items, and on a tab's root its collapsed title its room. The `logo`
+ * form leaves the name out (Android's roots, whose title shares the row);
+ * screen readers hear the name either way. Opens the workspace drawer, as the
+ * old header's button did.
  */
-export function WorkspaceBarButton() {
+export function WorkspaceBarButton({
+    form = 'named',
+    endItems = 2,
+    inlineTitle = false,
+    testID = 'open-workspaces',
+}: {
+    form?: WorkspaceSelectorForm;
+    endItems?: number;
+    inlineTitle?: boolean;
+    testID?: string;
+}) {
     const drawer = useDrawer();
     const scope = useWorkspaceScope();
     const collections = useCollections();
@@ -165,32 +179,31 @@ export function WorkspaceBarButton() {
     const say = useSay();
     return (
         <Pressable
-            testID="open-workspaces"
+            testID={testID}
             accessibilityRole="button"
             accessibilityLabel={say(workspacesLabel(name))}
             accessibilityHint={say(WORKSPACES_HINT)}
             onPress={drawer?.open}
             className="min-h-11 flex-row items-center gap-2 active:opacity-70"
-            style={{ maxWidth: width - WORKSPACE_BAR_RESERVE }}
+            style={{ maxWidth: workspaceSelectorMaxWidth(width, { endItems, inlineTitle }) }}
         >
             <WorkspaceLogo path={logo} size={32} />
-            {/* A bar's title stops growing at the largest non-accessibility size, as UIKit's bar titles do. */}
-            <Text
-                variant="headline"
-                numberOfLines={1}
-                className="shrink"
-                maxFontSizeMultiplier={BAR_TITLE_MAX_SCALE}
-                testID="home-workspace-name"
-            >
-                {name}
-            </Text>
+            {form === 'named' ? (
+                // A bar's title stops growing at the largest non-accessibility size, as UIKit's bar titles do.
+                <Text
+                    variant="headline"
+                    numberOfLines={1}
+                    className="shrink"
+                    maxFontSizeMultiplier={BAR_TITLE_MAX_SCALE}
+                    testID={`${testID}-name`}
+                >
+                    {name}
+                </Text>
+            ) : null}
             <AppSymbol name="chevron-down" size={16} weight="semibold" color="muted-foreground" />
         </Pressable>
     );
 }
-
-/** What Home's bar keeps for its end (the account and ⋯ in their glass) and its margins, in points. */
-export const WORKSPACE_BAR_RESERVE = 150;
 
 /**
  * The person's avatar: opens the account sheet. In glass of its own on the
