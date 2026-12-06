@@ -355,6 +355,12 @@ export interface AuthProvider {
     deviceRefusal?(request: Request): DeviceRefusalCode | null;
     /** Where the workspace's name comes from (its branding), for Add a device (CB-352). Better Auth only. */
     useWorkspaceName?(name: () => string): void;
+    /**
+     * Whether a person may grant a connected agent a scope now: a scope
+     * behind a flag that is off for them is left out of the consent screen
+     * and the grant (CB-452). Better Auth only.
+     */
+    useScopeGate?(allows: (scope: string, userId: string) => boolean): void;
     /** Account email's words over the people's saved languages (I18N.md §8). Better Auth only. */
     useServerText?(text: ServerTextShape): void;
     /** After a device signed in through a device endpoint (CB-352). Better Auth only. */
