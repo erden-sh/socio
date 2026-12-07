@@ -43,12 +43,12 @@ const ALERT_DIALOG_COLORS = {
 };
 // - The splash, on the screen color of the scheme the phone is in, so it hands
 //   over to the first screen without a change of color.
-const SPLASH = {
-    image: './assets/icon-512.png',
+const splash = (image: string) => ({
+    image,
     imageWidth: 200,
     backgroundColor: light.screen,
-    dark: { image: './assets/icon-512.png', backgroundColor: dark.screen },
-};
+    dark: { image, backgroundColor: dark.screen },
+});
 // - The root view's background (expo-system-ui), behind every screen: one
 //   color in the native config, light's; src/theme/system-bars.tsx sets the
 //   scheme's as soon as the app runs, and again when the scheme changes.
@@ -190,6 +190,24 @@ export function privacyManifest(relay: string | null) {
 // The App Store icon (above): 1024 px and opaque.
 export const IOS_ICON = './assets/icon-ios-1024.png';
 
+// Each app's icons. Socio's three variants share the crab's; the Factory app has Rulo's, the lizard, on the
+// theme's dark screen color (scripts/locals/app-icon.mjs --factory renders them), so the two apps are never
+// confused on a home screen. The Factory files live in assets/factory: Socio's are never rendered over.
+export const SOCIO_ICONS = {
+    app: './assets/icon-512.png',
+    ios: IOS_ICON,
+    adaptive: './assets/icon-maskable-512.png',
+    adaptiveBackground: CREAM,
+    notification: NOTIFICATION_ICON,
+} as const;
+export const FACTORY_ICONS = {
+    app: './assets/factory/icon-512.png',
+    ios: './assets/factory/icon-ios-1024.png',
+    adaptive: './assets/factory/icon-adaptive-foreground-512.png',
+    adaptiveBackground: dark.screen,
+    notification: './assets/factory/notification-icon.png',
+} as const;
+
 export default ({ config }: ConfigContext): ExpoConfig => {
     const { variant, name, id, scheme } = appVariant(process.env.APP_VARIANT);
     const personalTeam = iosPersonalTeam(process.env);
@@ -198,6 +216,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     // own helpers below run on the strictest Socio variant for it meanwhile.
     const factory = variant === 'factory';
     const socio = socioVariant(variant);
+    const icons = factory ? FACTORY_ICONS : SOCIO_ICONS;
     // SOCIO_BUILD_NUMBER, SOCIO_BUILD_COMMIT and SOCIO_BUILD_DATE (build-stamp.ts): a bad value throws here.
     const stamp = buildStamp(process.env);
     // SOCIO_RELAY_ORIGIN (relay-origin.ts): the push relay this build registers with; unset, none.
@@ -232,12 +251,12 @@ export default ({ config }: ConfigContext): ExpoConfig => {
         orientation: 'portrait',
         userInterfaceStyle: 'automatic',
         backgroundColor: ROOT_BACKGROUND,
-        icon: './assets/icon-512.png',
+        icon: icons.app,
         ios: {
             bundleIdentifier: personalTeam?.bundleIdentifier ?? id,
             // CFBundleVersion: rises with main, so iOS installs a later build over this one.
             buildNumber: String(stamp.buildNumber),
-            icon: IOS_ICON,
+            icon: icons.ios,
             infoPlist: {
                 // Export compliance (the owner's 2026-11-10 decision): the app uses only standard,
                 // exempt encryption, HTTPS through the system and SQLCipher's AES through Apple's
@@ -251,8 +270,8 @@ export default ({ config }: ConfigContext): ExpoConfig => {
             package: id,
             versionCode: stamp.buildNumber,
             adaptiveIcon: {
-                foregroundImage: './assets/icon-maskable-512.png',
-                backgroundColor: CREAM,
+                foregroundImage: icons.adaptive,
+                backgroundColor: icons.adaptiveBackground,
             },
             // Back gestures reach JavaScript through React Native's own callback on
             // Android 16 and T3 Code's compat callback on 13 to 15 (below).
@@ -296,7 +315,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
                     },
                 },
             ],
-            ['expo-splash-screen', SPLASH],
+            ['expo-splash-screen', splash(icons.app)],
             // SQLCipher and FTS5 for the device store.
             // package.json builds expo-sqlite from source, since a prebuilt one has no
             // cipher; `updates.useThirdPartySQLitePod` must never be set, as it links a
@@ -334,7 +353,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
             [
                 'expo-notifications',
                 {
-                    icon: NOTIFICATION_ICON,
+                    icon: icons.notification,
                     color: NOTIFICATION_COLOR,
                     mode: aps,
                     enableBackgroundRemoteNotifications: false,
