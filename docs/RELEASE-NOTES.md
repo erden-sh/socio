@@ -29,6 +29,12 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+## v0.63.0 (2026-12-07)
+
+Dataset views on the web can now show and edit people and files: pick a person from the workspace directory, and add, view and remove files in a cell. This is still behind the dataset-views dev flag, so most workspaces see no change.
+
+- People and files in dataset views (CB-451)
+
 ### New
 
 - **People and files in dataset views on the web (CB-451, behind the `dataset-views` dev flag).** A person or people cell, a person filter and the new-row form pick from the workspace's directory as you type, a page at a time; a deactivated person is shown as such and never offered, and an id nobody has reads "Unknown person". A file cell shows its files by name and type, images with a small picture, and opens them through the dataset's download route. Where the rows can be edited, files are added from the file picker or by dropping them, with their progress shown, and removed one by one; a file that is too large, of a type datasets don't take, or one upload too many is told by name.
