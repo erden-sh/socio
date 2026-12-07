@@ -7,20 +7,28 @@ import type { FetchFunction } from '../fetch-function';
 // This file is the protocol only (no React Native), so Node tests hold it:
 // - `fetch` is the app's `FetchFunction`: it runs `window.__factoryFetch(id, url, init)` in the page
 //   (`run` injects the script) and resolves when `receive` gets that id's message back;
-// - the page's helper is `PAGE_SCRIPT`, injected before the page's own content loads;
+// - the page's helper is `PAGE_SCRIPT`, which every injected request carries itself (Android runs a
+//   before-content script asynchronously, so it can land in the page that is being replaced);
 // - a request the page can't take (the Access login page is showing) fails at once, never hangs.
 
 /** The helper the web view defines in the broker's page; it answers through ReactNativeWebView. */
 export const PAGE_SCRIPT = `
 (function () {
   var post = function (message) { window.ReactNativeWebView.postMessage(JSON.stringify(message)); };
+  var controllers = window.__factoryControllers || (window.__factoryControllers = {});
+  window.__factoryAbort = function (id) {
+    if (controllers[id]) { controllers[id].abort(); }
+  };
   window.__factoryFetch = function (id, url, init) {
-    fetch(url, Object.assign({}, init, { credentials: 'same-origin', redirect: 'manual' }))
+    var controller = new AbortController();
+    controllers[id] = controller;
+    fetch(url, Object.assign({}, init, { credentials: 'same-origin', redirect: 'manual', signal: controller.signal }))
       .then(function (response) {
         if (response.type === 'opaqueredirect') { post({ id: id, error: 'redirected' }); return; }
         return response.text().then(function (body) { post({ id: id, status: response.status, body: body }); });
       })
-      .catch(function (error) { post({ id: id, error: String(error && error.message || error) }); });
+      .catch(function (error) { post({ id: id, error: String(error && error.message || error) }); })
+      .then(function () { delete controllers[id]; });
   };
   true;
 })();
@@ -69,6 +77,10 @@ export function createBridge(run: (script: string) => boolean, timeoutMs = 30_00
     return {
         fetch: (url, init) =>
             new Promise<Response>((resolve, reject) => {
+                if (init.signal?.aborted === true) {
+                    reject(new BridgeError('The request was canceled.'));
+                    return;
+                }
                 next += 1;
                 const id = `r${next}`;
                 const headers: Record<string, string> = {};
@@ -91,10 +103,11 @@ export function createBridge(run: (script: string) => boolean, timeoutMs = 30_00
                 pending.set(id, { resolve, reject, timer });
                 init.signal?.addEventListener('abort', () => {
                     if (settle(id) !== undefined) {
+                        run(`${PAGE_SCRIPT} window.__factoryAbort(${JSON.stringify(id)}); true;`);
                         reject(new BridgeError('The request was canceled.'));
                     }
                 });
-                const script = `window.__factoryFetch ? window.__factoryFetch(${JSON.stringify(id)}, ${JSON.stringify(url)}, ${JSON.stringify(request)}) : window.ReactNativeWebView.postMessage(${JSON.stringify(JSON.stringify({ id, error: 'not-ready' }))}); true;`;
+                const script = `${PAGE_SCRIPT} window.__factoryFetch(${JSON.stringify(id)}, ${JSON.stringify(url)}, ${JSON.stringify(request)}); true;`;
                 if (!run(script)) {
                     settle(id);
                     reject(new BridgeError('The sign-in page is not ready.'));

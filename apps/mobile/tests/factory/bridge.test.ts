@@ -23,6 +23,8 @@ describe('the web view bridge', () => {
             headers: { accept: 'application/json', origin: 'https://x', cookie: 'a=b' },
         });
         expect(scripts[0]).toContain('window.__factoryFetch(');
+        // The helper travels with the request: no page has to have been set up before it.
+        expect(scripts[0]).toContain('window.__factoryFetch = function');
         expect(scripts[0]).toContain('"/api/waiting"'.replace('"/api', '"https://factory.erden.sh/api'));
         // The browser's own headers are not sent in.
         expect(scripts[0]).not.toContain('"origin"');
@@ -38,7 +40,7 @@ describe('the web view bridge', () => {
         const bridge = createBridge(run);
         const body = JSON.stringify({ text: 'say "hi"\n  </script>' });
         void bridge.fetch('https://factory.erden.sh/api/send', { method: 'POST', headers: {}, body });
-        const call = /__factoryFetch\("r1", "[^"]+", ([\s\S]*)\) : window/.exec(scripts[0] ?? '')?.[1] ?? '';
+        const call = /__factoryFetch\("r1", "[^"]+", ([\s\S]*)\); true;$/.exec(scripts[0] ?? '')?.[1] ?? '';
         expect(JSON.parse(call)).toEqual({ method: 'POST', headers: {}, body });
     });
 
@@ -59,6 +61,21 @@ describe('the web view bridge', () => {
         const canceled = bridge.fetch('https://factory.erden.sh/c', { signal: abort.signal });
         abort.abort();
         await expect(canceled).rejects.toThrow('canceled');
+
+        // Already canceled: nothing is injected. Canceled later: the page's own request is aborted too.
+        const before = sent();
+        const early = new AbortController();
+        early.abort();
+        await expect(
+            createBridge(before.run).fetch('https://factory.erden.sh/e', { signal: early.signal }),
+        ).rejects.toThrow('canceled');
+        expect(before.scripts).toEqual([]);
+        const later = sent();
+        const late = new AbortController();
+        const inFlight = createBridge(later.run).fetch('https://factory.erden.sh/f', { signal: late.signal });
+        late.abort();
+        await expect(inFlight).rejects.toThrow('canceled');
+        expect(later.scripts[1]).toContain('window.__factoryAbort("r1")');
 
         const none = createBridge(() => false);
         await expect(none.fetch('https://factory.erden.sh/d', {})).rejects.toThrow('not ready');
