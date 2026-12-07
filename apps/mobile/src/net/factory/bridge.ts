@@ -31,9 +31,12 @@ true;
 const BROWSER_OWN = new Set(['origin', 'cookie', 'host', 'content-length']);
 
 export class BridgeError extends Error {
-    constructor(message: string) {
+    /** `redirected`: the page was sent elsewhere (Access's login, after its cookie expired); else absent. */
+    readonly reason: 'redirected' | null;
+    constructor(message: string, reason: 'redirected' | null = null) {
         super(message);
         this.name = 'BridgeError';
+        this.reason = reason;
     }
 }
 
@@ -117,7 +120,12 @@ export function createBridge(run: (script: string) => boolean, timeoutMs = 30_00
                 return;
             }
             if ('error' in message && typeof message.error === 'string') {
-                entry.reject(new BridgeError(`The factory could not be reached (${message.error}).`));
+                entry.reject(
+                    new BridgeError(
+                        `The factory could not be reached (${message.error}).`,
+                        message.error === 'redirected' ? 'redirected' : null,
+                    ),
+                );
             } else if ('status' in message && typeof message.status === 'number' && 'body' in message) {
                 // A Response with a body-less status (204, 304) takes none.
                 const bodyless = message.status === 204 || message.status === 304;

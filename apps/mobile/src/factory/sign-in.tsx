@@ -3,12 +3,19 @@ import { View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import WebView, { type WebViewMessageEvent } from 'react-native-webview';
 
-import { createBridge, PAGE_SCRIPT } from '../net/factory/bridge';
+import { BridgeError, createBridge, PAGE_SCRIPT } from '../net/factory/bridge';
 import { CLIENT_NAME } from '../net/factory/waiting';
 import { Banner, Button, Field, Text } from '../ui';
 
 import { ConnectionProvider } from './connection';
-import { BROKER_ORIGIN, onBrokerHost, pairingToken, type SessionState, stateAfterProbe } from './session-view';
+import {
+    afterRequest,
+    BROKER_ORIGIN,
+    onBrokerHost,
+    pairingToken,
+    type SessionState,
+    stateAfterProbe,
+} from './session-view';
 
 // Signing in to the factory, in two steps (stopgap for the owner; the target is Socio accounts):
 // 1. Cloudflare Access: an in-app web view shows Access's login until the person is through. No
@@ -23,6 +30,7 @@ import { BROKER_ORIGIN, onBrokerHost, pairingToken, type SessionState, stateAfte
 /** The one web view the gate mounts, set by its ref callback; the bridge injects into it, and nothing reads it during render. */
 const page: { view: { injectJavaScript: (script: string) => void; reload: () => void } | null } = { view: null };
 
+const FILL = { flex: 1 } as const;
 const HIDDEN = { position: 'absolute', width: 1, height: 1, opacity: 0 } as const;
 const HEADERS = { 'x-factory-client': CLIENT_NAME };
 
@@ -35,7 +43,25 @@ export function FactoryGate({ children }: { readonly children: ReactNode }) {
             return page.view !== null;
         }),
     );
-    const [connection] = useState(() => ({ origin: BROKER_ORIGIN, fetch: bridge.fetch, headers: () => ({}) }));
+    // Every request the screens make is judged here: a signed-in session that ended (the broker's 401, or
+    // Access's redirect) sends the person back to the step that fixes it, instead of leaving failing screens.
+    const [connection] = useState(() => ({
+        origin: BROKER_ORIGIN,
+        headers: () => ({}),
+        fetch: async (url: string, init: Parameters<typeof bridge.fetch>[1]) => {
+            const response = await bridge.fetch(url, init).catch((error: unknown) => {
+                if (error instanceof BridgeError && error.reason === 'redirected') {
+                    setState({ kind: 'access' });
+                    page.view?.reload();
+                }
+                throw error;
+            });
+            if (afterRequest(url, { status: response.status }) === 'pair') {
+                setState({ kind: 'pair' });
+            }
+            return response;
+        },
+    }));
     const probe = async () => {
         const next = await bridge.fetch(`${BROKER_ORIGIN}/api/waiting`, { method: 'GET', headers: HEADERS }).then(
             (response) => stateAfterProbe(response.status),
@@ -86,7 +112,9 @@ export function FactoryGate({ children }: { readonly children: ReactNode }) {
                 // Cookies persist in the web view's own store: Access's and the broker's.
                 sharedCookiesEnabled
                 incognito={false}
-                style={state.kind === 'access' ? { flex: 1 } : HIDDEN}
+                // The wrapper View around the native web view has its own style: both hide, or both fill.
+                style={state.kind === 'access' ? FILL : HIDDEN}
+                containerStyle={state.kind === 'access' ? FILL : HIDDEN}
                 testID="factory-sign-in-web"
             />
         </View>

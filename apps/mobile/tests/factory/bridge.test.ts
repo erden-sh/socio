@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { onBrokerHost, pairingToken, stateAfterProbe } from '../../src/factory/session-view';
+import { afterRequest, onBrokerHost, pairingToken, stateAfterProbe } from '../../src/factory/session-view';
 import { BridgeError, createBridge } from '../../src/net/factory/bridge';
 
 afterEach(() => {
@@ -101,5 +101,29 @@ describe('the sign-in’s steps', () => {
         expect(pairingToken('short')).toBeNull();
         expect(pairingToken('two words here')).toBeNull();
         expect(pairingToken('')).toBeNull();
+        // A malformed escape is a link it can't read, not a crash while rendering.
+        expect(pairingToken('https://factory.example/#token=abcdefgh%2')).toBeNull();
+        expect(pairingToken('https://factory.example/#token=%E0%A4%A')).toBeNull();
+    });
+});
+
+describe('a session that ends while signed in', () => {
+    it('sends the person back to the step that fixes it', () => {
+        const waiting = 'https://factory.erden.sh/api/waiting';
+        expect(afterRequest(waiting, { status: 401 })).toBe('pair');
+        expect(afterRequest(waiting, { redirected: true })).toBe('access');
+        expect(afterRequest(waiting, { status: 200 })).toBeNull();
+        expect(afterRequest(waiting, { status: 400 })).toBeNull();
+        expect(afterRequest(waiting, { failed: true })).toBeNull();
+        // A wrong pairing token is the pairing screen's own to say.
+        expect(afterRequest('https://factory.erden.sh/api/login', { status: 401 })).toBeNull();
+    });
+
+    it('marks a redirect on the bridge’s error', async () => {
+        const scripts: string[] = [];
+        const bridge = createBridge((script) => (scripts.push(script), true));
+        const pending = bridge.fetch('https://factory.erden.sh/api/waiting', {});
+        bridge.receive(JSON.stringify({ id: /\("(r\d+)"/.exec(scripts[0] ?? '')?.[1], error: 'redirected' }));
+        await expect(pending).rejects.toMatchObject({ reason: 'redirected' });
     });
 });

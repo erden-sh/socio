@@ -42,6 +42,32 @@ export function stateAfterProbe(status: number): SessionState {
 export function pairingToken(input: string): string | null {
     const text = input.trim();
     const linked = /[#?&]token=([^&\s]+)/.exec(text)?.[1];
-    const token = linked === undefined ? text : decodeURIComponent(linked);
+    let token = text;
+    if (linked !== undefined) {
+        try {
+            token = decodeURIComponent(linked);
+        } catch {
+            return null; // a malformed escape (`%2`): not a link this app can read
+        }
+    }
     return /^\S{8,}$/.test(token) ? token : null;
+}
+
+/**
+ * What a finished request says about the sign-in, once the app is through it: a 401 from the broker
+ * means its session ended (pair again); a redirect the page was sent on means Access's cookie ended
+ * (Access's login again). Anything else, including a failed request, leaves the sign-in alone.
+ * The pairing request itself answers 401 for a wrong token and is not judged here.
+ */
+export function afterRequest(
+    url: string,
+    outcome: { readonly status: number } | { readonly redirected: true } | { readonly failed: true },
+): 'pair' | 'access' | null {
+    if ('redirected' in outcome) {
+        return 'access';
+    }
+    if ('status' in outcome && outcome.status === 401 && !url.endsWith('/api/login')) {
+        return 'pair';
+    }
+    return null;
 }
