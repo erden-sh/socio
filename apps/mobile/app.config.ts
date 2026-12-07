@@ -193,8 +193,9 @@ export const IOS_ICON = './assets/icon-ios-1024.png';
 export default ({ config }: ConfigContext): ExpoConfig => {
     const { variant, name, id, scheme } = appVariant(process.env.APP_VARIANT);
     const personalTeam = iosPersonalTeam(process.env);
-    // The private factory app (variant.ts) takes no Socio link domain, app links, sign-in sheet,
-    // social sign-in or push relay; Socio's own helpers below run on the strictest Socio variant for it.
+    // The Factory app (variant.ts) takes no Socio link domain, app links, sign-in sheet, social sign-in
+    // or push relay yet: each needs its own link path, which the server also reads (@socio/shared). Socio's
+    // own helpers below run on the strictest Socio variant for it meanwhile.
     const factory = variant === 'factory';
     const socio = socioVariant(variant);
     // SOCIO_BUILD_NUMBER, SOCIO_BUILD_COMMIT and SOCIO_BUILD_DATE (build-stamp.ts): a bad value throws here.

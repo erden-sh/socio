@@ -812,6 +812,7 @@ describe('Google sign-in’s iOS client id (CB-570)', () => {
             production: 'SOCIO_GOOGLE_IOS_CLIENT_ID',
             preview: 'SOCIO_GOOGLE_IOS_PREVIEW_CLIENT_ID',
             development: null,
+            factory: null,
         });
     });
 

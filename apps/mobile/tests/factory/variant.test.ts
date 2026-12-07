@@ -49,7 +49,7 @@ describe('the factory variant', () => {
         expect(socioVariant('preview')).toBe('preview');
     });
 
-    it('claims no Socio links, sign-in, push relay or Apple sign-in', () => {
+    it('claims none of Socio's links, sign-in sheet, push relay or Apple sign-in yet', () => {
         const built = config('factory');
         expect(built.name).toBe('Factory');
         expect(built.ios?.bundleIdentifier).toBe('com.ingenioventures.socio.factory');

@@ -1,9 +1,9 @@
 import type { BrokerConnection } from '../net/factory/waiting';
 
 // The factory app's connection to the broker (https://factory.erden.sh, behind Cloudflare Access).
-// How the phone gets through Access is the owner's open design point (memos/FACTORY-MOBILE-APP.md):
-// an in-app web sign-in that keeps the `CF_Authorization` cookie, then the broker's own pairing.
-// Until that is decided and built there is no connection, and the screens say so.
+// Access is a stopgap for the owner only (memos/FACTORY-MOBILE-APP.md): the target is Socio accounts,
+// then the Socio server's factory plugin, with each machine's broker connecting out to it. Until the
+// stopgap's sign-in is decided and built there is no connection, and the screens say so.
 
 export function currentConnection(): BrokerConnection | null {
     return null;

@@ -7,8 +7,10 @@ export const VARIANTS = {
     development: { name: 'Socio Dev', id: 'com.ingenioventures.socio.dev', scheme: 'socio-dev' },
     preview: { name: 'Socio Preview', id: 'com.ingenioventures.socio.preview', scheme: 'socio-preview' },
     production: { name: 'Socio', id: 'com.ingenioventures.socio', scheme: 'socio' },
-    // The owner's private software-factory app: TestFlight internal and Play internal testing only. It
-    // takes no Socio links, social sign-in, push or relay, and its screens are compiled into this variant alone.
+    // The Factory app (memos/FACTORY-MOBILE-APP.md): a Socio-family app for agent sessions, separate from
+    // the company-brain app, on the same Socio server and accounts. Its screens are compiled into this
+    // variant alone. Until it has its own link path and sign-in (it signs in with Socio accounts, as the
+    // Socio app does), app.config.ts gives it none of Socio's links, sign-in sheet, social sign-in or relay.
     factory: { name: 'Factory', id: 'com.ingenioventures.socio.factory', scheme: 'factory' },
 } as const;
 

@@ -16,11 +16,11 @@ import { WaitingScreen } from './waiting-screen';
 
 import '../../global.css';
 
-// The private Factory app's root (variant.ts `factory`; the owner's phone front end for the software
-// factory, memos/FACTORY-MOBILE-APP.md). It is compiled into the factory build alone: src/entry.ts
+// The Factory app's root (variant.ts `factory`; a Socio-family app for agent sessions,
+// memos/FACTORY-MOBILE-APP.md). It is compiled into the factory build alone: src/entry.ts
 // is replaced by src/factory/entry.ts when APP_VARIANT is factory (metro.config.js), so Socio's
-// bundles never contain this folder. It shares the theme and primitives with Socio, and opens no
-// Socio store, workspace or sign-in.
+// bundles never contain this folder. It shares the theme and primitives with Socio. It does not open
+// a Socio workspace or sign in yet; it will sign in with Socio accounts.
 
 const fonts = Platform.OS === 'ios' ? 'ios' : 'android';
 const THEMES = { light: navigationTheme('light', fonts), dark: navigationTheme('dark', fonts) };

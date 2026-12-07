@@ -80,15 +80,17 @@ function WaitingCard({
     const run = async (action: () => Promise<void>, onDone?: () => void) => {
         setBusy(true);
         setProblem(null);
-        try {
-            await action();
+        const failure = await action().then(
+            () => null,
+            (error: unknown) => (error instanceof Error ? error.message : 'That did not go through.'),
+        );
+        if (failure === null) {
             onDone?.();
-        } catch (error) {
-            setProblem(error instanceof Error ? error.message : 'That did not go through.');
-        } finally {
-            setBusy(false);
-            await done();
+        } else {
+            setProblem(failure);
         }
+        setBusy(false);
+        await done();
     };
     const left = item.type === 'approval' ? timeLeft(item.expiresIn) : null;
     return (
