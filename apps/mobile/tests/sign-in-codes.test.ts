@@ -18,6 +18,7 @@ import { setCommitGuard, signInAndCommit, type SignInOutcome, type Store } from 
 import { CODE_PENDING_KEY, type CodeFlow, createCodeFlow } from '../src/data/code-flow';
 import type { StagedLogo } from '../src/data/logo';
 import {
+    AbortedError,
     AUTH_SESSION_PATH,
     CODE_REDEEM_PATH,
     CODE_TRIES_USED,
@@ -251,9 +252,9 @@ function flowOn(store: Store, server: ReturnType<typeof workspace>, clock: { now
                 userAgent: USER_AGENT,
                 now: () => clock.now,
             }),
-        signIn: ({ origin, email, stage }) =>
+        signIn: ({ origin, email, stage, signal }) =>
             signInAndCommit(
-                { origin, email, logo: null, stage },
+                { origin, email, logo: null, stage, signal },
                 {
                     store,
                     hash: sha256,
@@ -533,6 +534,28 @@ describe('redeeming', () => {
         setCommitGuard(null);
         expect(result.kind === 'outcome' && result.startOver).toBe(true);
         expect(result.kind === 'outcome' && kindOf(result.outcome)).toBe('problem');
+        expect(device.keychain.has(CODE_PENDING_KEY)).toBe(false);
+    });
+
+    it('going back while the build’s commit guard checks the workspace: nothing commits, the session is signed out, the code is gone', async () => {
+        const { flow, server, store } = await setUp();
+        await send(flow);
+        const code = server.sent.get('ada@example.test')!;
+        const back = new AbortController();
+        setCommitGuard(
+            (_staged, signal) =>
+                new Promise((_resolve, reject) => {
+                    signal?.addEventListener('abort', () => reject(new AbortedError(ORIGIN, signal.reason)));
+                    back.abort();
+                }),
+        );
+        await expect(
+            flow.redeem({ origin: ORIGIN, typed: code, logo: MASCOT, signal: back.signal }),
+        ).rejects.toBeInstanceOf(AbortedError);
+        setCommitGuard(null);
+        expect(await store.registry.list()).toEqual([]);
+        expect(server.fetch.calls.filter((call) => new URL(call.url).pathname === LOGOUT_PATH)).toHaveLength(1);
+        // The server used the code up, so the request is dead too.
         expect(device.keychain.has(CODE_PENDING_KEY)).toBe(false);
     });
 
