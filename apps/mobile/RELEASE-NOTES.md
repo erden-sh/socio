@@ -14,8 +14,7 @@ The Factory app (Socio: Factory) has its own icon: Rulo, the lizard.
 Factory app icon
 
 - Look at the app on your home screen: the icon is Rulo, the lizard, on the dark screen color.
-- Open the app: the splash screen shows Rulo on the same dark color.
-- On Android, pull down a notification from the app: its small icon is Rulo's outline.
+- Open the app: the splash screen shows Rulo on your phone's screen color (dark in dark mode, light in light mode).
 - Everything else works as in the previous build.
 
 ## 0.2.14 (build pending)
