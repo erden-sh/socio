@@ -5,6 +5,18 @@ build's "What to Test" in TestFlight (AGENTS.md, Versions). An entry is `## <ver
 <YYYY-MM-DD>)`, or `(build pending)` until it is uploaded, then a short **What to test** list in plain
 words, grouped by screen.
 
+## 0.2.13 (build 4714, 2026-12-07)
+
+The Factory app (Socio: Factory) has its own icon: Rulo, the lizard.
+
+**What to test**
+
+Factory app icon
+
+- Look at the app on your home screen: the icon is Rulo, the lizard, on the dark screen color.
+- Open the app: the splash screen shows Rulo on your phone's screen color (dark in dark mode, light in light mode).
+- Everything else works as in the previous build.
+
 ## 0.2.14 (build pending)
 
 New issue and New room make room for the whole keyboard on Android.
