@@ -20,6 +20,8 @@ export interface BrokerConnection {
     readonly fetch: FetchFunction;
     /** The headers that authenticate a request; read at each call, since a sign-in may renew them. */
     readonly headers: () => Readonly<Record<string, string>>;
+    /** Hears the broker's change signals (a screen then reads again); absent where there is no stream. */
+    readonly changes?: (listener: (change: { type: string; task: string | null }) => void) => () => void;
 }
 
 interface WaitingBase {

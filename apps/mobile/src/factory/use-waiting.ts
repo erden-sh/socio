@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { type BrokerConnection, loadWaiting, type WaitingList } from '../net/factory/waiting';
 
+import { useRefreshOnChange } from './use-changes';
+
 /** How often the list is read again on its own, as the broker's own page does (it also listens for events). */
 export const REFRESH_MS = 60_000;
 
@@ -35,5 +37,6 @@ export function useWaiting(connection: BrokerConnection | null) {
         const timer = setInterval(() => void refresh(), REFRESH_MS);
         return () => clearInterval(timer);
     }, [refresh]);
+    useRefreshOnChange(connection, refresh);
     return { state, refresh };
 }

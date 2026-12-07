@@ -189,3 +189,18 @@ describe('a guarded fetch', () => {
         expect(quiet.heard).toEqual([]);
     });
 });
+
+describe('the broker’s change signals', () => {
+    it('reach each listener until it stops, and a malformed one is ignored', () => {
+        const bridge = createBridge(() => true);
+        const heard: string[] = [];
+        const stop = bridge.subscribe((change) => heard.push(`${change.type}:${change.task}`));
+        bridge.receive(JSON.stringify({ change: { type: 'question', task: 't-4' } }));
+        bridge.receive(JSON.stringify({ change: { type: 'usage', task: null } }));
+        bridge.receive(JSON.stringify({ change: { type: 5, task: null } }));
+        bridge.receive(JSON.stringify({ change: { type: 'x' } }));
+        stop();
+        bridge.receive(JSON.stringify({ change: { type: 'late', task: null } }));
+        expect(heard).toEqual(['question:t-4', 'usage:null']);
+    });
+});

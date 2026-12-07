@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { type AccountsList, loadAccounts } from '../net/factory/accounts';
 import type { BrokerConnection } from '../net/factory/waiting';
 
+import { useRefreshOnChange } from './use-changes';
 import { REFRESH_MS } from './use-waiting';
 
 export type AccountsState =
@@ -34,5 +35,6 @@ export function useAccounts(connection: BrokerConnection) {
         const timer = setInterval(() => void refresh(), REFRESH_MS);
         return () => clearInterval(timer);
     }, [refresh]);
+    useRefreshOnChange(connection, refresh);
     return { state, refresh };
 }
