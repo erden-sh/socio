@@ -32,6 +32,9 @@ export const PAGE_SCRIPT = `
   };
   // The broker's change signal (GET /api/events: type and task, nothing else), through the page's own
   // EventSource, which reconnects by itself. A reconnect may have missed signals, so it counts as one.
+  // Defined once per page: every request injects this script again, and a fresh closure would reset the
+  // retry wait.
+  if (!window.__factoryListen) {
   var opened = 0;
   var failures = 0;
   window.__factoryListen = function () {
@@ -55,6 +58,7 @@ export const PAGE_SCRIPT = `
       try { var data = JSON.parse(event.data); post({ change: { type: String(data.type), task: data.task == null ? null : String(data.task) } }); } catch (error) {}
     };
   };
+  }
   true;
 })();
 true;

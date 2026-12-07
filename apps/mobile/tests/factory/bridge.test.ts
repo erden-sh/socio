@@ -233,6 +233,8 @@ describe('the broker’s change signals', () => {
         expect(sources).toHaveLength(1);
         vi.advanceTimersByTime(1);
         expect(sources).toHaveLength(2);
+        // An ordinary request injects the helper again meanwhile: the retry wait is kept.
+        new Function('window', 'EventSource', 'setTimeout', PAGE_SCRIPT)(page, FakeSource, setTimeout);
         // It closes again before it opens: the wait doubles.
         (sources[1] as { readyState: number }).readyState = 2;
         sources[1]?.onerror?.();
