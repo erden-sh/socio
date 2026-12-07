@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
+import type { ConfigContext } from 'expo/config';
 import { describe, expect, it } from 'vitest';
 
 import appConfig from '../../app.config';
@@ -10,7 +11,7 @@ import { appVariant, socioVariant, VARIANTS } from '../../variant';
 // It is compiled into its own build alone and takes nothing of Socio's identity.
 
 const root = join(__dirname, '../..');
-const config = (variant: string) => withVariant(variant, () => appConfig({ config: {} as never }));
+const config = (variant: string) => withVariant(variant, () => appConfig({ config: {} } as ConfigContext));
 
 function withVariant<T>(variant: string, run: () => T): T {
     const before = process.env.APP_VARIANT;
