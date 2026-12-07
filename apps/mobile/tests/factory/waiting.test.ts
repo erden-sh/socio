@@ -64,6 +64,7 @@ describe('the waiting list', () => {
         expect(calls[0]?.url).toBe('https://factory.example/api/waiting');
         expect(calls[0]?.init.headers).toMatchObject({ cookie: 'k=v' });
         expect(calls[0]?.init.headers).not.toHaveProperty('origin');
+        expect(calls[0]?.init.headers).toMatchObject({ 'x-factory-client': 'factory-app' });
     });
 });
 
@@ -83,6 +84,7 @@ describe('the answers', () => {
             expect(call.init.headers).toMatchObject({
                 origin: 'https://factory.example',
                 'content-type': 'application/json',
+                'x-factory-client': 'factory-app',
             });
         }
     });

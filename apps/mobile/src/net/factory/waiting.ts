@@ -11,6 +11,9 @@ import { readJson } from '../read-body';
 // - The broker checks `Origin` on every POST, so each one sends the broker's own origin.
 // - Names are the broker's display labels, never a profile or login name.
 
+/** What the app calls itself to the broker, in `X-Factory-Client`. */
+export const CLIENT_NAME = 'factory-app';
+
 export interface BrokerConnection {
     /** `https://factory.erden.sh`, no trailing slash. */
     readonly origin: string;
@@ -141,7 +144,13 @@ export async function call(
     body: Json | undefined,
     signal?: AbortSignal,
 ): Promise<unknown> {
-    const headers: Record<string, string> = { accept: 'application/json', ...connection.headers() };
+    // `x-factory-client` names the app to the broker, which has no browser to tell it by; the
+    // connection's own headers (the sign-in) come last and win.
+    const headers: Record<string, string> = {
+        accept: 'application/json',
+        'x-factory-client': CLIENT_NAME,
+        ...connection.headers(),
+    };
     if (body !== undefined) {
         headers['content-type'] = 'application/json';
         headers.origin = connection.origin;
