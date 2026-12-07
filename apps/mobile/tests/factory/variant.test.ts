@@ -9,7 +9,12 @@ import { describe, expect, it } from 'vitest';
 import appConfig from '../../app.config';
 import withSocialSignIn from '../../plugins/social-sign-in';
 import { appVariant, socioVariant, VARIANTS } from '../../variant';
-import { parseImports, PLATFORM_EXTENSION_ORDER, resolveRelative } from '../../vendor/t3code/dependency-graph';
+import {
+    parseImports,
+    PLATFORM_EXTENSION_ORDER,
+    PLATFORMS,
+    resolveRelative,
+} from '../../vendor/t3code/dependency-graph';
 
 // The Factory app (memos/FACTORY-MOBILE-APP.md) is a variant of this codebase, not a fork.
 // It is compiled into its own build alone and takes nothing of Socio's identity.
@@ -68,7 +73,6 @@ describe('the factory variant', () => {
 
 /** The files outside the factory folders that load one, by any syntax (import, import(), require()), as `file: specifier`. */
 function factoryImporters(sourceRoot: string): string[] {
-    const order = PLATFORM_EXTENSION_ORDER.ios;
     const factoryDirs = [join(sourceRoot, 'factory') + sep, join(sourceRoot, 'net/factory') + sep];
     const found: string[] = [];
     for (const file of files(sourceRoot).filter((name) => /\.tsx?$/.test(name))) {
@@ -76,8 +80,12 @@ function factoryImporters(sourceRoot: string): string[] {
             continue;
         }
         for (const { specifier } of parseImports(readFileSync(file, 'utf8'), file)) {
-            const target = resolveRelative(sourceRoot, file, specifier, order);
-            if (target !== null && factoryDirs.some((dir) => target.startsWith(dir))) {
+            // Each platform resolves `./x` to its own file (x.ios.ts, x.android.ts), so each is tried.
+            const hit = PLATFORMS.some((platform) => {
+                const target = resolveRelative(sourceRoot, file, specifier, PLATFORM_EXTENSION_ORDER[platform]);
+                return target !== null && factoryDirs.some((dir) => target.startsWith(dir));
+            });
+            if (hit) {
                 found.push(`${relative(sourceRoot, file)}: ${specifier}`);
             }
         }
@@ -92,10 +100,12 @@ describe('the factory screens stay out of Socio’s builds', () => {
             mkdirSync(join(dir, 'factory'));
             mkdirSync(join(dir, 'screens'));
             writeFileSync(join(dir, 'factory/waiting-screen.ts'), 'export const x = 1;\n');
+            writeFileSync(join(dir, 'factory/action.android.ts'), 'export const y = 1;\n');
             const loaders = {
                 'screens/a.ts': "import { x } from '../factory/waiting-screen';\nexport const a = x;\n",
                 'screens/b.ts': "export const b = () => import('../factory/waiting-screen');\n",
                 'screens/c.ts': "export const c = () => require('../factory/waiting-screen');\n",
+                'screens/action.android.ts': "export { y } from '../factory/action';\n",
                 'screens/d.ts': "import type { x } from '../factory/waiting-screen';\nexport type D = typeof x;\n",
             };
             for (const [name, text] of Object.entries(loaders)) {
@@ -103,6 +113,7 @@ describe('the factory screens stay out of Socio’s builds', () => {
             }
             expect(factoryImporters(dir)).toEqual([
                 'screens/a.ts: ../factory/waiting-screen',
+                'screens/action.android.ts: ../factory/action',
                 'screens/b.ts: ../factory/waiting-screen',
                 'screens/c.ts: ../factory/waiting-screen',
             ]);

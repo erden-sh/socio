@@ -160,6 +160,14 @@ async function call(
                 : `The broker answered ${response.status}.`;
         throw new BrokerError(response.status, message);
     }
+    // A success is the broker's own JSON object. Anything else (an Access login page served with a 200
+    // after the sign-in expired, a proxy's page) reached no broker, so nothing the person did went through.
+    if (!isRecord(answer)) {
+        throw new BrokerError(
+            response.status,
+            "The factory's answer wasn't the broker's. Sign in again; nothing was sent.",
+        );
+    }
     return answer;
 }
 

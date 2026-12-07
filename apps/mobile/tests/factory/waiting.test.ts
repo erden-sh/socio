@@ -94,6 +94,20 @@ describe('the answers', () => {
         expect(failure).toMatchObject({ status: 400, message: 'no pending approval 9' });
     });
 
+    it('refuses a success that is not the broker’s JSON, so a draft is not cleared for nothing', async () => {
+        const html = () => new Response('<html>login</html>', { status: 200 });
+        const { conn } = connection(html);
+        const q = readWaiting({ items: [question], now: 1 }).items[0] as WaitingQuestion;
+        const a = readWaiting({ items: [approval], now: 1 }).items[0] as WaitingApproval;
+        const r = readWaiting({ items: [result], now: 1 }).items[0] as WaitingResult;
+        await expect(answerQuestion(conn, q, 'Yes')).rejects.toBeInstanceOf(BrokerError);
+        await expect(decideApproval(conn, a, 'allow')).rejects.toBeInstanceOf(BrokerError);
+        await expect(acknowledgeResult(conn, r)).rejects.toBeInstanceOf(BrokerError);
+        await expect(loadWaiting(conn)).rejects.toBeInstanceOf(BrokerError);
+        const empty = connection(() => new Response('', { status: 200 }));
+        await expect(answerQuestion(empty.conn, q, 'Yes')).rejects.toBeInstanceOf(BrokerError);
+    });
+
     it('says the status when the answer is not the broker’s JSON (an Access page, say)', async () => {
         const { conn } = connection(() => new Response('<html>login</html>', { status: 403 }));
         await expect(loadWaiting(conn)).rejects.toMatchObject({ status: 403, message: 'The broker answered 403.' });
