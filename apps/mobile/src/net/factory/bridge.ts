@@ -34,7 +34,11 @@ export const PAGE_SCRIPT = `
   // EventSource, which reconnects by itself. A reconnect may have missed signals, so it counts as one.
   var opened = 0;
   window.__factoryListen = function () {
-    if (window.__factoryEvents) { return; }
+    var existing = window.__factoryEvents;
+    if (existing && existing.readyState !== 2) { return; }
+    // A source the browser closed for good (a reconnect answered 401) is replaced, and its first open counts
+    // as a reconnect: signals may have been missed meanwhile.
+    if (existing) { opened = 1; }
     var source = new EventSource('/api/events');
     window.__factoryEvents = source;
     source.onopen = function () { opened += 1; if (opened > 1) { post({ change: { type: 'reconnected', task: null } }); } };

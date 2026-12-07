@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { onBrokerHost, pairingToken, stateAfterProbe } from '../../src/factory/session-view';
-import { BridgeError, createBridge } from '../../src/net/factory/bridge';
+import { BridgeError, createBridge, PAGE_SCRIPT } from '../../src/net/factory/bridge';
 import { afterRequest, guarded } from '../../src/net/factory/guard';
 
 afterEach(() => {
@@ -202,5 +202,32 @@ describe('the broker’s change signals', () => {
         stop();
         bridge.receive(JSON.stringify({ change: { type: 'late', task: null } }));
         expect(heard).toEqual(['question:t-4', 'usage:null']);
+    });
+
+    it('replaces an event source the browser closed for good, and counts its first open as a reconnect', () => {
+        const posted: unknown[] = [];
+        const sources: Array<{ readyState: number; onopen?: () => void }> = [];
+        const page: Record<string, unknown> = {
+            ReactNativeWebView: { postMessage: (text: string) => posted.push(JSON.parse(text)) },
+            EventSource: function (this: { readyState: number }) {
+                this.readyState = 0;
+                sources.push(this);
+            },
+        };
+        new Function('window', 'EventSource', `${PAGE_SCRIPT}`)(page, page.EventSource);
+        const listen = page.__factoryListen as () => void;
+        listen();
+        listen();
+        expect(sources).toHaveLength(1);
+        sources[0]?.onopen?.();
+        expect(posted).toEqual([]);
+        // The broker's 401 on a reconnect: the browser closes the source (readyState 2).
+        (sources[0] as { readyState: number }).readyState = 2;
+        listen();
+        expect(sources).toHaveLength(2);
+        sources[1]?.onopen?.();
+        expect(posted).toEqual([{ change: { type: 'reconnected', task: null } }]);
+        listen();
+        expect(sources).toHaveLength(2);
     });
 });
