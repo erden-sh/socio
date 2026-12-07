@@ -3,19 +3,14 @@ import { View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import WebView, { type WebViewMessageEvent } from 'react-native-webview';
 
-import { BridgeError, createBridge, PAGE_SCRIPT } from '../net/factory/bridge';
+import { createBridge, PAGE_SCRIPT } from '../net/factory/bridge';
+import { guarded } from '../net/factory/guard';
 import { CLIENT_NAME } from '../net/factory/waiting';
+import type { FetchFunction } from '../net/fetch-function';
 import { Banner, Button, Field, Text } from '../ui';
 
 import { ConnectionProvider } from './connection';
-import {
-    afterRequest,
-    BROKER_ORIGIN,
-    onBrokerHost,
-    pairingToken,
-    type SessionState,
-    stateAfterProbe,
-} from './session-view';
+import { BROKER_ORIGIN, onBrokerHost, pairingToken, type SessionState, stateAfterProbe } from './session-view';
 
 // Signing in to the factory, in two steps (stopgap for the owner; the target is Socio accounts):
 // 1. Cloudflare Access: an in-app web view shows Access's login until the person is through. No
@@ -43,24 +38,19 @@ export function FactoryGate({ children }: { readonly children: ReactNode }) {
             return page.view !== null;
         }),
     );
-    // Every request the screens make is judged here: a signed-in session that ended (the broker's 401, or
-    // Access's redirect) sends the person back to the step that fixes it, instead of leaving failing screens.
+    // Every request, the screens' and the pairing's alike, is judged by `guarded`: a signed-in session that
+    // ended (the broker's 401, or Access's redirect) sends the person back to the step that fixes it,
+    // instead of leaving failing screens or a pairing form that can never work.
     const [connection] = useState(() => ({
         origin: BROKER_ORIGIN,
         headers: () => ({}),
-        fetch: async (url: string, init: Parameters<typeof bridge.fetch>[1]) => {
-            const response = await bridge.fetch(url, init).catch((error: unknown) => {
-                if (error instanceof BridgeError && error.reason === 'redirected') {
-                    setState({ kind: 'access' });
-                    page.view?.reload();
-                }
-                throw error;
-            });
-            if (afterRequest(url, { status: response.status }) === 'pair') {
-                setState({ kind: 'pair' });
-            }
-            return response;
-        },
+        fetch: guarded(bridge.fetch, {
+            access: () => {
+                setState({ kind: 'access' });
+                page.view?.reload();
+            },
+            pair: () => setState({ kind: 'pair' }),
+        }),
     }));
     const probe = async () => {
         const next = await bridge.fetch(`${BROKER_ORIGIN}/api/waiting`, { method: 'GET', headers: HEADERS }).then(
@@ -71,6 +61,11 @@ export function FactoryGate({ children }: { readonly children: ReactNode }) {
             }),
         );
         setState(next);
+    };
+    const restart = () => {
+        bridge.rejectAll('The page stopped.');
+        setState({ kind: 'checking' });
+        page.view?.reload();
     };
     const onLoadEnd = (url: string) => {
         if (onBrokerHost(url)) {
@@ -86,7 +81,7 @@ export function FactoryGate({ children }: { readonly children: ReactNode }) {
             ) : (
                 <View style={{ flex: state.kind === 'access' ? 0 : 1, paddingTop: insets.top }}>
                     {state.kind === 'pair' ? (
-                        <Pairing bridge={bridge} done={probe} />
+                        <Pairing fetch={connection.fetch} done={probe} />
                     ) : state.kind === 'failed' ? (
                         <Failed message={state.message} retry={() => page.view?.reload()} />
                     ) : state.kind === 'checking' ? (
@@ -108,6 +103,10 @@ export function FactoryGate({ children }: { readonly children: ReactNode }) {
                 injectedJavaScriptBeforeContentLoaded={PAGE_SCRIPT}
                 onMessage={(event: WebViewMessageEvent) => bridge.receive(event.nativeEvent.data)}
                 onLoadStart={() => bridge.rejectAll('The page changed.')}
+                // The OS can end the web view's renderer while the app is away: nothing there answers any more,
+                // so requests fail now, the page loads again, and the screens wait for the probe before returning.
+                onContentProcessDidTerminate={restart}
+                onRenderProcessGone={restart}
                 onLoadEnd={(event) => onLoadEnd(event.nativeEvent.url)}
                 // Cookies persist in the web view's own store: Access's and the broker's.
                 sharedCookiesEnabled
@@ -131,13 +130,7 @@ function Failed({ message, retry }: { readonly message: string; readonly retry: 
 }
 
 /** The broker's pairing token, pasted once; the cookie it earns stays in the web view. */
-function Pairing({
-    bridge,
-    done,
-}: {
-    readonly bridge: ReturnType<typeof createBridge>;
-    readonly done: () => Promise<void>;
-}) {
+function Pairing({ fetch, done }: { readonly fetch: FetchFunction; readonly done: () => Promise<void> }) {
     const [text, setText] = useState('');
     const [busy, setBusy] = useState(false);
     const [problem, setProblem] = useState<string | null>(null);
@@ -148,23 +141,21 @@ function Pairing({
         }
         setBusy(true);
         setProblem(null);
-        const failure = await bridge
-            .fetch(`${BROKER_ORIGIN}/api/login`, {
-                method: 'POST',
-                headers: { ...HEADERS, 'content-type': 'application/json' },
-                body: JSON.stringify({ token }),
-            })
-            .then(
-                (response) =>
-                    response.ok
-                        ? null
-                        : response.status === 401
-                          ? 'That token is not right. Run `factory broker pair` again and paste its link.'
-                          : response.status === 429
-                            ? 'Too many tries. Wait a minute.'
-                            : `The factory answered ${response.status}.`,
-                (error: unknown) => (error instanceof Error ? error.message : 'The factory could not be reached.'),
-            );
+        const failure = await fetch(`${BROKER_ORIGIN}/api/login`, {
+            method: 'POST',
+            headers: { ...HEADERS, 'content-type': 'application/json' },
+            body: JSON.stringify({ token }),
+        }).then(
+            (response) =>
+                response.ok
+                    ? null
+                    : response.status === 401
+                      ? 'That token is not right. Run `factory broker pair` again and paste its link.'
+                      : response.status === 429
+                        ? 'Too many tries. Wait a minute.'
+                        : `The factory answered ${response.status}.`,
+            (error: unknown) => (error instanceof Error ? error.message : 'The factory could not be reached.'),
+        );
         setBusy(false);
         if (failure === null) {
             await done();
