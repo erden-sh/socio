@@ -9,6 +9,7 @@ import { Banner, Button, Field, Screen, Text, usePullToRefresh } from '../ui';
 import { ApprovalPanel } from './approval-panel';
 import { mergeItems, NOTHING_YET, toolLine, turnEndLine } from './chat-view';
 import { useConnection } from './connection';
+import { useRefreshOnChange } from './use-changes';
 import { REFRESH_MS } from './use-waiting';
 
 // Chat: one task's stream from the broker's own records, tool calls as cards, approvals and the
@@ -61,6 +62,7 @@ function ConnectedChat({ connection, task }: { readonly connection: BrokerConnec
         const timer = setInterval(() => void refresh(), CHAT_REFRESH_MS);
         return () => clearInterval(timer);
     }, [refresh]);
+    useRefreshOnChange(connection, refresh, task);
     const refreshControl = usePullToRefresh(refresh);
     return (
         <Screen testID="chat-screen" edges={EDGES} refreshControl={refreshControl}>

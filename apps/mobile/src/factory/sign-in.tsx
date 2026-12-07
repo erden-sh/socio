@@ -1,9 +1,9 @@
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import { View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import WebView, { type WebViewMessageEvent } from 'react-native-webview';
 
-import { createBridge, PAGE_SCRIPT } from '../net/factory/bridge';
+import { createBridge, LISTEN_SCRIPT, PAGE_SCRIPT } from '../net/factory/bridge';
 import { guarded } from '../net/factory/guard';
 import { CLIENT_NAME } from '../net/factory/waiting';
 import type { FetchFunction } from '../net/fetch-function';
@@ -46,6 +46,7 @@ export function FactoryGate({ children }: { readonly children: ReactNode }) {
     const [connection] = useState(() => ({
         origin: BROKER_ORIGIN,
         headers: () => ({}),
+        changes: bridge.subscribe,
         fetch: guarded(bridge.fetch, {
             access: () => {
                 setState({ kind: 'access' });
@@ -54,6 +55,12 @@ export function FactoryGate({ children }: { readonly children: ReactNode }) {
             pair: () => setState({ kind: 'pair' }),
         }),
     }));
+    // Once through, the page listens to the broker's event stream; its signals reach the screens.
+    useEffect(() => {
+        if (state.kind === 'ready') {
+            page.view?.injectJavaScript(LISTEN_SCRIPT);
+        }
+    }, [state.kind]);
     const probe = async () => {
         const next = await bridge.fetch(`${BROKER_ORIGIN}/api/waiting`, { method: 'GET', headers: HEADERS }).then(
             (response) => stateAfterProbe(response.status),

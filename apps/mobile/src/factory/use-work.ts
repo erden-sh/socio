@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { BrokerConnection } from '../net/factory/waiting';
 import { loadWork, type WorkList } from '../net/factory/work';
 
+import { useRefreshOnChange } from './use-changes';
 import { REFRESH_MS } from './use-waiting';
 
 export type WorkState =
@@ -34,5 +35,6 @@ export function useWork(connection: BrokerConnection) {
         const timer = setInterval(() => void refresh(), REFRESH_MS);
         return () => clearInterval(timer);
     }, [refresh]);
+    useRefreshOnChange(connection, refresh);
     return { state, refresh };
 }

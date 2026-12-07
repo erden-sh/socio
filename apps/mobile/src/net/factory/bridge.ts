@@ -30,6 +30,35 @@ export const PAGE_SCRIPT = `
       .catch(function (error) { post({ id: id, error: String(error && error.message || error) }); })
       .then(function () { delete controllers[id]; });
   };
+  // The broker's change signal (GET /api/events: type and task, nothing else), through the page's own
+  // EventSource, which reconnects by itself. A reconnect may have missed signals, so it counts as one.
+  // Defined once per page: every request injects this script again, and a fresh closure would reset the
+  // retry wait.
+  if (!window.__factoryListen) {
+  var opened = 0;
+  var failures = 0;
+  window.__factoryListen = function () {
+    var existing = window.__factoryEvents;
+    if (existing && existing.readyState !== 2) { return; }
+    // A source the browser closed for good (a reconnect answered 401) is replaced, and its first open counts
+    // as a reconnect: signals may have been missed meanwhile.
+    if (existing) { opened = 1; }
+    var source = new EventSource('/api/events');
+    window.__factoryEvents = source;
+    // The browser closes a source for good after some answers (a 401 or 502 on a reconnect). The page then
+    // opens a new one itself, with a growing wait (5 s up to a minute), so live updates come back with no
+    // help from the app.
+    source.onerror = function () {
+      if (source.readyState !== 2 || window.__factoryEvents !== source) { return; }
+      failures += 1;
+      setTimeout(window.__factoryListen, Math.min(60000, 5000 * Math.pow(2, failures - 1)));
+    };
+    source.onopen = function () { failures = 0; opened += 1; if (opened > 1) { post({ change: { type: 'reconnected', task: null } }); } };
+    source.onmessage = function (event) {
+      try { var data = JSON.parse(event.data); post({ change: { type: String(data.type), task: data.task == null ? null : String(data.task) } }); } catch (error) {}
+    };
+  };
+  }
   true;
 })();
 true;
@@ -54,10 +83,20 @@ interface Pending {
     readonly timer: ReturnType<typeof setTimeout>;
 }
 
+/** The broker says something changed: its event type, and the task it is about (null: all of them). */
+export interface Change {
+    readonly type: string;
+    readonly task: string | null;
+}
+
+export const LISTEN_SCRIPT = 'window.__factoryListen && window.__factoryListen(); true;';
+
 export interface Bridge {
     readonly fetch: FetchFunction;
     /** One message from the page (`onMessage`'s data); anything that isn't an answer is ignored. */
     readonly receive: (data: string) => void;
+    /** Hears the broker's change signals; the returned function stops listening. */
+    readonly subscribe: (listener: (change: Change) => void) => () => void;
     /** Fails every request still waiting, as when the page navigates away. */
     readonly rejectAll: (reason: string) => void;
 }
@@ -65,6 +104,7 @@ export interface Bridge {
 /** `run` injects a script into the page; false means there is no page to run it in. */
 export function createBridge(run: (script: string) => boolean, timeoutMs = 30_000): Bridge {
     const pending = new Map<string, Pending>();
+    const listeners = new Set<(change: Change) => void>();
     let next = 0;
     const settle = (id: string) => {
         const entry = pending.get(id);
@@ -120,6 +160,22 @@ export function createBridge(run: (script: string) => boolean, timeoutMs = 30_00
             } catch {
                 return;
             }
+            if (typeof message === 'object' && message !== null && 'change' in message) {
+                const change = message.change;
+                if (
+                    typeof change === 'object' &&
+                    change !== null &&
+                    'type' in change &&
+                    typeof change.type === 'string' &&
+                    'task' in change &&
+                    (change.task === null || typeof change.task === 'string')
+                ) {
+                    for (const listener of [...listeners]) {
+                        listener({ type: change.type, task: change.task });
+                    }
+                }
+                return;
+            }
             if (
                 typeof message !== 'object' ||
                 message === null ||
@@ -144,6 +200,12 @@ export function createBridge(run: (script: string) => boolean, timeoutMs = 30_00
                 const bodyless = message.status === 204 || message.status === 304;
                 entry.resolve(new Response(bodyless ? null : String(message.body), { status: message.status }));
             }
+        },
+        subscribe: (listener) => {
+            listeners.add(listener);
+            return () => {
+                listeners.delete(listener);
+            };
         },
         rejectAll: (reason) => {
             for (const id of [...pending.keys()]) {
