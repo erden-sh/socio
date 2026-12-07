@@ -16,26 +16,29 @@ import {
     sheetConfig,
     type SheetPlatform,
 } from '../../src/net/auth-sheet';
-import { VARIANTS, type VariantName } from '../../variant';
+import { type SocioVariantName, VARIANTS, type VariantName } from '../../variant';
 
 // The system sign-in sheet's callback and the meaning of each platform's answer.
 
-const variants = Object.keys(VARIANTS) as VariantName[];
-const hostOf = (variant: VariantName) => (variant === 'development' ? LINK_STAGING_HOST : LINK_HOST);
+// The Socio variants; the factory variant has its own tests (tests/factory-variant.test.ts).
+const variants = (Object.keys(VARIANTS) as VariantName[]).filter(
+    (name): name is SocioVariantName => name !== 'factory',
+);
+const hostOf = (variant: SocioVariantName) => (variant === 'development' ? LINK_STAGING_HOST : LINK_HOST);
 /** The embedded config app.config.ts gives `variant` (its extra), through the plugin's own builder. */
-const embedded = (variant: VariantName, personalTeam = false) => {
+const embedded = (variant: SocioVariantName, personalTeam = false) => {
     const linkHost = hostOf(variant);
     const authCallback = sheetCallback(variant, linkHost, personalTeam);
     return { extra: { variant, linkHost, ...(authCallback === null ? {} : { authCallback }) } };
 };
-const configOf = (variant: VariantName): SheetConfig => {
+const configOf = (variant: SocioVariantName): SheetConfig => {
     const config = sheetConfig(embedded(variant));
     if (config === null) {
         throw new Error(`no sheet for ${variant}`);
     }
     return config;
 };
-const callbackUrl = (variant: VariantName, linkHost = hostOf(variant)) =>
+const callbackUrl = (variant: SocioVariantName, linkHost = hostOf(variant)) =>
     appLink(
         {
             kind: 'cb',

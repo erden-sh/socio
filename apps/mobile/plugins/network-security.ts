@@ -51,7 +51,9 @@ function configXml({ variant, vendorDomains }: NetworkSecurityOptions, debug: bo
             throw new Error(`"${domain}" isn't a lowercase domain name.`);
         }
     }
-    const anchors = variant === 'production' ? ['system'] : ['system', 'user'];
+    // User-installed CAs are for the test builds' proxies (a debugging proxy's CA). The store builds,
+    // Socio's and the Factory app's, trust the system's alone: a user CA could impersonate the broker.
+    const anchors = variant === 'production' || variant === 'factory' ? ['system'] : ['system', 'user'];
     const lines = [
         '<?xml version="1.0" encoding="utf-8"?>',
         '<network-security-config>',

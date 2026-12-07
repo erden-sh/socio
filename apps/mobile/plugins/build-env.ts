@@ -11,13 +11,13 @@ import {
 
 import { type ApsEnvironment, defaultApsEnvironment } from '../aps-environment.ts';
 import type { BuildStamp } from '../build-stamp.ts';
-import type { VariantName } from '../variant.ts';
+import { socioVariant, type VariantName } from '../variant.ts';
 
 import { linkHost as pickLinkHost } from './app-links.ts';
 import type { PersonalTeam } from './personal-team.ts';
 import { GOOGLE_IOS_CLIENT_ID_VARIABLES } from './social-sign-in.ts';
 
-const defaultLinkHost = (variant: VariantName) => pickLinkHost({}, variant);
+const defaultLinkHost = (variant: VariantName) => pickLinkHost({}, socioVariant(variant));
 
 // What native builds run Expo CLI and node with.
 //

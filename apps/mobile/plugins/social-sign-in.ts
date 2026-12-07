@@ -20,6 +20,7 @@ import type { VariantName } from '../variant.ts';
 
 /** The variable each variant reads its iOS Google client id from; development reads none. */
 export const GOOGLE_IOS_CLIENT_ID_VARIABLES: Readonly<Record<VariantName, string | null>> = {
+    factory: null,
     production: 'SOCIO_GOOGLE_IOS_CLIENT_ID',
     preview: 'SOCIO_GOOGLE_IOS_PREVIEW_CLIENT_ID',
     development: null,
@@ -91,7 +92,8 @@ const withSocialSignIn: ConfigPlugin<{ variant: VariantName; clientId: string | 
     { variant, clientId },
 ) => {
     const next = withGoogleSignIn(config, { clientId });
-    return variant === 'development' ? withoutAppleSignIn(next) : next;
+    // The Factory build has no Sign in with Apple yet either (its own App ID may lack the capability).
+    return variant === 'development' || variant === 'factory' ? withoutAppleSignIn(next) : next;
 };
 
 export default withSocialSignIn;

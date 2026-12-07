@@ -9,7 +9,7 @@ import { googleServicesFile } from './plugins/push.ts';
 import { appleSignIn, googleIosClientId } from './plugins/social-sign-in.ts';
 import { relayOrigin } from './relay-origin.ts';
 import theme from './src/theme/generated/theme.json';
-import { appVariant } from './variant.ts';
+import { appVariant, socioVariant } from './variant.ts';
 
 // The icons are the web app's own (public/icons), placeholders until the
 // design pass gives the app its own, one per variant. iOS gets an opaque,
@@ -193,26 +193,31 @@ export const IOS_ICON = './assets/icon-ios-1024.png';
 export default ({ config }: ConfigContext): ExpoConfig => {
     const { variant, name, id, scheme } = appVariant(process.env.APP_VARIANT);
     const personalTeam = iosPersonalTeam(process.env);
+    // The Factory app (variant.ts) takes no Socio link domain, app links, sign-in sheet, social sign-in
+    // or push relay yet: each needs its own link path, which the server also reads (@socio/shared). Socio's
+    // own helpers below run on the strictest Socio variant for it meanwhile.
+    const factory = variant === 'factory';
+    const socio = socioVariant(variant);
     // SOCIO_BUILD_NUMBER, SOCIO_BUILD_COMMIT and SOCIO_BUILD_DATE (build-stamp.ts): a bad value throws here.
     const stamp = buildStamp(process.env);
     // SOCIO_RELAY_ORIGIN (relay-origin.ts): the push relay this build registers with; unset, none.
-    const relay = relayOrigin(process.env.SOCIO_RELAY_ORIGIN, variant);
+    const relay = factory ? null : relayOrigin(process.env.SOCIO_RELAY_ORIGIN, socio);
     // SOCIO_APS_ENVIRONMENT (aps-environment.ts): the APNs environment of the build's signing; unset,
     // the variant's. The entitlement and extra.apsEnvironment both take it.
-    const aps = apsEnvironment(process.env.SOCIO_APS_ENVIRONMENT, variant);
+    const aps = apsEnvironment(process.env.SOCIO_APS_ENVIRONMENT, socio);
     // Read at prebuild from GOOGLE_SERVICES_JSON, never committed; unset builds without FCM (plugins/push.ts).
     const googleServices = googleServicesFile(process.env, __dirname);
     // The link domain, picked once here (SOCIO_LINK_HOST for development; plugins/app-links.ts): the
     // associated domains, the App Link intent filter, the sheet's callback and extra.linkHost all
     // take it from this one value.
-    const links = linkHost(process.env, variant);
-    const callback = sheetCallback(variant, links, personalTeam !== undefined);
-    const domains = associatedDomains(variant, links, personalTeam !== undefined);
+    const links = linkHost(process.env, socio);
+    const callback = factory ? null : sheetCallback(socio, links, personalTeam !== undefined);
+    const domains = factory ? [] : associatedDomains(socio, links, personalTeam !== undefined);
     // Google and Apple sign-in (CB-570, plugins/social-sign-in.ts): the iOS Google client id from
     // SOCIO_GOOGLE_IOS_CLIENT_ID (production) or SOCIO_GOOGLE_IOS_PREVIEW_CLIENT_ID (preview), never
     // committed, none in development; Sign in with Apple in production and preview only.
     const googleIos = googleIosClientId(process.env, variant);
-    const apple = appleSignIn(variant, personalTeam !== undefined);
+    const apple = !factory && appleSignIn(socio, personalTeam !== undefined);
     return {
         ...config,
         name,
@@ -257,7 +262,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
             // these are removed from the merged manifest, whichever library asks for them.
             blockedPermissions: BLOCKED_PERMISSIONS,
             ...(googleServices ? { googleServicesFile: googleServices } : {}),
-            intentFilters: appLinkIntentFilters(variant, links),
+            intentFilters: factory ? [] : appLinkIntentFilters(socio, links),
         },
         plugins: [
             // First on purpose: for each mod, Expo runs the plugins listed later before the ones
@@ -269,7 +274,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
             // Google's reversed iOS client id is a URL scheme when the build has one. Early for the
             // same reason as the strip above.
             ['./plugins/social-sign-in.ts', { variant, clientId: googleIos }],
-            ...(variant === 'development' ? [] : ['expo-apple-authentication']),
+            ...(variant === 'development' || factory ? [] : ['expo-apple-authentication']),
             // The dev client would also register exp+<slug>, the same `exp+socio` in
             // every variant, and prefer it for its links: off, so each variant opens
             // by its own scheme.

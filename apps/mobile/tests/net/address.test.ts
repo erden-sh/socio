@@ -158,7 +158,12 @@ describe('checkAddress', () => {
     });
 
     it('covers every variant the build knows', () => {
-        expect([...COLUMNS].sort()).toEqual(Object.keys(VARIANTS).sort());
+        // The factory build reads as production to Socio's address rules (socioVariant), so it has no column.
+        expect([...COLUMNS].sort()).toEqual(
+            Object.keys(VARIANTS)
+                .filter((name) => name !== 'factory')
+                .sort(),
+        );
     });
 
     it('gives the host to show from the URL, with its port when not the default', () => {
