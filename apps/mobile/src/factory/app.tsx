@@ -6,11 +6,12 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
-import { page } from '../navigation/presets';
+import { onPlatform, page } from '../navigation/presets';
 import { applySystemColors } from '../theme/native-colors';
 import { navigationTheme } from '../theme/navigation-theme';
 import { useScheme } from '../theme/scheme';
 import { SystemBars } from '../theme/system-bars';
+import { hasLiquidGlass } from '../ui';
 
 import { WaitingScreen } from './waiting-screen';
 
@@ -27,7 +28,10 @@ const THEMES = { light: navigationTheme('light', fonts), dark: navigationTheme('
 
 const Stack = createNativeStackNavigator({
     screens: {
-        Waiting: { screen: WaitingScreen, options: page({ title: 'Waiting on you', header: 'large' }) },
+        Waiting: {
+            screen: WaitingScreen,
+            options: onPlatform(page({ title: 'Waiting on you', header: 'large' }), Platform.OS, hasLiquidGlass()),
+        },
     },
 });
 const Navigation = createStaticNavigation(Stack);

@@ -108,7 +108,13 @@ function WaitingCard({
                 </Text>
             ) : null}
             <Text>{item.text}</Text>
-            {item.more ? <Text variant="meta">The rest of this is long; it is shown in full in the chat.</Text> : null}
+            {item.more ? (
+                <Text variant="meta">
+                    {item.type === 'approval'
+                        ? 'This request is too long to show here, so it can only be denied for now.'
+                        : 'This is clipped; the rest is not shown here yet.'}
+                </Text>
+            ) : null}
             {problem === null ? null : <Banner tone="error">{problem}</Banner>}
             {item.type === 'approval' ? (
                 <View className="flex-row gap-2">
@@ -116,6 +122,7 @@ function WaitingCard({
                         label="Approve"
                         icon="circle-check"
                         busy={busy}
+                        disabled={item.more}
                         onPress={() => void run(() => decideApproval(connection, item, 'allow'))}
                     />
                     <Button
