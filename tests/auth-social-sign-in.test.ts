@@ -63,7 +63,8 @@ const fastHasher = {
 };
 
 /** An ID token as the platform makes one; the fake verifier reads its subject from the last segment. */
-const idToken = (sub: string) => `eyJhbGciOiJSUzI1NiJ9.eyJ0ZXN0IjoxfQ.${sub}`;
+const JWT_HEADER = 'eyJhbGciOiJSUzI1NiJ9';
+const idToken = (sub: string) => `${JWT_HEADER}.eyJ0ZXN0IjoxfQ.${sub}`;
 
 type Verdict = Awaited<ReturnType<SocialVerifier['verify']>>;
 
@@ -900,7 +901,8 @@ it('logs no token, subject or email', async () => {
     const { body: started } = await b.start('google', 'signin');
     await b.redeem({ provider: 'google', idToken: idToken('google-sub-ada'), nonce: started.nonce });
     await b.redeem({ provider: 'google', idToken: idToken('google-sub-ada'), nonce: started.nonce });
-    expect(logs.join('\n')).not.toMatch(/google-sub-ada|ada\.personal|eyJ/);
+    expect(logs.join('\n')).not.toMatch(/google-sub-ada|ada\.personal/);
+    expect(logs.join('\n')).not.toContain(JWT_HEADER);
     expect(logs.join('\n')).not.toContain(started.nonce);
 });
 
@@ -1032,8 +1034,8 @@ describe('the automatic link by verified email', () => {
             `Auth: account=${ada.id} linked ${provider} sign-in automatically (its verified email).`,
         );
         expect(logs.join('\n')).not.toMatch(/ada@|sub-ada/i);
-        // Case-sensitive: a random account id may contain "eyj".
-        expect(logs.join('\n')).not.toMatch(/eyJ/);
+        // The token's own header, not "eyJ": a random account id can contain "eyJ".
+        expect(logs.join('\n')).not.toContain(JWT_HEADER);
         // The next sign-in finds the link: no second notice.
         expect((await b.signInAs(provider, `${provider}-sub-ada`)).response.status).toBe(200);
         expect(b.mails).toHaveLength(1);
