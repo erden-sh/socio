@@ -14,7 +14,7 @@ import {
     type WorkspaceManifest,
 } from '@socio/shared/device-sign-in';
 
-import { signInAndCommit, type SignInOutcome, type Store } from '../src/data';
+import { setCommitGuard, signInAndCommit, type SignInOutcome, type Store } from '../src/data';
 import { CODE_PENDING_KEY, type CodeFlow, createCodeFlow } from '../src/data/code-flow';
 import type { StagedLogo } from '../src/data/logo';
 import {
@@ -522,6 +522,18 @@ describe('redeeming', () => {
         for (const secret of [code, body.verifier, body.requestId]) {
             expect(all).not.toContain(secret);
         }
+    });
+
+    it('a code used up and then refused by the build’s commit guard: the request is dead and starts over', async () => {
+        const { flow, server } = await setUp();
+        await send(flow);
+        const code = server.sent.get('ada@example.test')!;
+        setCommitGuard(async () => ({ kind: 'unreachable', status: null, code: null }));
+        const result = await redeem(flow, code);
+        setCommitGuard(null);
+        expect(result.kind === 'outcome' && result.startOver).toBe(true);
+        expect(result.kind === 'outcome' && kindOf(result.outcome)).toBe('problem');
+        expect(device.keychain.has(CODE_PENDING_KEY)).toBe(false);
     });
 
     it('5 wrong tries, then `too_many`: the request is dead and starts over', async () => {

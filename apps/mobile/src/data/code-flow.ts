@@ -279,7 +279,9 @@ export function createCodeFlow(deps: CodeFlowDeps): CodeFlow {
                         return result;
                     },
                 });
-                const startOver = outcome.kind === 'problem' && codeRefusal(outcome.problem).startOver;
+                // A refusal after the server used the code up (a build's commit guard saying no to the workspace) leaves the
+                // request dead too: the form must ask for a new code, not offer the one that is gone.
+                const startOver = outcome.kind === 'problem' && (used || codeRefusal(outcome.problem).startOver);
                 if (used || startOver) {
                     await remove();
                 }
