@@ -6,6 +6,7 @@ import {
     BrokerError,
     type BrokerConnection,
     decideApproval,
+    loadApprovalDetail,
     loadWaiting,
     readWaiting,
     type WaitingApproval,
@@ -111,5 +112,22 @@ describe('the answers', () => {
     it('says the status when the answer is not the broker’s JSON (an Access page, say)', async () => {
         const { conn } = connection(() => new Response('<html>login</html>', { status: 403 }));
         await expect(loadWaiting(conn)).rejects.toMatchObject({ status: 403, message: 'The broker answered 403.' });
+    });
+});
+
+describe('an approval’s whole request', () => {
+    it('is read with its folder, and refused when it is not the broker’s', async () => {
+        const detail = {
+            id: 9,
+            task: 't-4',
+            tool: 'Bash',
+            cwd: '/work/app',
+            input: '{\n  "command": "rm -rf ./build"\n}',
+        };
+        const { conn, calls } = connection(() => json(detail));
+        await expect(loadApprovalDetail(conn, 9)).resolves.toEqual(detail);
+        expect(calls[0]?.url).toBe('https://factory.example/api/approval?id=9');
+        const bad = connection(() => json({ id: 9, task: 't-4', tool: 'Bash', input: '{}' }));
+        await expect(loadApprovalDetail(bad.conn, 9)).rejects.toThrow(TypeError);
     });
 });

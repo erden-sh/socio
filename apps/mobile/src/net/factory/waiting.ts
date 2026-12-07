@@ -171,6 +171,38 @@ async function call(
     return answer;
 }
 
+/** The whole request behind a pending approval (`GET /api/approval?id=`): nothing clipped, with its folder. */
+export interface ApprovalDetail {
+    readonly id: number;
+    readonly task: string;
+    readonly tool: string;
+    /** The folder the request acts in. */
+    readonly cwd: string;
+    /** The request's input as the broker prints it, whole. */
+    readonly input: string;
+}
+
+export function readApprovalDetail(raw: unknown): ApprovalDetail {
+    if (!isRecord(raw)) {
+        throw new TypeError("The broker's approval isn't an object.");
+    }
+    return {
+        id: num(raw.id, 'approval id'),
+        task: str(raw.task, 'task'),
+        tool: str(raw.tool, 'tool'),
+        cwd: str(raw.cwd, 'folder'),
+        input: str(raw.input, 'input'),
+    };
+}
+
+export async function loadApprovalDetail(
+    connection: BrokerConnection,
+    id: number,
+    signal?: AbortSignal,
+): Promise<ApprovalDetail> {
+    return readApprovalDetail(await call(connection, 'GET', `/api/approval?id=${id}`, undefined, signal));
+}
+
 export async function loadWaiting(connection: BrokerConnection, signal?: AbortSignal): Promise<WaitingList> {
     return readWaiting(await call(connection, 'GET', '/api/waiting', undefined, signal));
 }

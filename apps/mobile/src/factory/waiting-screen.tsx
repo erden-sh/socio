@@ -1,11 +1,13 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { View } from 'react-native';
 
 import {
     acknowledgeResult,
     answerQuestion,
     type BrokerConnection,
+    type ApprovalDetail,
     decideApproval,
+    loadApprovalDetail,
     type WaitingItem,
 } from '../net/factory/waiting';
 import { Banner, Button, Field, Screen, Text, usePullToRefresh } from '../ui';
@@ -92,6 +94,7 @@ function WaitingCard({
         setBusy(false);
         await done();
     };
+    const detail = useApprovalDetail(connection, item);
     const left = item.type === 'approval' ? timeLeft(item.expiresIn) : null;
     return (
         <View
@@ -107,13 +110,23 @@ function WaitingCard({
                     Failed
                 </Text>
             ) : null}
-            <Text>{item.text}</Text>
-            {item.more ? (
-                <Text variant="meta">
-                    {item.type === 'approval'
-                        ? 'This request is too long to show here, so it can only be denied for now.'
-                        : 'This is clipped; the rest is not shown here yet.'}
+            {detail.kind === 'ready' ? (
+                <>
+                    <Text variant="meta">Folder</Text>
+                    <Text mono>{detail.detail.cwd}</Text>
+                    <Text variant="meta">{detail.detail.tool}</Text>
+                    <Text mono>{detail.detail.input}</Text>
+                </>
+            ) : (
+                <Text>{item.text}</Text>
+            )}
+            {detail.kind === 'failed' ? (
+                <Text tone="destructive" variant="meta">
+                    The full request could not be loaded, so it can only be denied. {detail.message}
                 </Text>
+            ) : null}
+            {item.more && item.type !== 'approval' ? (
+                <Text variant="meta">This is clipped; the rest is not shown here yet.</Text>
             ) : null}
             {problem === null ? null : <Banner tone="error">{problem}</Banner>}
             {item.type === 'approval' ? (
@@ -122,7 +135,7 @@ function WaitingCard({
                         label="Approve"
                         icon="circle-check"
                         busy={busy}
-                        disabled={item.more}
+                        disabled={detail.kind !== 'ready'}
                         onPress={() => void run(() => decideApproval(connection, item, 'allow'))}
                     />
                     <Button
@@ -159,4 +172,32 @@ function WaitingCard({
             ) : null}
         </View>
     );
+}
+
+type DetailState =
+    | { readonly kind: 'none' }
+    | { readonly kind: 'loading' }
+    | { readonly kind: 'ready'; readonly detail: ApprovalDetail }
+    | { readonly kind: 'failed'; readonly message: string };
+
+/** An approval's whole request and folder, read before it can be approved; other items have none. */
+function useApprovalDetail(connection: BrokerConnection, item: WaitingItem): DetailState {
+    const id = item.type === 'approval' ? item.id : null;
+    const [state, setState] = useState<DetailState>(id === null ? { kind: 'none' } : { kind: 'loading' });
+    useEffect(() => {
+        if (id === null) {
+            return;
+        }
+        const abort = new AbortController();
+        loadApprovalDetail(connection, id, abort.signal).then(
+            (detail) => setState({ kind: 'ready', detail }),
+            (error: unknown) => {
+                if (!abort.signal.aborted) {
+                    setState({ kind: 'failed', message: error instanceof Error ? error.message : '' });
+                }
+            },
+        );
+        return () => abort.abort();
+    }, [connection, id]);
+    return state;
 }
