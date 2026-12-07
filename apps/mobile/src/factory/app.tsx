@@ -1,6 +1,7 @@
 import { createStaticNavigation } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import * as SplashScreen from 'expo-splash-screen';
+import { useEffect } from 'react';
 import { Platform } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
@@ -15,6 +16,7 @@ import { hasLiquidGlass } from '../ui';
 
 import { ChatScreen } from './chat-screen';
 import { FactoryHome } from './factory-home';
+import { FactoryGate } from './sign-in';
 
 import '../../global.css';
 
@@ -46,11 +48,17 @@ SplashScreen.preventAutoHideAsync().catch(() => {});
 
 export function FactoryApp() {
     const scheme = useScheme();
+    // The splash stays until the first frame: the gate draws its own state at once.
+    useEffect(() => {
+        void SplashScreen.hideAsync();
+    }, []);
     return (
         <GestureHandlerRootView style={{ flex: 1 }}>
             <KeyboardProvider>
                 <SafeAreaProvider>
-                    <Navigation theme={THEMES[scheme]} onReady={() => void SplashScreen.hideAsync()} />
+                    <FactoryGate>
+                        <Navigation theme={THEMES[scheme]} />
+                    </FactoryGate>
                     <SystemBars />
                 </SafeAreaProvider>
             </KeyboardProvider>

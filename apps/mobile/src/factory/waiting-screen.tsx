@@ -12,7 +12,7 @@ import {
 } from '../net/factory/waiting';
 import { Banner, Button, Field, Screen, Text, usePullToRefresh } from '../ui';
 
-import { currentConnection } from './connection';
+import { useConnection } from './connection';
 import { useWaiting } from './use-waiting';
 import { ago, groupWaiting, NOTHING_WAITING, SIGN_IN_NEEDED, sourceLine, timeLeft } from './waiting-view';
 
@@ -23,7 +23,7 @@ import { ago, groupWaiting, NOTHING_WAITING, SIGN_IN_NEEDED, sourceLine, timeLef
 const EDGES = ['right', 'bottom', 'left'] as const;
 
 export function WaitingScreen({ header }: { readonly header?: ReactNode }) {
-    const connection = currentConnection();
+    const connection = useConnection();
     return connection === null ? (
         <Screen testID="waiting-screen" edges={EDGES} centered>
             {header}

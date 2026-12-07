@@ -1,0 +1,133 @@
+import type { FetchFunction } from '../fetch-function';
+
+// The factory app's transport through its signed-in web view. Cloudflare Access's cookie is HttpOnly,
+// so no script (and no JavaScript fetch) can read it; the web view that did the Access login holds it,
+// with the broker's own session cookie. So the app's requests run *inside* that web view, same-origin,
+// and the answers come back by message. The browser adds the cookies and the right `Origin` itself.
+// This file is the protocol only (no React Native), so Node tests hold it:
+// - `fetch` is the app's `FetchFunction`: it runs `window.__factoryFetch(id, url, init)` in the page
+//   (`run` injects the script) and resolves when `receive` gets that id's message back;
+// - the page's helper is `PAGE_SCRIPT`, injected before the page's own content loads;
+// - a request the page can't take (the Access login page is showing) fails at once, never hangs.
+
+/** The helper the web view defines in the broker's page; it answers through ReactNativeWebView. */
+export const PAGE_SCRIPT = `
+(function () {
+  var post = function (message) { window.ReactNativeWebView.postMessage(JSON.stringify(message)); };
+  window.__factoryFetch = function (id, url, init) {
+    fetch(url, Object.assign({}, init, { credentials: 'same-origin', redirect: 'manual' }))
+      .then(function (response) {
+        if (response.type === 'opaqueredirect') { post({ id: id, error: 'redirected' }); return; }
+        return response.text().then(function (body) { post({ id: id, status: response.status, body: body }); });
+      })
+      .catch(function (error) { post({ id: id, error: String(error && error.message || error) }); });
+  };
+  true;
+})();
+true;
+`;
+
+/** Headers a page may not set (the browser adds its own), left out of what is sent in. */
+const BROWSER_OWN = new Set(['origin', 'cookie', 'host', 'content-length']);
+
+export class BridgeError extends Error {
+    constructor(message: string) {
+        super(message);
+        this.name = 'BridgeError';
+    }
+}
+
+interface Pending {
+    readonly resolve: (response: Response) => void;
+    readonly reject: (error: Error) => void;
+    readonly timer: ReturnType<typeof setTimeout>;
+}
+
+export interface Bridge {
+    readonly fetch: FetchFunction;
+    /** One message from the page (`onMessage`'s data); anything that isn't an answer is ignored. */
+    readonly receive: (data: string) => void;
+    /** Fails every request still waiting, as when the page navigates away. */
+    readonly rejectAll: (reason: string) => void;
+}
+
+/** `run` injects a script into the page; false means there is no page to run it in. */
+export function createBridge(run: (script: string) => boolean, timeoutMs = 30_000): Bridge {
+    const pending = new Map<string, Pending>();
+    let next = 0;
+    const settle = (id: string) => {
+        const entry = pending.get(id);
+        if (entry !== undefined) {
+            clearTimeout(entry.timer);
+            pending.delete(id);
+        }
+        return entry;
+    };
+    return {
+        fetch: (url, init) =>
+            new Promise<Response>((resolve, reject) => {
+                next += 1;
+                const id = `r${next}`;
+                const headers: Record<string, string> = {};
+                for (const [name, value] of Object.entries(
+                    Object.fromEntries(new Headers(init.headers ?? undefined)),
+                )) {
+                    if (!BROWSER_OWN.has(name.toLowerCase())) {
+                        headers[name] = value;
+                    }
+                }
+                const request = {
+                    method: init.method ?? 'GET',
+                    headers,
+                    ...(typeof init.body === 'string' ? { body: init.body } : {}),
+                };
+                const timer = setTimeout(() => {
+                    settle(id);
+                    reject(new BridgeError('The factory did not answer in time.'));
+                }, timeoutMs);
+                pending.set(id, { resolve, reject, timer });
+                init.signal?.addEventListener('abort', () => {
+                    if (settle(id) !== undefined) {
+                        reject(new BridgeError('The request was canceled.'));
+                    }
+                });
+                const script = `window.__factoryFetch ? window.__factoryFetch(${JSON.stringify(id)}, ${JSON.stringify(url)}, ${JSON.stringify(request)}) : window.ReactNativeWebView.postMessage(${JSON.stringify(JSON.stringify({ id, error: 'not-ready' }))}); true;`;
+                if (!run(script)) {
+                    settle(id);
+                    reject(new BridgeError('The sign-in page is not ready.'));
+                }
+            }),
+        receive: (data) => {
+            let message: unknown;
+            try {
+                message = JSON.parse(data);
+            } catch {
+                return;
+            }
+            if (
+                typeof message !== 'object' ||
+                message === null ||
+                !('id' in message) ||
+                typeof message.id !== 'string'
+            ) {
+                return;
+            }
+            const entry = settle(message.id);
+            if (entry === undefined) {
+                return;
+            }
+            if ('error' in message && typeof message.error === 'string') {
+                entry.reject(new BridgeError(`The factory could not be reached (${message.error}).`));
+            } else if ('status' in message && typeof message.status === 'number' && 'body' in message) {
+                // A Response with a body-less status (204, 304) takes none.
+                const bodyless = message.status === 204 || message.status === 304;
+                entry.resolve(new Response(bodyless ? null : String(message.body), { status: message.status }));
+            }
+        },
+        rejectAll: (reason) => {
+            for (const id of [...pending.keys()]) {
+                settle(id)?.reject(new BridgeError(reason));
+            }
+        },
+    };
+}
