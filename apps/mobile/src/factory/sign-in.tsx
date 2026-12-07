@@ -32,6 +32,8 @@ const HEADERS = { 'x-factory-client': CLIENT_NAME };
 export function FactoryGate({ children }: { readonly children: ReactNode }) {
     const insets = useSafeAreaInsets();
     const [state, setState] = useState<SessionState>({ kind: 'checking' });
+    // A new key is a new web view: Android cannot reuse one whose renderer has exited, so recovery replaces it.
+    const [generation, setGeneration] = useState(0);
     const [bridge] = useState(() =>
         createBridge((script) => {
             page.view?.injectJavaScript(script);
@@ -65,7 +67,7 @@ export function FactoryGate({ children }: { readonly children: ReactNode }) {
     const restart = () => {
         bridge.rejectAll('The page stopped.');
         setState({ kind: 'checking' });
-        page.view?.reload();
+        setGeneration((count) => count + 1);
     };
     const onLoadEnd = (url: string) => {
         if (onBrokerHost(url)) {
@@ -96,6 +98,7 @@ export function FactoryGate({ children }: { readonly children: ReactNode }) {
                 </View>
             )}
             <WebView
+                key={generation}
                 ref={(view) => {
                     page.view = view;
                 }}
@@ -104,7 +107,7 @@ export function FactoryGate({ children }: { readonly children: ReactNode }) {
                 onMessage={(event: WebViewMessageEvent) => bridge.receive(event.nativeEvent.data)}
                 onLoadStart={() => bridge.rejectAll('The page changed.')}
                 // The OS can end the web view's renderer while the app is away: nothing there answers any more,
-                // so requests fail now, the page loads again, and the screens wait for the probe before returning.
+                // so requests fail now, a new web view replaces it, and the screens wait for the probe before returning.
                 onContentProcessDidTerminate={restart}
                 onRenderProcessGone={restart}
                 onLoadEnd={(event) => onLoadEnd(event.nativeEvent.url)}
