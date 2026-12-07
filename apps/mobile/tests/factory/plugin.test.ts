@@ -7,58 +7,74 @@ import { createPluginState, pluginGuard, pluginState } from '../../src/factory/p
 import { scannedLinkOpener } from '../../src/factory/scanned-link';
 import type { AuthedFetch } from '../../src/net/authed-fetch';
 import { AbortedError, NetworkError } from '../../src/net/errors';
-import { checkFactoryPlugin, FACTORY_PLUGIN_STATUS_PATH } from '../../src/net/factory/plugin';
+import { checkFactoryPlugin, FACTORY_PLUGIN_ID, pluginsOf, WORKSPACE_VIEW_PATH } from '../../src/net/factory/plugin';
 import type { StagedSignIn } from '../../src/net/sign-in';
 
+const view = (plugins: unknown) => JSON.stringify({ user: { id: 'u' }, conversations: [], plugins });
 const reply =
-    (status: number): AuthedFetch =>
+    (status: number, body = '{}'): AuthedFetch =>
     () =>
-        Promise.resolve(new Response('{}', { status }));
+        Promise.resolve(new Response(body, { status }));
+const stalled: AuthedFetch = (_path, init) =>
+    new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new AbortedError('https://w.example', undefined)));
+    });
 
 describe('the Factory plugin check', () => {
-    it('asks the one status route, by GET', async () => {
+    it('reads the person’s own workspace view, by GET', async () => {
         const seen: Array<{ path: string; method: string | undefined }> = [];
         const request: AuthedFetch = (path, init) => {
             seen.push({ path, method: init?.method });
-            return Promise.resolve(new Response('{}', { status: 200 }));
+            return Promise.resolve(new Response(view([{ id: 'factory' }]), { status: 200 }));
         };
         expect(await checkFactoryPlugin(request)).toBe('found');
-        expect(seen).toEqual([{ path: FACTORY_PLUGIN_STATUS_PATH, method: 'GET' }]);
-        expect(FACTORY_PLUGIN_STATUS_PATH).toBe('/api/plugins/factory/data/status');
-        // A plugin data route (src/server/plugins/routes.ts), never the admin-only rest of /api/plugins.
-        expect(FACTORY_PLUGIN_STATUS_PATH).toMatch(/^\/api\/plugins\/[^/]+\/data\//);
+        expect(seen).toEqual([{ path: WORKSPACE_VIEW_PATH, method: 'GET' }]);
+        expect(WORKSPACE_VIEW_PATH).toBe('/api/workspace');
+        expect(FACTORY_PLUGIN_ID).toBe('factory');
     });
 
-    it('says missing for a 404 and for a 403 (the server answers 403 for a plugin that is not installed too)', async () => {
-        expect(await checkFactoryPlugin(reply(404))).toBe('missing');
-        expect(await checkFactoryPlugin(reply(403))).toBe('missing');
+    it('found when the list has Factory among others; missing when it has not, or lists none', async () => {
+        expect(
+            await checkFactoryPlugin(reply(200, view([{ id: 'calendar' }, { id: 'factory', mode: 'service' }]))),
+        ).toBe('found');
+        expect(await checkFactoryPlugin(reply(200, view([{ id: 'calendar' }])))).toBe('missing');
+        expect(await checkFactoryPlugin(reply(200, view([])))).toBe('missing');
+        // A plugin whose id merely contains the word is not it.
+        expect(await checkFactoryPlugin(reply(200, view([{ id: 'factory-tools' }])))).toBe('missing');
     });
 
-    it('can’t-say answers are failed, never missing: server errors, other statuses, offline', async () => {
-        for (const status of [401, 429, 500, 502, 503]) {
-            expect(await checkFactoryPlugin(reply(status))).toBe('failed');
+    it('an answer that is not a workspace view with a plugin list is failed, never missing', async () => {
+        for (const body of ['not json', '{}', '[]', 'null', JSON.stringify({ plugins: 'factory' }), '']) {
+            expect(await checkFactoryPlugin(reply(200, body))).toBe('failed');
+        }
+    });
+
+    it('can’t-say answers are failed, never missing: any non-200 status, offline', async () => {
+        for (const status of [401, 403, 404, 429, 500, 502, 503]) {
+            expect(await checkFactoryPlugin(reply(status, view([{ id: 'factory' }])))).toBe('failed');
         }
         const offline: AuthedFetch = () => Promise.reject(new NetworkError('https://w.example', new Error('down')));
         expect(await checkFactoryPlugin(offline)).toBe('failed');
     });
 
     it('a stalled answer is failed after the timeout, not missing', async () => {
-        const stalled: AuthedFetch = (_path, init) =>
-            new Promise((_resolve, reject) => {
-                init?.signal?.addEventListener('abort', () => reject(new AbortedError('https://w.example', undefined)));
-            });
         expect(await checkFactoryPlugin(stalled, undefined, 20)).toBe('failed');
     });
 
     it('the person going back rejects with AbortedError', async () => {
-        const stalled: AuthedFetch = (_path, init) =>
-            new Promise((_resolve, reject) => {
-                init?.signal?.addEventListener('abort', () => reject(new AbortedError('https://w.example', undefined)));
-            });
         const back = new AbortController();
         const pending = checkFactoryPlugin(stalled, back.signal, 5000);
         back.abort();
         await expect(pending).rejects.toBeInstanceOf(AbortedError);
+    });
+
+    it('reads the plugin ids from the list, ignoring entries without one', () => {
+        expect(pluginsOf({ plugins: [{ id: 'a' }, { name: 'x' }, null, 4, { id: 7 }, { id: 'b' }] })).toEqual([
+            'a',
+            'b',
+        ]);
+        expect(pluginsOf({ plugins: 'a' })).toBeNull();
+        expect(pluginsOf(null)).toBeNull();
     });
 });
 
@@ -116,24 +132,21 @@ describe('the QR scanner’s hand-off', () => {
     });
 });
 
-describe('the server’s plugin routes, read as the app depends on them', () => {
-    // A source check, not a run of the router: the router is the server's own, outside this app.
-    const routes = readFileSync(join(__dirname, '../../../../src/server/plugins/routes.ts'), 'utf8');
+describe('the server’s workspace view, read as the app depends on it', () => {
+    // A source check, not a run of the server: the view and the plugin service are the server's own, outside this app.
+    const read = (path: string) => readFileSync(join(__dirname, '../../../../', path), 'utf8');
 
-    it('mounts a plugin’s data routes at /plugins/:id/data/*, answering 403 and 404 as the check reads them', () => {
-        expect(routes).toContain("app.all('/plugins/:id/data/*'");
-        expect(routes).toContain("code: 'plugins.use_forbidden' }, 403");
-        expect(routes).toContain("code: 'plugins.no_data_routes' }, 404");
-        expect(
-            FACTORY_PLUGIN_STATUS_PATH.replace('/api', '').replace(
-                /^\/plugins\/[^/]+\/data\/.*$/,
-                '/plugins/:id/data/*',
-            ),
-        ).toBe('/plugins/:id/data/*');
+    it('lists, in the workspace view, the installed plugins this person may open', () => {
+        expect(read('src/server/workspace/views.ts')).toContain('plugins: sources.plugins.launcher(user)');
+        expect(read('src/server/composition/workspace.ts')).toContain(
+            'plugins: { launcher: (person) => plugins().launcher(person) }',
+        );
     });
 
-    it('keeps the rest of /plugins for admins, which a member’s check must never reach', () => {
-        expect(routes).toContain("app.use('/plugins', requireAdmin);");
-        expect(routes).toContain('Everything but launch, data and actor is the admin');
+    it('lists service plugins too, by audience, not only the bundled ones', () => {
+        const service = read('src/server/plugins/service.ts');
+        expect(service).toContain('launcher(person: User): PluginLauncherEntry[]');
+        expect(service).toContain('.filter((row) => this.mayUse(row, person))');
+        expect(service).toContain("row.mode === 'bundled' ? '' : this.origin(row.id)");
     });
 });

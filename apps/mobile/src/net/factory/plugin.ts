@@ -1,25 +1,30 @@
 import type { AuthedFetch } from '../authed-fetch';
 import { AbortedError } from '../errors';
-import { readText } from '../read-body';
+import { readJson, readText } from '../read-body';
 
 // Whether a Socio workspace has the Factory plugin, asked of the signed-in session right after sign-in
 // and before anything is kept on the phone (the factory variant only; nothing in Socio's build imports
 // it). It runs under Node in tests, so it loads no React Native package.
 //
-// The route is a plugin data route (the server mounts those at /api/plugins/:id/data/*, open to anyone in the
-// plugin's audience; every other /api/plugins path is the admin's, src/server/plugins/routes.ts). The plugin's own
-// path under data/ is not agreed with it yet: the one constant below is the only place it is named.
+// The answer is the workspace view the app's own shell reads (`GET /api/workspace`, src/server/workspace/views.ts):
+// its `plugins` lists the installed, enabled plugins this person may open, by audience, service plugins included
+// (PluginService.launcher). Any signed-in member may ask, and the plugin needs to expose nothing: Factory is there
+// when its id is listed. (A plugin data route would not do: the server serves those for bundled plugins only, and
+// answers 403 for one that is not installed.) The path and the plugin's id are the two constants below.
 
-/** The plugin's status route on the workspace's server (the Socio server's plugin data surface). */
-export const FACTORY_PLUGIN_STATUS_PATH = '/api/plugins/factory/data/status';
+/** The workspace view, where the person's plugins are listed. */
+export const WORKSPACE_VIEW_PATH = '/api/workspace';
+
+/** The Factory plugin's id in the workspace's plugin list. */
+export const FACTORY_PLUGIN_ID = 'factory';
 
 /**
  * What the check found.
- * - `found`: the plugin answered (200).
- * - `missing`: no Factory for this person here: the server answers 403 `plugins.use_forbidden` both for a plugin that
- *   is not installed and for one this person is outside the audience of (so as to say no more than a 404 would), and
- *   404 for a plugin with no data routes. They can't be told apart, so they are one result.
- * - `failed`: nothing could be said: offline, a timeout, a server error, anything else. Never "missing".
+ * - `found`: the person's plugin list has Factory.
+ * - `missing`: the list was read and has no Factory: not installed, not enabled, or not open to this person (the
+ *   server lists only what the person may open, so these look the same).
+ * - `failed`: nothing could be said: offline, a timeout, a server error, an answer that isn't the workspace view.
+ *   Never "missing".
  */
 export type PluginCheck = 'found' | 'missing' | 'failed';
 
@@ -65,21 +70,48 @@ export async function checkFactoryPlugin(
 async function ask(request: AuthedFetch, signal: AbortSignal): Promise<PluginCheck> {
     let answer: Response;
     try {
-        answer = await request(FACTORY_PLUGIN_STATUS_PATH, { method: 'GET', signal });
+        answer = await request(WORKSPACE_VIEW_PATH, { method: 'GET', signal });
     } catch (error) {
         if (error instanceof AbortedError) {
             throw error;
         }
         return 'failed';
     }
-    // The body isn't needed; reading it frees the connection. A body that can't be read changes nothing.
-    await readText(answer, signal).catch((error: unknown) => {
+    if (answer.status !== 200) {
+        // The body isn't needed; reading it frees the connection. A body that can't be read changes nothing.
+        await readText(answer, signal).catch((error: unknown) => {
+            if (error instanceof AbortedError) {
+                throw error;
+            }
+        });
+        return 'failed';
+    }
+    let body: unknown;
+    try {
+        body = await readJson(answer, signal);
+    } catch (error) {
         if (error instanceof AbortedError) {
             throw error;
         }
-    });
-    if (answer.status === 200) {
-        return 'found';
+        return 'failed';
     }
-    return answer.status === 404 || answer.status === 403 ? 'missing' : 'failed';
+    return pluginsOf(body) === null
+        ? 'failed'
+        : pluginsOf(body)?.includes(FACTORY_PLUGIN_ID) === true
+          ? 'found'
+          : 'missing';
+}
+
+/** The ids in the workspace view's `plugins` list, or null when the answer isn't a workspace view with one. */
+export function pluginsOf(view: unknown): readonly string[] | null {
+    if (typeof view !== 'object' || view === null || !('plugins' in view) || !Array.isArray(view.plugins)) {
+        return null;
+    }
+    const ids: string[] = [];
+    for (const entry of view.plugins as unknown[]) {
+        if (typeof entry === 'object' && entry !== null && 'id' in entry && typeof entry.id === 'string') {
+            ids.push(entry.id);
+        }
+    }
+    return ids;
 }
