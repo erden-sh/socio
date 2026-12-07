@@ -29,9 +29,20 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+## v0.63.0 (2026-12-07)
+
+Dataset views on the web can now show and edit people and files: pick a person from the workspace directory, and add, view and remove files in a cell. This is still behind the dataset-views dev flag, so most workspaces see no change.
+
+- People and files in dataset views (CB-451)
+
 ### New
 
 - **People and files in dataset views on the web (CB-451, behind the `dataset-views` dev flag).** A person or people cell, a person filter and the new-row form pick from the workspace's directory as you type, a page at a time; a deactivated person is shown as such and never offered, and an id nobody has reads "Unknown person". A file cell shows its files by name and type, images with a small picture, and opens them through the dataset's download route. Where the rows can be edited, files are added from the file picker or by dropping them, with their progress shown, and removed one by one; a file that is too large, of a type datasets don't take, or one upload too many is told by name.
+
+### Upgrading
+
+- **Dashboards.** Dashboards migrations 1 and 2 (expand only) add the `dashboards`, `dashboard_versions` and `dashboard_state` tables, and the `updatedVia` and `savedVia` columns on the first two. They run at startup on every site, whatever the flags. The release before runs on both; no setting to apply.
+- **Plugin grants.** Data migration 22 (expand only) adds the `data_plugin_grants` table and its two indexes. No older build reads or writes it. The release before runs on both; no setting to apply.
 
 ## v0.62.0 (2026-12-04)
 
