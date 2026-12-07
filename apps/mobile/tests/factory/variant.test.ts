@@ -1,11 +1,15 @@
-import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, relative, sep } from 'node:path';
 
 import type { ConfigContext } from 'expo/config';
+import { compileModsAsync, type ConfigPlugin, withEntitlementsPlist, withPlugins } from 'expo/config-plugins';
 import { describe, expect, it } from 'vitest';
 
 import appConfig from '../../app.config';
+import withSocialSignIn from '../../plugins/social-sign-in';
 import { appVariant, socioVariant, VARIANTS } from '../../variant';
+import { parseImports, PLATFORM_EXTENSION_ORDER, resolveRelative } from '../../vendor/t3code/dependency-graph';
 
 // The Factory app (memos/FACTORY-MOBILE-APP.md) is a variant of this codebase, not a fork.
 // It is compiled into its own build alone and takes nothing of Socio's identity.
@@ -62,13 +66,53 @@ describe('the factory variant', () => {
     });
 });
 
+/** The files outside the factory folders that load one, by any syntax (import, import(), require()), as `file: specifier`. */
+function factoryImporters(sourceRoot: string): string[] {
+    const order = PLATFORM_EXTENSION_ORDER.ios;
+    const factoryDirs = [join(sourceRoot, 'factory') + sep, join(sourceRoot, 'net/factory') + sep];
+    const found: string[] = [];
+    for (const file of files(sourceRoot).filter((name) => /\.tsx?$/.test(name))) {
+        if (factoryDirs.some((dir) => file.startsWith(dir))) {
+            continue;
+        }
+        for (const { specifier } of parseImports(readFileSync(file, 'utf8'), file)) {
+            const target = resolveRelative(sourceRoot, file, specifier, order);
+            if (target !== null && factoryDirs.some((dir) => target.startsWith(dir))) {
+                found.push(`${relative(sourceRoot, file)}: ${specifier}`);
+            }
+        }
+    }
+    return found.sort();
+}
+
 describe('the factory screens stay out of Socio’s builds', () => {
-    it('is imported only by the factory entry, which index.ts reaches through src/entry', () => {
-        const importers = files(join(root, 'src'))
-            .filter((file) => /\.tsx?$/.test(file) && !relative(join(root, 'src'), file).startsWith('factory'))
-            .filter((file) => /from '(\.\.?\/)+(factory|net\/factory)(\/|')/.test(readFileSync(file, 'utf8')));
-        expect(importers.map((file) => relative(root, file))).toEqual([]);
-        expect(readFileSync(join(root, 'src/entry.ts'), 'utf8')).not.toContain("from './factory");
+    it('are loaded by nothing outside the factory folders, whatever the syntax', () => {
+        const dir = mkdtempSync(join(tmpdir(), 'factory-boundary-'));
+        try {
+            mkdirSync(join(dir, 'factory'));
+            mkdirSync(join(dir, 'screens'));
+            writeFileSync(join(dir, 'factory/waiting-screen.ts'), 'export const x = 1;\n');
+            const loaders = {
+                'screens/a.ts': "import { x } from '../factory/waiting-screen';\nexport const a = x;\n",
+                'screens/b.ts': "export const b = () => import('../factory/waiting-screen');\n",
+                'screens/c.ts': "export const c = () => require('../factory/waiting-screen');\n",
+                'screens/d.ts': "import type { x } from '../factory/waiting-screen';\nexport type D = typeof x;\n",
+            };
+            for (const [name, text] of Object.entries(loaders)) {
+                writeFileSync(join(dir, name), text);
+            }
+            expect(factoryImporters(dir)).toEqual([
+                'screens/a.ts: ../factory/waiting-screen',
+                'screens/b.ts: ../factory/waiting-screen',
+                'screens/c.ts: ../factory/waiting-screen',
+            ]);
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    it('are loaded by nothing in the app’s own source, and index.ts reaches the root through src/entry', () => {
+        expect(factoryImporters(join(root, 'src'))).toEqual([]);
         expect(readFileSync(join(root, 'index.ts'), 'utf8')).toContain("from './src/entry'");
     });
 
@@ -77,5 +121,42 @@ describe('the factory screens stay out of Socio’s builds', () => {
         expect(metro).toContain("process.env.APP_VARIANT === 'factory'");
         expect(metro).toContain("'./src/factory/entry'");
         expect(metro).toContain('cacheVersion');
+    });
+});
+
+describe('the factory build’s entitlements', () => {
+    const addApple: ConfigPlugin = (config) =>
+        withEntitlementsPlist(config, (next) => {
+            next.modResults['com.apple.developer.applesignin'] = ['Default'];
+            return next;
+        });
+    const entitlements = async (variant: 'factory' | 'production') => {
+        const projectRoot = mkdtempSync(join(tmpdir(), 'factory-entitlements-'));
+        try {
+            // The social sign-in plugin is listed first, as app.config.ts does, so its strip runs last.
+            const config = withPlugins(
+                {
+                    name: 'x',
+                    slug: 'x',
+                    ios: { bundleIdentifier: 'com.example.x' },
+                    _internal: { projectRoot },
+                },
+                [[withSocialSignIn, { variant, clientId: null }], addApple],
+            );
+            const compiled = await compileModsAsync(config, {
+                projectRoot,
+                platforms: ['ios'],
+                introspect: true,
+                assertMissingModProviders: false,
+            });
+            return (compiled._internal?.modResults?.ios?.entitlements ?? {}) as Record<string, unknown>;
+        } finally {
+            rmSync(projectRoot, { recursive: true, force: true });
+        }
+    };
+
+    it('carry no Sign in with Apple, which production keeps', async () => {
+        expect(await entitlements('factory')).not.toHaveProperty('com.apple.developer.applesignin');
+        expect(await entitlements('production')).toHaveProperty('com.apple.developer.applesignin');
     });
 });

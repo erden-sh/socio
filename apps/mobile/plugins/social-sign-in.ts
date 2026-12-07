@@ -92,7 +92,8 @@ const withSocialSignIn: ConfigPlugin<{ variant: VariantName; clientId: string | 
     { variant, clientId },
 ) => {
     const next = withGoogleSignIn(config, { clientId });
-    return variant === 'development' ? withoutAppleSignIn(next) : next;
+    // The Factory build has no Sign in with Apple yet either (its own App ID may lack the capability).
+    return variant === 'development' || variant === 'factory' ? withoutAppleSignIn(next) : next;
 };
 
 export default withSocialSignIn;
