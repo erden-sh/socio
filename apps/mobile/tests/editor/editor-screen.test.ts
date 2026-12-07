@@ -19,7 +19,10 @@ const HEAVY = [/^@10play\/tentap-editor($|\/)/, /^react-native-webview($|\/)/, /
 
 const files = readdirSync(src, { recursive: true, encoding: 'utf8' })
     .filter((file) => /\.tsx?$/.test(file))
-    .map((file) => file.split(sep).join('/'));
+    .map((file) => file.split(sep).join('/'))
+    // The Factory app's own folders are in the factory build alone (tests/factory/variant.test.ts), which loads
+    // a WebView at launch for its sign-in; Socio's bundles hold none of them.
+    .filter((file) => !file.startsWith('factory/') && !file.startsWith('net/factory/'));
 
 describe("the page editor's WebView", () => {
     it('is locked down: only our document, nothing kept, no cookies, files or windows', () => {
