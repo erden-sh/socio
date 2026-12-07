@@ -1,4 +1,4 @@
-import { VARIANTS, type VariantName } from '../variant.ts';
+import { type SocioVariantName, VARIANTS } from '../variant.ts';
 
 // The link domain: each variant's
 // verified links and the system sign-in sheet's callback, all on one host that app.config.ts picks
@@ -23,7 +23,7 @@ import { VARIANTS, type VariantName } from '../variant.ts';
 // fails when they differ from shared's. The app's own code reads shared directly.
 export const LINK_HOST = 'link.socio.sh';
 export const LINK_STAGING_HOST = 'link-staging.socio.sh';
-export const VARIANT_LINK_PATHS: Readonly<Record<VariantName, string>> = {
+export const VARIANT_LINK_PATHS: Readonly<Record<SocioVariantName, string>> = {
     production: 'app',
     preview: 'preview',
     development: 'dev',
@@ -36,7 +36,7 @@ export const DEV_SCHEME_CALLBACK = `${VARIANTS.development.scheme}://auth-callba
 const HOST_NAME = /^(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/;
 
 /** The link host of `variant`'s build. Throws on a malformed SOCIO_LINK_HOST, or one set outside development. */
-export function linkHost(env: Record<string, string | undefined>, variant: VariantName): string {
+export function linkHost(env: Record<string, string | undefined>, variant: SocioVariantName): string {
     const value = env.SOCIO_LINK_HOST;
     if (value === undefined || value === '') {
         return variant === 'development' ? LINK_STAGING_HOST : LINK_HOST;
@@ -51,10 +51,10 @@ export function linkHost(env: Record<string, string | undefined>, variant: Varia
 }
 
 /** The path prefix `variant` claims on the link host, with both slashes: `/dev/`. */
-export const variantLinkPrefix = (variant: VariantName) => `/${VARIANT_LINK_PATHS[variant]}/`;
+export const variantLinkPrefix = (variant: SocioVariantName) => `/${VARIANT_LINK_PATHS[variant]}/`;
 
 /** iOS `associatedDomains` for `variant`, or none for a Personal Team build (it can't sign them). */
-export function associatedDomains(variant: VariantName, host: string, personalTeam: boolean): string[] {
+export function associatedDomains(variant: SocioVariantName, host: string, personalTeam: boolean): string[] {
     if (personalTeam) {
         return [];
     }
@@ -63,7 +63,7 @@ export function associatedDomains(variant: VariantName, host: string, personalTe
 }
 
 /** The Android intent filter that opens `variant`'s verified links: its own path prefix on `host` only. */
-export function appLinkIntentFilters(variant: VariantName, host: string) {
+export function appLinkIntentFilters(variant: SocioVariantName, host: string) {
     return [
         {
             action: 'VIEW',
@@ -80,7 +80,7 @@ export function appLinkIntentFilters(variant: VariantName, host: string) {
  * one; a preview or production Personal Team build gets none, since it has no associated domains
  * and may not use a custom scheme, so its sheet is unavailable.
  */
-export function sheetCallback(variant: VariantName, host: string, personalTeam: boolean): string | null {
+export function sheetCallback(variant: SocioVariantName, host: string, personalTeam: boolean): string | null {
     if (personalTeam) {
         return variant === 'development' ? DEV_SCHEME_CALLBACK : null;
     }

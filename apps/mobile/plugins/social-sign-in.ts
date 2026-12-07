@@ -20,6 +20,7 @@ import type { VariantName } from '../variant.ts';
 
 /** The variable each variant reads its iOS Google client id from; development reads none. */
 export const GOOGLE_IOS_CLIENT_ID_VARIABLES: Readonly<Record<VariantName, string | null>> = {
+    factory: null,
     production: 'SOCIO_GOOGLE_IOS_CLIENT_ID',
     preview: 'SOCIO_GOOGLE_IOS_PREVIEW_CLIENT_ID',
     development: null,

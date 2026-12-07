@@ -59,7 +59,7 @@ import {
 import { elementPath, lucideNode, TAB_ICONS, tabIconResource, vectorDrawable } from '../plugins/tab-icons';
 import { appTransportSecurity } from '../plugins/transport-security';
 import { tabDrawable, TAB_LUCIDE_ICONS } from '../src/navigation/tabs';
-import { VARIANTS, type VariantName } from '../variant';
+import { type SocioVariantName, VARIANTS, type VariantName } from '../variant';
 
 // The native build config. The XML files are
 // written by dangerous mods, which `expo config --type introspect` doesn't run, so their builders
@@ -68,7 +68,10 @@ import { VARIANTS, type VariantName } from '../variant';
 // read back from introspection, per variant.
 
 const app = join(import.meta.dirname, '..');
-const variants = Object.keys(VARIANTS) as VariantName[];
+// The Socio variants; the factory variant has its own tests (tests/factory-variant.test.ts).
+const variants = (Object.keys(VARIANTS) as VariantName[]).filter(
+    (name): name is SocioVariantName => name !== 'factory',
+);
 const require = createRequire(import.meta.url);
 const run = promisify(execFile);
 
@@ -217,7 +220,7 @@ describe("the debug build types' network security config", () => {
             rmSync(root, { recursive: true, force: true });
         });
 
-        const prebuild = async (variant: VariantName) => {
+        const prebuild = async (variant: SocioVariantName) => {
             const projectRoot = join(root, variant);
             const manifest = join(projectRoot, 'android/app/src/main/AndroidManifest.xml');
             mkdirSync(dirname(manifest), { recursive: true });
@@ -1283,8 +1286,8 @@ describe('the introspected Expo config', () => {
         expect(plugins).toEqual(expect.arrayContaining(['expo-sqlite', 'expo-secure-store', 'expo-system-ui']));
     });
 
-    const hostOf = (variant: VariantName) => (variant === 'development' ? LINK_STAGING_HOST : LINK_HOST);
-    const ownPrefix = (variant: VariantName) => `/${VARIANT_LINK_PATHS[variant]}/`;
+    const hostOf = (variant: SocioVariantName) => (variant === 'development' ? LINK_STAGING_HOST : LINK_HOST);
+    const ownPrefix = (variant: SocioVariantName) => `/${VARIANT_LINK_PATHS[variant]}/`;
 
     it.each(variants)('%s: iOS associates both services with the link host, and nothing else', (variant) => {
         const mode = variant === 'development' ? '?mode=developer' : '';

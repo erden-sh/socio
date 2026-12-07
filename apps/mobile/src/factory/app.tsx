@@ -1,0 +1,50 @@
+import { createStaticNavigation } from '@react-navigation/native';
+import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import * as SplashScreen from 'expo-splash-screen';
+import { Platform } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { KeyboardProvider } from 'react-native-keyboard-controller';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+
+import { page } from '../navigation/presets';
+import { applySystemColors } from '../theme/native-colors';
+import { navigationTheme } from '../theme/navigation-theme';
+import { useScheme } from '../theme/scheme';
+import { SystemBars } from '../theme/system-bars';
+
+import { WaitingScreen } from './waiting-screen';
+
+import '../../global.css';
+
+// The private Factory app's root (variant.ts `factory`; the owner's phone front end for the software
+// factory, memos/FACTORY-MOBILE-APP.md). It is compiled into the factory build alone: src/entry.ts
+// is replaced by src/factory/entry.ts when APP_VARIANT is factory (metro.config.js), so Socio's
+// bundles never contain this folder. It shares the theme and primitives with Socio, and opens no
+// Socio store, workspace or sign-in.
+
+const fonts = Platform.OS === 'ios' ? 'ios' : 'android';
+const THEMES = { light: navigationTheme('light', fonts), dark: navigationTheme('dark', fonts) };
+
+const Stack = createNativeStackNavigator({
+    screens: {
+        Waiting: { screen: WaitingScreen, options: page({ title: 'Waiting on you', header: 'large' }) },
+    },
+});
+const Navigation = createStaticNavigation(Stack);
+
+applySystemColors();
+SplashScreen.preventAutoHideAsync().catch(() => {});
+
+export function FactoryApp() {
+    const scheme = useScheme();
+    return (
+        <GestureHandlerRootView style={{ flex: 1 }}>
+            <KeyboardProvider>
+                <SafeAreaProvider>
+                    <Navigation theme={THEMES[scheme]} onReady={() => void SplashScreen.hideAsync()} />
+                    <SystemBars />
+                </SafeAreaProvider>
+            </KeyboardProvider>
+        </GestureHandlerRootView>
+    );
+}
