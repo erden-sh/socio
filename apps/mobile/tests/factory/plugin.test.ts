@@ -1,6 +1,10 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { describe, expect, it } from 'vitest';
 
 import { createPluginState, pluginGuard, pluginState } from '../../src/factory/plugin-gate';
+import { scannedLinkOpener } from '../../src/factory/scanned-link';
 import type { AuthedFetch } from '../../src/net/authed-fetch';
 import { AbortedError, NetworkError } from '../../src/net/errors';
 import { checkFactoryPlugin, FACTORY_PLUGIN_STATUS_PATH } from '../../src/net/factory/plugin';
@@ -20,12 +24,14 @@ describe('the Factory plugin check', () => {
         };
         expect(await checkFactoryPlugin(request)).toBe('found');
         expect(seen).toEqual([{ path: FACTORY_PLUGIN_STATUS_PATH, method: 'GET' }]);
-        expect(FACTORY_PLUGIN_STATUS_PATH).toBe('/api/plugins/factory/status');
+        expect(FACTORY_PLUGIN_STATUS_PATH).toBe('/api/plugins/factory/data/status');
+        // A plugin data route (src/server/plugins/routes.ts), never the admin-only rest of /api/plugins.
+        expect(FACTORY_PLUGIN_STATUS_PATH).toMatch(/^\/api\/plugins\/[^/]+\/data\//);
     });
 
-    it('says missing only for a 404, forbidden for a 403', async () => {
+    it('says missing for a 404 and for a 403 (the server answers 403 for a plugin that is not installed too)', async () => {
         expect(await checkFactoryPlugin(reply(404))).toBe('missing');
-        expect(await checkFactoryPlugin(reply(403))).toBe('forbidden');
+        expect(await checkFactoryPlugin(reply(403))).toBe('missing');
     });
 
     it('can’t-say answers are failed, never missing: server errors, other statuses, offline', async () => {
@@ -66,10 +72,8 @@ describe('the Factory plugin guard', () => {
     });
 
     it('stops a workspace without it: nobody is signed in, and the stop names the workspace', async () => {
-        for (const why of ['missing', 'forbidden'] as const) {
-            expect(await guard(why)(staged)).toEqual({ kind: 'not-signed-in', status: null, code: null });
-            expect(pluginState.get().status).toEqual({ kind: 'stopped', why, workspace: 'Ingenio' });
-        }
+        expect(await guard('missing')(staged)).toEqual({ kind: 'not-signed-in', status: null, code: null });
+        expect(pluginState.get().status).toEqual({ kind: 'stopped', workspace: 'Ingenio' });
     });
 
     it('a check that couldn’t answer refuses as unreachable, with no stop', async () => {
@@ -81,9 +85,55 @@ describe('the Factory plugin guard', () => {
         const state = createPluginState();
         const heard: number[] = [];
         state.subscribe(() => heard.push(state.get().resets));
-        state.set({ kind: 'stopped', why: 'missing', workspace: 'Ingenio' });
+        state.set({ kind: 'stopped', workspace: 'Ingenio' });
         state.reset();
         expect(state.get()).toEqual({ status: { kind: 'idle' }, resets: 1 });
         expect(heard).toEqual([0, 1]);
+    });
+});
+
+describe('the QR scanner’s hand-off', () => {
+    it('holds a workspace link for the first screen and says nothing', () => {
+        const noticed: string[] = [];
+        const held: string[] = [];
+        scannedLinkOpener({
+            receive: (url) => {
+                held.push(url);
+                return true;
+            },
+            notice: (title) => noticed.push(title),
+        })('https://link.example/w/ingenio.socio.app');
+        expect(held).toEqual(['https://link.example/w/ingenio.socio.app']);
+        expect(noticed).toEqual([]);
+    });
+
+    it('tells the person when the code is not a workspace link (an Add a device or invite code)', () => {
+        const noticed: string[] = [];
+        scannedLinkOpener({ receive: () => false, notice: (title) => noticed.push(title) })(
+            'https://link.example/d/abc',
+        );
+        expect(noticed).toEqual(['That code isn’t for Factory']);
+    });
+});
+
+describe('the server’s plugin routes, read as the app depends on them', () => {
+    // A source check, not a run of the router: the router is the server's own, outside this app.
+    const routes = readFileSync(join(__dirname, '../../../../src/server/plugins/routes.ts'), 'utf8');
+
+    it('mounts a plugin’s data routes at /plugins/:id/data/*, answering 403 and 404 as the check reads them', () => {
+        expect(routes).toContain("app.all('/plugins/:id/data/*'");
+        expect(routes).toContain("code: 'plugins.use_forbidden' }, 403");
+        expect(routes).toContain("code: 'plugins.no_data_routes' }, 404");
+        expect(
+            FACTORY_PLUGIN_STATUS_PATH.replace('/api', '').replace(
+                /^\/plugins\/[^/]+\/data\/.*$/,
+                '/plugins/:id/data/*',
+            ),
+        ).toBe('/plugins/:id/data/*');
+    });
+
+    it('keeps the rest of /plugins for admins, which a member’s check must never reach', () => {
+        expect(routes).toContain("app.use('/plugins', requireAdmin);");
+        expect(routes).toContain('Everything but launch, data and actor is the admin');
     });
 });

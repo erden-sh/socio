@@ -2,7 +2,7 @@ import { createNavigationContainerRef, createStaticNavigation, StackActions } fr
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import * as SplashScreen from 'expo-splash-screen';
 import { useEffect, useSyncExternalStore } from 'react';
-import { Platform } from 'react-native';
+import { Alert, Platform } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -28,6 +28,7 @@ import { FactoryHome } from './factory-home';
 import { FactoryLocked, FactoryOnboarding } from './onboarding';
 import { pluginGuard, pluginState } from './plugin-gate';
 import { PluginOverlay } from './plugin-screens';
+import { scannedLinkOpener } from './scanned-link';
 import { FactoryGate } from './sign-in';
 
 import '../../global.css';
@@ -77,9 +78,12 @@ const openAddWorkspace = () => {
 };
 // A workspace link the QR scanner reads: held for the first screen, which probes its host.
 setWorkspaceScreenOpener(openAddWorkspace);
-setScannedLinkOpener((url) => {
-    workspaceLinks.receive(url);
-});
+setScannedLinkOpener(
+    scannedLinkOpener({
+        receive: (url) => workspaceLinks.receive(url),
+        notice: (title, message) => Alert.alert(title, message),
+    }),
+);
 
 export function FactoryApp() {
     const scheme = useScheme();

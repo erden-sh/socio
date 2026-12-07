@@ -28,13 +28,7 @@ export function CheckingScreen({ workspace }: { readonly workspace: string }) {
 }
 
 /** Step 6, "<workspace> doesn't have Factory": the way out is Switch workspace, back to Add a workspace. */
-export function StoppedScreen({
-    workspace,
-    why,
-}: {
-    readonly workspace: string;
-    readonly why: 'missing' | 'forbidden';
-}) {
+export function StoppedScreen({ workspace }: { readonly workspace: string }) {
     const switchWorkspace = () => {
         clearPluginStop();
         // With another workspace on the phone this opens Add a workspace over it; with none it is the gate already.
@@ -44,12 +38,11 @@ export function StoppedScreen({
         <Screen testID="factory-plugin-stopped" centered>
             <Image source={RULO} style={{ width: 96, height: 96, borderRadius: 22 }} accessibilityIgnoresInvertColors />
             <Text accessibilityRole="header" variant="heading" className="text-center">
-                {why === 'missing' ? `${workspace} doesn’t have Factory` : `You can’t use Factory in ${workspace}`}
+                {`${workspace} doesn’t have Factory`}
             </Text>
             <Text variant="subheadline" tone="muted" className="text-center">
-                {why === 'missing'
-                    ? 'This workspace hasn’t added the Factory plugin. A workspace admin can add it in Socio, under Settings › Plugins.'
-                    : 'This workspace has Factory, but your account isn’t allowed to use it. Ask a workspace admin to give you access.'}
+                This workspace hasn’t added the Factory plugin, or your account isn’t allowed to use it. A workspace
+                admin can add it in Socio, under Settings › Plugins, or give you access.
             </Text>
             <View className="self-stretch gap-3">
                 <Button label="Switch workspace" onPress={switchWorkspace} testID="factory-switch-workspace" />
@@ -70,7 +63,7 @@ export function PluginOverlay() {
     }
     return status.kind === 'stopped' ? (
         <View style={StyleSheet.absoluteFill} className="bg-background">
-            <StoppedScreen workspace={status.workspace} why={status.why} />
+            <StoppedScreen workspace={status.workspace} />
         </View>
     ) : null;
 }

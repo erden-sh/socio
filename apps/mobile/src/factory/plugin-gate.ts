@@ -10,8 +10,8 @@ export type PluginStatus =
     | { readonly kind: 'idle' }
     /** Asking: the workspace's name, for "Checking Ingenio for Factory". */
     | { readonly kind: 'checking'; readonly workspace: string }
-    /** The stop: the workspace has no Factory, or this person may not use it. */
-    | { readonly kind: 'stopped'; readonly why: 'missing' | 'forbidden'; readonly workspace: string };
+    /** The stop: the workspace has no Factory, or this person may not use it (the server doesn't say which). */
+    | { readonly kind: 'stopped'; readonly workspace: string };
 
 const IDLE: PluginStatus = { kind: 'idle' };
 
@@ -55,7 +55,7 @@ export const pluginState = createPluginState();
 export const clearPluginStop = () => pluginState.reset();
 
 /**
- * The commit guard. `found` lets the sign-in go on; `missing` and `forbidden` stop it, with the status set before
+ * The commit guard. `found` lets the sign-in go on; `missing` stops it, with the status set before
  * the refusal returns (the root shows the stop screen at once); `failed` refuses as `unreachable`, so the sign-in
  * screen says "couldn't be reached" with Try again: a stall never says the plugin is missing.
  */
@@ -74,7 +74,7 @@ export function pluginGuard(check: typeof checkFactoryPlugin = checkFactoryPlugi
             pluginState.set(IDLE);
             return { kind: 'unreachable', status: null, code: null };
         }
-        pluginState.set({ kind: 'stopped', why: found, workspace: staged.workspaceName });
+        pluginState.set({ kind: 'stopped', workspace: staged.workspaceName });
         // Nobody is signed in: the sign-in signed the session out.
         return { kind: 'not-signed-in', status: null, code: null };
     };
