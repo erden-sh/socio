@@ -134,7 +134,7 @@ export function readWaiting(raw: unknown): WaitingList {
     return { items: raw.items.map(readItem), now: num(raw.now, 'clock') };
 }
 
-async function call(
+export async function call(
     connection: BrokerConnection,
     method: 'GET' | 'POST',
     path: string,

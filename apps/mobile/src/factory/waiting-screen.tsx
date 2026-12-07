@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import { View } from 'react-native';
 
 import {
@@ -22,24 +22,32 @@ import { ago, groupWaiting, NOTHING_WAITING, SIGN_IN_NEEDED, sourceLine, timeLef
 
 const EDGES = ['right', 'bottom', 'left'] as const;
 
-export function WaitingScreen() {
+export function WaitingScreen({ header }: { readonly header?: ReactNode }) {
     const connection = currentConnection();
     return connection === null ? (
         <Screen testID="waiting-screen" edges={EDGES} centered>
+            {header}
             <Banner tone="info">{SIGN_IN_NEEDED}</Banner>
         </Screen>
     ) : (
-        <ConnectedWaiting connection={connection} />
+        <ConnectedWaiting connection={connection} header={header} />
     );
 }
 
-function ConnectedWaiting({ connection }: { readonly connection: BrokerConnection }) {
+function ConnectedWaiting({
+    connection,
+    header,
+}: {
+    readonly connection: BrokerConnection;
+    readonly header?: ReactNode;
+}) {
     const { state, refresh } = useWaiting(connection);
     const refreshControl = usePullToRefresh(refresh);
     const list = state.kind === 'ready' ? state.list : state.kind === 'failed' ? state.list : null;
     const groups = list === null ? [] : groupWaiting(list);
     return (
         <Screen testID="waiting-screen" edges={EDGES} refreshControl={refreshControl}>
+            {header}
             {state.kind === 'failed' ? <Banner tone="error">{state.message}</Banner> : null}
             {state.kind === 'ready' && groups.length === 0 ? (
                 <Text tone="muted" className="text-center">
