@@ -16,9 +16,11 @@
 // background is a color in app.config.ts) and the notification silhouette (white on clear, 96 px).
 // It writes nothing else: Socio's icons and the web's stay as they are.
 import { readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { readFile } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { build } from 'esbuild';
 import { chromium } from 'playwright';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -28,20 +30,53 @@ const character = args.find((arg) => !arg.startsWith('--')) ?? (factory ? 'rulo'
 /** The Factory app's tile: the theme's dark screen color (src/theme/generated/theme.json), distinct from Socio's cream. */
 const FACTORY_TILE = JSON.parse(readFileSync(join(root, 'apps/mobile/src/theme/generated/theme.json'), 'utf8')).dark
     .colors.screen;
-const art = readFileSync(join(root, 'packages/client/src/locals/art', `${character}.svg`), 'utf8');
+let art = readFileSync(join(root, 'packages/client/src/locals/art', `${character}.svg`), 'utf8');
 
 const browser = await chromium.launch();
 const page = await browser.newPage();
-await page.setContent(art.replace('<svg ', '<svg id="art" '));
+if (factory) {
+    // The Local as the web app draws him at rest: the rig's still pose over the art (rest-entry.ts),
+    // bundled as scripts/locals/preview.mjs does, and run in the page.
+    const raw = {
+        name: 'raw',
+        setup(b) {
+            b.onResolve({ filter: /\?raw$/ }, (a) => ({
+                path: resolve(a.resolveDir, a.path.slice(0, -4)),
+                namespace: 'raw',
+            }));
+            b.onLoad({ filter: /.*/, namespace: 'raw' }, async (a) => ({
+                contents: await readFile(a.path, 'utf8'),
+                loader: 'text',
+            }));
+        },
+    };
+    const bundle = await build({
+        entryPoints: [join(root, 'scripts/locals/rest-entry.ts')],
+        bundle: true,
+        write: false,
+        format: 'iife',
+        plugins: [raw],
+    });
+    await page.setContent('<body style="margin:0"></body>');
+    await page.addScriptTag({ content: bundle.outputFiles[0].text });
+    art = await page.evaluate((id) => window.restArt(id), character);
+}
+await page.setContent(
+    factory
+        ? `<body style="margin:0">${art.replace('<svg ', '<svg id="art" width="512" height="512" ')}</body>`
+        : art.replace('<svg ', '<svg id="art" '),
+);
 // The Local's extent: every part but the tile and its shadow.
-const { box, fill } = await page.evaluate(() => {
+const { box, fill } = await page.evaluate((measureDrawn) => {
     const svg = document.getElementById('art');
     let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
     for (const part of svg.querySelectorAll(':scope > g[data-rig]')) {
         if (['tile', 'shadow'].includes(part.dataset.rig)) {
             continue;
         }
-        const r = part.getBBox();
+        // Posed parts carry transforms: the factory render measures where they are drawn (the svg is 512 px,
+        // one unit a pixel); the rest of the icons measure the art as it is.
+        const r = measureDrawn ? part.getBoundingClientRect() : part.getBBox();
         if (!r.width) {
             continue;
         }
@@ -52,7 +87,7 @@ const { box, fill } = await page.evaluate(() => {
     }
     const tile = svg.querySelector('[data-rig="tile"] rect');
     return { box: [x0, y0, x1, y1], fill: tile.getAttribute('fill') };
-});
+}, factory);
 const tileFill = factory ? FACTORY_TILE : fill;
 const round = (n) => +n.toFixed(2);
 /** The Local filling `fit` of a square tile, its corners rounded or not. */
