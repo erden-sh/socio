@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import appConfig from '../../app.config';
 import { appVariant, socioVariant, VARIANTS } from '../../variant';
 
-// The private Factory app (memos/FACTORY-MOBILE-APP.md) is a variant of this codebase, not a fork.
+// The Factory app (memos/FACTORY-MOBILE-APP.md) is a variant of this codebase, not a fork.
 // It is compiled into its own build alone and takes nothing of Socio's identity.
 
 const root = join(__dirname, '../..');
@@ -49,7 +49,7 @@ describe('the factory variant', () => {
         expect(socioVariant('preview')).toBe('preview');
     });
 
-    it('claims none of Socio's links, sign-in sheet, push relay or Apple sign-in yet', () => {
+    it('claims none of the Socio app’s links, sign-in sheet, push relay or Apple sign-in yet', () => {
         const built = config('factory');
         expect(built.name).toBe('Factory');
         expect(built.ios?.bundleIdentifier).toBe('com.ingenioventures.socio.factory');

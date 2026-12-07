@@ -1,7 +1,7 @@
 import type { FetchFunction } from '../fetch-function';
 import { readJson } from '../read-body';
 
-// The factory app's "Waiting on you" client (the private Factory variant only; nothing in Socio's
+// The factory app's "Waiting on you" client (the Factory variant only; nothing in Socio's
 // build imports it). The broker's HTTP API (socio-plugins factory/broker/docs/BROKER.md, "The phone
 // app"): `GET /api/waiting` lists what waits on the person across every session and account, and
 // three POSTs answer it. It runs under Node in tests, so it loads no React Native package.
