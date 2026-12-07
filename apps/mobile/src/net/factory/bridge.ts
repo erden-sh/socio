@@ -33,6 +33,7 @@ export const PAGE_SCRIPT = `
   // The broker's change signal (GET /api/events: type and task, nothing else), through the page's own
   // EventSource, which reconnects by itself. A reconnect may have missed signals, so it counts as one.
   var opened = 0;
+  var failures = 0;
   window.__factoryListen = function () {
     var existing = window.__factoryEvents;
     if (existing && existing.readyState !== 2) { return; }
@@ -41,7 +42,15 @@ export const PAGE_SCRIPT = `
     if (existing) { opened = 1; }
     var source = new EventSource('/api/events');
     window.__factoryEvents = source;
-    source.onopen = function () { opened += 1; if (opened > 1) { post({ change: { type: 'reconnected', task: null } }); } };
+    // The browser closes a source for good after some answers (a 401 or 502 on a reconnect). The page then
+    // opens a new one itself, with a growing wait (5 s up to a minute), so live updates come back with no
+    // help from the app.
+    source.onerror = function () {
+      if (source.readyState !== 2 || window.__factoryEvents !== source) { return; }
+      failures += 1;
+      setTimeout(window.__factoryListen, Math.min(60000, 5000 * Math.pow(2, failures - 1)));
+    };
+    source.onopen = function () { failures = 0; opened += 1; if (opened > 1) { post({ change: { type: 'reconnected', task: null } }); } };
     source.onmessage = function (event) {
       try { var data = JSON.parse(event.data); post({ change: { type: String(data.type), task: data.task == null ? null : String(data.task) } }); } catch (error) {}
     };

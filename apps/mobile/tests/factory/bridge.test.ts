@@ -204,30 +204,45 @@ describe('the broker’s change signals', () => {
         expect(heard).toEqual(['question:t-4', 'usage:null']);
     });
 
-    it('replaces an event source the browser closed for good, and counts its first open as a reconnect', () => {
+    it('opens a new event source after the browser closes one for good, with a growing wait', () => {
+        vi.useFakeTimers();
         const posted: unknown[] = [];
-        const sources: Array<{ readyState: number; onopen?: () => void }> = [];
+        const sources: Array<{ readyState: number; onopen?: () => void; onerror?: () => void }> = [];
         const page: Record<string, unknown> = {
             ReactNativeWebView: { postMessage: (text: string) => posted.push(JSON.parse(text)) },
-            EventSource: function (this: { readyState: number }) {
-                this.readyState = 0;
-                sources.push(this);
-            },
         };
-        new Function('window', 'EventSource', `${PAGE_SCRIPT}`)(page, page.EventSource);
+        function FakeSource(this: { readyState: number }) {
+            this.readyState = 0;
+            sources.push(this);
+        }
+        new Function('window', 'EventSource', 'setTimeout', PAGE_SCRIPT)(page, FakeSource, setTimeout);
         const listen = page.__factoryListen as () => void;
         listen();
         listen();
         expect(sources).toHaveLength(1);
         sources[0]?.onopen?.();
         expect(posted).toEqual([]);
-        // The broker's 401 on a reconnect: the browser closes the source (readyState 2).
+        // A temporary error the browser retries by itself (readyState 0) changes nothing.
+        sources[0]?.onerror?.();
+        vi.advanceTimersByTime(120_000);
+        expect(sources).toHaveLength(1);
+        // The browser gives up (a 401 or 502 on a reconnect): the page opens a new one after 5 s.
         (sources[0] as { readyState: number }).readyState = 2;
-        listen();
+        sources[0]?.onerror?.();
+        vi.advanceTimersByTime(4_999);
+        expect(sources).toHaveLength(1);
+        vi.advanceTimersByTime(1);
         expect(sources).toHaveLength(2);
-        sources[1]?.onopen?.();
+        // It closes again before it opens: the wait doubles.
+        (sources[1] as { readyState: number }).readyState = 2;
+        sources[1]?.onerror?.();
+        vi.advanceTimersByTime(9_999);
+        expect(sources).toHaveLength(2);
+        vi.advanceTimersByTime(1);
+        expect(sources).toHaveLength(3);
+        // Its first open counts as a reconnect: signals may have been missed meanwhile.
+        sources[2]?.onopen?.();
         expect(posted).toEqual([{ change: { type: 'reconnected', task: null } }]);
-        listen();
-        expect(sources).toHaveLength(2);
+        vi.useRealTimers();
     });
 });
