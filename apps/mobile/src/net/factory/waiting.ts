@@ -11,6 +11,9 @@ import { readJson } from '../read-body';
 // - The broker checks `Origin` on every POST, so each one sends the broker's own origin.
 // - Names are the broker's display labels, never a profile or login name.
 
+/** What the app calls itself to the broker, in `X-Factory-Client`. */
+export const CLIENT_NAME = 'factory-app';
+
 export interface BrokerConnection {
     /** `https://factory.erden.sh`, no trailing slash. */
     readonly origin: string;
@@ -134,14 +137,20 @@ export function readWaiting(raw: unknown): WaitingList {
     return { items: raw.items.map(readItem), now: num(raw.now, 'clock') };
 }
 
-async function call(
+export async function call(
     connection: BrokerConnection,
     method: 'GET' | 'POST',
     path: string,
     body: Json | undefined,
     signal?: AbortSignal,
 ): Promise<unknown> {
-    const headers: Record<string, string> = { accept: 'application/json', ...connection.headers() };
+    // `x-factory-client` names the app to the broker, which has no browser to tell it by; the
+    // connection's own headers (the sign-in) come last and win.
+    const headers: Record<string, string> = {
+        accept: 'application/json',
+        'x-factory-client': CLIENT_NAME,
+        ...connection.headers(),
+    };
     if (body !== undefined) {
         headers['content-type'] = 'application/json';
         headers.origin = connection.origin;
@@ -208,13 +217,17 @@ export async function loadWaiting(connection: BrokerConnection, signal?: AbortSi
 }
 
 /** Answers an open question; the text is kept whole or refused by the broker. */
-export async function answerQuestion(connection: BrokerConnection, item: WaitingQuestion, text: string): Promise<void> {
+export async function answerQuestion(
+    connection: BrokerConnection,
+    item: Pick<WaitingQuestion, 'task' | 'question'>,
+    text: string,
+): Promise<void> {
     await call(connection, 'POST', '/api/answer', { task: item.task, question: item.question, text });
 }
 
 export async function decideApproval(
     connection: BrokerConnection,
-    item: WaitingApproval,
+    item: Pick<WaitingApproval, 'id'>,
     decision: 'allow' | 'deny',
 ): Promise<void> {
     await call(connection, 'POST', '/api/approve', { id: item.id, decision });

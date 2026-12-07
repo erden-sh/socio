@@ -13,7 +13,8 @@ import { useScheme } from '../theme/scheme';
 import { SystemBars } from '../theme/system-bars';
 import { hasLiquidGlass } from '../ui';
 
-import { WaitingScreen } from './waiting-screen';
+import { ChatScreen } from './chat-screen';
+import { FactoryHome } from './factory-home';
 
 import '../../global.css';
 
@@ -28,9 +29,13 @@ const THEMES = { light: navigationTheme('light', fonts), dark: navigationTheme('
 
 const Stack = createNativeStackNavigator({
     screens: {
-        Waiting: {
-            screen: WaitingScreen,
-            options: onPlatform(page({ title: 'Waiting on you', header: 'large' }), Platform.OS, hasLiquidGlass()),
+        Home: {
+            screen: FactoryHome,
+            options: onPlatform(page({ title: 'Factory', header: 'large' }), Platform.OS, hasLiquidGlass()),
+        },
+        Chat: {
+            screen: ChatScreen,
+            options: onPlatform(page({ title: 'Chat' }), Platform.OS, hasLiquidGlass()),
         },
     },
 });
