@@ -12,7 +12,7 @@ import { readJson } from '../read-body';
 // - Names are the broker's display labels, never a profile or login name.
 
 /** What the app calls itself to the broker, in `X-Factory-Client`. */
-export const CLIENT_NAME = 'factory-app';
+export const CLIENT_NAME = 'factory-mobile/1';
 
 export interface BrokerConnection {
     /** `https://factory.erden.sh`, no trailing slash. */

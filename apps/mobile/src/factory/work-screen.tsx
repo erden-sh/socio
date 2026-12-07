@@ -8,7 +8,7 @@ import { cancelTask, startTask, type WorkList, type WorkTask } from '../net/fact
 import { Banner, Button, Field, Screen, Text, usePullToRefresh } from '../ui';
 
 import type { FactoryStack } from './chat-screen';
-import { currentConnection } from './connection';
+import { useConnection } from './connection';
 import { useWork } from './use-work';
 import { ago } from './waiting-view';
 import { NO_WORK, orderTasks, startProblem, stateLine, usageLine, whoLine } from './work-view';
@@ -20,7 +20,7 @@ import { NO_WORK, orderTasks, startProblem, stateLine, usageLine, whoLine } from
 const EDGES = ['right', 'bottom', 'left'] as const;
 
 export function WorkScreen({ header }: { readonly header?: ReactNode }) {
-    const connection = currentConnection();
+    const connection = useConnection();
     return connection === null ? (
         <Screen testID="work-screen" edges={EDGES} centered>
             {header}

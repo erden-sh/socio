@@ -8,7 +8,7 @@ import { Banner, Button, Field, Screen, Text, usePullToRefresh } from '../ui';
 
 import { ApprovalPanel } from './approval-panel';
 import { mergeItems, NOTHING_YET, toolLine, turnEndLine } from './chat-view';
-import { currentConnection } from './connection';
+import { useConnection } from './connection';
 import { REFRESH_MS } from './use-waiting';
 
 // Chat: one task's stream from the broker's own records, tool calls as cards, approvals and the
@@ -24,7 +24,7 @@ const EDGES = ['right', 'bottom', 'left'] as const;
 const CHAT_REFRESH_MS = Math.min(REFRESH_MS, 5000);
 
 export function ChatScreen({ route }: NativeStackScreenProps<FactoryStack, 'Chat'>) {
-    const connection = currentConnection();
+    const connection = useConnection();
     return connection === null ? (
         <Screen testID="chat-screen" edges={EDGES} centered>
             <Banner tone="info">Sign in to the factory to read this chat.</Banner>
