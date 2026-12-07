@@ -214,4 +214,18 @@ describe('the commit guard', { timeout: 20_000 }, () => {
         expect(logouts(server)).toBe(1);
         expect(await store.registry.list()).toEqual([]);
     });
+
+    it('going back while the guard ran wins over a refusal it returns after catching the abort', async () => {
+        const server = workspace();
+        const { store } = await launch(device, { now: () => T0 });
+        const back = new AbortController();
+        setCommitGuard(async () => {
+            back.abort();
+            return { kind: 'unreachable', status: null, code: null };
+        });
+        await expect(signInAndCommit({ ...request, signal: back.signal }, deps(store, server))).rejects.toBeInstanceOf(
+            AbortedError,
+        );
+        expect(await store.registry.list()).toEqual([]);
+    });
 });

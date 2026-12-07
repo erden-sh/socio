@@ -225,6 +225,8 @@ export async function signInAndCommit(request: SignInRequest, deps: SignInFlowDe
     const refusal = await runCommitGuard(staged, request.signal);
     if (refusal !== null) {
         await staged.cancel();
+        // The person going back while the guard ran wins over the guard's own answer.
+        await releaseIfAborted(staged, request.signal);
         return { kind: 'problem', problem: refusal, wiped: [] };
     }
     await releaseIfAborted(staged, request.signal);
