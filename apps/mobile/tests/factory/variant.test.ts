@@ -1,4 +1,13 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+    existsSync,
+    mkdirSync,
+    mkdtempSync,
+    readdirSync,
+    readFileSync,
+    rmSync,
+    statSync,
+    writeFileSync,
+} from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, relative, sep } from 'node:path';
@@ -73,22 +82,28 @@ describe('the factory variant', () => {
     });
 });
 
-/** The files outside the factory folders that load one, by any syntax (import, import(), require()), as `file: specifier`. */
-function factoryImporters(sourceRoot: string): string[] {
-    const factoryDirs = [join(sourceRoot, 'factory') + sep, join(sourceRoot, 'net/factory') + sep];
+/**
+ * The files of an app folder outside the factory folders that load one, by any syntax (import,
+ * import(), require()), as `file: specifier`. It reads src/ and the root's index.ts, the entry Metro starts from.
+ */
+function factoryImporters(appRoot: string): string[] {
+    const factoryDirs = [join(appRoot, 'src/factory') + sep, join(appRoot, 'src/net/factory') + sep];
+    const scanned = [...files(join(appRoot, 'src')), join(appRoot, 'index.ts')].filter(
+        (name) => /\.tsx?$/.test(name) && existsSync(name),
+    );
     const found: string[] = [];
-    for (const file of files(sourceRoot).filter((name) => /\.tsx?$/.test(name))) {
+    for (const file of scanned) {
         if (factoryDirs.some((dir) => file.startsWith(dir))) {
             continue;
         }
         for (const { specifier } of parseImports(readFileSync(file, 'utf8'), file)) {
             // Each platform resolves `./x` to its own file (x.ios.ts, x.android.ts), so each is tried.
             const hit = PLATFORMS.some((platform) => {
-                const target = resolveRelative(sourceRoot, file, specifier, PLATFORM_EXTENSION_ORDER[platform]);
+                const target = resolveRelative(appRoot, file, specifier, PLATFORM_EXTENSION_ORDER[platform]);
                 return target !== null && factoryDirs.some((dir) => target.startsWith(dir));
             });
             if (hit) {
-                found.push(`${relative(sourceRoot, file)}: ${specifier}`);
+                found.push(`${relative(appRoot, file)}: ${specifier}`);
             }
         }
     }
@@ -99,25 +114,29 @@ describe('the factory screens stay out of Socio’s builds', () => {
     it('are loaded by nothing outside the factory folders, whatever the syntax', () => {
         const dir = mkdtempSync(join(tmpdir(), 'factory-boundary-'));
         try {
-            mkdirSync(join(dir, 'factory'));
-            mkdirSync(join(dir, 'screens'));
-            writeFileSync(join(dir, 'factory/waiting-screen.ts'), 'export const x = 1;\n');
-            writeFileSync(join(dir, 'factory/action.android.ts'), 'export const y = 1;\n');
+            mkdirSync(join(dir, 'src/factory'), { recursive: true });
+            mkdirSync(join(dir, 'src/screens'));
+            writeFileSync(join(dir, 'src/factory/waiting-screen.ts'), 'export const x = 1;\n');
+            writeFileSync(join(dir, 'src/factory/action.android.ts'), 'export const y = 1;\n');
+            writeFileSync(join(dir, 'src/factory/entry.ts'), 'export const z = 1;\n');
+            writeFileSync(join(dir, 'index.ts'), "import './src/entry';\nimport './src/factory/entry';\n");
+            writeFileSync(join(dir, 'src/entry.ts'), 'export const e = 1;\n');
             const loaders = {
-                'screens/a.ts': "import { x } from '../factory/waiting-screen';\nexport const a = x;\n",
-                'screens/b.ts': "export const b = () => import('../factory/waiting-screen');\n",
-                'screens/c.ts': "export const c = () => require('../factory/waiting-screen');\n",
-                'screens/action.android.ts': "export { y } from '../factory/action';\n",
-                'screens/d.ts': "import type { x } from '../factory/waiting-screen';\nexport type D = typeof x;\n",
+                'src/screens/a.ts': "import { x } from '../factory/waiting-screen';\nexport const a = x;\n",
+                'src/screens/b.ts': "export const b = () => import('../factory/waiting-screen');\n",
+                'src/screens/c.ts': "export const c = () => require('../factory/waiting-screen');\n",
+                'src/screens/action.android.ts': "export { y } from '../factory/action';\n",
+                'src/screens/d.ts': "import type { x } from '../factory/waiting-screen';\nexport type D = typeof x;\n",
             };
             for (const [name, text] of Object.entries(loaders)) {
                 writeFileSync(join(dir, name), text);
             }
             expect(factoryImporters(dir)).toEqual([
-                'screens/a.ts: ../factory/waiting-screen',
-                'screens/action.android.ts: ../factory/action',
-                'screens/b.ts: ../factory/waiting-screen',
-                'screens/c.ts: ../factory/waiting-screen',
+                'index.ts: ./src/factory/entry',
+                'src/screens/a.ts: ../factory/waiting-screen',
+                'src/screens/action.android.ts: ../factory/action',
+                'src/screens/b.ts: ../factory/waiting-screen',
+                'src/screens/c.ts: ../factory/waiting-screen',
             ]);
         } finally {
             rmSync(dir, { recursive: true, force: true });
@@ -125,7 +144,7 @@ describe('the factory screens stay out of Socio’s builds', () => {
     });
 
     it('are loaded by nothing in the app’s own source, and index.ts reaches the root through src/entry', () => {
-        expect(factoryImporters(join(root, 'src'))).toEqual([]);
+        expect(factoryImporters(root)).toEqual([]);
         expect(readFileSync(join(root, 'index.ts'), 'utf8')).toContain("from './src/entry'");
     });
 
