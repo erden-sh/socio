@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { DEACTIVATED_MESSAGE } from '@socio/shared/auth';
 
 import { type SignInFlowDeps, setCommitGuard, signInAndCommit, type Store } from '../src/data';
-import { LOGOUT_PATH, SESSION_PATH, SIGN_IN_PATH } from '../src/net';
+import { AbortedError, LOGOUT_PATH, SESSION_PATH, SIGN_IN_PATH } from '../src/net';
 
 import { launch, phone, type Phone, sha256 } from './helpers/store';
 import {
@@ -180,6 +180,37 @@ describe('the commit guard', { timeout: 20_000 }, () => {
         setCommitGuard(() => Promise.reject(new Error('boom')));
         const outcome = await signInAndCommit(request, deps(store, server));
         expect(outcome).toMatchObject({ kind: 'problem', problem: { kind: 'unreachable' } });
+        expect(logouts(server)).toBe(1);
+        expect(await store.registry.list()).toEqual([]);
+    });
+
+    it('a guard that stalls and is stopped by its own timeout refuses as unreachable, signing the session out', async () => {
+        const server = workspace();
+        const { store } = await launch(device, { now: () => T0 });
+        setCommitGuard(() => Promise.reject(new AbortedError(ORIGIN, 'timeout')));
+        const outcome = await signInAndCommit(request, deps(store, server));
+        expect(outcome).toMatchObject({ kind: 'problem', problem: { kind: 'unreachable' } });
+        expect(logouts(server)).toBe(1);
+        expect(await store.registry.list()).toEqual([]);
+    });
+
+    it('the person going back while the guard asks: the guard sees the signal, the session is signed out, and the sign-in rejects', async () => {
+        const server = workspace();
+        const { store } = await launch(device, { now: () => T0 });
+        const back = new AbortController();
+        let seen: AbortSignal | undefined;
+        setCommitGuard(
+            (_staged, signal) =>
+                new Promise((_resolve, reject) => {
+                    seen = signal;
+                    signal?.addEventListener('abort', () => reject(new AbortedError(ORIGIN, signal.reason)));
+                    back.abort();
+                }),
+        );
+        await expect(signInAndCommit({ ...request, signal: back.signal }, deps(store, server))).rejects.toBeInstanceOf(
+            AbortedError,
+        );
+        expect(seen).toBe(back.signal);
         expect(logouts(server)).toBe(1);
         expect(await store.registry.list()).toEqual([]);
     });
