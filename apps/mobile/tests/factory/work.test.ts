@@ -20,6 +20,7 @@ const task = {
     pct_7d: null,
     updated: 100,
     open: true,
+    chat: true,
 };
 const work = { tasks: [task], profiles: [{ label: 'Main', cwds: ['/work/app'] }], kinds: ['code'], now: 200 };
 

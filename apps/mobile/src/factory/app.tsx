@@ -13,6 +13,7 @@ import { useScheme } from '../theme/scheme';
 import { SystemBars } from '../theme/system-bars';
 import { hasLiquidGlass } from '../ui';
 
+import { ChatScreen } from './chat-screen';
 import { FactoryHome } from './factory-home';
 
 import '../../global.css';
@@ -31,6 +32,10 @@ const Stack = createNativeStackNavigator({
         Home: {
             screen: FactoryHome,
             options: onPlatform(page({ title: 'Factory', header: 'large' }), Platform.OS, hasLiquidGlass()),
+        },
+        Chat: {
+            screen: ChatScreen,
+            options: onPlatform(page({ title: 'Chat' }), Platform.OS, hasLiquidGlass()),
         },
     },
 });

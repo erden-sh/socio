@@ -24,6 +24,8 @@ export interface WorkTask {
     /** The last activity, in milliseconds since the epoch. */
     readonly updated: number;
     readonly open: boolean;
+    /** Whether the phone may open this task's chat. */
+    readonly chat: boolean;
 }
 
 export interface WorkProfile {
@@ -84,6 +86,7 @@ function readTask(raw: unknown): WorkTask {
         pct7d: numOrNull(raw.pct_7d),
         updated: num(raw.updated, 'time'),
         open: raw.open === true,
+        chat: raw.chat === true,
     };
 }
 

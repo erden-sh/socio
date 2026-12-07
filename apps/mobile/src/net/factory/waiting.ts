@@ -208,13 +208,17 @@ export async function loadWaiting(connection: BrokerConnection, signal?: AbortSi
 }
 
 /** Answers an open question; the text is kept whole or refused by the broker. */
-export async function answerQuestion(connection: BrokerConnection, item: WaitingQuestion, text: string): Promise<void> {
+export async function answerQuestion(
+    connection: BrokerConnection,
+    item: Pick<WaitingQuestion, 'task' | 'question'>,
+    text: string,
+): Promise<void> {
     await call(connection, 'POST', '/api/answer', { task: item.task, question: item.question, text });
 }
 
 export async function decideApproval(
     connection: BrokerConnection,
-    item: WaitingApproval,
+    item: Pick<WaitingApproval, 'id'>,
     decision: 'allow' | 'deny',
 ): Promise<void> {
     await call(connection, 'POST', '/api/approve', { id: item.id, decision });

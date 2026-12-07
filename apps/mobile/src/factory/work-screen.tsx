@@ -1,3 +1,5 @@
+import { useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { type ReactNode, useState } from 'react';
 import { View } from 'react-native';
 
@@ -5,6 +7,7 @@ import type { BrokerConnection } from '../net/factory/waiting';
 import { cancelTask, startTask, type WorkList, type WorkTask } from '../net/factory/work';
 import { Banner, Button, Field, Screen, Text, usePullToRefresh } from '../ui';
 
+import type { FactoryStack } from './chat-screen';
 import { currentConnection } from './connection';
 import { useWork } from './use-work';
 import { ago } from './waiting-view';
@@ -62,6 +65,7 @@ function TaskCard({
     readonly connection: BrokerConnection;
     readonly done: () => Promise<void>;
 }) {
+    const navigation = useNavigation<NativeStackNavigationProp<FactoryStack>>();
     const [busy, setBusy] = useState(false);
     const [problem, setProblem] = useState<string | null>(null);
     const stop = async () => {
@@ -83,6 +87,13 @@ function TaskCard({
             <Text>{stateLine(task)}</Text>
             {usage === null ? null : <Text variant="meta">{usage}</Text>}
             {problem === null ? null : <Banner tone="error">{problem}</Banner>}
+            {task.chat ? (
+                <Button
+                    label="Open chat"
+                    variant="secondary"
+                    onPress={() => navigation.navigate('Chat', { task: task.id })}
+                />
+            ) : null}
             {task.open ? <Button label="Stop" variant="destructive" busy={busy} onPress={() => void stop()} /> : null}
         </View>
     );
