@@ -1,39 +1,17 @@
 import { randomBytes } from 'node:crypto';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import type { FetchRequestInit } from 'expo/fetch';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { DEACTIVATED_MESSAGE } from '@socio/shared/auth';
 
-import {
-    checkPerson,
-    commitSignIn,
-    type SignInFlowDeps,
-    setCommitGuard,
-    signInAndCommit,
-    type Store,
-    USER_DB,
-    wipe,
-    workspaceId,
-    workspaceKeyName,
-    workspaceLayout,
-} from '../src/data';
-import {
-    LOGOUT_PATH,
-    openCookieJar,
-    SESSION_PATH,
-    SIGN_IN_PATH,
-    signInCopy,
-    type SignInResult,
-    signInWithPassword,
-    type StagedSignIn,
-} from '../src/net';
+import { type SignInFlowDeps, setCommitGuard, signInAndCommit, type Store } from '../src/data';
+import { LOGOUT_PATH, SESSION_PATH, SIGN_IN_PATH } from '../src/net';
 
-import { addWorkspace, launch, phone, type Phone, sha256 } from './helpers/store';
-import { en } from './helpers/words';
+import { launch, phone, type Phone, sha256 } from './helpers/store';
 import {
     answer,
     cookieValue,
@@ -46,10 +24,9 @@ import {
     T0,
 } from './net/helpers';
 
-// The sign-in, end to end under Node: src/net's sign-in against a fake workspace,
-// the person check and the commit on the fake phone. A refused sign-in or a cancel leaves
-// the phone as it was, each case of the person check leads where it should, and the password is
-// in no stored byte and no log.
+// The commit guard (data/sign-in-flow.ts): a build's own check of the workspace, run on the staged
+// session before the person check and the commit. A refusal signs the session out and writes nothing;
+// with none set, the sign-in is what it always was.
 
 const USER_AGENT = 'Socio/0.1.0 (iPhone; iOS 26)';
 const PASSWORDS = { ada: 'pw-ada-7f3a-horse', bob: 'pw-bob-91c2-staple' } as const;
@@ -119,45 +96,18 @@ function workspace() {
 }
 
 let device: Phone;
-let consoleSpies: Array<ReturnType<typeof vi.spyOn>>;
 beforeEach(() => {
-    device = phone(mkdtempSync(join(tmpdir(), 'socio-sign-in-')));
-    consoleSpies = (['log', 'info', 'warn', 'error', 'debug', 'trace'] as const).map((method) =>
-        vi.spyOn(console, method).mockImplementation(() => undefined),
-    );
+    device = phone(mkdtempSync(join(tmpdir(), 'socio-commit-guard-')));
 });
 afterEach(() => {
-    vi.restoreAllMocks();
     rmSync(device.root, { recursive: true, force: true });
 });
-
-const signIn = (server: ReturnType<typeof workspace>, email: string, password: string) =>
-    signInWithPassword({ origin: ORIGIN, email, password, fetch: server.fetch, userAgent: USER_AGENT, now: () => T0 });
-
-function staged(result: SignInResult): StagedSignIn {
-    if (!result.ok) {
-        throw new Error(`Expected a sign-in, got ${result.problem.kind}.`);
-    }
-    return result.signIn;
-}
-
-const commit = (store: Store, signedIn: StagedSignIn) =>
-    commitSignIn(store, { ...signedIn, name: signedIn.workspaceName }, { hash: sha256 });
-
-/** Every file under the phone's document directory, with its bytes. */
-function files(root: string): Array<{ path: string; bytes: Buffer }> {
-    return readdirSync(root, { recursive: true, encoding: 'utf8' })
-        .map((path) => join(root, path))
-        .filter((path) => statSync(path).isFile())
-        .map((path) => ({ path, bytes: readFileSync(path) }));
-}
 
 /** What the phone holds: the keychain and the file names. */
 const phoneState = () => ({
     keychain: [...device.keychain.entries()].sort(([a], [b]) => (a < b ? -1 : 1)),
     files: readdirSync(device.root, { recursive: true, encoding: 'utf8' }).sort(),
 });
-
 
 describe('the commit guard', { timeout: 20_000 }, () => {
     const deps = (store: Store, server: ReturnType<typeof workspace>): SignInFlowDeps => ({
