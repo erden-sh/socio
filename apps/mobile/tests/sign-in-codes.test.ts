@@ -243,10 +243,11 @@ function flowOn(store: Store, server: ReturnType<typeof workspace>, clock: { now
         links: LINKS,
         now: () => clock.now,
         request: (input) => requestSignInCode({ ...input, fetch: server.fetch, userAgent: USER_AGENT }),
-        redeem: (job, installId) =>
+        redeem: (job, installId, signal) =>
             redeemSignInCode({
                 ...job,
                 installId,
+                signal,
                 label: deviceLabel('android'),
                 fetch: server.fetch,
                 userAgent: USER_AGENT,
@@ -557,6 +558,35 @@ describe('redeeming', () => {
         expect(server.fetch.calls.filter((call) => new URL(call.url).pathname === LOGOUT_PATH)).toHaveLength(1);
         // The server used the code up, so the request is dead too.
         expect(device.keychain.has(CODE_PENDING_KEY)).toBe(false);
+    });
+
+    it('going back while the redeem request itself is stalled: it is cancelled, and the flow’s queue is not held', async () => {
+        const { flow, server, clock, store } = await setUp();
+        await send(flow);
+        const code = server.sent.get('ada@example.test')!;
+        const real = server.fetch;
+        let stalledRedeem = false;
+        const stalling = Object.assign(
+            (url: string, init: Parameters<typeof real>[1]) => {
+                if (url.endsWith(CODE_REDEEM_PATH)) {
+                    stalledRedeem = true;
+                    return new Promise<Response>((_resolve, reject) => {
+                        init.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+                    });
+                }
+                return real(url, init);
+            },
+            { calls: real.calls },
+        );
+        const stalledFlow = flowOn(store, { ...server, fetch: stalling as typeof real }, clock);
+        const back = new AbortController();
+        const pending = stalledFlow.redeem({ origin: ORIGIN, typed: code, logo: MASCOT, signal: back.signal });
+        await vi.waitFor(() => expect(stalledRedeem).toBe(true));
+        back.abort();
+        await expect(pending).rejects.toBeDefined();
+        // The queue is free: the next call on the same flow answers at once.
+        expect((await stalledFlow.pending())?.email).toBe('ada@example.test');
+        expect(await store.registry.list()).toEqual([]);
     });
 
     it('5 wrong tries, then `too_many`: the request is dead and starts over', async () => {

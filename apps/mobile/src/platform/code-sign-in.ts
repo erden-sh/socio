@@ -47,8 +47,8 @@ export function codeFlow(): CodeFlow {
         variant: BUILD_VARIANT,
         links: LINKS,
         request: (input) => requestSignInCode({ ...input, fetch: appFetch, userAgent: APP_USER_AGENT }),
-        redeem: (job, installId) =>
-            redeemSignInCode({ ...job, installId, label, fetch: appFetch, userAgent: APP_USER_AGENT }),
+        redeem: (job, installId, signal) =>
+            redeemSignInCode({ ...job, installId, label, fetch: appFetch, userAgent: APP_USER_AGENT, signal }),
         signIn: async ({ origin, email, logo, stage, signal }) =>
             finish(
                 await signInAndCommit(

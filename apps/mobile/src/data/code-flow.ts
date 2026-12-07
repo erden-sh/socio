@@ -100,8 +100,8 @@ export interface CodeFlowDeps {
         /** The person going back: the sign-in rejects with AbortedError, with the staged session signed out. */
         readonly signal?: AbortSignal;
     }) => Promise<SignInOutcome>;
-    /** The staged redeem, with the install id. */
-    readonly redeem: (job: CodeRedeemJob, installId: string) => Promise<SignInResult>;
+    /** The staged redeem, with the install id; it follows `signal` (the person going back), rejecting with AbortedError. */
+    readonly redeem: (job: CodeRedeemJob, installId: string, signal?: AbortSignal) => Promise<SignInResult>;
     readonly now?: () => number;
 }
 
@@ -283,7 +283,7 @@ export function createCodeFlow(deps: CodeFlowDeps): CodeFlow {
                         logo: input.logo,
                         signal: input.signal,
                         stage: async (installId) => {
-                            const result = await deps.redeem(job, installId);
+                            const result = await deps.redeem(job, installId, input.signal);
                             // A staged session means the server used the code up.
                             used = result.ok;
                             return result;
