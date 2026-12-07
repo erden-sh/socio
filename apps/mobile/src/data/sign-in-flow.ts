@@ -151,6 +151,36 @@ export type SignInOutcome =
           readonly manifest: WorkspaceManifest | null;
       };
 
+/**
+ * A check a build makes of the workspace once a session is staged and before anything commits:
+ * null lets the sign-in go on; a problem refuses it (the staged session is signed out, nothing is
+ * written, and the sign-in answers `problem`). The factory app sets one (src/factory); Socio's
+ * builds set none, so their sign-in is unchanged. It must not throw: a throw is a refusal, as
+ * `unreachable`.
+ */
+export type CommitGuard = (staged: StagedSignIn) => Promise<SignInProblem | null>;
+
+let commitGuard: CommitGuard | null = null;
+
+/** Sets the build's commit guard (null clears it). Called once, at the build's start. */
+export function setCommitGuard(guard: CommitGuard | null): void {
+    commitGuard = guard;
+}
+
+async function runCommitGuard(staged: StagedSignIn): Promise<SignInProblem | null> {
+    if (commitGuard === null) {
+        return null;
+    }
+    try {
+        return await commitGuard(staged);
+    } catch (error) {
+        if (error instanceof AbortedError) {
+            throw error;
+        }
+        return { kind: 'unreachable', status: null, code: null };
+    }
+}
+
 /** Signs in to `origin` and commits, or says why not. Rejects only with AbortedError or a store failure. */
 export async function signInAndCommit(request: SignInRequest, deps: SignInFlowDeps): Promise<SignInOutcome> {
     const { store } = deps;
@@ -185,6 +215,14 @@ export async function signInAndCommit(request: SignInRequest, deps: SignInFlowDe
     const staged = result.signIn;
     // The person going back once the sign-in's answer is in: nothing commits, and the staged
     // session is signed out (its staging jar no longer follows the signal, so the logout goes).
+    await releaseIfAborted(staged, request.signal);
+    // A build's own check of the workspace (the factory app's plugin check), before the person check and
+    // the commit, so a refusal asks nothing of the person and writes nothing.
+    const refusal = await runCommitGuard(staged);
+    if (refusal !== null) {
+        await staged.cancel();
+        return { kind: 'problem', problem: refusal, wiped: [] };
+    }
     await releaseIfAborted(staged, request.signal);
     let check: Awaited<ReturnType<typeof checkPerson>>;
     try {
