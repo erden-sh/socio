@@ -124,9 +124,9 @@ if (factory) {
         ['icon-ios-1024.png', 1024, icon(0.72, false)],
         // The splash (on the scheme's screen color) and the launcher fallback: a rounded tile.
         ['icon-512.png', 512, icon(0.84, true)],
-        // Android's adaptive foreground, clear around the Local, inside the 61% that always shows;
+        // Android's adaptive foreground, clear around the Local, inside the circle that always shows (72 of the 108 dp the launcher masks to);
         // the background is `backgroundColor` in app.config.ts.
-        ['icon-adaptive-foreground-512.png', 512, clearTile(0.58)],
+        ['icon-adaptive-foreground-512.png', 512, clearTile(0.52)],
         ['notification-icon.png', 96, silhouette(0.92)],
     ];
 } else {

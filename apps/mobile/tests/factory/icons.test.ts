@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { inflateSync } from 'node:zlib';
 
 import type { ConfigContext } from 'expo/config';
 import { describe, expect, it } from 'vitest';
@@ -63,6 +64,52 @@ function png(bytes: Buffer) {
     };
 }
 
+/** The alpha channel of an 8-bit, non-interlaced RGBA PNG (what the renderer writes), one byte a pixel. */
+function alphaOf(bytes: Buffer) {
+    const width = bytes.readUInt32BE(16);
+    const height = bytes.readUInt32BE(20);
+    expect([bytes[24], bytes[25], bytes[28]], 'an 8-bit, non-interlaced RGBA PNG').toEqual([8, 6, 0]);
+    const parts: Buffer[] = [];
+    for (let at = 8; at < bytes.length;) {
+        const length = bytes.readUInt32BE(at);
+        if (bytes.toString('latin1', at + 4, at + 8) === 'IDAT') {
+            parts.push(bytes.subarray(at + 8, at + 8 + length));
+        }
+        at += length + 12;
+    }
+    const raw = inflateSync(Buffer.concat(parts));
+    const stride = width * 4;
+    const rows: Buffer[] = [];
+    for (let y = 0; y < height; y++) {
+        const filter = raw[y * (stride + 1)];
+        const row = Buffer.from(raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1)));
+        const up = rows[y - 1] ?? Buffer.alloc(stride);
+        for (let x = 0; x < stride; x++) {
+            const left = x >= 4 ? row[x - 4]! : 0;
+            const upLeft = x >= 4 ? up[x - 4]! : 0;
+            const predictor =
+                filter === 1
+                    ? left
+                    : filter === 2
+                      ? up[x]!
+                      : filter === 3
+                        ? (left + up[x]!) >> 1
+                        : filter === 4
+                          ? paeth(left, up[x]!, upLeft)
+                          : 0;
+            row[x] = (row[x]! + predictor) & 255;
+        }
+        rows.push(row);
+    }
+    return { width, height, alpha: (x: number, y: number) => rows[y]![x * 4 + 3]! };
+}
+
+function paeth(a: number, b: number, c: number) {
+    const p = a + b - c;
+    const [pa, pb, pc] = [Math.abs(p - a), Math.abs(p - b), Math.abs(p - c)];
+    return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+}
+
 const sha256 = (path: string) =>
     createHash('sha256')
         .update(readFileSync(join(root, path)))
@@ -82,6 +129,22 @@ describe('the Factory app’s icons', () => {
         for (const path of Object.values(FACTORY_ICONS).filter((value) => value.startsWith('./'))) {
             expect(path, path).toMatch(/^\.\/assets\/factory\//);
         }
+    });
+
+    it('keep the adaptive foreground inside the circle every launcher mask shows', () => {
+        // Launchers mask the 108 dp adaptive icon to as little as a circle of 72 dp: the Local must stay inside it.
+        const { width, height, alpha } = alphaOf(readFileSync(join(root, FACTORY_ICONS.adaptive)));
+        const limit = (width * 72) / 108 / 2;
+        let farthest = 0;
+        for (let y = 0; y < height; y++) {
+            for (let x = 0; x < width; x++) {
+                if (alpha(x, y) > 0) {
+                    farthest = Math.max(farthest, Math.hypot(x + 0.5 - width / 2, y + 0.5 - height / 2));
+                }
+            }
+        }
+        expect(farthest).toBeGreaterThan(0);
+        expect(farthest).toBeLessThanOrEqual(limit);
     });
 
     it('are rendered as each store and Android need them', () => {
