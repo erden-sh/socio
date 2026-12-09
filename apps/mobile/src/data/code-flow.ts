@@ -97,9 +97,11 @@ export interface CodeFlowDeps {
         readonly email: string;
         readonly logo: StagedLogo;
         readonly stage: (installId: string) => Promise<SignInResult>;
+        /** The person going back: the sign-in rejects with AbortedError, with the staged session signed out. */
+        readonly signal?: AbortSignal;
     }) => Promise<SignInOutcome>;
-    /** The staged redeem, with the install id. */
-    readonly redeem: (job: CodeRedeemJob, installId: string) => Promise<SignInResult>;
+    /** The staged redeem, with the install id; it follows `signal` (the person going back), rejecting with AbortedError. */
+    readonly redeem: (job: CodeRedeemJob, installId: string, signal?: AbortSignal) => Promise<SignInResult>;
     readonly now?: () => number;
 }
 
@@ -132,7 +134,13 @@ export interface CodeFlow {
         readonly channel: CodeChannel;
     }): Promise<CodeSend>;
     /** Redeems `typed` for the pending request on `origin`, then commits. */
-    redeem(input: { readonly origin: string; readonly typed: string; readonly logo: StagedLogo }): Promise<CodeRedeem>;
+    redeem(input: {
+        readonly origin: string;
+        readonly typed: string;
+        readonly logo: StagedLogo;
+        /** The person going back (the screen unmounting): nothing commits, and the redeem rejects with AbortedError. */
+        readonly signal?: AbortSignal;
+    }): Promise<CodeRedeem>;
     /** Reads a link: the code, and whether it is the pending request's. Changes nothing. */
     readLink(url: string): Promise<CodeLinkResult>;
     /** Deletes the pending request (the person starts over). */
@@ -268,18 +276,29 @@ export function createCodeFlow(deps: CodeFlowDeps): CodeFlow {
                     variant: pending.variant,
                 };
                 let used = false;
-                const outcome = await deps.signIn({
-                    origin: pending.origin,
-                    email: pending.email,
-                    logo: input.logo,
-                    stage: async (installId) => {
-                        const result = await deps.redeem(job, installId);
-                        // A staged session means the server used the code up.
-                        used = result.ok;
-                        return result;
-                    },
-                });
-                const startOver = outcome.kind === 'problem' && codeRefusal(outcome.problem).startOver;
+                const outcome = await deps
+                    .signIn({
+                        origin: pending.origin,
+                        email: pending.email,
+                        logo: input.logo,
+                        signal: input.signal,
+                        stage: async (installId) => {
+                            const result = await deps.redeem(job, installId, input.signal);
+                            // A staged session means the server used the code up.
+                            used = result.ok;
+                            return result;
+                        },
+                    })
+                    .catch(async (error: unknown) => {
+                        // Going back after the code was used up: the request is dead, whatever came after.
+                        if (used) {
+                            await remove();
+                        }
+                        throw error;
+                    });
+                // A refusal after the server used the code up (a build's commit guard saying no to the workspace) leaves the
+                // request dead too: the form must ask for a new code, not offer the one that is gone.
+                const startOver = outcome.kind === 'problem' && (used || codeRefusal(outcome.problem).startOver);
                 if (used || startOver) {
                     await remove();
                 }
