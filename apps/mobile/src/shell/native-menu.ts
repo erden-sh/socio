@@ -57,6 +57,11 @@ export const MENU_SYMBOLS: Readonly<Record<string, string>> = {
     'workspace-settings': 'gearshape',
     'remove-workspace': 'rectangle.portrait.and.arrow.right',
     'reorder-workspaces': 'arrow.up.arrow.down',
+    // The socio's menu in a chat's bar (src/chat/socio-menu.ts).
+    'new-chat': 'square.and.pencil',
+    'open-socio': 'person.crop.circle',
+    model: 'cpu',
+    'socio-settings': 'gearshape',
 };
 
 /** The symbols' colors: the label's, and the destructive red. */

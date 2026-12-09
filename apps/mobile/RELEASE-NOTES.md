@@ -19,9 +19,13 @@ Factory app icon
 
 ## 0.2.14 (build pending)
 
-New issue and New room make room for the whole keyboard on Android.
+New issue and New room make room for the whole keyboard on Android, and a menu for the socio at the top of a chat.
 
 **What to test**
+
+Chats
+
+- Open a chat and tap the socio's picture and name at the top: a menu opens with New chat with the socio, Open socio page and Model (and Socio settings if you own the socio or are an admin). Try each one. Model opens the same model list as before. While the socio is still replying, Model is dimmed and says you can change it once the reply is done.
 
 New issue and New room (Android)
 

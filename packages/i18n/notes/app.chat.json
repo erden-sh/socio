@@ -366,5 +366,8 @@
     "failures.yours": "Line in a room under your message that got no answer; {{said}} is why, in Socio's words.",
     "failures.theirs": "Line in a room under someone's message that got no answer; {{name}} is who sent it, {{why}} why.",
     "failures.a-message": "Same, when the sender isn't known.",
-    "failures.its-sender": "Stands for the sender's name in why a message went unanswered, when it isn't known."
+    "failures.its-sender": "Stands for the sender's name in why a message went unanswered, when it isn't known.",
+    "header.socio-menu-hint": "What a screen reader says after the socio's name at the top of a private chat: tapping it opens a menu of things to do with that socio (AI agent): a new chat, its page, the model and its settings. Starts with a capital, no period.",
+    "header.open-socio": "Item in the menu that opens from the socio's (AI agent's) name at the top of a chat: opens the socio's own page in the app, with its description, its chats and what it has scheduled. Short: it is a menu item.",
+    "header.socio-settings": "Item in the menu that opens from the socio's (AI agent's) name at the top of a chat, shown only to the socio's owner or a workspace admin: opens the socio's page on the website, where its settings are edited, since the phone app can't change them. Keep \"(opens in your browser)\" as in \"Schedule a task (opens in your browser)\"."
 }

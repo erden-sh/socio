@@ -2840,13 +2840,19 @@ Chats) by the chat list's, Home's and Search's rows (`useOpenChat`, `chatAction`
 - **The bar** of a private chat (the web's ChatHeader; CB-420, ChatGPT's iOS bar; `src/chat/chat-header.ts`,
   `model-picker.ts`, drawn by `screens/chat-header.tsx`): one system bar, the transcript scrolling under
   it. Its title (`ChatTitle`) is the socio's mascot and name with the model under it and a chevron
-  ("Paused · " first while paused): the model picker. At its end the "…" (`useChatMenu`'s `open`: Save as
+  ("Paused · " first while paused), which opens the socio's menu (a TestFlight ask; `useSocioMenu`,
+  `src/chat/socio-menu.ts`; `ActionMenu`, `trigger="press"`): New chat with the socio (the web's
+  `shell.home:new-chat-with`, not for an archived socio), Open socio page, Model (the picker's rule,
+  `modelTrigger`: none on a new chat not created yet, dimmed while a reply runs) and, for the socio's owner
+  or an admin (the web's `admin || mine`), Socio settings, its page on the web (the web's Settings dialog
+  there has no path). The web's chat header has no menu on the socio; these are its sidebar DotMenu's and
+  DotHome's actions the app has. A room's title is unchanged. At its end the "…" (`useChatMenu`'s `open`: Save as
   page, a title prompt then `saveChatAsPage`, `src/sync/save-chat-page.ts`, `POST …/page` online only and
   never sent again, then the page opens; Schedule a task opens the chat on the web, since the app makes no
   tasks), which holds the web's two socio bar buttons; not the web's voice call: the app has no voice. A
   room's bar (`RoomBar`, `screens/room-parts.tsx`) is the same: its name and status (or who is here) as
   the title, which opens Members, then its menu and its socios' marks.
-  The picker opens the `ChatModel` sheet (no path): the person's
+  Model opens the `ChatModel` sheet (no path): the person's
   choices (`GET /api/me/inference/options`, kept in the scope's view state for offline) with the web's
   labels, a pick going through chat-manage's `setChatModel` (`chat-update` with `inference`, the web's
   PATCH), shown at once. The box says "Message Sebas…" (`chatPlaceholder`).
@@ -2854,7 +2860,7 @@ Chats) by the chat list's, Home's and Search's rows (`useOpenChat`, `chatAction`
   until the list has it, and swaps its route param to the server id when `chats` says it resolved.
 - `tests/chat/` runs the view models, the follow machine (T3's cases) and the session; Maestro's
   `chat-open.yaml` and `chat-open-offline.yaml` open the seeded chat online, then cold with every server
-  down.
+  down; `chat-socio-menu.yaml` opens the socio's menu and runs New chat, Open socio page and Model.
 
 ## Settings
 
