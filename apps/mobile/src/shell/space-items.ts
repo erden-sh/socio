@@ -38,8 +38,6 @@ export const NOT_SUPPORTED = line('items.not-supported');
 export const UNTITLED_DATASET = 'Untitled dataset';
 /** A dataset row's hint. */
 export const OPENS_DATASET = line('items.opens');
-export const MOVE_DATASET = 'Move…';
-export const PLACE_DATASET = 'Move to a Space…';
 
 const isDataset = (item: HeldItem): item is SpaceDatasetItem => item.kind === 'dataset';
 
@@ -206,7 +204,8 @@ export const privateRows = (items: readonly HeldItem[]): ItemRow[] => spaceItemR
 export interface MoveSpaceChoice {
     /** '' is Private. */
     readonly id: string;
-    readonly label: string;
+    /** A Space's name, as it is, or Private's line. */
+    readonly label: Line;
 }
 
 /**
@@ -218,17 +217,23 @@ export function moveSpaceChoices(spaces: readonly Space[], from: string | null):
         .filter((space) => canPlaceIn(space))
         .sort((a, b) => compareText(a.name, b.name) || (a.id < b.id ? -1 : 1))
         .map((space) => ({ id: space.id, label: space.name }));
-    return from === null ? editable : [...editable, { id: '', label: `${PRIVATE_GROUP} (out of this Space)` }];
+    return from === null ? editable : [...editable, { id: '', label: line('move.private') }];
 }
 
 /** The Move sheet's line over its lists. */
-export const moveDatasetLine = (from: string | null) =>
-    from === null
-        ? 'Put it in a Space you edit. Everyone who reads that Space can then read it.'
-        : 'Only this Space’s editors can move it. Private takes it out: the Space’s readers lose access.';
+export const moveDatasetLine = (from: string | null): Words =>
+    from === null ? line('move.line-private') : line('move.line-space');
 
-/** The Move sheet's title. */
-export const moveDatasetTitle = (title: string) => `Move “${title.trim() || UNTITLED_DATASET}”`;
+/** The Move sheet's line when the person edits no Space. */
+export const MOVE_NOWHERE = line('move.nowhere');
+/** The row's menu item, the sheet's button, and the alert's title when the server refused. */
+export const MOVE_DATASET = line('move.action');
+export const MOVE_BUTTON = line('move.button');
+export const MOVE_FAILED = line('move.failed');
+
+/** The Move sheet's title: the dataset's title (said already), else "Untitled dataset". */
+export const moveDatasetTitle = (title: string): Words =>
+    line('move.title', { title: title.trim() || line('items.untitled-dataset') });
 
 // ----- The dataset's screen -----
 

@@ -34,7 +34,9 @@ import { LOCALE_FILES } from './locale-files';
  * and ⋯ menu and New chat (the first run); `shell.dot-state`, `shell.home`, `shell`, `issues.slots`
  * and `chat.composer` the web's words Home and New chat say as the web does (a socio's status, its
  * new-chat button, the tasks' count, Pause all socios, Report issue, the Issues card's count, the
- * starters).
+ * starters). `app.pages` the page reader, a Space's page menus, a page's conflict and the page review;
+ * `pages`, `pages.dialogs`, `pages.review`, `pages.editor` and `chat` the web's words those say as the
+ * web does (folder contents, Delete's and Move's questions, a review's titles, "Working on …").
  */
 export const APP_NAMESPACES = [
     'common',
@@ -62,6 +64,12 @@ export const APP_NAMESPACES = [
     'shell',
     'issues.slots',
     'chat.composer',
+    'app.pages',
+    'pages',
+    'pages.dialogs',
+    'pages.review',
+    'pages.editor',
+    'chat',
 ] as const;
 
 export type AppNamespace = (typeof APP_NAMESPACES)[number];

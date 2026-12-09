@@ -87,7 +87,7 @@ describe('the text prompt', () => {
         expect(src('screens/chats.tsx')).toContain('return titleLimit(MAX_CHAT_TITLE);');
         expect(src('screens/chat-header.tsx')).toContain('return SAVE_PAGE_COPY.invalid;');
         expect(src('screens/page-menus.tsx')).toMatch(
-            /if \(error instanceof PageWriteError\) \{\s+return error\.message;/,
+            /if \(error instanceof PageWriteError\) \{\s+return say\(pageWriteLine\(error\)\);/,
         );
         expect(src('screens/page-editor-toolbar.tsx')).toContain('return input.error;');
         expect(src('screens/chat.tsx')).toMatch(/if \(action === 'customize'\) \{\s+return SUGGESTION_FAILED;/);

@@ -15,11 +15,13 @@ import {
     pageChatCopy,
     pageChatEntry,
     pageChatSocios,
-    pageContextLabel,
+    pageContextLine,
+    pageContextParts,
     pageContextTap,
     socioOfAction,
 } from '../../src/shell/page-conversation';
 import { sfSymbolOf } from '../../src/ui/symbols';
+import { en } from '../helpers/words';
 
 // The page conversation's view (CB-499; the web's PageConversation): the socios
 // it offers, what to set up first, the words for an open that didn't go, and the
@@ -83,8 +85,8 @@ describe('the page’s socios (CB-499)', () => {
     it('words an open that didn’t go, never with the server’s text', () => {
         expect(pageChatCopy({ kind: 'done', chat: { id: 'c', dotId: 'd' } })).toBeNull();
         expect(pageChatCopy({ kind: 'blocked', reason: 'offline' })).toBe(PAGE_CHAT_NEEDS_CONNECTION);
-        expect(pageChatCopy({ kind: 'blocked', reason: 'update' })).toBe('Update Socio to do this');
-        expect(pageChatCopy({ kind: 'refused', reason: 'http-400' })).toBe(
+        expect(en(pageChatCopy({ kind: 'blocked', reason: 'update' }))).toBe('Update Socio to do this');
+        expect(en(pageChatCopy({ kind: 'refused', reason: 'http-400' }))).toBe(
             'Choose a socio in this Space with access enabled.',
         );
         expect(pageChatCopy({ kind: 'refused', reason: 'http-418' })).toBe(PAGE_CHAT_FAILED);
@@ -104,7 +106,13 @@ describe('the chat’s page banner (CB-499)', () => {
         const other = [{ name: 'Page', params: { spaceId: 's-1', pageId: 'p-2' } }, { name: 'Chat' }];
         expect(pageContextTap(other, 1, page)).toBe('push');
         expect(pageContextTap([{ name: 'Chat' }], 0, page)).toBe('push');
-        expect(pageContextLabel(page)).toBe('Working on Roadmap');
+        // The web's line, cut at its link tags so the title is drawn as the link it is.
+        expect(pageContextParts(en(pageContextLine(page.title)))).toEqual({
+            before: 'Working on ',
+            title: 'Roadmap',
+            after: '',
+        });
+        expect(pageContextParts('Plain words')).toEqual({ before: 'Plain words', title: '', after: '' });
     });
 });
 

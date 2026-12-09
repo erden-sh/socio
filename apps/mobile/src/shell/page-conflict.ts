@@ -1,40 +1,47 @@
 import { lineChanges, type LineChange } from '@socio/shared/pages/merge-lines';
 import { pageTitle } from '@socio/shared/pages/page-draft';
 
+import { ACTIONS } from '../chat/long-press';
+import { type Line, pages, type Words } from '../i18n/words';
 import { compareConflict, type PageConflict, type PageMergeChange } from '../sync/page-conflicts';
 
 // What the page's conflict banner and its merge toast say, under Node. The
 // web's page notice says "This page changed elsewhere. Your draft is safe.";
 // the phone keeps that and offers the four ways out. Who changed it isn't
-// named: "someone else".
+// named: "someone else". Every line is a key of `app.pages` (`conflict.*`), and Discard the
+// shared button's; the lines compared are the page's own text, as it is.
+
+const line = (key: string, values?: Words['values']): Words => pages(`conflict.${key}`, values);
 
 /** The toast after a clean merge. */
-export const MERGED_TOAST = 'Merged with changes made elsewhere';
+export const MERGED_TOAST = line('merged');
 
-export const USE_MINE = 'Use mine';
-export const KEEP_THEIRS = 'Keep theirs';
-export const SAVE_AS_NEW = 'Save mine as a new page';
-export const COMPARE = 'Compare';
+export const USE_MINE = line('use-mine');
+export const KEEP_THEIRS = line('keep-theirs');
+export const SAVE_AS_NEW = line('save-as-new');
+export const COMPARE = line('compare');
 /** Compare's sheet's title. */
-export const COMPARE_TITLE = 'Your version and theirs';
+export const COMPARE_TITLE = line('compare-title');
 
 /** Use mine's confirm. */
 export const USE_MINE_CONFIRM = {
-    title: 'Replace the changes made elsewhere?',
-    message: 'Your version replaces what someone else saved on this page.',
-    action: 'Replace',
-} as const;
+    title: line('use-mine-confirm.title'),
+    message: line('use-mine-confirm.message'),
+    action: line('use-mine-confirm.action'),
+} as const satisfies Record<string, Words>;
 
 /** Keep theirs' confirm. */
 export const KEEP_THEIRS_CONFIRM = {
-    title: 'Discard your version?',
-    message: 'The page keeps the changes made elsewhere, and your version is removed from this phone.',
-    action: 'Discard',
-} as const;
+    title: line('keep-theirs-confirm.title'),
+    message: line('keep-theirs-confirm.message'),
+    action: ACTIONS.discard,
+} as const satisfies Record<string, Words>;
 
 /** Save mine as a new page: the Space picker's title, and the toast once it is queued. */
-export const SAVE_AS_NEW_PICK = 'Save your version as a new page in';
-export const SAVED_AS_NEW = 'Saved your version as a new page';
+export const SAVE_AS_NEW_PICK = line('pick-space');
+export const SAVED_AS_NEW = line('saved-as-new');
+/** An action that didn't work: the alert's title and line. */
+export const RESOLVE_FAILED = { title: pages('failed'), message: line('still-safe') } as const;
 
 /** The Spaces Save as a new page offers: the page's own first, then the others by name. */
 export function saveAsNewTargets<S extends { readonly id: string; readonly name: string }>(
@@ -49,8 +56,8 @@ export function saveAsNewTargets<S extends { readonly id: string; readonly name:
 
 /** The banner over a page with conflicts, or null with none. */
 export interface ConflictBanner {
-    readonly heading: string;
-    readonly line: string;
+    readonly heading: Words;
+    readonly line: Words;
     /** The conflict its actions take: the oldest. */
     readonly conflict: PageConflict;
     /** Whether Compare has a version to compare with (an older build's conflict kept none). */
@@ -68,11 +75,8 @@ export function conflictBanner(conflicts: readonly PageConflict[], folder = fals
     }
     const more = conflicts.length - 1;
     return {
-        heading: 'This page changed elsewhere',
-        line:
-            more === 0
-                ? 'Someone else saved changes while yours were waiting. Your version is safe on this phone.'
-                : `Someone else saved changes while yours were waiting. ${conflicts.length} versions of yours are safe on this phone; this is the oldest.`,
+        heading: line('heading'),
+        line: more === 0 ? line('line') : line('line-versions', { count: conflicts.length }),
         conflict,
         canCompare: conflict.theirs !== null && !folder,
     };
@@ -81,43 +85,43 @@ export function conflictBanner(conflicts: readonly PageConflict[], folder = fals
 /** The words of a line-by-line diff: Compare's, or the merge toast's "See what changed". */
 export interface DiffWords {
     /** The line above the rows: what − and + mean. */
-    readonly legend: string;
+    readonly legend: Words;
     /** What a screen reader says before a removed line, and an added one. */
-    readonly removed: string;
-    readonly added: string;
-    readonly removedTitle: string;
-    readonly addedTitle: string;
+    readonly removed: Words;
+    readonly added: Words;
+    readonly removedTitle: Words;
+    readonly addedTitle: Words;
 }
 
+const diffWords = (prefix: string): DiffWords => ({
+    legend: line(`${prefix}.legend`),
+    removed: line(`${prefix}.removed`),
+    added: line(`${prefix}.added`),
+    removedTitle: line(`${prefix}.removed-title`),
+    addedTitle: line(`${prefix}.added-title`),
+});
+
 /** Compare (the conflict banner): theirs, now on the page, against yours. */
-export const COMPARE_WORDS: DiffWords = {
-    legend: '− Theirs, now on the page · + Yours',
-    removed: 'Theirs',
-    added: 'Yours',
-    removedTitle: 'Their title',
-    addedTitle: 'Your title',
-};
+export const COMPARE_WORDS: DiffWords = diffWords('compare-words');
 
 /** The merge toast's action, and its sheet's title. */
-export const SEE_WHAT_CHANGED = 'See what changed';
-export const WHAT_CHANGED_TITLE = 'Changes made elsewhere';
+export const SEE_WHAT_CHANGED = line('see-what-changed');
+export const WHAT_CHANGED_TITLE = line('what-changed-title');
 
 /** "See what changed": what the person's save sent, against the merge it now stands on. */
-export const MERGE_WORDS: DiffWords = {
-    legend: '− Before the merge · + Changed elsewhere',
-    removed: 'Before',
-    added: 'Changed elsewhere',
-    removedTitle: 'Title before',
-    addedTitle: 'Title now',
-};
+export const MERGE_WORDS: DiffWords = diffWords('merge-words');
+
+/** What a screen reader says for a diff's line: its side, then the line. */
+export const diffLineLabel = (side: Words, text: string): Words => line('diff-line', { side, text });
 
 /** One line of a diff: in both, only on the − side, or only on the + side. */
 export interface CompareLine {
     readonly key: string;
     readonly kind: 'same' | 'removed' | 'added';
-    readonly text: string;
+    /** The page's line, as it is, or the fold's "N unchanged lines". */
+    readonly text: Line;
     /** What a screen reader says before the line. */
-    readonly label: string | null;
+    readonly label: Words | null;
 }
 
 /** Lines in both that are shown around each change; the rest fold into "N unchanged lines". */
@@ -149,7 +153,7 @@ function diffRows(
             rows.push({
                 key: `${index}-fold`,
                 kind: 'same',
-                text: `${folded} unchanged lines`,
+                text: line('unchanged', { count: folded }),
                 label: null,
             });
             last.forEach((text, at) => rows.push({ key: `${index}-z${at}`, kind: 'same', text, label: null }));
@@ -185,8 +189,8 @@ export function mergeChangeLines(change: PageMergeChange): CompareLine[] {
  * changed" open the same sheet, each with its title, legend and rows.
  */
 export interface DiffSheet {
-    readonly title: string;
-    readonly legend: string;
+    readonly title: Words;
+    readonly legend: Words;
     readonly rows: readonly CompareLine[];
     /** The sheet's testID; its rows are `${testID}-lines`, its button `${testID}-done`. */
     readonly testID: string;

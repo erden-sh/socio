@@ -135,9 +135,11 @@ describe('an issue’s vote', () => {
 describe('a page’s bar (CB-420)', () => {
     it('names the page once its own title scrolls under the bar (Notes’, Files’), the Space only until it is known', () => {
         const reader = body(read('screens/page.tsx'), 'function Reader');
-        expect(reader).toContain("title: titleGone ? (view?.title ?? spaceName) : view === null ? spaceName : '',");
+        expect(reader).toContain(
+            "title: titleGone ? (view === null ? spaceName : say(view.title)) : view === null ? spaceName : '',",
+        );
         expect(reader).toContain('setTitleGone(titleEnd !== null && y + barInset > titleEnd)');
-        expect(reader).toMatch(/id: 'page-edit',\s+label: 'Edit',/);
+        expect(reader).toMatch(/id: 'page-edit',\s+label: say\(line\('reader\.edit'\)\),/);
         expect(reader).not.toContain('HeaderBar');
     });
 });
