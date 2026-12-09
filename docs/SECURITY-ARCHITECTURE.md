@@ -125,7 +125,7 @@ Every branch GitHub Actions runs is treated as untrusted: coding sessions' branc
 
 ### Release images
 
-`.github/workflows/release-images.yml` runs only on pushes of `v*` tags, never on pull requests. Each job asks for its own permissions: build jobs and the job that merges each image's amd64 and arm64 builds into the release tag's index `packages: write`, verification `packages: read`, the release job `contents: write`. It uses only the job's `GITHUB_TOKEN`. amd64 builds on Blacksmith's runners and arm64 natively on GitHub's `ubuntu-24.04-arm` runners, with no emulation; the builds hand only image digests to the merge job, as artifacts of the same run. Its only cache is Docker's layer cache in GHCR, one per image and architecture (`buildcache-amd64`, `buildcache-arm64`), which only this workflow writes.
+`.github/workflows/release-images.yml` runs only on pushes of `v*` tags, never on pull requests. Each job asks for its own permissions: build jobs and the job that merges each image's amd64 and arm64 builds into the release tag's index `packages: write`, verification `packages: read`, the release job `contents: write`. It uses only the job's `GITHUB_TOKEN`. amd64 builds on Blacksmith's runners and arm64 natively on Blacksmith's `blacksmith-4vcpu-ubuntu-2404-arm` runners (for now, while GitHub-hosted minutes are exhausted; it was GitHub's `ubuntu-24.04-arm`), with no emulation; the builds hand only image digests to the merge job, as artifacts of the same run. Its only cache is Docker's layer cache in GHCR, one per image and architecture (`buildcache-amd64`, `buildcache-arm64`), which only this workflow writes.
 
 ### The CLA check
 

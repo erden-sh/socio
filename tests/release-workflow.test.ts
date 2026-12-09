@@ -1,5 +1,5 @@
 // The release workflow: least-privilege jobs, every image built natively
-// for amd64 (Blacksmith) and arm64 (GitHub's arm runner) and merged into one
+// for amd64 and arm64 (both on Blacksmith's runners) and merged into one
 // index per release tag, published under the repository's own owner, with a
 // registry layer cache per image and architecture that is never a release tag.
 // Only a plain vX.Y.Z tag publishes (a GitHub Release, the public registry);
@@ -51,7 +51,8 @@ describe('release-images.yml', () => {
         .slice(1)
         .map((build) => build.slice(0, build.indexOf('\n            .\n')));
     const AMD64_RUNNER = 'blacksmith-4vcpu-ubuntu-2604';
-    const ARM64_RUNNER = 'ubuntu-24.04-arm';
+    // Temporary: GitHub-hosted minutes exhausted; was ubuntu-24.04-arm
+    const ARM64_RUNNER = 'blacksmith-4vcpu-ubuntu-2404-arm';
 
     it('asks for no permission by default and only what each job needs', () => {
         expect(release).toMatch(/^permissions: \{\}$/m);
@@ -87,7 +88,7 @@ describe('release-images.yml', () => {
             expect(build).toContain('--platform linux/${{ matrix.arch }} \\');
         }
         expect(release).not.toMatch(/setup-qemu|binfmt|linux\/amd64,linux\/arm64/);
-        // Blacksmith's builder on its own runners, Buildx's on GitHub's arm runner.
+        // Blacksmith's builder on the amd64 runners, Buildx's on the arm64 runner.
         expect(release.match(/useblacksmith\/setup-docker-builder@\S+\n {8}if: matrix\.arch == 'amd64'/g)).toHaveLength(
             3,
         );
@@ -532,7 +533,10 @@ describe('arm64-image.yml', () => {
         expect(arm64).not.toMatch(/pull_request|push:/);
         expect(arm64).toMatch(/^permissions: \{\}$/m);
         expect(permissions(jobsOf(arm64)['company-brain'])).toEqual(['contents: read', 'packages: write']);
-        expect([...arm64.matchAll(/runs-on:\s*(.+)/g)].map((match) => match[1].trim())).toEqual(['ubuntu-24.04-arm']);
+        expect([...arm64.matchAll(/runs-on:\s*(.+)/g)].map((match) => match[1].trim())).toEqual([
+            // Temporary: GitHub-hosted minutes exhausted; was ubuntu-24.04-arm
+            'blacksmith-4vcpu-ubuntu-2404-arm',
+        ]);
         expect(arm64).not.toMatch(/setup-qemu/);
     });
 
