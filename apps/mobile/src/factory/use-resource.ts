@@ -1,6 +1,7 @@
-import { useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useSyncExternalStore } from 'react';
 
 import { factoryDataFor, type FactoryData } from '../net/factory/factory-data';
+import { createNameBook, type NameBook, type Names } from '../net/factory/names';
 import type { Resource, ResourceState } from '../net/factory/resource';
 import type { BrokerConnection } from '../net/factory/waiting';
 
@@ -29,4 +30,35 @@ export function useFactoryResource<K extends keyof FactoryData>(
     >;
     const state = useSyncExternalStore(resource.subscribe, resource.get);
     return { state, refresh: resource.refresh };
+}
+
+/** The names before there is a connection: none, so every id reads as its kind. */
+const NO_NAMES = createNameBook();
+
+/** The resources whose answers carry names (`LEARN` in factory-data.ts). */
+export type NameSource = 'waiting' | 'work' | 'sessions' | 'machines';
+
+/**
+ * The connection's name book, drawn again as it learns. `sources` are watched while the screen is
+ * mounted, so the names of the ids it shows get learned (Accounts' parked tasks come from Work).
+ */
+export function useNames(connection: BrokerConnection | null, sources: readonly NameSource[] = []): Names {
+    const book: NameBook = connection === null ? NO_NAMES : factoryDataFor(connection).names;
+    const version = useSyncExternalStore(book.subscribe, book.version);
+    const watched = sources.join(',');
+    useEffect(() => {
+        if (connection === null || watched === '') {
+            return;
+        }
+        const data = factoryDataFor(connection);
+        const stops = (watched.split(',') as NameSource[]).map((source) => data[source].subscribe(() => {}));
+        return () => {
+            for (const stop of stops) {
+                stop();
+            }
+        };
+    }, [connection, watched]);
+    // A new object per version: the book itself never changes identity, so a memoized child given it
+    // would keep the names it first drew.
+    return useMemo(() => book.at(version), [book, version]);
 }

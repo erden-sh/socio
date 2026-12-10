@@ -35,6 +35,11 @@ export function sourceLine(item: WaitingItem): string {
     return item.account === null ? item.label : `${item.account} · ${item.label}`;
 }
 
+/** A row's meta line: who it came from, when, and the time left to decide. Names only, never the task's id. */
+export function metaLine(item: WaitingItem, now: number, left: string | null): string {
+    return [sourceLine(item), ago(item.at, now), ...(left === null ? [] : [left])].join(' · ');
+}
+
 /** How long ago, in the short words a list uses: "just now", "5 min ago", "3 h ago", "2 d ago". */
 export function ago(at: number, now: number): string {
     const minutes = Math.max(0, Math.floor((now - at) / 60_000));

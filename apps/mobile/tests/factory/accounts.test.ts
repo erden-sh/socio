@@ -52,10 +52,10 @@ describe('the accounts', () => {
         expect(windowLine('5-hour', 42.4, 1_000_000 + 1200, now)).toBe('5-hour: 42% · resets in 20 min');
         expect(windowLine('Weekly', null, null, now)).toBe('Weekly: unknown');
         expect(statusLine(readAccounts(body).accounts[0]!)).toBe('five hour limit · could cost extra');
-        expect(parkedLine('t-4', 'five_hour_limit', 1_000_000 + 1200, now)).toBe(
-            't-4 parked: five hour limit, resumes in 20 min',
+        expect(parkedLine('Fix the build', 'five_hour_limit', 1_000_000 + 1200, now)).toBe(
+            'Fix the build parked: five hour limit, resumes in 20 min',
         );
-        expect(parkedLine('t-4', 'manual', null, now)).toBe('t-4 parked: manual');
+        expect(parkedLine('a task', 'manual', null, now)).toBe('a task parked: manual');
         expect(NO_ACCOUNTS).toMatch(/No accounts/);
     });
 });

@@ -14,7 +14,7 @@ import { Banner, Button, Field, Screen, Text, usePullToRefresh } from '../ui';
 
 import { useConnection } from './connection';
 import { useWaiting } from './use-waiting';
-import { ago, groupWaiting, NOTHING_WAITING, SIGN_IN_NEEDED, sourceLine, timeLeft } from './waiting-view';
+import { groupWaiting, metaLine, NOTHING_WAITING, SIGN_IN_NEEDED, timeLeft } from './waiting-view';
 
 // Waiting on you: questions, approvals and finished work across every session and account. Reply,
 // approve or deny, or dismiss. The list is the broker's (`GET /api/waiting`); each action is one
@@ -110,9 +110,7 @@ function WaitingCard({
             testID={`waiting-${item.type}-${item.task}`}
         >
             <Text variant="row-title">{item.goal}</Text>
-            <Text variant="meta">
-                {[sourceLine(item), item.task, ago(item.at, now), ...(left === null ? [] : [left])].join(' · ')}
-            </Text>
+            <Text variant="meta">{metaLine(item, now, left)}</Text>
             {item.type === 'result' && item.state === 'failed' ? (
                 <Text tone="destructive" variant="meta">
                     Failed
