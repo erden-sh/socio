@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { NOTHING } from '../../src/factory/use-resource';
 import type { Change } from '../../src/net/factory/bridge';
 import { CHANGE_DELAY_MS, createResource } from '../../src/net/factory/resource';
 
@@ -38,6 +39,17 @@ beforeEach(() => {
 });
 afterEach(() => {
     vi.useRealTimers();
+});
+
+describe('the resource before there is a connection', () => {
+    it('is loading, reads nothing, and its refresh settles at once', async () => {
+        const seen = vi.fn();
+        const stop = NOTHING.subscribe(seen);
+        expect(NOTHING.get()).toEqual({ kind: 'loading' });
+        await expect(NOTHING.refresh()).resolves.toBeUndefined();
+        stop();
+        expect(seen).not.toHaveBeenCalled();
+    });
 });
 
 describe('a factory resource', () => {
@@ -120,20 +132,58 @@ describe('a factory resource', () => {
         expect(h.resource.get()).toEqual({ kind: 'ready', list: 2 });
     });
 
-    it('drops the read out and the one asked after it when the last watcher leaves', async () => {
+    it('drops the read out and the one queued after it when the last watcher leaves, even when both settle later', async () => {
         const h = harness();
-        const signals: AbortSignal[] = [];
-        h.load.mockImplementationOnce((signal) => {
-            signals.push(signal);
-            return new Promise<number>(() => {});
-        });
+        const reads: { signal: AbortSignal; settle: (value: number) => void }[] = [];
+        h.load.mockImplementation(
+            (signal) =>
+                new Promise<number>((resolve) => {
+                    reads.push({ signal, settle: resolve });
+                }),
+        );
         const stop = h.resource.subscribe(() => {});
-        void h.resource.refresh();
+        const queued = h.resource.refresh();
         stop();
-        expect(signals[0]?.aborted).toBe(true);
+        expect(reads[0]?.signal.aborted).toBe(true);
+        // A loader that ignores the abort still answers: the answer isn't shown and the queued read doesn't go.
+        reads[0]?.settle(1);
+        await queued;
         await vi.advanceTimersByTimeAsync(120_000);
         expect(h.load).toHaveBeenCalledTimes(1);
         expect(h.resource.get()).toEqual({ kind: 'loading' });
+    });
+
+    it('reads afresh for a watcher that comes back while the old read and its queued one are out', async () => {
+        const h = harness();
+        const reads: { settle: (value: number) => void }[] = [];
+        h.load.mockImplementation(
+            () =>
+                new Promise<number>((resolve) => {
+                    reads.push({ settle: resolve });
+                }),
+        );
+        const stop = h.resource.subscribe(() => {});
+        void h.resource.refresh();
+        stop();
+        h.resource.subscribe(() => {});
+        // The new watcher's own read starts at once, not after the old one.
+        expect(h.load).toHaveBeenCalledTimes(2);
+        reads[0]?.settle(1);
+        reads[1]?.settle(2);
+        await flush();
+        expect(h.resource.get()).toEqual({ kind: 'ready', list: 2 });
+        // The old queued read never goes.
+        expect(h.load).toHaveBeenCalledTimes(2);
+    });
+
+    it('reads nothing on a refresh nobody watches, and settles at once', async () => {
+        const h = harness();
+        await h.resource.refresh();
+        const stop = h.resource.subscribe(() => {});
+        await flush();
+        stop();
+        await h.resource.refresh();
+        expect(h.load).toHaveBeenCalledTimes(1);
     });
 
     it('keeps its last answer while unwatched, so a screen shown again draws at once', async () => {

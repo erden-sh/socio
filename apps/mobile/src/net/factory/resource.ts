@@ -34,7 +34,7 @@ export interface Resource<T> {
     readonly get: () => ResourceState<T>;
     /** Starts reading with the first watcher and stops after the last; returns the unsubscribe. */
     readonly subscribe: (listener: () => void) => () => void;
-    /** Reads now, or once more right after the read still out; resolves when that read has landed. */
+    /** Reads now, or once more right after the read still out; resolves when that read has landed. Unwatched, it reads nothing. */
     readonly refresh: () => Promise<void>;
 }
 
@@ -42,7 +42,6 @@ export function createResource<T>(options: ResourceOptions<T>): Resource<T> {
     let state: ResourceState<T> = { kind: 'loading' };
     let last: T | null = null;
     const listeners = new Set<() => void>();
-    let current: AbortController | null = null;
     let stopWatching: (() => void) | null = null;
 
     const set = (next: ResourceState<T>) => {
@@ -55,48 +54,67 @@ export function createResource<T>(options: ResourceOptions<T>): Resource<T> {
     // One read at a time: a refresh while one is out asks for one more after it (however many asked),
     // never cancels it. Reads cross the sign-in's web view and can take seconds, so canceling would let a
     // steady stream of signals keep a busy list from ever updating.
-    let reading: Promise<void> | null = null;
-    let trailing: Promise<void> | null = null;
-    // Bumped when the last watcher leaves: a trailing read asked before then doesn't go.
+    // When the last watcher leaves, the read out is aborted and dropped with the one queued after it
+    // (its answer, if it still comes, is never shown), and `generation` moves on: a watcher that comes
+    // back starts a fresh read at once, never waiting on what the old one queued.
+    interface Read {
+        readonly controller: AbortController;
+        done: Promise<void>;
+    }
+    interface Queued {
+        readonly generation: number;
+        done: Promise<void>;
+    }
+    let reading: Read | null = null;
+    let queued: Queued | null = null;
     let generation = 0;
 
-    const readOnce = async () => {
-        const controller = new AbortController();
-        current = controller;
-        try {
-            const value = await options.load(controller.signal);
-            if (current !== controller) {
-                return;
+    const read = (): Promise<void> => {
+        const entry: Read = { controller: new AbortController(), done: Promise.resolve() };
+        reading = entry;
+        entry.done = (async () => {
+            const { signal } = entry.controller;
+            try {
+                const value = await options.load(signal);
+                if (signal.aborted) {
+                    return;
+                }
+                last = value;
+                set({ kind: 'ready', list: value });
+            } catch (error) {
+                if (signal.aborted) {
+                    return;
+                }
+                set({ kind: 'failed', message: error instanceof Error ? error.message : UNREACHABLE, list: last });
+            } finally {
+                if (reading === entry) {
+                    reading = null;
+                }
             }
-            last = value;
-            set({ kind: 'ready', list: value });
-        } catch (error) {
-            if (current !== controller) {
-                return;
-            }
-            set({ kind: 'failed', message: error instanceof Error ? error.message : UNREACHABLE, list: last });
-        } finally {
-            if (current === controller) {
-                current = null;
-            }
-        }
+        })();
+        return entry.done;
     };
 
     const refresh = (): Promise<void> => {
+        // Nobody watches: nothing would show the answer, so nothing is read.
+        if (listeners.size === 0) {
+            return Promise.resolve();
+        }
         if (reading === null) {
-            reading = readOnce().finally(() => {
-                reading = null;
-            });
-            return reading;
+            return read();
         }
-        if (trailing === null) {
-            const asked = generation;
-            trailing = reading.then(() => {
-                trailing = null;
-                return asked === generation ? refresh() : undefined;
-            });
+        if (queued !== null && queued.generation === generation) {
+            return queued.done;
         }
-        return trailing;
+        const entry: Queued = { generation, done: Promise.resolve() };
+        entry.done = reading.done.then(() => {
+            if (queued === entry) {
+                queued = null;
+            }
+            return entry.generation === generation ? refresh() : undefined;
+        });
+        queued = entry;
+        return entry.done;
     };
 
     const start = () => {
@@ -117,8 +135,9 @@ export function createResource<T>(options: ResourceOptions<T>): Resource<T> {
             later.cancel();
             unlisten();
             generation += 1;
-            current?.abort();
-            current = null;
+            reading?.controller.abort();
+            reading = null;
+            queued = null;
         };
     };
 
