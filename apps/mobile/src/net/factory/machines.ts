@@ -2,8 +2,9 @@ import { BrokerError, type BrokerConnection, call } from './waiting';
 
 // The factory app's Machines client: the broker's own machine and the machines that run work for it
 // (rog today), read from Factory Live's snapshot (`GET /api/live`, BROKER.md "Factory Live"). The broker
-// has no machines route of its own yet, and shows Live only to a profile with `remote: [live]`: with
-// none it answers 404, which `loadMachines` reports as `shown: false`, never as an error.
+// has no machines route of its own yet. Live is shown to every paired client while some profile in
+// profiles.yaml lists `live` in `remote:`; with none (or no snapshot yet) it answers 404, which
+// `loadMachines` reports as `shown: false`, never as an error.
 // Node-only, like waiting.ts. Live's snapshot changes every 30 s and carries no signal on
 // `/api/events`, so the app reads it on a timer (`MACHINES_REFRESH_MS`) rather than holding a second stream.
 
