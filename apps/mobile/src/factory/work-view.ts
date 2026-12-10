@@ -1,5 +1,7 @@
 import type { WorkTask } from '../net/factory/work';
 
+import { ago } from './waiting-view';
+
 // What the Work screen says about a task, without React Native, so Node tests hold it.
 
 export const NO_WORK = 'No tasks yet.';
@@ -14,6 +16,11 @@ export function stateLine(task: WorkTask): string {
 /** "Work · Main": the account, then the profile's label. */
 export function whoLine(task: WorkTask): string {
     return task.account === null ? task.label : `${task.account} · ${task.label}`;
+}
+
+/** A task row's meta line: who runs it and its last activity. Names only, never the task's id. */
+export function workMetaLine(task: WorkTask, now: number): string {
+    return [whoLine(task), ago(task.updated, now)].join(' · ');
 }
 
 /** "42% of 5 h": the account's usage, or null when the broker has no reading. */
