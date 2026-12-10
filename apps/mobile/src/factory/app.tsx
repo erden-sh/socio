@@ -8,6 +8,7 @@ import { KeyboardProvider } from 'react-native-keyboard-controller';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { onPlatform, page } from '../navigation/presets';
+import { ScreenBoundary } from '../navigation/screen-boundary';
 import { applySystemColors } from '../theme/native-colors';
 import { navigationTheme } from '../theme/navigation-theme';
 import { useScheme } from '../theme/scheme';
@@ -17,6 +18,8 @@ import { hasLiquidGlass } from '../ui';
 import { ChatScreen } from './chat-screen';
 import { FactoryHome } from './factory-home';
 import { FactoryGate } from './sign-in';
+import { factoryWayOut, hasFactoryTabs } from './tabs';
+import { FactoryTabs } from './tabs-navigator';
 
 import '../../global.css';
 
@@ -30,11 +33,16 @@ const fonts = Platform.OS === 'ios' ? 'ios' : 'android';
 const THEMES = { light: navigationTheme('light', fonts), dark: navigationTheme('dark', fonts) };
 
 const Stack = createNativeStackNavigator({
+    // Every screen has an error boundary, with the Factory app's way out (no root gate: back, or none).
+    screenLayout: (props) => <ScreenBoundary {...props} findWayOut={factoryWayOut} appName="Factory" />,
     screens: {
-        Home: {
-            screen: FactoryHome,
-            options: onPlatform(page({ title: 'Factory', header: 'large' }), Platform.OS, hasLiquidGlass()),
-        },
+        // iOS: the native tabs (tabs.ts), each with its own bar. Android: the one-page home.
+        Home: hasFactoryTabs(Platform.OS)
+            ? { screen: FactoryTabs, options: { headerShown: false } }
+            : {
+                  screen: FactoryHome,
+                  options: onPlatform(page({ title: 'Factory', header: 'large' }), Platform.OS, hasLiquidGlass()),
+              },
         Chat: {
             screen: ChatScreen,
             options: onPlatform(page({ title: 'Chat' }), Platform.OS, hasLiquidGlass()),
