@@ -7,9 +7,10 @@ import { createBridge, LISTEN_SCRIPT, PAGE_SCRIPT } from '../net/factory/bridge'
 import { guarded } from '../net/factory/guard';
 import { CLIENT_NAME } from '../net/factory/waiting';
 import type { FetchFunction } from '../net/fetch-function';
-import { Banner, Button, Field, Text } from '../ui';
+import { Banner, Field, Text } from '../ui';
 
 import { ConnectionProvider } from './connection';
+import { FactoryButton } from './phone-ui';
 import { BROKER_ORIGIN, onBrokerHost, pairingToken, type SessionState, stateAfterProbe } from './session-view';
 
 // Signing in to the factory, in two steps (stopgap for the owner; the target is Socio accounts):
@@ -134,7 +135,7 @@ function Failed({ message, retry }: { readonly message: string; readonly retry: 
     return (
         <View className="gap-3 p-4">
             <Banner tone="error">{message}</Banner>
-            <Button label="Try again" icon="rotate-ccw" onPress={retry} />
+            <FactoryButton label="Try again" icon="rotate-ccw" onPress={retry} />
         </View>
     );
 }
@@ -189,7 +190,7 @@ function Pairing({ fetch, done }: { readonly fetch: FetchFunction; readonly done
                 editable={!busy}
             />
             {problem === null ? null : <Banner tone="error">{problem}</Banner>}
-            <Button label="Pair" busy={busy} disabled={token === null} onPress={() => void pair()} />
+            <FactoryButton label="Pair" busy={busy} disabled={token === null} onPress={() => void pair()} />
         </View>
     );
 }

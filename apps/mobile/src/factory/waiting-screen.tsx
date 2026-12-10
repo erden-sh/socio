@@ -10,9 +10,10 @@ import {
     loadApprovalDetail,
     type WaitingItem,
 } from '../net/factory/waiting';
-import { Banner, Button, Field, Screen, Text, usePullToRefresh } from '../ui';
+import { Banner, Field, Screen, Text, usePullToRefresh } from '../ui';
 
 import { useConnection } from './connection';
+import { FactoryButton, WideBox } from './phone-ui';
 import { useWaiting } from './use-waiting';
 import { groupWaiting, metaLine, NOTHING_WAITING, SIGN_IN_NEEDED, timeLeft } from './waiting-view';
 
@@ -119,9 +120,13 @@ function WaitingCard({
             {detail.kind === 'ready' ? (
                 <>
                     <Text variant="meta">Folder</Text>
-                    <Text mono>{detail.detail.cwd}</Text>
+                    <WideBox>
+                        <Text mono>{detail.detail.cwd}</Text>
+                    </WideBox>
                     <Text variant="meta">{detail.detail.tool}</Text>
-                    <Text mono>{detail.detail.input}</Text>
+                    <WideBox>
+                        <Text mono>{detail.detail.input}</Text>
+                    </WideBox>
                 </>
             ) : (
                 <Text>{item.text}</Text>
@@ -137,14 +142,14 @@ function WaitingCard({
             {problem === null ? null : <Banner tone="error">{problem}</Banner>}
             {item.type === 'approval' ? (
                 <View className="flex-row gap-2">
-                    <Button
+                    <FactoryButton
                         label="Approve"
                         icon="circle-check"
                         busy={busy}
                         disabled={detail.kind !== 'ready'}
                         onPress={() => void run(() => decideApproval(connection, item, 'allow'))}
                     />
-                    <Button
+                    <FactoryButton
                         label="Deny"
                         variant="destructive"
                         disabled={busy}
@@ -155,7 +160,7 @@ function WaitingCard({
             {item.type === 'question' ? (
                 <>
                     <Field label="Your reply" value={reply} onChangeText={setReply} multiline editable={!busy} />
-                    <Button
+                    <FactoryButton
                         label="Send reply"
                         busy={busy}
                         disabled={reply.trim() === ''}
@@ -169,7 +174,7 @@ function WaitingCard({
                 </>
             ) : null}
             {item.type === 'result' ? (
-                <Button
+                <FactoryButton
                     label="Dismiss"
                     variant="secondary"
                     busy={busy}
