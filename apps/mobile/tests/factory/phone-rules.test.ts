@@ -1,5 +1,6 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
@@ -219,7 +220,16 @@ describe('wide content', () => {
 
     it('finds every file, subfolders included', () => {
         expect(sourceFiles()).toContain('phone-ui.tsx');
-        expect(sourceFiles().length).toBeGreaterThan(5);
+        const root = mkdtempSync(join(tmpdir(), 'phone-rules-'));
+        try {
+            mkdirSync(join(root, 'rows', 'deep'), { recursive: true });
+            for (const file of ['top.tsx', 'rows/row.tsx', 'rows/deep/cell.tsx', 'rows/note.ts']) {
+                writeFileSync(join(root, file), '');
+            }
+            expect(sourceFiles(root).sort()).toEqual(['rows/deep/cell.tsx', 'rows/row.tsx', 'top.tsx']);
+        } finally {
+            rmSync(root, { recursive: true, force: true });
+        }
     });
 });
 
