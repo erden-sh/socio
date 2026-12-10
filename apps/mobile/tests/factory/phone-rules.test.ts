@@ -1,4 +1,5 @@
 import { readdirSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
@@ -16,10 +17,115 @@ import {
 // themselves, then the factory screens' source, which must use the components that apply them.
 
 const FACTORY = join(import.meta.dirname, '../../src/factory');
-const sources = () =>
-    readdirSync(FACTORY)
-        .filter((file) => file.endsWith('.tsx'))
-        .map((file) => ({ file, text: readFileSync(join(FACTORY, file), 'utf8') }));
+
+/** Every .tsx under src/factory, subfolders included, as a path relative to it. */
+function sourceFiles(dir = FACTORY, prefix = ''): string[] {
+    return readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
+        entry.isDirectory()
+            ? sourceFiles(join(dir, entry.name), `${prefix}${entry.name}/`)
+            : entry.name.endsWith('.tsx')
+              ? [`${prefix}${entry.name}`]
+              : [],
+    );
+}
+
+// The scan parses each file (Babel, already the app's compiler) and reads the JSX itself, so a prop on its
+// own line, a callback's `=>` or a component of another name can't slip past it.
+// The slice of Babel's API and AST the scan reads (@babel/core ships no types, and the app needs none).
+interface JsxName {
+    readonly type: string;
+    readonly name?: string | JsxName;
+    readonly property?: { readonly name: string };
+}
+interface JsxAttribute {
+    readonly type: string;
+    readonly name?: { readonly name: string | JsxName };
+    readonly value?: {
+        readonly type: string;
+        readonly expression?: { readonly type: string; readonly value?: unknown };
+    } | null;
+}
+interface JsxPath {
+    readonly node: {
+        readonly name: JsxName;
+        readonly attributes: readonly JsxAttribute[];
+        readonly loc?: { readonly start: { readonly line: number } } | null;
+        readonly openingElement?: { readonly name: JsxName };
+    };
+    isJSXElement(): boolean;
+    findParent(test: (parent: JsxPath) => boolean): JsxPath | null;
+}
+interface Babel {
+    parseSync(source: string, options: object): unknown;
+    traverse(ast: unknown, visitors: { JSXOpeningElement(path: JsxPath): void }): void;
+}
+const babel = createRequire(import.meta.url)('@babel/core') as Babel;
+
+/** Elements a factory screen must not draw: their factory versions apply the 48 pt rule. */
+const BARE = new Set([
+    'Button',
+    'Field',
+    'Pressable',
+    'TouchableOpacity',
+    'TouchableHighlight',
+    'TouchableWithoutFeedback',
+]);
+/** Lists that can scroll sideways themselves: only WideBox may. */
+const SCROLLERS = new Set(['ScrollView', 'FlatList', 'SectionList', 'FlashList']);
+
+/** Whether a JSX attribute is set to anything but a literal false. */
+function isOn(attributes: readonly JsxAttribute[], name: string): boolean {
+    return attributes.some(
+        (attribute) =>
+            attribute.type === 'JSXAttribute' &&
+            attribute.name?.name === name &&
+            !(attribute.value?.expression?.type === 'BooleanLiteral' && attribute.value.expression.value === false),
+    );
+}
+
+/** An element's own name: `Text`, or `TouchableOpacity` for `RN.TouchableOpacity`. */
+const tagOf = (name: JsxName): string =>
+    name.type === 'JSXIdentifier' && typeof name.name === 'string'
+        ? name.name
+        : name.type === 'JSXMemberExpression'
+          ? (name.property?.name ?? '')
+          : '';
+
+/** Where a source breaks the phone rules, as "line: what". */
+function phoneRuleBreaks(source: string, filename = 'screen.tsx'): string[] {
+    const ast = babel.parseSync(source, {
+        configFile: false,
+        babelrc: false,
+        filename,
+        parserOpts: { plugins: ['jsx', 'typescript'] },
+    });
+    const breaks: string[] = [];
+    babel.traverse(ast, {
+        JSXOpeningElement(path) {
+            const { name, attributes } = path.node;
+            const tag = tagOf(name);
+            const line = path.node.loc?.start.line ?? 0;
+            if (BARE.has(tag)) {
+                breaks.push(`${line}: a bare ${tag}`);
+            }
+            if (SCROLLERS.has(tag) && isOn(attributes, 'horizontal')) {
+                breaks.push(`${line}: a sideways ${tag} of its own`);
+            }
+            if (isOn(attributes, 'mono')) {
+                const boxed = path.findParent(
+                    (parent) =>
+                        parent.isJSXElement() &&
+                        parent.node.openingElement !== undefined &&
+                        tagOf(parent.node.openingElement.name) === 'WideBox',
+                );
+                if (boxed === null) {
+                    breaks.push(`${line}: monospace ${tag} outside a WideBox`);
+                }
+            }
+        },
+    });
+    return breaks;
+}
 
 describe('touch targets', () => {
     it('reach 48 pt: the shared button is drawn 44 pt, and the slop makes up the rest on every side', () => {
@@ -44,14 +150,15 @@ describe('touch targets', () => {
         expect(ui).toContain('minHeight={TOUCH_TARGET_PT}');
     });
 
-    it('are every factory button and field: no factory screen draws the bare shared Button or Field', () => {
-        for (const { file, text } of sources()) {
+    it('are every factory button and field: no factory screen draws a bare Button, Field or Pressable', () => {
+        for (const file of sourceFiles()) {
             if (file === 'phone-ui.tsx') {
                 continue;
             }
-            expect(text, file).not.toMatch(/<Button\b/);
-            expect(text, file).not.toMatch(/<Pressable\b/);
-            expect(text, file).not.toMatch(/<Field\b/);
+            const breaks = phoneRuleBreaks(readFileSync(join(FACTORY, file), 'utf8'), file).filter((found) =>
+                found.includes('a bare'),
+            );
+            expect(breaks, file).toEqual([]);
         }
     });
 });
@@ -101,18 +208,51 @@ describe('words, not run-together counts', () => {
 });
 
 describe('wide content', () => {
-    it('scrolls in its own box: every monospace text in a factory screen sits in a WideBox', () => {
-        for (const { file, text } of sources()) {
-            const lines = text.split('\n');
-            lines.forEach((line, index) => {
-                if (/<Text\b[^>]*\bmono\b/.test(line)) {
-                    const before = `${lines[index - 1] ?? ''}${line}`;
-                    expect(before, `${file}:${index + 1}`).toMatch(/<WideBox\b/);
-                }
-            });
-            if (file !== 'phone-ui.tsx') {
-                expect(text, file).not.toMatch(/<ScrollView\b[^>]*horizontal/);
+    it('scrolls in its own box: every monospace text in a factory screen sits in a WideBox, and no screen scrolls sideways itself', () => {
+        for (const file of sourceFiles()) {
+            if (file === 'phone-ui.tsx') {
+                continue;
             }
+            expect(phoneRuleBreaks(readFileSync(join(FACTORY, file), 'utf8'), file), file).toEqual([]);
         }
+    });
+
+    it('finds every file, subfolders included', () => {
+        expect(sourceFiles()).toContain('phone-ui.tsx');
+        expect(sourceFiles().length).toBeGreaterThan(5);
+    });
+});
+
+describe('the scan itself', () => {
+    const screen = (body: string) => `export function S() {\n    return (\n${body}\n    );\n}\n`;
+
+    it('finds a mono prop on its own line, and mono on any component', () => {
+        expect(phoneRuleBreaks(screen('<Text\n    mono\n>{path}</Text>'))).toEqual([
+            '3: monospace Text outside a WideBox',
+        ]);
+        expect(phoneRuleBreaks(screen('<ShownText mono value={path} fallback="none" />'))).toEqual([
+            '3: monospace ShownText outside a WideBox',
+        ]);
+    });
+
+    it('accepts mono text inside a WideBox at any depth, and mono={false} anywhere', () => {
+        expect(phoneRuleBreaks(screen('<WideBox><View><Text mono>{path}</Text></View></WideBox>'))).toEqual([]);
+        expect(phoneRuleBreaks(screen('<Text mono={false}>{path}</Text>'))).toEqual([]);
+    });
+
+    it("finds a sideways list past a callback's arrow, and on its own line", () => {
+        expect(phoneRuleBreaks(screen('<ScrollView onScroll={() => go()} horizontal>{rows}</ScrollView>'))).toEqual([
+            '3: a sideways ScrollView of its own',
+        ]);
+        expect(phoneRuleBreaks(screen('<FlatList\n    data={rows}\n    horizontal\n/>'))).toEqual([
+            '3: a sideways FlatList of its own',
+        ]);
+        expect(phoneRuleBreaks(screen('<ScrollView horizontal={false}>{rows}</ScrollView>'))).toEqual([]);
+    });
+
+    it('finds bare touchables, member names included', () => {
+        expect(
+            phoneRuleBreaks(screen('<View><Pressable onPress={() => go()} /><RN.TouchableOpacity /></View>')),
+        ).toEqual(['3: a bare Pressable', '3: a bare TouchableOpacity']);
     });
 });
