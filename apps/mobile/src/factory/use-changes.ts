@@ -1,10 +1,8 @@
 import { useEffect } from 'react';
 
 import { debounced } from '../net/factory/debounce';
+import { CHANGE_DELAY_MS } from '../net/factory/resource';
 import type { BrokerConnection } from '../net/factory/waiting';
-
-/** A burst of signals (a task's events come in dozens) reads once, this long after the last. */
-export const CHANGE_DELAY_MS = 600;
 
 /**
  * Reads again when the broker says something changed (its event stream, through the sign-in's web
