@@ -5,10 +5,11 @@ import { View } from 'react-native';
 
 import type { BrokerConnection } from '../net/factory/waiting';
 import { cancelTask, startTask, type WorkList, type WorkTask } from '../net/factory/work';
-import { Banner, Button, Field, Screen, Text, usePullToRefresh } from '../ui';
+import { Banner, Screen, Text, usePullToRefresh } from '../ui';
 
 import type { FactoryStack } from './chat-screen';
 import { useConnection } from './connection';
+import { FactoryButton, FactoryField } from './phone-ui';
 import { useWork } from './use-work';
 import { NO_WORK, orderTasks, startProblem, stateLine, usageLine, workMetaLine } from './work-view';
 
@@ -87,13 +88,15 @@ function TaskCard({
             {usage === null ? null : <Text variant="meta">{usage}</Text>}
             {problem === null ? null : <Banner tone="error">{problem}</Banner>}
             {task.chat ? (
-                <Button
+                <FactoryButton
                     label="Open chat"
                     variant="secondary"
                     onPress={() => navigation.navigate('Chat', { task: task.id })}
                 />
             ) : null}
-            {task.open ? <Button label="Stop" variant="destructive" busy={busy} onPress={() => void stop()} /> : null}
+            {task.open ? (
+                <FactoryButton label="Stop" variant="destructive" busy={busy} onPress={() => void stop()} />
+            ) : null}
         </View>
     );
 }
@@ -144,7 +147,7 @@ function StartTask({
             <Text variant="section">Account profile</Text>
             <View className="flex-row flex-wrap gap-2">
                 {list.profiles.map((candidate) => (
-                    <Button
+                    <FactoryButton
                         key={candidate.label}
                         label={candidate.label}
                         variant={candidate.label === profile ? 'tinted' : 'secondary'}
@@ -158,7 +161,7 @@ function StartTask({
             {folders.length === 0 ? null : <Text variant="section">Folder</Text>}
             <View className="gap-2">
                 {folders.map((folder) => (
-                    <Button
+                    <FactoryButton
                         key={folder}
                         label={folder}
                         variant={folder === cwd ? 'tinted' : 'secondary'}
@@ -166,9 +169,9 @@ function StartTask({
                     />
                 ))}
             </View>
-            <Field label="What to do" value={goal} onChangeText={setGoal} multiline editable={!busy} />
+            <FactoryField label="What to do" value={goal} onChangeText={setGoal} multiline editable={!busy} />
             {problem === null ? null : <Banner tone="error">{problem}</Banner>}
-            <Button
+            <FactoryButton
                 label="Start"
                 icon="circle-check"
                 busy={busy}

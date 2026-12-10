@@ -4,11 +4,12 @@ import { View } from 'react-native';
 
 import { type ChatItem, type ChatPage, loadChat, sendMessage } from '../net/factory/chat';
 import { answerQuestion, type BrokerConnection } from '../net/factory/waiting';
-import { Banner, Button, Field, Screen, Text, usePullToRefresh } from '../ui';
+import { Banner, Screen, Text, usePullToRefresh } from '../ui';
 
 import { ApprovalPanel } from './approval-panel';
 import { mergeItems, NOTHING_YET, toolLine, turnEndLine } from './chat-view';
 import { useConnection } from './connection';
+import { FactoryButton, FactoryField, WideBox } from './phone-ui';
 import { useRefreshOnChange } from './use-changes';
 import { REFRESH_MS } from './use-waiting';
 
@@ -111,9 +112,11 @@ function ChatRow({ item }: { readonly item: ChatItem }) {
         case 'tool':
             return (
                 <View className="rounded-xl border border-border bg-muted/60 px-3 py-2">
-                    <Text mono variant="meta">
-                        {toolLine(item)}
-                    </Text>
+                    <WideBox>
+                        <Text mono variant="meta">
+                            {toolLine(item)}
+                        </Text>
+                    </WideBox>
                 </View>
             );
         case 'turn-end':
@@ -162,9 +165,9 @@ function QuestionPanel({
         <View className="gap-2 rounded-2xl border border-border bg-card p-4" testID={`question-${id}`}>
             <Text variant="row-title">Question</Text>
             <Text>{text}</Text>
-            <Field label="Your reply" value={reply} onChangeText={setReply} multiline editable={!busy} />
+            <FactoryField label="Your reply" value={reply} onChangeText={setReply} multiline editable={!busy} />
             {problem === null ? null : <Banner tone="error">{problem}</Banner>}
-            <Button label="Send reply" busy={busy} disabled={reply.trim() === ''} onPress={() => void send()} />
+            <FactoryButton label="Send reply" busy={busy} disabled={reply.trim() === ''} onPress={() => void send()} />
         </View>
     );
 }
@@ -200,8 +203,8 @@ function Composer({
     return (
         <View className="gap-2" testID="chat-composer">
             {problem === null ? null : <Banner tone="error">{problem}</Banner>}
-            <Field label="Message" value={text} onChangeText={setText} multiline editable={!busy} />
-            <Button
+            <FactoryField label="Message" value={text} onChangeText={setText} multiline editable={!busy} />
+            <FactoryButton
                 label="Send"
                 icon="circle-check"
                 busy={busy}
