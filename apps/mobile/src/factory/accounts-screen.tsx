@@ -6,7 +6,7 @@ import type { Names } from '../net/factory/names';
 import type { BrokerConnection } from '../net/factory/waiting';
 import { Banner, Screen, Text, usePullToRefresh } from '../ui';
 
-import { NO_ACCOUNTS, parkedLine, statusLine, windowLine } from './accounts-view';
+import { accountMetaLine, NO_ACCOUNTS, parkedLine, windowLine } from './accounts-view';
 import { useConnection } from './connection';
 import { useAccounts } from './use-accounts';
 import { useNames } from './use-resource';
@@ -73,9 +73,7 @@ function AccountCard({
     return (
         <View className="gap-2 rounded-2xl border border-border bg-card p-4" testID={`account-${account.account}`}>
             <Text variant="row-title">{account.account}</Text>
-            <Text variant="meta">
-                {account.harness} · {statusLine(account)}
-            </Text>
+            <Text variant="meta">{accountMetaLine(account)}</Text>
             <Text>{windowLine('5-hour', account.pct5h, account.resets5h, now)}</Text>
             <Text>{windowLine('Weekly', account.pct7d, account.resets7d, now)}</Text>
             {account.parked.map((parked) => (

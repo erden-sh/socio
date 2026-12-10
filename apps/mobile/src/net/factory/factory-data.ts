@@ -117,7 +117,11 @@ export function createFactoryData(connection: BrokerConnection): FactoryData {
     ) => ({
         load: async (signal: AbortSignal) => {
             const answer = await load(connection, signal);
-            learn(names, answer);
+            // An answer to a read that was dropped (its watcher left) is never shown, so it teaches nothing:
+            // it may be older than a newer answer already learned.
+            if (!signal.aborted) {
+                learn(names, answer);
+            }
             return answer;
         },
         refreshMs,

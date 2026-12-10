@@ -117,7 +117,8 @@ export function taskName(goal: string, max = TITLE_MAX): string | null {
                     .trim(),
             )
             .find((part) => part !== '') ?? '';
-    if (line === '') {
+    // A goal that is itself an id names nothing; checked before the cut, which would hide its shape.
+    if (line === '' || WHOLE_ID.test(line) || NOT_A_NAME.has(line.toLowerCase())) {
         return null;
     }
     if (line.length <= max) {

@@ -30,6 +30,11 @@ export function statusLine(account: AccountUsage): string {
     return account.paidRisk ? `${status} · could cost extra` : status;
 }
 
+/** "claude · ok": the harness and the status, in words. */
+export function accountMetaLine(account: AccountUsage): string {
+    return `${account.harness} · ${statusLine(account)}`;
+}
+
 /** "Fix the login page parked: five hour limit, resumes in 20 min". `task` is its name (`displayName`), never its id. */
 export function parkedLine(task: string, reason: string, until: number | null, nowMs: number): string {
     const why = reason.replaceAll('_', ' ');

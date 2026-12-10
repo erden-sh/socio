@@ -10,8 +10,7 @@ import { Banner, Button, Field, Screen, Text, usePullToRefresh } from '../ui';
 import type { FactoryStack } from './chat-screen';
 import { useConnection } from './connection';
 import { useWork } from './use-work';
-import { ago } from './waiting-view';
-import { NO_WORK, orderTasks, startProblem, stateLine, usageLine, whoLine } from './work-view';
+import { NO_WORK, orderTasks, startProblem, stateLine, usageLine, workMetaLine } from './work-view';
 
 // Work: tasks and sessions across the accounts, starting a task and stopping one. The list is the
 // broker's (`GET /api/work`); a start is only in a folder the profile has used before, which the
@@ -83,7 +82,7 @@ function TaskCard({
     return (
         <View className="gap-2 rounded-2xl border border-border bg-card p-4" testID={`work-${task.id}`}>
             <Text variant="row-title">{task.goal}</Text>
-            <Text variant="meta">{[whoLine(task), task.id, ago(task.updated, now)].join(' · ')}</Text>
+            <Text variant="meta">{workMetaLine(task, now)}</Text>
             <Text>{stateLine(task)}</Text>
             {usage === null ? null : <Text variant="meta">{usage}</Text>}
             {problem === null ? null : <Banner tone="error">{problem}</Banner>}
