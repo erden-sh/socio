@@ -17,6 +17,8 @@ import { hasLiquidGlass } from '../ui';
 import { ChatScreen } from './chat-screen';
 import { FactoryHome } from './factory-home';
 import { FactoryGate } from './sign-in';
+import { hasFactoryTabs } from './tabs';
+import { FactoryTabs } from './tabs-navigator';
 
 import '../../global.css';
 
@@ -31,10 +33,13 @@ const THEMES = { light: navigationTheme('light', fonts), dark: navigationTheme('
 
 const Stack = createNativeStackNavigator({
     screens: {
-        Home: {
-            screen: FactoryHome,
-            options: onPlatform(page({ title: 'Factory', header: 'large' }), Platform.OS, hasLiquidGlass()),
-        },
+        // iOS: the native tabs (tabs.ts), each with its own bar. Android: the one-page home.
+        Home: hasFactoryTabs(Platform.OS)
+            ? { screen: FactoryTabs, options: { headerShown: false } }
+            : {
+                  screen: FactoryHome,
+                  options: onPlatform(page({ title: 'Factory', header: 'large' }), Platform.OS, hasLiquidGlass()),
+              },
         Chat: {
             screen: ChatScreen,
             options: onPlatform(page({ title: 'Chat' }), Platform.OS, hasLiquidGlass()),
