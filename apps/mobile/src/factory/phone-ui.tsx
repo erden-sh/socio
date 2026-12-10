@@ -1,9 +1,9 @@
 import type { ReactNode } from 'react';
 import { ScrollView } from 'react-native';
 
-import { Button, type ButtonProps, Text } from '../ui';
+import { Button, type ButtonProps, Field, type FieldProps, Text } from '../ui';
 
-import { BUTTON_SLOP, shownText } from './phone-rules';
+import { BUTTON_SLOP, shownText, TOUCH_TARGET_PT } from './phone-rules';
 
 // The Factory app's phone rules as components (the rules themselves: phone-rules.ts). Factory screens
 // use these, never the primitives they wrap: tests/factory/phone-rules.test.ts holds that.
@@ -11,6 +11,11 @@ import { BUTTON_SLOP, shownText } from './phone-rules';
 /** Socio's Button, with its touch area grown to 48 pt; it looks the same. */
 export function FactoryButton(props: Omit<ButtonProps, 'hitSlop'>) {
     return <Button {...props} hitSlop={BUTTON_SLOP} />;
+}
+
+/** Socio's Field, its input 48 pt tall at least. */
+export function FactoryField(props: Omit<FieldProps, 'minHeight'>) {
+    return <Field {...props} minHeight={TOUCH_TARGET_PT} />;
 }
 
 /**

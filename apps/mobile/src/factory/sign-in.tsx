@@ -7,10 +7,10 @@ import { createBridge, LISTEN_SCRIPT, PAGE_SCRIPT } from '../net/factory/bridge'
 import { guarded } from '../net/factory/guard';
 import { CLIENT_NAME } from '../net/factory/waiting';
 import type { FetchFunction } from '../net/fetch-function';
-import { Banner, Field, Text } from '../ui';
+import { Banner, Text } from '../ui';
 
 import { ConnectionProvider } from './connection';
-import { FactoryButton } from './phone-ui';
+import { FactoryButton, FactoryField } from './phone-ui';
 import { BROKER_ORIGIN, onBrokerHost, pairingToken, type SessionState, stateAfterProbe } from './session-view';
 
 // Signing in to the factory, in two steps (stopgap for the owner; the target is Socio accounts):
@@ -181,7 +181,7 @@ function Pairing({ fetch, done }: { readonly fetch: FetchFunction; readonly done
                 On the machine that runs the factory, run `factory broker pair` and paste its link (or just the token)
                 here. You only do this once.
             </Text>
-            <Field
+            <FactoryField
                 label="Pairing link or token"
                 value={text}
                 onChangeText={setText}

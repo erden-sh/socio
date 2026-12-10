@@ -10,10 +10,10 @@ import {
     loadApprovalDetail,
     type WaitingItem,
 } from '../net/factory/waiting';
-import { Banner, Field, Screen, Text, usePullToRefresh } from '../ui';
+import { Banner, Screen, Text, usePullToRefresh } from '../ui';
 
 import { useConnection } from './connection';
-import { FactoryButton, WideBox } from './phone-ui';
+import { FactoryButton, FactoryField, WideBox } from './phone-ui';
 import { useWaiting } from './use-waiting';
 import { groupWaiting, metaLine, NOTHING_WAITING, SIGN_IN_NEEDED, timeLeft } from './waiting-view';
 
@@ -159,7 +159,7 @@ function WaitingCard({
             ) : null}
             {item.type === 'question' ? (
                 <>
-                    <Field label="Your reply" value={reply} onChangeText={setReply} multiline editable={!busy} />
+                    <FactoryField label="Your reply" value={reply} onChangeText={setReply} multiline editable={!busy} />
                     <FactoryButton
                         label="Send reply"
                         busy={busy}

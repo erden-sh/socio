@@ -37,13 +37,21 @@ describe('touch targets', () => {
         expect(button).toContain('hitSlop={hitSlop}');
     });
 
-    it('are every factory button: no factory screen draws the bare shared Button', () => {
+    it('hold for text fields: the minimum height reaches the input, its border counted', () => {
+        const field = readFileSync(join(import.meta.dirname, '../../src/ui/field.tsx'), 'utf8');
+        expect(field).toContain('{ minHeight: minHeight - 2 }');
+        const ui = readFileSync(join(FACTORY, 'phone-ui.tsx'), 'utf8');
+        expect(ui).toContain('minHeight={TOUCH_TARGET_PT}');
+    });
+
+    it('are every factory button and field: no factory screen draws the bare shared Button or Field', () => {
         for (const { file, text } of sources()) {
             if (file === 'phone-ui.tsx') {
                 continue;
             }
             expect(text, file).not.toMatch(/<Button\b/);
             expect(text, file).not.toMatch(/<Pressable\b/);
+            expect(text, file).not.toMatch(/<Field\b/);
         }
     });
 });

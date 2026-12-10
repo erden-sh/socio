@@ -5,11 +5,11 @@ import { View } from 'react-native';
 
 import type { BrokerConnection } from '../net/factory/waiting';
 import { cancelTask, startTask, type WorkList, type WorkTask } from '../net/factory/work';
-import { Banner, Field, Screen, Text, usePullToRefresh } from '../ui';
+import { Banner, Screen, Text, usePullToRefresh } from '../ui';
 
 import type { FactoryStack } from './chat-screen';
 import { useConnection } from './connection';
-import { FactoryButton } from './phone-ui';
+import { FactoryButton, FactoryField } from './phone-ui';
 import { useWork } from './use-work';
 import { NO_WORK, orderTasks, startProblem, stateLine, usageLine, workMetaLine } from './work-view';
 
@@ -169,7 +169,7 @@ function StartTask({
                     />
                 ))}
             </View>
-            <Field label="What to do" value={goal} onChangeText={setGoal} multiline editable={!busy} />
+            <FactoryField label="What to do" value={goal} onChangeText={setGoal} multiline editable={!busy} />
             {problem === null ? null : <Banner tone="error">{problem}</Banner>}
             <FactoryButton
                 label="Start"
