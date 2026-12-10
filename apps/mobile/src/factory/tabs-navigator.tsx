@@ -9,7 +9,7 @@ import type { NativeTabIcon } from '../navigation/tabs';
 import { hasLiquidGlass } from '../ui';
 
 import { AccountsScreen } from './accounts-screen';
-import { FACTORY_TABS, type FactoryScreenId, type FactoryTab } from './tabs';
+import { FACTORY_TABS, factoryWayOut, type FactoryScreenId, type FactoryTab } from './tabs';
 import { WaitingScreen } from './waiting-screen';
 import { WorkScreen } from './work-screen';
 
@@ -26,7 +26,7 @@ const SCREENS: Readonly<Record<FactoryScreenId, ComponentType>> = {
 function tabStack(tab: FactoryTab) {
     return createNativeStackNavigator({
         screenOptions: ({ theme }) => ({ headerTintColor: theme.colors.text }),
-        screenLayout: (props) => <ScreenBoundary {...props} />,
+        screenLayout: (props) => <ScreenBoundary {...props} findWayOut={factoryWayOut} appName="Factory" />,
         screens: {
             [`${tab.name}Root`]: {
                 screen: SCREENS[tab.screen],
@@ -41,7 +41,7 @@ const icon = (tab: FactoryTab, focused: boolean): NativeTabIcon =>
 
 export const FactoryTabs = createNativeBottomTabNavigator({
     screenOptions: { headerShown: false, tabBarLabelVisibilityMode: 'labeled' },
-    screenLayout: (props) => <ScreenBoundary {...props} />,
+    screenLayout: (props) => <ScreenBoundary {...props} findWayOut={factoryWayOut} appName="Factory" />,
     screens: Object.fromEntries(
         FACTORY_TABS.map((tab) => [
             tab.name,

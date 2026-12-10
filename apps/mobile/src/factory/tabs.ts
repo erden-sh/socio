@@ -41,5 +41,11 @@ export const FACTORY_TABS: readonly FactoryTab[] = [
     },
 ];
 
+/**
+ * Where a factory screen that failed to draw can go: back when its stack can, else nowhere (Try again
+ * stays). The Factory app has no root gate, so Socio's way out (Add workspace, the shell) never applies.
+ */
+export const factoryWayOut = (_route: string, canGoBack: boolean): 'back' | null => (canGoBack ? 'back' : null);
+
 /** Whether the app shows tabs on this platform (iOS only; Android keeps the one-page home). */
 export const hasFactoryTabs = (os: string) => os === 'ios';

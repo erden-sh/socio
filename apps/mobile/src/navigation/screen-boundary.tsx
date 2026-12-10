@@ -18,10 +18,17 @@ interface BoundaryNavigation {
     dispatch(action: ReturnType<typeof StackActions.replace>): void;
 }
 
+/** Where a failed screen's Go back leads: `back`, a route to replace it with, or null for no way out. */
+export type WayOut = 'back' | string | null;
+
 export interface ScreenBoundaryProps {
     readonly route: { readonly name: string; readonly params?: object };
     readonly navigation: BoundaryNavigation;
     readonly children: ReactNode;
+    /** Another app's rule for the way out (the Factory app has no root gate); Socio's `wayOut` by default. */
+    readonly findWayOut?: (route: string, canGoBack: boolean) => WayOut;
+    /** The app the error names ("restart Socio"). */
+    readonly appName?: string;
 }
 
 interface BoundaryState {
@@ -49,19 +56,38 @@ export class ScreenBoundary extends Component<ScreenBoundaryProps, BoundaryState
         if (!this.state.failed) {
             return this.props.children;
         }
-        return <ScreenError route={this.props.route.name} navigation={this.props.navigation} retry={this.retry} />;
+        return (
+            <ScreenError
+                route={this.props.route.name}
+                navigation={this.props.navigation}
+                retry={this.retry}
+                findWayOut={this.props.findWayOut}
+                appName={this.props.appName ?? 'Socio'}
+            />
+        );
     }
 }
 
-function ScreenError(props: { route: string; navigation: BoundaryNavigation; retry: () => void }) {
-    const exit = wayOut(props.route, props.navigation.canGoBack(), useRootGate());
+function ScreenError(props: {
+    route: string;
+    navigation: BoundaryNavigation;
+    retry: () => void;
+    findWayOut: ScreenBoundaryProps['findWayOut'];
+    appName: string;
+}) {
+    const gate = useRootGate();
+    const canGoBack = props.navigation.canGoBack();
+    const exit: WayOut =
+        props.findWayOut === undefined
+            ? wayOut(props.route, canGoBack, gate)
+            : props.findWayOut(props.route, canGoBack);
     return (
         <Screen testID="screen-error" centered>
             <Text accessibilityRole="header" variant="title3" weight="semibold" className="text-center">
                 This screen couldn't be shown
             </Text>
             <Text variant="subheadline" tone="muted" className="text-center">
-                Try again. If it keeps happening, restart Socio.
+                {`Try again. If it keeps happening, restart ${props.appName}.`}
             </Text>
             <Button label="Try again" icon="rotate-ccw" testID="screen-error-retry" onPress={props.retry} />
             {exit === null ? null : (
