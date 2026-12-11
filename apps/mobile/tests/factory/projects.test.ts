@@ -54,7 +54,6 @@ describe('the projects', () => {
                             taskIds: [],
                             hiddenTasks: 0,
                             counts: null,
-                            counts: null,
                         },
                     ],
                 },
