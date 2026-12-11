@@ -187,3 +187,8 @@ export function newSessionLeave(form: { readonly draft: boolean; readonly busy: 
 
 export const DISCARD_SESSION_QUESTION = 'Discard this session before it starts?';
 export const DISCARD_SESSION: MenuAction = { name: 'discard', label: 'Discard', destructive: true };
+
+/** A task's state as its Sessions row says it: "Waiting on you" while the Inbox has its question. */
+export function taskStateWord(task: WorkTask, waiting: WaitingList | null): string {
+    return taskRow(task, waitingByTask(waiting).get(task.id)).state;
+}

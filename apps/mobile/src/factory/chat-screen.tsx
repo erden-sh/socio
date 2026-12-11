@@ -1,4 +1,5 @@
-import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp, NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 
@@ -11,7 +12,7 @@ import { Banner, Screen, Text, usePullToRefresh } from '../ui';
 import { ApprovalPanel } from './approval-panel';
 import { mergeItems, NOTHING_YET, toolLine, turnEndLine } from './chat-view';
 import { useConnection } from './connection';
-import { FactoryButton, FactoryField, WideBox } from './phone-ui';
+import { FactoryButton, FactoryField, TapTitle, WideBox } from './phone-ui';
 import { chatSubtitle } from './sessions-view';
 import { useRefreshOnChange } from './use-changes';
 import { REFRESH_MS } from './use-waiting';
@@ -26,6 +27,7 @@ export type FactoryStack = {
     Chat: { task: string };
     LiveSession: { id: string };
     NewSession: undefined;
+    SessionInfo: { task: string };
 };
 
 const EDGES = ['right', 'bottom', 'left'] as const;
@@ -109,9 +111,11 @@ function ConnectedChat({ connection, task }: { readonly connection: BrokerConnec
 
 /**
  * The chat's bar (board S2): the goal as its title, its live state under it, and ⋯ with Stop while the
- * broker says the task is open (S4 adds Move there). Returns why a stop failed, or null.
+ * broker says the task is open (S4 adds Move there). The title opens the task's info (S3), once the
+ * work list has it. Returns why a stop failed, or null.
  */
 function useChatBar(connection: BrokerConnection, task: string, page: ChatPage | null): string | null {
+    const navigation = useNavigation<NativeStackNavigationProp<FactoryStack>>();
     const work = useWork(connection);
     const listed = work.state.kind === 'loading' ? undefined : work.state.list?.tasks.find((t) => t.id === task);
     const [stopProblem, setStopProblem] = useState<string | null>(null);
@@ -133,9 +137,14 @@ function useChatBar(connection: BrokerConnection, task: string, page: ChatPage |
     useNativeBar({
         title,
         titleView: {
-            signature: `${title}|${subtitle ?? ''}`,
+            signature: `${title}|${subtitle ?? ''}|${listed === undefined ? '' : 'info'}`,
             element: () => (
-                <View className="max-w-64 items-center" accessible accessibilityRole="header">
+                <TapTitle
+                    testID="chat-title"
+                    label={subtitle === null ? title : `${title}, ${subtitle}`}
+                    hint="Shows this session's details"
+                    onPress={listed === undefined ? null : () => navigation.navigate('SessionInfo', { task })}
+                >
                     <Text weight="semibold" numberOfLines={1}>
                         {title}
                     </Text>
@@ -144,7 +153,7 @@ function useChatBar(connection: BrokerConnection, task: string, page: ChatPage |
                             {subtitle}
                         </Text>
                     )}
-                </View>
+                </TapTitle>
             ),
         },
         right:

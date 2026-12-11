@@ -111,3 +111,39 @@ export function TapCard({
         </Pressable>
     );
 }
+
+/**
+ * A bar's title a person taps (a chat's, to open its info): at least 48 pt each way whatever it holds
+ * (one line while the chat loads, two after), its text centered. With no `onPress` it is the bar's
+ * header and nothing more. Its own size, not a slop: a slop sized for a 44 pt button left a one-line
+ * title a 26 pt target (Sol r1 on #248).
+ */
+export function TapTitle({
+    onPress,
+    label,
+    hint,
+    children,
+    testID,
+}: {
+    readonly onPress: (() => void) | null;
+    readonly label: string;
+    readonly hint: string;
+    readonly children: ReactNode;
+    readonly testID?: string;
+}) {
+    return (
+        <Pressable
+            accessible
+            accessibilityRole={onPress === null ? 'header' : 'button'}
+            accessibilityLabel={label}
+            {...(onPress === null ? {} : { accessibilityHint: hint })}
+            disabled={onPress === null}
+            onPress={onPress ?? undefined}
+            testID={testID}
+            style={{ minHeight: TOUCH_TARGET_PT, minWidth: TOUCH_TARGET_PT }}
+            className="max-w-64 items-center justify-center active:opacity-60"
+        >
+            {children}
+        </Pressable>
+    );
+}

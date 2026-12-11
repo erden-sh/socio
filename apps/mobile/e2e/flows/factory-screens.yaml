@@ -86,10 +86,29 @@ name: factory-screens
 - extendedWaitUntil:
     visible: '.*ios-build is red: a signing step fails.*'
     timeout: 30000
-# The bar's title is one header: "<goal>, <state> · <account>".
+# The bar's title is one button: "<goal>, <state> · <account>".
 - assertVisible: 'Ship the sign-in screen, Waiting on you · Claude main'
 - waitForAnimationToEnd
 - takeScreenshot: 05b-chat
+# Its info (S3): the title opens a sheet with the task's records, its account's usage and Stop.
+- tapOn: 'Ship the sign-in screen, Waiting on you · Claude main'
+- extendedWaitUntil:
+    visible: 'Account: Claude main'
+    timeout: 15000
+- assertVisible: 'Turns: .*'
+- assertVisible: 'Usage of Claude main.*'
+- assertVisible: 'Stop'
+- waitForAnimationToEnd
+- takeScreenshot: 05f-session-info
+# Stop asks first; Cancel leaves the task running.
+- tapOn: 'Stop'
+- assertVisible: 'Stop this session\?'
+- tapOn: 'Cancel'
+- swipe:
+    start: 50%, 45%
+    end: 50%, 98%
+- waitForAnimationToEnd
+- assertNotVisible: 'Account: Claude main'
 - swipe:
     start: 2%, 50%
     end: 90%, 50%

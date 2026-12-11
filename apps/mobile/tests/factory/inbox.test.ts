@@ -190,6 +190,8 @@ describe("a sheet's action", () => {
         const source = readFileSync(join(import.meta.dirname, '../../src/factory/inbox-sheets.tsx'), 'utf8');
         expect(source).toContain('submitThenClose(action, sheet, after)');
         expect(source.match(/useAction\(navigation\)/g)).toHaveLength(2);
-        expect(source).toContain('automaticallyAdjustKeyboardInsets');
+        expect(source).toContain("from './sheet-parts'");
+        const parts = readFileSync(join(import.meta.dirname, '../../src/factory/sheet-parts.tsx'), 'utf8');
+        expect(parts).toContain('automaticallyAdjustKeyboardInsets');
     });
 });
