@@ -1,12 +1,12 @@
 # CI's image (.github/workflows/ci.yml), built with .github/ci as its only
 # context: the Node the app ships with (the Dockerfile's
-# node:26.13.0-bookworm-slim, pinned by digest), git for the tests, Go so a
+# node:26.13.1-bookworm-slim, pinned by digest), git for the tests, Go so a
 # test can decode forwarded Docker bodies with encoding/json, jq for the
 # tests, pnpm, and the egress proxy.
 # Every branch's code runs in it with `--network none`; the install runs in
 # it behind the proxy. Trusted: under .github/, which
 # coding sessions never push (CB-32).
-FROM node:26.13.0-bookworm-slim@sha256:bc0a2afd3b74ce12222fc8bab99271e66257f021078f5f4a5d687a77d280c1d9
+FROM node:26.13.1-bookworm-slim@sha256:0042e17d232a87a2cd485be1da7900fca4d10a4ad11b29e9285da1d2e54798c9
 RUN apt-get update && apt-get install -y --no-install-recommends git golang-go curl jq && rm -rf /var/lib/apt/lists/*
 # pnpm (CB-183): corepack's, at the version and hash in package.json's
 # packageManager (tests/ci-workflow.test.ts keeps the two in step), fetched

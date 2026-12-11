@@ -4,7 +4,7 @@ Socio runs a React app and a Node server. The server stores pages, Space and soc
 
 ## Local development
 
-Use Node.js 26.13.0, the latest LTS (`.nvmrc` and `.node-version` name it: `nvm use`, fnm or similar pick it up), and pnpm 10.15.0. package.json's `engines` allows Node 26.13.0 or later within 26 and pnpm 10.15 or later within 10; a mismatch fails the install (`engine-strict` in `.npmrc`). `corepack enable pnpm` gives you the pnpm that package.json's `packageManager` names (CB-183). The images and CI run the same Node, `node:26.13.0-bookworm-slim` pinned by digest.
+Use Node.js 26.13.1, the latest LTS (`.nvmrc` and `.node-version` name it: `nvm use`, fnm or similar pick it up), and pnpm 10.15.0. package.json's `engines` allows Node 26.13.1 or later within 26 and pnpm 10.15 or later within 10; a mismatch fails the install (`engine-strict` in `.npmrc`). `corepack enable pnpm` gives you the pnpm that package.json's `packageManager` names (CB-183). The images and CI run the same Node, `node:26.13.1-bookworm-slim` pinned by digest.
 
 ```sh
 pnpm install --frozen-lockfile

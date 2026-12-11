@@ -2,9 +2,9 @@
 # which refused a backup setting and broke scheduled backups (2026-10-12).
 # Bump it on purpose, in every stage at once, and run the gate and the
 # smokes on the new version first. Since CB-203 it is the latest LTS,
-# 26.13.0, pinned by digest, the same as .github/ci/Dockerfile, .nvmrc,
+# 26.13.1, pinned by digest, the same as .github/ci/Dockerfile, .nvmrc,
 # .node-version and package.json's engines (tests/ci-workflow.test.ts).
-FROM node:26.13.0-bookworm-slim@sha256:bc0a2afd3b74ce12222fc8bab99271e66257f021078f5f4a5d687a77d280c1d9 AS build
+FROM node:26.13.1-bookworm-slim@sha256:0042e17d232a87a2cd485be1da7900fca4d10a4ad11b29e9285da1d2e54798c9 AS build
 # No install-time analytics either (Scarf, via CopilotKit); package.json
 # also carries scarfSettings.enabled = false. Node 26 no longer ships
 # corepack in the base image, so install it with npm first; pnpm then comes
@@ -50,7 +50,7 @@ RUN pnpm run build
 # caches and corepack's copy of pnpm stay behind in this stage. pnpm also
 # installs DuckDB's musl binding (about 90 MB), which these Debian (glibc)
 # images can't load; it goes here, links and all, before any image copies it.
-FROM node:26.13.0-bookworm-slim@sha256:bc0a2afd3b74ce12222fc8bab99271e66257f021078f5f4a5d687a77d280c1d9 AS prod-deps
+FROM node:26.13.1-bookworm-slim@sha256:0042e17d232a87a2cd485be1da7900fca4d10a4ad11b29e9285da1d2e54798c9 AS prod-deps
 ENV DO_NOT_TRACK=1 SCARF_ANALYTICS=false COREPACK_HOME=/opt/corepack COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
@@ -108,7 +108,7 @@ RUN rm -rf node_modules/@duckdb node_modules/.pnpm/@duckdb+* node_modules/.pnpm/
 # step). The app only restores, into scratch files; the service alone
 # replicates.
 FROM litestream/litestream:0.5.17 AS litestream
-FROM node:26.13.0-bookworm-slim@sha256:bc0a2afd3b74ce12222fc8bab99271e66257f021078f5f4a5d687a77d280c1d9 AS app
+FROM node:26.13.1-bookworm-slim@sha256:0042e17d232a87a2cd485be1da7900fca4d10a4ad11b29e9285da1d2e54798c9 AS app
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=4310 DATABASE_PATH=/data/company-brain.sqlite \
     DO_NOT_TRACK=1 COPILOTKIT_TELEMETRY_DISABLED=true COPILOTKIT_TELEMETRY_SAMPLE_RATE=0
 WORKDIR /app
@@ -180,7 +180,7 @@ CMD ["node", "dist/server/updater/index.js"]
 # Node, the slim dependencies and Playwright's Chromium: the base of the app
 # browser below. (It was also the standalone browser service, retired in
 # CB-319: socios read pages with their computer's browser.)
-FROM node:26.13.0-bookworm-slim@sha256:bc0a2afd3b74ce12222fc8bab99271e66257f021078f5f4a5d687a77d280c1d9 AS chromium
+FROM node:26.13.1-bookworm-slim@sha256:0042e17d232a87a2cd485be1da7900fca4d10a4ad11b29e9285da1d2e54798c9 AS chromium
 ENV NODE_ENV=production PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
     DO_NOT_TRACK=1 COPILOTKIT_TELEMETRY_DISABLED=true COPILOTKIT_TELEMETRY_SAMPLE_RATE=0
 WORKDIR /app
@@ -231,7 +231,7 @@ CMD ["setpriv", "--reuid=node", "--regid=node", "--init-groups", "--inh-caps=-al
 # from GitHub and streams packs here, and reads back what passed. Mirrors
 # and spools live on its own volume. Only the app calls it, with a key
 # derived from the secret the two share (a swarm secret, never baked in).
-FROM node:26.13.0-bookworm-slim@sha256:bc0a2afd3b74ce12222fc8bab99271e66257f021078f5f4a5d687a77d280c1d9 AS coding-git
+FROM node:26.13.1-bookworm-slim@sha256:0042e17d232a87a2cd485be1da7900fca4d10a4ad11b29e9285da1d2e54798c9 AS coding-git
 RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
 ENV CODING_GIT_DIR=/srv/coding-git CODING_GIT_PORT=4350 CODING_GIT_HOST=0.0.0.0
 WORKDIR /app
@@ -260,7 +260,7 @@ CMD ["node", "dist/server/coding-git/main.js"]
 # users and give them their directories (setuid, setgid, chown, kill); the
 # stack drops every other capability. Nothing it holds is durable.
 FROM oven/bun:1.3.14-slim AS bun
-FROM node:26.13.0-bookworm-slim@sha256:bc0a2afd3b74ce12222fc8bab99271e66257f021078f5f4a5d687a77d280c1d9 AS apps-runtime
+FROM node:26.13.1-bookworm-slim@sha256:0042e17d232a87a2cd485be1da7900fca4d10a4ad11b29e9285da1d2e54798c9 AS apps-runtime
 ENV NODE_ENV=production APPS_RUNTIME_HOST=0.0.0.0 APPS_RUNTIME_PORT=4330 APPS_RUNTIME_INGRESS_PORT=4331 \
     APPS_RUNTIME_DIR=/srv/apps APPS_RUNTIME_UID_BASE=20000 APPS_RUNTIME_GID=1000 APPS_RUNTIME_PRLIMIT=on \
     APPS_RUNTIME_COMMAND=bun \
@@ -315,7 +315,7 @@ CMD ["node", "dist/server/server/plugins/planner/main.js"]
 # four of Socio's own files, in dist/server). The computers stack runs it as coding-egress,
 # connected by the supervisor to every coding sandbox's internal network;
 # its only ways out are the gateway listener and the registries. No CONNECT.
-FROM node:26.13.0-bookworm-slim@sha256:bc0a2afd3b74ce12222fc8bab99271e66257f021078f5f4a5d687a77d280c1d9 AS coding-egress
+FROM node:26.13.1-bookworm-slim@sha256:0042e17d232a87a2cd485be1da7900fca4d10a4ad11b29e9285da1d2e54798c9 AS coding-egress
 ENV NODE_ENV=production CODING_EGRESS_HOST=0.0.0.0 CODING_EGRESS_PORT=3128 CODING_EGRESS_DIAGNOSTICS_PORT=3129
 WORKDIR /app
 # Socio's license and third-party notices travel with every image (CB-312).

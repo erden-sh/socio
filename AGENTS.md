@@ -1,6 +1,6 @@
 # Agent instructions for Socio
 
-Socio is a team workspace with AI socios: Node 26.13.0, Hono, React Router 8 (SSR), SQLite (`node:sqlite`), Effect 4.1.5, React 19, Tailwind v4, pnpm 10.15 workspaces, Vitest and TypeScript 7.1.
+Socio is a team workspace with AI socios: Node 26.13.1, Hono, React Router 8 (SSR), SQLite (`node:sqlite`), Effect 4.1.5, React 19, Tailwind v4, pnpm 10.15 workspaces, Vitest and TypeScript 7.1.
 
 ## Map
 
