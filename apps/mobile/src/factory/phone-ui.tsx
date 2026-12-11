@@ -147,3 +147,51 @@ export function TapTitle({
         </Pressable>
     );
 }
+
+/**
+ * A form's picker row (New session's profile, folder and kind): its name on the left, the choice on
+ * the right ("Choose" before one), at least 48 pt tall, one button for screen readers that says both.
+ * It opens the picker; it holds no choice itself.
+ */
+export function PickerRow({
+    title,
+    value,
+    hint,
+    onPress,
+    disabled = false,
+    testID,
+}: {
+    readonly title: string;
+    /** The choice, or null before one. */
+    readonly value: string | null;
+    readonly hint: string;
+    readonly onPress: () => void;
+    readonly disabled?: boolean;
+    readonly testID?: string;
+}) {
+    const shown = value ?? 'Choose';
+    return (
+        <Pressable
+            accessible
+            accessibilityRole="button"
+            accessibilityLabel={`${title}, ${shown}`}
+            accessibilityHint={hint}
+            accessibilityState={{ disabled }}
+            disabled={disabled}
+            onPress={onPress}
+            testID={testID}
+            style={{ minHeight: TOUCH_TARGET_PT }}
+            className="flex-row items-center gap-3 px-4 py-3 active:opacity-70"
+        >
+            <Text>{title}</Text>
+            <Text
+                tone={value === null ? 'primary' : 'muted'}
+                numberOfLines={1}
+                ellipsizeMode="head"
+                className="min-w-0 flex-1 text-right"
+            >
+                {shown}
+            </Text>
+        </Pressable>
+    );
+}

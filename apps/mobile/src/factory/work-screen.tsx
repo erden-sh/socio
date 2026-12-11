@@ -4,12 +4,13 @@ import { type ReactNode, useEffect, useState } from 'react';
 import { View } from 'react-native';
 
 import type { BrokerConnection } from '../net/factory/waiting';
-import { cancelTask, startTask, type WorkList, type WorkTask } from '../net/factory/work';
+import { cancelTask, type WorkList, type WorkTask } from '../net/factory/work';
 import { Banner, Screen, Text, usePullToRefresh } from '../ui';
 
 import type { FactoryStack } from './chat-screen';
 import { useConnection } from './connection';
 import { FactoryButton, FactoryField } from './phone-ui';
+import { useStart } from './use-start';
 import { useWork } from './use-work';
 import { NO_WORK, orderTasks, startProblem, stateLine, usageLine, workMetaLine } from './work-view';
 
@@ -121,8 +122,7 @@ export function StartTask({
     );
     const [cwd, setCwd] = useState<string | null>(null);
     const [goal, setGoal] = useState('');
-    const [busy, setBusy] = useState(false);
-    const [problem, setProblem] = useState<string | null>(null);
+    const { busy, problem, start: startWith } = useStart(connection, { started, done });
     const folders = list.profiles.find((candidate) => candidate.label === profile)?.cwds ?? [];
     const draft = goal.trim() !== '';
     useEffect(() => {
@@ -133,28 +133,7 @@ export function StartTask({
         if (profile === null || cwd === null) {
             return;
         }
-        setBusy(true);
-        setProblem(null);
-        const result = await startTask(connection, { profile, cwd, goal: goal.trim() }).then(
-            (task) => ({ task, failure: null }),
-            (error: unknown) => ({
-                task: null,
-                failure: error instanceof Error ? error.message : 'That did not go through.',
-            }),
-        );
-        // A start that went through hands over at once, before the form clears or the list is read
-        // again: a sheet holding this form stays put while busy, and must not be dismissible between
-        // the answer and the hand-over.
-        if (result.task !== null) {
-            started?.(result.task);
-        }
-        if (result.failure === null) {
-            setGoal('');
-        } else {
-            setProblem(result.failure);
-        }
-        setBusy(false);
-        await done();
+        await startWith({ profile, cwd, goal: goal.trim() }, () => setGoal(''));
     };
     if (list.profiles.length === 0) {
         return null;

@@ -130,16 +130,21 @@ name: factory-screens
     start: 2%, 50%
     end: 90%, 50%
 - waitForAnimationToEnd
-# + opens New session as a page sheet; for now it holds the start form.
+# + opens New session (N2) as a page sheet: what it should do first, then the start route's own fields.
 # The bar's buttons go by their label on iOS (their identifier isn't exposed to Maestro).
 - tapOn: 'New session'
 - extendedWaitUntil:
-    visible: 'Start a task'
+    visible: 'What should it do\?'
     timeout: 15000
+# The one profile there is is chosen already; Start waits for the folder and the text.
+- assertVisible: 'Profile, Ada'
+- assertVisible: 'Folder, Choose'
+- assertVisible: 'Kind, Auto'
 - waitForAnimationToEnd
 - takeScreenshot: 05d-new-session
 # With a draft, Cancel asks before it discards (N5); Discard closes the sheet.
-- tapOn: 'What to do.*'
+- tapOn:
+    id: 'new-session-goal'
 - inputText: 'Rebuild the docs index'
 - tapOn: 'Cancel'
 - extendedWaitUntil:
@@ -150,8 +155,40 @@ name: factory-screens
 - takeScreenshot: 05e-new-session-discard
 - tapOn: 'Discard'
 - extendedWaitUntil:
-    notVisible: 'Start a task'
+    notVisible: 'What should it do\?'
     timeout: 10000
+- waitForAnimationToEnd
+# Start for real: the folder from its picker, then Start hands over to the new task's chat (N4).
+- tapOn: 'New session'
+- extendedWaitUntil:
+    visible: 'What should it do\?'
+    timeout: 15000
+- tapOn:
+    id: 'new-session-goal'
+- inputText: 'Rebuild the docs index'
+- tapOn:
+    id: 'new-session-folder'
+- extendedWaitUntil:
+    visible: '/home/ada/code/web'
+    timeout: 10000
+- takeScreenshot: 05f-new-session-folder
+- tapOn: '/home/ada/code/web'
+- assertVisible: 'Folder, /home/ada/code/web'
+- waitForAnimationToEnd
+- takeScreenshot: 05g-new-session-ready
+- tapOn:
+    id: 'new-session-start'
+- extendedWaitUntil:
+    notVisible: 'What should it do\?'
+    timeout: 15000
+- extendedWaitUntil:
+    visible: 'Rebuild the docs index'
+    timeout: 15000
+- waitForAnimationToEnd
+- takeScreenshot: 05h-new-session-started
+- swipe:
+    start: 2%, 50%
+    end: 90%, 50%
 - waitForAnimationToEnd
 # Capacity (C1): what is working, which accounts have room, the meters and the machines.
 - tapOn: 'Capacity'

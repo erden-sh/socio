@@ -5,28 +5,34 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { pageSheetTopInset } from '../navigation/presets';
 import type { BrokerConnection } from '../net/factory/waiting';
+import type { WorkList } from '../net/factory/work';
 import { useActionMenu } from '../screens/action-menu';
-import { Banner, Screen, Text } from '../ui';
+import { Banner, GroupedCard, RowSeparator, ROW_INSET, Screen, Text } from '../ui';
 
 import { useConnection } from './connection';
-import { FactoryButton } from './phone-ui';
+import { kindChoices, KIND_AUTO, PLACEMENT_NOTE, profileFolders } from './new-session-view';
+import { FactoryButton, FactoryField, PickerRow } from './phone-ui';
 import { DISCARD_SESSION, DISCARD_SESSION_QUESTION, newSessionLeave } from './sessions-view';
+import { useStart } from './use-start';
 import { useWork } from './use-work';
-import { StartTask } from './work-screen';
+import { startProblem } from './work-view';
 
-// New session (board N2, for now): the page sheet + opens on the Sessions tab. Until the New session
-// flow (N1–N5) brings the project, goal and Runs on pickers, it holds the start form the Work screen
-// had: a profile, a folder it has used, and what to do. Start replaces this sheet (and only this
-// sheet) with the new task's chat (N4). While a start is out the sheet stays; while it holds a draft,
-// Cancel, the swipe down and Back ask first (N5).
+// New session (board N2): the page sheet + opens on the Sessions tab. Cancel, its title and Start in
+// its own top row; what it should do first; then the profile, a folder that profile has used, and the
+// kind, each a picker (the start route's fields, BROKER.md). The board's project, goal and task pickers
+// wait on /api/projects, and Runs on (N3) on a start route that can choose an account or a machine:
+// the broker places the task on an account with room. Start replaces this sheet (and only this sheet)
+// with the new task's chat (N4). While a start is out the sheet stays; while it holds a draft, Cancel,
+// the swipe down and Back ask first (N5).
 
 const EDGES = ['right', 'bottom', 'left'] as const;
+
+type ActionMenu = ReturnType<typeof useActionMenu>;
 
 export function NewSessionSheet() {
     const connection = useConnection();
     const navigation = useNavigation();
     const route = useRoute();
-    const insets = useSafeAreaInsets();
     const ask = useActionMenu();
     const [form, setForm] = useState({ draft: false, busy: false });
     const [startedTask, setStartedTask] = useState<string | null>(null);
@@ -75,51 +81,209 @@ export function NewSessionSheet() {
     }, []);
     return (
         <Screen testID="new-session-sheet" edges={EDGES}>
-            <View
-                className="flex-row items-center gap-3"
-                style={{ paddingTop: pageSheetTopInset(Platform.OS, insets.top) }}
-            >
-                <FactoryButton
-                    label="Cancel"
-                    variant="secondary"
-                    disabled={form.busy}
-                    onPress={() => navigation.goBack()}
-                />
-                <Text accessibilityRole="header" weight="semibold" className="min-w-0 flex-1 text-center">
-                    New session
-                </Text>
-                {/* Balances Cancel so the title stays centered. */}
-                <View className="w-20" />
-            </View>
             {connection === null ? (
-                <Banner tone="info">Sign in to the factory to start a session.</Banner>
+                <>
+                    <Header onCancel={() => navigation.goBack()} cancelDisabled={false} start={null} />
+                    <Banner tone="info">Sign in to the factory to start a session.</Banner>
+                </>
             ) : (
-                <ConnectedStart connection={connection} onState={setForm} started={onStarted} />
+                <ConnectedForm
+                    connection={connection}
+                    onState={setForm}
+                    started={onStarted}
+                    onCancel={() => navigation.goBack()}
+                    ask={ask}
+                />
             )}
             {ask.element}
         </Screen>
     );
 }
 
-function ConnectedStart({
+interface StartControl {
+    readonly onPress: () => void;
+    readonly disabled: boolean;
+    readonly busy: boolean;
+    /** Why Start can't go yet, for screen readers. */
+    readonly hint: string | null;
+}
+
+/** The sheet's top row: Cancel, the title, and Start (null without a form to start). */
+function Header({
+    onCancel,
+    cancelDisabled,
+    start,
+}: {
+    readonly onCancel: () => void;
+    readonly cancelDisabled: boolean;
+    readonly start: StartControl | null;
+}) {
+    const insets = useSafeAreaInsets();
+    return (
+        <View
+            className="flex-row items-center gap-3"
+            style={{ paddingTop: pageSheetTopInset(Platform.OS, insets.top) }}
+        >
+            <FactoryButton label="Cancel" variant="secondary" disabled={cancelDisabled} onPress={onCancel} />
+            <Text accessibilityRole="header" weight="semibold" className="min-w-0 flex-1 text-center">
+                New session
+            </Text>
+            {start === null ? (
+                // Balances Cancel so the title stays centered.
+                <View className="w-20" />
+            ) : (
+                <FactoryButton
+                    label="Start"
+                    variant="primary"
+                    busy={start.busy}
+                    disabled={start.disabled}
+                    accessibilityHint={start.hint ?? undefined}
+                    onPress={start.onPress}
+                    testID="new-session-start"
+                />
+            )}
+        </View>
+    );
+}
+
+function ConnectedForm({
     connection,
     onState,
     started,
+    onCancel,
+    ask,
 }: {
     readonly connection: BrokerConnection;
     readonly onState: (state: { readonly draft: boolean; readonly busy: boolean }) => void;
     readonly started: (task: string) => void;
+    readonly onCancel: () => void;
+    readonly ask: ActionMenu;
 }) {
     const { state, refresh } = useWork(connection);
     const list = state.kind === 'loading' ? null : state.list;
     return (
+        <Form
+            connection={connection}
+            list={list}
+            failure={state.kind === 'failed' ? state.message : null}
+            done={refresh}
+            onState={onState}
+            started={started}
+            onCancel={onCancel}
+            ask={ask}
+        />
+    );
+}
+
+function Form({
+    connection,
+    list,
+    failure,
+    done,
+    onState,
+    started,
+    onCancel,
+    ask,
+}: {
+    readonly connection: BrokerConnection;
+    readonly list: WorkList | null;
+    readonly failure: string | null;
+    readonly done: () => Promise<void>;
+    readonly onState: (state: { readonly draft: boolean; readonly busy: boolean }) => void;
+    readonly started: (task: string) => void;
+    readonly onCancel: () => void;
+    readonly ask: ActionMenu;
+}) {
+    const profiles = list?.profiles ?? [];
+    const [profile, setProfile] = useState<string | null>(null);
+    const [cwd, setCwd] = useState<string | null>(null);
+    const [kind, setKind] = useState<string | null>(null);
+    const [goal, setGoal] = useState('');
+    const { busy, problem, start } = useStart(connection, { started, done });
+    // The one profile there is, and the one folder it has used, are chosen already.
+    const chosenProfile = profile ?? (profiles.length === 1 ? (profiles[0]?.label ?? null) : null);
+    const folders = profileFolders(list, chosenProfile);
+    const chosenCwd = cwd ?? (folders.length === 1 ? (folders[0] ?? null) : null);
+    const draft = goal.trim() !== '';
+    useEffect(() => {
+        onState({ draft, busy });
+    }, [onState, draft, busy]);
+    const missing = startProblem(chosenProfile, chosenCwd, goal);
+    const go = () => {
+        if (chosenProfile === null || chosenCwd === null || missing !== null) {
+            return;
+        }
+        void start(
+            { profile: chosenProfile, cwd: chosenCwd, goal: goal.trim(), ...(kind === null ? {} : { kind }) },
+            () => setGoal(''),
+        );
+    };
+    const pick = (title: string, options: readonly { name: string; label: string }[], chose: (name: string) => void) =>
+        ask.open({ title, actions: options, onAction: chose });
+    return (
         <>
-            {state.kind === 'failed' ? <Banner tone="error">{state.message}</Banner> : null}
-            {list === null ? null : list.profiles.length === 0 ? (
+            <Header
+                onCancel={onCancel}
+                cancelDisabled={busy}
+                start={{ onPress: go, disabled: missing !== null, busy, hint: missing }}
+            />
+            {failure === null ? null : <Banner tone="error">{failure}</Banner>}
+            {list !== null && profiles.length === 0 ? (
                 <Banner tone="info">No account profile here may start work from the phone.</Banner>
-            ) : (
-                <StartTask connection={connection} list={list} done={refresh} started={started} onState={onState} />
-            )}
+            ) : null}
+            <FactoryField
+                label="What should it do?"
+                value={goal}
+                onChangeText={setGoal}
+                multiline
+                editable={!busy}
+                testID="new-session-goal"
+            />
+            <GroupedCard testID="new-session-choices">
+                <PickerRow
+                    title="Profile"
+                    value={chosenProfile}
+                    hint="Chooses whose accounts run it."
+                    disabled={busy || profiles.length === 0}
+                    onPress={() =>
+                        pick(
+                            'Profile',
+                            profiles.map((candidate) => ({ name: candidate.label, label: candidate.label })),
+                            (name) => {
+                                setProfile(name);
+                                setCwd(null);
+                            },
+                        )
+                    }
+                    testID="new-session-profile"
+                />
+                <RowSeparator inset={ROW_INSET} />
+                <PickerRow
+                    title="Folder"
+                    value={chosenCwd}
+                    hint="Chooses a folder this profile has worked in."
+                    disabled={busy || folders.length === 0}
+                    onPress={() =>
+                        pick(
+                            'Folder',
+                            folders.map((folder) => ({ name: folder, label: folder })),
+                            setCwd,
+                        )
+                    }
+                    testID="new-session-folder"
+                />
+                <RowSeparator inset={ROW_INSET} />
+                <PickerRow
+                    title="Kind"
+                    value={kind ?? KIND_AUTO}
+                    hint="Chooses how big a task the factory plans for."
+                    disabled={busy || list === null}
+                    onPress={() => pick('Kind', kindChoices(list), (name) => setKind(name === KIND_AUTO ? null : name))}
+                    testID="new-session-kind"
+                />
+            </GroupedCard>
+            <Text variant="meta">{PLACEMENT_NOTE}</Text>
+            {problem === null ? null : <Banner tone="error">{problem}</Banner>}
         </>
     );
 }
