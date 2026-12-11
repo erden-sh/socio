@@ -40,6 +40,7 @@ describe('the fixtures', () => {
             'question',
             'approval',
             'question',
+            'question',
             'result',
         ]);
         expect(readWork(answers.work).tasks.length).toBeGreaterThan(3);
@@ -100,7 +101,7 @@ describe('the fixtures', () => {
 describe('the fixture broker', () => {
     it("answers the app's own loads, and a route it lacks with 404", async () => {
         const broker = createFixtureBroker(() => NOW);
-        expect((await loadWaiting(broker)).items).toHaveLength(4);
+        expect((await loadWaiting(broker)).items).toHaveLength(5);
         expect((await loadSessions(broker)).sessions).toHaveLength(4);
         expect(await loadSessionText(broker, { id: 's-1' })).toContain('TestFlight build');
         const missing = await broker.fetch('https://factory.example/api/nothing', {});
@@ -120,7 +121,7 @@ describe('the fixture broker', () => {
         const work = await loadWork(broker);
         await cancelTask(broker, work.tasks[0]!);
         expect(await startTask(broker, { profile: 'Ada', cwd: '/home/ada/code/web', goal: 'Try it' })).toBe('t-new-1');
-        expect((await loadWaiting(broker)).items).toHaveLength(4);
+        expect((await loadWaiting(broker)).items).toHaveLength(5);
     });
 
     it('answers each detail for the identity asked, and 404 for one it lacks', async () => {

@@ -19,17 +19,26 @@ import {
     unreadableLine,
     submitThenClose,
 } from '../../src/factory/inbox-view';
+import { taskEnded } from '../../src/factory/sessions-view';
 import { showsRawId } from '../../src/net/factory/names';
 import { readWaiting } from '../../src/net/factory/waiting';
+import { readWork } from '../../src/net/factory/work';
 
 // The Inbox's words and order (board I1–I3), on the fixture broker's list.
 
 const NOW = Date.UTC(2026, 11, 11, 9, 41);
-const list = readWaiting(fixtureAnswers(NOW).waiting);
+const answers = fixtureAnswers(NOW);
+const list = readWaiting(answers.waiting);
+// The tasks that have ended, as the Inbox reads them from the work list.
+const ended = new Set(
+    readWork(answers.work)
+        .tasks.filter((task) => taskEnded(task.state))
+        .map((task) => task.id),
+);
 
 describe('the Inbox', () => {
     it('puts what needs you first, newest first, and what finished after', () => {
-        const sections = inboxSections(list);
+        const sections = inboxSections(list, ended);
         expect(sections.needsYou.map((item) => [item.type, shortAge(item.at, NOW)])).toEqual([
             ['question', '4 min'],
             ['approval', '12 min'],
@@ -38,9 +47,22 @@ describe('the Inbox', () => {
         expect(sections.finished.map((item) => finishedLine(item))).toEqual(['Done · Ada · Web']);
     });
 
+    it('sets apart what a task left open when it ended: not answered, not counted, with its age', () => {
+        const sections = inboxSections(list, ended);
+        expect(sections.unanswered.map((item) => [item.task, item.type, shortAge(item.at, NOW)])).toEqual([
+            ['t-ada-4', 'question', '14 h'],
+        ]);
+        expect(sections.needsYou.some((item) => item.task === 't-ada-4')).toBe(false);
+        // Only these ones: the Inbox doesn't empty out what still waits.
+        expect(inboxSections(list).unanswered).toEqual([]);
+        const onlyEnded = inboxSections({ ...list, items: sections.unanswered, sessions: [] }, ended);
+        expect(inboxBadge(onlyEnded)).toBe(undefined);
+        expect(inboxEmpty(onlyEnded)).toBe(false);
+    });
+
     it('badges the tab with how many need you, and nothing at zero', () => {
         // Two questions, an approval and a waiting interactive session.
-        expect(inboxBadge(inboxSections(list))).toBe('4');
+        expect(inboxBadge(inboxSections(list, ended))).toBe('4');
         const finishedOnly = { ...list, items: list.items.filter((item) => item.type === 'result'), sessions: [] };
         expect(inboxBadge(inboxSections(finishedOnly))).toBe(undefined);
     });

@@ -20,6 +20,8 @@ export type NeedsYou = WaitingQuestion | WaitingApproval;
 export interface InboxSections {
     /** Questions and approvals: what waits on a task. */
     readonly needsYou: readonly NeedsYou[];
+    /** Questions and approvals left open by a task that has ended: shown, never answered (newest first). */
+    readonly unanswered: readonly NeedsYou[];
     /** Interactive sessions waiting on the owner. */
     readonly sessions: readonly WaitingSession[];
     readonly finished: readonly WaitingResult[];
@@ -29,9 +31,12 @@ export interface InboxSections {
 
 const newestFirst = (a: { readonly at: number }, b: { readonly at: number }) => b.at - a.at;
 
-export function inboxSections(list: WaitingList): InboxSections {
+/** `ended`: the tasks known to have ended (done, failed, canceled), from the work list. */
+export function inboxSections(list: WaitingList, ended: ReadonlySet<string> = new Set()): InboxSections {
+    const asks = list.items.filter((item): item is NeedsYou => item.type !== 'result').sort(newestFirst);
     return {
-        needsYou: list.items.filter((item): item is NeedsYou => item.type !== 'result').sort(newestFirst),
+        needsYou: asks.filter((item) => !ended.has(item.task)),
+        unanswered: asks.filter((item) => ended.has(item.task)),
         sessions: [...list.sessions].sort(newestFirst),
         finished: list.items.filter((item): item is WaitingResult => item.type === 'result').sort(newestFirst),
         unreadable: list.unreadable,
@@ -53,6 +58,7 @@ export function inboxBadge(sections: InboxSections): string | undefined {
 export const inboxEmpty = (sections: InboxSections) =>
     sections.unreadable === 0 &&
     sections.needsYou.length === 0 &&
+    sections.unanswered.length === 0 &&
     sections.sessions.length === 0 &&
     sections.finished.length === 0;
 
@@ -70,7 +76,8 @@ export function unreadableLine(sections: InboxSections): string | null {
         return null;
     }
     const what = count === 1 ? 'One waiting item' : `${count} waiting items`;
-    const shown = sections.needsYou.length + sections.sessions.length + sections.finished.length;
+    const shown =
+        sections.needsYou.length + sections.unanswered.length + sections.sessions.length + sections.finished.length;
     return shown === 0
         ? `${what} couldn't be read by this version of the app. Update the app to see ${count === 1 ? 'it' : 'them'}.`
         : `${what} couldn't be read by this version of the app; the rest are here.`;

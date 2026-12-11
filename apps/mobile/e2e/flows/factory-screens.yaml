@@ -311,3 +311,30 @@ name: factory-screens
     timeout: 15000
 - waitForAnimationToEnd
 - takeScreenshot: 11b-goal-unseen
+# A question its task left open when it ended (the broker kept it open): the Inbox sets it apart with its
+# age and no Reply, and its chat says when it was asked and offers no reply box.
+- tapOn: 'Inbox'
+- scrollUntilVisible:
+    element:
+      id: 'inbox-unanswered-question-t-ada-4'
+    direction: DOWN
+- assertVisible: 'Not answered'
+- assertVisible: 'Task ended, not answered'
+- waitForAnimationToEnd
+- takeScreenshot: 13-inbox-not-answered
+- tapOn: 'Sessions'
+- scrollUntilVisible:
+    element:
+      id: 'sessions-task:t-ada-4'
+    direction: DOWN
+- tapOn:
+    id: 'sessions-task:t-ada-4'
+- extendedWaitUntil:
+    visible:
+      id: 'question-q-3-ended'
+    timeout: 30000
+- assertVisible: 'Asked 14 h ago'
+- assertNotVisible: 'Send reply'
+- assertNotVisible: 'Waiting on you.*'
+- waitForAnimationToEnd
+- takeScreenshot: 14-chat-not-answered

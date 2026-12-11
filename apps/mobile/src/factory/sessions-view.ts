@@ -49,6 +49,15 @@ export interface SessionRow {
 
 export const WAITING_ON_YOU = 'Waiting on you';
 
+/**
+ * A task in one of these states has ended: a question or approval it left open can't be answered, so it
+ * never reads as waiting on you (the broker kept a done task's question open, 2026-12-11).
+ */
+export const ENDED_STATES: ReadonlySet<string> = new Set(['done', 'failed', 'canceled']);
+export const taskEnded = (state: string) => ENDED_STATES.has(state);
+export const ENDED_NOT_ANSWERED = 'Task ended, not answered';
+export const ENDED_NOT_DECIDED = 'Task ended, not decided';
+
 const words = (text: string) => text.replaceAll('_', ' ');
 const capital = (text: string) => (text === '' ? text : text[0]!.toUpperCase() + text.slice(1));
 
@@ -72,7 +81,7 @@ function taskRow(task: WorkTask, asked: string | undefined): SessionRow {
         target: task.chat ? ({ kind: 'task', task: task.id } as const) : null,
         stop: task.open && !task.chat ? task : null,
     };
-    if (asked !== undefined) {
+    if (asked !== undefined && !taskEnded(task.state)) {
         return { ...base, state: WAITING_ON_YOU, tone: 'waiting', preview: asked, rank: 0 };
     }
     if (!task.open) {
