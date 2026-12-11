@@ -10,6 +10,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { onPlatform, page, pageSheet } from '../navigation/presets';
 import { ScreenBoundary } from '../navigation/screen-boundary';
 import type { BrokerConnection } from '../net/factory/waiting';
+import { I18nRoot } from '../screens/i18n-root';
 import { applySystemColors } from '../theme/native-colors';
 import { navigationTheme } from '../theme/navigation-theme';
 import { useScheme } from '../theme/scheme';
@@ -88,15 +89,19 @@ export function FactoryApp() {
         <GestureHandlerRootView style={{ flex: 1 }}>
             <KeyboardProvider>
                 <SafeAreaProvider>
-                    {FIXTURE === null ? (
-                        <FactoryGate>
-                            <Navigation theme={THEMES[scheme]} />
-                        </FactoryGate>
-                    ) : (
-                        <ConnectionProvider value={FIXTURE}>
-                            <Navigation theme={THEMES[scheme]} />
-                        </ConnectionProvider>
-                    )}
+                    {/* Socio's words, in the device's language: the shared components (the action menu's
+                        Cancel, the error boundary) say them, and would show their keys without it. */}
+                    <I18nRoot>
+                        {FIXTURE === null ? (
+                            <FactoryGate>
+                                <Navigation theme={THEMES[scheme]} />
+                            </FactoryGate>
+                        ) : (
+                            <ConnectionProvider value={FIXTURE}>
+                                <Navigation theme={THEMES[scheme]} />
+                            </ConnectionProvider>
+                        )}
+                    </I18nRoot>
                     <SystemBars />
                 </SafeAreaProvider>
             </KeyboardProvider>

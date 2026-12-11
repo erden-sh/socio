@@ -126,6 +126,8 @@ name: factory-screens
 - extendedWaitUntil:
     visible: 'Discard this session before it starts?'
     timeout: 10000
+# The menu's own Cancel says its word, not its key.
+- assertNotVisible: '.*actions\.cancel.*'
 - takeScreenshot: 05e-new-session-discard
 - tapOn: 'Discard'
 - extendedWaitUntil:

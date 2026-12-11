@@ -235,3 +235,13 @@ describe("an interactive session's page (Sol r1)", () => {
         expect(page).toContain('[readText, since, clipped]');
     });
 });
+
+describe("the Factory app's words", () => {
+    it("gives the shared components Socio's words, so a menu says Cancel, not its key", () => {
+        const app = readFileSync(join(import.meta.dirname, '../../src/factory/app.tsx'), 'utf8');
+        const root = app.slice(app.indexOf('export function FactoryApp'));
+        expect(root.indexOf('<I18nRoot>')).toBeGreaterThan(-1);
+        expect(root.indexOf('<I18nRoot>')).toBeLessThan(root.indexOf('<Navigation'));
+        expect(root.lastIndexOf('<Navigation')).toBeLessThan(root.indexOf('</I18nRoot>'));
+    });
+});
