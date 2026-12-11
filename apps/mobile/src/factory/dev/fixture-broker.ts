@@ -112,21 +112,23 @@ export function fixtureAnswers(now: number) {
             account('Codex', 'codex', 18, 9, now + 4 * HOUR, now + 6 * 24 * HOUR, 'ok', []),
         ],
     };
+    // The owner's interactive Claude Code sessions (tmux, Remote Control): not broker tasks, so their
+    // own names, never a task's goal.
     const sessions = {
         now,
         sessions: [
             session(
                 's-1',
-                'Ship the sign-in screen',
+                'factory-app',
                 'Ada · Web',
                 'Claude main',
                 'needs-you',
-                now - 4 * MIN,
-                'Build from the stack, or wait for main?',
+                now - 6 * MIN,
+                'Merge #245 now, or wait for the TestFlight build?',
             ),
             session(
                 's-2',
-                'Move images to arm64',
+                'gates-arm64',
                 'Bob · Gates',
                 'Claude team',
                 'working',
@@ -135,21 +137,21 @@ export function fixtureAnswers(now: number) {
             ),
             session(
                 's-3',
-                'Retire the old registry',
+                'registry-cleanup',
                 'Alice · Registry',
                 'Codex',
                 'needs-you',
-                now - 18 * MIN,
-                'Keep the v1 tags for 30 days?',
+                now - 25 * MIN,
+                'Delete the 2019 tags too?',
             ),
             session(
                 's-4',
-                'Draft the release notes',
+                'docs-search',
                 'Ada · Docs',
-                'Claude team',
+                'Claude main',
                 'idle',
-                now - 40 * MIN,
-                'Parked until the 5-hour reset.',
+                now - 2 * HOUR,
+                'The index rebuilds in 40 s now. Want me to open a PR?',
             ),
         ],
     };
@@ -259,10 +261,10 @@ export function fixtureAnswers(now: number) {
         ]),
     };
     const sessionTexts: Record<string, string> = {
-        's-1': 'Build from the stack, or wait for main? Main is 2 commits behind and CI is red on ios-build.',
+        's-1': 'Merge #245 now, or wait for the TestFlight build? The gate passed and Sol approved; CI is still running.',
         's-2': 'Running the gate on the arm runner: 4 of 6 steps done.',
-        's-3': 'Keep the v1 tags on the old registry for 30 days? Everything else has moved.',
-        's-4': 'Parked until the 5-hour reset, in 47 minutes.',
+        's-3': 'Delete the 2019 tags too? Nothing has pulled them since March.',
+        's-4': 'The index rebuilds in 40 s now. Want me to open a PR?',
     };
     return { waiting, work, accounts, sessions, live, projects, approvals, chats, sessionTexts };
 }
@@ -349,7 +351,7 @@ function session(
     since: number,
     text: string,
 ) {
-    return { id, name, label, account: accountName, state, since, text, more: false, reply: state === 'needs-you' };
+    return { id, name, label, account: accountName, state, since, text, more: false, reply: state !== 'working' };
 }
 
 /** The lists, by route; details are found by the identity the request names. */

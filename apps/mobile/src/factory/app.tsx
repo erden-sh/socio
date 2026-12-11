@@ -7,7 +7,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
-import { onPlatform, page } from '../navigation/presets';
+import { onPlatform, page, pageSheet } from '../navigation/presets';
 import { ScreenBoundary } from '../navigation/screen-boundary';
 import type { BrokerConnection } from '../net/factory/waiting';
 import { applySystemColors } from '../theme/native-colors';
@@ -19,6 +19,8 @@ import { hasLiquidGlass } from '../ui';
 import { ChatScreen } from './chat-screen';
 import { ConnectionProvider } from './connection';
 import { FactoryHome } from './factory-home';
+import { LiveSessionScreen } from './live-session-screen';
+import { NewSessionSheet } from './new-session-sheet';
 import { FactoryGate } from './sign-in';
 
 import '../../global.css';
@@ -46,9 +48,19 @@ const Stack = createNativeStackNavigator({
                   screen: FactoryHome,
                   options: onPlatform(page({ title: 'Factory', header: 'large' }), Platform.OS, hasLiquidGlass()),
               },
+        // Board S2: a task's chat is pushed over the tabs (the bar hides); so is an interactive session.
         Chat: {
             screen: ChatScreen,
             options: onPlatform(page({ title: 'Chat' }), Platform.OS, hasLiquidGlass()),
+        },
+        LiveSession: {
+            screen: LiveSessionScreen,
+            options: onPlatform(page({ title: 'Session' }), Platform.OS, hasLiquidGlass()),
+        },
+        // Board N2: New session is a page sheet from + on a tab.
+        NewSession: {
+            screen: NewSessionSheet,
+            options: onPlatform(pageSheet(), Platform.OS, hasLiquidGlass()),
         },
     },
 });

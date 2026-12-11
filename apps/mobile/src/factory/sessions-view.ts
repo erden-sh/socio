@@ -1,0 +1,157 @@
+import type { FactorySession } from '../net/factory/sessions';
+import type { WaitingList } from '../net/factory/waiting';
+import type { WorkTask } from '../net/factory/work';
+
+import { inboxSections, shortAge } from './inbox-view';
+import { whoLine } from './work-view';
+
+// What the Sessions tab (board S1) says, without React Native, so Node tests hold it. The tab lists
+// two kinds of running work as one list: the broker's tasks (`/api/work`), which have a chat, and the
+// owner's interactive Claude Code sessions (`/api/sessions`), which have their last message and a
+// reply. Whether a task needs you comes from the waiting list, the Inbox's own source, so the two
+// tabs never disagree.
+
+export const NO_SESSIONS = 'Nothing is running.';
+export const NO_SESSIONS_NEXT = 'Start a session with + at the top.';
+
+/** How a row's state reads: waiting on you or parked, working, failed, or at rest. */
+export type RowTone = 'waiting' | 'working' | 'failed' | 'quiet';
+
+/** Where a row leads: a task's chat, an interactive session's page, or nowhere (a chat the phone may not open). */
+export type RowTarget =
+    | { readonly kind: 'task'; readonly task: string }
+    | { readonly kind: 'session'; readonly id: string }
+    | null;
+
+export interface SessionRow {
+    /** Unique across both kinds: a task's and a session's ids may be alike. */
+    readonly key: string;
+    readonly title: string;
+    /** The account and the profile: "Claude main · Ada · Web". */
+    readonly who: string;
+    readonly state: string;
+    readonly tone: RowTone;
+    /** The last thing said, or null when the broker has none for it. */
+    readonly preview: string | null;
+    /** When it last changed, in milliseconds since the epoch, or null. */
+    readonly at: number | null;
+    readonly target: RowTarget;
+    /** 0 needs you, 1 working or parked, 2 the rest. */
+    readonly rank: 0 | 1 | 2;
+}
+
+export const WAITING_ON_YOU = 'Waiting on you';
+
+const words = (text: string) => text.replaceAll('_', ' ');
+const capital = (text: string) => (text === '' ? text : text[0]!.toUpperCase() + text.slice(1));
+
+/** The newest question or approval waiting on each task: what the Inbox shows for it. */
+function waitingByTask(waiting: WaitingList | null): ReadonlyMap<string, string> {
+    const byTask = new Map<string, string>();
+    for (const item of waiting === null ? [] : inboxSections(waiting).needsYou) {
+        if (!byTask.has(item.task)) {
+            byTask.set(item.task, item.text);
+        }
+    }
+    return byTask;
+}
+
+function taskRow(task: WorkTask, asked: string | undefined): SessionRow {
+    const base = {
+        key: `task:${task.id}`,
+        title: task.goal,
+        who: whoLine(task),
+        at: task.updated,
+        target: task.chat ? ({ kind: 'task', task: task.id } as const) : null,
+    };
+    if (asked !== undefined) {
+        return { ...base, state: WAITING_ON_YOU, tone: 'waiting', preview: asked, rank: 0 };
+    }
+    if (!task.open) {
+        const failed = task.state === 'failed';
+        return {
+            ...base,
+            state: capital(words(task.state)),
+            tone: failed ? 'failed' : 'quiet',
+            preview: null,
+            rank: 2,
+        };
+    }
+    if (task.state === 'parked') {
+        const why = task.parkReason === null ? '' : `: ${words(task.parkReason)}`;
+        return { ...base, state: `Parked${why}`, tone: 'waiting', preview: null, rank: 1 };
+    }
+    if (task.state === 'running') {
+        return { ...base, state: 'Working', tone: 'working', preview: null, rank: 1 };
+    }
+    const why = task.waitReason ?? task.sessionState;
+    return {
+        ...base,
+        state: capital(words(why === null ? task.state : `${task.state}: ${why}`)),
+        tone: 'quiet',
+        preview: null,
+        rank: 1,
+    };
+}
+
+const SESSION_STATE: Readonly<Record<FactorySession['state'], Pick<SessionRow, 'state' | 'tone' | 'rank'>>> = {
+    'needs-you': { state: WAITING_ON_YOU, tone: 'waiting', rank: 0 },
+    working: { state: 'Working', tone: 'working', rank: 1 },
+    idle: { state: 'Idle', tone: 'quiet', rank: 2 },
+    unknown: { state: 'State unknown', tone: 'quiet', rank: 2 },
+};
+
+function sessionRow(session: FactorySession): SessionRow {
+    return {
+        key: `session:${session.id}`,
+        title: session.name,
+        who: session.account === null ? session.label : `${session.account} · ${session.label}`,
+        ...SESSION_STATE[session.state],
+        preview: session.text === '' ? null : session.text,
+        at: session.since,
+        target: { kind: 'session', id: session.id },
+    };
+}
+
+/** Newest first; a row with no time goes last. */
+const newestFirst = (a: SessionRow, b: SessionRow) => (b.at ?? -Infinity) - (a.at ?? -Infinity);
+
+/**
+ * The Sessions list: what needs you first, then what is working or parked, then the rest, each part
+ * newest first. Either list may be missing (not read yet, or its profile doesn't show it).
+ */
+export function sessionRows(
+    tasks: readonly WorkTask[] | null,
+    sessions: readonly FactorySession[] | null,
+    waiting: WaitingList | null,
+): readonly SessionRow[] {
+    const asked = waitingByTask(waiting);
+    const rows = [
+        ...(tasks ?? []).map((task) => taskRow(task, asked.get(task.id))),
+        ...(sessions ?? []).map(sessionRow),
+    ];
+    return rows.sort((a, b) => a.rank - b.rank || newestFirst(a, b));
+}
+
+/** A row's time on its right: "4 min", "now", or nothing. */
+export function rowTime(row: SessionRow, now: number): string {
+    return row.at === null ? '' : shortAge(row.at, now);
+}
+
+/** What a screen reader says for a row: its title, state, who and the last thing said. */
+export function rowLabel(row: SessionRow, now: number): string {
+    const time = rowTime(row, now);
+    return [row.title, row.state, row.who, time === '' ? null : time, row.preview]
+        .filter((part) => part !== null)
+        .join('. ');
+}
+
+/** The chat's line under its title: "Working · Claude main", or "Waiting on you" while it asks. */
+export function chatSubtitle(task: WorkTask | null, state: string, waitingOnYou: boolean): string {
+    const shown = waitingOnYou
+        ? WAITING_ON_YOU
+        : task === null
+          ? capital(words(state))
+          : taskRow(task, undefined).state;
+    return task?.account == null ? shown : `${shown} · ${task.account}`;
+}

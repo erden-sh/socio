@@ -94,3 +94,16 @@ export async function loadSessionText(
     );
     return str(isRecord(answer) ? answer.text : undefined, 'session text');
 }
+
+/**
+ * Replies into an interactive session (`POST /api/session-send`): through Claude Code's own
+ * cross-session socket, which gives no receipt, so success means the broker handed it over, not that
+ * the session has read it. The broker types into the tmux pane only when nothing could be written.
+ */
+export async function replyToSession(
+    connection: BrokerConnection,
+    session: Pick<FactorySession, 'id'>,
+    text: string,
+): Promise<void> {
+    await call(connection, 'POST', '/api/session-send', { session: session.id, text });
+}

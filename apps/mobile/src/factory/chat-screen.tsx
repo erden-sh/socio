@@ -2,16 +2,20 @@ import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 
+import { useNativeBar } from '../navigation/native-bar';
 import { type ChatItem, type ChatPage, loadChat, sendMessage } from '../net/factory/chat';
 import { answerQuestion, type BrokerConnection } from '../net/factory/waiting';
+import { cancelTask } from '../net/factory/work';
 import { Banner, Screen, Text, usePullToRefresh } from '../ui';
 
 import { ApprovalPanel } from './approval-panel';
 import { mergeItems, NOTHING_YET, toolLine, turnEndLine } from './chat-view';
 import { useConnection } from './connection';
 import { FactoryButton, FactoryField, WideBox } from './phone-ui';
+import { chatSubtitle } from './sessions-view';
 import { useRefreshOnChange } from './use-changes';
 import { REFRESH_MS } from './use-waiting';
+import { useWork } from './use-work';
 
 // Chat: one task's stream from the broker's own records, tool calls as cards, approvals and the
 // open question inline, and a box to type into the running turn (`POST /api/send`). The stream is
@@ -20,6 +24,8 @@ import { REFRESH_MS } from './use-waiting';
 export type FactoryStack = {
     Home: undefined;
     Chat: { task: string };
+    LiveSession: { id: string };
+    NewSession: undefined;
 };
 
 const EDGES = ['right', 'bottom', 'left'] as const;
@@ -70,14 +76,11 @@ function ConnectedChat({ connection, task }: { readonly connection: BrokerConnec
     }, [refresh]);
     useRefreshOnChange(connection, refresh, task);
     const refreshControl = usePullToRefresh(refresh);
+    const stopProblem = useChatBar(connection, task, page);
     return (
         <Screen testID="chat-screen" edges={EDGES} refreshControl={refreshControl}>
             {problem === null ? null : <Banner tone="error">{problem}</Banner>}
-            {page === null ? null : (
-                <Text variant="meta">
-                    {page.goal} · {page.state}
-                </Text>
-            )}
+            {stopProblem === null ? null : <Banner tone="error">{stopProblem}</Banner>}
             {page !== null && items.length === 0 ? (
                 <Text tone="muted" className="text-center">
                     {NOTHING_YET}
@@ -102,6 +105,70 @@ function ConnectedChat({ connection, task }: { readonly connection: BrokerConnec
             {page === null ? null : <Composer connection={connection} task={task} done={refresh} />}
         </Screen>
     );
+}
+
+/**
+ * The chat's bar (board S2): the goal as its title, its live state under it, and ⋯ with Stop while the
+ * broker says the task is open (S4 adds Move there). Returns why a stop failed, or null.
+ */
+function useChatBar(connection: BrokerConnection, task: string, page: ChatPage | null): string | null {
+    const work = useWork(connection);
+    const listed = work.state.kind === 'loading' ? undefined : work.state.list?.tasks.find((t) => t.id === task);
+    const [stopProblem, setStopProblem] = useState<string | null>(null);
+    const stop = async () => {
+        if (listed === undefined) {
+            return;
+        }
+        setStopProblem(null);
+        const failure = await cancelTask(connection, listed).then(
+            () => null,
+            (error: unknown) => (error instanceof Error ? error.message : 'That did not go through.'),
+        );
+        setStopProblem(failure);
+        await work.refresh();
+    };
+    const title = page?.goal ?? listed?.goal ?? 'Chat';
+    const asking = page !== null && (page.approvals.length > 0 || page.questions.length > 0);
+    const subtitle = page === null ? null : chatSubtitle(listed ?? null, page.state, asking);
+    useNativeBar({
+        title,
+        titleView: {
+            signature: `${title}|${subtitle ?? ''}`,
+            element: () => (
+                <View className="max-w-64 items-center" accessible accessibilityRole="header">
+                    <Text weight="semibold" numberOfLines={1}>
+                        {title}
+                    </Text>
+                    {subtitle === null ? null : (
+                        <Text variant="meta" numberOfLines={1}>
+                            {subtitle}
+                        </Text>
+                    )}
+                </View>
+            ),
+        },
+        right:
+            listed?.open === true
+                ? [
+                      {
+                          id: 'chat-more',
+                          label: 'More',
+                          symbol: 'ellipsis',
+                          iconOnly: true,
+                          onPress: () => {},
+                          menu: {
+                              actions: [{ name: 'stop', label: 'Stop', destructive: true, icon: 'stop.circle' }],
+                              onAction: (name) => {
+                                  if (name === 'stop') {
+                                      void stop();
+                                  }
+                              },
+                          },
+                      },
+                  ]
+                : [],
+    });
+    return stopProblem;
 }
 
 function ChatRow({ item }: { readonly item: ChatItem }) {

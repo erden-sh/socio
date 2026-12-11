@@ -101,15 +101,17 @@ function TaskCard({
     );
 }
 
-/** Starts a task: a profile, one of the folders it has used, and what to do. */
-function StartTask({
+/** Starts a task: a profile, one of the folders it has used, and what to do. `started` gets the new task. */
+export function StartTask({
     connection,
     list,
     done,
+    started,
 }: {
     readonly connection: BrokerConnection;
     readonly list: WorkList;
     readonly done: () => Promise<void>;
+    readonly started?: (task: string) => void;
 }) {
     const [profile, setProfile] = useState<string | null>(
         list.profiles.length === 1 ? (list.profiles[0]?.label ?? null) : null,
@@ -126,17 +128,23 @@ function StartTask({
         }
         setBusy(true);
         setProblem(null);
-        const failure = await startTask(connection, { profile, cwd, goal: goal.trim() }).then(
-            () => null,
-            (error: unknown) => (error instanceof Error ? error.message : 'That did not go through.'),
+        const result = await startTask(connection, { profile, cwd, goal: goal.trim() }).then(
+            (task) => ({ task, failure: null }),
+            (error: unknown) => ({
+                task: null,
+                failure: error instanceof Error ? error.message : 'That did not go through.',
+            }),
         );
-        if (failure === null) {
+        if (result.failure === null) {
             setGoal('');
         } else {
-            setProblem(failure);
+            setProblem(result.failure);
         }
         setBusy(false);
         await done();
+        if (result.task !== null) {
+            started?.(result.task);
+        }
     };
     if (list.profiles.length === 0) {
         return null;

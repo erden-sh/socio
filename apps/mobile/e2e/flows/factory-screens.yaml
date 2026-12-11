@@ -56,13 +56,52 @@ name: factory-screens
     timeout: 30000
 - waitForAnimationToEnd
 - takeScreenshot: 04-session
-- tapOn: 'Work'
+# Sessions (S1): tasks and interactive sessions as one list. A row is one element for screen readers,
+# its words its label, so the flow matches a row's whole label and taps rows by id.
+- tapOn:
+    id: 'tab-sessions'
 - extendedWaitUntil:
-    visible: 'Ship the sign-in screen'
+    visible: '.*Merge #245 now, or wait for the TestFlight build.*'
     timeout: 30000
-- assertVisible: 'Start a task'
+- assertVisible: '.*Ship the sign-in screen. Waiting on you.*'
 - waitForAnimationToEnd
-- takeScreenshot: 05-work
+- takeScreenshot: 05-sessions
+# A task's chat (S2), over the tabs: the goal and its live state in the bar.
+- tapOn:
+    id: 'sessions-task:t-ada-1'
+- extendedWaitUntil:
+    visible: ".*ios-build is red: a signing step fails.*"
+    timeout: 30000
+- assertVisible: 'Waiting on you · Claude main'
+- waitForAnimationToEnd
+- takeScreenshot: 05b-chat
+- swipe:
+    start: 2%, 50%
+    end: 90%, 50%
+- waitForAnimationToEnd
+# An interactive session: its whole last message and a reply.
+- tapOn:
+    id: 'sessions-session:s-4'
+- extendedWaitUntil:
+    visible: 'The index rebuilds in 40 s now. Want me to open a PR?'
+    timeout: 30000
+- assertVisible: 'Send reply'
+- waitForAnimationToEnd
+- takeScreenshot: 05c-live-session
+- swipe:
+    start: 2%, 50%
+    end: 90%, 50%
+- waitForAnimationToEnd
+# + opens New session as a page sheet; for now it holds the start form.
+- tapOn:
+    id: 'sessions-new'
+- extendedWaitUntil:
+    visible: 'Start a task'
+    timeout: 15000
+- waitForAnimationToEnd
+- takeScreenshot: 05d-new-session
+- tapOn: 'Cancel'
+- waitForAnimationToEnd
 - tapOn: 'Accounts'
 - extendedWaitUntil:
     visible: '5-hour: 100% · resets in 47 min'

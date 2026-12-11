@@ -51,6 +51,41 @@ export function ShownText({
 }
 
 /**
+ * A row a person taps to open (a Sessions row), with nothing else to press inside it: one element for
+ * screen readers, a button that says what it holds (`label`) and where it leads (`hint`). A row with a
+ * button inside is a TapCard instead.
+ */
+export function TapRow({
+    onPress,
+    label,
+    hint,
+    children,
+    testID,
+}: {
+    readonly onPress: (() => void) | null;
+    readonly label: string;
+    readonly hint?: string;
+    readonly children: ReactNode;
+    readonly testID?: string;
+}) {
+    return (
+        <Pressable
+            accessible
+            accessibilityRole={onPress === null ? undefined : 'button'}
+            accessibilityLabel={label}
+            {...(hint === undefined || onPress === null ? {} : { accessibilityHint: hint })}
+            disabled={onPress === null}
+            onPress={onPress ?? undefined}
+            testID={testID}
+            style={{ minHeight: TOUCH_TARGET_PT }}
+            className="rounded-3xl border border-border bg-card active:opacity-80"
+        >
+            <View className="gap-1 p-4">{children}</View>
+        </Pressable>
+    );
+}
+
+/**
  * A card a person taps to open (an Inbox item): the whole card is a target, 48 pt tall at least. It is
  * not an element of its own for screen readers, which would hide everything inside it (its buttons
  * included): a card holds a button that does the same, and that button is what VoiceOver reaches.

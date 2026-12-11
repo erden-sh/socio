@@ -12,8 +12,8 @@ import { AccountsScreen } from './accounts-screen';
 import { ChatScreen } from './chat-screen';
 import { InboxScreen } from './inbox-screen';
 import { AnswerSheet, ApprovalSheet } from './inbox-sheets';
+import { SessionsScreen } from './sessions-screen';
 import { FACTORY_TABS, factoryWayOut, type FactoryScreenId, type FactoryTab } from './tabs';
-import { WorkScreen } from './work-screen';
 
 // The Factory app's native tab bar (iOS), built from the tab list in tabs.ts: the system draws it
 // (iOS 26's glass), each tab is its own native stack so its root has a large title, and each has an
@@ -21,7 +21,7 @@ import { WorkScreen } from './work-screen';
 
 const SCREENS: Readonly<Record<FactoryScreenId, ComponentType>> = {
     inbox: InboxScreen,
-    work: WorkScreen,
+    sessions: SessionsScreen,
     accounts: AccountsScreen,
 };
 
