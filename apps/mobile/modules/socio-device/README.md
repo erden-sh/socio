@@ -159,7 +159,7 @@ by hand (`SIMCTL_CHILD_ActivePrewarm=1`) leaves the app on a black screen before
 The Swift half builds on a Mac with Xcode, as the rest of the iOS app does. What the build Mac needs, and
 the commands, for a development client in the simulator:
 
-1. **Tools:** Node 26.13.0, pnpm 10.15, a current Ruby with CocoaPods, Xcode (as the active developer
+1. **Tools:** Node 26.13.1, pnpm 10.15, a current Ruby with CocoaPods, Xcode (as the active developer
    directory, its license accepted) and an iOS simulator runtime. Turn CocoaPods' statistics off with
    `COCOAPODS_DISABLE_STATS=true` in the shell's environment, so `pod install` reports nothing.
 2. **Install,** from the repository root:

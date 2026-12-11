@@ -14,7 +14,7 @@
 # - `pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile`
 #   runs in a container on an internal Docker network whose only way out is
 #   .github/ci/egress-proxy.mjs, which allows registry.npmjs.org:443 and
-#   nothing else (Node 26.13.0, the latest LTS, and pnpm 10.15.0 are baked
+#   nothing else (Node 26.13.1, the latest LTS, and pnpm 10.15.0 are baked
 #   into the CI image, CB-183);
 # - install scripts, format, lint, typecheck, tests and the build run in a
 #   container with `--network none`;

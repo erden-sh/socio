@@ -7,7 +7,7 @@ description: 'Define the app, proxy, persistent data and optional services befor
 
 Use a reviewed deployment definition and an immutable image identity for the required architecture. The repository includes local Compose files and separate Portainer stack examples. Their service names and volumes are templates, not authority for an existing host. Inspect the live deployment before applying an update, and retain its full prior definition.
 
-The application runs on Node.js 26.13.0 or a supported later Node 26 release; the project pins pnpm 10.15.0. For a source build, install the frozen lockfile, build the web and server output, and run the built server. Its working directory must include the built web server files and release data. Starting only a client asset server does not run Socio.
+The application runs on Node.js 26.13.1 or a supported later Node 26 release; the project pins pnpm 10.15.0. For a source build, install the frozen lockfile, build the web and server output, and run the built server. Its working directory must include the built web server files and release data. Starting only a client asset server does not run Socio.
 
 ## Authentication and origin
 
