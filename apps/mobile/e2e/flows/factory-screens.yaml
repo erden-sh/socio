@@ -22,8 +22,9 @@ name: factory-screens
 - tapOn:
     text: 'Reply'
     index: 0
+# (A field's label is hidden from accessibility, which names the input by it: wait for the button.)
 - extendedWaitUntil:
-    visible: 'Your answer'
+    visible: 'Send answer'
     timeout: 30000
 - assertVisible: 'Question · 4 min ago'
 - waitForAnimationToEnd
