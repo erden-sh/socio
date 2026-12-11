@@ -28,8 +28,15 @@ export interface AccountUsage {
     readonly parked: readonly ParkedSession[];
 }
 
+/** The usage at which a session parks (`park.five_hour`, `park.weekly` in BROKER.md), in percent; null when unknown. */
+export interface ParkThresholds {
+    readonly fiveHour: number | null;
+    readonly weekly: number | null;
+}
+
 export interface AccountsList {
     readonly accounts: readonly AccountUsage[];
+    readonly thresholds: ParkThresholds;
     /** The broker's clock, in milliseconds since the epoch. */
     readonly now: number;
 }
@@ -77,6 +84,18 @@ function readAccount(raw: unknown): AccountUsage {
     };
 }
 
+const percentOrNull = (value: unknown): number | null => {
+    const read = numOrNull(value);
+    return read !== null && read > 0 && read <= 100 ? read : null;
+};
+
+/** Read leniently: a broker without thresholds, or with odd ones, still shows its accounts. */
+function readThresholds(raw: unknown): ParkThresholds {
+    return isRecord(raw)
+        ? { fiveHour: percentOrNull(raw.five_hour), weekly: percentOrNull(raw.weekly) }
+        : { fiveHour: null, weekly: null };
+}
+
 export function readAccounts(raw: unknown): AccountsList {
     if (!isRecord(raw) || !Array.isArray(raw.accounts)) {
         throw new TypeError("The broker's accounts aren't a list.");
@@ -85,7 +104,7 @@ export function readAccounts(raw: unknown): AccountsList {
     if (now === null) {
         throw new TypeError("The broker's clock isn't a number.");
     }
-    return { accounts: raw.accounts.map(readAccount), now };
+    return { accounts: raw.accounts.map(readAccount), thresholds: readThresholds(raw.thresholds), now };
 }
 
 export async function loadAccounts(connection: BrokerConnection, signal?: AbortSignal): Promise<AccountsList> {

@@ -8,7 +8,8 @@ import { ScreenBoundary } from '../navigation/screen-boundary';
 import type { NativeTabIcon } from '../navigation/tabs';
 import { hasLiquidGlass } from '../ui';
 
-import { AccountsScreen } from './accounts-screen';
+import { AccountPage, MachinePage } from './capacity-pages';
+import { CapacityScreen } from './capacity-screen';
 import { ChatScreen } from './chat-screen';
 import { InboxScreen } from './inbox-screen';
 import { AnswerSheet, ApprovalSheet } from './inbox-sheets';
@@ -22,7 +23,7 @@ import { FACTORY_TABS, factoryWayOut, type FactoryScreenId, type FactoryTab } fr
 const SCREENS: Readonly<Record<FactoryScreenId, ComponentType>> = {
     inbox: InboxScreen,
     sessions: SessionsScreen,
-    accounts: AccountsScreen,
+    capacity: CapacityScreen,
 };
 
 const glass = () => hasLiquidGlass();
@@ -45,6 +46,17 @@ const MORE: Readonly<Partial<Record<FactoryScreenId, Readonly<Record<string, Tab
         InboxSession: {
             screen: ChatScreen,
             options: () => onPlatform(page({ title: 'Session' }), Platform.OS, glass()),
+        },
+    },
+    // Board C2, C3: an account's and a machine's page, pushed in the tab (its bar stays).
+    capacity: {
+        CapacityAccount: {
+            screen: AccountPage,
+            options: () => onPlatform(page({ title: 'Account' }), Platform.OS, glass()),
+        },
+        CapacityMachine: {
+            screen: MachinePage,
+            options: () => onPlatform(page({ title: 'Machine' }), Platform.OS, glass()),
         },
     },
 };

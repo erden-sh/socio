@@ -28,6 +28,22 @@ describe('the accounts', () => {
         expect(() => readAccounts({ accounts: [], now: 'x' })).toThrow(TypeError);
     });
 
+    it('reads the park thresholds, and takes missing or odd ones as unknown, never failing the list', () => {
+        expect(readAccounts({ ...body, thresholds: { five_hour: 90, weekly: 85 } }).thresholds).toEqual({
+            fiveHour: 90,
+            weekly: 85,
+        });
+        expect(readAccounts(body).thresholds).toEqual({ fiveHour: null, weekly: null });
+        expect(readAccounts({ accounts: [], now: 1 }).thresholds).toEqual({ fiveHour: null, weekly: null });
+        expect(readAccounts({ accounts: [], now: 1, thresholds: { five_hour: '90', weekly: 140 } }).thresholds).toEqual(
+            { fiveHour: null, weekly: null },
+        );
+        expect(readAccounts({ accounts: [], now: 1, thresholds: [90] }).thresholds).toEqual({
+            fiveHour: null,
+            weekly: null,
+        });
+    });
+
     it('loads from /api/accounts', async () => {
         const urls: string[] = [];
         const conn: BrokerConnection = {

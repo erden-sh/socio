@@ -6,7 +6,11 @@ import { useFactoryResource } from './use-resource';
 
 export type MachinesState = ResourceState<MachinesAnswer>;
 
-/** The machines, from Factory Live's snapshot, read while shown and every 30 s (`shown: false` without Live). */
-export function useMachines(connection: BrokerConnection | null) {
-    return useFactoryResource(connection, 'machines');
+/**
+ * The machines, from Factory Live's snapshot, every 30 s while `active` (`shown: false` without Live).
+ * Live's snapshot is the broker's largest answer, so a tab passes its focus: it isn't read while
+ * another tab shows.
+ */
+export function useMachines(connection: BrokerConnection | null, active = true) {
+    return useFactoryResource(connection, 'machines', { active });
 }

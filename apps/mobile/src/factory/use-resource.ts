@@ -17,10 +17,15 @@ export const NOTHING: Resource<never> = {
     refresh: () => Promise.resolve(),
 };
 
-/** Watches one resource of the connection's data client; `refresh` reads it now. */
+/**
+ * Watches one resource of the connection's data client; `refresh` reads it now. With `active: false`
+ * it stops watching (so it stops reading, once no other screen watches) and keeps the last answer: a
+ * tab's screen stays mounted when another tab shows, so a heavy read is tied to its focus instead.
+ */
 export function useFactoryResource<K extends keyof FactoryData>(
     connection: BrokerConnection | null,
     key: K,
+    options: { readonly active?: boolean } = {},
 ): {
     readonly state: ResourceState<FactoryData[K] extends Resource<infer T> ? T : never>;
     readonly refresh: () => Promise<void>;
@@ -28,7 +33,7 @@ export function useFactoryResource<K extends keyof FactoryData>(
     const resource = (connection === null ? NOTHING : factoryDataFor(connection)[key]) as Resource<
         FactoryData[K] extends Resource<infer T> ? T : never
     >;
-    const state = useSyncExternalStore(resource.subscribe, resource.get);
+    const state = useSyncExternalStore(options.active === false ? NOTHING.subscribe : resource.subscribe, resource.get);
     return { state, refresh: resource.refresh };
 }
 
