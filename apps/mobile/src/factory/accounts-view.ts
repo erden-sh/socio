@@ -52,7 +52,8 @@ export function parkedNote(task: WorkTask | undefined, accounts: AccountsList | 
         return null;
     }
     const entry = accounts?.accounts.flatMap((account) => account.parked).find((parked) => parked.task === task.id);
-    const reason = entry?.reason ?? task.parkReason;
+    // The task's own reason first, as the bar and the Sessions row say it.
+    const reason = task.parkReason ?? entry?.reason ?? null;
     const why = reason === null || reason === '' ? '' : `: ${reason.replaceAll('_', ' ')}`;
     const until = entry?.until ?? null;
     const when = until === null || accounts === null ? '' : ` It resumes ${inWords(until, accounts.now)}.`;

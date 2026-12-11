@@ -66,10 +66,15 @@ describe('what a parked chat says (X4)', () => {
         expect(parkedNote(task('parked'), accounts([{ task: 't-ada-5', reason: 'five_hour_limit', until }]))).toBe(
             'Parked: five hour limit. It resumes in 47 min.',
         );
+        // The task's own reason wins, as the bar says it.
+        expect(
+            parkedNote(task('parked', 'the 5-hour limit'), accounts([{ task: 't-ada-5', reason: 'limit', until }])),
+        ).toBe('Parked: the 5-hour limit. It resumes in 47 min.');
     });
 
     it("falls back to the task's own reason, with no time it can't know", () => {
         expect(parkedNote(task('parked', 'limit'), accounts([]))).toBe('Parked: limit.');
+        expect(parkedNote(task('parked', 'the 5-hour limit'), accounts([]))).toBe('Parked: the 5-hour limit.');
         expect(parkedNote(task('parked', 'limit'), null)).toBe('Parked: limit.');
         expect(parkedNote(task('parked'), null)).toBe('Parked.');
     });

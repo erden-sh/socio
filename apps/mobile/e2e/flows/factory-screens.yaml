@@ -121,7 +121,7 @@ name: factory-screens
 - tapOn:
     id: 'sessions-task:t-ada-5'
 - extendedWaitUntil:
-    visible: 'Parked: limit\. It resumes in .* min\.'
+    visible: 'Parked: the 5-hour limit\. It resumes in .* min\.'
     timeout: 30000
 - waitForAnimationToEnd
 - takeScreenshot: 05i-parked-chat
