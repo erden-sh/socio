@@ -84,7 +84,7 @@ name: factory-screens
 - tapOn:
     id: 'sessions-task:t-ada-1'
 - extendedWaitUntil:
-    visible: ".*ios-build is red: a signing step fails.*"
+    visible: '.*ios-build is red: a signing step fails.*'
     timeout: 30000
 # The bar's title is one header: "<goal>, <state> · <account>".
 - assertVisible: 'Ship the sign-in screen, Waiting on you · Claude main'
