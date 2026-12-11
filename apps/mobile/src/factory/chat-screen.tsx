@@ -1,7 +1,7 @@
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp, NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Pressable, View } from 'react-native';
+import { View } from 'react-native';
 
 import { useNativeBar } from '../navigation/native-bar';
 import { type ChatItem, type ChatPage, loadChat, sendMessage } from '../net/factory/chat';
@@ -12,7 +12,7 @@ import { Banner, Screen, Text, usePullToRefresh } from '../ui';
 import { ApprovalPanel } from './approval-panel';
 import { mergeItems, NOTHING_YET, toolLine, turnEndLine } from './chat-view';
 import { useConnection } from './connection';
-import { FactoryButton, FactoryField, WideBox } from './phone-ui';
+import { FactoryButton, FactoryField, TapTitle, WideBox } from './phone-ui';
 import { chatSubtitle } from './sessions-view';
 import { useRefreshOnChange } from './use-changes';
 import { REFRESH_MS } from './use-waiting';
@@ -139,15 +139,11 @@ function useChatBar(connection: BrokerConnection, task: string, page: ChatPage |
         titleView: {
             signature: `${title}|${subtitle ?? ''}|${listed === undefined ? '' : 'info'}`,
             element: () => (
-                <Pressable
+                <TapTitle
                     testID="chat-title"
-                    className="max-w-64 items-center active:opacity-60"
-                    accessible
-                    accessibilityRole={listed === undefined ? 'header' : 'button'}
-                    accessibilityLabel={subtitle === null ? title : `${title}, ${subtitle}`}
-                    {...(listed === undefined ? {} : { accessibilityHint: "Shows this session's details" })}
-                    disabled={listed === undefined}
-                    onPress={() => navigation.navigate('SessionInfo', { task })}
+                    label={subtitle === null ? title : `${title}, ${subtitle}`}
+                    hint="Shows this session's details"
+                    onPress={listed === undefined ? null : () => navigation.navigate('SessionInfo', { task })}
                 >
                     <Text weight="semibold" numberOfLines={1}>
                         {title}
@@ -157,7 +153,7 @@ function useChatBar(connection: BrokerConnection, task: string, page: ChatPage |
                             {subtitle}
                         </Text>
                     )}
-                </Pressable>
+                </TapTitle>
             ),
         },
         right:

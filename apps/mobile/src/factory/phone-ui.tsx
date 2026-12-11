@@ -111,3 +111,37 @@ export function TapCard({
         </Pressable>
     );
 }
+
+/**
+ * A bar's title a person taps (a chat's, to open its info): it keeps the bar's height and grows its
+ * touch area to 48 pt, as FactoryButton does. With no `onPress` it is the bar's header and nothing more.
+ */
+export function TapTitle({
+    onPress,
+    label,
+    hint,
+    children,
+    testID,
+}: {
+    readonly onPress: (() => void) | null;
+    readonly label: string;
+    readonly hint: string;
+    readonly children: ReactNode;
+    readonly testID?: string;
+}) {
+    return (
+        <Pressable
+            accessible
+            accessibilityRole={onPress === null ? 'header' : 'button'}
+            accessibilityLabel={label}
+            {...(onPress === null ? {} : { accessibilityHint: hint })}
+            disabled={onPress === null}
+            onPress={onPress ?? undefined}
+            hitSlop={BUTTON_SLOP}
+            testID={testID}
+            className="max-w-64 items-center active:opacity-60"
+        >
+            {children}
+        </Pressable>
+    );
+}

@@ -1,6 +1,6 @@
+import type { MenuAction } from '../chat/long-press';
 import type { AccountsList } from '../net/factory/accounts';
 import type { WorkTask } from '../net/factory/work';
-import type { MenuAction } from '../screens/action-menu';
 
 import { windowLine } from './accounts-view';
 import { ago } from './waiting-view';
