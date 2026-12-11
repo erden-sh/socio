@@ -13,6 +13,8 @@ import { CapacityScreen } from './capacity-screen';
 import { ChatScreen } from './chat-screen';
 import { InboxScreen } from './inbox-screen';
 import { AnswerSheet, ApprovalSheet } from './inbox-sheets';
+import { GoalPage, ProjectPage, TaskPage } from './projects-pages';
+import { ProjectsScreen } from './projects-screen';
 import { SessionsScreen } from './sessions-screen';
 import { FACTORY_TABS, factoryWayOut, type FactoryScreenId, type FactoryTab } from './tabs';
 
@@ -23,6 +25,7 @@ import { FACTORY_TABS, factoryWayOut, type FactoryScreenId, type FactoryTab } fr
 const SCREENS: Readonly<Record<FactoryScreenId, ComponentType>> = {
     inbox: InboxScreen,
     sessions: SessionsScreen,
+    projects: ProjectsScreen,
     capacity: CapacityScreen,
 };
 
@@ -47,6 +50,15 @@ const MORE: Readonly<Partial<Record<FactoryScreenId, Readonly<Record<string, Tab
             screen: ChatScreen,
             options: () => onPlatform(page({ title: 'Session' }), Platform.OS, glass()),
         },
+    },
+    // Board P2–P4: a project's, a goal's and a task's page, pushed in the tab.
+    projects: {
+        ProjectsProject: {
+            screen: ProjectPage,
+            options: () => onPlatform(page({ title: 'Project', header: 'large' }), Platform.OS, glass()),
+        },
+        ProjectsGoal: { screen: GoalPage, options: () => onPlatform(page({ title: 'Goal' }), Platform.OS, glass()) },
+        ProjectsTask: { screen: TaskPage, options: () => onPlatform(page({ title: 'Task' }), Platform.OS, glass()) },
     },
     // Board C2, C3: an account's and a machine's page, pushed in the tab (its bar stays).
     capacity: {

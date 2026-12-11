@@ -57,7 +57,7 @@ describe('the fixtures', () => {
             'unreachable',
         ]);
         const projects = readProjects(answers.projects);
-        expect(projects.available && projects.projects.length).toBe(3);
+        expect(projects.available && projects.projects.length).toBe(4);
         expect(readApprovalDetail(answers.approvals[41]).id).toBe(41);
         const approval = readWaiting(answers.waiting).items.find((item) => item.type === 'approval');
         // Seconds, as the broker sends them: 40 minutes left, not 40,000.
