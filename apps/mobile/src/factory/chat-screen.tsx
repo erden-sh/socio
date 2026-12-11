@@ -9,11 +9,10 @@ import { answerQuestion, type BrokerConnection, BrokerUnreachableError } from '.
 import { cancelTask } from '../net/factory/work';
 import { Banner, Screen, Text, usePullToRefresh } from '../ui';
 
-import { parkedNote } from './accounts-view';
 import { ApprovalPanel } from './approval-panel';
+import { ChatNotices } from './chat-notices';
 import { mergeItems, NOTHING_YET, toolLine, turnEndLine } from './chat-view';
 import { useConnection } from './connection';
-import { FailureBanners } from './failure-banners';
 import { FactoryButton, FactoryField, TapTitle, WideBox } from './phone-ui';
 import { chatSubtitle } from './sessions-view';
 import { useAccounts } from './use-accounts';
@@ -86,15 +85,22 @@ function ConnectedChat({ connection, task }: { readonly connection: BrokerConnec
     useRefreshOnChange(connection, refresh, task);
     const refreshControl = usePullToRefresh(refresh);
     const stopProblem = useChatBar(connection, task, page);
+    // The work and accounts lists the bar and the parked note rest on (shared reads, not read twice).
+    const work = useWork(connection);
+    const accounts = useAccounts(connection);
     return (
         <Screen testID="chat-screen" edges={EDGES} refreshControl={refreshControl}>
-            {problem === null ? null : (
-                <FailureBanners
-                    states={[{ kind: 'failed', ...problem, list: page, readAt: page === null ? null : readAt }]}
-                />
-            )}
+            <ChatNotices
+                task={task}
+                chat={
+                    problem === null
+                        ? { kind: 'loading' }
+                        : { kind: 'failed', ...problem, list: page, readAt: page === null ? null : readAt }
+                }
+                work={work.state}
+                accounts={accounts.state}
+            />
             {stopProblem === null ? null : <Banner tone="error">{stopProblem}</Banner>}
-            <ParkedBanner connection={connection} task={task} />
             {page !== null && items.length === 0 ? (
                 <Text tone="muted" className="text-center">
                     {NOTHING_YET}
@@ -118,19 +124,6 @@ function ConnectedChat({ connection, task }: { readonly connection: BrokerConnec
             ))}
             {page === null ? null : <Composer connection={connection} task={task} done={refresh} />}
         </Screen>
-    );
-}
-
-/** A parked task says why and when it resumes (board X4), from the work and accounts lists. */
-function ParkedBanner({ connection, task }: { readonly connection: BrokerConnection; readonly task: string }) {
-    const work = useWork(connection);
-    const accounts = useAccounts(connection);
-    const listed = work.state.kind === 'loading' ? undefined : work.state.list?.tasks.find((t) => t.id === task);
-    const note = parkedNote(listed, accounts.state.kind === 'loading' ? null : accounts.state.list);
-    return note === null ? null : (
-        <Banner tone="warning" testID="chat-parked">
-            {note}
-        </Banner>
     );
 }
 
