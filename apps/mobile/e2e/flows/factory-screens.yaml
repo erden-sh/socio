@@ -46,7 +46,6 @@ name: factory-screens
     timeout: 30000
 - waitForAnimationToEnd
 - takeScreenshot: 04-session
-- back
 - tapOn: 'Work'
 - extendedWaitUntil:
     visible: 'Ship the sign-in screen'
