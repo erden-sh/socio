@@ -329,7 +329,7 @@ name: factory-screens
       id: 'inbox-unanswered-question-t-ada-4'
     direction: DOWN
 - assertVisible: 'Not answered'
-- assertVisible: '.*14 h ago\. I cannot read the brief\. Where is it\?\. Task ended, not answered\.'
+- assertVisible: '.*14 h ago\. I cannot read the brief\. Where is it\? Task ended, not answered\.'
 - waitForAnimationToEnd
 - takeScreenshot: 13-inbox-not-answered
 - tapOn: 'Sessions'

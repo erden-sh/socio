@@ -194,6 +194,9 @@ function NeedsYouCard({
     );
 }
 
+/** Text as a sentence: a period unless it already ends with one, or with ? or !. */
+const sentence = (text: string) => (/[.?!]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`);
+
 /** A question or approval its task left open when it ended: what it asked and when, never a Reply. */
 function UnansweredCard({ item, now }: { readonly item: NeedsYou; readonly now: number }) {
     const word = KIND_WORD[item.type];
@@ -201,7 +204,7 @@ function UnansweredCard({ item, now }: { readonly item: NeedsYou; readonly now: 
     return (
         <View
             accessible
-            accessibilityLabel={`${word} from ${item.label}, ${ago(item.at, now)}. ${item.text}. ${line}.`}
+            accessibilityLabel={`${word} from ${item.label}, ${ago(item.at, now)}. ${sentence(item.text)} ${line}.`}
             className="gap-1 rounded-3xl border border-border bg-card p-4"
             testID={`inbox-unanswered-${item.type}-${item.task}`}
         >
