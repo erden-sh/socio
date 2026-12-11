@@ -1,3 +1,4 @@
+import type { ResourceState } from '../net/factory/resource';
 import type {
     WaitingApproval,
     WaitingList,
@@ -5,6 +6,7 @@ import type {
     WaitingResult,
     WaitingSession,
 } from '../net/factory/waiting';
+import type { WorkList } from '../net/factory/work';
 
 import { ago } from './waiting-view';
 
@@ -153,4 +155,17 @@ export async function submitThenClose(
         }
     }
     return failure;
+}
+
+/**
+ * When the work list, which says which tasks have ended, failed: a question here may be from a task that
+ * has ended (Sol r1 on #253). Null when it read, is still loading, or nothing waits on a task.
+ */
+export function endedCheckNote(work: ResourceState<WorkList>, sections: InboxSections | null): string | null {
+    if (work.kind !== 'failed' || sections === null || sections.needsYou.length === 0) {
+        return null;
+    }
+    return work.list === null
+        ? "Which tasks have ended couldn't be checked, so a question here may be from a task that has ended."
+        : "Which tasks have ended couldn't be checked again, so a question here may be from a task that has ended since.";
 }

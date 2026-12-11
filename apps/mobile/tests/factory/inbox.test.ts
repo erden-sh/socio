@@ -10,6 +10,7 @@ import {
     findQuestion,
     finishedLine,
     inboxBadge,
+    endedCheckNote,
     inboxSections,
     inboxEmpty,
     needsYouCards,
@@ -58,6 +59,32 @@ describe('the Inbox', () => {
         const onlyEnded = inboxSections({ ...list, items: sections.unanswered, sessions: [] }, ended);
         expect(inboxBadge(onlyEnded)).toBe(undefined);
         expect(inboxEmpty(onlyEnded)).toBe(false);
+    });
+
+    it("warns when which tasks have ended couldn't be read, first time or again (Sol r1 on #253)", () => {
+        const workList = readWork(answers.work);
+        const fail = (stale: typeof workList | null) =>
+            ({ kind: 'failed', message: 'The factory could not be reached.', list: stale, readAt: null }) as const;
+        // Never read: nothing is known to have ended, so the done task's question is among what needs you.
+        const blind = inboxSections(list, new Set());
+        expect(blind.needsYou.some((item) => item.task === 't-ada-4')).toBe(true);
+        expect(endedCheckNote(fail(null), blind)).toBe(
+            "Which tasks have ended couldn't be checked, so a question here may be from a task that has ended.",
+        );
+        // Read once, then failed: the last copy still sorts, but may be stale.
+        expect(endedCheckNote(fail(workList), inboxSections(list, ended))).toBe(
+            "Which tasks have ended couldn't be checked again, so a question here may be from a task that has ended since.",
+        );
+        // Read, loading, or nothing waiting on a task: no note.
+        expect(endedCheckNote({ kind: 'ready', list: workList }, inboxSections(list, ended))).toBe(null);
+        expect(endedCheckNote({ kind: 'loading' }, blind)).toBe(null);
+        expect(endedCheckNote(fail(null), inboxSections({ ...list, items: [] }))).toBe(null);
+    });
+
+    it("shows a failed work read with the Inbox's own failures", () => {
+        const source = readFileSync(join(__dirname, '../../src/factory/inbox-screen.tsx'), 'utf8');
+        expect(source).toContain('<FailureBanners states={[state, work.state]} />');
+        expect(source).toContain('endedCheckNote(work.state, sections)');
     });
 
     it('badges the tab with how many need you, and nothing at zero', () => {
