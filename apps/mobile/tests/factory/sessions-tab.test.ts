@@ -216,7 +216,7 @@ describe('New session on its way out (Sol r1)', () => {
     it('blocks removal unless it may go, lets its own replace through, and disables Cancel while starting', () => {
         expect(sheet).toContain("usePreventRemove(leave !== 'go'");
         expect(sheet).toContain("data.action.type === 'REPLACE'");
-        expect(sheet).toContain('disabled={form.busy}');
+        expect(sheet).toContain('cancelDisabled={busy}');
     });
 
     it('replaces only itself, in its own navigator, and only while it still shows', () => {

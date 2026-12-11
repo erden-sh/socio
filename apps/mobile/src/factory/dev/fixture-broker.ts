@@ -259,6 +259,8 @@ export function fixtureAnswers(now: number) {
             ['user', 'Draft the release notes for this week.', 90],
             ['note', 'Parked: the account reached its 5-hour limit.', 40],
         ]),
+        // What a start answers (fixtureWrite): the task New session hands over to.
+        't-new-1': chatOf('t-new-1', 'queued', 'Rebuild the docs index', now, [['user', 'Rebuild the docs index', 0]]),
         't-ada-4': chatOf('t-ada-4', 'done', 'Sign-in screen', now, [
             ['user', 'Build the sign-in screen.', 180],
             ['assistant', 'PR #227 is merged into main.', 12],
