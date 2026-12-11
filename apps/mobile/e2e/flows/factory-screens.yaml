@@ -193,4 +193,6 @@ name: factory-screens
     start: 2%, 50%
     end: 90%, 50%
 - waitForAnimationToEnd
-- assertVisible: '3 of 5 accounts with room'
+# Back on Capacity, where the list was left (scrolled to the machines).
+- assertVisible:
+    id: 'capacity-machine-local'
