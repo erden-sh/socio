@@ -3,6 +3,7 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
+import { parkedLine, windowLine } from '../../src/factory/accounts-view';
 import { createFixtureBroker, fixtureAnswers } from '../../src/factory/dev/fixture-broker';
 import { readAccounts } from '../../src/net/factory/accounts';
 import { readChat } from '../../src/net/factory/chat';
@@ -59,6 +60,20 @@ describe('the fixtures', () => {
         ];
         for (const word of words) {
             expect(showsRawId(word), word).toBe(false);
+        }
+    });
+
+    it('read in the units each route uses: resets and resumes come out in minutes and hours, not years', () => {
+        const { accounts, now } = readAccounts(answers.accounts);
+        const lines = accounts.flatMap((account) => [
+            windowLine('5-hour', account.pct5h, account.resets5h, now),
+            windowLine('Weekly', account.pct7d, account.resets7d, now),
+            ...account.parked.map((parked) => parkedLine('Draft', parked.reason, parked.until, now)),
+        ]);
+        expect(lines).toContain('5-hour: 100% · resets in 47 min');
+        for (const line of lines) {
+            const hours = /in (\d+) h/.exec(line);
+            expect(hours === null || Number(hours[1]) <= 7 * 24, line).toBe(true);
         }
     });
 

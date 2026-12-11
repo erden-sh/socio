@@ -251,16 +251,18 @@ function account(
     status: string,
     parked: readonly { task: string; reason: string; until: number }[],
 ) {
+    // /api/accounts alone counts in seconds since the epoch (resets and resumes); the rest in milliseconds.
+    const seconds = (ms: number) => Math.round(ms / 1000);
     return {
         account: name,
         harness,
         pct_5h: pct5h,
         pct_7d: pct7d,
-        resets_5h: resets5h,
-        resets_7d: resets7d,
+        resets_5h: seconds(resets5h),
+        resets_7d: seconds(resets7d),
         status,
         paid_risk: false,
-        parked,
+        parked: parked.map((entry) => ({ ...entry, until: seconds(entry.until) })),
     };
 }
 
