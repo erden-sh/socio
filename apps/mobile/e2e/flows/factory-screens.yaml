@@ -72,7 +72,8 @@ name: factory-screens
 - extendedWaitUntil:
     visible: ".*ios-build is red: a signing step fails.*"
     timeout: 30000
-- assertVisible: 'Waiting on you · Claude main'
+# The bar's title is one header: "<goal>, <state> · <account>".
+- assertVisible: 'Ship the sign-in screen, Waiting on you · Claude main'
 - waitForAnimationToEnd
 - takeScreenshot: 05b-chat
 - swipe:
