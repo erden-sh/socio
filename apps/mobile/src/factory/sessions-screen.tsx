@@ -133,7 +133,8 @@ function ConnectedSessions({ connection }: { readonly connection: BrokerConnecti
     );
 }
 
-function RowBody({ row, now }: { readonly row: SessionRow; readonly now: number }): ReactNode {
+/** A Sessions row's inside: who and when, its title, its state and the last thing said (the Account page shows it too). */
+export function RowBody({ row, now }: { readonly row: SessionRow; readonly now: number }): ReactNode {
     return (
         <>
             <View className="flex-row items-center gap-2">

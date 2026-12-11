@@ -153,10 +153,44 @@ name: factory-screens
     notVisible: 'Start a task'
     timeout: 10000
 - waitForAnimationToEnd
-- tapOn: 'Accounts'
+# Capacity (C1): what is working, which accounts have room, the meters and the machines.
+- tapOn: 'Capacity'
 - extendedWaitUntil:
-    visible: '5-hour: 100% · resets in 47 min'
+    visible: '3 of 5 accounts with room'
     timeout: 30000
-- assertVisible: 'Claude main'
+- assertVisible: 'Claude team. claude. 5-hour: 100%, at its limit.*'
+- assertVisible: 'Claude spare. claude. 5-hour: 12%. Weekly: 84%, near its limit.*'
 - waitForAnimationToEnd
-- takeScreenshot: 06-accounts
+- takeScreenshot: 06-capacity
+# An account (C2): its windows with their resets, what its limit means, what is parked on it.
+- tapOn:
+    id: 'capacity-account-claude-Claude team'
+- extendedWaitUntil:
+    visible: '5-hour: 100%, at its limit'
+    timeout: 15000
+- assertVisible: 'At its 5-hour limit.*'
+- assertVisible: '.* parked: limit, resumes in .*'
+- waitForAnimationToEnd
+- takeScreenshot: 07-account
+- swipe:
+    start: 2%, 50%
+    end: 90%, 50%
+- waitForAnimationToEnd
+# A machine (C3): its state, load, memory and gates.
+- scrollUntilVisible:
+    element:
+      id: 'capacity-machine-local'
+    direction: DOWN
+- tapOn:
+    id: 'capacity-machine-local'
+- extendedWaitUntil:
+    visible: 'Memory: .*'
+    timeout: 15000
+- assertVisible: '1 gate running · 2 queued'
+- waitForAnimationToEnd
+- takeScreenshot: 08-machine
+- swipe:
+    start: 2%, 50%
+    end: 90%, 50%
+- waitForAnimationToEnd
+- assertVisible: '3 of 5 accounts with room'

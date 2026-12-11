@@ -33,6 +33,7 @@ const TASK: WorkTask = {
 
 const ACCOUNTS: AccountsList = {
     now: NOW,
+    thresholds: { fiveHour: 90, weekly: 90 },
     accounts: [
         {
             account: 'Claude main',
