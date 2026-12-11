@@ -46,6 +46,9 @@ describe('the fixtures', () => {
         const projects = readProjects(answers.projects);
         expect(projects.available && projects.projects.length).toBe(3);
         expect(readApprovalDetail(answers.approval).id).toBe(41);
+        const approval = readWaiting(answers.waiting).items.find((item) => item.type === 'approval');
+        // Seconds, as the broker sends them: 40 minutes left, not 40,000.
+        expect(approval?.type === 'approval' && approval.expiresIn).toBe(2400);
         expect(readChat(answers.chat).questions).toHaveLength(1);
     });
 

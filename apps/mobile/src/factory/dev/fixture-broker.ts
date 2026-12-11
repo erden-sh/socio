@@ -39,7 +39,8 @@ export function fixtureAnswers(now: number): Readonly<Record<string, unknown>> {
                 text: 'Push 3 commits to example/plugins#31',
                 more: false,
                 at: now - 12 * MIN,
-                expires_in: 40 * MIN,
+                // The broker counts what's left of an approval in seconds.
+                expires_in: 40 * 60,
             },
             {
                 type: 'question',

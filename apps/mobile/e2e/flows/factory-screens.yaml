@@ -8,6 +8,7 @@ name: factory-screens
 # A development build opens on its launcher: common/open.yaml follows DEV_CLIENT_URL to Metro.
 - clearState
 - runFlow: common/open.yaml
+- runFlow: common/dev-menu.yaml
 - extendedWaitUntil:
     visible: 'Waiting'
     timeout: 120000
