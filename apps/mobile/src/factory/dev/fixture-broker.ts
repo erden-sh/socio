@@ -54,6 +54,20 @@ export function fixtureAnswers(now: number) {
                 more: false,
                 at: now - 18 * MIN,
             },
+            // A question its task left open when it ended: the broker kept it open (fixed later), so it
+            // still lists it. The app shows it as not answered, never as waiting on you.
+            {
+                type: 'question',
+                task: 't-ada-4',
+                question: 'q-3',
+                goal: 'Sign-in screen',
+                account: 'Claude main',
+                label: 'Ada · Web',
+                chat: true,
+                text: 'I cannot read the brief. Where is it?',
+                more: false,
+                at: now - 14 * 60 * MIN,
+            },
             {
                 type: 'result',
                 task: 't-ada-4',
@@ -278,10 +292,18 @@ export function fixtureAnswers(now: number) {
         ]),
         // What a start answers (fixtureWrite): the task New session hands over to.
         't-new-1': chatOf('t-new-1', 'queued', 'Rebuild the docs index', now, [['user', 'Rebuild the docs index', 0]]),
-        't-ada-4': chatOf('t-ada-4', 'done', 'Sign-in screen', now, [
-            ['user', 'Build the sign-in screen.', 180],
-            ['assistant', 'PR #227 is merged into main.', 12],
-        ]),
+        't-ada-4': chatOf(
+            't-ada-4',
+            'done',
+            'Sign-in screen',
+            now,
+            [
+                ['user', 'Build the sign-in screen.', 900],
+                ['assistant', 'I cannot read the brief. Where is it?', 840],
+                ['assistant', 'PR #227 is merged into main.', 12],
+            ],
+            [{ id: 'q-3', text: 'I cannot read the brief. Where is it?' }],
+        ),
     };
     const sessionTexts: Record<string, string> = {
         's-1': 'Merge #245 now, or wait for the TestFlight build? The gate passed and Sol approved; CI is still running.',

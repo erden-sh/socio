@@ -12,6 +12,7 @@ import {
     rowLabel,
     rowTime,
     sessionRows,
+    taskEnded,
     WAITING_ON_YOU,
 } from '../../src/factory/sessions-view';
 import { showsRawId } from '../../src/net/factory/names';
@@ -50,7 +51,8 @@ describe('the Sessions list (S1)', () => {
     });
 
     it('agrees with the Inbox: a task with a question or approval waiting is waiting on you, with its words', () => {
-        const needsYou = inboxSections(waiting).needsYou;
+        const ended = new Set(work.tasks.filter((task) => taskEnded(task.state)).map((task) => task.id));
+        const needsYou = inboxSections(waiting, ended).needsYou;
         expect(needsYou.length).toBeGreaterThan(0);
         for (const item of needsYou) {
             const row = byKey(`task:${item.task}`);
@@ -65,6 +67,17 @@ describe('the Sessions list (S1)', () => {
         expect(byKey('task:t-ada-1')?.preview).toBe(
             'Build from the stack, or wait for main? Main is 2 commits behind and CI is red on ios-build.',
         );
+    });
+
+    it('never says a task that has ended waits on you, whatever it left open', () => {
+        expect(waiting.items.some((item) => item.type === 'question' && item.task === 't-ada-4')).toBe(true);
+        expect(byKey('task:t-ada-4')).toMatchObject({ state: 'Done', rank: 2 });
+        for (const state of ['done', 'failed', 'canceled']) {
+            const ended: WorkTask = { ...work.tasks.find((task) => task.id === 't-ada-4')!, state };
+            expect(sessionRows([ended], null, waiting)[0]?.state, state).not.toBe(WAITING_ON_YOU);
+            expect(taskEnded(state)).toBe(true);
+        }
+        expect(taskEnded('running')).toBe(false);
     });
 
     it('says why a task is parked, and that a finished one is done', () => {

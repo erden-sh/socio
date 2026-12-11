@@ -28,10 +28,13 @@ import {
     sessionStateWord,
     shortAge,
     unreadableLine,
+    endedCheckNote,
 } from './inbox-view';
 import { FactoryButton, TapCard } from './phone-ui';
+import { ENDED_NOT_ANSWERED, ENDED_NOT_DECIDED, taskEnded } from './sessions-view';
 import { useWaiting } from './use-waiting';
-import { SIGN_IN_NEEDED } from './waiting-view';
+import { useWork } from './use-work';
+import { SIGN_IN_NEEDED, ago } from './waiting-view';
 
 // Inbox (board I1): what needs you, newest first, then what finished. A question opens the answer
 // sheet, an approval the approval sheet (both in this tab's stack, over the list); a finished item is
@@ -63,9 +66,15 @@ export function InboxScreen() {
 function ConnectedInbox({ connection }: { readonly connection: BrokerConnection }) {
     const navigation = useNavigation<Navigation>();
     const { state, refresh } = useWaiting(connection);
-    const refreshControl = usePullToRefresh(refresh);
+    // Which tasks have ended: their open questions and approvals can't be answered any more.
+    const work = useWork(connection);
+    const refreshControl = usePullToRefresh(async () => {
+        await Promise.all([refresh(), work.refresh()]);
+    });
     const list = state.kind === 'loading' ? null : state.list;
-    const sections = list === null ? null : inboxSections(list);
+    const workList = work.state.kind === 'loading' ? null : work.state.list;
+    const ended = new Set((workList?.tasks ?? []).filter((task) => taskEnded(task.state)).map((task) => task.id));
+    const sections = list === null ? null : inboxSections(list, ended);
     const badge = sections === null ? undefined : inboxBadge(sections);
     useEffect(() => {
         // The badge sits on the tab, which is this stack's parent.
@@ -74,9 +83,15 @@ function ConnectedInbox({ connection }: { readonly connection: BrokerConnection 
     const now = list?.now ?? Date.now();
     const cards = sections === null ? [] : needsYouCards(sections);
     const unreadable = sections === null ? null : unreadableLine(sections);
+    const endedNote = endedCheckNote(work.state, sections);
     return (
         <Screen testID="inbox-screen" edges={EDGES} refreshControl={refreshControl}>
-            <FailureBanners states={[state]} />
+            <FailureBanners states={[state, work.state]} />
+            {endedNote === null ? null : (
+                <Banner tone="warning" testID="inbox-ended-unchecked">
+                    {endedNote}
+                </Banner>
+            )}
             {unreadable === null ? null : <Banner tone="warning">{unreadable}</Banner>}
             {sections !== null && inboxEmpty(sections) ? (
                 <View className="items-center gap-1 py-16" testID="inbox-empty">
@@ -109,6 +124,16 @@ function ConnectedInbox({ connection }: { readonly connection: BrokerConnection 
                             <NeedsYouCard key={cardKey(item)} item={item} now={now} navigation={navigation} />
                         ),
                     )}
+                </View>
+            ) : null}
+            {sections !== null && sections.unanswered.length > 0 ? (
+                <View className="gap-3">
+                    <Text variant="title3" weight="bold">
+                        Not answered
+                    </Text>
+                    {sections.unanswered.map((item) => (
+                        <UnansweredCard key={cardKey(item)} item={item} now={now} />
+                    ))}
                 </View>
             ) : null}
             {sections !== null && sections.finished.length > 0 ? (
@@ -173,6 +198,41 @@ function NeedsYouCard({
                 />
             </View>
         </TapCard>
+    );
+}
+
+/** Text as a sentence: a period unless it already ends with one, or with ? or !. */
+const sentence = (text: string) => (/[.?!]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`);
+
+/** A question or approval its task left open when it ended: what it asked and when, never a Reply. */
+function UnansweredCard({ item, now }: { readonly item: NeedsYou; readonly now: number }) {
+    const word = KIND_WORD[item.type];
+    const line = item.type === 'approval' ? ENDED_NOT_DECIDED : ENDED_NOT_ANSWERED;
+    return (
+        <View
+            accessible
+            accessibilityLabel={`${word} from ${item.label}, ${ago(item.at, now)}. ${sentence(item.text)} ${line}.`}
+            className="gap-1 rounded-3xl border border-border bg-card p-4"
+            testID={`inbox-unanswered-${item.type}-${item.task}`}
+        >
+            <View className="flex-row items-center gap-2">
+                <Text variant="footnote" weight="semibold" tone="muted">
+                    {word}
+                </Text>
+                <Text variant="footnote" tone="muted" className="flex-1" numberOfLines={1}>
+                    {item.label}
+                </Text>
+                <Text variant="footnote" tone="muted">
+                    {shortAge(item.at, now)}
+                </Text>
+            </View>
+            <Text variant="body" tone="muted" numberOfLines={3}>
+                {item.text}
+            </Text>
+            <Text variant="footnote" tone="muted">
+                {line}
+            </Text>
+        </View>
     );
 }
 

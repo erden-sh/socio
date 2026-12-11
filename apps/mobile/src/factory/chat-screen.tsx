@@ -5,7 +5,7 @@ import { View } from 'react-native';
 
 import { useNativeBar } from '../navigation/native-bar';
 import { type ChatItem, type ChatPage, loadChat, sendMessage } from '../net/factory/chat';
-import { answerQuestion, type BrokerConnection, BrokerUnreachableError } from '../net/factory/waiting';
+import { type BrokerConnection, BrokerUnreachableError } from '../net/factory/waiting';
 import { cancelTask } from '../net/factory/work';
 import { Banner, Screen, Text, usePullToRefresh } from '../ui';
 
@@ -14,10 +14,11 @@ import { ChatNotices } from './chat-notices';
 import { mergeItems, NOTHING_YET, toolLine, turnEndLine } from './chat-view';
 import { useConnection } from './connection';
 import { FactoryButton, FactoryField, TapTitle, WideBox } from './phone-ui';
-import { chatSubtitle } from './sessions-view';
+import { askedLine, QuestionPanel } from './question-panel';
+import { chatSubtitle, taskEnded } from './sessions-view';
 import { useAccounts } from './use-accounts';
 import { useRefreshOnChange } from './use-changes';
-import { REFRESH_MS } from './use-waiting';
+import { REFRESH_MS, useWaiting } from './use-waiting';
 import { useWork } from './use-work';
 
 // Chat: one task's stream from the broker's own records, tool calls as cards, approvals and the
@@ -85,6 +86,9 @@ function ConnectedChat({ connection, task }: { readonly connection: BrokerConnec
     useRefreshOnChange(connection, refresh, task);
     const refreshControl = usePullToRefresh(refresh);
     const stopProblem = useChatBar(connection, task, page);
+    // When each question was asked: the chat page doesn't say, the waiting list does.
+    const waiting = useWaiting(connection);
+    const waitingList = waiting.state.kind === 'loading' ? null : waiting.state.list;
     // The work and accounts lists the bar and the parked note rest on (shared reads, not read twice).
     const work = useWork(connection);
     const accounts = useAccounts(connection);
@@ -119,6 +123,8 @@ function ConnectedChat({ connection, task }: { readonly connection: BrokerConnec
                     task={task}
                     id={question.id}
                     text={question.text}
+                    asked={askedLine(waitingList, task, question.id)}
+                    ended={taskEnded(page.state)}
                     done={refresh}
                 />
             ))}
@@ -150,7 +156,8 @@ function useChatBar(connection: BrokerConnection, task: string, page: ChatPage |
         await work.refresh();
     };
     const title = page?.goal ?? listed?.goal ?? 'Chat';
-    const asking = page !== null && (page.approvals.length > 0 || page.questions.length > 0);
+    // A task that has ended waits on no one, whatever it left open.
+    const asking = page !== null && !taskEnded(page.state) && (page.approvals.length > 0 || page.questions.length > 0);
     const subtitle = page === null ? null : chatSubtitle(listed ?? null, page.state, asking);
     useNativeBar({
         title,
@@ -227,48 +234,6 @@ function ChatRow({ item }: { readonly item: ChatItem }) {
         case 'note':
             return <Text variant="meta">{item.text}</Text>;
     }
-}
-
-function QuestionPanel({
-    connection,
-    task,
-    id,
-    text,
-    done,
-}: {
-    readonly connection: BrokerConnection;
-    readonly task: string;
-    readonly id: string;
-    readonly text: string;
-    readonly done: () => Promise<void>;
-}) {
-    const [reply, setReply] = useState('');
-    const [busy, setBusy] = useState(false);
-    const [problem, setProblem] = useState<string | null>(null);
-    const send = async () => {
-        setBusy(true);
-        setProblem(null);
-        const failure = await answerQuestion(connection, { task, question: id }, reply.trim()).then(
-            () => null,
-            (error: unknown) => (error instanceof Error ? error.message : 'That did not go through.'),
-        );
-        if (failure === null) {
-            setReply('');
-        } else {
-            setProblem(failure);
-        }
-        setBusy(false);
-        await done();
-    };
-    return (
-        <View className="gap-2 rounded-2xl border border-border bg-card p-4" testID={`question-${id}`}>
-            <Text variant="row-title">Question</Text>
-            <Text>{text}</Text>
-            <FactoryField label="Your reply" value={reply} onChangeText={setReply} multiline editable={!busy} />
-            {problem === null ? null : <Banner tone="error">{problem}</Banner>}
-            <FactoryButton label="Send reply" busy={busy} disabled={reply.trim() === ''} onPress={() => void send()} />
-        </View>
-    );
 }
 
 /** The text box: a message into the running turn, or the next one. A failure keeps the draft. */
