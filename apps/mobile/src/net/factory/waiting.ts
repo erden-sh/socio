@@ -104,6 +104,14 @@ export class BrokerError extends Error {
     }
 }
 
+/** No answer at all: the request never reached the broker (no network, the host down). */
+export class BrokerUnreachableError extends Error {
+    constructor() {
+        super('The factory could not be reached.');
+        this.name = 'BrokerUnreachableError';
+    }
+}
+
 type Json = Readonly<Record<string, unknown>>;
 
 const isRecord = (value: unknown): value is Json =>
@@ -224,12 +232,18 @@ export async function call(
         headers['content-type'] = 'application/json';
         headers.origin = connection.origin;
     }
-    const response = await connection.fetch(`${connection.origin}${path}`, {
-        method,
-        headers,
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-        ...(signal === undefined ? {} : { signal }),
-    });
+    // A fetch that throws got no answer: told apart from the broker's own refusals, so a screen can say
+    // it's offline only when it is. A canceled read stays what it was.
+    const response = await connection
+        .fetch(`${connection.origin}${path}`, {
+            method,
+            headers,
+            ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+            ...(signal === undefined ? {} : { signal }),
+        })
+        .catch((error: unknown) => {
+            throw signal?.aborted === true ? error : new BrokerUnreachableError();
+        });
     const answer = await readJson(response, signal).catch(() => null);
     if (!response.ok) {
         const message =

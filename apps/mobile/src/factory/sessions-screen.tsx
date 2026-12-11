@@ -10,6 +10,7 @@ import { Banner, Screen, Text, usePullToRefresh } from '../ui';
 
 import type { FactoryStack } from './chat-screen';
 import { useConnection } from './connection';
+import { FailureBanners } from './failure-banners';
 import { FactoryButton, TapRow } from './phone-ui';
 import {
     attentionNote,
@@ -76,9 +77,6 @@ function ConnectedSessions({ connection }: { readonly connection: BrokerConnecti
     const rows = sessionRows(workList?.tasks ?? null, sessionList?.sessions ?? null, waitingList);
     const now = workList?.now ?? sessionList?.now ?? Date.now();
     // Each list's own failure; and when what waits on you can't be read, the list says a task may wait.
-    const problems = [work.state, sessions.state, waiting.state].flatMap((state) =>
-        state.kind === 'failed' ? [state.message] : [],
-    );
     const attention = attentionNote(waiting.state);
     const loaded =
         work.state.kind !== 'loading' && sessions.state.kind !== 'loading' && waiting.state.kind !== 'loading';
@@ -93,11 +91,7 @@ function ConnectedSessions({ connection }: { readonly connection: BrokerConnecti
     };
     return (
         <Screen testID="sessions-screen" edges={EDGES} refreshControl={refreshControl}>
-            {problems.map((message) => (
-                <Banner key={message} tone="error">
-                    {message}
-                </Banner>
-            ))}
+            <FailureBanners states={[work.state, sessions.state, waiting.state]} />
             {attention === null ? null : <Banner tone="warning">{attention}</Banner>}
             {loaded && rows.length === 0 ? (
                 <View className="items-center gap-1 py-10">

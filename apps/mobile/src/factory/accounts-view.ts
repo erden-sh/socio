@@ -1,4 +1,5 @@
-import type { AccountUsage } from '../net/factory/accounts';
+import type { AccountsList, AccountUsage } from '../net/factory/accounts';
+import type { WorkTask } from '../net/factory/work';
 
 // What the Accounts screen says about the broker's usage, without React Native, so Node tests hold it.
 
@@ -39,4 +40,22 @@ export function accountMetaLine(account: AccountUsage): string {
 export function parkedLine(task: string, reason: string, until: number | null, nowMs: number): string {
     const why = reason.replaceAll('_', ' ');
     return until === null ? `${task} parked: ${why}` : `${task} parked: ${why}, resumes ${inWords(until, nowMs)}`;
+}
+
+/**
+ * What a parked task's chat says (board X4): the broker's reason, and when it resumes when an account
+ * holds it parked ("Parked: limit. It resumes in 47 min."). Null for a task that isn't parked. Moving it
+ * to another account is the terminal's (`factory move`): the broker has no route for it.
+ */
+export function parkedNote(task: WorkTask | undefined, accounts: AccountsList | null): string | null {
+    if (task?.state !== 'parked') {
+        return null;
+    }
+    const entry = accounts?.accounts.flatMap((account) => account.parked).find((parked) => parked.task === task.id);
+    // The task's own reason first, as the bar and the Sessions row say it.
+    const reason = task.parkReason ?? entry?.reason ?? null;
+    const why = reason === null || reason === '' ? '' : `: ${reason.replaceAll('_', ' ')}`;
+    const until = entry?.until ?? null;
+    const when = until === null || accounts === null ? '' : ` It resumes ${inWords(until, accounts.now)}.`;
+    return `Parked${why}.${when}`;
 }

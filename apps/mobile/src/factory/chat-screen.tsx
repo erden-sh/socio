@@ -5,15 +5,17 @@ import { View } from 'react-native';
 
 import { useNativeBar } from '../navigation/native-bar';
 import { type ChatItem, type ChatPage, loadChat, sendMessage } from '../net/factory/chat';
-import { answerQuestion, type BrokerConnection } from '../net/factory/waiting';
+import { answerQuestion, type BrokerConnection, BrokerUnreachableError } from '../net/factory/waiting';
 import { cancelTask } from '../net/factory/work';
 import { Banner, Screen, Text, usePullToRefresh } from '../ui';
 
 import { ApprovalPanel } from './approval-panel';
+import { ChatNotices } from './chat-notices';
 import { mergeItems, NOTHING_YET, toolLine, turnEndLine } from './chat-view';
 import { useConnection } from './connection';
 import { FactoryButton, FactoryField, TapTitle, WideBox } from './phone-ui';
 import { chatSubtitle } from './sessions-view';
+import { useAccounts } from './use-accounts';
 import { useRefreshOnChange } from './use-changes';
 import { REFRESH_MS } from './use-waiting';
 import { useWork } from './use-work';
@@ -52,21 +54,25 @@ export function ChatScreen({
 function ConnectedChat({ connection, task }: { readonly connection: BrokerConnection; readonly task: string }) {
     const [page, setPage] = useState<ChatPage | null>(null);
     const [items, setItems] = useState<readonly ChatItem[]>([]);
-    const [problem, setProblem] = useState<string | null>(null);
+    const [problem, setProblem] = useState<{ readonly message: string; readonly unreachable: boolean } | null>(null);
     const last = useRef(0);
+    /** When the chat shown was last read, on this device's clock (board X2). */
+    const [readAt, setReadAt] = useState<number | null>(null);
     const refresh = useCallback(async () => {
         const next = await loadChat(connection, task, last.current).then(
-            (read) => ({ read, message: null }),
+            (read) => ({ read, message: null, unreachable: false }),
             (error: unknown) => ({
                 read: null,
                 message: error instanceof Error ? error.message : 'The factory could not be reached.',
+                unreachable: error instanceof BrokerUnreachableError,
             }),
         );
         if (next.read === null) {
-            setProblem(next.message);
+            setProblem({ message: next.message, unreachable: next.unreachable });
             return;
         }
         setProblem(null);
+        setReadAt(Date.now());
         last.current = next.read.last;
         setPage(next.read);
         setItems((shown) => mergeItems(shown, next.read.items));
@@ -79,9 +85,21 @@ function ConnectedChat({ connection, task }: { readonly connection: BrokerConnec
     useRefreshOnChange(connection, refresh, task);
     const refreshControl = usePullToRefresh(refresh);
     const stopProblem = useChatBar(connection, task, page);
+    // The work and accounts lists the bar and the parked note rest on (shared reads, not read twice).
+    const work = useWork(connection);
+    const accounts = useAccounts(connection);
     return (
         <Screen testID="chat-screen" edges={EDGES} refreshControl={refreshControl}>
-            {problem === null ? null : <Banner tone="error">{problem}</Banner>}
+            <ChatNotices
+                task={task}
+                chat={
+                    problem === null
+                        ? { kind: 'loading' }
+                        : { kind: 'failed', ...problem, list: page, readAt: page === null ? null : readAt }
+                }
+                work={work.state}
+                accounts={accounts.state}
+            />
             {stopProblem === null ? null : <Banner tone="error">{stopProblem}</Banner>}
             {page !== null && items.length === 0 ? (
                 <Text tone="muted" className="text-center">

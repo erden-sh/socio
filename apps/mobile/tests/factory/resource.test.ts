@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NOTHING } from '../../src/factory/use-resource';
 import type { Change } from '../../src/net/factory/bridge';
 import { CHANGE_DELAY_MS, createResource } from '../../src/net/factory/resource';
+import { BrokerUnreachableError } from '../../src/net/factory/waiting';
 
 const flush = () => vi.advanceTimersByTimeAsync(0);
 
@@ -87,7 +88,31 @@ describe('a factory resource', () => {
         await flush();
         h.answer(() => Promise.reject(new Error('The broker answered 502.')));
         await h.resource.refresh();
-        expect(h.resource.get()).toEqual({ kind: 'failed', message: 'The broker answered 502.', list: 1 });
+        expect(h.resource.get()).toMatchObject({
+            kind: 'failed',
+            message: 'The broker answered 502.',
+            list: 1,
+            unreachable: false,
+        });
+    });
+
+    it('says when the copy it keeps was read, and whether no answer came at all (board X2)', async () => {
+        const h = harness();
+        h.resource.subscribe(() => {});
+        await flush();
+        const readAt = Date.now();
+        vi.setSystemTime(readAt + 5 * 60_000);
+        h.answer(() => Promise.reject(new BrokerUnreachableError()));
+        await h.resource.refresh();
+        expect(h.resource.get()).toMatchObject({ kind: 'failed', list: 1, readAt, unreachable: true });
+    });
+
+    it('has no read time without a copy', async () => {
+        const h = harness();
+        h.answer(() => Promise.reject(new BrokerUnreachableError()));
+        h.resource.subscribe(() => {});
+        await flush();
+        expect(h.resource.get()).toMatchObject({ kind: 'failed', list: null, readAt: null, unreachable: true });
     });
 
     it('reads once after a burst of relevant signals, and not on others', async () => {
