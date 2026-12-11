@@ -1,11 +1,11 @@
 // The Factory app's tabs, as plain data (Node tests hold it; the navigator is tabs.tsx). The bar shows
 // them in this list's order, so renaming, reordering, adding or dropping a tab is a change to this list
-// alone. Until the owner approves the design board (memos/factory-ux/board.html) the tabs are today's
-// screens; the board's names and order replace them then. iOS only: the system draws the bar with
+// alone. The design board (memos/factory-ux/board.html, approved 2026-12-11) has Inbox, Sessions,
+// Projects and Capacity; each arrives with its flow's pull request, replacing today's screens. iOS only: the system draws the bar with
 // SF Symbols. Android keeps the one-page home (factory-home.tsx) until a real Android user asks.
 
 /** A screen a tab can show; tabs.tsx maps each to its component (a missing one fails the typecheck). */
-export type FactoryScreenId = 'waiting' | 'work' | 'accounts';
+export type FactoryScreenId = 'inbox' | 'work' | 'accounts';
 
 export interface FactoryTab {
     /** The route's name, unique: `Waiting` (its root is `WaitingRoot`). */
@@ -19,11 +19,11 @@ export interface FactoryTab {
 
 export const FACTORY_TABS: readonly FactoryTab[] = [
     {
-        name: 'Waiting',
-        title: 'Waiting',
-        screen: 'waiting',
-        sfSymbol: { normal: 'bell', selected: 'bell.fill' },
-        testID: 'tab-waiting',
+        name: 'Inbox',
+        title: 'Inbox',
+        screen: 'inbox',
+        sfSymbol: { normal: 'tray', selected: 'tray.fill' },
+        testID: 'tab-inbox',
     },
     {
         name: 'Work',

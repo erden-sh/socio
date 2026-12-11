@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { ScrollView } from 'react-native';
+import { Pressable, ScrollView, View } from 'react-native';
 
 import { Button, type ButtonProps, Field, type FieldProps, Text } from '../ui';
 
@@ -48,4 +48,36 @@ export function ShownText({
     readonly fallback: string;
 }) {
     return <Text {...props}>{shownText(value, fallback)}</Text>;
+}
+
+/**
+ * A card a person taps to open (an Inbox item): the whole card is the target, 48 pt tall at least,
+ * named for screen readers by `label`. Buttons inside it keep their own taps.
+ */
+export function TapCard({
+    label,
+    hint,
+    onPress,
+    children,
+    testID,
+}: {
+    readonly label: string;
+    readonly hint?: string;
+    readonly onPress: () => void;
+    readonly children: ReactNode;
+    readonly testID?: string;
+}) {
+    return (
+        <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={label}
+            accessibilityHint={hint}
+            onPress={onPress}
+            testID={testID}
+            style={{ minHeight: TOUCH_TARGET_PT }}
+            className="rounded-3xl border border-border bg-card active:opacity-80"
+        >
+            <View className="gap-2 p-4">{children}</View>
+        </Pressable>
+    );
 }

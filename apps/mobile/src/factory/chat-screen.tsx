@@ -25,7 +25,12 @@ export type FactoryStack = {
 const EDGES = ['right', 'bottom', 'left'] as const;
 const CHAT_REFRESH_MS = Math.min(REFRESH_MS, 5000);
 
-export function ChatScreen({ route }: NativeStackScreenProps<FactoryStack, 'Chat'>) {
+/** A task's chat: the root stack's Chat, and the Inbox tab's session page (both pass the task). */
+export function ChatScreen({
+    route,
+}:
+    | Pick<NativeStackScreenProps<FactoryStack, 'Chat'>, 'route'>
+    | { readonly route: { readonly params: { readonly task: string } } }) {
     const connection = useConnection();
     return connection === null ? (
         <Screen testID="chat-screen" edges={EDGES} centered>

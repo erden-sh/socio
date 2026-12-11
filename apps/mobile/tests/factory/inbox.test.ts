@@ -1,0 +1,66 @@
+import { describe, expect, it } from 'vitest';
+
+import { fixtureAnswers } from '../../src/factory/dev/fixture-broker';
+import {
+    ANSWERED,
+    findApproval,
+    findQuestion,
+    finishedLine,
+    inboxBadge,
+    inboxSections,
+    shortAge,
+    sheetSubtitle,
+} from '../../src/factory/inbox-view';
+import { showsRawId } from '../../src/net/factory/names';
+import { readWaiting } from '../../src/net/factory/waiting';
+
+// The Inbox's words and order (board I1–I3), on the fixture broker's list.
+
+const NOW = Date.UTC(2026, 11, 11, 9, 41);
+const list = readWaiting(fixtureAnswers(NOW).waiting);
+
+describe('the Inbox', () => {
+    it('puts what needs you first, newest first, and what finished after', () => {
+        const sections = inboxSections(list);
+        expect(sections.needsYou.map((item) => [item.type, shortAge(item.at, NOW)])).toEqual([
+            ['question', '4 min'],
+            ['approval', '12 min'],
+            ['question', '18 min'],
+        ]);
+        expect(sections.finished.map((item) => finishedLine(item))).toEqual(['Done · Ada · Web']);
+    });
+
+    it('badges the tab with how many need you, and nothing at zero', () => {
+        expect(inboxBadge(inboxSections(list))).toBe('3');
+        expect(
+            inboxBadge(inboxSections({ items: list.items.filter((item) => item.type === 'result'), now: NOW })),
+        ).toBe(undefined);
+    });
+
+    it('says ages the way a card corner does', () => {
+        expect(shortAge(NOW - 20_000, NOW)).toBe('now');
+        expect(shortAge(NOW - 3 * 3_600_000, NOW)).toBe('3 h');
+        const question = inboxSections(list).needsYou[0]!;
+        expect(sheetSubtitle(question, NOW)).toBe('Question · 4 min ago');
+    });
+
+    it("finds a sheet's item while it waits, and not once it has left the list", () => {
+        expect(findQuestion(list, 't-ada-1', 'q-1')?.text).toContain('Build from the stack');
+        expect(findApproval(list, 41)?.task).toBe('t-bob-2');
+        expect(findQuestion(list, 't-ada-1', 'q-gone')).toBe(null);
+        expect(findApproval(list, 99)).toBe(null);
+        expect(findQuestion(null, 't-ada-1', 'q-1')).toBe(null);
+        expect(ANSWERED).toBe('This was already answered.');
+    });
+
+    it('shows no id in any line it writes', () => {
+        const sections = inboxSections(list);
+        const lines = [
+            ...sections.needsYou.flatMap((item) => [item.label, item.text, sheetSubtitle(item, NOW)]),
+            ...sections.finished.map((item) => finishedLine(item)),
+        ];
+        for (const line of lines) {
+            expect(showsRawId(line), line).toBe(false);
+        }
+    });
+});
