@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-    accountRows,
+    accountRunning,
     findAccount,
     gatesLine,
     hasRoom,
     limitNote,
     loadPct,
+    loadWords,
+    memoryWords,
     machineLine,
     machineName,
     meterRight,
@@ -17,6 +19,7 @@ import {
     roomCount,
     statusNote,
     workingCount,
+    workingTotal,
 } from '../../src/factory/capacity-view';
 import { createFixtureBroker } from '../../src/factory/dev/fixture-broker';
 import { sessionRows } from '../../src/factory/sessions-view';
@@ -70,7 +73,8 @@ describe('a meter', () => {
         expect(meterWords(five)).toBe('5-hour: 84%, near its limit');
         expect(meterWords(week)).toBe('Weekly: 92%, at its limit');
         expect(meterWords(meters(usage({ pct5h: null }), PARK)[0])).toBe('5-hour: unknown');
-        expect(meterRight(five, NOW)).toBe('84% · resets in 20 min');
+        expect(meterRight(five, NOW)).toBe('84% · near its limit · resets in 20 min');
+        expect(meterRight(week, NOW)).toBe('92% · at its limit · resets in 36 h');
         expect(meterRight(meters(usage({ resets5h: null }), PARK)[0], NOW)).toBe('40%');
     });
 });
@@ -161,7 +165,15 @@ describe('the fixture broker, as Capacity reads it', () => {
         const work = readWork(await read('/api/work'));
         const sessions = readSessions(await read('/api/sessions'));
         const main = findAccount(accounts, 'claude', 'Claude main')!;
-        const rows = accountRows(main, work.tasks, sessions.sessions, null);
+        const ready = <T>(list: T) => ({ kind: 'ready', list }) as const;
+        const { rows, ambiguous, complete } = accountRunning(
+            main,
+            accounts.accounts,
+            ready(work),
+            ready(sessions),
+            null,
+        );
+        expect([ambiguous, complete]).toEqual([false, true]);
         const ids = new Set(rows.map((row) => row.key));
         for (const task of work.tasks) {
             expect(ids.has(`task:${task.id}`)).toBe(task.open && task.account === 'Claude main');
@@ -203,11 +215,96 @@ describe('a machine', () => {
 
     it('shows its load against its cores, capped, and nothing it does not know', () => {
         expect(loadPct(machine())).toBe(25);
-        expect(loadPct(machine({ load5: 40 }))).toBe(100);
+        expect(loadPct(machine({ load5: 40 }))).toBe(167);
+        expect(loadWords(machine({ load5: 40 }))).toBe('Load 40.0 of 24, 167% of its cores, overloaded');
+        expect(loadWords(machine({ load5: 20 }))).toBe('Load 20.0 of 24, 83% of its cores, busy');
+        expect(loadWords(machine())).toBe('Load 6.0 of 24, 25% of its cores');
+        expect(memoryWords(machine({ memoryUsed: 1 }))).toBe('Memory: 100% in use, full');
+        expect(memoryWords(machine({ memoryUsed: 0.85 }))).toBe('Memory: 85% in use, high');
         expect(loadPct(machine({ cores: null }))).toBe(null);
         expect(machineLine(machine({ cores: null, gatesRunning: null }), NOW)).toBe('Online · Load 6.0');
         expect(gatesLine(machine({ gatesRunning: 2, gatesQueued: 0 }))).toBe('2 gates running');
         expect(machineLine(machine({ state: 'unknown' }), NOW)).toBe('State unknown');
         expect(machineLine(machine({ state: 'unreachable', readAt: null }), NOW)).toBe('Unreachable');
+    });
+});
+
+describe('what Capacity says when a read fails (Sol r1 on #249)', () => {
+    const task = (over: Record<string, unknown> = {}) =>
+        ({
+            id: 't-1',
+            parent: null,
+            state: 'running',
+            kind: null,
+            goal: 'Build',
+            label: 'Main',
+            account: 'Main',
+            waitReason: null,
+            sessionState: null,
+            parkReason: null,
+            turns: 1,
+            pct5h: null,
+            pct7d: null,
+            updated: NOW,
+            open: true,
+            chat: true,
+            ...over,
+        }) as never;
+    const session = (over: Record<string, unknown> = {}) =>
+        ({
+            id: 's-1',
+            name: 'docs',
+            label: 'Main',
+            account: 'Main',
+            state: 'working',
+            since: NOW,
+            text: '',
+            more: false,
+            reply: true,
+            ...over,
+        }) as never;
+    const work = { kind: 'ready', list: { tasks: [task()], profiles: [], kinds: [], now: NOW } } as const;
+    const sessions = { kind: 'ready', list: { sessions: [session()], now: NOW } } as const;
+    const failed = <T>(list: T | null) =>
+        ({ kind: 'failed', message: 'The factory could not be reached.', list }) as const;
+
+    it('gives no total unless the tasks and the sessions both answered this time', () => {
+        expect(workingTotal(work, sessions, null)).toBe(2);
+        expect(workingTotal(work, failed(null), null)).toBe(null);
+        expect(workingTotal(work, failed(sessions.list), null)).toBe(null);
+        expect(workingTotal(failed(work.list), sessions, null)).toBe(null);
+        expect(workingTotal({ kind: 'loading' }, sessions, null)).toBe(null);
+    });
+
+    it("never says nothing runs on an account when a list didn't answer", () => {
+        const main = usage({ account: 'Main', harness: 'claude' });
+        const none = { kind: 'ready', list: { tasks: [], profiles: [], kinds: [], now: NOW } } as const;
+        expect(accountRunning(main, [main], none, failed(null), null)).toMatchObject({ rows: [], complete: false });
+        expect(accountRunning(main, [main], failed(null), sessions, null).complete).toBe(false);
+        expect(
+            accountRunning(main, [main], none, { kind: 'ready', list: { sessions: [], now: NOW } }, null),
+        ).toMatchObject({
+            rows: [],
+            complete: true,
+        });
+    });
+
+    it('lists no tasks for a name two harnesses share, and interactive sessions only on a Claude account', () => {
+        const claude = usage({ account: 'Main', harness: 'claude' });
+        const codex = usage({ account: 'Main', harness: 'codex' });
+        const both = [claude, codex];
+        const onClaude = accountRunning(claude, both, work, sessions, null);
+        expect(onClaude.ambiguous).toBe(true);
+        expect(onClaude.rows.map((row) => row.key)).toEqual(['session:s-1']);
+        const onCodex = accountRunning(codex, both, work, sessions, null);
+        expect(onCodex.ambiguous).toBe(true);
+        expect(onCodex.rows).toEqual([]);
+        // Alone, a Codex account lists its tasks, but never Claude Code's interactive sessions.
+        expect(accountRunning(codex, [codex], work, sessions, null).rows.map((row) => row.key)).toEqual(['task:t-1']);
+        expect(
+            accountRunning(claude, [claude], work, sessions, null)
+                .rows.map((row) => row.key)
+                .sort(),
+        ).toEqual(['session:s-1', 'task:t-1']);
     });
 });

@@ -10,30 +10,35 @@ import { parkedLine } from './accounts-view';
 import type { CapacityStack } from './capacity-screen';
 import {
     ACCOUNT_GONE,
-    accountRows,
+    accountRunning,
+    ambiguousNote,
     findAccount,
     limitNote,
     loadLine,
+    LOAD_WORDS,
     loadPct,
+    loadWords,
     MACHINE_GONE,
     machineLine,
     machineName,
+    MEMORY_WORDS,
     memoryPct,
+    memoryWords,
     meterRight,
     meters,
     meterTone,
     meterWords,
-    NEAR_PCT,
     NO_ACCOUNT_SESSIONS,
     NO_MACHINES,
     statusNote,
+    withTone,
 } from './capacity-view';
 import type { FactoryStack } from './chat-screen';
 import { useConnection } from './connection';
 import { Meter } from './meter';
 import { TapRow } from './phone-ui';
 import { RowBody } from './sessions-screen';
-import { rowLabel, type SessionRow } from './sessions-view';
+import { attentionNote, rowLabel, type SessionRow } from './sessions-view';
 import { useAccounts } from './use-accounts';
 import { useMachines } from './use-machines';
 import { useNames } from './use-resource';
@@ -104,10 +109,13 @@ function ConnectedAccount({
     const [five, week] = meters(account, list.thresholds);
     const limit = limitNote(account, list.thresholds, now);
     const status = statusNote(account);
-    const workList = work.state.kind === 'loading' ? null : work.state.list;
-    const sessionList = sessions.state.kind === 'loading' ? null : sessions.state.list;
     const waitingList = waiting.state.kind === 'loading' ? null : waiting.state.list;
-    const rows = accountRows(account, workList?.tasks ?? null, sessionList?.sessions ?? null, waitingList);
+    const running = accountRunning(account, list.accounts, work.state, sessions.state, waitingList);
+    // Each read's failure, and what a failed read of what waits on you means (Sol r1 on #249).
+    const problems = [accounts.state, work.state, sessions.state, waiting.state].flatMap((state) =>
+        state.kind === 'failed' ? [state.message] : [],
+    );
+    const attention = attentionNote(waiting.state);
     const open = (row: SessionRow) => {
         const target = row.target;
         if (target === null) {
@@ -119,7 +127,12 @@ function ConnectedAccount({
     };
     return (
         <Screen testID="capacity-account" edges={EDGES} refreshControl={refreshControl}>
-            {accounts.state.kind === 'failed' ? <Banner tone="error">{accounts.state.message}</Banner> : null}
+            {problems.map((message) => (
+                <Banner key={message} tone="error">
+                    {message}
+                </Banner>
+            ))}
+            {attention === null ? null : <Banner tone="warning">{attention}</Banner>}
             <View className="gap-3 rounded-3xl border border-border bg-card p-4">
                 <View className="gap-0.5">
                     <Text variant="title">{account.account}</Text>
@@ -157,8 +170,11 @@ function ConnectedAccount({
                 </>
             )}
             <Text variant="section">Running on it</Text>
-            {workList !== null && rows.length === 0 ? <Text tone="muted">{NO_ACCOUNT_SESSIONS}</Text> : null}
-            {rows.map((row) => (
+            {running.ambiguous ? <Text tone="muted">{ambiguousNote(account.account)}</Text> : null}
+            {running.complete && !running.ambiguous && running.rows.length === 0 ? (
+                <Text tone="muted">{NO_ACCOUNT_SESSIONS}</Text>
+            ) : null}
+            {running.rows.map((row) => (
                 <TapRow
                     key={row.key}
                     onPress={open(row)}
@@ -199,7 +215,9 @@ function ConnectedMachine({ connection, id }: { readonly connection: BrokerConne
     }
     const load = loadPct(machine);
     const memory = memoryPct(machine);
-    const loadWords = loadLine(machine);
+    const line = loadLine(machine);
+    const loadTone = meterTone(load, 100);
+    const memoryTone = meterTone(memory, 100);
     return (
         <Screen testID="capacity-machine" edges={EDGES} refreshControl={refreshControl}>
             {machines.state.kind === 'failed' ? <Banner tone="error">{machines.state.message}</Banner> : null}
@@ -208,23 +226,23 @@ function ConnectedMachine({ connection, id }: { readonly connection: BrokerConne
                     <Text variant="title">{machineName(machine)}</Text>
                     <Text variant="meta">{machineLine(machine, shown.at)}</Text>
                 </View>
-                {loadWords === null ? null : (
+                {line === null ? null : (
                     <Meter
                         label="Load"
-                        right={loadWords.replace(/^Load /, '')}
+                        right={withTone(line.replace(/^Load /, ''), loadTone, LOAD_WORDS)}
                         pct={load}
-                        tone={meterTone(load, 100)}
-                        words={load === null ? loadWords : `${loadWords}, ${load}% of its cores`}
+                        tone={loadTone}
+                        words={loadWords(machine) ?? line}
                         testID="machine-meter-load"
                     />
                 )}
                 {memory === null ? null : (
                     <Meter
                         label="Memory"
-                        right={`${memory}%`}
+                        right={withTone(`${memory}%`, memoryTone, MEMORY_WORDS)}
                         pct={memory}
-                        tone={meterTone(memory, 100)}
-                        words={`Memory: ${memory}% in use${memory >= NEAR_PCT ? ', near full' : ''}`}
+                        tone={memoryTone}
+                        words={memoryWords(machine) ?? `Memory: ${memory}%`}
                         testID="machine-meter-memory"
                     />
                 )}

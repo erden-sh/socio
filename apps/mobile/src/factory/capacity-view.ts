@@ -1,8 +1,10 @@
 import type { AccountsList, AccountUsage, ParkThresholds } from '../net/factory/accounts';
 import { LOCAL_MACHINE_ID, type Machine } from '../net/factory/machines';
+import type { ResourceState } from '../net/factory/resource';
 import type { FactorySession } from '../net/factory/sessions';
+import type { SessionsList } from '../net/factory/sessions';
 import type { WaitingList } from '../net/factory/waiting';
-import type { WorkTask } from '../net/factory/work';
+import type { WorkList, WorkTask } from '../net/factory/work';
 
 import { inWords, percent } from './accounts-view';
 import { type SessionRow, sessionRows } from './sessions-view';
@@ -51,6 +53,26 @@ export function meters(account: AccountUsage, thresholds: ParkThresholds): reado
     ];
 }
 
+/** What a tone means, in the words a meter shows beside its value and says aloud. */
+export interface ToneWords {
+    readonly near: string;
+    readonly full: string;
+}
+export const LIMIT_WORDS: ToneWords = { near: 'near its limit', full: 'at its limit' };
+export const LOAD_WORDS: ToneWords = { near: 'busy', full: 'overloaded' };
+export const MEMORY_WORDS: ToneWords = { near: 'high', full: 'full' };
+
+/** The tone's word, or null for a plain one: shown beside the value, so color is never alone. */
+export function toneWord(tone: MeterTone, words: ToneWords): string | null {
+    return tone === 'near' ? words.near : tone === 'full' ? words.full : null;
+}
+
+/** "84% · near its limit": a value with its tone's word. */
+export function withTone(value: string, tone: MeterTone, words: ToneWords): string {
+    const word = toneWord(tone, words);
+    return word === null ? value : `${value} · ${word}`;
+}
+
 /** A meter's words, which say all its color does: "Weekly: 87%, near its limit". */
 export function meterWords(meter: MeterReading): string {
     const base = `${meter.name}: ${percent(meter.pct)}`;
@@ -64,10 +86,13 @@ export function meterWords(meter: MeterReading): string {
     }
 }
 
-/** The right side of a meter's line on an account's page: "62% · resets in 2 h". */
+/** The value a meter shows on Capacity: "84% · near its limit". */
+export const meterValue = (meter: MeterReading) => withTone(percent(meter.pct), meter.tone, LIMIT_WORDS);
+
+/** The right side of a meter's line on an account's page: "84% · near its limit · resets in 2 h". */
 export function meterRight(meter: MeterReading, nowMs: number): string {
-    const pct = percent(meter.pct);
-    return meter.pct === null || meter.resets === null ? pct : `${pct} · resets ${inWords(meter.resets, nowMs)}`;
+    const value = meterValue(meter);
+    return meter.pct === null || meter.resets === null ? value : `${value} · resets ${inWords(meter.resets, nowMs)}`;
 }
 
 /** Statuses the broker gives an account it can't use or can't read: never "with room". */
@@ -91,6 +116,24 @@ export function roomCount(list: AccountsList): string {
 /** The Sessions tab's rows that are working now: what "working" counts, so both tabs agree. */
 export function workingCount(rows: readonly SessionRow[]): number {
     return rows.filter((row) => row.tone === 'working').length;
+}
+
+/** A read that answered this time: a failed one's last list may be stale, so no total rests on it. */
+const fresh = <T>(state: ResourceState<T>): T | null => (state.kind === 'ready' ? state.list : null);
+
+/**
+ * How many sessions are working, or null when it can't be told: the tasks and the interactive
+ * sessions must both have answered. (A failed read of what waits on you is said apart, by
+ * `attentionNote`: without it a task that asks reads as working.)
+ */
+export function workingTotal(
+    work: ResourceState<WorkList>,
+    sessions: ResourceState<SessionsList>,
+    waiting: WaitingList | null,
+): number | null {
+    const tasks = fresh(work);
+    const live = fresh(sessions);
+    return tasks === null || live === null ? null : workingCount(sessionRows(tasks.tasks, live.sessions, waiting));
 }
 
 /** An account row's line on its right: the reset of its fuller window, "Weekly resets in 36 h". */
@@ -142,19 +185,48 @@ export function findAccount(list: AccountsList | null, harness: string, name: st
     return list?.accounts.find((account) => account.harness === harness && account.account === name) ?? null;
 }
 
-/** The Sessions rows on an account: its open tasks and the interactive sessions signed in to it. */
-export function accountRows(
+export interface AccountRunning {
+    readonly rows: readonly SessionRow[];
+    /**
+     * Another account shown has the same name (under another harness). A task names its account by
+     * name alone, so its tasks can't be told apart and none are listed; the page says so.
+     */
+    readonly ambiguous: boolean;
+    /** Both lists answered this time, so an empty list means nothing runs on it. */
+    readonly complete: boolean;
+}
+
+/** Interactive sessions are Claude Code's (`/api/sessions`), so only a Claude account has them. */
+const INTERACTIVE_HARNESS = 'claude';
+
+/**
+ * What runs on an account: its open tasks, and the interactive sessions signed in to it. Tasks and
+ * sessions name their account by display name, so a name two harnesses share lists no tasks.
+ */
+export function accountRunning(
     account: AccountUsage,
-    tasks: readonly WorkTask[] | null,
-    sessions: readonly FactorySession[] | null,
+    accounts: readonly AccountUsage[],
+    work: ResourceState<WorkList>,
+    sessions: ResourceState<SessionsList>,
     waiting: WaitingList | null,
-): readonly SessionRow[] {
-    return sessionRows(
-        tasks === null ? null : tasks.filter((task) => task.open && task.account === account.account),
-        sessions === null ? null : sessions.filter((session) => session.account === account.account),
+): AccountRunning {
+    const ambiguous = accounts.some((other) => other.account === account.account && other.harness !== account.harness);
+    const tasks: readonly WorkTask[] | null = work.kind === 'loading' ? null : (work.list?.tasks ?? null);
+    const live: readonly FactorySession[] | null =
+        sessions.kind === 'loading' ? null : (sessions.list?.sessions ?? null);
+    const rows = sessionRows(
+        tasks === null || ambiguous ? null : tasks.filter((task) => task.open && task.account === account.account),
+        live === null || account.harness !== INTERACTIVE_HARNESS
+            ? null
+            : live.filter((session) => session.account === account.account),
         waiting,
     );
+    return { rows, ambiguous, complete: work.kind === 'ready' && sessions.kind === 'ready' };
 }
+
+/** "Another account is also named Main, …": why an ambiguous account lists no tasks. */
+export const ambiguousNote = (name: string) =>
+    `Another account is also named ${name}, and tasks name their account by name alone, so its tasks aren't listed here.`;
 
 export const LOCAL_MACHINE_NAME = 'This machine';
 
@@ -205,12 +277,36 @@ export function machineLine(machine: Machine, nowMs: number): string {
 export const memoryPct = (machine: Machine): number | null =>
     machine.memoryUsed === null ? null : Math.round(machine.memoryUsed * 100);
 
-/** Load as a share of the cores, in percent (capped at 100), for its meter; null when unknown. */
+/** Load as a share of the cores, in percent, over 100 when overloaded (the meter caps its fill); null when unknown. */
 export function loadPct(machine: Machine): number | null {
     if (machine.load5 === null || machine.cores === null || machine.cores <= 0) {
         return null;
     }
-    return Math.min(100, Math.round((machine.load5 / machine.cores) * 100));
+    return Math.round((machine.load5 / machine.cores) * 100);
+}
+
+/** "Load 41.0 of 24, 171% of its cores, overloaded": what the load meter says aloud. */
+export function loadWords(machine: Machine): string | null {
+    const line = loadLine(machine);
+    const pct = loadPct(machine);
+    if (line === null) {
+        return null;
+    }
+    if (pct === null) {
+        return line;
+    }
+    const word = toneWord(meterTone(pct, 100), LOAD_WORDS);
+    return `${line}, ${pct}% of its cores${word === null ? '' : `, ${word}`}`;
+}
+
+/** "Memory: 92% in use, high". */
+export function memoryWords(machine: Machine): string | null {
+    const pct = memoryPct(machine);
+    if (pct === null) {
+        return null;
+    }
+    const word = toneWord(meterTone(pct, 100), MEMORY_WORDS);
+    return `Memory: ${pct}% in use${word === null ? '' : `, ${word}`}`;
 }
 
 export const NO_MACHINES = 'Machines show here while Factory Live is on for this phone.';

@@ -19,6 +19,7 @@ const FILL: Readonly<Record<MeterTone, string>> = {
 export function Meter({
     label,
     right,
+    note = null,
     pct,
     tone,
     words,
@@ -26,6 +27,8 @@ export function Meter({
 }: {
     readonly label: string;
     readonly right: string;
+    /** The tone in words under the bar ("near its limit"), so color is never the only sign; or null. */
+    readonly note?: string | null;
     readonly pct: number | null;
     readonly tone: MeterTone;
     /** What a screen reader says: "Weekly: 87%, near its limit". */
@@ -58,6 +61,11 @@ export function Meter({
             <View className="h-1.5 overflow-hidden rounded-full bg-muted">
                 <View className={cx('h-full rounded-full', FILL[tone])} style={{ width: `${shown}%` }} />
             </View>
+            {note === null ? null : (
+                <Text variant="meta" numberOfLines={1} tone={tone === 'full' ? 'destructive' : 'default'}>
+                    {note}
+                </Text>
+            )}
         </View>
     );
 }

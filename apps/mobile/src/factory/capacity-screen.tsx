@@ -8,6 +8,7 @@ import type { BrokerConnection } from '../net/factory/waiting';
 import { Banner, Screen, Text, usePullToRefresh } from '../ui';
 import { cx } from '../ui/cx';
 
+import { percent } from './accounts-view';
 import {
     machineLine,
     machineName,
@@ -15,14 +16,16 @@ import {
     meters,
     meterWords,
     NO_MACHINES,
+    LIMIT_WORDS,
     resetLine,
     roomCount,
-    workingCount,
+    toneWord,
+    workingTotal,
 } from './capacity-view';
 import { useConnection } from './connection';
 import { Meter } from './meter';
-import { TapRow } from './phone-ui';
-import { sessionRows } from './sessions-view';
+import { TapCard, TapRow } from './phone-ui';
+import { attentionNote } from './sessions-view';
 import { useAccounts } from './use-accounts';
 import { useMachines } from './use-machines';
 import { useSessions } from './use-sessions';
@@ -63,20 +66,23 @@ function ConnectedCapacity({ connection }: { readonly connection: BrokerConnecti
     const sessions = useSessions(connection);
     const waiting = useWaiting(connection);
     const refreshControl = usePullToRefresh(async () => {
-        await Promise.all([accounts.refresh(), machines.refresh(), work.refresh(), sessions.refresh()]);
+        await Promise.all([
+            accounts.refresh(),
+            machines.refresh(),
+            work.refresh(),
+            sessions.refresh(),
+            waiting.refresh(),
+        ]);
     });
     const accountList = accounts.state.kind === 'loading' ? null : accounts.state.list;
     const machineAnswer = machines.state.kind === 'loading' ? null : machines.state.list;
-    const workList = work.state.kind === 'loading' ? null : work.state.list;
-    const sessionList = sessions.state.kind === 'loading' ? null : sessions.state.list;
     const waitingList = waiting.state.kind === 'loading' ? null : waiting.state.list;
-    const working =
-        workList === null && sessionList === null
-            ? null
-            : workingCount(sessionRows(workList?.tasks ?? null, sessionList?.sessions ?? null, waitingList));
-    const problems = [accounts.state, machines.state].flatMap((state) =>
+    // A total rests only on lists that answered this time; each failed read says so (Sol r1 on #249).
+    const working = workingTotal(work.state, sessions.state, waitingList);
+    const problems = [accounts.state, machines.state, work.state, sessions.state, waiting.state].flatMap((state) =>
         state.kind === 'failed' ? [state.message] : [],
     );
+    const attention = attentionNote(waiting.state);
     const now = accountList?.now ?? Date.now();
     return (
         <Screen testID="capacity-screen" edges={EDGES} refreshControl={refreshControl}>
@@ -85,6 +91,7 @@ function ConnectedCapacity({ connection }: { readonly connection: BrokerConnecti
                     {message}
                 </Banner>
             ))}
+            {attention === null ? null : <Banner tone="warning">{attention}</Banner>}
             <View className="flex-row gap-3">
                 <Stat
                     value={working === null ? '–' : String(working)}
@@ -155,42 +162,46 @@ function AccountRow({
 }) {
     const [five, week] = meters(account, list.thresholds);
     const reset = resetLine(account, list.thresholds, now);
+    const name =
+        reset === null ? `${account.account}, ${account.harness}` : `${account.account}, ${account.harness}. ${reset}`;
+    // Not one element for screen readers: its name opens the account, and each meter is a progress
+    // bar of its own (Sol r1 on #249). The whole card stays a target for a finger.
     return (
-        <TapRow
-            onPress={onPress}
-            label={[account.account, account.harness, meterWords(five), meterWords(week), reset]
-                .filter((part) => part !== null)
-                .join('. ')}
-            hint="Opens its usage and what runs on it."
-            testID={`capacity-account-${account.harness}-${account.account}`}
-        >
-            <View className="flex-row items-baseline gap-2">
+        <TapCard onPress={onPress} testID={`capacity-account-${account.harness}-${account.account}`}>
+            <View
+                accessible
+                accessibilityRole="button"
+                accessibilityLabel={name}
+                accessibilityHint="Opens its usage and what runs on it."
+                onAccessibilityTap={onPress}
+                className="flex-row items-baseline gap-2"
+            >
                 <Text variant="row-title" numberOfLines={1} className="min-w-0 flex-1">
                     {account.account}
                 </Text>
                 {reset === null ? null : <Text variant="meta">{reset}</Text>}
             </View>
-            <View className="flex-row gap-4 pt-1">
+            <View className="flex-row gap-4">
                 <Meter
                     label="5-hour"
-                    right={meterValue(five.pct)}
+                    right={percent(five.pct)}
+                    note={toneWord(five.tone, LIMIT_WORDS)}
                     pct={five.pct}
                     tone={five.tone}
                     words={meterWords(five)}
                 />
                 <Meter
                     label="Weekly"
-                    right={meterValue(week.pct)}
+                    right={percent(week.pct)}
+                    note={toneWord(week.tone, LIMIT_WORDS)}
                     pct={week.pct}
                     tone={week.tone}
                     words={meterWords(week)}
                 />
             </View>
-        </TapRow>
+        </TapCard>
     );
 }
-
-const meterValue = (pct: number | null) => (pct === null ? 'unknown' : `${Math.round(pct)}%`);
 
 const DOT: Readonly<Record<ReturnType<typeof machineTone>, string>> = {
     ok: 'bg-tone-emerald',

@@ -1,0 +1,141 @@
+import { createElement as h, type ReactNode } from 'react';
+import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+// The Capacity screen and an account's page when a read fails (Sol r1 on #249): each failure shows,
+// a failed read of what waits on you says what it means, and no total or "nothing runs" rests on a
+// list that didn't answer. Socio's components are stood in for by plain elements.
+
+const NOW = Date.UTC(2026, 11, 11, 12, 0);
+const FAILED = { kind: 'failed', message: 'Sessions could not be read.', list: null } as const;
+const READY_WORK = { kind: 'ready', list: { tasks: [], profiles: [], kinds: [], now: NOW } } as const;
+const READY_SESSIONS = { kind: 'ready', list: { sessions: [], now: NOW } } as const;
+const READY_WAITING = { kind: 'ready', list: { items: [], sessions: [], unreadable: 0, now: NOW } } as const;
+const ACCOUNTS = {
+    kind: 'ready',
+    list: {
+        now: NOW,
+        thresholds: { fiveHour: 90, weekly: 90 },
+        accounts: [
+            {
+                account: 'Main',
+                harness: 'claude',
+                pct5h: 10,
+                pct7d: 20,
+                resets5h: null,
+                resets7d: null,
+                status: 'ok',
+                paidRisk: false,
+                parked: [],
+            },
+        ],
+    },
+} as const;
+
+const states: Record<string, unknown> = {};
+const refreshed: string[] = [];
+const resource = (key: string) => () => ({
+    state: states[key],
+    refresh: () => {
+        refreshed.push(key);
+        return Promise.resolve();
+    },
+});
+vi.mock('../../src/factory/use-accounts', () => ({ useAccounts: resource('accounts') }));
+vi.mock('../../src/factory/use-machines', () => ({ useMachines: resource('machines') }));
+vi.mock('../../src/factory/use-work', () => ({ useWork: resource('work') }));
+vi.mock('../../src/factory/use-sessions', () => ({ useSessions: resource('sessions') }));
+vi.mock('../../src/factory/use-waiting', () => ({ useWaiting: resource('waiting') }));
+vi.mock('../../src/factory/use-resource', () => ({
+    useNames: () => ({ displayName: (_k: string, id: string) => id }),
+}));
+vi.mock('../../src/factory/connection', () => ({
+    useConnection: () => ({ origin: 'https://factory.example', fetch: vi.fn(), headers: () => ({}) }),
+}));
+vi.mock('@react-navigation/native', () => ({ useNavigation: () => ({ navigate: vi.fn() }), useIsFocused: () => true }));
+vi.mock('../../src/navigation/native-bar', () => ({ useNativeBar: () => {} }));
+const pull = { refresh: null as null | (() => Promise<void>) };
+vi.mock('react-native', () => ({
+    View: (props: Record<string, unknown>) => h('view', props),
+}));
+vi.mock('../../src/ui', () => ({
+    Banner: ({ children, tone }: { children: ReactNode; tone: string }) => h('banner', { tone }, children),
+    Text: ({ children }: { children: ReactNode }) => h('text', null, children),
+    Screen: ({ children }: { children: ReactNode }) => h('screen', null, children),
+    usePullToRefresh: (refresh: () => Promise<void>) => {
+        pull.refresh = refresh;
+        return undefined;
+    },
+}));
+vi.mock('../../src/ui/cx', () => ({ cx: (...names: string[]) => names.filter(Boolean).join(' ') }));
+vi.mock('../../src/factory/phone-ui', () => ({
+    TapRow: ({ children }: { children: ReactNode }) => h('tap-row', null, children),
+    TapCard: ({ children }: { children: ReactNode }) => h('tap-card', null, children),
+}));
+vi.mock('../../src/factory/sessions-screen', () => ({ RowBody: () => null }));
+
+const { CapacityScreen } = await import('../../src/factory/capacity-screen');
+const { AccountPage } = await import('../../src/factory/capacity-pages');
+
+const render = (element: ReturnType<typeof h>): ReactTestRenderer => {
+    let tree!: ReactTestRenderer;
+    act(() => {
+        tree = create(element);
+    });
+    return tree;
+};
+const texts = (tree: ReactTestRenderer, type: string) =>
+    tree.root.findAll((node) => (node.type as unknown) === type).map((node) => String(node.props.children));
+const stat = (tree: ReactTestRenderer, testID: string) =>
+    tree.root.find((node) => (node.type as unknown) === 'view' && node.props.testID === testID).props
+        .accessibilityLabel as string;
+
+describe('Capacity when a read fails', () => {
+    beforeEach(() => {
+        Object.assign(states, {
+            accounts: ACCOUNTS,
+            machines: { kind: 'ready', list: { shown: false } },
+            work: READY_WORK,
+            sessions: READY_SESSIONS,
+            waiting: READY_WAITING,
+        });
+        refreshed.length = 0;
+    });
+
+    it('counts what is working only when the tasks and the sessions both answered', () => {
+        expect(stat(render(h(CapacityScreen)), 'capacity-working')).toBe('0 sessions working');
+        states.sessions = FAILED;
+        const tree = render(h(CapacityScreen));
+        expect(stat(tree, 'capacity-working')).toBe('– sessions working');
+        expect(texts(tree, 'banner')).toContain('Sessions could not be read.');
+    });
+
+    it('says what a failed read of what waits on you means, and reads it again on a pull', async () => {
+        states.waiting = { kind: 'failed', message: 'Waiting could not be read.', list: null };
+        const tree = render(h(CapacityScreen));
+        expect(texts(tree, 'banner')).toContain('Waiting could not be read.');
+        expect(texts(tree, 'banner').some((text) => text.includes('may be waiting on you'))).toBe(true);
+        await act(async () => pull.refresh?.());
+        expect(refreshed.sort()).toEqual(['accounts', 'machines', 'sessions', 'waiting', 'work']);
+    });
+});
+
+describe("An account's page when a read fails", () => {
+    beforeEach(() => {
+        Object.assign(states, {
+            accounts: ACCOUNTS,
+            work: READY_WORK,
+            sessions: READY_SESSIONS,
+            waiting: READY_WAITING,
+        });
+    });
+    const page = () => render(h(AccountPage, { route: { params: { harness: 'claude', account: 'Main' } } } as never));
+
+    it('says nothing runs on it only when both lists answered', () => {
+        expect(texts(page(), 'text')).toContain('Nothing runs on it now.');
+        states.sessions = FAILED;
+        const tree = page();
+        expect(texts(tree, 'text')).not.toContain('Nothing runs on it now.');
+        expect(texts(tree, 'banner')).toContain('Sessions could not be read.');
+    });
+});

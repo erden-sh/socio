@@ -158,8 +158,10 @@ name: factory-screens
 - extendedWaitUntil:
     visible: '3 of 5 accounts with room'
     timeout: 30000
-- assertVisible: 'Claude team. claude. 5-hour: 100%, at its limit.*'
-- assertVisible: 'Claude spare. claude. 5-hour: 12%. Weekly: 84%, near its limit.*'
+# Each account's name opens it, and each meter is its own element, its tone in words.
+- assertVisible: 'Claude team, claude. 5-hour resets in 47 min'
+- assertVisible: '5-hour: 100%, at its limit'
+- assertVisible: 'Weekly: 84%, near its limit'
 - waitForAnimationToEnd
 - takeScreenshot: 06-capacity
 # An account (C2): its windows with their resets, what its limit means, what is parked on it.
