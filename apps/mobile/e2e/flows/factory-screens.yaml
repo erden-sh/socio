@@ -5,8 +5,9 @@
 appId: ${APP_ID}
 name: factory-screens
 ---
-- launchApp:
-    clearState: true
+# A development build opens on its launcher: common/open.yaml follows DEV_CLIENT_URL to Metro.
+- clearState
+- runFlow: common/open.yaml
 - extendedWaitUntil:
     visible: 'Waiting'
     timeout: 120000
