@@ -7,7 +7,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
-import { onPlatform, page, pageSheet } from '../navigation/presets';
+import { onPlatform, page, pageSheet, sheet } from '../navigation/presets';
 import { ScreenBoundary } from '../navigation/screen-boundary';
 import type { BrokerConnection } from '../net/factory/waiting';
 import { I18nRoot } from '../screens/i18n-root';
@@ -22,6 +22,7 @@ import { ConnectionProvider } from './connection';
 import { FactoryHome } from './factory-home';
 import { LiveSessionScreen } from './live-session-screen';
 import { NewSessionSheet } from './new-session-sheet';
+import { SessionInfoSheet } from './session-info-sheet';
 import { FactoryGate } from './sign-in';
 
 import '../../global.css';
@@ -62,6 +63,12 @@ const Stack = createNativeStackNavigator({
         NewSession: {
             screen: NewSessionSheet,
             options: onPlatform(pageSheet(), Platform.OS, hasLiquidGlass()),
+        },
+        // Board S3: a task's info is a sheet at the medium height over its chat (from the chat's title,
+        // in the root stack or the Inbox tab's), so it is the root's: it covers the tabs either way.
+        SessionInfo: {
+            screen: SessionInfoSheet,
+            options: onPlatform(sheet({ detent: 0.6 }), Platform.OS, hasLiquidGlass()),
         },
     },
 });

@@ -1,8 +1,7 @@
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp, NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useEffect, useState } from 'react';
-import { Platform, ScrollView, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { View } from 'react-native';
 
 import {
     answerQuestion,
@@ -14,12 +13,12 @@ import {
     type WaitingQuestion,
 } from '../net/factory/waiting';
 import { Banner, Text } from '../ui';
-import { keyboardScroll } from '../ui/keyboard-scroll';
 
 import { useConnection } from './connection';
 import type { InboxStack } from './inbox-screen';
 import { ANSWERED, type Closable, findApproval, findQuestion, sheetSubtitle, submitThenClose } from './inbox-view';
 import { FactoryButton, FactoryField, WideBox } from './phone-ui';
+import { SheetBody, SheetHead } from './sheet-parts';
 import { useWaiting } from './use-waiting';
 import { SIGN_IN_NEEDED, timeLeft } from './waiting-view';
 
@@ -45,36 +44,6 @@ function useAction(sheet: Closable) {
         setProblem(failure);
     };
     return { busy, problem, run };
-}
-
-function SheetBody({ children, testID }: { readonly children: React.ReactNode; readonly testID: string }) {
-    const insets = useSafeAreaInsets();
-    return (
-        <ScrollView
-            testID={testID}
-            className="bg-sheet"
-            contentContainerClassName="gap-4 px-5 pt-6"
-            contentContainerStyle={{ paddingBottom: 16 + insets.bottom }}
-            // The answer field and the actions below it stay above the keyboard (as route-sheet.tsx).
-            automaticallyAdjustKeyboardInsets
-            {...keyboardScroll(Platform.OS)}
-        >
-            {children}
-        </ScrollView>
-    );
-}
-
-function SheetHead({ title, subtitle }: { readonly title: string; readonly subtitle: string }) {
-    return (
-        <View className="items-center gap-0.5">
-            <Text variant="headline" numberOfLines={1}>
-                {title}
-            </Text>
-            <Text variant="footnote" tone="muted">
-                {subtitle}
-            </Text>
-        </View>
-    );
 }
 
 export function AnswerSheet({ route }: Pick<AnswerProps, 'route'>) {
