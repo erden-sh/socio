@@ -121,19 +121,27 @@ export function workingCount(rows: readonly SessionRow[]): number {
 /** A read that answered this time: a failed one's last list may be stale, so no total rests on it. */
 const fresh = <T>(state: ResourceState<T>): T | null => (state.kind === 'ready' ? state.list : null);
 
+/** What waits on you, when it answered this time and whole: else a task that asks would read as working. */
+function wholeWaiting(waiting: ResourceState<WaitingList>): WaitingList | null {
+    const list = fresh(waiting);
+    return list !== null && list.unreadable === 0 ? list : null;
+}
+
 /**
- * How many sessions are working, or null when it can't be told: the tasks and the interactive
- * sessions must both have answered. (A failed read of what waits on you is said apart, by
- * `attentionNote`: without it a task that asks reads as working.)
+ * How many sessions are working, or null when it can't be told: the tasks, the interactive sessions
+ * and what waits on you must all have answered this time, whole (Sol r1 and r2 on #249).
  */
 export function workingTotal(
     work: ResourceState<WorkList>,
     sessions: ResourceState<SessionsList>,
-    waiting: WaitingList | null,
+    waiting: ResourceState<WaitingList>,
 ): number | null {
     const tasks = fresh(work);
     const live = fresh(sessions);
-    return tasks === null || live === null ? null : workingCount(sessionRows(tasks.tasks, live.sessions, waiting));
+    const asks = wholeWaiting(waiting);
+    return tasks === null || live === null || asks === null
+        ? null
+        : workingCount(sessionRows(tasks.tasks, live.sessions, asks));
 }
 
 /** An account row's line on its right: the reset of its fuller window, "Weekly resets in 36 h". */
@@ -194,6 +202,11 @@ export interface AccountRunning {
     readonly ambiguous: boolean;
     /** Both lists answered this time, so an empty list means nothing runs on it. */
     readonly complete: boolean;
+    /**
+     * Tasks aren't listed yet: what waits on you hasn't answered, and without it a task that asks
+     * would read as working. (When it failed or is partial, the tasks show under `attentionNote`.)
+     */
+    readonly tasksPending: boolean;
 }
 
 /** Interactive sessions are Claude Code's (`/api/sessions`), so only a Claude account has them. */
@@ -208,10 +221,12 @@ export function accountRunning(
     accounts: readonly AccountUsage[],
     work: ResourceState<WorkList>,
     sessions: ResourceState<SessionsList>,
-    waiting: WaitingList | null,
+    waiting: ResourceState<WaitingList>,
 ): AccountRunning {
     const ambiguous = accounts.some((other) => other.account === account.account && other.harness !== account.harness);
-    const tasks: readonly WorkTask[] | null = work.kind === 'loading' ? null : (work.list?.tasks ?? null);
+    const tasksPending = waiting.kind === 'loading';
+    const tasks: readonly WorkTask[] | null =
+        work.kind === 'loading' || tasksPending ? null : (work.list?.tasks ?? null);
     const live: readonly FactorySession[] | null =
         sessions.kind === 'loading' ? null : (sessions.list?.sessions ?? null);
     const rows = sessionRows(
@@ -219,9 +234,14 @@ export function accountRunning(
         live === null || account.harness !== INTERACTIVE_HARNESS
             ? null
             : live.filter((session) => session.account === account.account),
-        waiting,
+        waiting.kind === 'loading' ? null : waiting.list,
     );
-    return { rows, ambiguous, complete: work.kind === 'ready' && sessions.kind === 'ready' };
+    return {
+        rows,
+        ambiguous,
+        complete: work.kind === 'ready' && sessions.kind === 'ready' && !tasksPending,
+        tasksPending,
+    };
 }
 
 /** "Another account is also named Main, …": why an ambiguous account lists no tasks. */

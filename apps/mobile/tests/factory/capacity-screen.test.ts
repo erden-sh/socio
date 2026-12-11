@@ -110,6 +110,17 @@ describe('Capacity when a read fails', () => {
         expect(texts(tree, 'banner')).toContain('Sessions could not be read.');
     });
 
+    it('counts nothing while what waits on you is loading, failed or partial (Sol r2)', () => {
+        states.waiting = { kind: 'loading' };
+        expect(stat(render(h(CapacityScreen)), 'capacity-working')).toBe('– sessions working');
+        states.waiting = { kind: 'failed', message: 'Waiting could not be read.', list: READY_WAITING.list };
+        expect(stat(render(h(CapacityScreen)), 'capacity-working')).toBe('– sessions working');
+        states.waiting = { kind: 'ready', list: { ...READY_WAITING.list, unreadable: 2 } };
+        const partial = render(h(CapacityScreen));
+        expect(stat(partial, 'capacity-working')).toBe('– sessions working');
+        expect(texts(partial, 'banner').some((text) => text.includes('may be waiting on you'))).toBe(true);
+    });
+
     it('says what a failed read of what waits on you means, and reads it again on a pull', async () => {
         states.waiting = { kind: 'failed', message: 'Waiting could not be read.', list: null };
         const tree = render(h(CapacityScreen));

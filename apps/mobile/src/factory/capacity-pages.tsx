@@ -109,8 +109,7 @@ function ConnectedAccount({
     const [five, week] = meters(account, list.thresholds);
     const limit = limitNote(account, list.thresholds, now);
     const status = statusNote(account);
-    const waitingList = waiting.state.kind === 'loading' ? null : waiting.state.list;
-    const running = accountRunning(account, list.accounts, work.state, sessions.state, waitingList);
+    const running = accountRunning(account, list.accounts, work.state, sessions.state, waiting.state);
     // Each read's failure, and what a failed read of what waits on you means (Sol r1 on #249).
     const problems = [accounts.state, work.state, sessions.state, waiting.state].flatMap((state) =>
         state.kind === 'failed' ? [state.message] : [],

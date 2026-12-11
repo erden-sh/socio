@@ -76,9 +76,8 @@ function ConnectedCapacity({ connection }: { readonly connection: BrokerConnecti
     });
     const accountList = accounts.state.kind === 'loading' ? null : accounts.state.list;
     const machineAnswer = machines.state.kind === 'loading' ? null : machines.state.list;
-    const waitingList = waiting.state.kind === 'loading' ? null : waiting.state.list;
     // A total rests only on lists that answered this time; each failed read says so (Sol r1 on #249).
-    const working = workingTotal(work.state, sessions.state, waitingList);
+    const working = workingTotal(work.state, sessions.state, waiting.state);
     const problems = [accounts.state, machines.state, work.state, sessions.state, waiting.state].flatMap((state) =>
         state.kind === 'failed' ? [state.message] : [],
     );

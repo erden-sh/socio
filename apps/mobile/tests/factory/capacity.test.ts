@@ -36,6 +36,8 @@ import { readWork } from '../../src/net/factory/work';
 const NOW = Date.UTC(2026, 11, 11, 12, 0);
 const SECONDS = NOW / 1000;
 const PARK = { fiveHour: 90, weekly: 90 } as const;
+/** What waits on you, answered and whole. */
+const ANSWERED = { kind: 'ready', list: { items: [], sessions: [], unreadable: 0, now: NOW } } as const;
 const NONE = { fiveHour: null, weekly: null } as const;
 
 const usage = (over: Partial<AccountUsage> = {}): AccountUsage => ({
@@ -171,7 +173,7 @@ describe('the fixture broker, as Capacity reads it', () => {
             accounts.accounts,
             ready(work),
             ready(sessions),
-            null,
+            ANSWERED,
         );
         expect([ambiguous, complete]).toEqual([false, true]);
         const ids = new Set(rows.map((row) => row.key));
@@ -269,20 +271,59 @@ describe('what Capacity says when a read fails (Sol r1 on #249)', () => {
         ({ kind: 'failed', message: 'The factory could not be reached.', list }) as const;
 
     it('gives no total unless the tasks and the sessions both answered this time', () => {
-        expect(workingTotal(work, sessions, null)).toBe(2);
-        expect(workingTotal(work, failed(null), null)).toBe(null);
-        expect(workingTotal(work, failed(sessions.list), null)).toBe(null);
-        expect(workingTotal(failed(work.list), sessions, null)).toBe(null);
-        expect(workingTotal({ kind: 'loading' }, sessions, null)).toBe(null);
+        expect(workingTotal(work, sessions, ANSWERED)).toBe(2);
+        expect(workingTotal(work, failed(null), ANSWERED)).toBe(null);
+        expect(workingTotal(work, failed(sessions.list), ANSWERED)).toBe(null);
+        expect(workingTotal(failed(work.list), sessions, ANSWERED)).toBe(null);
+        expect(workingTotal({ kind: 'loading' }, sessions, ANSWERED)).toBe(null);
+    });
+
+    it('gives no total until what waits on you answered whole, as a task that asks would read as working (Sol r2)', () => {
+        expect(workingTotal(work, sessions, { kind: 'loading' })).toBe(null);
+        expect(workingTotal(work, sessions, failed(ANSWERED.list))).toBe(null);
+        expect(workingTotal(work, sessions, { kind: 'ready', list: { ...ANSWERED.list, unreadable: 1 } })).toBe(null);
+        const asking = {
+            kind: 'ready',
+            list: {
+                ...ANSWERED.list,
+                items: [
+                    {
+                        type: 'question',
+                        task: 't-1',
+                        question: 'q-1',
+                        goal: 'Build',
+                        account: 'Main',
+                        label: 'Main',
+                        chat: true,
+                        text: 'Which branch?',
+                        more: false,
+                        at: NOW,
+                    },
+                ],
+            },
+        } as never;
+        // The task asks, so only the interactive session is working.
+        expect(workingTotal(work, sessions, asking)).toBe(1);
+    });
+
+    it("lists an account's tasks only once what waits on you answered", () => {
+        const main = usage({ account: 'Main', harness: 'claude' });
+        const pending = accountRunning(main, [main], work, sessions, { kind: 'loading' });
+        expect(pending).toMatchObject({ tasksPending: true, complete: false });
+        expect(pending.rows.map((row) => row.key)).toEqual(['session:s-1']);
+        // A failed read still lists them, under the page's warning that one may be waiting on you.
+        const failedRead = accountRunning(main, [main], work, sessions, failed(null));
+        expect(failedRead.tasksPending).toBe(false);
+        expect(failedRead.rows.map((row) => row.key).sort()).toEqual(['session:s-1', 'task:t-1']);
     });
 
     it("never says nothing runs on an account when a list didn't answer", () => {
         const main = usage({ account: 'Main', harness: 'claude' });
         const none = { kind: 'ready', list: { tasks: [], profiles: [], kinds: [], now: NOW } } as const;
-        expect(accountRunning(main, [main], none, failed(null), null)).toMatchObject({ rows: [], complete: false });
-        expect(accountRunning(main, [main], failed(null), sessions, null).complete).toBe(false);
+        expect(accountRunning(main, [main], none, failed(null), ANSWERED)).toMatchObject({ rows: [], complete: false });
+        expect(accountRunning(main, [main], failed(null), sessions, ANSWERED).complete).toBe(false);
         expect(
-            accountRunning(main, [main], none, { kind: 'ready', list: { sessions: [], now: NOW } }, null),
+            accountRunning(main, [main], none, { kind: 'ready', list: { sessions: [], now: NOW } }, ANSWERED),
         ).toMatchObject({
             rows: [],
             complete: true,
@@ -293,16 +334,18 @@ describe('what Capacity says when a read fails (Sol r1 on #249)', () => {
         const claude = usage({ account: 'Main', harness: 'claude' });
         const codex = usage({ account: 'Main', harness: 'codex' });
         const both = [claude, codex];
-        const onClaude = accountRunning(claude, both, work, sessions, null);
+        const onClaude = accountRunning(claude, both, work, sessions, ANSWERED);
         expect(onClaude.ambiguous).toBe(true);
         expect(onClaude.rows.map((row) => row.key)).toEqual(['session:s-1']);
-        const onCodex = accountRunning(codex, both, work, sessions, null);
+        const onCodex = accountRunning(codex, both, work, sessions, ANSWERED);
         expect(onCodex.ambiguous).toBe(true);
         expect(onCodex.rows).toEqual([]);
         // Alone, a Codex account lists its tasks, but never Claude Code's interactive sessions.
-        expect(accountRunning(codex, [codex], work, sessions, null).rows.map((row) => row.key)).toEqual(['task:t-1']);
+        expect(accountRunning(codex, [codex], work, sessions, ANSWERED).rows.map((row) => row.key)).toEqual([
+            'task:t-1',
+        ]);
         expect(
-            accountRunning(claude, [claude], work, sessions, null)
+            accountRunning(claude, [claude], work, sessions, ANSWERED)
                 .rows.map((row) => row.key)
                 .sort(),
         ).toEqual(['session:s-1', 'task:t-1']);
