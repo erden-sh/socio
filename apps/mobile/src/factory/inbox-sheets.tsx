@@ -1,7 +1,8 @@
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp, NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useEffect, useState } from 'react';
-import { ScrollView, View } from 'react-native';
+import { Platform, ScrollView, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
     answerQuestion,
@@ -13,10 +14,11 @@ import {
     type WaitingQuestion,
 } from '../net/factory/waiting';
 import { Banner, Text } from '../ui';
+import { keyboardScroll } from '../ui/keyboard-scroll';
 
 import { useConnection } from './connection';
 import type { InboxStack } from './inbox-screen';
-import { ANSWERED, findApproval, findQuestion, sheetSubtitle } from './inbox-view';
+import { ANSWERED, type Closable, findApproval, findQuestion, sheetSubtitle, submitThenClose } from './inbox-view';
 import { FactoryButton, FactoryField, WideBox } from './phone-ui';
 import { useWaiting } from './use-waiting';
 import { SIGN_IN_NEEDED, timeLeft } from './waiting-view';
@@ -31,33 +33,31 @@ type ApprovalProps = NativeStackScreenProps<InboxStack, 'InboxApproval'>;
 // A screen gets its route as a prop, never its navigation (React Navigation 8): that comes from the hook.
 type SheetNavigation = NativeStackNavigationProp<InboxStack>;
 
-/** One action at a time: a failure keeps the draft and says why. */
-function useAction() {
+/** One action at a time: a failure keeps the draft and says why; success closes the sheet if it still shows. */
+function useAction(sheet: Closable) {
     const [busy, setBusy] = useState(false);
     const [problem, setProblem] = useState<string | null>(null);
     const run = async (action: () => Promise<void>, after: () => void) => {
         setBusy(true);
         setProblem(null);
-        const failure = await action().then(
-            () => null,
-            (error: unknown) => (error instanceof Error ? error.message : 'That did not go through.'),
-        );
+        const failure = await submitThenClose(action, sheet, after);
         setBusy(false);
-        if (failure === null) {
-            after();
-        } else {
-            setProblem(failure);
-        }
+        setProblem(failure);
     };
     return { busy, problem, run };
 }
 
 function SheetBody({ children, testID }: { readonly children: React.ReactNode; readonly testID: string }) {
+    const insets = useSafeAreaInsets();
     return (
         <ScrollView
             testID={testID}
-            keyboardShouldPersistTaps="handled"
-            contentContainerClassName="gap-4 px-5 pb-8 pt-6"
+            className="bg-sheet"
+            contentContainerClassName="gap-4 px-5 pt-6"
+            contentContainerStyle={{ paddingBottom: 16 + insets.bottom }}
+            // The answer field and the actions below it stay above the keyboard (as route-sheet.tsx).
+            automaticallyAdjustKeyboardInsets
+            {...keyboardScroll(Platform.OS)}
         >
             {children}
         </ScrollView>
@@ -98,7 +98,7 @@ function ConnectedAnswer({
     const list = state.kind === 'loading' ? null : state.list;
     const item = findQuestion(list, route.params.task, route.params.question);
     const [reply, setReply] = useState('');
-    const { busy, problem, run } = useAction();
+    const { busy, problem, run } = useAction(navigation);
     if (list !== null && item === null) {
         return (
             <SheetBody testID="inbox-answer">
@@ -115,10 +115,7 @@ function ConnectedAnswer({
     const send = (text: string) =>
         void run(
             () => answerQuestion(connection, item, text),
-            () => {
-                void refresh();
-                navigation.goBack();
-            },
+            () => void refresh(),
         );
     return (
         <SheetBody testID="inbox-answer">
@@ -206,7 +203,7 @@ function ConnectedApproval({
     const list = state.kind === 'loading' ? null : state.list;
     const item = findApproval(list, route.params.id);
     const detail = useApprovalDetail(connection, route.params.id);
-    const { busy, problem, run } = useAction();
+    const { busy, problem, run } = useAction(navigation);
     if (list !== null && item === null) {
         return (
             <SheetBody testID="inbox-approval">
@@ -223,10 +220,7 @@ function ConnectedApproval({
     const decide = (decision: 'allow' | 'deny') =>
         void run(
             () => decideApproval(connection, item, decision),
-            () => {
-                void refresh();
-                navigation.goBack();
-            },
+            () => void refresh(),
         );
     const left = timeLeft(item.expiresIn);
     const now = list?.now ?? Date.now();

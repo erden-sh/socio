@@ -67,3 +67,33 @@ export function findApproval(list: WaitingList | null, id: number): WaitingAppro
 
 /** What a sheet says once its item has left the list: someone answered it, or it ran out. */
 export const ANSWERED = 'This was already answered.';
+
+/** The slice of a sheet's navigation an action needs: whether it is still showing, and how to close it. */
+export interface Closable {
+    isFocused(): boolean;
+    goBack(): void;
+}
+
+/**
+ * Runs a sheet's action (an answer, a decision). When it succeeds, the sheet closes, but only while it
+ * is still the screen showing: a person may have swiped it away or opened the session while the
+ * request was out, and an untargeted Back would then close that instead. Resolves to the failure's
+ * words, or null.
+ */
+export async function submitThenClose(
+    action: () => Promise<void>,
+    sheet: Closable,
+    after?: () => void,
+): Promise<string | null> {
+    const failure = await action().then(
+        () => null,
+        (error: unknown) => (error instanceof Error ? error.message : 'That did not go through.'),
+    );
+    if (failure === null) {
+        after?.();
+        if (sheet.isFocused()) {
+            sheet.goBack();
+        }
+    }
+    return failure;
+}

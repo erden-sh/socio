@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { fixtureAnswers } from '../../src/factory/dev/fixture-broker';
 import {
@@ -13,6 +13,7 @@ import {
     inboxSections,
     shortAge,
     sheetSubtitle,
+    submitThenClose,
 } from '../../src/factory/inbox-view';
 import { showsRawId } from '../../src/net/factory/names';
 import { readWaiting } from '../../src/net/factory/waiting';
@@ -89,5 +90,61 @@ describe("a screen's navigation", () => {
             expect(text, file).not.toMatch(/\{\s*route,\s*navigation\s*\}/);
             expect(text, file).not.toMatch(/ScreenProps<[^>]*>\['navigation'\]/);
         }
+    });
+});
+
+describe("a sheet's action", () => {
+    function deferred() {
+        let settle: { resolve: () => void; reject: (error: Error) => void } | undefined;
+        const promise = new Promise<void>((resolve, reject) => {
+            settle = { resolve, reject };
+        });
+        return { promise, ...settle! };
+    }
+    function sheet() {
+        let focused = true;
+        return { isFocused: () => focused, goBack: vi.fn(), leave: () => (focused = false) };
+    }
+
+    it('closes the sheet when it succeeds while the sheet still shows', async () => {
+        const request = deferred();
+        const answer = sheet();
+        const after = vi.fn();
+        const done = submitThenClose(() => request.promise, answer, after);
+        request.resolve();
+        expect(await done).toBe(null);
+        expect(after).toHaveBeenCalledTimes(1);
+        expect(answer.goBack).toHaveBeenCalledTimes(1);
+    });
+
+    it('closes nothing when the person left the sheet (swiped it away, opened the session) while it was out', async () => {
+        for (const kind of ['answer', 'approval']) {
+            const request = deferred();
+            const open = sheet();
+            const after = vi.fn();
+            const done = submitThenClose(() => request.promise, open, after);
+            open.leave();
+            request.resolve();
+            expect(await done, kind).toBe(null);
+            // The list is still read again; no screen is closed.
+            expect(after, kind).toHaveBeenCalledTimes(1);
+            expect(open.goBack, kind).not.toHaveBeenCalled();
+        }
+    });
+
+    it('keeps the sheet open and says why when it fails', async () => {
+        const request = deferred();
+        const open = sheet();
+        const done = submitThenClose(() => request.promise, open);
+        request.reject(new Error('The broker answered 409.'));
+        expect(await done).toBe('The broker answered 409.');
+        expect(open.goBack).not.toHaveBeenCalled();
+    });
+
+    it('is how both sheets act, and their scroll makes room for the keyboard', () => {
+        const source = readFileSync(join(import.meta.dirname, '../../src/factory/inbox-sheets.tsx'), 'utf8');
+        expect(source).toContain('submitThenClose(action, sheet, after)');
+        expect(source.match(/useAction\(navigation\)/g)).toHaveLength(2);
+        expect(source).toContain('automaticallyAdjustKeyboardInsets');
     });
 });

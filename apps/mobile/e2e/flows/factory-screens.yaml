@@ -29,9 +29,17 @@ name: factory-screens
 - assertVisible: 'Question · 4 min ago'
 - waitForAnimationToEnd
 - takeScreenshot: 02-answer-sheet
-- swipe:
-    direction: DOWN
+# Typing: with the keyboard up, Send answer is still reachable; sending closes the sheet.
+- tapOn: 'Write an answer…'
+- inputText: 'Build from the stack, then wait for main to go green before the next one.'
 - waitForAnimationToEnd
+- assertVisible: 'Send answer'
+- takeScreenshot: 02b-answer-typing
+- tapOn: 'Send answer'
+- extendedWaitUntil:
+    notVisible: 'Send answer'
+    timeout: 15000
+- assertVisible: 'Needs you'
 # The approval sheet (I3): its command shows once the request's detail has loaded.
 - tapOn: 'Approve…'
 - extendedWaitUntil:
