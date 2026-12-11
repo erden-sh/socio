@@ -186,8 +186,24 @@ export function fixtureAnswers(now: number) {
                 name: 'Web',
                 state: 'active',
                 goals: [
-                    { id: 'g-1', title: 'Ship the sign-in screen', state: 'doing', task_ids: ['t-ada-1', 't-ada-4'] },
+                    // Every task in view: its progress shows ("1 of 2 tasks done").
+                    {
+                        id: 'g-1',
+                        title: 'Ship the sign-in screen',
+                        state: 'doing',
+                        task_ids: ['t-ada-1', 't-ada-4'],
+                        hidden_tasks: 0,
+                    },
                     { id: 'g-2', title: 'Faster first load', state: 'open', task_ids: [] },
+                    // A task finished long ago (not in the work list) and one not shared with this phone.
+                    {
+                        id: 'g-5',
+                        title: 'Write the release notes',
+                        state: 'doing',
+                        task_ids: ['t-ada-5', 't-ada-0'],
+                        hidden_tasks: 1,
+                    },
+                    { id: 'g-6', title: 'Dark mode first', state: 'dropped', task_ids: [] },
                 ],
             },
             {
@@ -202,6 +218,7 @@ export function fixtureAnswers(now: number) {
                 state: 'paused',
                 goals: [{ id: 'g-4', title: 'Retire the old registry', state: 'open', task_ids: ['t-alice-3'] }],
             },
+            { id: 'p-site', name: 'Site', state: 'active', goals: [] },
         ],
     };
     // Details by identity: one approval, one chat per task, one whole message per session.

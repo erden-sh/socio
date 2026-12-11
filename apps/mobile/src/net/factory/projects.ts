@@ -15,8 +15,15 @@ export interface Goal {
     readonly title: string;
     /** `open`, `doing`, `done`, `dropped`, or a newer value as the broker wrote it. */
     readonly state: GoalState | (string & {});
-    /** Broker task ids; one the phone can't see is counted, never shown (`taskCounts`). */
+    /** Broker task ids the phone may see, in link order. */
     readonly taskIds: readonly string[];
+    /** How many more tasks the goal holds that the phone may not see (BROKER.md `hidden_tasks`; 0 when absent). */
+    readonly hiddenTasks: number;
+    /**
+     * The broker's own count of the goal's tasks, done and in all, hidden ones included: optional
+     * fields a later broker adds (Factory, 2026-12-11). Null when absent or not a sane pair.
+     */
+    readonly counts: { readonly done: number; readonly total: number } | null;
 }
 
 export interface Project {
@@ -60,6 +67,16 @@ const list = (value: unknown, name: string): readonly unknown[] => {
     return value;
 };
 
+const count = (value: unknown): number | null =>
+    typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : null;
+
+/** Both counts as whole numbers, done no more than in all; anything else is no count. */
+function readCounts(rawDone: unknown, rawTotal: unknown): Goal['counts'] {
+    const done = count(rawDone);
+    const total = count(rawTotal);
+    return done === null || total === null || done > total ? null : { done, total };
+}
+
 function readGoal(raw: unknown): Goal {
     if (!isRecord(raw)) {
         throw new TypeError("A goal isn't an object.");
@@ -69,6 +86,12 @@ function readGoal(raw: unknown): Goal {
         title: str(raw.title, 'goal title'),
         state: str(raw.state, 'goal state'),
         taskIds: list(raw.task_ids, 'task ids').map((id) => str(id, 'task id')),
+        // A count the broker didn't send (an older broker), or one that isn't a whole number, is 0.
+        hiddenTasks:
+            typeof raw.hidden_tasks === 'number' && Number.isInteger(raw.hidden_tasks) && raw.hidden_tasks > 0
+                ? raw.hidden_tasks
+                : 0,
+        counts: readCounts(raw.done, raw.total),
     };
 }
 
@@ -102,7 +125,7 @@ export function taskCounts(
     visible: ReadonlySet<string>,
 ): { readonly shown: readonly string[]; readonly hidden: number } {
     const shown = goal.taskIds.filter((id) => visible.has(id));
-    return { shown, hidden: goal.taskIds.length - shown.length };
+    return { shown, hidden: goal.taskIds.length - shown.length + goal.hiddenTasks };
 }
 
 export async function loadProjects(connection: BrokerConnection, signal?: AbortSignal): Promise<ProjectsAnswer> {

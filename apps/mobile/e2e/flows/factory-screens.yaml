@@ -251,3 +251,63 @@ name: factory-screens
 # Back on Capacity, where the list was left (scrolled to the machines).
 - assertVisible:
     id: 'capacity-machine-local'
+# Projects (P1): each project with its goals counted and what works on it.
+- tapOn: 'Projects'
+- extendedWaitUntil:
+    visible: 'Web, .*'
+    timeout: 30000
+- assertVisible: 'Site, No goals yet'
+- waitForAnimationToEnd
+- takeScreenshot: 09-projects
+# A project (P2): its goals, in progress first, with progress only when every task is in view.
+- tapOn:
+    id: 'projects-p-web'
+- extendedWaitUntil:
+    visible: 'Ship the sign-in screen, In progress · 1 of 2 tasks done'
+    timeout: 15000
+- assertVisible: 'Write the release notes, In progress · 3 tasks · 1 in progress'
+- waitForAnimationToEnd
+- takeScreenshot: 10-project
+# A goal (P3) whose tasks are all in view: its progress bar, then to do and finished.
+- tapOn:
+    id: 'goal-g-1'
+- extendedWaitUntil:
+    visible: 'Progress: 1 of 2 tasks done'
+    timeout: 15000
+- waitForAnimationToEnd
+- takeScreenshot: 11-goal
+# A task (P4): its state and account, and its session's chat over the tabs.
+- tapOn:
+    id: 'goal-task-task:t-ada-1'
+- extendedWaitUntil:
+    visible: 'Open its session'
+    timeout: 15000
+- assertVisible: 'Account: Claude main'
+- waitForAnimationToEnd
+- takeScreenshot: 12-task
+- tapOn:
+    id: 'task-open-session'
+- extendedWaitUntil:
+    visible: '.*ios-build is red: a signing step fails.*'
+    timeout: 30000
+- swipe:
+    start: 2%, 50%
+    end: 90%, 50%
+- waitForAnimationToEnd
+- assertVisible: 'Open its session'
+# A goal with tasks out of view says so, with no bar.
+- swipe:
+    start: 2%, 50%
+    end: 90%, 50%
+- waitForAnimationToEnd
+- swipe:
+    start: 2%, 50%
+    end: 90%, 50%
+- waitForAnimationToEnd
+- tapOn:
+    id: 'goal-g-5'
+- extendedWaitUntil:
+    visible: '2 tasks not shown here: .*'
+    timeout: 15000
+- waitForAnimationToEnd
+- takeScreenshot: 11b-goal-unseen
