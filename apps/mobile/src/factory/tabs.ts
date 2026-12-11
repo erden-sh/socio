@@ -5,7 +5,7 @@
 // SF Symbols. Android keeps the one-page home (factory-home.tsx) until a real Android user asks.
 
 /** A screen a tab can show; tabs.tsx maps each to its component (a missing one fails the typecheck). */
-export type FactoryScreenId = 'inbox' | 'work' | 'accounts';
+export type FactoryScreenId = 'inbox' | 'sessions' | 'accounts';
 
 export interface FactoryTab {
     /** The route's name, unique: `Waiting` (its root is `WaitingRoot`). */
@@ -26,11 +26,11 @@ export const FACTORY_TABS: readonly FactoryTab[] = [
         testID: 'tab-inbox',
     },
     {
-        name: 'Work',
-        title: 'Work',
-        screen: 'work',
-        sfSymbol: { normal: 'checklist', selected: 'checklist' },
-        testID: 'tab-work',
+        name: 'Sessions',
+        title: 'Sessions',
+        screen: 'sessions',
+        sfSymbol: { normal: 'bubble.left.and.bubble.right', selected: 'bubble.left.and.bubble.right.fill' },
+        testID: 'tab-sessions',
     },
     {
         name: 'Accounts',

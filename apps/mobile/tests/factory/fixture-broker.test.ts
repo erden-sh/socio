@@ -102,7 +102,7 @@ describe('the fixture broker', () => {
         const broker = createFixtureBroker(() => NOW);
         expect((await loadWaiting(broker)).items).toHaveLength(4);
         expect((await loadSessions(broker)).sessions).toHaveLength(4);
-        expect(await loadSessionText(broker, { id: 's-1' })).toContain('stack');
+        expect(await loadSessionText(broker, { id: 's-1' })).toContain('TestFlight build');
         const missing = await broker.fetch('https://factory.example/api/nothing', {});
         expect(missing.status).toBe(404);
     });

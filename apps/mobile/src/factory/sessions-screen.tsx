@@ -1,0 +1,202 @@
+import { useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { type ReactNode, useState } from 'react';
+import { View } from 'react-native';
+
+import { useNativeBar } from '../navigation/native-bar';
+import type { BrokerConnection } from '../net/factory/waiting';
+import { cancelTask, type WorkTask } from '../net/factory/work';
+import { Banner, Screen, Text, usePullToRefresh } from '../ui';
+
+import type { FactoryStack } from './chat-screen';
+import { useConnection } from './connection';
+import { FactoryButton, TapRow } from './phone-ui';
+import {
+    attentionNote,
+    NO_SESSIONS,
+    NO_SESSIONS_NEXT,
+    type RowTone,
+    rowLabel,
+    rowTime,
+    type SessionRow,
+    sessionRows,
+} from './sessions-view';
+import { useSessions } from './use-sessions';
+import { useWaiting } from './use-waiting';
+import { useWork } from './use-work';
+
+// Sessions (board S1): the broker's tasks and the owner's interactive sessions as one list, what
+// needs you first. A task opens its chat (S2) over the tabs; an interactive session opens its last
+// message and a reply. + at the top opens New session (N2's page sheet; its full form comes with that
+// flow).
+
+const EDGES = ['right', 'bottom', 'left'] as const;
+
+const TONE: Readonly<Record<RowTone, 'primary' | 'destructive' | 'muted' | 'default'>> = {
+    waiting: 'default',
+    working: 'primary',
+    failed: 'destructive',
+    quiet: 'muted',
+};
+
+export function SessionsScreen() {
+    const connection = useConnection();
+    const navigation = useNavigation<NativeStackNavigationProp<FactoryStack>>();
+    useNativeBar({
+        right: [
+            {
+                id: 'sessions-new',
+                label: 'New session',
+                symbol: 'plus',
+                iconOnly: true,
+                onPress: () => navigation.navigate('NewSession'),
+            },
+        ],
+    });
+    return connection === null ? (
+        <Screen testID="sessions-screen" edges={EDGES} centered>
+            <Banner tone="info">Sign in to the factory to see your sessions.</Banner>
+        </Screen>
+    ) : (
+        <ConnectedSessions connection={connection} />
+    );
+}
+
+function ConnectedSessions({ connection }: { readonly connection: BrokerConnection }) {
+    const navigation = useNavigation<NativeStackNavigationProp<FactoryStack>>();
+    const work = useWork(connection);
+    const sessions = useSessions(connection);
+    const waiting = useWaiting(connection);
+    const refreshControl = usePullToRefresh(async () => {
+        await Promise.all([work.refresh(), sessions.refresh(), waiting.refresh()]);
+    });
+    const workList = work.state.kind === 'loading' ? null : work.state.list;
+    const sessionList = sessions.state.kind === 'loading' ? null : sessions.state.list;
+    const waitingList = waiting.state.kind === 'loading' ? null : waiting.state.list;
+    const rows = sessionRows(workList?.tasks ?? null, sessionList?.sessions ?? null, waitingList);
+    const now = workList?.now ?? sessionList?.now ?? Date.now();
+    // Each list's own failure; and when what waits on you can't be read, the list says a task may wait.
+    const problems = [work.state, sessions.state, waiting.state].flatMap((state) =>
+        state.kind === 'failed' ? [state.message] : [],
+    );
+    const attention = attentionNote(waiting.state);
+    const loaded =
+        work.state.kind !== 'loading' && sessions.state.kind !== 'loading' && waiting.state.kind !== 'loading';
+    const open = (row: SessionRow) => {
+        const target = row.target;
+        if (target === null) {
+            return null;
+        }
+        return target.kind === 'task'
+            ? () => navigation.navigate('Chat', { task: target.task })
+            : () => navigation.navigate('LiveSession', { id: target.id });
+    };
+    return (
+        <Screen testID="sessions-screen" edges={EDGES} refreshControl={refreshControl}>
+            {problems.map((message) => (
+                <Banner key={message} tone="error">
+                    {message}
+                </Banner>
+            ))}
+            {attention === null ? null : <Banner tone="warning">{attention}</Banner>}
+            {loaded && rows.length === 0 ? (
+                <View className="items-center gap-1 py-10">
+                    <Text weight="semibold">{NO_SESSIONS}</Text>
+                    <Text tone="muted">{NO_SESSIONS_NEXT}</Text>
+                </View>
+            ) : null}
+            {rows.map((row) =>
+                row.stop === null ? (
+                    <TapRow
+                        key={row.key}
+                        onPress={open(row)}
+                        label={rowLabel(row, now)}
+                        hint={
+                            row.target?.kind === 'session' ? 'Opens its last message and a reply.' : 'Opens the chat.'
+                        }
+                        testID={`sessions-${row.key}`}
+                    >
+                        <RowBody row={row} now={now} />
+                    </TapRow>
+                ) : (
+                    <StoppableRow
+                        key={row.key}
+                        row={row}
+                        task={row.stop}
+                        now={now}
+                        connection={connection}
+                        done={work.refresh}
+                    />
+                ),
+            )}
+        </Screen>
+    );
+}
+
+function RowBody({ row, now }: { readonly row: SessionRow; readonly now: number }): ReactNode {
+    return (
+        <>
+            <View className="flex-row items-center gap-2">
+                <Text variant="meta" numberOfLines={1} className="min-w-0 flex-1">
+                    {row.who}
+                </Text>
+                <Text variant="meta">{rowTime(row, now)}</Text>
+            </View>
+            <Text variant="row-title" numberOfLines={1}>
+                {row.title}
+            </Text>
+            <Text variant="meta" weight="semibold" tone={TONE[row.tone]}>
+                {row.state}
+            </Text>
+            {row.preview === null ? null : (
+                <Text tone="muted" numberOfLines={2}>
+                    {row.preview}
+                </Text>
+            )}
+        </>
+    );
+}
+
+/** An open task whose chat the phone may not open: not a link, but Stop is still here (Work had it). */
+function StoppableRow({
+    row,
+    task,
+    now,
+    connection,
+    done,
+}: {
+    readonly row: SessionRow;
+    readonly task: WorkTask;
+    readonly now: number;
+    readonly connection: BrokerConnection;
+    readonly done: () => Promise<void>;
+}) {
+    const [busy, setBusy] = useState(false);
+    const [problem, setProblem] = useState<string | null>(null);
+    const stop = async () => {
+        setBusy(true);
+        setProblem(null);
+        const failure = await cancelTask(connection, task).then(
+            () => null,
+            (error: unknown) => (error instanceof Error ? error.message : 'That did not go through.'),
+        );
+        setProblem(failure);
+        setBusy(false);
+        await done();
+    };
+    return (
+        <View className="gap-1 rounded-3xl border border-border bg-card p-4" testID={`sessions-${row.key}`}>
+            <RowBody row={row} now={now} />
+            {problem === null ? null : <Banner tone="error">{problem}</Banner>}
+            <View className="flex-row justify-end">
+                <FactoryButton
+                    label="Stop"
+                    variant="destructive"
+                    busy={busy}
+                    accessibilityHint={`Stops ${row.title}.`}
+                    onPress={() => void stop()}
+                />
+            </View>
+        </View>
+    );
+}
