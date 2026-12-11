@@ -62,8 +62,34 @@ export interface WaitingResult extends WaitingBase {
 
 export type WaitingItem = WaitingApproval | WaitingQuestion | WaitingResult;
 
+/**
+ * One of the owner's interactive Claude Code sessions waiting on them (a profile that shows both
+ * `sessions` and `waiting`): needs-you at once, idle after a while. It has no task; "Got it"
+ * acknowledges it at its state (`rev`) until that state changes.
+ */
+export interface WaitingSession {
+    readonly type: 'session';
+    readonly session: string;
+    /** The session's own name. */
+    readonly name: string;
+    readonly state: string;
+    /** The state's time, which the acknowledgement names. */
+    readonly rev: number;
+    readonly account: string | null;
+    readonly label: string;
+    /** The last assistant message, clipped at 300 characters; `more` says there is more. */
+    readonly text: string;
+    readonly more: boolean;
+    readonly at: number;
+}
+
 export interface WaitingList {
+    /** What waits on a task: approvals, questions and results. */
     readonly items: readonly WaitingItem[];
+    /** Interactive sessions waiting on the owner. */
+    readonly sessions: readonly WaitingSession[];
+    /** Items this app could not read (a kind it doesn't know yet, or a malformed one): left out, counted. */
+    readonly unreadable: number;
     /** The broker's clock, in milliseconds since the epoch. */
     readonly now: number;
 }
@@ -131,12 +157,53 @@ function readItem(raw: unknown): WaitingItem {
     }
 }
 
-/** The list `GET /api/waiting` answers with; an item of a kind it doesn't know fails the whole read. */
+function readSessionItem(raw: Json): WaitingSession {
+    return {
+        type: 'session',
+        session: str(raw.session, 'session'),
+        name: str(raw.goal, 'session name'),
+        state: str(raw.state, 'session state'),
+        rev: num(raw.rev, 'revision'),
+        account: typeof raw.account === 'string' ? raw.account : null,
+        label: str(raw.label, 'label'),
+        text: typeof raw.text === 'string' ? raw.text : '',
+        more: raw.more === true,
+        at: num(raw.at, 'time'),
+    };
+}
+
+/**
+ * The list `GET /api/waiting` answers with. One item this app can't read (a kind the broker added
+ * since, or a malformed one) is left out and counted, never the whole list: an Inbox that shows
+ * nothing because of one item hides everything else that waits.
+ */
 export function readWaiting(raw: unknown): WaitingList {
     if (!isRecord(raw) || !Array.isArray(raw.items)) {
         throw new TypeError("The broker's waiting list isn't a list.");
     }
-    return { items: raw.items.map(readItem), now: num(raw.now, 'clock') };
+    const items: WaitingItem[] = [];
+    const sessions: WaitingSession[] = [];
+    let unreadable = 0;
+    for (const entry of raw.items) {
+        try {
+            if (isRecord(entry) && entry.type === 'session') {
+                sessions.push(readSessionItem(entry));
+            } else {
+                items.push(readItem(entry));
+            }
+        } catch {
+            unreadable += 1;
+        }
+    }
+    return { items, sessions, unreadable, now: num(raw.now, 'clock') };
+}
+
+/** "Got it" on a waiting session (`POST /api/session-ack`), at the state it was shown in. */
+export async function acknowledgeSession(
+    connection: BrokerConnection,
+    item: Pick<WaitingSession, 'session' | 'rev'>,
+): Promise<void> {
+    await call(connection, 'POST', '/api/session-ack', { session: item.session, rev: item.rev });
 }
 
 export async function call(

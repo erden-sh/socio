@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
     acknowledgeResult,
+    acknowledgeSession,
     answerQuestion,
     BrokerError,
     type BrokerConnection,
@@ -51,16 +52,54 @@ describe('the waiting list', () => {
         expect(list.now).toBe(10);
     });
 
-    it('refuses a kind it does not know and a malformed item', () => {
-        expect(() => readWaiting({ items: [{ ...base, type: 'poll' }], now: 1 })).toThrow(TypeError);
-        expect(() => readWaiting({ items: [{ ...result, state: 'running' }], now: 1 })).toThrow(TypeError);
-        expect(() => readWaiting({ items: [{ ...approval, id: '9' }], now: 1 })).toThrow(TypeError);
+    it('leaves out and counts an item it cannot read, and reads the rest (one item never empties the list)', () => {
+        const read = readWaiting({
+            items: [{ ...base, type: 'poll' }, { ...result, state: 'running' }, { ...approval, id: '9' }, result],
+            now: 1,
+        });
+        expect(read.items).toHaveLength(1);
+        expect(read.unreadable).toBe(3);
         expect(() => readWaiting({ now: 1 })).toThrow(TypeError);
+    });
+
+    it('reads a waiting interactive session as the broker sends it: no task, its name in goal (TestFlight 4743)', () => {
+        // broker.mjs: { type: 'session', session, state, rev, at, goal: name, account, label, chat: false, text, more }.
+        // Build 4743's Waiting failed whole on this item: "The broker's task isn't text."
+        const session = {
+            type: 'session',
+            session: 'b1e2c3d4-0000-4000-8000-000000000001',
+            state: 'needs-you',
+            rev: 1_765_400_000_000,
+            at: 1_765_400_000_000,
+            goal: 'factory-app',
+            account: 'Claude main',
+            label: 'Ada · Web',
+            chat: false,
+            text: 'Merge now, or wait for the build?',
+            more: false,
+        };
+        const read = readWaiting({ items: [session, question], now: 1 });
+        expect(read.unreadable).toBe(0);
+        expect(read.items).toEqual([expect.objectContaining({ type: 'question' })]);
+        expect(read.sessions).toEqual([
+            {
+                type: 'session',
+                session: session.session,
+                name: 'factory-app',
+                state: 'needs-you',
+                rev: session.rev,
+                account: 'Claude main',
+                label: 'Ada · Web',
+                text: 'Merge now, or wait for the build?',
+                more: false,
+                at: session.at,
+            },
+        ]);
     });
 
     it('loads with the connection headers and no Origin on a GET', async () => {
         const { conn, calls } = connection(() => json({ items: [], now: 1 }));
-        await expect(loadWaiting(conn)).resolves.toEqual({ items: [], now: 1 });
+        await expect(loadWaiting(conn)).resolves.toEqual({ items: [], sessions: [], unreadable: 0, now: 1 });
         expect(calls[0]?.url).toBe('https://factory.example/api/waiting');
         expect(calls[0]?.init.headers).toMatchObject({ cookie: 'k=v' });
         expect(calls[0]?.init.headers).not.toHaveProperty('origin');
@@ -74,10 +113,12 @@ describe('the answers', () => {
         await answerQuestion(conn, readWaiting({ items: [question], now: 1 }).items[0] as WaitingQuestion, 'Yes');
         await decideApproval(conn, readWaiting({ items: [approval], now: 1 }).items[0] as WaitingApproval, 'deny');
         await acknowledgeResult(conn, readWaiting({ items: [result], now: 1 }).items[0] as WaitingResult);
+        await acknowledgeSession(conn, { session: 's-7', rev: 1_765_400_000_000 });
         expect(calls.map((call) => [call.url.slice('https://factory.example'.length), call.init.body])).toEqual([
             ['/api/answer', JSON.stringify({ task: 't-4', question: 'q-1', text: 'Yes' })],
             ['/api/approve', JSON.stringify({ id: 9, decision: 'deny' })],
             ['/api/ack', JSON.stringify({ task: 't-4', rev: 3 })],
+            ['/api/session-ack', JSON.stringify({ session: 's-7', rev: 1_765_400_000_000 })],
         ]);
         for (const call of calls) {
             expect(call.init.method).toBe('POST');
