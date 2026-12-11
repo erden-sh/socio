@@ -1,0 +1,171 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { describe, expect, it } from 'vitest';
+
+import { parkedLine, windowLine } from '../../src/factory/accounts-view';
+import { createFixtureBroker, fixtureAnswers } from '../../src/factory/dev/fixture-broker';
+import { readAccounts } from '../../src/net/factory/accounts';
+import { loadChat, readChat, sendMessage } from '../../src/net/factory/chat';
+import { readMachines } from '../../src/net/factory/machines';
+import { showsRawId } from '../../src/net/factory/names';
+import { readProjects } from '../../src/net/factory/projects';
+import { loadSessions, loadSessionText, readSessions } from '../../src/net/factory/sessions';
+import {
+    acknowledgeResult,
+    answerQuestion,
+    BrokerError,
+    decideApproval,
+    loadApprovalDetail,
+    loadWaiting,
+    readApprovalDetail,
+    readWaiting,
+    type WaitingApproval,
+    type WaitingQuestion,
+    type WaitingResult,
+} from '../../src/net/factory/waiting';
+import { cancelTask, loadWork, readWork, startTask } from '../../src/net/factory/work';
+
+// The fixture broker the simulator screenshots use: its data is what the real parsers accept, and only a
+// development build can reach it.
+
+const NOW = Date.UTC(2026, 11, 11, 9, 41);
+const SRC = join(import.meta.dirname, '../../src');
+
+describe('the fixtures', () => {
+    const answers = fixtureAnswers(NOW);
+
+    it('are what the app reads from a broker, every list with something in it', () => {
+        expect(readWaiting(answers.waiting).items.map((item) => item.type)).toEqual([
+            'question',
+            'approval',
+            'question',
+            'result',
+        ]);
+        expect(readWork(answers.work).tasks.length).toBeGreaterThan(3);
+        expect(readAccounts(answers.accounts).accounts.map((account) => account.status)).toContain('limited');
+        expect(readSessions(answers.sessions).sessions.map((session) => session.state)).toEqual([
+            'needs-you',
+            'working',
+            'needs-you',
+            'idle',
+        ]);
+        const machines = readMachines(answers.live);
+        expect(machines.shown && machines.machines.map((machine) => machine.state)).toEqual([
+            'ok',
+            'ok',
+            'unreachable',
+        ]);
+        const projects = readProjects(answers.projects);
+        expect(projects.available && projects.projects.length).toBe(3);
+        expect(readApprovalDetail(answers.approvals[41]).id).toBe(41);
+        const approval = readWaiting(answers.waiting).items.find((item) => item.type === 'approval');
+        // Seconds, as the broker sends them: 40 minutes left, not 40,000.
+        expect(approval?.type === 'approval' && approval.expiresIn).toBe(2400);
+        for (const chat of Object.values(answers.chats)) {
+            expect(readChat(chat).items.length).toBeGreaterThan(0);
+        }
+    });
+
+    it('name things in words: no label, goal or name is an id', () => {
+        const words = [
+            ...readWaiting(answers.waiting).items.flatMap((item) => [item.label, item.goal, item.text]),
+            ...readSessions(answers.sessions).sessions.flatMap((session) => [session.name, session.label]),
+        ];
+        for (const word of words) {
+            expect(showsRawId(word), word).toBe(false);
+        }
+    });
+
+    it('read in the units each route uses: resets and resumes come out in minutes and hours, not years', () => {
+        const { accounts, now } = readAccounts(answers.accounts);
+        const lines = accounts.flatMap((account) => [
+            windowLine('5-hour', account.pct5h, account.resets5h, now),
+            windowLine('Weekly', account.pct7d, account.resets7d, now),
+            ...account.parked.map((parked) => parkedLine('Draft', parked.reason, parked.until, now)),
+        ]);
+        expect(lines).toContain('5-hour: 100% · resets in 47 min');
+        for (const line of lines) {
+            const hours = /in (\d+) h/.exec(line);
+            expect(hours === null || Number(hours[1]) <= 7 * 24, line).toBe(true);
+        }
+    });
+
+    it('count back from the moment asked', () => {
+        const later = readWaiting(fixtureAnswers(NOW + 60_000).waiting);
+        expect(later.now - later.items[0]!.at).toBe(4 * 60_000);
+    });
+});
+
+describe('the fixture broker', () => {
+    it("answers the app's own loads, and a route it lacks with 404", async () => {
+        const broker = createFixtureBroker(() => NOW);
+        expect((await loadWaiting(broker)).items).toHaveLength(4);
+        expect((await loadSessions(broker)).sessions).toHaveLength(4);
+        expect(await loadSessionText(broker, { id: 's-1' })).toContain('stack');
+        const missing = await broker.fetch('https://factory.example/api/nothing', {});
+        expect(missing.status).toBe(404);
+    });
+
+    it("takes every write through the app's own calls, and changes nothing", async () => {
+        const broker = createFixtureBroker(() => NOW);
+        const items = (await loadWaiting(broker)).items;
+        const question = items.find((item): item is WaitingQuestion => item.type === 'question')!;
+        const approval = items.find((item): item is WaitingApproval => item.type === 'approval')!;
+        const result = items.find((item): item is WaitingResult => item.type === 'result')!;
+        await answerQuestion(broker, question, 'Stack');
+        await decideApproval(broker, approval, 'allow');
+        await acknowledgeResult(broker, result);
+        await sendMessage(broker, 't-ada-1', 'Go on.');
+        const work = await loadWork(broker);
+        await cancelTask(broker, work.tasks[0]!);
+        expect(await startTask(broker, { profile: 'Ada', cwd: '/home/ada/code/web', goal: 'Try it' })).toBe('t-new-1');
+        expect((await loadWaiting(broker)).items).toHaveLength(4);
+    });
+
+    it('answers each detail for the identity asked, and 404 for one it lacks', async () => {
+        const broker = createFixtureBroker(() => NOW);
+        const goals = await Promise.all(
+            (await loadWork(broker)).tasks.map(async (task) => [task.goal, (await loadChat(broker, task.id)).goal]),
+        );
+        for (const [listed, chatted] of goals) {
+            expect(chatted).toBe(listed);
+        }
+        const texts = await Promise.all(['s-1', 's-2', 's-3', 's-4'].map((id) => loadSessionText(broker, { id })));
+        expect(new Set(texts).size).toBe(4);
+        expect((await loadApprovalDetail(broker, 41)).input).toBe('git push origin gates/arm64-images');
+        await expect(loadApprovalDetail(broker, 99)).rejects.toBeInstanceOf(BrokerError);
+        await expect(loadSessionText(broker, { id: 's-9' })).rejects.toBeInstanceOf(BrokerError);
+        await expect(loadChat(broker, 't-none')).rejects.toBeInstanceOf(BrokerError);
+    });
+
+    it('pages a chat from its cursor', async () => {
+        const broker = createFixtureBroker(() => NOW);
+        expect((await loadChat(broker, 't-ada-1')).items.map((item) => item.id)).toEqual([1, 2, 3]);
+        expect((await loadChat(broker, 't-ada-1', 2)).items.map((item) => item.id)).toEqual([3]);
+    });
+});
+
+describe('reaching it', () => {
+    function sources(dir: string): string[] {
+        return readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
+            entry.isDirectory()
+                ? sources(join(dir, entry.name))
+                : /\.(ts|tsx)$/.test(entry.name)
+                  ? [join(dir, entry.name)]
+                  : [],
+        );
+    }
+
+    it('only app.tsx loads it, by a require behind __DEV__ and the fixture switch', () => {
+        const users = sources(SRC).filter(
+            (file) => !file.includes('/dev/') && readFileSync(file, 'utf8').includes('fixture-broker'),
+        );
+        expect(users.map((file) => file.slice(SRC.length + 1))).toEqual(['factory/app.tsx']);
+        const app = readFileSync(join(SRC, 'factory/app.tsx'), 'utf8');
+        expect(app).not.toMatch(/^import[^;]*fixture-broker/m);
+        expect(app).toMatch(
+            /__DEV__ && process\.env\.EXPO_PUBLIC_FACTORY_FIXTURE === '1'\s*\?[^:]*require\('\.\/dev\/fixture-broker'\)/,
+        );
+    });
+});

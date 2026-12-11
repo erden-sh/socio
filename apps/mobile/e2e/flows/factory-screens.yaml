@@ -1,0 +1,33 @@
+# The Factory app's screens against the fixture broker (src/factory/dev/fixture-broker.ts), one
+# screenshot per tab, for a pull request's pictures (mobile-plan/scripts/factory-sim-shots.sh runs it on
+# a Debug simulator build whose Metro sets EXPO_PUBLIC_FACTORY_FIXTURE=1). Each screen PR adds its own
+# steps here: what it changed, opened the way a person would.
+appId: ${APP_ID}
+name: factory-screens
+---
+# A development build opens on its launcher: common/open.yaml follows DEV_CLIENT_URL to Metro.
+- clearState
+- runFlow: common/open.yaml
+- runFlow: common/dev-menu.yaml
+# Each capture waits for the fixtures' own words, so a screen still loading (or showing an error) never
+# passes as a picture: Waiting's approval only shows its command once its detail has loaded.
+- extendedWaitUntil:
+    visible: 'git push origin gates/arm64-images'
+    timeout: 120000
+- assertVisible: 'Retire the old registry'
+- waitForAnimationToEnd
+- takeScreenshot: 01-waiting
+- tapOn: 'Work'
+- extendedWaitUntil:
+    visible: 'Ship the sign-in screen'
+    timeout: 30000
+- assertVisible: 'Start a task'
+- waitForAnimationToEnd
+- takeScreenshot: 02-work
+- tapOn: 'Accounts'
+- extendedWaitUntil:
+    visible: '5-hour: 100% · resets in 47 min'
+    timeout: 30000
+- assertVisible: 'Claude main'
+- waitForAnimationToEnd
+- takeScreenshot: 03-accounts

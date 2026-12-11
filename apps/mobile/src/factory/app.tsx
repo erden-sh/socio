@@ -9,6 +9,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { onPlatform, page } from '../navigation/presets';
 import { ScreenBoundary } from '../navigation/screen-boundary';
+import type { BrokerConnection } from '../net/factory/waiting';
 import { applySystemColors } from '../theme/native-colors';
 import { navigationTheme } from '../theme/navigation-theme';
 import { useScheme } from '../theme/scheme';
@@ -16,12 +17,14 @@ import { SystemBars } from '../theme/system-bars';
 import { hasLiquidGlass } from '../ui';
 
 import { ChatScreen } from './chat-screen';
+import { ConnectionProvider } from './connection';
 import { FactoryHome } from './factory-home';
 import { FactoryGate } from './sign-in';
-import { factoryWayOut, hasFactoryTabs } from './tabs';
-import { FactoryTabs } from './tabs-navigator';
 
 import '../../global.css';
+
+import { factoryWayOut, hasFactoryTabs } from './tabs';
+import { FactoryTabs } from './tabs-navigator';
 
 // The Factory app's root (variant.ts `factory`; a Socio-family app for agent sessions,
 // memos/FACTORY-MOBILE-APP.md). It is compiled into the factory build alone: src/entry.ts
@@ -51,6 +54,15 @@ const Stack = createNativeStackNavigator({
 });
 const Navigation = createStaticNavigation(Stack);
 
+// Development builds only: EXPO_PUBLIC_FACTORY_FIXTURE=1 puts the fixture broker (dev/fixture-broker.ts) in
+// place of the sign-in, to see the screens on a simulator. The require sits behind __DEV__, which a
+// release bundle compiles to false, so the fixtures are dropped from it.
+const FIXTURE: BrokerConnection | null =
+    __DEV__ && process.env.EXPO_PUBLIC_FACTORY_FIXTURE === '1'
+        ? // oxlint-disable-next-line typescript/no-require-imports -- a static import would keep the fixtures in release bundles
+          (require('./dev/fixture-broker') as typeof import('./dev/fixture-broker')).createFixtureBroker()
+        : null;
+
 applySystemColors();
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
@@ -64,9 +76,15 @@ export function FactoryApp() {
         <GestureHandlerRootView style={{ flex: 1 }}>
             <KeyboardProvider>
                 <SafeAreaProvider>
-                    <FactoryGate>
-                        <Navigation theme={THEMES[scheme]} />
-                    </FactoryGate>
+                    {FIXTURE === null ? (
+                        <FactoryGate>
+                            <Navigation theme={THEMES[scheme]} />
+                        </FactoryGate>
+                    ) : (
+                        <ConnectionProvider value={FIXTURE}>
+                            <Navigation theme={THEMES[scheme]} />
+                        </ConnectionProvider>
+                    )}
                     <SystemBars />
                 </SafeAreaProvider>
             </KeyboardProvider>
