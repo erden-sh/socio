@@ -1,0 +1,108 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { describe, expect, it } from 'vitest';
+
+import { createFixtureBroker, fixtureAnswers } from '../../src/factory/dev/fixture-broker';
+import { readAccounts } from '../../src/net/factory/accounts';
+import { readChat } from '../../src/net/factory/chat';
+import { readMachines } from '../../src/net/factory/machines';
+import { showsRawId } from '../../src/net/factory/names';
+import { readProjects } from '../../src/net/factory/projects';
+import { loadSessions, loadSessionText, readSessions } from '../../src/net/factory/sessions';
+import { loadWaiting, readApprovalDetail, readWaiting } from '../../src/net/factory/waiting';
+import { readWork } from '../../src/net/factory/work';
+
+// The fixture broker the simulator screenshots use: its data is what the real parsers accept, and only a
+// development build can reach it.
+
+const NOW = Date.UTC(2026, 11, 11, 9, 41);
+const SRC = join(import.meta.dirname, '../../src');
+
+describe('the fixtures', () => {
+    const answers = fixtureAnswers(NOW);
+
+    it('are what the app reads from a broker, every list with something in it', () => {
+        expect(readWaiting(answers.waiting).items.map((item) => item.type)).toEqual([
+            'question',
+            'approval',
+            'question',
+            'result',
+        ]);
+        expect(readWork(answers.work).tasks.length).toBeGreaterThan(3);
+        expect(readAccounts(answers.accounts).accounts.map((account) => account.status)).toContain('limited');
+        expect(readSessions(answers.sessions).sessions.map((session) => session.state)).toEqual([
+            'needs-you',
+            'working',
+            'needs-you',
+            'idle',
+        ]);
+        const machines = readMachines(answers.live);
+        expect(machines.shown && machines.machines.map((machine) => machine.state)).toEqual([
+            'ok',
+            'ok',
+            'unreachable',
+        ]);
+        const projects = readProjects(answers.projects);
+        expect(projects.available && projects.projects.length).toBe(3);
+        expect(readApprovalDetail(answers.approval).id).toBe(41);
+        expect(readChat(answers.chat).questions).toHaveLength(1);
+    });
+
+    it('name things in words: no label, goal or name is an id', () => {
+        const words = [
+            ...readWaiting(answers.waiting).items.flatMap((item) => [item.label, item.goal, item.text]),
+            ...readSessions(answers.sessions).sessions.flatMap((session) => [session.name, session.label]),
+        ];
+        for (const word of words) {
+            expect(showsRawId(word), word).toBe(false);
+        }
+    });
+
+    it('count back from the moment asked', () => {
+        const later = readWaiting(fixtureAnswers(NOW + 60_000).waiting);
+        expect(later.now - later.items[0]!.at).toBe(4 * 60_000);
+    });
+});
+
+describe('the fixture broker', () => {
+    it("answers the app's own loads, and a route it lacks with 404", async () => {
+        const broker = createFixtureBroker(() => NOW);
+        expect((await loadWaiting(broker)).items).toHaveLength(4);
+        expect((await loadSessions(broker)).sessions).toHaveLength(4);
+        expect(await loadSessionText(broker, { id: 's-1' })).toContain('stack');
+        const missing = await broker.fetch('https://factory.example/api/nothing', {});
+        expect(missing.status).toBe(404);
+    });
+
+    it('takes every write and changes nothing', async () => {
+        const broker = createFixtureBroker(() => NOW);
+        const answer = await broker.fetch('https://factory.example/api/answer', { method: 'POST', body: '{}' });
+        expect(await answer.json()).toEqual({ ok: true });
+        expect((await loadWaiting(broker)).items).toHaveLength(4);
+    });
+});
+
+describe('reaching it', () => {
+    function sources(dir: string): string[] {
+        return readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
+            entry.isDirectory()
+                ? sources(join(dir, entry.name))
+                : /\.(ts|tsx)$/.test(entry.name)
+                  ? [join(dir, entry.name)]
+                  : [],
+        );
+    }
+
+    it('only app.tsx loads it, by a require behind __DEV__ and the fixture switch', () => {
+        const users = sources(SRC).filter(
+            (file) => !file.includes('/dev/') && readFileSync(file, 'utf8').includes('fixture-broker'),
+        );
+        expect(users.map((file) => file.slice(SRC.length + 1))).toEqual(['factory/app.tsx']);
+        const app = readFileSync(join(SRC, 'factory/app.tsx'), 'utf8');
+        expect(app).not.toMatch(/^import[^;]*fixture-broker/m);
+        expect(app).toMatch(
+            /__DEV__ && process\.env\.EXPO_PUBLIC_FACTORY_FIXTURE === '1'\s*\?[^:]*require\('\.\/dev\/fixture-broker'\)/,
+        );
+    });
+});
