@@ -10,7 +10,14 @@ import { useActionMenu } from '../screens/action-menu';
 import { Banner, GroupedCard, RowSeparator, ROW_INSET, Screen, Text } from '../ui';
 
 import { useConnection } from './connection';
-import { kindChoices, KIND_AUTO, PLACEMENT_NOTE, profileFolders } from './new-session-view';
+import {
+    currentChoices,
+    kindChoices,
+    KIND_AUTO,
+    PLACEMENT_NOTE,
+    profileFolders,
+    type StartChoices,
+} from './new-session-view';
 import { FactoryButton, FactoryField, PickerRow } from './phone-ui';
 import { DISCARD_SESSION, DISCARD_SESSION_QUESTION, newSessionLeave } from './sessions-view';
 import { useStart } from './use-start';
@@ -195,15 +202,12 @@ function Form({
     readonly ask: ActionMenu;
 }) {
     const profiles = list?.profiles ?? [];
-    const [profile, setProfile] = useState<string | null>(null);
-    const [cwd, setCwd] = useState<string | null>(null);
-    const [kind, setKind] = useState<string | null>(null);
+    const [chosen, setChosen] = useState<StartChoices>({ profile: null, folder: null, kind: null });
     const [goal, setGoal] = useState('');
     const { busy, problem, start } = useStart(connection, { started, done });
-    // The one profile there is, and the one folder it has used, are chosen already.
-    const chosenProfile = profile ?? (profiles.length === 1 ? (profiles[0]?.label ?? null) : null);
+    // Every choice is checked against the list as it reads now: a refresh can take any of them away.
+    const { profile: chosenProfile, cwd: chosenCwd, kind } = currentChoices(list, chosen);
     const folders = profileFolders(list, chosenProfile);
-    const chosenCwd = cwd ?? (folders.length === 1 ? (folders[0] ?? null) : null);
     const draft = goal.trim() !== '';
     useEffect(() => {
         onState({ draft, busy });
@@ -249,10 +253,7 @@ function Form({
                         pick(
                             'Profile',
                             profiles.map((candidate) => ({ name: candidate.label, label: candidate.label })),
-                            (name) => {
-                                setProfile(name);
-                                setCwd(null);
-                            },
+                            (name) => setChosen((was) => ({ ...was, profile: name, folder: null })),
                         )
                     }
                     testID="new-session-profile"
@@ -267,7 +268,10 @@ function Form({
                         pick(
                             'Folder',
                             folders.map((folder) => ({ name: folder, label: folder })),
-                            setCwd,
+                            (cwd) =>
+                                setChosen((was) =>
+                                    chosenProfile === null ? was : { ...was, folder: { profile: chosenProfile, cwd } },
+                                ),
                         )
                     }
                     testID="new-session-folder"
@@ -278,7 +282,11 @@ function Form({
                     value={kind ?? KIND_AUTO}
                     hint="Chooses how big a task the factory plans for."
                     disabled={busy || list === null}
-                    onPress={() => pick('Kind', kindChoices(list), (name) => setKind(name === KIND_AUTO ? null : name))}
+                    onPress={() =>
+                        pick('Kind', kindChoices(list), (name) =>
+                            setChosen((was) => ({ ...was, kind: name === KIND_AUTO ? null : name })),
+                        )
+                    }
                     testID="new-session-kind"
                 />
             </GroupedCard>

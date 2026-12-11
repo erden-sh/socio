@@ -2,7 +2,13 @@ import { createElement as h, type ReactNode } from 'react';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { KIND_AUTO, kindChoices, PLACEMENT_NOTE, profileFolders } from '../../src/factory/new-session-view';
+import {
+    currentChoices,
+    KIND_AUTO,
+    kindChoices,
+    PLACEMENT_NOTE,
+    profileFolders,
+} from '../../src/factory/new-session-view';
 import type { WorkList } from '../../src/net/factory/work';
 
 // New session's sheet (board N2): only the start route's fields, each a picker; Start in the sheet's
@@ -32,6 +38,25 @@ describe('what New session offers', () => {
         expect(kindChoices(null)).toEqual([{ name: KIND_AUTO, label: KIND_AUTO }]);
     });
 
+    it('drops a choice the list no longer has, and a folder chosen under another profile (Sol r1 on #250)', () => {
+        const only = (label: string, cwds: string[]) =>
+            ({ ...LIST, profiles: [{ label, cwds }] }) as unknown as WorkList;
+        const chosen = { profile: 'Ada', folder: { profile: 'Ada', cwd: '/home/ada/code/gates' }, kind: 'fix' };
+        expect(currentChoices(LIST, chosen)).toEqual({ profile: 'Ada', cwd: '/home/ada/code/gates', kind: 'fix' });
+        // Ada is gone: Bob, the one profile left, with his one folder, never Ada's.
+        expect(currentChoices(only('Bob', ['/home/bob/infra']), chosen)).toEqual({
+            profile: 'Bob',
+            cwd: '/home/bob/infra',
+            kind: 'fix',
+        });
+        expect(currentChoices(only('Bob', ['/a', '/b']), chosen).cwd).toBeNull();
+        // Ada stays but no longer has that folder.
+        expect(currentChoices(only('Ada', ['/home/ada/code/web', '/x']), chosen).cwd).toBeNull();
+        // A kind the broker dropped is Auto again.
+        expect(currentChoices({ ...LIST, kinds: ['feature'] } as unknown as WorkList, chosen).kind).toBeNull();
+        expect(currentChoices(null, chosen)).toEqual({ profile: null, cwd: null, kind: null });
+    });
+
     it("says where it runs in the broker's words, promising no account or machine", () => {
         expect(PLACEMENT_NOTE).toBe('The factory places it on an account with room.');
     });
@@ -50,9 +75,9 @@ vi.mock('../../src/net/factory/work', () => ({
     },
 }));
 const events: string[] = [];
-const work = { refresh: vi.fn(() => Promise.resolve()) };
+const work = { refresh: vi.fn(() => Promise.resolve()), list: LIST };
 vi.mock('../../src/factory/use-work', () => ({
-    useWork: () => ({ state: { kind: 'ready', list: LIST }, refresh: work.refresh }),
+    useWork: () => ({ state: { kind: 'ready', list: work.list }, refresh: work.refresh }),
 }));
 vi.mock('../../src/factory/connection', () => ({
     useConnection: () => ({ origin: 'https://factory.example', fetch: vi.fn(), headers: () => ({}) }),
@@ -118,6 +143,7 @@ describe("New session's sheet", () => {
         dispatched.length = 0;
         startAnswer.requests.length = 0;
         menu.request = null;
+        work.list = LIST;
         work.refresh.mockImplementation(() => {
             events.push('refresh');
             return Promise.resolve();
@@ -193,5 +219,25 @@ describe("New session's sheet", () => {
         ).toContain('That folder is not one this profile has used.');
         expect(dispatched).toEqual([]);
         expect(start(tree).props.busy).toBe(false);
+    });
+
+    it('never starts in a folder a refresh took from the profile (Sol r1 on #250)', () => {
+        work.list = {
+            ...LIST,
+            profiles: [{ label: 'Ada', cwds: ['/home/ada/code/web', '/home/ada/code/gates'] }],
+        } as unknown as WorkList;
+        const tree = render();
+        act(() => field(tree).props.onChangeText('Rebuild the docs index'));
+        choose(tree, 'new-session-folder', '/home/ada/code/gates');
+        expect(start(tree).props.disabled).toBe(false);
+        // A refresh: only Bob now, with two folders of his own.
+        work.list = {
+            ...LIST,
+            profiles: [{ label: 'Bob', cwds: ['/home/bob/infra', '/home/bob/site'] }],
+        } as unknown as WorkList;
+        act(() => tree.update(h(NewSessionSheet)));
+        expect(find(tree, 'picker-row', 'testID', 'new-session-profile').props.value).toBe('Bob');
+        expect(find(tree, 'picker-row', 'testID', 'new-session-folder').props.value).toBeNull();
+        expect(start(tree).props.disabled).toBe(true);
     });
 });
