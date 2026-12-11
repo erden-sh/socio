@@ -12,7 +12,7 @@ const MIN = 60_000;
 const HOUR = 60 * MIN;
 
 /** The fixtures at a moment, in the broker's own JSON. */
-export function fixtureAnswers(now: number): Readonly<Record<string, unknown>> {
+export function fixtureAnswers(now: number) {
     const waiting = {
         now,
         items: [
@@ -183,33 +183,92 @@ export function fixtureAnswers(now: number): Readonly<Record<string, unknown>> {
             },
         ],
     };
-    const approval = {
-        id: 41,
-        task: 't-bob-2',
-        tool: 'Bash',
-        cwd: '/home/bob/code/gates',
-        input: 'git push origin gates/arm64-images',
+    // Details by identity: one approval, one chat per task, one whole message per session.
+    const approvals = {
+        41: {
+            id: 41,
+            task: 't-bob-2',
+            tool: 'Bash',
+            cwd: '/home/bob/code/gates',
+            input: 'git push origin gates/arm64-images',
+        },
     };
-    const chat = {
-        task: 't-ada-1',
-        state: 'waiting',
-        goal: 'Ship the sign-in screen',
-        items: [
-            { id: 1, ts: now - 30 * MIN, kind: 'user', text: 'Ship the sign-in screen to TestFlight.' },
-            { id: 2, ts: now - 20 * MIN, kind: 'tool', name: 'Bash', input: 'gh run view 81277 --log-failed' },
-            {
-                id: 3,
-                ts: now - 5 * MIN,
-                kind: 'assistant',
-                text: "Main's ios-build is red: a signing step fails after the Xcode update. The stack branch builds clean.",
-            },
-        ],
-        approvals: [],
-        questions: [{ id: 'q-1', text: 'Build from the stack, or wait for main?' }],
-        last: 3,
-        more: false,
+    const chats: Record<string, unknown> = {
+        't-ada-1': chatOf(
+            't-ada-1',
+            'waiting',
+            'Ship the sign-in screen',
+            now,
+            [
+                ['user', 'Ship the sign-in screen to TestFlight.', 30],
+                ['tool', 'gh run view 81277 --log-failed', 20],
+                [
+                    'assistant',
+                    "Main's ios-build is red: a signing step fails after the Xcode update. The stack branch builds clean.",
+                    5,
+                ],
+            ],
+            [{ id: 'q-1', text: 'Build from the stack, or wait for main?' }],
+        ),
+        't-bob-2': chatOf(
+            't-bob-2',
+            'running',
+            'Move images to arm64',
+            now,
+            [
+                ['user', 'Move the gate images to arm64.', 50],
+                ['tool', 'docker buildx build --platform linux/arm64 .', 25],
+                ['assistant', 'The images build on arm64. Pushing the branch needs your approval.', 12],
+            ],
+            [],
+            [{ id: 41, text: 'Push 3 commits to example/plugins#31', more: false, expires_in: 40 * 60 }],
+        ),
+        't-alice-3': chatOf(
+            't-alice-3',
+            'waiting',
+            'Retire the old registry',
+            now,
+            [
+                ['user', 'Retire the old registry.', 60],
+                ['assistant', 'Everything moved to the new registry. Keep the v1 tags on the old one for 30 days?', 18],
+            ],
+            [{ id: 'q-2', text: 'Keep the v1 tags on the old registry for 30 days?' }],
+        ),
+        't-ada-5': chatOf('t-ada-5', 'parked', 'Draft the release notes', now, [
+            ['user', 'Draft the release notes for this week.', 90],
+            ['note', 'Parked: the account reached its 5-hour limit.', 40],
+        ]),
+        't-ada-4': chatOf('t-ada-4', 'done', 'Sign-in screen', now, [
+            ['user', 'Build the sign-in screen.', 180],
+            ['assistant', 'PR #227 is merged into main.', 12],
+        ]),
     };
-    return { waiting, work, accounts, sessions, live, projects, approval, chat };
+    const sessionTexts: Record<string, string> = {
+        's-1': 'Build from the stack, or wait for main? Main is 2 commits behind and CI is red on ios-build.',
+        's-2': 'Running the gate on the arm runner: 4 of 6 steps done.',
+        's-3': 'Keep the v1 tags on the old registry for 30 days? Everything else has moved.',
+        's-4': 'Parked until the 5-hour reset, in 47 minutes.',
+    };
+    return { waiting, work, accounts, sessions, live, projects, approvals, chats, sessionTexts };
+}
+
+type Line = readonly [kind: 'user' | 'assistant' | 'note' | 'tool', text: string, minutesAgo: number];
+
+/** A task's whole chat, its events numbered from 1. */
+function chatOf(
+    taskId: string,
+    state: string,
+    goal: string,
+    now: number,
+    lines: readonly Line[],
+    questions: readonly { id: string; text: string }[] = [],
+    approvals: readonly { id: number; text: string; more: boolean; expires_in: number }[] = [],
+) {
+    const items = lines.map(([kind, text, minutesAgo], index) => {
+        const at = { id: index + 1, ts: now - minutesAgo * MIN };
+        return kind === 'tool' ? { ...at, kind, name: 'Bash', input: text } : { ...at, kind, text };
+    });
+    return { task: taskId, state, goal, items, approvals, questions, last: items.length, more: false };
 }
 
 function task(
@@ -278,40 +337,66 @@ function session(
     return { id, name, label, account: accountName, state, since, text, more: false, reply: state === 'needs-you' };
 }
 
-/** Which fixture a request reads: the route, never the query, except the chat and session pages. */
-const ROUTES: Readonly<Record<string, string>> = {
+/** The lists, by route; details are found by the identity the request names. */
+const LISTS: Readonly<Record<string, 'waiting' | 'work' | 'accounts' | 'sessions' | 'live' | 'projects'>> = {
     '/api/waiting': 'waiting',
     '/api/work': 'work',
     '/api/accounts': 'accounts',
     '/api/sessions': 'sessions',
     '/api/live': 'live',
     '/api/projects': 'projects',
-    '/api/approval': 'approval',
-    '/api/chat': 'chat',
 };
+
+const NOT_FOUND = { error: 'not found' };
 
 function json(body: unknown, status = 200): Response {
     return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 }
 
-/** A connection whose every request answers from the fixtures, a moment later, the way a broker would. */
+/** A chat page: the events after the cursor, as the broker pages them. */
+function chatPage(chat: unknown, after: number) {
+    const page = chat as { items: readonly { id: number }[] };
+    return { ...page, items: page.items.filter((item) => item.id > after) };
+}
+
+/** What a request reads: a list by its route, a detail by its id (404 for an id the fixtures lack). */
+export function fixtureRead(answers: ReturnType<typeof fixtureAnswers>, url: URL): Response {
+    const list = LISTS[url.pathname];
+    if (list !== undefined) {
+        return json(answers[list]);
+    }
+    const query = url.searchParams;
+    switch (url.pathname) {
+        case '/api/approval': {
+            const found = (answers.approvals as Record<string, unknown>)[query.get('id') ?? ''];
+            return found === undefined ? json(NOT_FOUND, 404) : json(found);
+        }
+        case '/api/chat': {
+            const found = answers.chats[query.get('task') ?? ''];
+            return found === undefined ? json(NOT_FOUND, 404) : json(chatPage(found, Number(query.get('after') ?? 0)));
+        }
+        case '/api/session': {
+            const found = answers.sessionTexts[query.get('id') ?? ''];
+            return found === undefined ? json(NOT_FOUND, 404) : json({ text: found });
+        }
+        default:
+            return json(NOT_FOUND, 404);
+    }
+}
+
+/** What a write answers: success, changing nothing; a started task gets a new id. */
+export function fixtureWrite(url: URL): Response {
+    return url.pathname === '/api/start' ? json({ ok: true, task: 't-new-1' }) : json({ ok: true });
+}
+
+/** A connection whose every request answers from the fixtures, the way a broker would. */
 export function createFixtureBroker(clock: () => number = Date.now): BrokerConnection {
     return {
         origin: 'https://factory.example',
         headers: () => ({}),
         fetch: async (input, init) => {
             const url = new URL(input);
-            if ((init?.method ?? 'GET') === 'POST') {
-                return json({ ok: true });
-            }
-            const answers = fixtureAnswers(clock());
-            if (url.pathname === '/api/session') {
-                return json({
-                    text: 'Build from the stack, or wait for main? Main is 2 commits behind and CI is red.',
-                });
-            }
-            const key = ROUTES[url.pathname];
-            return key === undefined ? json({ error: 'not found' }, 404) : json(answers[key]);
+            return (init?.method ?? 'GET') === 'POST' ? fixtureWrite(url) : fixtureRead(fixtureAnswers(clock()), url);
         },
         // Nothing changes on its own, so there are no signals to send.
         changes: () => () => {},

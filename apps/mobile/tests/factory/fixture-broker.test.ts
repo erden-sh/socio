@@ -6,13 +6,25 @@ import { describe, expect, it } from 'vitest';
 import { parkedLine, windowLine } from '../../src/factory/accounts-view';
 import { createFixtureBroker, fixtureAnswers } from '../../src/factory/dev/fixture-broker';
 import { readAccounts } from '../../src/net/factory/accounts';
-import { readChat } from '../../src/net/factory/chat';
+import { loadChat, readChat, sendMessage } from '../../src/net/factory/chat';
 import { readMachines } from '../../src/net/factory/machines';
 import { showsRawId } from '../../src/net/factory/names';
 import { readProjects } from '../../src/net/factory/projects';
 import { loadSessions, loadSessionText, readSessions } from '../../src/net/factory/sessions';
-import { loadWaiting, readApprovalDetail, readWaiting } from '../../src/net/factory/waiting';
-import { readWork } from '../../src/net/factory/work';
+import {
+    acknowledgeResult,
+    answerQuestion,
+    BrokerError,
+    decideApproval,
+    loadApprovalDetail,
+    loadWaiting,
+    readApprovalDetail,
+    readWaiting,
+    type WaitingApproval,
+    type WaitingQuestion,
+    type WaitingResult,
+} from '../../src/net/factory/waiting';
+import { cancelTask, loadWork, readWork, startTask } from '../../src/net/factory/work';
 
 // The fixture broker the simulator screenshots use: its data is what the real parsers accept, and only a
 // development build can reach it.
@@ -46,11 +58,13 @@ describe('the fixtures', () => {
         ]);
         const projects = readProjects(answers.projects);
         expect(projects.available && projects.projects.length).toBe(3);
-        expect(readApprovalDetail(answers.approval).id).toBe(41);
+        expect(readApprovalDetail(answers.approvals[41]).id).toBe(41);
         const approval = readWaiting(answers.waiting).items.find((item) => item.type === 'approval');
         // Seconds, as the broker sends them: 40 minutes left, not 40,000.
         expect(approval?.type === 'approval' && approval.expiresIn).toBe(2400);
-        expect(readChat(answers.chat).questions).toHaveLength(1);
+        for (const chat of Object.values(answers.chats)) {
+            expect(readChat(chat).items.length).toBeGreaterThan(0);
+        }
     });
 
     it('name things in words: no label, goal or name is an id', () => {
@@ -93,11 +107,42 @@ describe('the fixture broker', () => {
         expect(missing.status).toBe(404);
     });
 
-    it('takes every write and changes nothing', async () => {
+    it("takes every write through the app's own calls, and changes nothing", async () => {
         const broker = createFixtureBroker(() => NOW);
-        const answer = await broker.fetch('https://factory.example/api/answer', { method: 'POST', body: '{}' });
-        expect(await answer.json()).toEqual({ ok: true });
+        const items = (await loadWaiting(broker)).items;
+        const question = items.find((item): item is WaitingQuestion => item.type === 'question')!;
+        const approval = items.find((item): item is WaitingApproval => item.type === 'approval')!;
+        const result = items.find((item): item is WaitingResult => item.type === 'result')!;
+        await answerQuestion(broker, question, 'Stack');
+        await decideApproval(broker, approval, 'allow');
+        await acknowledgeResult(broker, result);
+        await sendMessage(broker, 't-ada-1', 'Go on.');
+        const work = await loadWork(broker);
+        await cancelTask(broker, work.tasks[0]!);
+        expect(await startTask(broker, { profile: 'Ada', cwd: '/home/ada/code/web', goal: 'Try it' })).toBe('t-new-1');
         expect((await loadWaiting(broker)).items).toHaveLength(4);
+    });
+
+    it('answers each detail for the identity asked, and 404 for one it lacks', async () => {
+        const broker = createFixtureBroker(() => NOW);
+        const goals = await Promise.all(
+            (await loadWork(broker)).tasks.map(async (task) => [task.goal, (await loadChat(broker, task.id)).goal]),
+        );
+        for (const [listed, chatted] of goals) {
+            expect(chatted).toBe(listed);
+        }
+        const texts = await Promise.all(['s-1', 's-2', 's-3', 's-4'].map((id) => loadSessionText(broker, { id })));
+        expect(new Set(texts).size).toBe(4);
+        expect((await loadApprovalDetail(broker, 41)).input).toBe('git push origin gates/arm64-images');
+        await expect(loadApprovalDetail(broker, 99)).rejects.toBeInstanceOf(BrokerError);
+        await expect(loadSessionText(broker, { id: 's-9' })).rejects.toBeInstanceOf(BrokerError);
+        await expect(loadChat(broker, 't-none')).rejects.toBeInstanceOf(BrokerError);
+    });
+
+    it('pages a chat from its cursor', async () => {
+        const broker = createFixtureBroker(() => NOW);
+        expect((await loadChat(broker, 't-ada-1')).items.map((item) => item.id)).toEqual([1, 2, 3]);
+        expect((await loadChat(broker, 't-ada-1', 2)).items.map((item) => item.id)).toEqual([3]);
     });
 });
 

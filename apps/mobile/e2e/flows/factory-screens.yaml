@@ -9,14 +9,25 @@ name: factory-screens
 - clearState
 - runFlow: common/open.yaml
 - runFlow: common/dev-menu.yaml
+# Each capture waits for the fixtures' own words, so a screen still loading (or showing an error) never
+# passes as a picture: Waiting's approval only shows its command once its detail has loaded.
 - extendedWaitUntil:
-    visible: 'Waiting'
+    visible: 'git push origin gates/arm64-images'
     timeout: 120000
+- assertVisible: 'Retire the old registry'
 - waitForAnimationToEnd
 - takeScreenshot: 01-waiting
 - tapOn: 'Work'
+- extendedWaitUntil:
+    visible: 'Ship the sign-in screen'
+    timeout: 30000
+- assertVisible: 'Start a task'
 - waitForAnimationToEnd
 - takeScreenshot: 02-work
 - tapOn: 'Accounts'
+- extendedWaitUntil:
+    visible: '5-hour: 100% · resets in 47 min'
+    timeout: 30000
+- assertVisible: 'Claude main'
 - waitForAnimationToEnd
 - takeScreenshot: 03-accounts
