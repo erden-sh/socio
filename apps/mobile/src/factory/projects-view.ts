@@ -17,7 +17,7 @@ export const PROJECTS_UNAVAILABLE = "This factory doesn't keep projects yet.";
 export const PROJECT_GONE = "This project isn't in the factory's list anymore.";
 export const GOAL_GONE = "This goal isn't in the factory's list anymore.";
 export const NO_GOALS = 'No goals yet.';
-export const NO_GOAL_TASKS = 'No tasks yet.';
+export const NO_GOAL_TASKS = 'No tasks yet';
 
 const words = (text: string) => text.replaceAll('_', ' ');
 const capital = (text: string) => (text === '' ? text : text[0]!.toUpperCase() + text.slice(1));
