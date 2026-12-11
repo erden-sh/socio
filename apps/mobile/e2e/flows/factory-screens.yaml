@@ -58,8 +58,8 @@ name: factory-screens
 - takeScreenshot: 04-session
 # Sessions (S1): tasks and interactive sessions as one list. A row is one element for screen readers,
 # its words its label, so the flow matches a row's whole label and taps rows by id.
-- tapOn:
-    id: 'tab-sessions'
+# Native tabs don't expose their testID to Maestro: tap the tab by its label.
+- tapOn: 'Sessions'
 - extendedWaitUntil:
     visible: '.*Merge #245 now, or wait for the TestFlight build.*'
     timeout: 30000
