@@ -1,13 +1,14 @@
 import type { MenuAction } from '../chat/long-press';
 import type { AccountsList } from '../net/factory/accounts';
+import type { WaitingList } from '../net/factory/waiting';
 import type { WorkTask } from '../net/factory/work';
 
 import { windowLine } from './accounts-view';
+import { taskStateWord } from './sessions-view';
 import { ago } from './waiting-view';
-import { stateLine } from './work-view';
 
 // What a task's info sheet says (board S3), without React Native, so Node tests hold it. It shows only
-// what the broker records: the task's state, kind, account, profile, turns and last activity, and the
+// what the broker records: the task's state (in the Sessions list's words), kind, account, profile, turns and last activity, and the
 // account's own usage windows. The board's machine, pull request and this session's share of the
 // window have no record behind them yet, so they are left out rather than guessed.
 
@@ -28,8 +29,6 @@ export interface SessionInfo {
     readonly canStop: boolean;
 }
 
-const capital = (text: string) => (text === '' ? text : `${text[0]?.toUpperCase() ?? ''}${text.slice(1)}`);
-
 /** The account's windows: from the accounts list (with resets) when it names the account, else the task's own reading. */
 function usageLines(task: WorkTask, accounts: AccountsList | null): readonly string[] {
     const account = task.account === null ? undefined : accounts?.accounts.find((a) => a.account === task.account);
@@ -45,8 +44,13 @@ function usageLines(task: WorkTask, accounts: AccountsList | null): readonly str
     return [windowLine('5-hour', task.pct5h, null, 0), windowLine('Weekly', task.pct7d, null, 0)];
 }
 
-export function sessionInfo(task: WorkTask, accounts: AccountsList | null, now: number): SessionInfo {
-    const rows: InfoRow[] = [{ label: 'State', value: capital(stateLine(task)) }];
+export function sessionInfo(
+    task: WorkTask,
+    accounts: AccountsList | null,
+    waiting: WaitingList | null,
+    now: number,
+): SessionInfo {
+    const rows: InfoRow[] = [{ label: 'State', value: taskStateWord(task, waiting) }];
     if (task.kind !== null) {
         rows.push({ label: 'Kind', value: task.kind });
     }

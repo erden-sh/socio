@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { sessionInfo } from '../../src/factory/session-info-view';
 import type { AccountsList } from '../../src/net/factory/accounts';
+import type { WaitingList } from '../../src/net/factory/waiting';
 import type { WorkTask } from '../../src/net/factory/work';
 
 // A task's info sheet (board S3): what it says from the broker's records, and its Stop, which asks
@@ -49,11 +50,11 @@ const ACCOUNTS: AccountsList = {
 
 describe('sessionInfo', () => {
     it("lists the task's records and its account's windows with their resets", () => {
-        const info = sessionInfo(TASK, ACCOUNTS, NOW);
+        const info = sessionInfo(TASK, ACCOUNTS, null, NOW);
         expect(info.title).toBe('Ship the sign-in screen');
         expect(info.subtitle).toBe('Last activity 4 min ago');
         expect(info.rows).toEqual([
-            { label: 'State', value: 'Running' },
+            { label: 'State', value: 'Working' },
             { label: 'Kind', value: 'build' },
             { label: 'Account', value: 'Claude main' },
             { label: 'Profile', value: 'Main' },
@@ -65,31 +66,58 @@ describe('sessionInfo', () => {
     });
 
     it("falls back to the task's own reading, without resets, when the accounts list doesn't name the account", () => {
-        expect(sessionInfo({ ...TASK, account: 'Codex spare' }, ACCOUNTS, NOW).usage).toEqual([
+        expect(sessionInfo({ ...TASK, account: 'Codex spare' }, ACCOUNTS, null, NOW).usage).toEqual([
             '5-hour: 30%',
             'Weekly: 61%',
         ]);
-        expect(sessionInfo(TASK, null, NOW).usage).toEqual(['5-hour: 30%', 'Weekly: 61%']);
+        expect(sessionInfo(TASK, null, null, NOW).usage).toEqual(['5-hour: 30%', 'Weekly: 61%']);
     });
 
     it('shows no usage without an account or a reading, and says the account is not known', () => {
-        const none = sessionInfo({ ...TASK, account: null }, ACCOUNTS, NOW);
+        const none = sessionInfo({ ...TASK, account: null }, ACCOUNTS, null, NOW);
         expect(none.rows).toContainEqual({ label: 'Account', value: 'Not known' });
         expect(none.usageTitle).toBe(null);
         expect(none.usage).toEqual([]);
-        const unread = sessionInfo({ ...TASK, account: 'Codex spare', pct5h: null, pct7d: null }, ACCOUNTS, NOW);
+        const unread = sessionInfo({ ...TASK, account: 'Codex spare', pct5h: null, pct7d: null }, ACCOUNTS, null, NOW);
         expect(unread.usageTitle).toBe(null);
     });
 
     it('leaves out a kind the broker has none of, and Stop for a finished task', () => {
-        const done = sessionInfo({ ...TASK, kind: null, state: 'done', open: false }, ACCOUNTS, NOW);
+        const done = sessionInfo({ ...TASK, kind: null, state: 'done', open: false }, ACCOUNTS, null, NOW);
         expect(done.rows.map((row) => row.label)).toEqual(['State', 'Account', 'Profile', 'Turns']);
         expect(done.rows[0]).toEqual({ label: 'State', value: 'Done' });
         expect(done.canStop).toBe(false);
     });
 
+    it('says it waits on you, as its Sessions row does, while the Inbox has its question', () => {
+        const waiting = {
+            items: [
+                {
+                    type: 'question',
+                    task: 't-1',
+                    question: 'q-1',
+                    goal: TASK.goal,
+                    account: TASK.account,
+                    label: TASK.label,
+                    chat: true,
+                    text: 'Build from main?',
+                    more: false,
+                    at: NOW,
+                },
+            ],
+            sessions: [],
+            unreadable: 0,
+            now: NOW,
+        } as unknown as WaitingList;
+        expect(sessionInfo(TASK, null, waiting, NOW).rows[0]).toEqual({ label: 'State', value: 'Waiting on you' });
+        expect(sessionInfo({ ...TASK, id: 't-2' }, null, waiting, NOW).rows[0]).toEqual({
+            label: 'State',
+            value: 'Working',
+        });
+    });
+
     it('says why it waits', () => {
-        const waiting = sessionInfo({ ...TASK, state: 'waiting', waitReason: 'five_hour_limit' }, null, NOW);
+        const waiting = sessionInfo({ ...TASK, state: 'waiting', waitReason: 'five_hour_limit' }, null, null, NOW);
         expect(waiting.rows[0]).toEqual({ label: 'State', value: 'Waiting: five hour limit' });
     });
 });
@@ -109,6 +137,9 @@ vi.mock('../../src/factory/use-work', () => ({
         state: { kind: 'ready', list: { tasks: work.tasks, profiles: [], kinds: [] } },
         refresh: work.refresh,
     }),
+}));
+vi.mock('../../src/factory/use-waiting', () => ({
+    useWaiting: () => ({ state: { kind: 'loading' }, refresh: vi.fn() }),
 }));
 vi.mock('../../src/factory/use-accounts', () => ({
     useAccounts: () => ({ state: { kind: 'ready', list: ACCOUNTS }, refresh: vi.fn() }),

@@ -15,6 +15,7 @@ import { FactoryButton } from './phone-ui';
 import { SESSION_GONE, sessionInfo, STOP_SESSION, STOP_SESSION_QUESTION } from './session-info-view';
 import { SheetBody, SheetHead } from './sheet-parts';
 import { useAccounts } from './use-accounts';
+import { useWaiting } from './use-waiting';
 import { useWork } from './use-work';
 import { SIGN_IN_NEEDED } from './waiting-view';
 
@@ -40,6 +41,7 @@ function ConnectedInfo({ connection, task }: { readonly connection: BrokerConnec
     const navigation = useNavigation();
     const work = useWork(connection);
     const accounts = useAccounts(connection);
+    const waiting = useWaiting(connection);
     const ask = useActionMenu();
     const [busy, setBusy] = useState(false);
     const [problem, setProblem] = useState<string | null>(null);
@@ -58,7 +60,8 @@ function ConnectedInfo({ connection, task }: { readonly connection: BrokerConnec
         );
     }
     const accountList = accounts.state.kind === 'loading' ? null : accounts.state.list;
-    const info = sessionInfo(listed, accountList, Date.now());
+    const waitingList = waiting.state.kind === 'loading' ? null : waiting.state.list;
+    const info = sessionInfo(listed, accountList, waitingList, Date.now());
     const stop = async () => {
         setBusy(true);
         setProblem(null);
