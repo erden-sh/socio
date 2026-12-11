@@ -5,7 +5,15 @@ import { describe, expect, it } from 'vitest';
 
 import { fixtureAnswers } from '../../src/factory/dev/fixture-broker';
 import { inboxSections } from '../../src/factory/inbox-view';
-import { chatSubtitle, rowLabel, rowTime, sessionRows, WAITING_ON_YOU } from '../../src/factory/sessions-view';
+import {
+    attentionNote,
+    chatSubtitle,
+    newSessionLeave,
+    rowLabel,
+    rowTime,
+    sessionRows,
+    WAITING_ON_YOU,
+} from '../../src/factory/sessions-view';
 import { showsRawId } from '../../src/net/factory/names';
 import { type FactorySession, readSessions, replyToSession } from '../../src/net/factory/sessions';
 import { type BrokerConnection, readWaiting } from '../../src/net/factory/waiting';
@@ -72,6 +80,16 @@ describe('the Sessions list (S1)', () => {
         const both = sessionRows([task], [twin], null);
         expect(both.map((row) => row.key).sort()).toEqual([`session:${task.id}`, `task:${task.id}`]);
         expect(new Set(rows.map((row) => row.key)).size).toBe(rows.length);
+    });
+
+    it('keeps Stop for an open task whose chat the phone may not open, and only for it (Sol r1)', () => {
+        const hidden: WorkTask = { ...work.tasks[0]!, id: 't-hidden', chat: false, open: true };
+        const closedHidden: WorkTask = { ...hidden, id: 't-closed', open: false, state: 'done' };
+        const [open, closed] = sessionRows([hidden, closedHidden], null, null);
+        expect(open).toMatchObject({ key: 'task:t-hidden', target: null, stop: hidden });
+        expect(closed).toMatchObject({ key: 'task:t-closed', target: null, stop: null });
+        // A task with its chat keeps Stop in the chat's ⋯; a session has none.
+        expect(rows.every((row) => row.stop === null)).toBe(true);
     });
 
     it('leads a task to its chat, a session to its page, and a chat the phone may not open nowhere', () => {
@@ -142,8 +160,15 @@ describe('the screens', () => {
         expect(row).toMatch(/\n\s+accessible\n/);
         expect(row).toContain("accessibilityRole={onPress === null ? undefined : 'button'}");
         expect(row).toContain('accessibilityLabel={label}');
-        expect(source('sessions-screen.tsx')).toContain('<TapRow');
-        expect(source('sessions-screen.tsx')).not.toContain('<FactoryButton');
+        const screen = source('sessions-screen.tsx');
+        const tapRow = screen.slice(screen.indexOf('<TapRow'), screen.indexOf('</TapRow>'));
+        expect(tapRow).toContain('<RowBody');
+        expect(
+            source('sessions-screen.tsx').slice(
+                screen.indexOf('function RowBody'),
+                screen.indexOf('function StoppableRow'),
+            ),
+        ).not.toContain('<FactoryButton');
     });
 
     it('the chat keeps Stop (in ⋯) for an open task, now that the Work tab has gone', () => {
@@ -155,5 +180,58 @@ describe('the screens', () => {
 
     it('an interactive session says a reply was handed over, not read (the socket gives no receipt)', () => {
         expect(source('live-session-screen.tsx')).toContain("HANDED_OVER = 'Handed over.");
+    });
+});
+
+describe('what the list says it cannot know (Sol r1)', () => {
+    it('says a task may wait on you when the waiting list failed, or left items out, and nothing otherwise', () => {
+        expect(attentionNote({ kind: 'failed', message: 'The broker answered 502.', list: null })).toMatch(
+            /may be waiting on you/,
+        );
+        expect(attentionNote({ kind: 'ready', list: { ...waiting, unreadable: 1 } })).toMatch(/may be waiting on you/);
+        expect(attentionNote({ kind: 'failed', message: 'x', list: waiting })).toBe(null);
+        expect(attentionNote({ kind: 'ready', list: waiting })).toBe(null);
+        expect(attentionNote({ kind: 'loading' })).toBe(null);
+    });
+
+    it("the screen shows the waiting list's failure and waits for it before saying nothing runs", () => {
+        const screen = readFileSync(join(import.meta.dirname, '../../src/factory/sessions-screen.tsx'), 'utf8');
+        expect(screen).toContain('[work.state, sessions.state, waiting.state]');
+        expect(screen).toContain("waiting.state.kind !== 'loading'");
+        expect(screen).toContain('attentionNote(waiting.state)');
+    });
+});
+
+describe('New session on its way out (Sol r1)', () => {
+    const sheet = readFileSync(join(import.meta.dirname, '../../src/factory/new-session-sheet.tsx'), 'utf8');
+
+    it('goes when empty, asks with a draft, and stays while a start is out', () => {
+        expect(newSessionLeave({ draft: false, busy: false })).toBe('go');
+        expect(newSessionLeave({ draft: true, busy: false })).toBe('ask');
+        expect(newSessionLeave({ draft: true, busy: true })).toBe('wait');
+        expect(newSessionLeave({ draft: false, busy: true })).toBe('wait');
+    });
+
+    it('blocks removal unless it may go, lets its own replace through, and disables Cancel while starting', () => {
+        expect(sheet).toContain("usePreventRemove(leave !== 'go'");
+        expect(sheet).toContain("data.action.type === 'REPLACE'");
+        expect(sheet).toContain('disabled={form.busy}');
+    });
+
+    it('replaces only itself, in its own navigator, and only while it still shows', () => {
+        expect(sheet).toContain('source: route.key');
+        expect(sheet).toContain('target: state.key');
+        expect(sheet).toContain('state.routes.some((candidate) => candidate.key === route.key)');
+        expect(sheet).toContain('if (mounted.current)');
+    });
+});
+
+describe("an interactive session's page (Sol r1)", () => {
+    it('reads the whole message again on refresh and after a reply, and when the clipped text moves on', () => {
+        const page = readFileSync(join(import.meta.dirname, '../../src/factory/live-session-screen.tsx'), 'utf8');
+        expect(page).toContain('await Promise.all([refresh(), readText()])');
+        expect(page).toContain('usePullToRefresh(refreshAll)');
+        expect(page).toContain('done={refreshAll}');
+        expect(page).toContain('[readText, since, clipped]');
     });
 });

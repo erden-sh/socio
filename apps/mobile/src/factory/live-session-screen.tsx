@@ -1,5 +1,5 @@
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 
 import { useNativeBar } from '../navigation/native-bar';
@@ -40,24 +40,42 @@ function ConnectedSession({ connection, id }: { readonly connection: BrokerConne
     const row = session === null ? null : (sessionRows(null, [session], null)[0] ?? null);
     const [text, setText] = useState<string | null>(null);
     const [problem, setProblem] = useState<string | null>(null);
-    const since = session?.since ?? null;
-    useEffect(() => {
-        const abort = new AbortController();
-        loadSessionText(connection, { id }, abort.signal).then(
-            (whole) => {
-                setText(whole);
-                setProblem(null);
-            },
-            (error: unknown) => {
-                if (!abort.signal.aborted) {
-                    setProblem(error instanceof Error ? error.message : 'The factory could not be reached.');
-                }
-            },
+    const latest = useRef(0);
+    // The whole last message: read as the screen opens, when the session's state or clipped text moves
+    // on, on pull to refresh and after a reply. Only the newest read's answer counts.
+    const readText = useCallback(async () => {
+        latest.current += 1;
+        const mine = latest.current;
+        const outcome = await loadSessionText(connection, { id }).then(
+            (whole) => ({ whole, message: null }),
+            (error: unknown) => ({
+                whole: null,
+                message: error instanceof Error ? error.message : 'The factory could not be reached.',
+            }),
         );
-        return () => abort.abort();
-        // Read the whole message again when the session moves on (its state's time changes).
-    }, [connection, id, since]);
-    const refreshControl = usePullToRefresh(refresh);
+        if (mine !== latest.current) {
+            return;
+        }
+        if (outcome.whole !== null) {
+            setText(outcome.whole);
+        }
+        setProblem(outcome.message);
+    }, [connection, id]);
+    const since = session?.since ?? null;
+    const clipped = session?.text ?? null;
+    useEffect(() => {
+        void readText();
+    }, [readText, since, clipped]);
+    useEffect(
+        () => () => {
+            latest.current += 1; // a read still out answers no one
+        },
+        [],
+    );
+    const refreshAll = useCallback(async () => {
+        await Promise.all([refresh(), readText()]);
+    }, [refresh, readText]);
+    const refreshControl = usePullToRefresh(refreshAll);
     useNativeBar({ title: session?.name ?? 'Session' });
     return (
         <Screen testID="live-session-screen" edges={EDGES} refreshControl={refreshControl}>
@@ -75,7 +93,7 @@ function ConnectedSession({ connection, id }: { readonly connection: BrokerConne
             )}
             {problem === null ? null : <Banner tone="error">{problem}</Banner>}
             {session === null ? null : <Text>{text ?? session.text}</Text>}
-            {session?.reply === true ? <Reply connection={connection} session={session} done={refresh} /> : null}
+            {session?.reply === true ? <Reply connection={connection} session={session} done={refreshAll} /> : null}
         </Screen>
     );
 }

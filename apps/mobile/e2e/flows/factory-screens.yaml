@@ -119,7 +119,18 @@ name: factory-screens
     timeout: 15000
 - waitForAnimationToEnd
 - takeScreenshot: 05d-new-session
+# With a draft, Cancel asks before it discards (N5); Discard closes the sheet.
+- tapOn: 'What to do.*'
+- inputText: 'Rebuild the docs index'
 - tapOn: 'Cancel'
+- extendedWaitUntil:
+    visible: 'Discard this session before it starts?'
+    timeout: 10000
+- takeScreenshot: 05e-new-session-discard
+- tapOn: 'Discard'
+- extendedWaitUntil:
+    notVisible: 'Start a task'
+    timeout: 10000
 - waitForAnimationToEnd
 - tapOn: 'Accounts'
 - extendedWaitUntil:

@@ -1,6 +1,6 @@
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import { View } from 'react-native';
 
 import type { BrokerConnection } from '../net/factory/waiting';
@@ -107,11 +107,14 @@ export function StartTask({
     list,
     done,
     started,
+    onState,
 }: {
     readonly connection: BrokerConnection;
     readonly list: WorkList;
     readonly done: () => Promise<void>;
     readonly started?: (task: string) => void;
+    /** Hears whether the form holds a draft (what to do, typed) and whether a start is out. */
+    readonly onState?: (state: { readonly draft: boolean; readonly busy: boolean }) => void;
 }) {
     const [profile, setProfile] = useState<string | null>(
         list.profiles.length === 1 ? (list.profiles[0]?.label ?? null) : null,
@@ -121,6 +124,8 @@ export function StartTask({
     const [busy, setBusy] = useState(false);
     const [problem, setProblem] = useState<string | null>(null);
     const folders = list.profiles.find((candidate) => candidate.label === profile)?.cwds ?? [];
+    const draft = goal.trim() !== '';
+    useEffect(() => onState?.({ draft, busy }), [onState, draft, busy]);
     const missing = startProblem(profile, cwd, goal);
     const start = async () => {
         if (profile === null || cwd === null) {

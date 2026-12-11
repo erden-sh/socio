@@ -1,3 +1,5 @@
+import type { MenuAction } from '../chat/long-press';
+import type { ResourceState } from '../net/factory/resource';
 import type { FactorySession } from '../net/factory/sessions';
 import type { WaitingList } from '../net/factory/waiting';
 import type { WorkTask } from '../net/factory/work';
@@ -36,6 +38,11 @@ export interface SessionRow {
     /** When it last changed, in milliseconds since the epoch, or null. */
     readonly at: number | null;
     readonly target: RowTarget;
+    /**
+     * An open task whose chat the phone may not open: Stop goes on its row, since the chat's ⋯ (where
+     * Stop lives otherwise) can't be reached. Null for everything else.
+     */
+    readonly stop: WorkTask | null;
     /** 0 needs you, 1 working or parked, 2 the rest. */
     readonly rank: 0 | 1 | 2;
 }
@@ -63,6 +70,7 @@ function taskRow(task: WorkTask, asked: string | undefined): SessionRow {
         who: whoLine(task),
         at: task.updated,
         target: task.chat ? ({ kind: 'task', task: task.id } as const) : null,
+        stop: task.open && !task.chat ? task : null,
     };
     if (asked !== undefined) {
         return { ...base, state: WAITING_ON_YOU, tone: 'waiting', preview: asked, rank: 0 };
@@ -110,6 +118,7 @@ function sessionRow(session: FactorySession): SessionRow {
         preview: session.text === '' ? null : session.text,
         at: session.since,
         target: { kind: 'session', id: session.id },
+        stop: null,
     };
 }
 
@@ -155,3 +164,26 @@ export function chatSubtitle(task: WorkTask | null, state: string, waitingOnYou:
           : taskRow(task, undefined).state;
     return task?.account == null ? shown : `${shown} · ${task.account}`;
 }
+
+/**
+ * What the list says when it can't tell which tasks wait on you: the waiting list failed to read, or
+ * left items out. Without it, a task with a question would read as Working.
+ */
+export function attentionNote(waiting: ResourceState<WaitingList>): string | null {
+    if (waiting.kind === 'failed' && waiting.list === null) {
+        return "What waits on you couldn't be read, so a task here may be waiting on you without saying so.";
+    }
+    const list = waiting.kind === 'loading' ? null : waiting.list;
+    if (list !== null && list.unreadable > 0) {
+        return "Some of what waits on you couldn't be read, so a task here may be waiting on you without saying so.";
+    }
+    return null;
+}
+
+/** New session's sheet on its way out: go, ask first (a draft), or wait (a start is out). */
+export function newSessionLeave(form: { readonly draft: boolean; readonly busy: boolean }): 'go' | 'ask' | 'wait' {
+    return form.busy ? 'wait' : form.draft ? 'ask' : 'go';
+}
+
+export const DISCARD_SESSION_QUESTION = 'Discard this session before it starts?';
+export const DISCARD_SESSION: MenuAction = { name: 'discard', label: 'Discard', destructive: true };
