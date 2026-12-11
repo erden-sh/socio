@@ -1,0 +1,20 @@
+# The Factory app's screens against the fixture broker (src/factory/dev/fixture-broker.ts), one
+# screenshot per tab, for a pull request's pictures (mobile-plan/scripts/factory-sim-shots.sh runs it on
+# a Debug simulator build whose Metro sets EXPO_PUBLIC_FACTORY_FIXTURE=1). Each screen PR adds its own
+# steps here: what it changed, opened the way a person would.
+appId: ${APP_ID}
+name: factory-screens
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: 'Waiting'
+    timeout: 120000
+- waitForAnimationToEnd
+- takeScreenshot: 01-waiting
+- tapOn: 'Work'
+- waitForAnimationToEnd
+- takeScreenshot: 02-work
+- tapOn: 'Accounts'
+- waitForAnimationToEnd
+- takeScreenshot: 03-accounts
