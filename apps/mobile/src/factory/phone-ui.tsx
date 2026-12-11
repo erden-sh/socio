@@ -51,27 +51,22 @@ export function ShownText({
 }
 
 /**
- * A card a person taps to open (an Inbox item): the whole card is the target, 48 pt tall at least,
- * named for screen readers by `label`. Buttons inside it keep their own taps.
+ * A card a person taps to open (an Inbox item): the whole card is a target, 48 pt tall at least. It is
+ * not an element of its own for screen readers, which would hide everything inside it (its buttons
+ * included): a card holds a button that does the same, and that button is what VoiceOver reaches.
  */
 export function TapCard({
-    label,
-    hint,
     onPress,
     children,
     testID,
 }: {
-    readonly label: string;
-    readonly hint?: string;
     readonly onPress: () => void;
     readonly children: ReactNode;
     readonly testID?: string;
 }) {
     return (
         <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={label}
-            accessibilityHint={hint}
+            accessible={false}
             onPress={onPress}
             testID={testID}
             style={{ minHeight: TOUCH_TARGET_PT }}

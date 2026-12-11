@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { describe, expect, it } from 'vitest';
 
 import { fixtureAnswers } from '../../src/factory/dev/fixture-broker';
@@ -62,5 +65,18 @@ describe('the Inbox', () => {
         for (const line of lines) {
             expect(showsRawId(line), line).toBe(false);
         }
+    });
+});
+
+describe('a card for screen readers', () => {
+    const source = (file: string) => readFileSync(join(import.meta.dirname, '../../src/factory', file), 'utf8');
+
+    it('is not one element, which would hide its buttons; its button says which card it is', () => {
+        const card = source('phone-ui.tsx');
+        expect(card.slice(card.indexOf('export function TapCard'))).toContain('accessible={false}');
+        const inbox = source('inbox-screen.tsx');
+        const body = inbox.slice(inbox.indexOf('<TapCard'), inbox.indexOf('</TapCard>'));
+        expect(body).toContain('<FactoryButton');
+        expect(body).toContain('accessibilityHint={');
     });
 });

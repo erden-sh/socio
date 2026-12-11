@@ -124,12 +124,7 @@ function NeedsYouCard({
             : navigation.navigate('InboxAnswer', { task: item.task, question: item.question });
     const word = KIND_WORD[item.type];
     return (
-        <TapCard
-            label={`${word} from ${item.label}: ${item.text}`}
-            hint={item.type === 'approval' ? 'Opens the request to approve or deny' : 'Opens the question to answer'}
-            onPress={open}
-            testID={`inbox-${item.type}-${item.task}`}
-        >
+        <TapCard onPress={open} testID={`inbox-${item.type}-${item.task}`}>
             <View className="flex-row items-center gap-2">
                 <Text variant="footnote" weight="semibold" tone={item.type === 'approval' ? 'primary' : 'default'}>
                     {word}
@@ -148,6 +143,8 @@ function NeedsYouCard({
                 <FactoryButton
                     label={item.type === 'approval' ? 'Approve…' : 'Reply'}
                     variant={item.type === 'approval' ? 'tinted' : 'ghost'}
+                    // Several cards have a Reply: the hint says which one this is.
+                    accessibilityHint={`${word} from ${item.label}: ${item.text}`}
                     onPress={open}
                 />
             </View>
