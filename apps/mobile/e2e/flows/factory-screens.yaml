@@ -314,6 +314,16 @@ name: factory-screens
 # A question its task left open when it ended (the broker kept it open): the Inbox sets it apart with its
 # age and no Reply, and its chat says when it was asked and offers no reply box.
 - tapOn: 'Inbox'
+# The Inbox tab keeps the chat an earlier step opened: back to its list first.
+- repeat:
+    while:
+      notVisible: 'Needs you'
+    times: 4
+    commands:
+      - swipe:
+          start: 2%, 50%
+          end: 90%, 50%
+      - waitForAnimationToEnd
 - scrollUntilVisible:
     element:
       id: 'inbox-unanswered-question-t-ada-4'
