@@ -49,9 +49,12 @@ export function inboxBadge(sections: InboxSections): string | undefined {
     return count === 0 ? undefined : String(count);
 }
 
-/** Whether there is nothing at all to show. */
+/** Nothing waits, as far as the app can tell: nothing to show, and nothing it had to leave out. */
 export const inboxEmpty = (sections: InboxSections) =>
-    sections.needsYou.length === 0 && sections.sessions.length === 0 && sections.finished.length === 0;
+    sections.unreadable === 0 &&
+    sections.needsYou.length === 0 &&
+    sections.sessions.length === 0 &&
+    sections.finished.length === 0;
 
 /** A waiting session's state, in words: "Needs you", "Idle". */
 export function sessionStateWord(item: WaitingSession): string {
@@ -60,13 +63,17 @@ export function sessionStateWord(item: WaitingSession): string {
         : item.state.charAt(0).toUpperCase() + item.state.slice(1).replaceAll('-', ' ');
 }
 
-/** What the Inbox says when the broker sent items this app can't read. */
-export function unreadableLine(count: number): string | null {
+/** What the Inbox says when the broker sent items this app can't read, or null when it read them all. */
+export function unreadableLine(sections: InboxSections): string | null {
+    const count = sections.unreadable;
     if (count === 0) {
         return null;
     }
     const what = count === 1 ? 'One waiting item' : `${count} waiting items`;
-    return `${what} couldn't be read by this version of the app; the rest are here.`;
+    const shown = sections.needsYou.length + sections.sessions.length + sections.finished.length;
+    return shown === 0
+        ? `${what} couldn't be read by this version of the app. Update the app to see ${count === 1 ? 'it' : 'them'}.`
+        : `${what} couldn't be read by this version of the app; the rest are here.`;
 }
 
 /** A card's kind, in its word. */

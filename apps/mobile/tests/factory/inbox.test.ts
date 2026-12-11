@@ -45,20 +45,45 @@ describe('the Inbox', () => {
         expect(inboxBadge(inboxSections(finishedOnly))).toBe(undefined);
     });
 
-    it('shows a waiting interactive session among Needs you, newest first, and its state in words', () => {
-        const sections = inboxSections(list);
-        const cards = needsYouCards(sections);
+    it('puts waiting sessions among the tasks by time, not after them', () => {
+        const session = list.sessions[0]!;
+        const newest = Math.max(...list.items.map((item) => item.at));
+        const oldest = Math.min(...list.items.map((item) => item.at));
+        const mixed = inboxSections({
+            ...list,
+            sessions: [
+                { ...session, session: 's-new', name: 'newest-session', at: newest + 60_000 },
+                { ...session, session: 's-old', name: 'oldest-session', at: oldest - 60_000 },
+            ],
+        });
+        const cards = needsYouCards(mixed);
+        expect(cards[0]).toMatchObject({ type: 'session', name: 'newest-session' });
+        expect(cards.at(-1)).toMatchObject({ type: 'session', name: 'oldest-session' });
         expect(cards.map((card) => card.at)).toEqual([...cards.map((card) => card.at)].sort((a, b) => b - a));
-        const session = cards.find((card) => card.type === 'session');
-        expect(session).toMatchObject({ name: 'registry-cleanup', state: 'needs-you' });
-        expect(session?.type === 'session' ? sessionStateWord(session) : null).toBe('Needs you');
-        expect(inboxEmpty(sections)).toBe(false);
+        expect(sessionStateWord(session)).toBe('Needs you');
     });
 
-    it('says when it left out items it could not read, and nothing when there are none', () => {
-        expect(unreadableLine(0)).toBe(null);
-        expect(unreadableLine(1)).toMatch(/^One waiting item couldn't be read/);
-        expect(unreadableLine(2)).toMatch(/^2 waiting items/);
+    it('is not empty with only a waiting session, and badges it', () => {
+        const onlySession = inboxSections({ ...list, items: [] });
+        expect(onlySession.sessions).toHaveLength(1);
+        expect(inboxEmpty(onlySession)).toBe(false);
+        expect(inboxBadge(onlySession)).toBe('1');
+        expect(needsYouCards(onlySession)).toHaveLength(1);
+    });
+
+    it('never says nothing needs you when it left items out, and says what it could not read', () => {
+        const allUnreadable = inboxSections(readWaiting({ items: [{ type: 'poll' }], now: NOW }));
+        expect(allUnreadable.unreadable).toBe(1);
+        expect(inboxEmpty(allUnreadable)).toBe(false);
+        expect(unreadableLine(allUnreadable)).toBe(
+            "One waiting item couldn't be read by this version of the app. Update the app to see it.",
+        );
+        const some = inboxSections({ ...list, unreadable: 2 });
+        expect(unreadableLine(some)).toBe(
+            "2 waiting items couldn't be read by this version of the app; the rest are here.",
+        );
+        expect(unreadableLine(inboxSections(list))).toBe(null);
+        expect(inboxEmpty(inboxSections({ ...list, items: [], sessions: [] }))).toBe(true);
     });
 
     it('says ages the way a card corner does', () => {

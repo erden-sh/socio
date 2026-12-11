@@ -72,7 +72,7 @@ function ConnectedInbox({ connection }: { readonly connection: BrokerConnection 
     }, [navigation, badge]);
     const now = list?.now ?? Date.now();
     const cards = sections === null ? [] : needsYouCards(sections);
-    const unreadable = sections === null ? null : unreadableLine(sections.unreadable);
+    const unreadable = sections === null ? null : unreadableLine(sections);
     return (
         <Screen testID="inbox-screen" edges={EDGES} refreshControl={refreshControl}>
             {state.kind === 'failed' ? <Banner tone="error">{state.message}</Banner> : null}
