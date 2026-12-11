@@ -30,8 +30,8 @@ name: factory-screens
 - waitForAnimationToEnd
 - takeScreenshot: 02-answer-sheet
 # Typing: with the keyboard up, Send answer is still reachable; sending closes the sheet.
-# The input is named by its label (Field hides the label itself and names the input by it).
-- tapOn: 'Your answer'
+# The input reads as its label then its placeholder ("Your answer Write an answer…"); Maestro matches the whole text.
+- tapOn: 'Your answer.*'
 - inputText: 'Build from the stack, then wait for main to go green before the next one.'
 - waitForAnimationToEnd
 - assertVisible: 'Send answer'
