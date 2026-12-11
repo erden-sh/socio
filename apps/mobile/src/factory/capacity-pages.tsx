@@ -12,7 +12,6 @@ import {
     ACCOUNT_GONE,
     accountRows,
     findAccount,
-    gatesLine,
     limitNote,
     loadLine,
     loadPct,
@@ -45,7 +44,7 @@ import { useWork } from './use-work';
 // An account's page (board C2) and a machine's (C3), pushed in the Capacity tab. Each finds its item in
 // the live list, so one that left it says so. Only what the broker records: an account's windows with
 // their resets, what its park threshold means, what is parked on it and what runs on it; a machine's
-// state, load, memory and gates. The board's settings (Use for Auto, pinned projects, sign in again,
+// state, load, memory and gates (on the line under its name). The board's settings (Use for Auto, pinned projects, sign in again,
 // sessions at once, remove machine), an account's plan and machine, each session's share of a window,
 // and what runs on a machine have no record or route yet (memos/factory-ux/SCREENS-PLAN.md).
 
@@ -200,7 +199,6 @@ function ConnectedMachine({ connection, id }: { readonly connection: BrokerConne
     }
     const load = loadPct(machine);
     const memory = memoryPct(machine);
-    const gates = gatesLine(machine);
     const loadWords = loadLine(machine);
     return (
         <Screen testID="capacity-machine" edges={EDGES} refreshControl={refreshControl}>
@@ -231,12 +229,6 @@ function ConnectedMachine({ connection, id }: { readonly connection: BrokerConne
                     />
                 )}
             </View>
-            {gates === null ? null : (
-                <>
-                    <Text variant="section">Gates</Text>
-                    <Text>{gates}</Text>
-                </>
-            )}
         </Screen>
     );
 }

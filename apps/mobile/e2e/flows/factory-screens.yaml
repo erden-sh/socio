@@ -186,7 +186,7 @@ name: factory-screens
 - extendedWaitUntil:
     visible: 'Memory: .*'
     timeout: 15000
-- assertVisible: '1 gate running · 2 queued'
+- assertVisible: 'Online · Load 2.8 of 32 · 1 gate running · 2 queued'
 - waitForAnimationToEnd
 - takeScreenshot: 08-machine
 - swipe:
