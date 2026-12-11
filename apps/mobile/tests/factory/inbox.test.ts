@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
@@ -78,5 +78,16 @@ describe('a card for screen readers', () => {
         const body = inbox.slice(inbox.indexOf('<TapCard'), inbox.indexOf('</TapCard>'));
         expect(body).toContain('<FactoryButton');
         expect(body).toContain('accessibilityHint={');
+    });
+});
+
+describe("a screen's navigation", () => {
+    it('comes from useNavigation, never its props: React Navigation 8 passes a screen its route alone', () => {
+        const dir = join(import.meta.dirname, '../../src/factory');
+        for (const file of readdirSync(dir).filter((name) => name.endsWith('.tsx'))) {
+            const text = readFileSync(join(dir, file), 'utf8');
+            expect(text, file).not.toMatch(/\{\s*route,\s*navigation\s*\}/);
+            expect(text, file).not.toMatch(/ScreenProps<[^>]*>\['navigation'\]/);
+        }
     });
 });

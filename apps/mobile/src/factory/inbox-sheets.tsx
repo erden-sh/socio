@@ -1,4 +1,5 @@
-import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp, NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useEffect, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 
@@ -27,6 +28,8 @@ import { SIGN_IN_NEEDED, timeLeft } from './waiting-view';
 
 type AnswerProps = NativeStackScreenProps<InboxStack, 'InboxAnswer'>;
 type ApprovalProps = NativeStackScreenProps<InboxStack, 'InboxApproval'>;
+// A screen gets its route as a prop, never its navigation (React Navigation 8): that comes from the hook.
+type SheetNavigation = NativeStackNavigationProp<InboxStack>;
 
 /** One action at a time: a failure keeps the draft and says why. */
 function useAction() {
@@ -74,7 +77,7 @@ function SheetHead({ title, subtitle }: { readonly title: string; readonly subti
     );
 }
 
-export function AnswerSheet({ route, navigation }: AnswerProps) {
+export function AnswerSheet({ route }: Pick<AnswerProps, 'route'>) {
     const connection = useConnection();
     if (connection === null) {
         return (
@@ -83,10 +86,14 @@ export function AnswerSheet({ route, navigation }: AnswerProps) {
             </SheetBody>
         );
     }
-    return <ConnectedAnswer connection={connection} route={route} navigation={navigation} />;
+    return <ConnectedAnswer connection={connection} route={route} />;
 }
 
-function ConnectedAnswer({ connection, route, navigation }: AnswerProps & { readonly connection: BrokerConnection }) {
+function ConnectedAnswer({
+    connection,
+    route,
+}: Pick<AnswerProps, 'route'> & { readonly connection: BrokerConnection }) {
+    const navigation = useNavigation<SheetNavigation>();
     const { state, refresh } = useWaiting(connection);
     const list = state.kind === 'loading' ? null : state.list;
     const item = findQuestion(list, route.params.task, route.params.question);
@@ -135,18 +142,13 @@ function ConnectedAnswer({ connection, route, navigation }: AnswerProps & { read
                 disabled={reply.trim() === ''}
                 onPress={() => send(reply.trim())}
             />
-            {item.chat ? <OpenSession item={item} navigation={navigation} /> : null}
+            {item.chat ? <OpenSession item={item} /> : null}
         </SheetBody>
     );
 }
 
-function OpenSession({
-    item,
-    navigation,
-}: {
-    readonly item: WaitingQuestion | WaitingApproval;
-    readonly navigation: AnswerProps['navigation'] | ApprovalProps['navigation'];
-}) {
+function OpenSession({ item }: { readonly item: WaitingQuestion | WaitingApproval }) {
+    const navigation = useNavigation<SheetNavigation>();
     return (
         <FactoryButton
             label="Open session"
@@ -161,7 +163,7 @@ function OpenSession({
     );
 }
 
-export function ApprovalSheet({ route, navigation }: ApprovalProps) {
+export function ApprovalSheet({ route }: Pick<ApprovalProps, 'route'>) {
     const connection = useConnection();
     if (connection === null) {
         return (
@@ -170,7 +172,7 @@ export function ApprovalSheet({ route, navigation }: ApprovalProps) {
             </SheetBody>
         );
     }
-    return <ConnectedApproval connection={connection} route={route} navigation={navigation} />;
+    return <ConnectedApproval connection={connection} route={route} />;
 }
 
 type DetailState =
@@ -198,8 +200,8 @@ function useApprovalDetail(connection: BrokerConnection, id: number): DetailStat
 function ConnectedApproval({
     connection,
     route,
-    navigation,
-}: ApprovalProps & { readonly connection: BrokerConnection }) {
+}: Pick<ApprovalProps, 'route'> & { readonly connection: BrokerConnection }) {
+    const navigation = useNavigation<SheetNavigation>();
     const { state, refresh } = useWaiting(connection);
     const list = state.kind === 'loading' ? null : state.list;
     const item = findApproval(list, route.params.id);
@@ -265,7 +267,7 @@ function ConnectedApproval({
                     />
                 </View>
             </View>
-            {item.chat ? <OpenSession item={item} navigation={navigation} /> : null}
+            {item.chat ? <OpenSession item={item} /> : null}
         </SheetBody>
     );
 }
