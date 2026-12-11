@@ -9,6 +9,20 @@ name: factory-screens
 - clearState
 - runFlow: common/open.yaml
 - runFlow: common/dev-menu.yaml
+# A development client's tools button (the gear) floats over the bar's last button, where + and ⋯
+# sit; it can be dragged, so move it to the lower left. A release build has none.
+- runFlow:
+    when:
+      visible:
+        id: 'gearshape.fill'
+    commands:
+      # From the gear's place (top right, iPhone 17) to the left edge above the tab bar, clear of
+      # Back (top left) and of the cards' own buttons (right).
+      - swipe:
+          start: 91%, 10%
+          end: 6%, 72%
+          duration: 800
+      - waitForAnimationToEnd
 # Each capture waits for the fixtures' own words, so a screen still loading (or showing an error) never
 # passes as a picture: Waiting's approval only shows its command once its detail has loaded.
 # Inbox (I1): what needs you, newest first.
@@ -98,8 +112,8 @@ name: factory-screens
     end: 90%, 50%
 - waitForAnimationToEnd
 # + opens New session as a page sheet; for now it holds the start form.
-- tapOn:
-    id: 'sessions-new'
+# The bar's buttons go by their label on iOS (their identifier isn't exposed to Maestro).
+- tapOn: 'New session'
 - extendedWaitUntil:
     visible: 'Start a task'
     timeout: 15000
