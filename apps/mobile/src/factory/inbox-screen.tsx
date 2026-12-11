@@ -3,7 +3,13 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useEffect, useState } from 'react';
 import { View } from 'react-native';
 
-import { acknowledgeResult, type BrokerConnection, type WaitingResult } from '../net/factory/waiting';
+import {
+    acknowledgeResult,
+    acknowledgeSession,
+    type BrokerConnection,
+    type WaitingResult,
+    type WaitingSession,
+} from '../net/factory/waiting';
 import { Banner, Screen, Text, usePullToRefresh } from '../ui';
 
 import { useConnection } from './connection';
@@ -12,11 +18,15 @@ import {
     INBOX_EMPTY,
     INBOX_EMPTY_NEXT,
     inboxBadge,
+    inboxEmpty,
     inboxSections,
     KIND_WORD,
     type NeedsYou,
+    needsYouCards,
     questionKey,
+    sessionStateWord,
     shortAge,
+    unreadableLine,
 } from './inbox-view';
 import { FactoryButton, TapCard } from './phone-ui';
 import { useWaiting } from './use-waiting';
@@ -61,10 +71,13 @@ function ConnectedInbox({ connection }: { readonly connection: BrokerConnection 
         navigation.getParent()?.setOptions({ tabBarBadge: badge });
     }, [navigation, badge]);
     const now = list?.now ?? Date.now();
+    const cards = sections === null ? [] : needsYouCards(sections);
+    const unreadable = sections === null ? null : unreadableLine(sections.unreadable);
     return (
         <Screen testID="inbox-screen" edges={EDGES} refreshControl={refreshControl}>
             {state.kind === 'failed' ? <Banner tone="error">{state.message}</Banner> : null}
-            {sections !== null && sections.needsYou.length === 0 && sections.finished.length === 0 ? (
+            {unreadable === null ? null : <Banner tone="warning">{unreadable}</Banner>}
+            {sections !== null && inboxEmpty(sections) ? (
                 <View className="items-center gap-1 py-16" testID="inbox-empty">
                     <Text variant="title3" weight="semibold">
                         {INBOX_EMPTY}
@@ -74,17 +87,27 @@ function ConnectedInbox({ connection }: { readonly connection: BrokerConnection 
                     </Text>
                 </View>
             ) : null}
-            {sections !== null && sections.needsYou.length > 0 ? (
+            {cards.length > 0 ? (
                 <View className="gap-3">
                     <View className="flex-row items-baseline justify-between">
                         <Text variant="title3" weight="bold">
                             Needs you
                         </Text>
-                        <Text tone="muted">{String(sections.needsYou.length)}</Text>
+                        <Text tone="muted">{String(cards.length)}</Text>
                     </View>
-                    {sections.needsYou.map((item) => (
-                        <NeedsYouCard key={cardKey(item)} item={item} now={now} navigation={navigation} />
-                    ))}
+                    {cards.map((item) =>
+                        item.type === 'session' ? (
+                            <SessionCard
+                                key={`s:${item.session}:${item.rev}`}
+                                item={item}
+                                now={now}
+                                connection={connection}
+                                done={refresh}
+                            />
+                        ) : (
+                            <NeedsYouCard key={cardKey(item)} item={item} now={now} navigation={navigation} />
+                        ),
+                    )}
                 </View>
             ) : null}
             {sections !== null && sections.finished.length > 0 ? (
@@ -197,6 +220,67 @@ function FinishedRow({
             {problem === null ? null : <Banner tone="error">{problem}</Banner>}
             <View className="flex-row justify-end">
                 <FactoryButton label="Dismiss" variant="ghost" busy={busy} onPress={() => void dismiss()} />
+            </View>
+        </View>
+    );
+}
+
+/**
+ * An interactive session waiting on you (not a task: it has no question to answer here). Its last
+ * message, and Got it, which holds it out of the Inbox until its state changes. Replying comes with
+ * the Sessions tab's session page.
+ */
+function SessionCard({
+    item,
+    now,
+    connection,
+    done,
+}: {
+    readonly item: WaitingSession;
+    readonly now: number;
+    readonly connection: BrokerConnection;
+    readonly done: () => Promise<void>;
+}) {
+    const [busy, setBusy] = useState(false);
+    const [problem, setProblem] = useState<string | null>(null);
+    const acknowledge = async () => {
+        setBusy(true);
+        setProblem(null);
+        await acknowledgeSession(connection, item).catch((error: unknown) =>
+            setProblem(error instanceof Error ? error.message : 'That did not go through.'),
+        );
+        setBusy(false);
+        await done();
+    };
+    return (
+        <View className="gap-2 rounded-3xl border border-border bg-card p-4" testID={`inbox-session-${item.session}`}>
+            <View className="flex-row items-center gap-2">
+                <Text variant="footnote" weight="semibold">
+                    {KIND_WORD.session}
+                </Text>
+                <Text variant="footnote" tone="muted" numberOfLines={1} className="min-w-0 flex-1">
+                    {item.label}
+                </Text>
+                <Text variant="footnote" tone="muted">
+                    {shortAge(item.at, now)}
+                </Text>
+            </View>
+            <Text variant="row-title" numberOfLines={1}>
+                {item.name}
+            </Text>
+            <Text variant="meta" weight="semibold">
+                {sessionStateWord(item)}
+            </Text>
+            {item.text === '' ? null : <Text numberOfLines={4}>{item.text}</Text>}
+            {problem === null ? null : <Banner tone="error">{problem}</Banner>}
+            <View className="flex-row justify-end">
+                <FactoryButton
+                    label="Got it"
+                    variant="ghost"
+                    busy={busy}
+                    accessibilityHint={`Session ${item.name}: ${item.text}`}
+                    onPress={() => void acknowledge()}
+                />
             </View>
         </View>
     );

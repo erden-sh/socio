@@ -11,8 +11,12 @@ import {
     finishedLine,
     inboxBadge,
     inboxSections,
+    inboxEmpty,
+    needsYouCards,
+    sessionStateWord,
     shortAge,
     sheetSubtitle,
+    unreadableLine,
     submitThenClose,
 } from '../../src/factory/inbox-view';
 import { showsRawId } from '../../src/net/factory/names';
@@ -35,10 +39,26 @@ describe('the Inbox', () => {
     });
 
     it('badges the tab with how many need you, and nothing at zero', () => {
-        expect(inboxBadge(inboxSections(list))).toBe('3');
-        expect(
-            inboxBadge(inboxSections({ items: list.items.filter((item) => item.type === 'result'), now: NOW })),
-        ).toBe(undefined);
+        // Two questions, an approval and a waiting interactive session.
+        expect(inboxBadge(inboxSections(list))).toBe('4');
+        const finishedOnly = { ...list, items: list.items.filter((item) => item.type === 'result'), sessions: [] };
+        expect(inboxBadge(inboxSections(finishedOnly))).toBe(undefined);
+    });
+
+    it('shows a waiting interactive session among Needs you, newest first, and its state in words', () => {
+        const sections = inboxSections(list);
+        const cards = needsYouCards(sections);
+        expect(cards.map((card) => card.at)).toEqual([...cards.map((card) => card.at)].sort((a, b) => b - a));
+        const session = cards.find((card) => card.type === 'session');
+        expect(session).toMatchObject({ name: 'registry-cleanup', state: 'needs-you' });
+        expect(session?.type === 'session' ? sessionStateWord(session) : null).toBe('Needs you');
+        expect(inboxEmpty(sections)).toBe(false);
+    });
+
+    it('says when it left out items it could not read, and nothing when there are none', () => {
+        expect(unreadableLine(0)).toBe(null);
+        expect(unreadableLine(1)).toMatch(/^One waiting item couldn't be read/);
+        expect(unreadableLine(2)).toMatch(/^2 waiting items/);
     });
 
     it('says ages the way a card corner does', () => {

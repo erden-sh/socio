@@ -1,4 +1,10 @@
-import type { WaitingApproval, WaitingItem, WaitingList, WaitingQuestion, WaitingResult } from '../net/factory/waiting';
+import type {
+    WaitingApproval,
+    WaitingList,
+    WaitingQuestion,
+    WaitingResult,
+    WaitingSession,
+} from '../net/factory/waiting';
 
 import { ago } from './waiting-view';
 
@@ -12,26 +18,63 @@ export const INBOX_EMPTY_NEXT = 'Questions and approvals from your sessions show
 export type NeedsYou = WaitingQuestion | WaitingApproval;
 
 export interface InboxSections {
+    /** Questions and approvals: what waits on a task. */
     readonly needsYou: readonly NeedsYou[];
+    /** Interactive sessions waiting on the owner. */
+    readonly sessions: readonly WaitingSession[];
     readonly finished: readonly WaitingResult[];
+    /** Items the app could not read, left out. */
+    readonly unreadable: number;
 }
 
-const newestFirst = (a: WaitingItem, b: WaitingItem) => b.at - a.at;
+const newestFirst = (a: { readonly at: number }, b: { readonly at: number }) => b.at - a.at;
 
 export function inboxSections(list: WaitingList): InboxSections {
     return {
         needsYou: list.items.filter((item): item is NeedsYou => item.type !== 'result').sort(newestFirst),
+        sessions: [...list.sessions].sort(newestFirst),
         finished: list.items.filter((item): item is WaitingResult => item.type === 'result').sort(newestFirst),
+        unreadable: list.unreadable,
     };
+}
+
+/** Needs you as the Inbox shows it: tasks' questions and approvals and waiting sessions, newest first. */
+export function needsYouCards(sections: InboxSections): readonly (NeedsYou | WaitingSession)[] {
+    return [...sections.needsYou, ...sections.sessions].sort(newestFirst);
 }
 
 /** The tab's badge: how many need you, or none at zero. */
 export function inboxBadge(sections: InboxSections): string | undefined {
-    return sections.needsYou.length === 0 ? undefined : String(sections.needsYou.length);
+    const count = sections.needsYou.length + sections.sessions.length;
+    return count === 0 ? undefined : String(count);
+}
+
+/** Whether there is nothing at all to show. */
+export const inboxEmpty = (sections: InboxSections) =>
+    sections.needsYou.length === 0 && sections.sessions.length === 0 && sections.finished.length === 0;
+
+/** A waiting session's state, in words: "Needs you", "Idle". */
+export function sessionStateWord(item: WaitingSession): string {
+    return item.state === 'needs-you'
+        ? 'Needs you'
+        : item.state.charAt(0).toUpperCase() + item.state.slice(1).replaceAll('-', ' ');
+}
+
+/** What the Inbox says when the broker sent items this app can't read. */
+export function unreadableLine(count: number): string | null {
+    if (count === 0) {
+        return null;
+    }
+    const what = count === 1 ? 'One waiting item' : `${count} waiting items`;
+    return `${what} couldn't be read by this version of the app; the rest are here.`;
 }
 
 /** A card's kind, in its word. */
-export const KIND_WORD: Readonly<Record<NeedsYou['type'], string>> = { question: 'Question', approval: 'Approval' };
+export const KIND_WORD: Readonly<Record<NeedsYou['type'] | 'session', string>> = {
+    question: 'Question',
+    approval: 'Approval',
+    session: 'Session',
+};
 
 /** How long ago, as a card's corner says it: "4 min", "3 h", "now". */
 export function shortAge(at: number, now: number): string {

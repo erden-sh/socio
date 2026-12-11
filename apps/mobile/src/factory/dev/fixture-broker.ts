@@ -67,6 +67,21 @@ export function fixtureAnswers(now: number) {
                 more: false,
                 at: now - 12 * MIN,
             },
+            // An interactive session waiting on the owner, as broker.mjs builds it: no task, its
+            // name in `goal`, its state's time as `rev` and `at`.
+            {
+                type: 'session',
+                session: 's-3',
+                state: 'needs-you',
+                rev: now - 25 * MIN,
+                at: now - 25 * MIN,
+                goal: 'registry-cleanup',
+                account: 'Codex',
+                label: 'Alice · Registry',
+                chat: false,
+                text: 'Delete the 2019 tags too? Nothing has pulled them since March.',
+                more: false,
+            },
         ],
     };
     const work = {
