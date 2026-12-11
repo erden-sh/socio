@@ -125,7 +125,9 @@ export function StartTask({
     const [problem, setProblem] = useState<string | null>(null);
     const folders = list.profiles.find((candidate) => candidate.label === profile)?.cwds ?? [];
     const draft = goal.trim() !== '';
-    useEffect(() => onState?.({ draft, busy }), [onState, draft, busy]);
+    useEffect(() => {
+        onState?.({ draft, busy });
+    }, [onState, draft, busy]);
     const missing = startProblem(profile, cwd, goal);
     const start = async () => {
         if (profile === null || cwd === null) {
@@ -140,6 +142,12 @@ export function StartTask({
                 failure: error instanceof Error ? error.message : 'That did not go through.',
             }),
         );
+        // A start that went through hands over at once, before the form clears or the list is read
+        // again: a sheet holding this form stays put while busy, and must not be dismissible between
+        // the answer and the hand-over.
+        if (result.task !== null) {
+            started?.(result.task);
+        }
         if (result.failure === null) {
             setGoal('');
         } else {
@@ -147,9 +155,6 @@ export function StartTask({
         }
         setBusy(false);
         await done();
-        if (result.task !== null) {
-            started?.(result.task);
-        }
     };
     if (list.profiles.length === 0) {
         return null;
