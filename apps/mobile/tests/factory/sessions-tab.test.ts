@@ -189,7 +189,8 @@ describe('what the list says it cannot know (Sol r1)', () => {
             /may be waiting on you/,
         );
         expect(attentionNote({ kind: 'ready', list: { ...waiting, unreadable: 1 } })).toMatch(/may be waiting on you/);
-        expect(attentionNote({ kind: 'failed', message: 'x', list: waiting })).toBe(null);
+        // A failed read again: the last list may miss a question asked since (Sol r3 on #249).
+        expect(attentionNote({ kind: 'failed', message: 'x', list: waiting })).toMatch(/may have asked since/);
         expect(attentionNote({ kind: 'ready', list: waiting })).toBe(null);
         expect(attentionNote({ kind: 'loading' })).toBe(null);
     });

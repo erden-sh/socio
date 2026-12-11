@@ -142,6 +142,13 @@ describe("An account's page when a read fails", () => {
     });
     const page = () => render(h(AccountPage, { route: { params: { harness: 'claude', account: 'Main' } } } as never));
 
+    it('warns when what waits on you failed to read again, its last list kept (Sol r3)', () => {
+        states.waiting = { kind: 'failed', message: 'Waiting could not be read.', list: READY_WAITING.list };
+        const banners = texts(page(), 'banner');
+        expect(banners).toContain('Waiting could not be read.');
+        expect(banners.some((text) => text.includes('may have asked since'))).toBe(true);
+    });
+
     it('says nothing runs on it only when both lists answered', () => {
         expect(texts(page(), 'text')).toContain('Nothing runs on it now.');
         states.sessions = FAILED;

@@ -173,6 +173,10 @@ export function attentionNote(waiting: ResourceState<WaitingList>): string | nul
     if (waiting.kind === 'failed' && waiting.list === null) {
         return "What waits on you couldn't be read, so a task here may be waiting on you without saying so.";
     }
+    // A failed read again: the last list may miss a question asked since (Sol r3 on #249).
+    if (waiting.kind === 'failed') {
+        return "What waits on you couldn't be read again, so a task here may have asked since without saying so.";
+    }
     const list = waiting.kind === 'loading' ? null : waiting.list;
     if (list !== null && list.unreadable > 0) {
         return "Some of what waits on you couldn't be read, so a task here may be waiting on you without saying so.";
