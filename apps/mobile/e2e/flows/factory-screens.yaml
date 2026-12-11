@@ -81,6 +81,10 @@ name: factory-screens
     end: 90%, 50%
 - waitForAnimationToEnd
 # An interactive session: its whole last message and a reply.
+- scrollUntilVisible:
+    element:
+      id: 'sessions-session:s-4'
+    direction: DOWN
 - tapOn:
     id: 'sessions-session:s-4'
 - extendedWaitUntil:
