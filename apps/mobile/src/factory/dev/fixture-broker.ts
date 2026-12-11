@@ -187,7 +187,13 @@ export function fixtureAnswers(now: number) {
                 state: 'active',
                 goals: [
                     // Every task in view: its progress shows ("1 of 2 tasks done").
-                    { id: 'g-1', title: 'Ship the sign-in screen', state: 'doing', task_ids: ['t-ada-1', 't-ada-4'], hidden_tasks: 0 },
+                    {
+                        id: 'g-1',
+                        title: 'Ship the sign-in screen',
+                        state: 'doing',
+                        task_ids: ['t-ada-1', 't-ada-4'],
+                        hidden_tasks: 0,
+                    },
                     { id: 'g-2', title: 'Faster first load', state: 'open', task_ids: [] },
                     // A task finished long ago (not in the work list) and one not shared with this phone.
                     {

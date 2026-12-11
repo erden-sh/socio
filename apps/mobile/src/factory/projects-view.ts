@@ -10,7 +10,8 @@ import { sessionRows, WAITING_ON_YOU } from './sessions-view';
 // but only the latest finished ones (BROKER.md), and a goal may hold tasks this phone may not see
 // (`hidden_tasks`). So "6 of 8 tasks done" shows only when every one of the goal's tasks is in the work
 // list; otherwise the goal says how many tasks it has and how many of those in view are in progress,
-// with no bar. Only `done` counts as done: a failed or canceled task isn't.
+// with no bar. Only `done` counts as done: a failed or canceled task isn't. A broker that sends its own
+// per-goal `done` and `total` (optional fields, coming) is taken as it is, since it sees every task.
 
 export const NO_PROJECTS = 'No projects yet. They are added from the factory on a computer.';
 export const PROJECTS_UNAVAILABLE = "This factory doesn't keep projects yet.";
@@ -48,6 +49,19 @@ export function goalProgress(goal: Goal, work: WorkList | null): GoalProgress {
     const total = goal.taskIds.length + goal.hiddenTasks;
     const known = goalTasks(goal, work);
     const inProgress = known.filter((task) => task.open).length;
+    // The broker's own count, when it sends one, is the whole truth: it sees every task.
+    if (goal.counts !== null) {
+        const counts = goal.counts;
+        return counts.total === 0
+            ? { total: 0, done: null, inProgress, pct: null, line: NO_GOAL_TASKS }
+            : {
+                  total: counts.total,
+                  done: counts.done,
+                  inProgress,
+                  pct: Math.round((counts.done / counts.total) * 100),
+                  line: `${counts.done} of ${plural(counts.total, 'task', 'tasks')} done`,
+              };
+    }
     if (total === 0) {
         return { total, done: null, inProgress, pct: null, line: NO_GOAL_TASKS };
     }

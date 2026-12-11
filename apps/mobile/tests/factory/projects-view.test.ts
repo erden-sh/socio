@@ -46,6 +46,7 @@ const goal = (taskIds: string[], hiddenTasks = 0, state = 'doing', id = 'g-1'): 
     state,
     taskIds,
     hiddenTasks,
+    counts: null,
 });
 
 describe("a goal's progress", () => {
@@ -84,6 +85,21 @@ describe("a goal's progress", () => {
         });
         // No work list at all.
         expect(goalProgress(goal(['t-1']), null)).toMatchObject({ done: null, pct: null, line: '1 task' });
+    });
+
+    it("takes the broker's own counts when it sends them, tasks out of view or not", () => {
+        const list = work(task('t-2', 'running', true));
+        expect(goalProgress({ ...goal(['t-2', 't-9'], 3), counts: { done: 4, total: 6 } }, list)).toEqual({
+            total: 6,
+            done: 4,
+            inProgress: 1,
+            pct: 67,
+            line: '4 of 6 tasks done',
+        });
+        expect(goalProgress({ ...goal([]), counts: { done: 0, total: 0 } }, list)).toMatchObject({
+            pct: null,
+            line: NO_GOAL_TASKS,
+        });
     });
 
     it('says a goal with no tasks has none', () => {
