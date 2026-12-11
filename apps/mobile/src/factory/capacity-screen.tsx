@@ -23,6 +23,7 @@ import {
     workingTotal,
 } from './capacity-view';
 import { useConnection } from './connection';
+import { FailureBanners } from './failure-banners';
 import { Meter } from './meter';
 import { TapCard, TapRow } from './phone-ui';
 import { attentionNote } from './sessions-view';
@@ -78,18 +79,11 @@ function ConnectedCapacity({ connection }: { readonly connection: BrokerConnecti
     const machineAnswer = machines.state.kind === 'loading' ? null : machines.state.list;
     // A total rests only on lists that answered this time; each failed read says so (Sol r1 on #249).
     const working = workingTotal(work.state, sessions.state, waiting.state);
-    const problems = [accounts.state, machines.state, work.state, sessions.state, waiting.state].flatMap((state) =>
-        state.kind === 'failed' ? [state.message] : [],
-    );
     const attention = attentionNote(waiting.state);
     const now = accountList?.now ?? Date.now();
     return (
         <Screen testID="capacity-screen" edges={EDGES} refreshControl={refreshControl}>
-            {problems.map((message) => (
-                <Banner key={message} tone="error">
-                    {message}
-                </Banner>
-            ))}
+            <FailureBanners states={[accounts.state, machines.state, work.state, sessions.state, waiting.state]} />
             {attention === null ? null : <Banner tone="warning">{attention}</Banner>}
             <View className="flex-row gap-3">
                 <Stat

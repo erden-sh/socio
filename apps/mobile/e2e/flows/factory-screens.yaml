@@ -113,6 +113,22 @@ name: factory-screens
     start: 2%, 50%
     end: 90%, 50%
 - waitForAnimationToEnd
+# A parked task's chat says why and when it resumes (X4).
+- scrollUntilVisible:
+    element:
+      id: 'sessions-task:t-ada-5'
+    direction: DOWN
+- tapOn:
+    id: 'sessions-task:t-ada-5'
+- extendedWaitUntil:
+    visible: 'Parked: limit\. It resumes in .* min\.'
+    timeout: 30000
+- waitForAnimationToEnd
+- takeScreenshot: 05i-parked-chat
+- swipe:
+    start: 2%, 50%
+    end: 90%, 50%
+- waitForAnimationToEnd
 # An interactive session: its whole last message and a reply.
 - scrollUntilVisible:
     element:

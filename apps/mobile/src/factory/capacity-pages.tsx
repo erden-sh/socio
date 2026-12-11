@@ -35,6 +35,7 @@ import {
 } from './capacity-view';
 import type { FactoryStack } from './chat-screen';
 import { useConnection } from './connection';
+import { FailureBanners } from './failure-banners';
 import { Meter } from './meter';
 import { TapRow } from './phone-ui';
 import { RowBody } from './sessions-screen';
@@ -100,7 +101,7 @@ function ConnectedAccount({
     if (list === null || account === null) {
         return (
             <Screen testID="capacity-account" edges={EDGES} refreshControl={refreshControl}>
-                {accounts.state.kind === 'failed' ? <Banner tone="error">{accounts.state.message}</Banner> : null}
+                <FailureBanners states={[accounts.state]} />
                 {list === null ? null : <Text tone="muted">{ACCOUNT_GONE}</Text>}
             </Screen>
         );
@@ -111,9 +112,6 @@ function ConnectedAccount({
     const status = statusNote(account);
     const running = accountRunning(account, list.accounts, work.state, sessions.state, waiting.state);
     // Each read's failure, and what a failed read of what waits on you means (Sol r1 on #249).
-    const problems = [accounts.state, work.state, sessions.state, waiting.state].flatMap((state) =>
-        state.kind === 'failed' ? [state.message] : [],
-    );
     const attention = attentionNote(waiting.state);
     const open = (row: SessionRow) => {
         const target = row.target;
@@ -126,11 +124,7 @@ function ConnectedAccount({
     };
     return (
         <Screen testID="capacity-account" edges={EDGES} refreshControl={refreshControl}>
-            {problems.map((message) => (
-                <Banner key={message} tone="error">
-                    {message}
-                </Banner>
-            ))}
+            <FailureBanners states={[accounts.state, work.state, sessions.state, waiting.state]} />
             {attention === null ? null : <Banner tone="warning">{attention}</Banner>}
             <View className="gap-3 rounded-3xl border border-border bg-card p-4">
                 <View className="gap-0.5">
@@ -207,7 +201,7 @@ function ConnectedMachine({ connection, id }: { readonly connection: BrokerConne
     if (shown === null || machine === null) {
         return (
             <Screen testID="capacity-machine" edges={EDGES} refreshControl={refreshControl}>
-                {machines.state.kind === 'failed' ? <Banner tone="error">{machines.state.message}</Banner> : null}
+                <FailureBanners states={[machines.state]} />
                 {answer === null ? null : <Text tone="muted">{answer.shown ? MACHINE_GONE : NO_MACHINES}</Text>}
             </Screen>
         );
@@ -219,7 +213,7 @@ function ConnectedMachine({ connection, id }: { readonly connection: BrokerConne
     const memoryTone = meterTone(memory, 100);
     return (
         <Screen testID="capacity-machine" edges={EDGES} refreshControl={refreshControl}>
-            {machines.state.kind === 'failed' ? <Banner tone="error">{machines.state.message}</Banner> : null}
+            <FailureBanners states={[machines.state]} />
             <View className="gap-3 rounded-3xl border border-border bg-card p-4">
                 <View className="gap-0.5">
                     <Text variant="title">{machineName(machine)}</Text>

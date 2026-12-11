@@ -5,6 +5,7 @@ import {
     acknowledgeSession,
     answerQuestion,
     BrokerError,
+    BrokerUnreachableError,
     type BrokerConnection,
     decideApproval,
     loadApprovalDetail,
@@ -150,6 +151,25 @@ describe('the answers', () => {
         await expect(loadWaiting(conn)).rejects.toBeInstanceOf(BrokerError);
         const empty = connection(() => new Response('', { status: 200 }));
         await expect(answerQuestion(empty.conn, q, 'Yes')).rejects.toBeInstanceOf(BrokerError);
+    });
+
+    it('tells no answer at all apart from a refusal, so only that reads as offline (board X2)', async () => {
+        const offline: BrokerConnection = {
+            origin: 'https://factory.example',
+            headers: () => ({}),
+            fetch: () => Promise.reject(new TypeError('Network request failed')),
+        };
+        await expect(loadWaiting(offline)).rejects.toBeInstanceOf(BrokerUnreachableError);
+        const refused = connection(() => json({ error: 'broker error' }, 500));
+        const failure = await loadWaiting(refused.conn).catch((error: unknown) => error);
+        expect(failure).toBeInstanceOf(BrokerError);
+        expect(failure).not.toBeInstanceOf(BrokerUnreachableError);
+        // A read the screen canceled stays a cancel.
+        const controller = new AbortController();
+        controller.abort();
+        const abort = new DOMException('Aborted', 'AbortError');
+        const canceled: BrokerConnection = { ...offline, fetch: () => Promise.reject(abort) };
+        await expect(loadWaiting(canceled, controller.signal)).rejects.toBe(abort);
     });
 
     it('says the status when the answer is not the broker’s JSON (an Access page, say)', async () => {

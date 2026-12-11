@@ -13,6 +13,7 @@ import {
 import { Banner, Screen, Text, usePullToRefresh } from '../ui';
 
 import { useConnection } from './connection';
+import { FailureBanners } from './failure-banners';
 import {
     finishedLine,
     INBOX_EMPTY,
@@ -75,7 +76,7 @@ function ConnectedInbox({ connection }: { readonly connection: BrokerConnection 
     const unreadable = sections === null ? null : unreadableLine(sections);
     return (
         <Screen testID="inbox-screen" edges={EDGES} refreshControl={refreshControl}>
-            {state.kind === 'failed' ? <Banner tone="error">{state.message}</Banner> : null}
+            <FailureBanners states={[state]} />
             {unreadable === null ? null : <Banner tone="warning">{unreadable}</Banner>}
             {sections !== null && inboxEmpty(sections) ? (
                 <View className="items-center gap-1 py-16" testID="inbox-empty">

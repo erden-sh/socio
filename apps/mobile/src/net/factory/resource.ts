@@ -1,6 +1,6 @@
 import type { Change } from './bridge';
 import { debounced } from './debounce';
-import type { BrokerConnection } from './waiting';
+import { type BrokerConnection, BrokerUnreachableError } from './waiting';
 
 // One broker read the app keeps live: loaded when something starts watching it, read again on a timer
 // and when the broker's change signal names a type this resource cares about, and stopped when the last
@@ -12,8 +12,17 @@ import type { BrokerConnection } from './waiting';
 export type ResourceState<T> =
     | { readonly kind: 'loading' }
     | { readonly kind: 'ready'; readonly list: T }
-    /** The last read failed; `list` is the last one that didn't, or null. */
-    | { readonly kind: 'failed'; readonly message: string; readonly list: T | null };
+    /**
+     * The last read failed; `list` is the last one that didn't, or null, and `readAt` when it was read
+     * (this device's clock). `unreachable`: no answer at all, so the phone is offline or the factory down.
+     */
+    | {
+          readonly kind: 'failed';
+          readonly message: string;
+          readonly list: T | null;
+          readonly readAt?: number | null;
+          readonly unreachable?: boolean;
+      };
 
 /** A burst of signals (a task's events come in dozens) reads once, this long after the last. */
 export const CHANGE_DELAY_MS = 600;
@@ -41,6 +50,7 @@ export interface Resource<T> {
 export function createResource<T>(options: ResourceOptions<T>): Resource<T> {
     let state: ResourceState<T> = { kind: 'loading' };
     let last: T | null = null;
+    let lastAt: number | null = null;
     const listeners = new Set<() => void>();
     let stopWatching: (() => void) | null = null;
 
@@ -80,12 +90,19 @@ export function createResource<T>(options: ResourceOptions<T>): Resource<T> {
                     return;
                 }
                 last = value;
+                lastAt = Date.now();
                 set({ kind: 'ready', list: value });
             } catch (error) {
                 if (signal.aborted) {
                     return;
                 }
-                set({ kind: 'failed', message: error instanceof Error ? error.message : UNREACHABLE, list: last });
+                set({
+                    kind: 'failed',
+                    message: error instanceof Error ? error.message : UNREACHABLE,
+                    list: last,
+                    readAt: last === null ? null : lastAt,
+                    unreachable: error instanceof BrokerUnreachableError,
+                });
             } finally {
                 if (reading === entry) {
                     reading = null;
