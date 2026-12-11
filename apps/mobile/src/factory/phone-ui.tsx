@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { ScrollView } from 'react-native';
+import { Pressable, ScrollView, View } from 'react-native';
 
 import { Button, type ButtonProps, Field, type FieldProps, Text } from '../ui';
 
@@ -48,4 +48,31 @@ export function ShownText({
     readonly fallback: string;
 }) {
     return <Text {...props}>{shownText(value, fallback)}</Text>;
+}
+
+/**
+ * A card a person taps to open (an Inbox item): the whole card is a target, 48 pt tall at least. It is
+ * not an element of its own for screen readers, which would hide everything inside it (its buttons
+ * included): a card holds a button that does the same, and that button is what VoiceOver reaches.
+ */
+export function TapCard({
+    onPress,
+    children,
+    testID,
+}: {
+    readonly onPress: () => void;
+    readonly children: ReactNode;
+    readonly testID?: string;
+}) {
+    return (
+        <Pressable
+            accessible={false}
+            onPress={onPress}
+            testID={testID}
+            style={{ minHeight: TOUCH_TARGET_PT }}
+            className="rounded-3xl border border-border bg-card active:opacity-80"
+        >
+            <View className="gap-2 p-4">{children}</View>
+        </Pressable>
+    );
 }

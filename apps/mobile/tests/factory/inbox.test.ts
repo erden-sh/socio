@@ -1,0 +1,150 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { describe, expect, it, vi } from 'vitest';
+
+import { fixtureAnswers } from '../../src/factory/dev/fixture-broker';
+import {
+    ANSWERED,
+    findApproval,
+    findQuestion,
+    finishedLine,
+    inboxBadge,
+    inboxSections,
+    shortAge,
+    sheetSubtitle,
+    submitThenClose,
+} from '../../src/factory/inbox-view';
+import { showsRawId } from '../../src/net/factory/names';
+import { readWaiting } from '../../src/net/factory/waiting';
+
+// The Inbox's words and order (board I1–I3), on the fixture broker's list.
+
+const NOW = Date.UTC(2026, 11, 11, 9, 41);
+const list = readWaiting(fixtureAnswers(NOW).waiting);
+
+describe('the Inbox', () => {
+    it('puts what needs you first, newest first, and what finished after', () => {
+        const sections = inboxSections(list);
+        expect(sections.needsYou.map((item) => [item.type, shortAge(item.at, NOW)])).toEqual([
+            ['question', '4 min'],
+            ['approval', '12 min'],
+            ['question', '18 min'],
+        ]);
+        expect(sections.finished.map((item) => finishedLine(item))).toEqual(['Done · Ada · Web']);
+    });
+
+    it('badges the tab with how many need you, and nothing at zero', () => {
+        expect(inboxBadge(inboxSections(list))).toBe('3');
+        expect(
+            inboxBadge(inboxSections({ items: list.items.filter((item) => item.type === 'result'), now: NOW })),
+        ).toBe(undefined);
+    });
+
+    it('says ages the way a card corner does', () => {
+        expect(shortAge(NOW - 20_000, NOW)).toBe('now');
+        expect(shortAge(NOW - 3 * 3_600_000, NOW)).toBe('3 h');
+        const question = inboxSections(list).needsYou[0]!;
+        expect(sheetSubtitle(question, NOW)).toBe('Question · 4 min ago');
+    });
+
+    it("finds a sheet's item while it waits, and not once it has left the list", () => {
+        expect(findQuestion(list, 't-ada-1', 'q-1')?.text).toContain('Build from the stack');
+        expect(findApproval(list, 41)?.task).toBe('t-bob-2');
+        expect(findQuestion(list, 't-ada-1', 'q-gone')).toBe(null);
+        expect(findApproval(list, 99)).toBe(null);
+        expect(findQuestion(null, 't-ada-1', 'q-1')).toBe(null);
+        expect(ANSWERED).toBe('This was already answered.');
+    });
+
+    it('shows no id in any line it writes', () => {
+        const sections = inboxSections(list);
+        const lines = [
+            ...sections.needsYou.flatMap((item) => [item.label, item.text, sheetSubtitle(item, NOW)]),
+            ...sections.finished.map((item) => finishedLine(item)),
+        ];
+        for (const line of lines) {
+            expect(showsRawId(line), line).toBe(false);
+        }
+    });
+});
+
+describe('a card for screen readers', () => {
+    const source = (file: string) => readFileSync(join(import.meta.dirname, '../../src/factory', file), 'utf8');
+
+    it('is not one element, which would hide its buttons; its button says which card it is', () => {
+        const card = source('phone-ui.tsx');
+        expect(card.slice(card.indexOf('export function TapCard'))).toContain('accessible={false}');
+        const inbox = source('inbox-screen.tsx');
+        const body = inbox.slice(inbox.indexOf('<TapCard'), inbox.indexOf('</TapCard>'));
+        expect(body).toContain('<FactoryButton');
+        expect(body).toContain('accessibilityHint={');
+    });
+});
+
+describe("a screen's navigation", () => {
+    it('comes from useNavigation, never its props: React Navigation 8 passes a screen its route alone', () => {
+        const dir = join(import.meta.dirname, '../../src/factory');
+        for (const file of readdirSync(dir).filter((name) => name.endsWith('.tsx'))) {
+            const text = readFileSync(join(dir, file), 'utf8');
+            expect(text, file).not.toMatch(/\{\s*route,\s*navigation\s*\}/);
+            expect(text, file).not.toMatch(/ScreenProps<[^>]*>\['navigation'\]/);
+        }
+    });
+});
+
+describe("a sheet's action", () => {
+    function deferred() {
+        let settle: { resolve: () => void; reject: (error: Error) => void } | undefined;
+        const promise = new Promise<void>((resolve, reject) => {
+            settle = { resolve, reject };
+        });
+        return { promise, ...settle! };
+    }
+    function sheet() {
+        let focused = true;
+        return { isFocused: () => focused, goBack: vi.fn(), leave: () => (focused = false) };
+    }
+
+    it('closes the sheet when it succeeds while the sheet still shows', async () => {
+        const request = deferred();
+        const answer = sheet();
+        const after = vi.fn();
+        const done = submitThenClose(() => request.promise, answer, after);
+        request.resolve();
+        expect(await done).toBe(null);
+        expect(after).toHaveBeenCalledTimes(1);
+        expect(answer.goBack).toHaveBeenCalledTimes(1);
+    });
+
+    it('closes nothing when the person left the sheet (swiped it away, opened the session) while it was out', async () => {
+        for (const kind of ['answer', 'approval']) {
+            const request = deferred();
+            const open = sheet();
+            const after = vi.fn();
+            const done = submitThenClose(() => request.promise, open, after);
+            open.leave();
+            request.resolve();
+            expect(await done, kind).toBe(null);
+            // The list is still read again; no screen is closed.
+            expect(after, kind).toHaveBeenCalledTimes(1);
+            expect(open.goBack, kind).not.toHaveBeenCalled();
+        }
+    });
+
+    it('keeps the sheet open and says why when it fails', async () => {
+        const request = deferred();
+        const open = sheet();
+        const done = submitThenClose(() => request.promise, open);
+        request.reject(new Error('The broker answered 409.'));
+        expect(await done).toBe('The broker answered 409.');
+        expect(open.goBack).not.toHaveBeenCalled();
+    });
+
+    it('is how both sheets act, and their scroll makes room for the keyboard', () => {
+        const source = readFileSync(join(import.meta.dirname, '../../src/factory/inbox-sheets.tsx'), 'utf8');
+        expect(source).toContain('submitThenClose(action, sheet, after)');
+        expect(source.match(/useAction\(navigation\)/g)).toHaveLength(2);
+        expect(source).toContain('automaticallyAdjustKeyboardInsets');
+    });
+});

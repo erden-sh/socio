@@ -11,23 +11,62 @@ name: factory-screens
 - runFlow: common/dev-menu.yaml
 # Each capture waits for the fixtures' own words, so a screen still loading (or showing an error) never
 # passes as a picture: Waiting's approval only shows its command once its detail has loaded.
+# Inbox (I1): what needs you, newest first.
+- extendedWaitUntil:
+    visible: 'Needs you'
+    timeout: 120000
+- assertVisible: 'Keep the v1 tags on the old registry for 30 days?'
+- waitForAnimationToEnd
+- takeScreenshot: 01-inbox
+# The answer sheet (I2), from the newest question's Reply.
+- tapOn:
+    text: 'Reply'
+    index: 0
+# (A field's label is hidden from accessibility, which names the input by it: wait for the button.)
+- extendedWaitUntil:
+    visible: 'Send answer'
+    timeout: 30000
+- assertVisible: 'Question · 4 min ago'
+- waitForAnimationToEnd
+- takeScreenshot: 02-answer-sheet
+# Typing: with the keyboard up, Send answer is still reachable; sending closes the sheet.
+# The input reads as its label then its placeholder ("Your answer Write an answer…"); Maestro matches the whole text.
+- tapOn: 'Your answer.*'
+- inputText: 'Build from the stack, then wait for main to go green before the next one.'
+- waitForAnimationToEnd
+- assertVisible: 'Send answer'
+- takeScreenshot: 02b-answer-typing
+- tapOn: 'Send answer'
+- extendedWaitUntil:
+    notVisible: 'Send answer'
+    timeout: 15000
+- assertVisible: 'Needs you'
+# The approval sheet (I3): its command shows once the request's detail has loaded.
+- tapOn: 'Approve…'
 - extendedWaitUntil:
     visible: 'git push origin gates/arm64-images'
-    timeout: 120000
-- assertVisible: 'Retire the old registry'
+    timeout: 30000
+- assertVisible: 'Approve Bash?'
 - waitForAnimationToEnd
-- takeScreenshot: 01-waiting
+- takeScreenshot: 03-approval-sheet
+# The session at the message (I4), pushed in the Inbox tab.
+- tapOn: 'Open session'
+- extendedWaitUntil:
+    visible: 'The images build on arm64. Pushing the branch needs your approval.'
+    timeout: 30000
+- waitForAnimationToEnd
+- takeScreenshot: 04-session
 - tapOn: 'Work'
 - extendedWaitUntil:
     visible: 'Ship the sign-in screen'
     timeout: 30000
 - assertVisible: 'Start a task'
 - waitForAnimationToEnd
-- takeScreenshot: 02-work
+- takeScreenshot: 05-work
 - tapOn: 'Accounts'
 - extendedWaitUntil:
     visible: '5-hour: 100% · resets in 47 min'
     timeout: 30000
 - assertVisible: 'Claude main'
 - waitForAnimationToEnd
-- takeScreenshot: 03-accounts
+- takeScreenshot: 06-accounts

@@ -3,14 +3,16 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import type { ComponentType } from 'react';
 import { Platform } from 'react-native';
 
-import { onPlatform, tabRoot } from '../navigation/presets';
+import { onPlatform, page, type Preset, sheet, tabRoot } from '../navigation/presets';
 import { ScreenBoundary } from '../navigation/screen-boundary';
 import type { NativeTabIcon } from '../navigation/tabs';
 import { hasLiquidGlass } from '../ui';
 
 import { AccountsScreen } from './accounts-screen';
+import { ChatScreen } from './chat-screen';
+import { InboxScreen } from './inbox-screen';
+import { AnswerSheet, ApprovalSheet } from './inbox-sheets';
 import { FACTORY_TABS, factoryWayOut, type FactoryScreenId, type FactoryTab } from './tabs';
-import { WaitingScreen } from './waiting-screen';
 import { WorkScreen } from './work-screen';
 
 // The Factory app's native tab bar (iOS), built from the tab list in tabs.ts: the system draws it
@@ -18,9 +20,33 @@ import { WorkScreen } from './work-screen';
 // error boundary. A chat stays on the app's root stack (app.tsx), over the bar.
 
 const SCREENS: Readonly<Record<FactoryScreenId, ComponentType>> = {
-    waiting: WaitingScreen,
+    inbox: InboxScreen,
     work: WorkScreen,
     accounts: AccountsScreen,
+};
+
+const glass = () => hasLiquidGlass();
+
+/** The pages and sheets a tab's stack opens over its root, by the tab's screen. */
+interface TabRoute {
+    // oxlint-disable-next-line typescript/no-explicit-any -- each route's own params; the static config checks names, not props
+    readonly screen: ComponentType<any>;
+    readonly options: () => Preset;
+}
+
+const MORE: Readonly<Partial<Record<FactoryScreenId, Readonly<Record<string, TabRoute>>>>> = {
+    // Board I2–I4: the answer and approval sheets at the medium height, the session pushed in the tab.
+    inbox: {
+        InboxAnswer: { screen: AnswerSheet, options: () => onPlatform(sheet({ detent: 0.6 }), Platform.OS, glass()) },
+        InboxApproval: {
+            screen: ApprovalSheet,
+            options: () => onPlatform(sheet({ detent: 0.6 }), Platform.OS, glass()),
+        },
+        InboxSession: {
+            screen: ChatScreen,
+            options: () => onPlatform(page({ title: 'Session' }), Platform.OS, glass()),
+        },
+    },
 };
 
 function tabStack(tab: FactoryTab) {
@@ -32,6 +58,7 @@ function tabStack(tab: FactoryTab) {
                 screen: SCREENS[tab.screen],
                 options: () => onPlatform(tabRoot(tab.title), Platform.OS, hasLiquidGlass()),
             },
+            ...MORE[tab.screen],
         },
     });
 }
