@@ -132,9 +132,10 @@ export const NotificationsLive = Layer.mergeAll(
 ).pipe(Layer.provideMerge(NotificationServiceLive));
 
 /**
- * The pushes for approvals waiting for their person (`approvalPushes`): a
- * listener on the approvals, registered when the layer is built, over
- * `Notifier` and `NotificationsWorkspace`. The workspace's text policy and
+ * The pushes for approvals waiting for their person and settled
+ * (`approvalPushes`): listeners on the approvals, registered when the layer
+ * is built, over `Notifier`, `NotificationsWorkspace` and the service's
+ * ledger of each approval's pushes. The workspace's text policy and
  * the log are the composition's.
  */
 export const ApprovalPushesLive = (late: Pick<ApprovalPushSources, 'textShown' | 'log'>) =>
@@ -144,6 +145,7 @@ export const ApprovalPushesLive = (late: Pick<ApprovalPushSources, 'textShown' |
                 approvals: yield* Approvals,
                 notifier: yield* Notifier,
                 workspace: yield* NotificationsWorkspace,
+                ledger: (yield* NotificationsService).approvalPushes,
                 ...late,
             });
         }),

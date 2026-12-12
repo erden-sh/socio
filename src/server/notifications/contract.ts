@@ -112,6 +112,12 @@ export interface NotificationContentInput {
      * the workspace's policy keeps message text out of notifications.
      */
     hideText?: boolean;
+    /**
+     * The title holds no message text (a `titleOnly` one, such as "Sebas’s
+     * request expired"): private mode shows it as it is, with no body,
+     * instead of "<from> needs you".
+     */
+    safeTitle?: boolean;
 }
 
 // ── Notices ──────────────────────────────────────────────────────────────
@@ -187,6 +193,14 @@ export interface PersonNotice {
     hideText?: boolean;
     /** Only these channels (by id), of those the person turned on; all of them when not given. */
     channels?: readonly string[];
+    /** See `NotificationContentInput.safeTitle`. */
+    safeTitle?: boolean;
+    /**
+     * It replaces the earlier notification of its `tag` on the person's
+     * devices: sent to their channels whatever they are doing (looking at
+     * the chat included), never shown in the app.
+     */
+    replaces?: boolean;
 }
 
 // ── Presence ─────────────────────────────────────────────────────────────

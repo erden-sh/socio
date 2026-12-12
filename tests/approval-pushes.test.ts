@@ -5,19 +5,22 @@ import type { AddressInfo } from 'node:net';
 import ece from 'http_ece';
 import { afterEach, expect, it, vi } from 'vitest';
 
+import { sqliteData } from '@socio/data/open';
 import { APP_POLICY_DEFAULTS } from '@socio/shared/device-sign-in';
 import { dotAvatarPath } from '@socio/shared/mascot';
 import type { PushPayload } from '@socio/shared/notifications';
 import type { User } from '@socio/shared/types';
 
-import type { PendingListener } from '../src/server/approvals/contract.js';
+import type { PendingListener, ResolvedListener } from '../src/server/approvals/contract.js';
 import { MockAuthProvider } from '../src/server/auth/mock.js';
 import type { PlatformConfig } from '../src/server/composition/config.js';
 import { approvalPush, approvalPushes } from '../src/server/notifications/approval-pushes.js';
 import { render } from '../src/server/notifications/channel.js';
 import type { PersonNotice } from '../src/server/notifications/contract.js';
+import { sqliteNotificationRepositories } from '../src/server/notifications/infra/sqlite/index.js';
 
 import { englishT } from './helpers/server-text.js';
+import { testDatabase } from './helpers/test-database.js';
 import { makeTestRuntime } from './helpers/test-runtime.js';
 
 const SECRET = 'approval-pushes-test-secret-0123456789abcdef';
@@ -173,10 +176,105 @@ it('pushes a waiting approval to its person only, tagged and linked to the appro
             link: `/approvals/${outcome.id}`,
         },
     ]);
-    // Deciding it sends nothing more.
+    // Denying it replaces the push: the same tag and link, saying so.
     await f.platform.approvals.decide(outcome.id, 'alice', false);
+    await vi.waitFor(() => expect(f.received('alice')).toHaveLength(2));
+    expect(f.received('alice')[1]).toEqual({
+        kind: 'message',
+        title: `You denied ${f.dot.name}’s request`,
+        body: SUMMARY,
+        link: `/approvals/${outcome.id}`,
+        icon: `${ORIGIN}${dotAvatarPath(f.dot)}`,
+        tag: `approval:${outcome.id}`,
+    });
+    expect(f.push.pushes[1]!.headers.topic).toBe(f.push.pushes[0]!.headers.topic);
     await settle();
-    expect(f.push.pushes).toHaveLength(1);
+    expect(f.push.pushes).toHaveLength(2);
+    expect(f.received('bob')).toEqual([]);
+});
+
+it('replaces the push when the request is approved, even from the chat that asked', async () => {
+    const f = await setup();
+    const outcome = await f.ask();
+    await vi.waitFor(() => expect(f.received('alice')).toHaveLength(1));
+    // The person opens the chat on the computer and approves there: the
+    // phone's push is replaced all the same.
+    const alice = await f.as('alice');
+    await alice('/api/state', { headers: { 'X-CB-Presence': `tab-aaaaaaaa /chats/${f.thread.id}` } });
+    expect((await f.platform.approvals.decide(outcome.id, 'alice', true)).status).toBe('approved');
+    await vi.waitFor(() => expect(f.received('alice')).toHaveLength(2));
+    expect(f.received('alice')[1]).toMatchObject({
+        title: `You approved ${f.dot.name}’s request`,
+        body: SUMMARY,
+        link: `/approvals/${outcome.id}`,
+        tag: `approval:${outcome.id}`,
+    });
+    // Not a toast in the app: it only replaces the push.
+    const toasts = f.workspace.db.prepare('SELECT COUNT(*) AS n FROM notification_in_app').get() as { n: number };
+    expect(toasts.n).toBe(0);
+    // Deciding again is refused and sends nothing more.
+    await expect(f.platform.approvals.decide(outcome.id, 'alice', false)).rejects.toThrow();
+    await settle();
+    expect(f.push.pushes).toHaveLength(2);
+});
+
+it('replaces the push when the request expires, and when its socio is deleted', async () => {
+    const f = await setup();
+    const first = await f.ask();
+    await vi.waitFor(() => expect(f.received('alice')).toHaveLength(1));
+    expect(await f.platform.approvals.expire(Date.now() + 8 * 86_400_000)).toBe(1);
+    await vi.waitFor(() => expect(f.received('alice')).toHaveLength(2));
+    expect(f.received('alice')[1]).toMatchObject({
+        title: `${f.dot.name}’s request expired`,
+        body: SUMMARY,
+        tag: `approval:${first.id}`,
+    });
+    // A later sweep finds nothing to expire, and sends nothing.
+    expect(await f.platform.approvals.expire(Date.now() + 9 * 86_400_000)).toBe(0);
+    await settle();
+    expect(f.push.pushes).toHaveLength(2);
+});
+
+it('sends no settled push when the waiting one never went out', async () => {
+    const f = await setup();
+    // Looking at the chat that asked: its card is there, no push.
+    const alice = await f.as('alice');
+    await alice('/api/state', { headers: { 'X-CB-Presence': `tab-aaaaaaaa /chats/${f.thread.id}` } });
+    const seen = await f.ask();
+    await settle();
+    await f.platform.approvals.decide(seen.id, 'alice', true);
+    await settle();
+    expect(f.push.pushes).toHaveLength(0);
+    // Decided by a bypass: it never waited.
+    await f.platform.approvals.setPolicy('alice', f.dot.id, 'test.dataset', 'bypass');
+    expect((await f.ask({ summary: 'Create dataset “Costs”' })).status).toBe('approved');
+    await settle();
+    expect(f.push.pushes).toHaveLength(0);
+});
+
+it('sends each push once with a second listener on the same data (a restart, a second runtime)', async () => {
+    const f = await setup();
+    // The same listeners again over the same tables, as a second runtime
+    // sharing the database would register them.
+    approvalPushes({
+        approvals: f.platform.approvals,
+        notifier: f.platform.notifications,
+        workspace: { isDeactivated: () => false, dot: (id) => f.workspace.dot(id) },
+        ledger: f.platform.notifications.approvalPushes,
+        textShown: () => true,
+        log: () => {},
+    });
+    const outcome = await f.ask();
+    await vi.waitFor(() => expect(f.received('alice')).toHaveLength(1));
+    await settle();
+    expect(f.received('alice')).toHaveLength(1);
+    await f.platform.approvals.decide(outcome.id, 'alice', true);
+    await vi.waitFor(() => expect(f.received('alice')).toHaveLength(2));
+    await settle();
+    expect(f.received('alice').map((payload) => payload.title)).toEqual([
+        `${f.dot.name} needs your approval`,
+        `You approved ${f.dot.name}’s request`,
+    ]);
 });
 
 it('sends one push per approval: none for a bypass, none for a request answered with the waiting one', async () => {
@@ -220,6 +318,15 @@ it('keeps the request’s words out when the person chose private notifications'
         tag: `approval:${outcome.id}`,
     });
     expect(JSON.stringify(payload)).not.toMatch(/Prices|dataset|approval needed|needs your approval/i);
+    // The settled push says only how: no request text.
+    await f.platform.approvals.decide(outcome.id, 'alice', false);
+    await vi.waitFor(() => expect(f.received('alice')).toHaveLength(2));
+    expect(f.received('alice')[1]).toMatchObject({
+        title: `You denied ${f.dot.name}’s request`,
+        body: '',
+        tag: `approval:${outcome.id}`,
+    });
+    expect(JSON.stringify(f.received('alice')[1])).not.toMatch(/Prices|dataset/i);
 });
 
 it('follows the workspace’s notification text policy: the admin’s choice over the server’s', async () => {
@@ -265,33 +372,66 @@ it('never fails or holds up the request when the push fails', async () => {
     await settle();
     // Still waiting for the person, and decided as usual.
     expect((await f.platform.approvals.get(outcome.id, 'alice')).status).toBe('pending');
+    const tried = f.push.pushes.length;
     expect((await f.platform.approvals.decide(outcome.id, 'alice', true)).status).toBe('approved');
+    // The waiting push never arrived: nothing to replace.
+    await settle();
+    expect(f.push.pushes).toHaveLength(tried);
 });
 
 // ── The listener alone ──────────────────────────────────────────────────
 
 const VIEW = { id: 'ap-1', dotId: 'dot-1', dotName: 'Sebas', summary: SUMMARY };
 
-function listener(options: { deactivated?: boolean; textShown?: boolean; fail?: boolean } = {}) {
+function listener(
+    options: {
+        deactivated?: boolean;
+        textShown?: boolean;
+        fail?: boolean;
+        /** Holds each send until released. */
+        hold?: boolean;
+    } = {},
+) {
     let pending: PendingListener | undefined;
+    let resolved: ResolvedListener | undefined;
     const sent: PersonNotice[] = [];
+    const held: Array<() => void> = [];
+    let failing = options.fail ?? false;
     const log = vi.fn();
+    const db = testDatabase();
+    cleanup.push(() => db.close());
     approvalPushes({
-        approvals: { onPending: (next) => (pending = next) },
+        approvals: { onPending: (next) => (pending = next), onResolved: (next) => (resolved = next) },
         notifier: {
             notifyPerson: async (notice) => {
-                if (options.fail) {
+                if (failing) {
                     throw new Error('push relay down');
                 }
+                if (options.hold) {
+                    await new Promise<void>((resolve) => held.push(resolve));
+                }
                 sent.push(notice);
-                return { presence: 'away', channels: [] };
+                return { presence: 'away', channels: [{ channel: 'push', sent: 1, failed: 0 }] };
             },
         },
         workspace: { isDeactivated: () => options.deactivated ?? false, dot: () => undefined },
+        ledger: sqliteNotificationRepositories(sqliteData(db)).approvalPushes,
         textShown: () => options.textShown ?? true,
         log,
     });
-    return { fire: (view = VIEW) => pending!(view as never, { userId: 'alice', threadId: 'chat-1' }), sent, log };
+    return {
+        fire: (view = VIEW) => pending!(view as never, { userId: 'alice', threadId: 'chat-1' }),
+        settle: (status: 'approved' | 'denied' | 'expired', view = VIEW) =>
+            resolved!(
+                { id: view.id, userId: 'alice', dotId: view.dotId, summary: view.summary, threadId: 'chat-1' },
+                { status, by: status === 'expired' ? 'platform' : 'alice', at: 1 },
+            ),
+        release: () => held.splice(0).forEach((go) => go()),
+        breakIt: () => (failing = true),
+        held,
+        sent,
+        log,
+    };
 }
 
 it('sends on a later turn, never inside the request, and only logs a failure', async () => {
@@ -331,6 +471,51 @@ it('tells only the person the request waits for, and nobody who was deactivated'
     gone.fire();
     await settle();
     expect(gone.sent).toEqual([]);
+});
+
+it('replaces a push that was on its way when its request was settled, once it went out', async () => {
+    const slow = listener({ hold: true });
+    slow.fire();
+    await vi.waitFor(() => expect(slow.held).toHaveLength(1));
+    // Denied on the computer while the phone's push is still being sent.
+    slow.settle('denied');
+    await settle();
+    expect(slow.sent).toEqual([]);
+    slow.release();
+    await vi.waitFor(() => expect(slow.held).toHaveLength(1));
+    slow.release();
+    await vi.waitFor(() => expect(slow.sent).toHaveLength(2));
+    expect(slow.sent.map((notice) => [notice.trigger, notice.tag, notice.path])).toEqual([
+        ['approval_requested', 'approval:ap-1', '/approvals/ap-1'],
+        ['approval_resolved', 'approval:ap-1', '/approvals/ap-1'],
+    ]);
+    expect(slow.sent[1]).toMatchObject({ replaces: true, safeTitle: true, titleOnly: true, channels: ['push'] });
+    const title = slow.sent[1]!.title;
+    expect(typeof title === 'string' ? title : title(englishT)).toBe('You denied Sebas’s request');
+});
+
+it('sends no waiting push for a request settled before its push was claimed', async () => {
+    const late = listener();
+    // Both heard in one turn: the settling claims first.
+    late.settle('expired');
+    late.fire();
+    await settle();
+    expect(late.sent).toEqual([]);
+});
+
+it('only logs a settled push that fails, naming nobody', async () => {
+    const breaking = listener();
+    breaking.fire();
+    await vi.waitFor(() => expect(breaking.sent).toHaveLength(1));
+    breaking.breakIt();
+    expect(() => breaking.settle('approved')).not.toThrow();
+    await vi.waitFor(() => expect(breaking.log).toHaveBeenCalledTimes(1));
+    expect(breaking.log.mock.calls[0]![0]).toBe('Approvals: the push for a settled request could not be sent.');
+    // Settled once: a second report of it sends nothing.
+    breaking.settle('approved');
+    await settle();
+    expect(breaking.log).toHaveBeenCalledTimes(1);
+    expect(breaking.sent).toHaveLength(1);
 });
 
 it('renders an approval push with its text, or only "<socio> needs you" under the policy or the person’s choice', () => {

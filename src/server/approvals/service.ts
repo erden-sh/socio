@@ -41,6 +41,7 @@ import {
     type BoundApproval,
     type DecidedRequest,
     type PendingListener,
+    type ResolvedListener,
     type SettledListener,
 } from './contract.js';
 import type { ApprovalRepositories, ApprovalRequest } from './domain/repositories.js';
@@ -113,6 +114,7 @@ export class ApprovalService implements ApprovalsShape {
     private handlers = new Map<string, ApprovalHandler>();
     private pendingListeners: Array<PendingListener> = [];
     private settledListeners: Array<SettledListener> = [];
+    private resolvedListeners: Array<ResolvedListener> = [];
     constructor(
         private uow: UnitOfWork,
         private repos: ApprovalRepositories,
@@ -154,6 +156,14 @@ export class ApprovalService implements ApprovalsShape {
      */
     onSettled(listener: SettledListener) {
         this.settledListeners.push(listener);
+    }
+    /**
+     * Called once for each request that waited for its person and is
+     * settled now (the pushes that replace their waiting one), after the
+     * change committed.
+     */
+    onResolved(listener: ResolvedListener) {
+        this.resolvedListeners.push(listener);
     }
     private async settled(threadIds: Iterable<string | null>) {
         for (const threadId of new Set(threadIds)) {
@@ -748,6 +758,28 @@ export class ApprovalService implements ApprovalsShape {
         const handler = row && this.handlers.get(row.capability);
         if (row && handler?.onDecision) {
             handler.onDecision(this.record(row), event);
+        }
+        // Its person's decision or an expiry settles a request that waited for
+        // them; a bypass or an auto review decides one that never did, and
+        // using an approved one settles nothing new.
+        const { status } = event;
+        if (row && status !== 'consumed' && event.by !== 'policy' && event.by !== 'auto') {
+            const request = {
+                id: row.id,
+                userId: row.userId,
+                dotId: row.dotId,
+                summary: row.summary,
+                threadId: row.threadId,
+            };
+            this.uow.afterCommit(() => {
+                for (const listener of this.resolvedListeners) {
+                    try {
+                        listener(request, { ...event, status });
+                    } catch {
+                        // A notice that can't be sent never undoes the decision.
+                    }
+                }
+            });
         }
     }
     private async execute(row: ApprovalRequest): Promise<string> {

@@ -382,6 +382,7 @@ it('registers its listeners and hooks in this order', async () => {
             "onRunFinished <- new SteeringTurns (src/server/context/steering-turns.ts)",
             "onRunFinished <- roomNotices (src/server/rooms/layer.ts)",
             "onPending <- approvalPushes (src/server/notifications/approval-pushes.ts)",
+            "onResolved <- approvalPushes (src/server/notifications/approval-pushes.ts)",
             "onRunFinished <- ThreadTitler.attach (src/server/chat-name-suggestions/thread-titles.ts)",
             "onRunFinished <- ChatNameSuggestions.attach (src/server/chat-name-suggestions/service.ts)",
             "onRunFinished <- recordEvidence (src/server/learning/layer.ts)",
