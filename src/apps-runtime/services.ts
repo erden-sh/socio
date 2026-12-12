@@ -1,3 +1,5 @@
+import { setTimeout as delay } from 'node:timers/promises';
+
 import type { DeliveredIdentity, IdentityDelivery, IdentityGrant, WorkloadRef } from '@socio/shared/identity-delivery';
 import {
     PINNED_IMAGE,
@@ -70,6 +72,11 @@ export interface PluginServiceConfig {
      * carries an identity is refused.
      */
     identity?: IdentityDelivery;
+    /**
+     * How long a provision waits for Swarm to fill in a new plugin network's
+     * driver, and how often it looks. Tests shorten them; 10 s and 200 ms.
+     */
+    networkWait?: { timeoutMs: number; intervalMs: number };
     log?: (line: string) => void;
 }
 
@@ -103,6 +110,7 @@ export interface PluginServiceStatus {
 }
 
 const LIST_TTL_MS = 2_000;
+const NETWORK_WAIT = { timeoutMs: 10_000, intervalMs: 200 };
 
 export class PluginServices {
     private listedAt = 0;
@@ -274,22 +282,46 @@ export class PluginServices {
 
     private async pluginNetwork(id: string) {
         const name = pluginNetworkName(id);
-        const existing = await this.engine.inspectNetwork(name);
-        if (existing) {
-            if (existing.driver !== 'overlay' || !existing.internal) {
-                throw new RuntimeError(`Docker network ${name} is not an internal overlay.`, 409);
-            }
-            return existing.id;
+        if (!(await this.engine.inspectNetwork(name))) {
+            await this.engine.createNetwork({
+                Name: name,
+                Driver: 'overlay',
+                Internal: true,
+                Attachable: false,
+                Ingress: false,
+                CheckDuplicate: true,
+                Labels: { 'socio.managed': 'plugin', 'socio.plugin': id },
+            });
         }
-        return this.engine.createNetwork({
-            Name: name,
-            Driver: 'overlay',
-            Internal: true,
-            Attachable: false,
-            Ingress: false,
-            CheckDuplicate: true,
-            Labels: { 'socio.managed': 'plugin', 'socio.plugin': id },
-        });
+        const network = await this.allocatedNetwork(name);
+        if (network.driver !== 'overlay' || !network.internal) {
+            throw new RuntimeError(`Docker network ${name} is not an internal overlay.`, 409);
+        }
+        return network.id;
+    }
+
+    /**
+     * The network once Swarm has filled in its driver. Swarm reports
+     * `Driver: ""` for a network it has just created until its allocator has
+     * run, and the socket proxy refuses to attach a network whose driver is
+     * not `overlay`, so a provision waits for it, for a bounded time.
+     */
+    private async allocatedNetwork(name: string) {
+        const wait = this.config.networkWait ?? NETWORK_WAIT;
+        const deadline = Date.now() + wait.timeoutMs;
+        for (;;) {
+            const network = await this.engine.inspectNetwork(name);
+            if (!network) {
+                throw new RuntimeError(`Docker network ${name} was not found.`, 503);
+            }
+            if (network.driver) {
+                return network;
+            }
+            if (Date.now() >= deadline) {
+                throw new RuntimeError(`Docker network ${name} has no driver yet. Try again.`, 503);
+            }
+            await delay(wait.intervalMs);
+        }
     }
 
     /**

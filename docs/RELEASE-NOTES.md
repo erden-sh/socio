@@ -29,6 +29,10 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### Fixed
+
+- **A plugin's first install no longer fails on a network Swarm hasn't finished creating.** Swarm reports a new overlay network with no driver for a moment after it creates it. The socket proxy kept that first answer for as long as it ran, so it refused to attach the plugin's network to the infra services ("Only an internal <prefix>-net-<id> overlay can be attached or detached.") on that install and on every retry until the proxy restarted. The proxy now keeps only a network lookup that names a driver, and forgets the lookups of a request it refused, so a retry asks the engine again. The apps runtime also waits, up to 10 seconds, for a new plugin network to report its driver before it attaches it. No setting, migration or image change is needed beyond the new images.
+
 ## v0.63.0 (2026-12-07)
 
 Dataset views on the web can now show and edit people and files: pick a person from the workspace directory, and add, view and remove files in a cell. This is still behind the dataset-views dev flag, so most workspaces see no change.
