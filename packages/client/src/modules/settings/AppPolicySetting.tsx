@@ -20,6 +20,14 @@ import { Input } from '@/components/ui/input';
 
 type Days = 'leaseDays' | 'wipeDays';
 
+/**
+ * Whether the card shows the "Require the app lock" switch. Hidden until the
+ * Socio app enforces the lock: the server keeps the setting, its API and any
+ * saved value (`appPolicy.appLock`, `AUTH_APP_LOCK`) and still sends it in
+ * the workspace manifest. Set to true to show the switch again.
+ */
+export const WEB_APP_LOCK_SWITCH = false;
+
 /** The two periods; their words are `settings.workspace-apps:policy.<key>`. */
 const DAYS: readonly { key: Days; range: { min: number; max: number } }[] = [
     { key: 'leaseDays', range: APP_LEASE_DAYS_RANGE },
@@ -38,10 +46,13 @@ function AppPolicySettingBody({
     policy,
     readOnly,
     mutate,
+    appLockSwitch = WEB_APP_LOCK_SWITCH,
 }: {
     policy: Settings['appPolicy'];
     readOnly: boolean;
     mutate: (path: string, method: string, body?: unknown) => Promise<boolean>;
+    /** Shows the app lock switch; `WEB_APP_LOCK_SWITCH` unless a test says otherwise. */
+    appLockSwitch?: boolean;
 }) {
     // Each field on its own: the server's value (the props, so another
     // admin's change shows), this admin's value while it is saving or not yet
@@ -170,20 +181,22 @@ function AppPolicySettingBody({
                     </div>
                 ))}
                 <p className="text-muted-foreground">{t('settings.workspace-apps:policy.periods')}</p>
-                <PermissionRow
-                    title={t('settings.workspace-apps:policy.appLock.title')}
-                    checked={shown.appLock}
-                    disabled={readOnly}
-                    onCheckedChange={(on) =>
-                        void save(
-                            'appLock',
-                            on,
-                            t('settings.workspace-apps:policy.appLock.saved', { context: on ? undefined : 'off' }),
-                        )
-                    }
-                >
-                    {t('settings.workspace-apps:policy.appLock.description')}
-                </PermissionRow>
+                {appLockSwitch && (
+                    <PermissionRow
+                        title={t('settings.workspace-apps:policy.appLock.title')}
+                        checked={shown.appLock}
+                        disabled={readOnly}
+                        onCheckedChange={(on) =>
+                            void save(
+                                'appLock',
+                                on,
+                                t('settings.workspace-apps:policy.appLock.saved', { context: on ? undefined : 'off' }),
+                            )
+                        }
+                    >
+                        {t('settings.workspace-apps:policy.appLock.description')}
+                    </PermissionRow>
+                )}
                 <PermissionRow
                     title={t('settings.workspace-apps:policy.notificationText.title')}
                     checked={shown.notificationText}
@@ -200,7 +213,11 @@ function AppPolicySettingBody({
                 >
                     {t('settings.workspace-apps:policy.notificationText.description')}
                 </PermissionRow>
-                <p className="text-muted-foreground">{t('settings.workspace-apps:policy.versions')}</p>
+                <p className="text-muted-foreground">
+                    {appLockSwitch
+                        ? t('settings.workspace-apps:policy.versions')
+                        : t('settings.workspace-apps:policy.versionsWithoutAppLock')}
+                </p>
                 <SaveError error={error} />
                 {readOnly && <p className="text-muted-foreground">{t('settings.workspace:readOnly.settings')}</p>}
             </section>

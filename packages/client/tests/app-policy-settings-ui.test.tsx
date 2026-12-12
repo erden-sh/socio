@@ -5,9 +5,11 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
-import { AppPolicySetting } from '../src/modules/settings/AppPolicySetting';
+import { AppPolicySetting, WEB_APP_LOCK_SWITCH } from '../src/modules/settings/AppPolicySetting';
 
 // Settings → General → The Socio app on phones (CB-379): the manifest's policy, admins change it.
+// The app lock switch is hidden on the web until the app enforces the lock
+// (`WEB_APP_LOCK_SWITCH`); the tests below show it to keep it working.
 
 declare global {
     var IS_REACT_ACT_ENVIRONMENT: boolean;
@@ -37,8 +39,17 @@ afterEach(() => {
 });
 
 type Mutate = (path: string, method: string, body?: unknown) => Promise<boolean>;
-const render = (readOnly: boolean, mutate: Mutate = vi.fn(async () => true), policy?: Record<string, unknown>) =>
-    act(async () => root.render(<AppPolicySetting policy={policy} readOnly={readOnly} mutate={mutate} />));
+const render = (
+    readOnly: boolean,
+    mutate: Mutate = vi.fn(async () => true),
+    policy?: Record<string, unknown>,
+    appLockSwitch = true,
+) =>
+    act(async () =>
+        root.render(
+            <AppPolicySetting policy={policy} readOnly={readOnly} mutate={mutate} appLockSwitch={appLockSwitch} />,
+        ),
+    );
 const field = (key: string) => host.querySelector<HTMLInputElement>(`#app-policy-${key}`)!;
 const boxes = () => [...host.querySelectorAll<HTMLButtonElement>('[role="checkbox"]')];
 /** Types into a field as a person would, then leaves it. */
@@ -69,7 +80,7 @@ function workspace(initial: Record<string, unknown> = {}, { hold = false } = {})
             policy = { ...policy, ...(body as { appPolicy: Record<string, unknown> }).appPolicy };
             // Another admin's save between this one and its refresh.
             policy = { ...policy, ...between.splice(0).reduce((all, change) => ({ ...all, ...change }), {}) };
-            root.render(<AppPolicySetting policy={policy} readOnly={false} mutate={mutate} />);
+            root.render(<AppPolicySetting policy={policy} readOnly={false} mutate={mutate} appLockSwitch />);
         }
         return ok;
     });
@@ -80,6 +91,22 @@ function workspace(initial: Record<string, unknown> = {}, { hold = false } = {})
     };
     return { mutate, answers, other, between };
 }
+
+it('hides the app lock switch by default and keeps a saved value', async () => {
+    expect(WEB_APP_LOCK_SWITCH).toBe(false);
+    const mutate = vi.fn(async () => true);
+    await act(async () =>
+        root.render(<AppPolicySetting policy={{ appLock: true }} readOnly={false} mutate={mutate} />),
+    );
+    expect(host.textContent).not.toContain('Require the app lock');
+    expect(host.textContent).not.toContain('app lock');
+    expect(host.textContent).toContain('it follows the notification text from the version that supports it.');
+    // Only the notification text switch is left.
+    expect(boxes()).toHaveLength(1);
+    await act(async () => boxes()[0]!.click());
+    expect(mutate).toHaveBeenCalledTimes(1);
+    expect(mutate).toHaveBeenLastCalledWith('/settings', 'PATCH', { appPolicy: { notificationText: false } });
+});
 
 it('shows members the policy in force, with no way to change it', async () => {
     await render(true, undefined, { leaseDays: 14 });

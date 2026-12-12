@@ -13270,6 +13270,7 @@ export interface EnglishResources {
                 saved_off: 'Message text in notifications turned off';
             };
             versions: 'The app follows the lock and erase periods now; it follows the app lock and the notification text from the version that supports them.';
+            versionsWithoutAppLock: 'The app follows the lock and erase periods now; it follows the notification text from the version that supports it.';
         };
         logs: {
             title: 'Mini app logs';
