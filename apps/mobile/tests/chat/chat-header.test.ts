@@ -143,17 +143,20 @@ describe('the "…" menu', () => {
         expect(chat).not.toContain('HeaderBar');
     });
 
-    it("is the private chat's bar: the socio and its model as the title, which opens the model sheet", () => {
+    it("is the private chat's bar: the socio and its model as the title, which opens the socio's menu", () => {
         const chat = read('screens/chat.tsx');
         expect(chat).toContain('<PrivateChatBar');
-        expect(chat).toMatch(
-            /titleView: \{[\s\S]*?<ChatTitle[\s\S]*?onPick=\{\(\) => navigation\.navigate\('ChatModel', \{ id: props\.chatId \}\)\}/,
+        expect(chat).toMatch(/titleView: \{[\s\S]*?<ChatTitle[\s\S]*?menu=\{props\.socioMenu\}/);
+        // The menu's Model still opens the Model sheet, unchanged.
+        const header = read('screens/chat-header.tsx');
+        expect(header).toContain(
+            "if (name === 'model') {\n                navigation.navigate('ChatModel', { id: chatId });",
         );
+        expect(header).toMatch(/<ActionMenu\s+request=\{menu\}\s+trigger="press"/);
         // The transcript scrolls under the bar, padded by it, the banners over it under the bar.
         expect(chat).toContain('contentContainerStyle={{ padding: 16, paddingTop: 16 + barInset }}');
         expect(chat).toContain('style={{ top: barInset }}');
-        const header = read('screens/chat-header.tsx');
-        expect(header).toContain('testID="chat-model-picker"');
+        expect(header).toContain('testID="chat-socio-menu"');
         expect(header).toContain('<LocalAvatar character={props.character} size={SOCIO_SIZE} />');
     });
 });
@@ -176,23 +179,23 @@ describe("the model picker's trigger", () => {
             hint: undefined,
         });
         expect(read('../../../packages/client/src/modules/chat/Chat.tsx')).toContain('disabled={!models || running}');
+        // The title's menu holds Model by the same rule (src/chat/socio-menu.ts), dimmed while a reply runs.
         const header = read('screens/chat-header.tsx');
-        expect(header).toContain(
-            'const trigger = modelTrigger({ local: isLocalChat(props.chatId), running: props.running });',
+        expect(header).toMatch(/socioMenu\(\{[\s\S]*?local: isLocalChat\(chatId\),\s+running: input\.running,/);
+        expect(read('chat/socio-menu.ts')).toContain(
+            'const model = modelTrigger({ local: input.local, running: input.running });',
         );
-        expect(header).toContain('disabled={trigger.disabled}');
-        expect(header).toContain('accessibilityState={{ disabled: trigger.disabled }}');
     });
 
     it('holds a long name to its share of the row, cut at its end as the web cuts it, and keeps it whole for screen readers', () => {
         const header = read('screens/chat-header.tsx');
         // The bar's title holds the name and the model to the bar's middle; the model is the one cut.
-        expect(header).toContain('style={{ maxWidth: width - 150 }}');
+        expect(header).toContain('const fits = { maxWidth: width - 150 };');
         expect(header).toContain('ellipsizeMode="tail"');
         // The start of the backend's name says what it is: never cut there.
         expect(header).not.toContain('ellipsizeMode="middle"');
         expect(header).toContain(
-            'accessibilityLabel={`${say(socioLineLabel(props.socio, props.status))}. ${say(picker.accessibilityLabel)}`}',
+            'const label = `${say(socioLineLabel(props.socio, props.status))}. ${say(picker.accessibilityLabel)}`;',
         );
         const long = 'Automatic: Self-hosted · fake-model-with-a-very-long-name';
         const view = modelPickerView({

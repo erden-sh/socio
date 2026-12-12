@@ -109,6 +109,8 @@ export function ActionMenu(props: {
     trigger: MenuTrigger;
     /** The button's words for screen readers (`press`). */
     label?: string;
+    /** What the button does, for screen readers (`press`). */
+    hint?: string;
     testID?: string;
     disabled?: boolean;
     /** The menu view's layout in its parent (a row's `flex: 1`). */
@@ -149,6 +151,7 @@ export function ActionMenu(props: {
                       accessible: true,
                       accessibilityRole: 'button' as const,
                       accessibilityLabel: props.label,
+                      ...(props.hint === undefined ? {} : { accessibilityHint: props.hint }),
                       // TalkBack's double tap isn't the popup's touch: it opens it here.
                       ...(Platform.OS === 'android'
                           ? {

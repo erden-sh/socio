@@ -7,6 +7,6 @@ import 'react-native-get-random-values';
 import './src/i18n/polyfills';
 import { registerRootComponent } from 'expo';
 
-import { App } from './src/app';
+import { Root } from './src/entry';
 
-registerRootComponent(App);
+registerRootComponent(Root);

@@ -23,6 +23,7 @@ import { quotedDraft, quoteOf, replyAuthor } from '@socio/shared/chat/quote-repl
 import type { ReactionKind } from '@socio/shared/chat/reactions';
 import type { ModelChoice, ModelOptions } from '@socio/shared/inference';
 import type { LocalId } from '@socio/shared/mascot';
+import { normalizeRole } from '@socio/shared/roles';
 import type { LiveTurn } from '@socio/shared/rooms/live-turn';
 import { roomsOn } from '@socio/shared/rooms/room-view';
 import { type CallReceipt, MAX_CHAT_TITLE } from '@socio/shared/types';
@@ -172,7 +173,7 @@ import { ApprovalBar, ApprovalCardItem, type ChatApprovals, useChatApprovals } f
 import { MessageAttachments, useTray } from './attachments';
 import { CardView, MessageActionRow, NameSuggestionCard, ReviewCard } from './chat-cards';
 import { Composer, PendingBubbleView, ReadOnlyLine, StatusPillView, useDraft, useQuotedDraft } from './chat-composer';
-import { ChatTitle, useChatMenu, useModelOptions } from './chat-header';
+import { ChatTitle, useChatMenu, useModelOptions, useSocioMenu } from './chat-header';
 import { ReplyMarkdown } from './chat-markdown';
 import { MessageText } from './message-text';
 import { useOpenLink } from './open-link';
@@ -270,6 +271,17 @@ function Chat({ id }: { id: string }) {
     const models = useModelOptions();
     const barInset = useBarInset();
     const say = useSay();
+    const user = shellRows(shell).workspace?.user;
+    // The title's menu (a TestFlight ask): New chat with the socio, its page, Model and, for its owner or an
+    // admin (an older server may still send the retired `operator` role, CB-390), its settings.
+    const socioId = chatSocioId(chats, id, pending);
+    const socioMenu = useSocioMenu({
+        chatId: id,
+        dot: dots.find((known) => known.id === socioId),
+        running,
+        admin: normalizeRole(user?.role) === 'admin',
+        userId: user?.id ?? null,
+    });
     if (view.kind === 'room') {
         return (
             <Room
@@ -285,7 +297,7 @@ function Chat({ id }: { id: string }) {
     const sendTo = view.kind === 'private' ? sendableChatId(chats, id, pending) : null;
     const composer: ChatComposer = {
         sendTo,
-        dotId: chatSocioId(chats, id, pending),
+        dotId: socioId,
         readOnly: readOnlyLine(chats.find((chat) => chat.id === id)),
         room: false,
         roomId: null,
@@ -304,6 +316,7 @@ function Chat({ id }: { id: string }) {
                 models={models}
                 running={running}
                 menu={menu.menu}
+                socioMenu={socioMenu}
             />
             {view.kind === 'private' ? (
                 <Transcript
@@ -334,8 +347,9 @@ function Chat({ id }: { id: string }) {
 
 /**
  * A private chat's bar (CB-420): one system bar over the transcript, its title the socio with the
- * model it runs on (the model picker, ChatTitle), the "…" menu at its end (Save as page and
- * Schedule a task). While the chat is missing or opening, its title alone.
+ * model it runs on (ChatTitle), which opens the socio's menu (New chat, its page, Model, its settings),
+ * the "…" menu at its end (Save as page and Schedule a task). While the chat is missing or opening, its
+ * title alone.
  */
 function PrivateChatBar(props: {
     chatId: string;
@@ -348,8 +362,9 @@ function PrivateChatBar(props: {
     running: boolean;
     /** The ⋯'s native menu (CB-421), or none. */
     menu: MenuRequest | null;
+    /** The title's socio menu (`useSocioMenu`), or none. */
+    socioMenu: MenuRequest | null;
 }) {
-    const navigation = useNavigation();
     const say = useSay();
     const status = socioStatus(props.paused);
     const picker = modelPickerView({ value: props.value, dotDefault: props.dotDefault, models: props.models });
@@ -363,7 +378,14 @@ function PrivateChatBar(props: {
             : {
                   titleView: {
                       // Said here, so a change of language draws the title again.
-                      signature: JSON.stringify([socio, say(status), props.paused, say(picker.label), props.running]),
+                      signature: JSON.stringify([
+                          socio,
+                          say(status),
+                          props.paused,
+                          say(picker.label),
+                          props.running,
+                          props.socioMenu?.actions ?? null,
+                      ]),
                       element: () => (
                           <ChatTitle
                               chatId={props.chatId}
@@ -374,8 +396,7 @@ function PrivateChatBar(props: {
                               value={props.value}
                               dotDefault={props.dotDefault}
                               models={props.models}
-                              running={props.running}
-                              onPick={() => navigation.navigate('ChatModel', { id: props.chatId })}
+                              menu={props.socioMenu}
                           />
                       ),
                   },

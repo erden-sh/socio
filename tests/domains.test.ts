@@ -93,7 +93,11 @@ async function setup(overrides: Record<string, string | undefined> = {}) {
     return { npm, cf, env, service, logs, db };
 }
 
-/** Everything sent to either fake, as one string. */
+/**
+ * Everything sent to either fake, as one string. The bearer token is random
+ * (base64url, issued by the fake), so it can contain a user's id by chance; it
+ * carries no workspace data, so it is replaced.
+ */
 const sent = (
     ...fakes: {
         state: { requests: { path: string; headers: object; body: string }[] };
@@ -102,7 +106,11 @@ const sent = (
     fakes
         .flatMap((fake) =>
             fake.state.requests.map(
-                (request) => `${request.path}\n${JSON.stringify(request.headers)}\n${request.body}`,
+                (request) =>
+                    `${request.path}\n${JSON.stringify({
+                        ...request.headers,
+                        ...('authorization' in request.headers ? { authorization: 'Bearer <token>' } : {}),
+                    })}\n${request.body}`,
             ),
         )
         .join('\n');

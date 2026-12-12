@@ -17,10 +17,11 @@
 #
 # Docker's "distribute build across multiple runners" pattern: every image
 # builds once per architecture, natively (no QEMU): amd64 on Blacksmith's
-# runners, arm64 on GitHub's ubuntu-24.04-arm. Each build pushes its image
-# by digest only (no tag) and hands the digest to the merge job as an
-# artifact; merge then writes the release tag as one index of both with
-# `docker buildx imagetools create`. A tag appears only once both
+# runners, arm64 on Blacksmith's blacksmith-4vcpu-ubuntu-2404-arm (temporary:
+# GitHub-hosted minutes exhausted; was GitHub's ubuntu-24.04-arm). Each build
+# pushes its image by digest only (no tag) and hands the digest to the merge
+# job as an artifact; merge then writes the release tag as one index of both
+# with `docker buildx imagetools create`. A tag appears only once both
 # architectures built. Each per-arch push carries buildx's default
 # provenance attestation, as the single-platform builds did, and
 # imagetools create carries it into the index (no SBOM, as before).
@@ -191,7 +192,8 @@ jobs:
         arch: [amd64, arm64]
         include:
           - { arch: amd64, runner: blacksmith-4vcpu-ubuntu-2604 }
-          - { arch: arm64, runner: ubuntu-24.04-arm }
+          # Temporary: GitHub-hosted minutes exhausted; was ubuntu-24.04-arm
+          - { arch: arm64, runner: blacksmith-4vcpu-ubuntu-2404-arm }
     steps:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1
         if: matrix.arch == 'amd64'
@@ -268,7 +270,8 @@ jobs:
       matrix:
         include:
           - { arch: amd64, runner: blacksmith-4vcpu-ubuntu-2604, timeout: 60 }
-          - { arch: arm64, runner: ubuntu-24.04-arm, timeout: 120 }
+          # Temporary: GitHub-hosted minutes exhausted; was ubuntu-24.04-arm
+          - { arch: arm64, runner: blacksmith-4vcpu-ubuntu-2404-arm, timeout: 120 }
     steps:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1
         if: matrix.arch == 'amd64'
@@ -390,7 +393,8 @@ jobs:
       matrix:
         include:
           - { arch: amd64, runner: blacksmith-4vcpu-ubuntu-2604 }
-          - { arch: arm64, runner: ubuntu-24.04-arm }
+          # Temporary: GitHub-hosted minutes exhausted; was ubuntu-24.04-arm
+          - { arch: arm64, runner: blacksmith-4vcpu-ubuntu-2404-arm }
     steps:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1
         if: matrix.arch == 'amd64'

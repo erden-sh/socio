@@ -1,4 +1,4 @@
-import { ActivityIndicator, Platform, PlatformColor, Pressable } from 'react-native';
+import { ActivityIndicator, type Insets, Platform, PlatformColor, Pressable } from 'react-native';
 
 import { useColorValue } from '../theme/native-colors';
 
@@ -40,6 +40,8 @@ export interface ButtonProps {
     readonly busy?: boolean;
     readonly accessibilityHint?: string;
     readonly testID?: string;
+    /** Extends the touch area past the drawn button (the Factory app's 48 pt targets); none by default. */
+    readonly hitSlop?: Insets;
 }
 
 const ios = Platform.OS === 'ios';
@@ -72,6 +74,7 @@ export function Button({
     busy = false,
     accessibilityHint,
     testID,
+    hitSlop,
 }: ButtonProps) {
     const look = buttonLook(variant, Platform.OS);
     const paint = BUTTON_BOXES[ios ? 'ios' : 'android'][variant];
@@ -95,6 +98,7 @@ export function Button({
             accessibilityState={{ disabled: inactive, busy }}
             disabled={inactive}
             onPress={onPress}
+            hitSlop={hitSlop}
             android_ripple={ios ? undefined : { borderless: false, foreground: true }}
             className={cx(
                 'min-h-11 flex-row items-center justify-center gap-2 overflow-hidden rounded-full',

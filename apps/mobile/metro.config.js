@@ -88,6 +88,10 @@ while (queue.length > 0) {
 
 const config = getDefaultConfig(__dirname);
 
+const FACTORY_BUILD = process.env.APP_VARIANT === 'factory';
+// Metro's cache is shared by variants: key it by the one that swaps the root.
+config.cacheVersion = FACTORY_BUILD ? 'factory' : (config.cacheVersion ?? '1');
+
 const upstream = config.resolver.resolveRequest;
 config.resolver.resolveRequest = (context, moduleName, platform) => {
     const resolve = upstream ?? context.resolveRequest;
@@ -102,6 +106,12 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
     }
     if (moduleName.startsWith(`${I18N}/`)) {
         return resolve(context, path.join(i18nSrc, moduleName.slice(I18N.length + 1)), platform);
+    }
+    // The root component index.ts registers: Socio's app, or the private factory app's when this is the
+    // factory build (APP_VARIANT, as app.config.ts reads it). Nothing else imports src/factory, so
+    // Socio's bundles hold none of it (tests/factory/variant.test.ts).
+    if (moduleName === './src/entry' && context.originModulePath === path.join(__dirname, 'index.ts')) {
+        return resolve(context, FACTORY_BUILD ? './src/factory/entry' : moduleName, platform);
     }
     const origin = singleCopyOrigins.get(packageOf(moduleName));
     if (origin) {

@@ -185,6 +185,12 @@ export interface StagedSignIn {
     readonly installId: string | null;
     readonly jar: StagingJar;
     /**
+     * Requests to the workspace as this session, for a check before the sign-in commits (the factory
+     * build's plugin check): the workspace's origin only, with the staging jar's cookies and the
+     * install id. It stops once the session is released.
+     */
+    readonly request: AuthedFetch;
+    /**
      * For the another-person confirmation's Cancel: `jar.release()`, which signs
      * the new session out (best effort: a failure is ignored, and it gives up
      * after SIGN_OUT_TIMEOUT_MS), then discards the jar. The caller needn't wait for it.
@@ -646,6 +652,7 @@ async function stageSignIn(options: StagingOptions, exchange: SignInExchange): P
                 workspaceName: checked.workspaceName,
                 installId,
                 jar: staging,
+                request,
                 cancel: () => staging.release(),
             },
         };

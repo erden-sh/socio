@@ -170,6 +170,8 @@ export {
     recordPushRevocation,
 } from './push-revocation';
 export {
+    type CommitGuard,
+    setCommitGuard,
     type SignInFlowDeps,
     type SignInOutcome,
     type SignInRequest,

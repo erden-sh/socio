@@ -37,9 +37,22 @@ export interface FieldProps extends Omit<TextInputProps, 'style' | 'className' |
     /** What's wrong with the value, said by screen readers when it appears or changes. */
     readonly error?: string;
     readonly ref?: Ref<TextInputInstance>;
+    /** The input's smallest height in points, its border included (the Factory app's 48 pt); 44 by default. */
+    readonly minHeight?: number;
 }
 
-export function Field({ label, hint, error, ref, editable = true, onFocus, onBlur, testID, ...props }: FieldProps) {
+export function Field({
+    label,
+    hint,
+    error,
+    ref,
+    editable = true,
+    onFocus,
+    onBlur,
+    testID,
+    minHeight,
+    ...props
+}: FieldProps) {
     const [focused, setFocused] = useState(false);
     const { fontScale } = useWindowDimensions();
     const colors = useColors();
@@ -86,7 +99,11 @@ export function Field({ label, hint, error, ref, editable = true, onFocus, onBlu
                         onBlur?.(event);
                     }}
                     className="min-h-[42px] px-3 py-2 text-foreground"
-                    style={textMetrics('body', fontScale, Platform.OS)}
+                    style={[
+                        textMetrics('body', fontScale, Platform.OS),
+                        // The border (1 pt above and below) sits outside the TextInput.
+                        minHeight === undefined ? null : { minHeight: minHeight - 2 },
+                    ]}
                     placeholderTextColorClassName="accent-muted-foreground"
                     cursorColorClassName="accent-primary"
                     selectionColorClassName="accent-primary"

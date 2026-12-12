@@ -1,6 +1,6 @@
 import { parseAppLink, VARIANT_LINK_PATHS } from '@socio/shared/device-sign-in';
 
-import { isVariantName, VARIANTS, type VariantName } from '../../variant';
+import { isVariantName, type SocioVariantName, socioVariant, VARIANTS } from '../../variant';
 
 // The system sign-in sheet: which callback
 // this build's sheet waits for, and what each platform's answer means. No React Native here, so
@@ -38,7 +38,7 @@ export type SheetCallback =
     | { readonly kind: 'scheme'; readonly url: string };
 
 export interface SheetConfig {
-    readonly variant: VariantName;
+    readonly variant: SocioVariantName;
     readonly linkHost: string;
     readonly callback: SheetCallback;
 }
@@ -51,7 +51,11 @@ export interface SheetConfig {
 export function sheetConfig(config: SheetConfigSource | null | undefined): SheetConfig | null {
     const extra = config?.extra ?? {};
     const named = extra.variant;
-    const variant: VariantName = typeof named === 'string' && isVariantName(named) ? named : 'production';
+    if (named === 'factory') {
+        return null; // the factory app has no Socio sign-in sheet
+    }
+    const variant: SocioVariantName =
+        typeof named === 'string' && isVariantName(named) ? socioVariant(named) : 'production';
     const linkHost = extra.linkHost;
     const callback = extra.authCallback;
     if (typeof linkHost !== 'string' || linkHost === '' || typeof callback !== 'string') {
@@ -68,7 +72,7 @@ export function sheetConfig(config: SheetConfigSource | null | undefined): Sheet
 }
 
 /** The path of `variant`'s https callback on the link host: `/dev/cb`. */
-export const callbackPath = (variant: VariantName) => `/${VARIANT_LINK_PATHS[variant]}/cb`;
+export const callbackPath = (variant: SocioVariantName) => `/${VARIANT_LINK_PATHS[variant]}/cb`;
 
 /** Whether `url` is the callback this build's sheet waits for, and only this variant's. */
 export function isSheetCallback(url: string, config: SheetConfig): boolean {

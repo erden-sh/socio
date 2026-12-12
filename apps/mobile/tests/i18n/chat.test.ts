@@ -116,6 +116,7 @@ import {
 } from '../../src/chat/name-suggestion';
 import { REACTION_WORDS, reactionButtons, reactionSaid } from '../../src/chat/reactions';
 import { SELECT_TEXT_HINT, SELECT_TEXT_TITLE } from '../../src/chat/select-text';
+import { OPEN_SOCIO_PAGE, SOCIO_MENU_HINT, SOCIO_SETTINGS_ON_WEB, socioMenu } from '../../src/chat/socio-menu';
 import { bubbleLabel, repliedAnnouncement, runNoteText } from '../../src/chat/transcript';
 import {
     ITS_SENDER,
@@ -365,6 +366,16 @@ const SURFACES: readonly Words[] = [
     CHAT_MENU_LABEL,
     ...chatMenu(false).map((action) => action.label),
     ...chatMenu(false, true).map((action) => action.label),
+    // The title's socio menu: every item, Model dimmed while a reply runs.
+    SOCIO_MENU_HINT,
+    OPEN_SOCIO_PAGE,
+    SOCIO_SETTINGS_ON_WEB,
+    ...socioMenu({ socio: { name: 'Mingo', archived: false, editable: true }, local: false, running: false }).map(
+        (action) => action.label,
+    ),
+    ...socioMenu({ socio: { name: 'Mingo', archived: false, editable: true }, local: false, running: true }).map(
+        (action) => action.label,
+    ),
     SAVE_PAGE_LABEL,
     ...Object.values(SAVE_PAGE_COPY),
     MODEL_PICKER_LABEL,

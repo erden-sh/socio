@@ -1,0 +1,60 @@
+# The socio's menu in a chat's bar (a TestFlight ask), with workspace A up (servers.mjs; run.mjs
+# --credentials): after chat-open.yaml, a tap on the socio's avatar and name opens the system's menu
+# (a UIMenu on iOS, Material's popup on Android) with New chat with the socio, Open socio page, Model
+# and, Ada being an admin, Socio settings. New chat opens New chat with that socio; Open socio page its
+# page; Model the Model sheet, as the title alone did before.
+appId: ${APP_ID}
+name: chat-socio-menu
+---
+- runFlow: chat-open.yaml
+- tapOn:
+    id: chat-socio-menu
+- extendedWaitUntil:
+    visible:
+      text: 'New chat with .+'
+    timeout: 10000
+- assertVisible: 'Open socio page'
+- assertVisible: 'Model'
+- assertVisible: 'Socio settings \(opens in your browser\)'
+- takeScreenshot: chat-socio-menu-open
+# New chat with the socio: New chat's box, its socio chosen.
+- tapOn:
+    text: 'New chat with .+'
+- extendedWaitUntil:
+    visible:
+      id: first-run-composer-input
+    timeout: 10000
+- takeScreenshot: chat-socio-menu-new-chat
+- runFlow: common/back.yaml
+- extendedWaitUntil:
+    visible:
+      id: chat-transcript
+    timeout: 10000
+# Open socio page: the socio's page.
+- tapOn:
+    id: chat-socio-menu
+- tapOn: 'Open socio page'
+- extendedWaitUntil:
+    visible:
+      id: socio-head
+    timeout: 10000
+- takeScreenshot: chat-socio-menu-socio-page
+- runFlow: common/back.yaml
+- extendedWaitUntil:
+    visible:
+      id: chat-transcript
+    timeout: 10000
+# Model: the Model sheet, unchanged, the chat's model chosen.
+- tapOn:
+    id: chat-socio-menu
+- tapOn: 'Model'
+- extendedWaitUntil:
+    visible:
+      id: chat-model
+    timeout: 10000
+- takeScreenshot: chat-socio-menu-model
+- runFlow: common/close-sheet.yaml
+- extendedWaitUntil:
+    visible:
+      id: chat-transcript
+    timeout: 10000

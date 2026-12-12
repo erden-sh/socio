@@ -9,7 +9,7 @@ import { googleServicesFile } from './plugins/push.ts';
 import { appleSignIn, googleIosClientId } from './plugins/social-sign-in.ts';
 import { relayOrigin } from './relay-origin.ts';
 import theme from './src/theme/generated/theme.json';
-import { appVariant } from './variant.ts';
+import { appVariant, socioVariant } from './variant.ts';
 
 // The icons are the web app's own (public/icons), placeholders until the
 // design pass gives the app its own, one per variant. iOS gets an opaque,
@@ -43,12 +43,12 @@ const ALERT_DIALOG_COLORS = {
 };
 // - The splash, on the screen color of the scheme the phone is in, so it hands
 //   over to the first screen without a change of color.
-const SPLASH = {
-    image: './assets/icon-512.png',
+const splash = (image: string) => ({
+    image,
     imageWidth: 200,
     backgroundColor: light.screen,
-    dark: { image: './assets/icon-512.png', backgroundColor: dark.screen },
-};
+    dark: { image, backgroundColor: dark.screen },
+});
 // - The root view's background (expo-system-ui), behind every screen: one
 //   color in the native config, light's; src/theme/system-bars.tsx sets the
 //   scheme's as soon as the app runs, and again when the scheme changes.
@@ -190,29 +190,53 @@ export function privacyManifest(relay: string | null) {
 // The App Store icon (above): 1024 px and opaque.
 export const IOS_ICON = './assets/icon-ios-1024.png';
 
+// Each app's icons. Socio's three variants share the crab's; the Factory app has Rulo's, the lizard, on the
+// theme's dark screen color (scripts/locals/app-icon.mjs --factory renders them), so the two apps are never
+// confused on a home screen. The Factory files live in assets/factory: Socio's are never rendered over.
+export const SOCIO_ICONS = {
+    app: './assets/icon-512.png',
+    ios: IOS_ICON,
+    adaptive: './assets/icon-maskable-512.png',
+    adaptiveBackground: CREAM,
+    notification: NOTIFICATION_ICON,
+} as const;
+export const FACTORY_ICONS = {
+    app: './assets/factory/icon-512.png',
+    ios: './assets/factory/icon-ios-1024.png',
+    adaptive: './assets/factory/icon-adaptive-foreground-512.png',
+    adaptiveBackground: dark.screen,
+    notification: './assets/factory/notification-icon.png',
+} as const;
+
 export default ({ config }: ConfigContext): ExpoConfig => {
     const { variant, name, id, scheme } = appVariant(process.env.APP_VARIANT);
     const personalTeam = iosPersonalTeam(process.env);
+    // The Factory app (variant.ts) takes no Socio link domain, app links, sign-in sheet, social sign-in
+    // or push relay yet: each needs its own link path, which the server also reads (@socio/shared). Socio's
+    // own helpers below run on the strictest Socio variant for it meanwhile.
+    const factory = variant === 'factory';
+    const socio = socioVariant(variant);
+    const icons = factory ? FACTORY_ICONS : SOCIO_ICONS;
     // SOCIO_BUILD_NUMBER, SOCIO_BUILD_COMMIT and SOCIO_BUILD_DATE (build-stamp.ts): a bad value throws here.
     const stamp = buildStamp(process.env);
     // SOCIO_RELAY_ORIGIN (relay-origin.ts): the push relay this build registers with; unset, none.
-    const relay = relayOrigin(process.env.SOCIO_RELAY_ORIGIN, variant);
+    const relay = factory ? null : relayOrigin(process.env.SOCIO_RELAY_ORIGIN, socio);
     // SOCIO_APS_ENVIRONMENT (aps-environment.ts): the APNs environment of the build's signing; unset,
     // the variant's. The entitlement and extra.apsEnvironment both take it.
-    const aps = apsEnvironment(process.env.SOCIO_APS_ENVIRONMENT, variant);
+    const aps = apsEnvironment(process.env.SOCIO_APS_ENVIRONMENT, socio);
     // Read at prebuild from GOOGLE_SERVICES_JSON, never committed; unset builds without FCM (plugins/push.ts).
     const googleServices = googleServicesFile(process.env, __dirname);
     // The link domain, picked once here (SOCIO_LINK_HOST for development; plugins/app-links.ts): the
     // associated domains, the App Link intent filter, the sheet's callback and extra.linkHost all
     // take it from this one value.
-    const links = linkHost(process.env, variant);
-    const callback = sheetCallback(variant, links, personalTeam !== undefined);
-    const domains = associatedDomains(variant, links, personalTeam !== undefined);
+    const links = linkHost(process.env, socio);
+    const callback = factory ? null : sheetCallback(socio, links, personalTeam !== undefined);
+    const domains = factory ? [] : associatedDomains(socio, links, personalTeam !== undefined);
     // Google and Apple sign-in (CB-570, plugins/social-sign-in.ts): the iOS Google client id from
     // SOCIO_GOOGLE_IOS_CLIENT_ID (production) or SOCIO_GOOGLE_IOS_PREVIEW_CLIENT_ID (preview), never
     // committed, none in development; Sign in with Apple in production and preview only.
     const googleIos = googleIosClientId(process.env, variant);
-    const apple = appleSignIn(variant, personalTeam !== undefined);
+    const apple = !factory && appleSignIn(socio, personalTeam !== undefined);
     return {
         ...config,
         name,
@@ -227,12 +251,12 @@ export default ({ config }: ConfigContext): ExpoConfig => {
         orientation: 'portrait',
         userInterfaceStyle: 'automatic',
         backgroundColor: ROOT_BACKGROUND,
-        icon: './assets/icon-512.png',
+        icon: icons.app,
         ios: {
             bundleIdentifier: personalTeam?.bundleIdentifier ?? id,
             // CFBundleVersion: rises with main, so iOS installs a later build over this one.
             buildNumber: String(stamp.buildNumber),
-            icon: IOS_ICON,
+            icon: icons.ios,
             infoPlist: {
                 // Export compliance (the owner's 2026-11-10 decision): the app uses only standard,
                 // exempt encryption, HTTPS through the system and SQLCipher's AES through Apple's
@@ -246,8 +270,8 @@ export default ({ config }: ConfigContext): ExpoConfig => {
             package: id,
             versionCode: stamp.buildNumber,
             adaptiveIcon: {
-                foregroundImage: './assets/icon-maskable-512.png',
-                backgroundColor: CREAM,
+                foregroundImage: icons.adaptive,
+                backgroundColor: icons.adaptiveBackground,
             },
             // Back gestures reach JavaScript through React Native's own callback on
             // Android 16 and T3 Code's compat callback on 13 to 15 (below).
@@ -257,7 +281,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
             // these are removed from the merged manifest, whichever library asks for them.
             blockedPermissions: BLOCKED_PERMISSIONS,
             ...(googleServices ? { googleServicesFile: googleServices } : {}),
-            intentFilters: appLinkIntentFilters(variant, links),
+            intentFilters: factory ? [] : appLinkIntentFilters(socio, links),
         },
         plugins: [
             // First on purpose: for each mod, Expo runs the plugins listed later before the ones
@@ -269,7 +293,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
             // Google's reversed iOS client id is a URL scheme when the build has one. Early for the
             // same reason as the strip above.
             ['./plugins/social-sign-in.ts', { variant, clientId: googleIos }],
-            ...(variant === 'development' ? [] : ['expo-apple-authentication']),
+            ...(variant === 'development' || factory ? [] : ['expo-apple-authentication']),
             // The dev client would also register exp+<slug>, the same `exp+socio` in
             // every variant, and prefer it for its links: off, so each variant opens
             // by its own scheme.
@@ -291,7 +315,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
                     },
                 },
             ],
-            ['expo-splash-screen', SPLASH],
+            ['expo-splash-screen', splash(icons.app)],
             // SQLCipher and FTS5 for the device store.
             // package.json builds expo-sqlite from source, since a prebuilt one has no
             // cipher; `updates.useThirdPartySQLitePod` must never be set, as it links a
@@ -329,7 +353,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
             [
                 'expo-notifications',
                 {
-                    icon: NOTIFICATION_ICON,
+                    icon: icons.notification,
                     color: NOTIFICATION_COLOR,
                     mode: aps,
                     enableBackgroundRemoteNotifications: false,

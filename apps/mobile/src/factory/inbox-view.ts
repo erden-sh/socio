@@ -1,0 +1,171 @@
+import type { ResourceState } from '../net/factory/resource';
+import type {
+    WaitingApproval,
+    WaitingList,
+    WaitingQuestion,
+    WaitingResult,
+    WaitingSession,
+} from '../net/factory/waiting';
+import type { WorkList } from '../net/factory/work';
+
+import { ago } from './waiting-view';
+
+// What the Inbox says about the broker's waiting list (board I1–I3), without React Native, so Node
+// tests hold it. Needs you first (questions and approvals, newest first), then Finished (results,
+// newest first). Names only, never an id.
+
+export const INBOX_EMPTY = 'Nothing needs you.';
+export const INBOX_EMPTY_NEXT = 'Questions and approvals from your sessions show up here.';
+
+export type NeedsYou = WaitingQuestion | WaitingApproval;
+
+export interface InboxSections {
+    /** Questions and approvals: what waits on a task. */
+    readonly needsYou: readonly NeedsYou[];
+    /** Questions and approvals left open by a task that has ended: shown, never answered (newest first). */
+    readonly unanswered: readonly NeedsYou[];
+    /** Interactive sessions waiting on the owner. */
+    readonly sessions: readonly WaitingSession[];
+    readonly finished: readonly WaitingResult[];
+    /** Items the app could not read, left out. */
+    readonly unreadable: number;
+}
+
+const newestFirst = (a: { readonly at: number }, b: { readonly at: number }) => b.at - a.at;
+
+/** `ended`: the tasks known to have ended (done, failed, canceled), from the work list. */
+export function inboxSections(list: WaitingList, ended: ReadonlySet<string> = new Set()): InboxSections {
+    const asks = list.items.filter((item): item is NeedsYou => item.type !== 'result').sort(newestFirst);
+    return {
+        needsYou: asks.filter((item) => !ended.has(item.task)),
+        unanswered: asks.filter((item) => ended.has(item.task)),
+        sessions: [...list.sessions].sort(newestFirst),
+        finished: list.items.filter((item): item is WaitingResult => item.type === 'result').sort(newestFirst),
+        unreadable: list.unreadable,
+    };
+}
+
+/** Needs you as the Inbox shows it: tasks' questions and approvals and waiting sessions, newest first. */
+export function needsYouCards(sections: InboxSections): readonly (NeedsYou | WaitingSession)[] {
+    return [...sections.needsYou, ...sections.sessions].sort(newestFirst);
+}
+
+/** The tab's badge: how many need you, or none at zero. */
+export function inboxBadge(sections: InboxSections): string | undefined {
+    const count = sections.needsYou.length + sections.sessions.length;
+    return count === 0 ? undefined : String(count);
+}
+
+/** Nothing waits, as far as the app can tell: nothing to show, and nothing it had to leave out. */
+export const inboxEmpty = (sections: InboxSections) =>
+    sections.unreadable === 0 &&
+    sections.needsYou.length === 0 &&
+    sections.unanswered.length === 0 &&
+    sections.sessions.length === 0 &&
+    sections.finished.length === 0;
+
+/** A waiting session's state, in words: "Needs you", "Idle". */
+export function sessionStateWord(item: WaitingSession): string {
+    return item.state === 'needs-you'
+        ? 'Needs you'
+        : item.state.charAt(0).toUpperCase() + item.state.slice(1).replaceAll('-', ' ');
+}
+
+/** What the Inbox says when the broker sent items this app can't read, or null when it read them all. */
+export function unreadableLine(sections: InboxSections): string | null {
+    const count = sections.unreadable;
+    if (count === 0) {
+        return null;
+    }
+    const what = count === 1 ? 'One waiting item' : `${count} waiting items`;
+    const shown =
+        sections.needsYou.length + sections.unanswered.length + sections.sessions.length + sections.finished.length;
+    return shown === 0
+        ? `${what} couldn't be read by this version of the app. Update the app to see ${count === 1 ? 'it' : 'them'}.`
+        : `${what} couldn't be read by this version of the app; the rest are here.`;
+}
+
+/** A card's kind, in its word. */
+export const KIND_WORD: Readonly<Record<NeedsYou['type'] | 'session', string>> = {
+    question: 'Question',
+    approval: 'Approval',
+    session: 'Session',
+};
+
+/** How long ago, as a card's corner says it: "4 min", "3 h", "now". */
+export function shortAge(at: number, now: number): string {
+    const words = ago(at, now);
+    return words === 'just now' ? 'now' : words.replace(/ ago$/, '');
+}
+
+/** A sheet's line under its title: "Question · 4 min ago". */
+export function sheetSubtitle(item: NeedsYou, now: number): string {
+    return `${KIND_WORD[item.type]} · ${ago(item.at, now)}`;
+}
+
+/** A finished row's second line: how it ended and where. */
+export function finishedLine(item: WaitingResult): string {
+    return `${item.state === 'failed' ? 'Failed' : 'Done'} · ${item.label}`;
+}
+
+/** A question's key in the list: the same question answered twice is one card. */
+export const questionKey = (item: Pick<WaitingQuestion, 'task' | 'question'>) => `${item.task}:${item.question}`;
+
+/** The item a sheet was opened for, if the list still has it (it leaves the list once answered). */
+export function findQuestion(list: WaitingList | null, task: string, question: string): WaitingQuestion | null {
+    const found = list?.items.find(
+        (item): item is WaitingQuestion => item.type === 'question' && item.task === task && item.question === question,
+    );
+    return found ?? null;
+}
+
+export function findApproval(list: WaitingList | null, id: number): WaitingApproval | null {
+    const found = list?.items.find((item): item is WaitingApproval => item.type === 'approval' && item.id === id);
+    return found ?? null;
+}
+
+/** What a sheet says once its item has left the list: someone answered it, or it ran out. */
+export const ANSWERED = 'This was already answered.';
+
+/** The slice of a sheet's navigation an action needs: whether it is still showing, and how to close it. */
+export interface Closable {
+    isFocused(): boolean;
+    goBack(): void;
+}
+
+/**
+ * Runs a sheet's action (an answer, a decision). When it succeeds, the sheet closes, but only while it
+ * is still the screen showing: a person may have swiped it away or opened the session while the
+ * request was out, and an untargeted Back would then close that instead. Resolves to the failure's
+ * words, or null.
+ */
+export async function submitThenClose(
+    action: () => Promise<void>,
+    sheet: Closable,
+    after?: () => void,
+): Promise<string | null> {
+    const failure = await action().then(
+        () => null,
+        (error: unknown) => (error instanceof Error ? error.message : 'That did not go through.'),
+    );
+    if (failure === null) {
+        after?.();
+        if (sheet.isFocused()) {
+            sheet.goBack();
+        }
+    }
+    return failure;
+}
+
+/**
+ * When the work list, which says which tasks have ended, failed: a question here may be from a task that
+ * has ended (Sol r1 on #253). Null when it read, is still loading, or nothing waits on a task.
+ */
+export function endedCheckNote(work: ResourceState<WorkList>, sections: InboxSections | null): string | null {
+    if (work.kind !== 'failed' || sections === null || sections.needsYou.length === 0) {
+        return null;
+    }
+    return work.list === null
+        ? "Which tasks have ended couldn't be checked, so a question here may be from a task that has ended."
+        : "Which tasks have ended couldn't be checked again, so a question here may be from a task that has ended since.";
+}

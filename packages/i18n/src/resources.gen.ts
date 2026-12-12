@@ -282,6 +282,9 @@ export interface EnglishResources {
             paused: 'Paused';
             'your-socio': 'Your socio';
             'socio-line': '{{socio}}, {{status}}';
+            'socio-menu-hint': 'Shows actions for this socio';
+            'open-socio': 'Open socio page';
+            'socio-settings': 'Socio settings (opens in your browser)';
             menu: 'Chat actions';
             'save-page': 'Save as page';
             'save-page-running': 'Save as a page once the reply is done';

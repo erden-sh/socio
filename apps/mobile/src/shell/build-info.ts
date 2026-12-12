@@ -12,7 +12,7 @@
 
 import { settings, type Words } from '../i18n/words';
 
-export type BuildVariant = 'development' | 'preview' | 'production';
+export type BuildVariant = 'development' | 'preview' | 'production' | 'factory';
 
 export interface BuildInfo {
     /** The installed binary's version (CFBundleShortVersionString, versionName). */
@@ -31,6 +31,7 @@ const VARIANT_LABELS: Record<BuildVariant, string | null> = {
     preview: 'Preview',
     // A store build says nothing more than its version, as ChatGPT's does.
     production: null,
+    factory: 'Factory',
 };
 
 /** The footer's first line: "Version 0.1.0 (2829) · Preview". */

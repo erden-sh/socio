@@ -157,6 +157,8 @@ const FIXED_HEIGHT_CLASSES: Record<string, readonly string[]> = {
     'screens/media.tsx': ['h-2', 'h-2'],
     // Add a device's countdown bar and its fill (CB-568).
     'screens/add-device.tsx': ['h-1.5', 'h-full'],
+    // The Factory app's usage meter, a bar and its fill (board C1–C3).
+    'factory/meter.tsx': ['h-1.5', 'h-full'],
     // An empty spacer between the transcript's rows.
     'screens/chat.tsx': ['h-4'],
     // A dashboard table's share bar and its fill (CB-452).

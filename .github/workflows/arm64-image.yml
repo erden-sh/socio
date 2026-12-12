@@ -16,7 +16,7 @@
 #   image: ghcr.io/<owner>/company-brain:<tag>-arm64@sha256:<index-digest>
 #
 # Same Dockerfile, target and build args as release-images.yml's company-brain
-# build, on GitHub's native arm runner (no QEMU). No layer cache: an old tag's
+# build, on a native arm runner (no QEMU). No layer cache: an old tag's
 # layers would only churn the release builds' company-brain:buildcache-arm64.
 #
 # Security: only people who can run workflows can dispatch it. It logs in to
@@ -42,7 +42,8 @@ env:
 
 jobs:
   company-brain:
-    runs-on: ubuntu-24.04-arm
+    # Temporary: GitHub-hosted minutes exhausted; was ubuntu-24.04-arm
+    runs-on: blacksmith-4vcpu-ubuntu-2404-arm
     timeout-minutes: 60
     permissions:
       contents: read # check out the tag

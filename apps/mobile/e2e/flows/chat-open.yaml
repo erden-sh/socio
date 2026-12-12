@@ -34,7 +34,7 @@ name: chat-open
     visible:
       text: '(?s).*That is the end of the long answer.*'
     timeout: 30000
-# The bar's title: the socio and its model (CB-420).
+# The bar's title: the socio and its model (CB-420), which opens the socio's menu (chat-socio-menu.yaml).
 - assertVisible:
-    id: chat-model-picker
+    id: chat-socio-menu
 - takeScreenshot: chat-open

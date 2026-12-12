@@ -1,6 +1,5 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -602,17 +601,9 @@ function alive(pid: number) {
 describe('service mode', () => {
     it('answers the app over HTTP with the secret, and nothing without it', async () => {
         const s = scratch();
-        const port = await freePort();
         const secret = 'k'.repeat(40);
-        const service = startService(s, port, secret);
-        const url = `http://127.0.0.1:${port}`;
-        await until(
-            () =>
-                fetch(`${url}/healthz`)
-                    .then((r) => r.ok)
-                    .catch(() => false),
-            20_000,
-        );
+        const { service, port, output } = startService(s, secret);
+        const url = `http://127.0.0.1:${await port}`;
         const health = await (await fetch(`${url}/healthz`)).json();
         expect(health).toMatchObject({ ok: true });
         for (const authorization of [undefined, 'Bearer wrong', `Basic ${secret}`]) {
@@ -636,7 +627,9 @@ describe('service mode', () => {
                     () => false,
                 ),
             20_000,
-        );
+        ).catch((error: Error) => {
+            throw new Error(`${error.message}; ${JSON.stringify(client.health())}; the service's output: ${output()}`);
+        });
         expect(client.health().state).toBe('ready');
         expect(client.health().mode).toBe('service');
         expect(await client.query('freshness', {})).toMatchObject({
@@ -656,18 +649,50 @@ describe('service mode', () => {
     }, 30_000);
 });
 
-function startService(s: ReturnType<typeof scratch>, port: number, secret: string): ChildProcess {
+/**
+ * Starts the service on a port it picks itself (`OPS_ANALYTICS_PORT=0`) and
+ * resolves `port` with the one it says it listens on. A port picked here and
+ * handed over could be taken by another test's server in between: the
+ * service then failed to listen, and the test waited out its 20 s for a
+ * service that had already exited. Rejects, with the service's output, if it
+ * exits or says nothing within 20 s.
+ */
+function startService(s: ReturnType<typeof scratch>, secret: string) {
     const service = spawn(process.execPath, ['--import', 'tsx', analyticsEntry()], {
         env: {
             OPS_ANALYTICS_MODE: 'service',
             OPS_ANALYTICS_SECRET: secret,
             OPS_ANALYTICS_HOST: '127.0.0.1',
-            OPS_ANALYTICS_PORT: String(port),
+            OPS_ANALYTICS_PORT: '0',
             DATABASE_PATH: s.sqlitePath,
             OPS_ANALYTICS_DIR: s.analytics,
         },
-        stdio: 'ignore',
+        stdio: ['ignore', 'pipe', 'pipe'],
     });
+    let text = '';
+    const output = () => text.slice(-4_000) || '(none)';
+    const port = new Promise<number>((resolve, reject) => {
+        const timer = setTimeout(
+            () => reject(new Error(`The service didn't listen within 20 s; its output: ${output()}`)),
+            20_000,
+        );
+        const read = (chunk: Buffer) => {
+            text += chunk.toString();
+            const listening = /Analytics listening on 127\.0\.0\.1:(\d+)/.exec(text);
+            if (listening) {
+                clearTimeout(timer);
+                resolve(Number(listening[1]));
+            }
+        };
+        service.stdout!.on('data', read);
+        service.stderr!.on('data', read);
+        service.once('exit', (code, signal) => {
+            clearTimeout(timer);
+            reject(new Error(`The service exited (${signal ?? code}) before it listened; its output: ${output()}`));
+        });
+    });
+    // Only the test's await reports it.
+    port.catch(() => undefined);
     cleanup.push(async () => {
         if (service.exitCode !== null || service.signalCode !== null) {
             return;
@@ -676,16 +701,5 @@ function startService(s: ReturnType<typeof scratch>, port: number, secret: strin
         service.kill('SIGKILL');
         await exited;
     });
-    return service;
-}
-
-function freePort() {
-    return new Promise<number>((resolve, reject) => {
-        const server = createServer();
-        server.once('error', reject);
-        server.listen(0, '127.0.0.1', () => {
-            const { port } = server.address() as { port: number };
-            server.close(() => resolve(port));
-        });
-    });
+    return { service, port, output };
 }
