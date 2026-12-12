@@ -1062,6 +1062,115 @@ it('attaches an infra service to a plugin network with the names it has on the s
     }
 });
 
+// A network Swarm has just created reports `Driver: ""` until it fills in the
+// driver's state. The proxy must not keep that answer, or every later attach of
+// the network is refused until it restarts (2026-12-12 report).
+describe('network lookups the proxy keeps', () => {
+    const attachHarness = async (answers: Record<string, unknown>[]) => {
+        let spec: Record<string, unknown> = {
+            Name: 'company-brain_apps',
+            TaskTemplate: {
+                ContainerSpec: { Image: 'company-brain-apps:latest' },
+                Networks: [{ Target: 'apps-net', Aliases: ['apps'] }],
+            },
+        };
+        let version = 3;
+        const lookups: string[] = [];
+        const engine = createServer(async (req, res) => {
+            res.setHeader('content-type', 'application/json');
+            const url = req.url ?? '';
+            if (url.startsWith('/v1.44/networks/')) {
+                if (!url.includes('net-social')) {
+                    res.end(JSON.stringify({ Id: 'apps-net', Name: 'apps', Driver: 'overlay' }));
+                    return;
+                }
+                lookups.push(url);
+                const answer = answers[Math.min(lookups.length, answers.length) - 1]!;
+                res.end(JSON.stringify({ Id: 'net-social', Name: 'socio-plugin-net-social-strategy', ...answer }));
+                return;
+            }
+            const row = { ID: 'svc-apps', Version: { Index: version }, Spec: spec };
+            if (req.method === 'GET') {
+                res.end(JSON.stringify(url.startsWith('/v1.44/services?') ? [row] : row));
+                return;
+            }
+            const chunks = [];
+            for await (const chunk of req) {
+                chunks.push(Buffer.from(chunk));
+            }
+            spec = JSON.parse(Buffer.concat(chunks).toString()) as typeof spec;
+            version++;
+            res.end('{}');
+        });
+        const enginePort = await listen(engine);
+        const proxy = startSocketProxy({
+            listenHost: '127.0.0.1',
+            listenPort: 0,
+            upstream: `http://127.0.0.1:${enginePort}`,
+            pins: PINS,
+            infra: new Set(['company-brain_apps']),
+            secretNames: new Set([PLANNER_SECRET]),
+            log: () => {},
+        });
+        const server = await proxy.listen();
+        const address = server.address();
+        const endpoint = `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}`;
+        return {
+            client: new HttpDockerEngine(endpoint, false),
+            lookups,
+            networks: () => (spec.TaskTemplate as { Networks: unknown[] }).Networks,
+            close: () => {
+                server.close();
+                engine.close();
+            },
+        };
+    };
+    const allocated = { Driver: 'overlay', Internal: true };
+
+    it('does not keep an answer with an empty Driver, so a later attach passes', async () => {
+        const harness = await attachHarness([{ Driver: '', Internal: true }, allocated]);
+        try {
+            await expect(harness.client.attachServiceNetwork('company-brain_apps', 'net-social')).rejects.toMatchObject(
+                { status: 403, message: expect.stringMatching(/internal socio-plugin-net/) },
+            );
+            await harness.client.attachServiceNetwork('company-brain_apps', 'net-social');
+            expect(harness.networks()).toEqual([
+                { Target: 'apps-net', Aliases: ['apps'] },
+                { Target: 'net-social', Aliases: ['apps'] },
+            ]);
+            expect(harness.lookups).toHaveLength(2);
+        } finally {
+            harness.close();
+        }
+    });
+
+    it('forgets an answer the check refused, so the retry asks the engine again', async () => {
+        const harness = await attachHarness([{ Driver: 'overlay', Internal: false }, allocated]);
+        try {
+            await expect(harness.client.attachServiceNetwork('company-brain_apps', 'net-social')).rejects.toMatchObject(
+                { status: 403 },
+            );
+            await harness.client.attachServiceNetwork('company-brain_apps', 'net-social');
+            expect(harness.networks()).toContainEqual({ Target: 'net-social', Aliases: ['apps'] });
+            expect(harness.lookups).toHaveLength(2);
+        } finally {
+            harness.close();
+        }
+    });
+
+    it('keeps a complete answer the check passed', async () => {
+        const harness = await attachHarness([allocated]);
+        try {
+            await harness.client.attachServiceNetwork('company-brain_apps', 'net-social');
+            await harness.client.detachServiceNetwork('company-brain_apps', 'net-social');
+            await harness.client.attachServiceNetwork('company-brain_apps', 'net-social');
+            expect(harness.lookups).toHaveLength(1);
+        } finally {
+            harness.close();
+        }
+    });
+});
+
 it('attaches an infra service whose engine spec has env, secrets and configs, and keeps them (deployment B v0.38.0)', async () => {
     const container = {
         Image: 'company-brain-apps:latest',

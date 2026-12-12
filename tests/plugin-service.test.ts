@@ -241,6 +241,62 @@ it('keeps secrets, healthcheck, resources, and networks when the planner scales'
     });
 });
 
+// Swarm reports `Driver: ""` for a network it has just created until its
+// allocator fills in the driver, and the socket proxy refuses to attach such a
+// network: a provision waits for the driver before it attaches the infra
+// services (2026-12-12 report).
+class AllocatingDocker extends MemoryDocker {
+    /** Inspections that still answer with no driver. */
+    pending = 0;
+    attachedWith: string[] = [];
+    constructor(private unallocatedReads: number) {
+        super();
+    }
+    override async createNetwork(spec: Parameters<MemoryDocker['createNetwork']>[0]) {
+        const id = await super.createNetwork(spec);
+        this.pending = this.unallocatedReads;
+        return id;
+    }
+    override async inspectNetwork(name: string) {
+        const network = await super.inspectNetwork(name);
+        if (network && this.pending > 0) {
+            this.pending--;
+            return { ...network, driver: '' };
+        }
+        return network;
+    }
+    override async attachServiceNetwork(serviceName: string, networkId: string) {
+        const network = [...this.networks.values()].find((row) => row.id === networkId);
+        this.attachedWith.push(`${serviceName}:${this.pending > 0 ? '' : network?.driver}`);
+        return super.attachServiceNetwork(serviceName, networkId);
+    }
+}
+
+const allocating = (reads: number) => {
+    const engine = new AllocatingDocker(reads);
+    const plugins = new PluginServices(engine, {
+        allow: ['company-brain-plugin-'],
+        maxReplicas: 5,
+        secret: SECRET,
+        pull: false,
+        infraServices: ['acme_apps'],
+        networkWait: { timeoutMs: 200, intervalMs: 5 },
+    });
+    return { engine, plugins };
+};
+
+it('attaches a new plugin network only once Swarm reports its driver', async () => {
+    const { engine, plugins } = allocating(3);
+    await plugins.ensure('social-strategy', spec());
+    expect(engine.attachedWith).toEqual(['acme_apps:overlay']);
+});
+
+it('refuses a provision, without attaching, when the network never reports a driver', async () => {
+    const { engine, plugins } = allocating(Number.MAX_SAFE_INTEGER);
+    await expect(plugins.ensure('social-strategy', spec())).rejects.toThrow(/has no driver yet/);
+    expect(engine.attachedWith).toEqual([]);
+});
+
 it('round-robins replicas and will not scale a local volume', async () => {
     const { engine, plugins } = services();
     await plugins.ensure('social-strategy', spec({ replicas: 2 }));

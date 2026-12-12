@@ -1843,10 +1843,19 @@ function forwardHeaders(incoming: IncomingMessage, registryAuth = true) {
 export function startSocketProxy(options: SocketProxyOptions) {
     const upstream = upstreamOf(options.upstream);
     const log = options.log ?? ((line: string) => console.log(line));
+    /**
+     * Networks looked up before, by the target asked for and by id. Only a
+     * complete answer is kept: Swarm reports `Driver: ""` for a network it
+     * has just created until it fills in the driver's state, and keeping
+     * that answer would refuse every later attach of the network until the
+     * proxy restarts. A request that is refused also forgets the networks it
+     * looked up (see `handle`), so its retry asks the engine again.
+     */
     const networkCache = new Map<string, PluginNetworkInfo>();
-    const lookup = async (target: string) => {
+    const lookup = async (target: string, seen: Map<string, PluginNetworkInfo>) => {
         const cached = networkCache.get(target);
         if (cached) {
+            seen.set(target, cached);
             return cached;
         }
         const result = await callUpstream(upstream, 'GET', `${API}/networks/${encodeURIComponent(target)}`);
@@ -1859,9 +1868,12 @@ export function startSocketProxy(options: SocketProxyOptions) {
             driver: typeof row.Driver === 'string' ? row.Driver : '',
             internal: row.Internal === true,
         };
-        networkCache.set(target, info);
-        if (typeof row.Id === 'string') {
-            networkCache.set(row.Id, info);
+        const keys = typeof row.Id === 'string' && row.Id ? [target, row.Id] : [target];
+        for (const key of keys) {
+            seen.set(key, info);
+            if (info.driver) {
+                networkCache.set(key, info);
+            }
         }
         return info;
     };
@@ -1973,7 +1985,16 @@ export function startSocketProxy(options: SocketProxyOptions) {
             return;
         }
         const body = await readLimited(req, BODY_LIMIT);
+        // The networks this request looked up. A check reads these, so an
+        // answer too incomplete to cache still serves this request.
+        const seen = new Map<string, PluginNetworkInfo>();
         const refuse = (message: string) => {
+            const forgotten = new Set(seen.values());
+            for (const [key, info] of networkCache) {
+                if (forgotten.has(info)) {
+                    networkCache.delete(key);
+                }
+            }
             log(`socket-proxy: denied ${method} ${parsed.path} (${message})`);
             deny(res, 403, message);
         };
@@ -1988,7 +2009,7 @@ export function startSocketProxy(options: SocketProxyOptions) {
         // store them as the service's pull credentials, a change outside its
         // network attachments.
         let infraUpdate = false;
-        const network = (target: string) => networkCache.get(target);
+        const network = (target: string) => seen.get(target) ?? networkCache.get(target);
         if (match.route === 'service-create' || match.route === 'service-update') {
             let json: unknown;
             try {
@@ -2056,7 +2077,7 @@ export function startSocketProxy(options: SocketProxyOptions) {
                 }
                 if (match.route === 'service-create') {
                     for (const target of networkTargetsOf(json)) {
-                        await lookup(target);
+                        await lookup(target, seen);
                     }
                     const errors = await checkedWithClaims(json, policyFor(network, bound));
                     if (errors === undefined) {
@@ -2085,7 +2106,7 @@ export function startSocketProxy(options: SocketProxyOptions) {
                     const name = typeof currentSpec?.Name === 'string' ? currentSpec.Name : '';
                     const targets = [...networkTargetsOf(json), ...(currentSpec ? targetsOf(currentSpec) : [])];
                     for (const target of targets) {
-                        await lookup(target);
+                        await lookup(target, seen);
                     }
                     const policy = policyFor(network, bound);
                     if (pluginIdentity(currentSpec)) {
