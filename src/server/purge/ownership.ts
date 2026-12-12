@@ -81,6 +81,7 @@ export const OWNERSHIP: Record<string, Ownership> = {
     'notification_images.userId': personal('notices to them'),
     'notification_in_app.userId': personal('notices to them'),
     'notification_push_subscriptions.userId': personal('their devices'),
+    'notification_approval_pushes.userId': personal('pushes about requests only they decide'),
     'notifications.userId': personal('notices to them'),
     'approval_guidance.userId': personal('their own guidance for approvals'),
     'approval_policies.userId': personal('their own approval choices'),
