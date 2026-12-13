@@ -1,7 +1,10 @@
 import { execFile } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it } from 'vitest';
 
 import {
     PLUGIN_PIDS,
@@ -792,6 +795,19 @@ it('rejects a wrapped spec and a case-folded volume option before the engine see
  * them past Node's keep-alive timeout, so the next request could reuse a
  * connection the server is closing (ECONNRESET).
  */
+/**
+ * Go's build cache for this file's `go run`s: made once, under the OS temp
+ * directory (TMPDIR when set), and removed after the file. Not a fixed
+ * `/tmp` path, which another user on a shared runner may own.
+ */
+let goCache: string | undefined;
+const goCacheDir = () => (goCache ??= mkdtempSync(join(tmpdir(), 'go-cache-')));
+afterAll(() => {
+    if (goCache) {
+        rmSync(goCache, { recursive: true, force: true });
+    }
+});
+
 function goJson(mode: 'check' | 'fold', body: string) {
     return new Promise<Record<string, unknown>>((resolve, reject) => {
         const child = execFile(
@@ -807,8 +823,8 @@ function goJson(mode: 'check' | 'fold', body: string) {
                     GOSUMDB: 'off',
                     GOTOOLCHAIN: 'local',
                     CGO_ENABLED: '0',
-                    GOCACHE: '/tmp/go-cache',
-                    HOME: process.env.HOME || '/tmp',
+                    GOCACHE: goCacheDir(),
+                    HOME: process.env.HOME || goCacheDir(),
                 },
             },
             (error, stdout) => (error ? reject(error) : resolve(JSON.parse(stdout) as Record<string, unknown>)),
