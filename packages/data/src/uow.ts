@@ -274,7 +274,11 @@ export class SqliteUnitOfWork<Handle> implements UnitOfWork {
             if (this.db.isTransaction) {
                 throw new UnitOfWorkError(`A transaction was already open on the connection: ${label}`);
             }
-            await this.beginWhenFree(label);
+            // At once when the lock is free: no extra turn, so a unit opens
+            // exactly when it did before (callers count on that ordering).
+            if (!tryBeginImmediate(this.db)) {
+                await this.beginWhenFree(label);
+            }
             this.current = tx;
             const guard = setImmediate(() => {
                 if (!tx.closed) {
@@ -315,16 +319,18 @@ export class SqliteUnitOfWork<Handle> implements UnitOfWork {
     }
 
     /**
-     * `BEGIN IMMEDIATE` once no other process holds the write lock, waiting
-     * for that off the thread (see the class notes). Runs while this unit
-     * holds the in-process lock, so nothing else here takes it meanwhile but
-     * a synchronous transaction, which ends before the next try.
+     * `BEGIN IMMEDIATE` once no other process holds the write lock, after a
+     * first try found it held: waits for it off the thread (see the class
+     * notes). Runs while this unit holds the in-process lock, so nothing
+     * else here takes it meanwhile but a synchronous transaction, which ends
+     * before the next try.
      */
     private async beginWhenFree(label: string) {
         const now = this.options.now ?? Date.now;
         const started = now();
         const deadline = started + (this.options.writeLockWaitMs ?? WRITE_LOCK_WAIT_MS);
         for (let pause = 2; ; pause = Math.min(pause * 2, 50)) {
+            await new Promise((resolve) => setTimeout(resolve, pause));
             if (this.db.isTransaction) {
                 throw new UnitOfWorkError(`A transaction was already open on the connection: ${label}`);
             }
@@ -334,7 +340,6 @@ export class SqliteUnitOfWork<Handle> implements UnitOfWork {
             if (now() >= deadline) {
                 throw new WriteLockBusyError(label, now() - started);
             }
-            await new Promise((resolve) => setTimeout(resolve, pause));
         }
     }
 
