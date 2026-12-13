@@ -650,7 +650,7 @@ The calendar (`calendar`, CB-254) was a bundled plugin: a shared calendar with w
 - **Settings.** `bundled:calendar` and `-bundled:calendar` in `PLUGIN_CATALOGS` are ignored with one warning at boot (`RETIRED_BUNDLED_PLUGINS`), so an old value never stops a boot. Any other unknown bundled id still refuses to boot. Never reuse the id.
 - **Data.** Its tables (`calendar_events`, `calendar_feeds`) and its `schema_migrations` row stay where an install made them. Migrations only expand, so the previous release still runs on the database after a rollback. Boot logs that the database has a `calendar` migration this build doesn't know, and carries on. Nothing reads or writes the tables.
 - **An installed copy.** It has no page, tools or feed any more. **Plugins → Installed** still lists it, and an admin uninstalls it there; uninstall keeps the data, as always.
-- **Connected agents.** Its scopes (`plugins:calendar:read`, `plugins:calendar:write`) are no longer offered. Grants and tokens that carry them keep working for their other scopes; those two grant nothing, and the consent screen drops them from a new request.
+- **Connected agents.** Its scopes (`plugins:calendar:read`, `plugins:calendar:write`) are no longer offered: not in `scopes_supported`, and the consent screen drops them from a new request. The authorization server still knows them (`RETIRED_PLUGIN_SCOPES`, as scopes a client registration may carry), so a grant approved before the removal keeps refreshing after its client's metadata is fetched again. They grant nothing.
 
 ## Writing another plugin
 

@@ -155,9 +155,12 @@ async function brain({
     plugins = false,
     agenda = false,
     flags,
+    cimdNow,
 }: {
     plugins?: boolean;
     agenda?: boolean;
+    /** The client metadata cache's clock (its documents' freshness). */
+    cimdNow?: () => number;
     /** Flags on for everyone, on an internal deployment (a flag in development). */
     flags?: Record<string, boolean>;
 } = {}) {
@@ -182,7 +185,7 @@ async function brain({
             ...(agenda ? { PLUGIN_CATALOGS: `bundled:${AGENDA_ID}` } : {}),
         },
         '127.0.0.1',
-        { database: path, hasher: fastHasher, cimd: metadata.cimd },
+        { database: path, hasher: fastHasher, cimd: { ...metadata.cimd, ...(cimdNow ? { now: cimdNow } : {}) } },
     );
     const clientIp = `10.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}`;
     const config = { mode: 'live' as const, baseUrl: 'https://model.invalid' };
@@ -586,6 +589,70 @@ it('grants pages:write only when the client asks for it', async () => {
     expect(await b.platform.agentGrants.resolve(next.access_token, MCP)).toMatchObject({
         scopes: ['pages:read', 'pages:write'],
     });
+});
+
+it('keeps refreshing a grant approved with the removed calendar’s scopes (CB-254)', async () => {
+    let clock = Date.now();
+    const b = await brain({ cimdNow: () => clock });
+    const { jar } = await b.person('ada@example.com', 'Ada');
+    const first = await connect(b, jar, { scope: 'pages:read pages:write offline_access' });
+    // As a release that offered the calendar left it: the client registered
+    // with the calendar's scopes, and the grant's refresh token carries them.
+    const db = new DatabaseSync(b.path);
+    try {
+        const add = (value: string) => {
+            const list: string[] = value.startsWith('[') ? (JSON.parse(value) as string[]) : value.split(' ');
+            const next = [...list, 'plugins:calendar:read', 'plugins:calendar:write'];
+            return value.startsWith('[') ? JSON.stringify(next) : next.join(' ');
+        };
+        for (const table of ['auth_oauth_client', 'auth_oauth_refresh_token']) {
+            for (const row of db.prepare(`SELECT rowid AS id, scopes FROM ${table}`).all() as {
+                id: number;
+                scopes: string;
+            }[]) {
+                db.prepare(`UPDATE ${table} SET scopes=? WHERE rowid=?`).run(add(row.scopes), row.id);
+            }
+        }
+    } finally {
+        db.close();
+    }
+    // After the upgrade the client's metadata is fetched again, which
+    // registers the client again with this release's scopes.
+    clock += 2 * 24 * 60 * 60_000;
+    const refreshed = await b.agent('/api/auth/oauth2/token', {
+        grant_type: 'refresh_token',
+        refresh_token: first.refresh_token,
+        client_id: CLIENT,
+        resource: MCP,
+    });
+    expect(refreshed.status).toBe(200);
+    const next = (await refreshed.json()) as { access_token: string; refresh_token: string };
+    expect(await b.platform.agentGrants.resolve(next.access_token, MCP)).toMatchObject({
+        scopes: ['pages:read', 'pages:write'],
+    });
+    // And again, on the rotated token.
+    const again = await b.agent('/api/auth/oauth2/token', {
+        grant_type: 'refresh_token',
+        refresh_token: next.refresh_token,
+        client_id: CLIENT,
+        resource: MCP,
+    });
+    expect(again.status).toBe(200);
+    // Never advertised, and never granted anew.
+    const metadata = (await (await b.app.request('/.well-known/oauth-authorization-server/api/auth')).json()) as {
+        scopes_supported: string[];
+    };
+    expect(metadata.scopes_supported).not.toContain('plugins:calendar:read');
+    const { challenge } = pkce();
+    const { location } = await authorize(
+        b,
+        jar,
+        authorizeQuery({ scope: 'pages:read plugins:calendar:read plugins:calendar:write' }, challenge),
+    );
+    const consent = (await (
+        await b.call(jar, `/api/agent-consent?query=${encodeURIComponent(location.search.slice(1))}`)
+    ).json()) as AgentConsentView;
+    expect(consent.scopes).toEqual(['pages:read']);
 });
 
 it('rotates refresh tokens: the new pair works, the old refresh token does not', async () => {
