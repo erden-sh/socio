@@ -19,9 +19,14 @@ Factory app icon
 
 ## 0.2.14 (build pending)
 
-New issue and New room make room for the whole keyboard on Android, and a menu for the socio at the top of a chat.
+New issue and New room make room for the whole keyboard on Android, a menu for the socio at the top of a chat, and approval requests that reach you as notifications.
 
 **What to test**
+
+Approval notifications (needs a server on 0.64.0 or later)
+
+- Ask a socio for something that needs your approval: a notification says the socio needs your approval, and the Approvals badge goes up. Tap it: the request opens.
+- Approve or deny it on another device or in the web app: the badge goes down. On iPhone the older "needs your approval" notification leaves the lock screen when the app next opens or comes forward, and the "You approved…" one stays. On Android the older one stays until you swipe it away.
 
 Chats
 

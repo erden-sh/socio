@@ -29,6 +29,7 @@ import { ROOM_INVITES_SNAPSHOT } from '../sync/room-invites';
 
 import { activeScope, switchTo } from './active-scope';
 import { appState } from './app-state';
+import { clearSettledApproval } from './approval-notifications';
 
 // Notification taps, the foreground and the inbox files on the phone
 // (src/push/taps.ts and inbox.ts):
@@ -161,7 +162,13 @@ export function startPushTaps(store: Store): void {
         pull: (workspaceId, pulls) => {
             const state = activeScope.get();
             if (state.kind === 'open' && state.scope.workspace.id === workspaceId) {
-                applyInboxPulls(state.scope, pulls, ROOM_INVITES_SNAPSHOT.id, warn);
+                applyInboxPulls(
+                    state.scope,
+                    pulls,
+                    ROOM_INVITES_SNAPSHOT.id,
+                    warn,
+                    (id) => void clearSettledApproval(id, warn),
+                );
             }
         },
         onError: warn,

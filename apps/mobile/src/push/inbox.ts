@@ -9,7 +9,12 @@
 //   conversation's history and steering, and the shell (the chat list's unread);
 //   a link of `/` pulls the shell's notices and the room invites (an invite has
 //   no tag); any other link pulls the shell;
-// - `approval:` topics are dropped until approvals are pushed (they aren't yet);
+// - an `approval:<id>` tag (the waiting push and the settled push share it)
+//   pulls the shell, which carries the approvals list and the badge, and reads
+//   that request directly, once per id. The title is localized and never read:
+//   whether the request is still pending decides, and a request no longer
+//   pending (or gone) is the settled push, so `applyInboxPulls` reports it for
+//   the platform to clear the older notification;
 // - another workspace's wait until it opens, only the newest per conversation
 //   (or per kind of link without one) and none older than `INBOX_MAX_AGE_MS`:
 //   the older ones pull nothing more, so a workspace that stays on the phone
@@ -34,9 +39,11 @@ export interface InboxPulls {
     readonly shell: boolean;
     /** The room invites (a link of `/`). */
     readonly invites: boolean;
+    /** Approval requests read directly (the id after `approval:`), each once. */
+    readonly approvals: readonly string[];
 }
 
-/** Tags of approvals' topics: dropped until approvals are pushed. */
+/** Tags of approvals' topics (`approval:<id>`), shared by an approval's waiting and settled pushes. */
 export const APPROVAL_TOPIC = 'approval:';
 
 /** How long another workspace's file waits for it to open: past this its scope's own sync covers it. */
@@ -55,18 +62,21 @@ export function inboxPulls(files: readonly Pick<InboxFile, 'link' | 'tag'>[]): I
     const conversations = new Set<string>();
     let shell = false;
     let invites = false;
+    const approvals = new Set<string>();
     for (const { link, tag } of files) {
-        if (tag !== null && tag.startsWith(APPROVAL_TOPIC)) {
-            continue;
-        }
         shell = true;
-        if (tag !== null) {
+        if (tag !== null && tag.startsWith(APPROVAL_TOPIC)) {
+            const id = tag.slice(APPROVAL_TOPIC.length);
+            if (id !== '') {
+                approvals.add(id);
+            }
+        } else if (tag !== null) {
             conversations.add(tag);
         } else if (link.split(/[?#]/)[0] === '/') {
             invites = true;
         }
     }
-    return { conversations: [...conversations], shell, invites };
+    return { conversations: [...conversations], shell, invites, approvals: [...approvals] };
 }
 
 export interface InboxDeps {
@@ -175,19 +185,24 @@ export interface PullScope {
     };
     readonly steering: { held(): string[]; steering(threadId: string): { refresh(): unknown } };
     readonly scheduler: { poke(sources?: readonly string[]): void };
+    /** `refresh` reads a request: its view, null when it is gone, undefined when the read failed. */
+    readonly approvals: { refresh(id: string): Promise<{ readonly status: string } | null | undefined> };
 }
 
 /**
  * Pulls what the files ask on the open scope: each conversation's history
  * (read from disk first when memory doesn't hold it, so the pull lands on the
  * phone's copy) and its steering while a screen holds it, the shell, and the
- * invites (`invitesSource`, the room-invites kind's id).
+ * invites (`invitesSource`, the room-invites kind's id), and each approval
+ * request (`onSettled` is called for one no longer pending or gone: the push
+ * that named it was the settled one, or the request was decided since).
  */
 export function applyInboxPulls(
     scope: PullScope,
     pulls: InboxPulls,
     invitesSource: string,
     onError: (error: unknown) => void = () => {},
+    onSettled: (approvalId: string) => void = () => {},
 ): void {
     for (const id of pulls.conversations) {
         const chat = scope.histories.held().includes(id)
@@ -197,6 +212,16 @@ export function applyInboxPulls(
         if (scope.steering.held().includes(id)) {
             Promise.resolve(scope.steering.steering(id).refresh()).catch(onError);
         }
+    }
+    for (const id of pulls.approvals) {
+        scope.approvals
+            .refresh(id)
+            .then((view) => {
+                if (view === null || (view !== undefined && view.status !== 'pending')) {
+                    onSettled(id);
+                }
+            })
+            .catch(onError);
     }
     if (pulls.shell) {
         scope.scheduler.poke();

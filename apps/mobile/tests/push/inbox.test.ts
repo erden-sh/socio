@@ -11,7 +11,7 @@ import {
 
 // The inbox files: the open workspace's are handled and
 // deleted, another workspace's wait until it opens, a workspace gone and a
-// file that doesn't parse are deleted, and `approval:` topics are dropped.
+// file that doesn't parse are deleted, and `approval:` topics read the request and pull the shell.
 
 const ACME = 'ws-acme';
 const BETA = 'ws-beta';
@@ -65,11 +65,17 @@ describe('what the inbox files pull', () => {
             conversations: ['a', 'b'],
             shell: true,
             invites: false,
+            approvals: [],
         });
     });
 
     it('a link of / pulls the shell and the invites (an invite has no tag)', () => {
-        expect(inboxPulls([{ link: '/', tag: null }])).toEqual({ conversations: [], shell: true, invites: true });
+        expect(inboxPulls([{ link: '/', tag: null }])).toEqual({
+            conversations: [],
+            shell: true,
+            invites: true,
+            approvals: [],
+        });
     });
 
     it('any other link (the test notification) pulls the shell', () => {
@@ -77,15 +83,71 @@ describe('what the inbox files pull', () => {
             conversations: [],
             shell: true,
             invites: false,
+            approvals: [],
         });
     });
 
-    it('drops approval: topics until approvals are pushed', () => {
-        expect(inboxPulls([{ link: '/approvals/x', tag: 'approval:x' }])).toEqual({
+    it('an approval: tag reads that request once and pulls the shell', () => {
+        expect(
+            inboxPulls([
+                { link: '/approvals/x', tag: 'approval:x' },
+                { link: '/approvals/x', tag: 'approval:x' },
+                { link: '/approvals/y', tag: 'approval:y' },
+            ]),
+        ).toEqual({ conversations: [], shell: true, invites: false, approvals: ['x', 'y'] });
+    });
+
+    it('an approval: tag with no id pulls the shell only', () => {
+        expect(inboxPulls([{ link: '/approvals/', tag: 'approval:' }])).toEqual({
             conversations: [],
-            shell: false,
+            shell: true,
             invites: false,
+            approvals: [],
         });
+    });
+});
+
+describe('approvals read by a push', () => {
+    const scopeWith = (answers: Record<string, { status: string } | null | undefined>) => {
+        const reads: string[] = [];
+        const scope = {
+            histories: {
+                held: () => [],
+                history: () => ({ pull: async () => {} }),
+                preload: async () => ({ pull: async () => {} }),
+            },
+            steering: { held: () => [], steering: () => ({ refresh: () => {} }) },
+            scheduler: { poke: vi.fn() },
+            approvals: {
+                refresh: async (id: string) => {
+                    reads.push(id);
+                    return answers[id];
+                },
+            },
+        };
+        return { scope, reads };
+    };
+    const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    it('reads each request and reports the ones no longer pending (never by title)', async () => {
+        const { scope, reads } = scopeWith({
+            wait: { status: 'pending' },
+            done: { status: 'approved' },
+            gone: null,
+            failed: undefined,
+        });
+        const settled: string[] = [];
+        applyInboxPulls(
+            scope,
+            { conversations: [], shell: true, invites: false, approvals: ['wait', 'done', 'gone', 'failed'] },
+            'room-invites',
+            () => {},
+            (id) => settled.push(id),
+        );
+        await tick();
+        expect(reads).toEqual(['wait', 'done', 'gone', 'failed']);
+        expect(settled).toEqual(['done', 'gone']);
+        expect(scope.scheduler.poke).toHaveBeenCalledWith();
     });
 });
 
@@ -96,14 +158,16 @@ describe('draining the inbox', () => {
         const { drain, pulled, state } = inbox([mine, theirs]);
 
         await drain.drain();
-        expect(pulled).toEqual([{ workspaceId: ACME, pulls: { conversations: ['a'], shell: true, invites: false } }]);
+        expect(pulled).toEqual([
+            { workspaceId: ACME, pulls: { conversations: ['a'], shell: true, invites: false, approvals: [] } },
+        ]);
         expect(state.files).toEqual([theirs]);
 
         state.open = BETA;
         await drain.drain();
         expect(pulled.at(-1)).toEqual({
             workspaceId: BETA,
-            pulls: { conversations: ['b'], shell: true, invites: false },
+            pulls: { conversations: ['b'], shell: true, invites: false, approvals: [] },
         });
         expect(state.files).toEqual([]);
     });
@@ -135,7 +199,7 @@ describe('draining the inbox', () => {
         state.open = BETA;
         await drain.drain();
         expect(pulled).toEqual([
-            { workspaceId: BETA, pulls: { conversations: ['a', 'b'], shell: true, invites: true } },
+            { workspaceId: BETA, pulls: { conversations: ['a', 'b'], shell: true, invites: true, approvals: [] } },
         ]);
     });
 
@@ -156,11 +220,26 @@ describe('draining the inbox', () => {
         expect(removed).toEqual([]);
     });
 
-    it('deletes approval topics without pulling', async () => {
-        const { drain, pulled, state } = inbox([file(ACME, '/approvals/x', 'approval:x')]);
+    it("handles the open workspace's approval push once per id", async () => {
+        const { drain, pulled, state } = inbox([
+            file(ACME, '/approvals/x', 'approval:x'),
+            file(ACME, '/approvals/x', 'approval:x'),
+        ]);
+        await drain.drain();
+        expect(pulled).toEqual([
+            { workspaceId: ACME, pulls: { conversations: [], shell: true, invites: false, approvals: ['x'] } },
+        ]);
+        expect(state.files).toEqual([]);
+    });
+
+    it("keeps another workspace's newest approval push per id, and drops older than the age limit", async () => {
+        const old = file(BETA, '/approvals/x', 'approval:x', START - INBOX_MAX_AGE_MS);
+        const waiting = file(BETA, '/approvals/y', 'approval:y');
+        const settled = file(BETA, '/approvals/y', 'approval:y');
+        const { drain, pulled, state } = inbox([old, waiting, settled]);
         await drain.drain();
         expect(pulled).toEqual([]);
-        expect(state.files).toEqual([]);
+        expect(state.files.map((entry) => entry.id)).toEqual([settled.id]);
     });
 
     it('runs once more after a drain asked while one runs, never two at once', async () => {
@@ -205,8 +284,13 @@ describe('pulling on the open scope', () => {
                 steering: (id: string) => ({ refresh: () => pulls.push(`steering ${id}`) }),
             },
             scheduler: { poke: (sources?: readonly string[]) => pulls.push(`poke ${sources?.join(',') ?? 'all'}`) },
+            approvals: { refresh: async () => undefined },
         };
-        applyInboxPulls(scope, { conversations: ['held', 'cold'], shell: true, invites: true }, 'room-invites');
+        applyInboxPulls(
+            scope,
+            { conversations: ['held', 'cold'], shell: true, invites: true, approvals: [] },
+            'room-invites',
+        );
         await new Promise((resolve) => setTimeout(resolve, 0));
         expect(pulls.sort()).toEqual(
             ['history held', 'steering held', 'preload cold', 'history cold', 'poke all', 'poke room-invites'].sort(),

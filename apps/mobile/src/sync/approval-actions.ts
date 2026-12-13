@@ -37,7 +37,8 @@ import { type AppStateSource, isForeground, type NetworkSource, returnsFromBackg
 // - **On resume** (a return after 10 s or more in the background), the
 //   requests still waiting, and those due a read, are asked about directly,
 //   four at a time with a 10 s timeout each, since no later event may
-//   name them again (there is no push topic for approvals yet).
+//   name them again. A push for a request (`approval:<id>`) reads it at once
+//   (`refresh`).
 // Every answer that brings a request updates its row in the `approvals`
 // collection (`cache.confirm`) when the collection holds it or it waits; any
 // other is kept in memory for the card that asked (`view`).
@@ -127,6 +128,11 @@ export interface ApprovalActions {
     undo(id: string): Promise<ApprovalOutcome>;
     /** A screen shows the request: polled while it waits or its socio carries on. Returns the leave. */
     watch(id: string): () => void;
+    /**
+     * Reads one request now (`GET …/:id`), as a push names it: its view, null
+     * when it is gone, undefined when the read failed (offline, a timeout).
+     */
+    refresh(id: string): Promise<ApprovalView | null | undefined>;
     /** Reads the requests still waiting and those due a read (`resume`'s work, also for tests). */
     reconcile(): Promise<void>;
     /** Stops every timer and listener; nothing more is sent. */
@@ -556,6 +562,7 @@ export function createApprovalActions(options: ApprovalActionsOptions): Approval
             };
         },
         reconcile,
+        refresh: (id) => read(id),
         dispose() {
             disposed = true;
             for (const unsubscribe of unsubscribes.splice(0)) {

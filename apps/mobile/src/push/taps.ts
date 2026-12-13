@@ -77,6 +77,27 @@ export function notificationTarget(request: NotificationRequestLike | null | und
     return parsePushTarget((info as Record<string, unknown>)[USER_INFO_KEY]);
 }
 
+/** The slice of a delivered notification (expo-notifications') the clearing reads. */
+export interface PresentedLike {
+    /** Seconds or ms since the epoch: only the order matters. */
+    readonly date: number;
+    readonly request: NotificationRequestLike & { readonly identifier: string };
+}
+
+/**
+ * Identifiers of an approval's stale notifications among the delivered ones:
+ * those with its tag (`approval:<id>`) but the newest, which is its settled
+ * push, since that one always comes after the waiting push.
+ */
+export function staleApprovalNotifications(presented: readonly PresentedLike[], approvalId: string): string[] {
+    const tag = `approval:${approvalId}`;
+    return presented
+        .filter((item) => notificationTarget(item.request)?.tag === tag)
+        .sort((a, b) => b.date - a.date)
+        .slice(1)
+        .map((item) => item.request.identifier);
+}
+
 /**
  * The chat the screen shows, as the server links to it (`/chats/<id>`), or
  * null on any other screen: only a chat's or room's notifications are held

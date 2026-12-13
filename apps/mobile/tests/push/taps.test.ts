@@ -9,6 +9,7 @@ import {
     parsePushTarget,
     type PushTapDeps,
     type PushTarget,
+    staleApprovalNotifications,
     switchedText,
     UNKNOWN_WORKSPACE_TEXT,
 } from '../../src/push';
@@ -46,6 +47,12 @@ function phone(active: string | null, names: Record<string, string> = { [ACME]: 
 }
 
 describe('a notification tap', () => {
+    it("opens an approval's request from its link", async () => {
+        const { taps, log } = phone(ACME);
+        await taps.tap(target(ACME, '/approvals/ap-1', 'approval:ap-1'));
+        expect(log).toEqual(['open /approvals/ap-1']);
+    });
+
     it("opens the open workspace's path, with no switch and nothing said", async () => {
         const { taps, log } = phone(ACME);
         await taps.tap(target(ACME, '/chats/room-1', 'room-1'));
@@ -247,5 +254,27 @@ describe("Android's tap on the activity's intent", () => {
         expect(listeners.size).toBe(0);
         await move('active');
         expect(state.takes).toBe(1);
+    });
+});
+
+describe('stale approval notifications', () => {
+    const shown = (identifier: string, date: number, tag: string) => ({
+        date,
+        request: {
+            identifier,
+            trigger: { type: 'push', payload: { socio: { workspaceId: ACME, link: `/${tag}`, tag } } },
+        },
+    });
+
+    it('keeps the newest one with the approval tag and lists the others', () => {
+        const presented = [
+            shown('waiting', 10, 'approval:a1'),
+            shown('settled', 20, 'approval:a1'),
+            shown('other', 5, 'approval:a2'),
+            shown('chat', 1, 'room-1'),
+        ];
+        expect(staleApprovalNotifications(presented, 'a1')).toEqual(['waiting']);
+        expect(staleApprovalNotifications(presented, 'a2')).toEqual([]);
+        expect(staleApprovalNotifications(presented, 'none')).toEqual([]);
     });
 });
