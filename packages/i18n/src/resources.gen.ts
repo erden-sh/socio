@@ -5019,6 +5019,7 @@ export interface EnglishResources {
         manifest_table_analytical: 'Dataset "{{dataset}}", table "{{table}}": it is an analytical table, the manifest declares a transactional one. A table\'s kind never changes.';
         manifest_table_transactional: 'Dataset "{{dataset}}", table "{{table}}": it is a transactional table, the manifest declares an analytical one. A table\'s kind never changes.';
         manifest_too_many_columns: 'Dataset "{{dataset}}", analytical table "{{table}}": a table holds at most {{max, number}} columns.';
+        manifest_view_invalid: 'Dataset need "{{need}}", table "{{table}}": the manifest\'s view "{{view}}" doesn\'t fit the table it declares ({{problem}}).';
         move_socio_space_full: 'The socio’s data space is too full to move this data; delete its datasets or files first.';
         move_space_full: 'Your data space is too full to move this data; delete datasets or files first.';
         need_bound: 'The need “{{need}}” is bound already.';

@@ -298,6 +298,51 @@ describe('default views at install, enable and update', () => {
         expect(stored(f, dataset!.id).map((view) => view.definition.name)).toEqual(['Open events', 'By status']);
     });
 
+    it('refuse an install or update whose view a save would refuse against the declared table', async () => {
+        const blob = [...COLUMNS, { name: 'scan', type: 'BLOB' }];
+        const refused = [
+            { ...OPEN, query: { filter: { field: 'status', op: 'is', value: 'lost' } } },
+            { ...OPEN, query: { filter: { field: 'total', op: 'gt', value: 'many' } } },
+            { ...OPEN, query: { filter: { field: 'total', op: 'gt' } } },
+            { ...OPEN, query: { sort: [{ field: 'total' }, { field: 'total', dir: 'desc' }] } },
+            { ...OPEN, query: { groupBy: [{ field: 'status', bucket: 'month' }] } },
+            { ...OPEN, query: { filter: { field: 'title', op: 'contains', value: { $param: 'q' } } } },
+            { ...OPEN, fields: [{ field: 'scan' }] },
+        ];
+        const f = await world({}, [acme([OPEN])]);
+        for (const view of refused) {
+            offer(f, {
+                ...acme([view]),
+                datasets: [{ name: 'events', tables: [{ table: 'events', columns: blob, views: [view] }] }],
+            });
+            await expect(
+                f.platform.plugins.install('acme-events'),
+                JSON.stringify(view.query ?? view.fields),
+            ).rejects.toMatchObject({
+                code: 'dataspace.manifest_view_invalid',
+                message: expect.stringMatching(/the manifest's view "open" doesn't fit the table it declares/),
+            });
+        }
+        // Nothing was made, and the valid declaration installs.
+        expect(f.datasetRows('plugin:acme-events')).toEqual([]);
+        offer(f, acme([OPEN]));
+        await f.platform.plugins.install('acme-events');
+        const [dataset] = f.datasetRows('plugin:acme-events');
+        expect(stored(f, dataset!.id).map((view) => view.definition.name)).toEqual(['Open events']);
+        // An update that adds a bad view is refused too, and changes nothing.
+        offer(
+            f,
+            acme(
+                [OPEN, { ...OPEN, key: 'lost', query: { filter: { field: 'status', op: 'is', value: 'lost' } } }],
+                '2.0.0',
+            ),
+        );
+        await expect(updateAcked(f.platform.plugins, 'acme-events')).rejects.toMatchObject({
+            code: 'dataspace.manifest_view_invalid',
+        });
+        expect(f.platform.plugins.current('acme-events')?.version).toBe('1.0.0');
+    });
+
     it('skip a view that no longer fits the table, and make it once it does', async () => {
         const f = await world({}, [acme([OPEN])]);
         await f.platform.plugins.install('acme-events');

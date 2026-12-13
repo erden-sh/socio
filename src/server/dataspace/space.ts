@@ -65,6 +65,7 @@ import {
 } from '@socio/shared/dataset-views/contract';
 import {
     checkFieldSetting,
+    fieldDisplayFor,
     fieldSettingEntry,
     missingFieldEntry,
     specFieldSetting,
@@ -1488,6 +1489,9 @@ export class DataSpace implements DataSpaceShape {
         const writing = new Set<string>();
         for (const declared of datasets) {
             const access = pluginNeedAccess(declared);
+            if (access === 'write') {
+                this.checkDeclaredViews(declared);
+            }
             const current = live.get(declared.name.toLowerCase());
             const choice = choices && Object.hasOwn(choices, declared.name) ? choices[declared.name] : undefined;
             const named = `The need “${declared.name}”`;
@@ -2014,6 +2018,77 @@ export class DataSpace implements DataSpaceShape {
                         target: `${row.name}.${table.name}.${column.name}`,
                         detail: `${check.kind}, as the manifest declares`,
                     });
+                }
+            }
+        }
+    }
+    /**
+     * Refuses a manifest view that a save would refuse against the table
+     * the manifest itself declares (CB-451 follow-up): its columns and
+     * their declared field settings, checked exactly as a person's save
+     * is. A declaration error, so install and update refuse it before
+     * anything changes; a view that only the live table rejects (an
+     * admin's change since) is skipped when it is made instead.
+     */
+    private checkDeclaredViews(declared: DeclaredPluginDataset) {
+        for (const table of declared.tables ?? []) {
+            if (!table.views?.length) {
+                continue;
+            }
+            const analytical = table.kind === 'analytical';
+            const columns = table.columns.map((column) => ({
+                name: column.name,
+                type: (column.type ?? 'TEXT').trim().toUpperCase(),
+                notNull: !!column.notNull,
+                primaryKey: !!column.primaryKey,
+                defaultValue: null,
+            }));
+            const stored = new Map(
+                table.columns.flatMap((column) => {
+                    if (!column.field) {
+                        return [];
+                    }
+                    const { kind, label, ...settings } = column.field;
+                    const setting: StoredFieldSetting = {
+                        column: column.name,
+                        kind,
+                        label: label ?? null,
+                        settings,
+                        version: 1,
+                        declaredBy: null,
+                    };
+                    return [[column.name, setting] as const];
+                }),
+            );
+            const info: TableInfo = {
+                name: table.table,
+                columns,
+                rowCount: 0,
+                ...(analytical ? { kind: 'analytical' as const } : {}),
+            };
+            const t: ViewTable = {
+                dataset: { id: 'declared', name: declared.name, spaceId: null, version: 0 },
+                table: info,
+                fields: columns.map((column) =>
+                    fieldDisplayFor(column, stored.get(column.name), {
+                        write: false,
+                        analytical,
+                    }),
+                ),
+                settings: [...stored.values()]
+                    .map((setting) => specFieldSetting(setting))
+                    .filter((setting): setting is FieldSetting => !!setting),
+                rights: { read: true, write: false, saveShared: true },
+            };
+            for (const { key, ...view } of table.views) {
+                const checked = this.tableViews.declaredDefinition(t, view, 'v_declared');
+                if (!checked.ok) {
+                    throw new DataError(
+                        `Dataset need "${declared.name}", table "${table.table}": the manifest's view "${key}" doesn't fit the table it declares (${checked.problem.slice(0, 300)}).`,
+                        409,
+                        'dataspace.manifest_view_invalid',
+                        { need: declared.name, table: table.table, view: key, problem: checked.problem.slice(0, 300) },
+                    );
                 }
             }
         }
