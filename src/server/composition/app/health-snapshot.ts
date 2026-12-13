@@ -15,6 +15,11 @@
  * since its sources may have hidden a failed read. Either way the old
  * details stay. Past `staleMs` the snapshot is not served at all: the
  * check still answers, without the details.
+ *
+ * What a reload scans (tables that can be large, the dataset files, the
+ * Litestream replica) is read first, off the main thread, by `prepare`
+ * (CB-318: the reload's synchronous scans stalled the server for seconds);
+ * `load` then reads what is left, from memory and point reads.
  */
 
 /** How often a call to `/healthz` reloads the details. */
@@ -28,9 +33,15 @@ export const HEALTH_STALE_MS = 60_000;
  */
 export type SnapshotRead<T> = { state: 'fresh'; value: T } | { state: 'stale' | 'pending' };
 
-export interface HealthSnapshotOptions<T> {
-    /** Loads the details; may read the database. */
-    load: () => Promise<T>;
+export interface HealthSnapshotOptions<T, P = void> {
+    /**
+     * Reads what the details need off the main thread (workers, async file
+     * reads), before `load`, and outside `run`: it takes real time, which
+     * `run`'s short busy timeout must not span.
+     */
+    prepare?: () => Promise<P>;
+    /** Loads the details from what `prepare` read; may read the database. */
+    load: (prepared: P) => Promise<T>;
     /** Whether a load may run now without waiting on a lock (`readsWithoutWaiting`); always by default. */
     free?: () => boolean;
     /** How a load runs (`withBusyTimeout` at 0 on the shared connection); as it is by default. */
@@ -48,7 +59,7 @@ const later = (run: () => void) => {
     setTimeout(run, 0).unref();
 };
 
-export class HealthSnapshot<T> {
+export class HealthSnapshot<T, P = void> {
     private value: T | undefined;
     /** When the details served were read (the start of their load). */
     private at: number | undefined;
@@ -56,7 +67,7 @@ export class HealthSnapshot<T> {
     private scheduled = false;
     private failing = false;
 
-    constructor(private readonly options: HealthSnapshotOptions<T>) {}
+    constructor(private readonly options: HealthSnapshotOptions<T, P>) {}
 
     private now() {
         return this.options.now?.() ?? Date.now();
@@ -98,8 +109,9 @@ export class HealthSnapshot<T> {
         }
         const started = this.now();
         try {
-            const { load, run } = this.options;
-            const value = await (run ? run(load) : load());
+            const { load, prepare, run } = this.options;
+            const prepared = (prepare ? await prepare() : undefined) as P;
+            const value = await (run ? run(() => load(prepared)) : load(prepared));
             // Busy again by the end: a source may have swallowed a failed read.
             if (this.options.free && !this.options.free()) {
                 return false;

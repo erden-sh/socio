@@ -1,10 +1,12 @@
 import { hkdfSync, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
+import { access } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 
 import { StorageUnavailableError, type ObjectStore, type StorageDriver } from '@socio/data/object-store';
 import { sqliteData, transaction, transactionSync } from '@socio/data/open';
+import { readApart } from '@socio/data/read-apart';
 import { LIVE, SYSTEM, byDot, deletedWith } from '@socio/data/soft-delete';
 import { objectKey, userDirName } from '@socio/data/storage/keys';
 import { DataError } from '@socio/foundation/dataspace/data-error';
@@ -177,6 +179,19 @@ import { prepareDataTransfer } from './transfer.js';
  * computer's commands reach, owned by no person. Everyone who uses the
  * socio can see it through the computer. Never a user id.
  */
+/** What the check of dataset files finds (`DataSpace.refreshDatasetFiles`). */
+export interface FilesCensus {
+    /** Registered datasets whose file is missing. */
+    ids: string[];
+    /** Analytical parts a catalog lists and the disk lacks, and whose. */
+    missingParts: number;
+    partDatasetIds: string[];
+}
+/**
+ * How old the last check of dataset files may be before a read of it
+ * starts another, off the main thread.
+ */
+export const FILES_CENSUS_REFRESH_MS = 10_000;
 export const sharedOwner = (dotId: string) => `${SOCIO_OWNER_PREFIX}${dotId}`;
 /** Where a company socio's Dot copies a file for its computer (`copyFile`). */
 export const SHARED_FOLDER = 'shared/';
@@ -6717,13 +6732,20 @@ export class DataSpace implements DataSpaceShape {
         return this.storageReachable ? 's3' : 's3_unreachable';
     }
     /**
-     * Registered datasets (a `data_datasets` row, deleted ones too: they can
-     * be restored) whose file isn't on disk (CB-340), for `AppStatus`.
+     * What the check of dataset files found last (`refreshDatasetFiles`),
+     * and when; and the check under way, if any.
      */
-    missingDatasetFiles(): DatasetFilesStatus {
-        const rows = this.db.prepare('SELECT id, ownerUserId FROM data_datasets ORDER BY id').all() as Array<
+    private filesCensus?: { census: FilesCensus; at: number };
+    private filesChecking?: Promise<FilesCensus>;
+    /** The rows the file check looks at: every registered dataset. */
+    private censusRows() {
+        return this.db.prepare('SELECT id, ownerUserId FROM data_datasets ORDER BY id').all() as Array<
             Pick<DatasetRow, 'id' | 'ownerUserId'>
         >;
+    }
+    /** The file check, synchronously: only before the first check off the thread. */
+    private filesCensusSync(): FilesCensus {
+        const rows = this.censusRows();
         const ids = rows.filter((row) => !existsSync(this.datasetPath(row))).map((row) => row.id);
         // Analytical parts a catalog lists and the disk lacks (CB-369).
         let missingParts = 0;
@@ -6746,6 +6768,78 @@ export class DataSpace implements DataSpaceShape {
                 // Read again at the next check.
             }
         }
+        return { ids, missingParts, partDatasetIds };
+    }
+    /**
+     * Checks the dataset files again without holding the main thread
+     * (CB-318): the registered datasets and each catalog's parts read in a
+     * worker (`readApart`, `listedPartsApart`), each file's presence on
+     * libuv's thread pool. On a site with many datasets
+     * the synchronous check opened every file on the main thread whenever
+     * `/healthz` reloaded its details. One check at a time.
+     */
+    refreshDatasetFiles(): Promise<FilesCensus> {
+        return (this.filesChecking ??= (async () => {
+            const present = async (path: string) =>
+                access(path).then(
+                    () => true,
+                    () => false,
+                );
+            const database = this.db.location();
+            const rows = database
+                ? await readApart<Pick<DatasetRow, 'id' | 'ownerUserId'>>(
+                      database,
+                      'SELECT id, ownerUserId FROM data_datasets ORDER BY id',
+                  )
+                : this.censusRows();
+            const ids: string[] = [];
+            let missingParts = 0;
+            const partDatasetIds: string[] = [];
+            for (const row of rows) {
+                const path = this.datasetPath(row);
+                if (!(await present(path))) {
+                    ids.push(row.id);
+                    continue;
+                }
+                if (!isCompanyOwner(row.ownerUserId)) {
+                    continue;
+                }
+                try {
+                    let lacking = 0;
+                    for (const part of await this.engine.listedPartsApart(path)) {
+                        lacking += (await present(part.file)) ? 0 : 1;
+                    }
+                    if (lacking) {
+                        missingParts += lacking;
+                        partDatasetIds.push(row.id);
+                    }
+                } catch {
+                    // Read again at the next check.
+                }
+            }
+            const census = { ids, missingParts, partDatasetIds };
+            this.filesCensus = { census, at: Date.now() };
+            return census;
+        })().finally(() => {
+            this.filesChecking = undefined;
+        }));
+    }
+    /**
+     * Registered datasets (a `data_datasets` row, deleted ones too: they can
+     * be restored) whose file isn't on disk (CB-340), for `AppStatus`: as
+     * the last check off the thread found them (`refreshDatasetFiles`),
+     * which starts again once that is `FILES_CENSUS_REFRESH_MS` old.
+     */
+    missingDatasetFiles(): DatasetFilesStatus {
+        const known = this.filesCensus;
+        if (known && Date.now() - known.at >= FILES_CENSUS_REFRESH_MS) {
+            void this.refreshDatasetFiles().catch(() => undefined);
+        }
+        const census = known?.census ?? this.filesCensusSync();
+        if (!known) {
+            this.filesCensus = { census, at: Date.now() };
+        }
+        const { ids, missingParts, partDatasetIds } = census;
         const warnings = [
             ids.length &&
                 `${ids.length} registered dataset file(s) missing under USER_DATA_DIR; reads and writes of them fail until the files are restored.`,
@@ -6867,6 +6961,25 @@ export class DataSpace implements DataSpaceShape {
         } catch {
             return undefined;
         }
+    }
+    /**
+     * `sealStates`, counted in a worker (`readApart`, CB-318), off the main
+     * thread that the `/healthz` details reload runs on. Inline for a
+     * database in memory (tests).
+     */
+    async sealStatesApart(): Promise<Record<SealState, number>> {
+        const path = this.db.location();
+        if (!path) {
+            return this.sealStates();
+        }
+        const counts = { current: 0, previous: 0, legacy: 0, unknown: 0 };
+        for (const { sealKey, n } of await readApart<{ sealKey: string; n: number }>(
+            path,
+            'SELECT sealKey, count(*) AS n FROM data_files GROUP BY sealKey',
+        )) {
+            counts[this.box.state(sealKey)] += Number(n);
+        }
+        return counts;
     }
     /** Whether a re-seal has work: files under the legacy or previous key. */
     resealDue() {

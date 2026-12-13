@@ -213,6 +213,13 @@ export interface ServerModule<R = ModuleServices> extends SchemaSet {
      * it is unauthenticated), the whole of it in admins' setup.
      */
     health?: (ctx: ModuleContext) => ModuleHealth;
+    /**
+     * Reads again, off the main thread, what `health` then reports from
+     * memory (CB-318): `AppStatus` awaits it before `health` when it
+     * reloads `/healthz`'s details or answers admins' setup. A module whose
+     * `health` scans files or tables does that scan here.
+     */
+    refreshHealth?: (ctx: ModuleContext) => Promise<unknown>;
 }
 
 /** What modules report to operators (`ServerModule.health`). */

@@ -199,6 +199,11 @@ export interface BackupsShape {
     /** The intervals in force: an admin's from Settings over BACKUP_*. */
     schedule(): BackupSchedule;
     status(): BackupStatus;
+    /**
+     * Reads the continuous copy's files again off the main thread, for the
+     * next `status()` (which otherwise serves the last read, CB-318).
+     */
+    refreshCopy(): Promise<unknown>;
     /** How the off-site copy's files are sealed, for the data key's status. */
     sealStates(): Record<SealState, number>;
     /** A few of the off-site copy's sealed files, for a recovery key check. */

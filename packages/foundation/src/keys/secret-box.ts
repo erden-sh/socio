@@ -54,6 +54,16 @@ export type SealState = 'current' | 'previous' | 'legacy' | 'unknown';
 
 const V1 = 'v1.';
 const V2 = /^v2\.([0-9a-f]{16})\./;
+
+/**
+ * SQL for the key a sealed text column names, as `SecretBox.valueKey` reads
+ * it (`legacy` for `v1.`, the 16 hex digits of `v2.<id>.`, else NULL): for
+ * counting seals by key in SQLite itself, off the main thread (CB-318),
+ * without copying every sealed value out. `column` is a trusted name.
+ */
+export function sealedKeySql(column: string) {
+    return `CASE WHEN substr(${column}, 1, 3) = '${V1}' THEN '${LEGACY_KEY}' WHEN substr(${column}, 1, 3) = 'v2.' AND substr(${column}, 20, 1) = '.' AND length(substr(${column}, 4, 16)) = 16 AND substr(${column}, 4, 16) NOT GLOB '*[^0-9a-f]*' THEN substr(${column}, 4, 16) END`;
+}
 const CBF1 = Buffer.from('CBF1', 'ascii');
 const CBF2 = Buffer.from('CBF2', 'ascii');
 const KID = 8;

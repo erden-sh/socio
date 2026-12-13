@@ -47,6 +47,7 @@ function fakeBackups() {
         start: () => undefined,
         stop: () => undefined,
         status: () => state.status,
+        refreshCopy: async () => undefined,
         sealStates: () => ({ current: 2, previous: 0, legacy: 0, unknown: 0 }),
     } as unknown as BackupService;
     return { backups, state };

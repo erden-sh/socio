@@ -16,9 +16,10 @@ import { createHmac, hkdfSync, randomBytes, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 
 import { transaction } from '@socio/data/open';
+import { readApart } from '@socio/data/read-apart';
 import { redactSocioTokens } from '@socio/foundation/actors/redact';
 import { LogRedactor } from '@socio/foundation/apps/log-redact';
-import type { SealState, SecretBox } from '@socio/foundation/keys/secret-box';
+import { sealedKeySql, type SealState, type SecretBox } from '@socio/foundation/keys/secret-box';
 import {
     REPLY_REPORTS_TEXT_VERSION,
     REPORT_NOTE_MAX,
@@ -834,6 +835,46 @@ export class ReplyReportsService implements ReplyReportsShape {
             ).map((row) => row.payload),
         ]) {
             counts[box.state(box.valueKey(sealed))]++;
+        }
+        return counts;
+    }
+
+    /** The hash key's seal alone (one setting), for the data key's counts. */
+    keySealStates(): Record<SealState, number> {
+        const counts = { current: 0, previous: 0, legacy: 0, unknown: 0 };
+        const box = this.options.box;
+        const key = this.options.secrets.secretSetting(CLOUD_REPORTS_KEY_SETTING)?.value;
+        if (key) {
+            counts[box.state(box.valueKey(key))]++;
+        }
+        return counts;
+    }
+
+    /**
+     * The unsent bodies' seals, counted by key in a worker (`readApart`,
+     * CB-318): they can be many and large, and reading them all on the
+     * main thread stalled it while `/healthz` reloaded its details. Inline
+     * for a database in memory (tests). With `keySealStates`, what
+     * `sealStates` counts.
+     */
+    async outboxSealStatesApart(): Promise<Record<SealState, number>> {
+        const path = this.db.location();
+        const counts = { current: 0, previous: 0, legacy: 0, unknown: 0 };
+        const box = this.options.box;
+        if (!path) {
+            for (const { payload } of this.db
+                .prepare('SELECT payload FROM cloud_outbox WHERE payload IS NOT NULL')
+                .all() as unknown as { payload: string }[]) {
+                counts[box.state(box.valueKey(payload))]++;
+            }
+            return counts;
+        }
+        const byKey = await readApart<{ keyId: string | null; n: number }>(
+            path,
+            `SELECT ${sealedKeySql('payload')} AS keyId, count(*) AS n FROM cloud_outbox WHERE payload IS NOT NULL GROUP BY keyId`,
+        );
+        for (const { keyId, n } of byKey) {
+            counts[box.state(keyId ?? undefined)] += Number(n);
         }
         return counts;
     }

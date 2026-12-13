@@ -986,6 +986,9 @@ it('fails reads and writes of a registered dataset whose file is missing, and re
     // No empty file stands in for the lost one.
     expect(existsSync(path)).toBe(false);
 
+    // Served from the last check, which runs off the main thread (CB-318).
+    expect(f.space.missingDatasetFiles()).toMatchObject({ missing: 0 });
+    await f.space.refreshDatasetFiles();
     const report = f.space.missingDatasetFiles();
     expect(report).toMatchObject({ missing: 1, ids: [lost.id] });
     expect(report.warning).toMatch(/1 registered dataset file\(s\) missing/);
