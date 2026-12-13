@@ -128,10 +128,42 @@ export interface NotificationSettingRepository {
     set(key: string, value: string): Promise<void>;
 }
 
+/** How an approval that waited for its person was settled. */
+export type ApprovalResolution = 'approved' | 'denied' | 'expired';
+
+/**
+ * ApprovalPush: each approval's pushes to its person, claimed once
+ * (`approval-pushes.ts`). Every method is one statement, so two runtimes
+ * racing on one approval see each other's writes.
+ */
+export interface ApprovalPushRepository {
+    /** Claims the waiting push; false when it was claimed or the approval settled already. */
+    claim(approvalId: string, userId: string, now: number): Promise<boolean>;
+    /**
+     * The waiting push went out; the resolution when the approval was
+     * settled meanwhile (the settled push is then this caller's to send).
+     */
+    pushed(approvalId: string, now: number): Promise<{ resolution: ApprovalResolution | null }>;
+    /**
+     * Records the settling once: the first call gets whether the waiting
+     * push went out by then (the settled push is then its to send); a
+     * later call gets undefined.
+     */
+    resolve(
+        approvalId: string,
+        userId: string,
+        resolution: ApprovalResolution,
+        now: number,
+    ): Promise<{ pushed: boolean } | undefined>;
+    /** Removes those claimed before `before`. */
+    removeBefore(before: number): Promise<void>;
+}
+
 export interface NotificationRepositories {
     subscriptions: PushSubscriptionRepository;
     notifications: NotificationRepository;
     inApp: InAppNoticeRepository;
     images: NotificationImageRepository;
     settings: NotificationSettingRepository;
+    approvalPushes: ApprovalPushRepository;
 }

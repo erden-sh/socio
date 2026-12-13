@@ -130,7 +130,10 @@ it('registers the listeners, with Voice’s approvals listener last', async () =
     expect(voice).toMatch(/^onPending:/);
     expect(voice).toContain('Approval needed');
     expect(calls.length).toBeGreaterThan(10);
-    expect(calls.filter((call) => call.startsWith('onPending:'))).toHaveLength(1);
+    // The Telegram notices and the pushes hear each waiting request, and the
+    // pushes each settled one.
+    expect(calls.filter((call) => call.startsWith('onPending:'))).toHaveLength(2);
+    expect(calls.filter((call) => call.startsWith('onResolved:'))).toHaveLength(1);
     expect(calls.filter((call) => call.startsWith('onSettled:')).length).toBeGreaterThan(1);
 });
 

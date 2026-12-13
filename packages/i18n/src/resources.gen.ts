@@ -6979,6 +6979,13 @@ export interface EnglishResources {
             title: 'Test notification';
             message: 'This is a test from $t(common:product).';
         };
+        approval: {
+            title: '{{socio}} needs your approval';
+            socio: 'The socio';
+            approved: 'You approved {{socio}}’s request';
+            denied: 'You denied {{socio}}’s request';
+            expired: '{{socio}}’s request expired';
+        };
         room: {
             someone: 'Someone';
             socio: 'The socio';

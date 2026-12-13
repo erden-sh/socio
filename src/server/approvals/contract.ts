@@ -228,6 +228,16 @@ export interface DecidedRequest {
 export type PendingListener = (view: ApprovalView, origin: { userId: string; threadId: string | null }) => void;
 /** A request from this conversation was decided or expired. */
 export type SettledListener = (threadId: string) => void | Promise<void>;
+/**
+ * A request that waited for its person was settled: they approved or
+ * denied it, or it expired (its time, a deleted socio, a left room, an
+ * ended grant). Heard once per request, after the change committed; never
+ * for one a bypass or an auto review decided, nor when it is used.
+ */
+export type ResolvedListener = (
+    request: Pick<ApprovalRecord, 'id' | 'userId' | 'dotId' | 'summary' | 'threadId'>,
+    event: ApprovalDecisionEvent & { status: 'approved' | 'denied' | 'expired' },
+) => void;
 
 // ── Errors ───────────────────────────────────────────────────────────────
 
@@ -290,6 +300,7 @@ export interface ApprovalsShape extends ApprovalActivity {
     readonly capabilities: () => ApprovalCapabilityView[];
     readonly onPending: (listener: PendingListener) => void;
     readonly onSettled: (listener: SettledListener) => void;
+    readonly onResolved: (listener: ResolvedListener) => void;
     readonly policies: (userId: string, dotId?: string) => Promise<ApprovalPolicyView[]>;
     readonly guidance: (userId: string) => Promise<string>;
     /** Sets the person's standing guidance for their auto reviews (the routes); the guidance kept. */

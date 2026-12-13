@@ -48,6 +48,9 @@ import { PushChannel } from './push.js';
 /** A notice's text for its recipient (`NoticeText`): as it is, or written by their `t`. */
 const textOf = (text: NoticeText, t: ServerT) => (typeof text === 'string' ? text : text(t));
 
+/** How long each approval's push claims are kept, in days. */
+const APPROVAL_PUSH_DAYS = 30;
+
 /** How long notifications, deliveries and in-app notices are kept, in days (the resource policy). */
 export type NotificationRetention = () => {
     notificationDays: number;
@@ -363,13 +366,17 @@ export class NotificationService
      * they look at the room (`threadId`) itself, a toast while they're
      * elsewhere in Socio, else every channel they turned on, with what each
      * shows by their choice. Socios' daily limits don't count it: the
-     * caller sends each cause once (`room_notices`).
+     * caller sends each cause once (`room_notices`). Approvals send theirs
+     * the same way (`approval-pushes.ts`), to the push channel only; the one
+     * that replaces an approval's push once it is settled (`replaces`) goes
+     * out whatever the person is doing.
      */
     async notifyPerson(input: PersonNotice): Promise<{ presence: Presence; channels: ChannelReport[] }> {
         const t = this.textFor(input.userId);
         const title = textOf(input.title, t);
         const message = textOf(input.message, t);
-        const presence = this.presence.judge(input.userId, input.threadId);
+        // One that replaces an earlier push goes to the devices that show it.
+        const presence = input.replaces ? 'away' : this.presence.judge(input.userId, input.threadId);
         const id = randomUUID();
         const now = Date.now();
         await this.uow.run(
@@ -388,7 +395,7 @@ export class NotificationService
                 });
                 if (presence === 'in_app') {
                     await this.showInApp(input.userId, id, now, {
-                        title: t('notifications:titled', { from: input.from, title }),
+                        title: input.titleOnly ? title : t('notifications:titled', { from: input.from, title }),
                         body: message,
                         link: input.path,
                     });
@@ -400,17 +407,21 @@ export class NotificationService
             return { presence, channels: [] };
         }
         const views = await this.reaching(input.userId);
+        const tag = input.tag ?? input.threadId;
         const channels = await this.deliver(
             id,
             input.userId,
-            views.map((view) => view.id),
+            views.filter((view) => !input.channels || input.channels.includes(view.id)).map((view) => view.id),
             {
                 from: input.from,
                 title,
                 message,
                 path: input.path,
                 icon: input.icon ?? '/icons/icon-192.png',
-                ...(input.threadId ? { tag: input.threadId } : {}),
+                ...(tag ? { tag } : {}),
+                ...(input.titleOnly ? { titleOnly: true } : {}),
+                ...(input.hideText ? { hideText: true } : {}),
+                ...(input.safeTitle ? { safeTitle: true } : {}),
             },
         );
         return { presence, channels };
@@ -639,6 +650,11 @@ export class NotificationService
         return row && { mediaType: row.mediaType, bytes: Buffer.from(row.bytes) };
     }
 
+    /** Each approval's pushes, claimed once (`approval-pushes.ts`). */
+    get approvalPushes() {
+        return this.repos.approvalPushes;
+    }
+
     /** Expired images, old notifications, their deliveries and notices. */
     prune(now = Date.now()) {
         const policy = this.options.retention?.() ?? {
@@ -650,6 +666,8 @@ export class NotificationService
         return this.uow.run(
             async () => {
                 await this.repos.images.removeExpired(now);
+                // Approvals wait 7 days at most: their claims are kept well past that.
+                await this.repos.approvalPushes.removeBefore(before(APPROVAL_PUSH_DAYS));
                 if (policy.notificationDays > 0) {
                     await this.repos.notifications.removeRecordsBefore(before(policy.notificationDays));
                 }

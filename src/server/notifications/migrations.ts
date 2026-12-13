@@ -14,6 +14,10 @@ import { MODULE_IDS } from '@socio/shared/modules';
  * - `notification_images`: an image's bytes behind a random token, for
  *   7 days.
  * - `notification_settings`: the sealed Web Push key pair.
+ * - `notification_approval_pushes`: each approval's push to its person,
+ *   claimed once: whether its waiting push went out (`pushedAt`) and how
+ *   it was settled (`resolution`, `resolvedAt`), so a retry, a restart or
+ *   a second runtime never sends either twice. Kept 30 days.
  */
 export const notificationsSchema: SchemaSet = {
     id: MODULE_IDS.notifications,
@@ -40,6 +44,15 @@ export const notificationsSchema: SchemaSet = {
             up: `CREATE INDEX notification_deliveries_time ON notification_deliveries(at);
         CREATE INDEX notifications_time ON notifications(createdAt);
         CREATE INDEX notification_in_app_time ON notification_in_app(createdAt);`,
+        },
+        {
+            // The pushes for approvals waiting for their person, and the one
+            // that replaces each when it is settled.
+            version: 3,
+            name: 'approval pushes',
+            phase: 'expand',
+            up: `CREATE TABLE notification_approval_pushes(approvalId TEXT PRIMARY KEY CHECK(length(approvalId) > 0), userId TEXT NOT NULL CHECK(length(userId) > 0), createdAt INTEGER NOT NULL, pushedAt INTEGER, resolution TEXT CHECK(resolution IN ('approved','denied','expired')), resolvedAt INTEGER);
+        CREATE INDEX notification_approval_pushes_time ON notification_approval_pushes(createdAt);`,
         },
     ],
 };

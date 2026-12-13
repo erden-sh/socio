@@ -4,12 +4,20 @@
 
 import { Effect, Layer } from 'effect';
 
+import { appPolicyInForce } from '@socio/shared/device-sign-in';
+
 import {
     NotificationsConfig,
     NotificationsWorkspace,
     type NotificationsConfigShape,
 } from '../notifications/contract.js';
-import { NotificationsLive, NotificationsRoot, NotificationsService } from '../notifications/layer.js';
+import {
+    ApprovalPushesLive,
+    NotificationsLive,
+    NotificationsRoot,
+    NotificationsService,
+} from '../notifications/layer.js';
+import { WorkspaceSettings } from '../settings/contract.js';
 import { WebReader } from '../web/contract.js';
 import { People, Socios } from '../workspace/contract.js';
 
@@ -95,5 +103,22 @@ export const notificationsLayers = {
                 }),
             ),
         ),
+    ),
+    /**
+     * The pushes for approvals waiting for their person (CB-114): placed
+     * after the approvals' own notices, over the approvals and the
+     * notifier. Whether they show the request's text follows the
+     * workspace's app policy (`notificationText`, an admin's choice over the
+     * server's), read at each send.
+     */
+    approvalPushes: Layer.unwrap(
+        Effect.gen(function* () {
+            const config = yield* LegacyConfig;
+            const settings = yield* WorkspaceSettings;
+            return ApprovalPushesLive({
+                textShown: () => appPolicyInForce(settings.settings().appPolicy, config.appPolicy).notificationText,
+                log,
+            }).pipe(Layer.provide(NotificationsWorkspaceLive));
+        }),
     ),
 };

@@ -2,6 +2,7 @@ import type { SqliteData } from '@socio/data/open';
 
 import type { NotificationRepositories } from '../../domain/repositories.js';
 
+import { SqliteApprovalPushes } from './approval-pushes.js';
 import { SqliteNotificationImages } from './images.js';
 import { SqliteInAppNotices } from './in-app.js';
 import { SqliteNotifications } from './notifications.js';
@@ -20,5 +21,6 @@ export function sqliteNotificationRepositories(data: SqliteData): NotificationRe
         inApp: new SqliteInAppNotices(data),
         images: new SqliteNotificationImages(data),
         settings: new SqliteNotificationSettings(data),
+        approvalPushes: new SqliteApprovalPushes(data),
     };
 }

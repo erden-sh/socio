@@ -15,9 +15,10 @@ import { WorkspaceStore } from './stores.js';
 const REGISTRATIONS = [
     { target: LocalAgentRunner.prototype, methods: ['onRunFinished', 'setCycleGate'] },
     { target: WorkspaceStore.prototype, methods: ['onAccessChange', 'onSpaceAccessChange', 'useRooms'] },
-    // The approvals' listeners: the Telegram notices (`onPending`), the
-    // continuations and the work cycles (`onSettled`).
-    { target: ApprovalService.prototype, methods: ['onPending', 'onSettled'] },
+    // The approvals' listeners: the Telegram notices and the pushes
+    // (`onPending`, `onResolved`), the continuations and the work cycles
+    // (`onSettled`).
+    { target: ApprovalService.prototype, methods: ['onPending', 'onSettled', 'onResolved'] },
 ] as const;
 
 /** The checkout, with a trailing slash. */

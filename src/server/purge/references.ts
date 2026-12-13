@@ -153,6 +153,7 @@ export const REFERENCES: Reference[] = [
     owns('notification_images', 'userId', 'users'),
     owns('notification_in_app', 'userId', 'users'),
     owns('notification_push_subscriptions', 'userId', 'users'),
+    owns('notification_approval_pushes', 'userId', 'users'),
     owns('notifications', 'userId', 'users'),
     owns('notifications', 'dotId', 'socios'),
     owns('notifications', 'threadId', 'threads'),

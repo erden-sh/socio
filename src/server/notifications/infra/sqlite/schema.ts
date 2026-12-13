@@ -70,6 +70,15 @@ export const notificationSettings = sqliteTable('notification_settings', {
     value: str().notNull(),
 });
 
+export const notificationApprovalPushes = sqliteTable('notification_approval_pushes', {
+    approvalId: id().primaryKey(),
+    userId: str().notNull(),
+    createdAt: ms().notNull(),
+    pushedAt: ms(),
+    resolution: enumText(['approved', 'denied', 'expired']),
+    resolvedAt: ms(),
+});
+
 /** Every table Notifications owns, for the drift test and the SQL check. */
 export const notificationTables = [
     pushSubscriptions,
@@ -78,4 +87,5 @@ export const notificationTables = [
     notificationInApp,
     notificationImages,
     notificationSettings,
+    notificationApprovalPushes,
 ] as const;

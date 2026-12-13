@@ -68,7 +68,7 @@ it('mirrors the migrated Notifications tables exactly, and only those', () => {
         )
         .all()
         .map((row) => String(row.name));
-    expect(created).toHaveLength(6);
+    expect(created).toHaveLength(7);
     expect(notificationTables.map((table) => getTableName(table)).sort()).toEqual(created);
     // Every module's migrations together leave them as mirrored.
     const workspace = new WorkspaceStore(testDatabase());
@@ -215,6 +215,36 @@ it('prunes old notifications with their deliveries, and keeps settings', async (
     await repos.settings.set('vapid', 'one');
     await repos.settings.set('vapid', 'two');
     expect(await repos.settings.get('vapid')).toBe('two');
+});
+
+it('claims each approval’s waiting push once, and its settled push once, in either order', async () => {
+    const { repos } = context();
+    const ledger = repos.approvalPushes;
+
+    // Waiting push claimed, sent, then settled: the settling sends the second.
+    expect(await ledger.claim('a1', 'alice', 10)).toBe(true);
+    expect(await ledger.claim('a1', 'alice', 11)).toBe(false);
+    expect(await ledger.pushed('a1', 12)).toEqual({ resolution: null });
+    expect(await ledger.resolve('a1', 'alice', 'approved', 13)).toEqual({ pushed: true });
+    expect(await ledger.resolve('a1', 'alice', 'expired', 14)).toBeUndefined();
+
+    // Settled while the waiting push was on its way: the waiting side sends it.
+    expect(await ledger.claim('a2', 'alice', 20)).toBe(true);
+    expect(await ledger.resolve('a2', 'alice', 'denied', 21)).toEqual({ pushed: false });
+    expect(await ledger.pushed('a2', 22)).toEqual({ resolution: 'denied' });
+    expect(await ledger.pushed('a2', 23)).toEqual({ resolution: null });
+
+    // Settled before any claim: no waiting push follows.
+    expect(await ledger.resolve('a3', 'alice', 'expired', 30)).toEqual({ pushed: false });
+    expect(await ledger.claim('a3', 'alice', 31)).toBe(false);
+
+    // Claimed but never pushed (the person was in the app): nothing to replace.
+    expect(await ledger.claim('a4', 'alice', 40)).toBe(true);
+    expect(await ledger.resolve('a4', 'alice', 'approved', 41)).toEqual({ pushed: false });
+
+    await ledger.removeBefore(25);
+    expect(await ledger.claim('a1', 'alice', 50)).toBe(true);
+    expect(await ledger.claim('a3', 'alice', 51)).toBe(false);
 });
 
 it('rolls back every repository write in a failed unit of work', async () => {
