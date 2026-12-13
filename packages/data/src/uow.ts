@@ -12,6 +12,11 @@ export type AfterCommit = () => void | Promise<void>;
 export interface UnitOfWorkOptions {
     /** Names the unit in the lock's timeout and the event-loop guard's report. */
     label?: string;
+    /**
+     * How long it waits, off the thread, for another process's write lock
+     * (`WRITE_LOCK_WAIT_MS` by default; `writeSoon` waits longer).
+     */
+    waitMs?: number;
     /** Inside an open unit of work: a nested one that can roll back alone. */
     savepoint?: boolean;
 }
@@ -253,7 +258,7 @@ export class SqliteUnitOfWork<Handle> implements UnitOfWork {
 
     async run<T>(
         work: () => Promise<T>,
-        { label = 'unit of work', savepoint = false }: UnitOfWorkOptions = {},
+        { label = 'unit of work', savepoint = false, waitMs }: UnitOfWorkOptions = {},
     ): Promise<T> {
         const open = this.storage.getStore();
         if (open && !open.closed) {
@@ -277,7 +282,7 @@ export class SqliteUnitOfWork<Handle> implements UnitOfWork {
             // At once when the lock is free: no extra turn, so a unit opens
             // exactly when it did before (callers count on that ordering).
             if (!tryBeginImmediate(this.db)) {
-                await this.beginWhenFree(label);
+                await this.beginWhenFree(label, waitMs);
             }
             this.current = tx;
             const guard = setImmediate(() => {
@@ -325,20 +330,22 @@ export class SqliteUnitOfWork<Handle> implements UnitOfWork {
      * else here takes it meanwhile but a synchronous transaction, which ends
      * before the next try.
      */
-    private async beginWhenFree(label: string) {
+    private async beginWhenFree(label: string, waitMs = this.options.writeLockWaitMs ?? WRITE_LOCK_WAIT_MS) {
         const now = this.options.now ?? Date.now;
         const started = now();
-        const deadline = started + (this.options.writeLockWaitMs ?? WRITE_LOCK_WAIT_MS);
+        const deadline = started + waitMs;
         for (let pause = 2; ; pause = Math.min(pause * 2, 50)) {
-            await new Promise((resolve) => setTimeout(resolve, pause));
+            await new Promise((resolve) => setTimeout(resolve, Math.max(0, Math.min(pause, deadline - now()))));
+            // Past the deadline, even if the lock is free now (the loop ran
+            // late): the caller was told how long it waits at most.
+            if (now() >= deadline) {
+                throw new WriteLockBusyError(label, now() - started);
+            }
             if (this.db.isTransaction) {
                 throw new UnitOfWorkError(`A transaction was already open on the connection: ${label}`);
             }
             if (tryBeginImmediate(this.db)) {
                 return;
-            }
-            if (now() >= deadline) {
-                throw new WriteLockBusyError(label, now() - started);
             }
         }
     }
@@ -350,11 +357,14 @@ export class SqliteUnitOfWork<Handle> implements UnitOfWork {
      * the other process's lock off the thread as a unit does; inside this
      * context's unit, a savepoint of it. Callers await it.
      */
-    transact<T>(work: () => T, { label = 'transaction' }: { label?: string } = {}): Promise<T> {
+    transact<T>(
+        work: () => T,
+        { label = 'transaction', waitMs }: { label?: string; waitMs?: number } = {},
+    ): Promise<T> {
         // Behind a unit that is open or waiting for the lock: first come,
         // first served, so writes that depend on each other keep their order.
         if (!this.writable) {
-            return this.run(async () => work(), { label, savepoint: true });
+            return this.run(async () => work(), { label, savepoint: true, waitMs });
         }
         let done: { value: T } | undefined;
         try {
@@ -363,7 +373,7 @@ export class SqliteUnitOfWork<Handle> implements UnitOfWork {
             return Promise.reject(error as Error);
         }
         // Another process holds the write lock: wait for it as a unit does.
-        return done ? Promise.resolve(done.value) : this.run(async () => work(), { label, savepoint: true });
+        return done ? Promise.resolve(done.value) : this.run(async () => work(), { label, savepoint: true, waitMs });
     }
 
     /**

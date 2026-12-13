@@ -198,7 +198,7 @@ it('queues an issue behind an open unit of work, and a revocation drops it', asy
     expect(f.b.prepare('SELECT COUNT(*) AS n FROM runtime_data_tokens').get()?.n).toBe(1);
 });
 
-it('redeems a launch code made on one runtime once, on another', () => {
+it('redeems a launch code made on one runtime once, on another', async () => {
     // The repository on two connections, as AppsService.launch and redeem
     // use it; tests/apps.test.ts covers the routes on one.
     const f = fixture();
@@ -210,14 +210,14 @@ it('redeems a launch code made on one runtime once, on another', () => {
     main.add('h1', code, 1000);
     main.add('h2', { ...code, userId: 'u2' }, 1000);
     main.add('h3', { ...code, appId: 'other' }, 1000);
-    expect(app.take('h1')).toEqual(code);
-    expect(app.take('h1')).toBeUndefined();
-    expect(main.take('h1')).toBeUndefined();
+    expect(await app.take('h1')).toEqual(code);
+    expect(await app.take('h1')).toBeUndefined();
+    expect(await main.take('h1')).toBeUndefined();
     // Ended on one runtime, gone on the other.
     main.forgetUser('u2');
-    expect(app.take('h2')).toBeUndefined();
+    expect(await app.take('h2')).toBeUndefined();
     main.forgetApp('other');
-    expect(app.take('h3')).toBeUndefined();
+    expect(await app.take('h3')).toBeUndefined();
     // Expired codes go when a new one is made.
     main.add('old', { ...code, expiresAt: 1500 }, 1000);
     app.add('new', code, 2000);

@@ -65,6 +65,15 @@ export function transactionSync<T>(db: DatabaseSync, label: string, work: () => 
 }
 
 /**
+ * How long a queued `writeSoon` waits, off the thread, for another process's
+ * write lock before it is given up (and logged): much longer than an
+ * awaited write (`WRITE_LOCK_WAIT_MS`), since its caller can't retry it.
+ * The writes queued behind it in this process wait for it, and fail on the
+ * in-process lock's own timeout if it is that long.
+ */
+export const WRITE_SOON_WAIT_MS = 120_000;
+
+/**
  * A record nothing reads back at once (an audit row, a usage stamp): at
  * once (in a transaction of its own) when no other chain's unit of work
  * holds or waits for the connection and no other process holds the write
@@ -78,7 +87,9 @@ export function writeSoon(db: DatabaseSync, label: string, work: () => void): vo
     if (uow.writable && uow.transactNow(work, label)) {
         return;
     }
-    uow.transact(work, { label }).catch((error: unknown) =>
+    // Nobody awaits it, so nobody could try it again: it waits for another
+    // process's lock far longer than an awaited write does.
+    uow.transact(work, { label, waitMs: WRITE_SOON_WAIT_MS }).catch((error: unknown) =>
         console.error(`A queued write failed (${label}): ${error instanceof Error ? error.name : 'unknown'}`),
     );
 }

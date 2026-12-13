@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 
-import { transactionSync, writeSoon } from '@socio/data/open';
+import { transaction, writeSoon } from '@socio/data/open';
 
 /** What a launch code opens: one app, for one person, at one path. */
 export interface LaunchCode {
@@ -36,8 +36,11 @@ export class SqliteLaunchCodes {
      * Takes a code, expired or not: single use on every runtime, since one
      * statement both reads and deletes it.
      */
-    take(hash: string): LaunchCode | undefined {
-        const row = transactionSync(this.db, 'redeem app launch code', () =>
+    async take(hash: string): Promise<LaunchCode | undefined> {
+        // Awaited, behind any write still queued (its own `add` while
+        // another process held the write lock, say), so a code issued just
+        // before is there.
+        const row = await transaction(this.db, 'redeem app launch code', () =>
             this.db
                 .prepare('DELETE FROM app_launch_codes WHERE hash=? RETURNING appId, userId, next, expiresAt')
                 .get(hash),

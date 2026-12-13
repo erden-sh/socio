@@ -12,6 +12,7 @@ import { RuntimeSession } from '@socio/data/runtime-ownership';
 import { stopLockWaits } from '@socio/data/sqlite-pragmas';
 import { SqliteUnitOfWork, WriteLockBusyError } from '@socio/data/uow';
 
+import { SqliteLaunchCodes } from '../src/server/apps/infra/launch-codes.js';
 import { LeaderLease } from '../src/server/runtime/background.js';
 
 import { testDatabaseFile } from './helpers/test-database.js';
@@ -55,7 +56,8 @@ function serving(): { path: string; db: DatabaseSync } {
 
 /**
  * Another process that takes the write lock and holds it for `ms`; resolves
- * once it holds it, and `released` once it committed (the time it did).
+ * once it holds it, and `released` once it committed (a time just before
+ * it did, so a write after it is never earlier).
  */
 async function holdWriteLock(path: string, ms: number) {
     const child: ChildProcess = spawn(
@@ -68,7 +70,7 @@ async function holdWriteLock(path: string, ms: number) {
              db.exec('BEGIN IMMEDIATE');
              db.exec("CREATE TABLE IF NOT EXISTS holder_writes (at INTEGER)");
              console.log('locked');
-             setTimeout(() => { db.exec('COMMIT'); console.log('released ' + Date.now()); db.close(); }, Number(process.argv[2]));`,
+             setTimeout(() => { const at = Date.now(); db.exec('COMMIT'); console.log('released ' + at); db.close(); }, Number(process.argv[2]));`,
             path,
             String(ms),
         ],
@@ -94,7 +96,11 @@ async function holdWriteLock(path: string, ms: number) {
     return { released };
 }
 
-/** The event loop's worst lateness while `work` runs, against a 10 ms timer. */
+/**
+ * The event loop's worst lateness while `work` runs, against a 10 ms
+ * timer, the stretch since its last tick included: a block that ends with
+ * `work` counts too.
+ */
 async function worstLag<T>(work: () => Promise<T>): Promise<{ lag: number; value: T }> {
     const every = 10;
     let last = performance.now();
@@ -106,6 +112,7 @@ async function worstLag<T>(work: () => Promise<T>): Promise<{ lag: number; value
     }, every);
     try {
         const value = await work();
+        lag = Math.max(lag, performance.now() - last - every);
         return { lag, value };
     } finally {
         clearInterval(timer);
@@ -118,6 +125,15 @@ function writes(db: DatabaseSync) {
         at: number;
     }>;
 }
+
+it('worstLag sees a synchronous block, one that ends with the work included', async () => {
+    const block = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+    const { lag } = await worstLag(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        block(300);
+    });
+    expect(lag).toBeGreaterThanOrEqual(250);
+});
 
 describe('writes while another process holds the write lock', () => {
     it('a unit of work waits off the thread, then commits', async () => {
@@ -204,6 +220,33 @@ describe('writes while another process holds the write lock', () => {
             db.prepare('INSERT INTO probe_writes VALUES (?, ?)').run('next', Date.now());
         });
         expect(writes(db).map((row) => row.label)).toEqual(['next']);
+    });
+
+    it('a unit whose loop resumed past its deadline fails, even if the lock is free by then', async () => {
+        const { path, db } = serving();
+        let calls = 0;
+        // The first reading starts the wait; every later one is long past it.
+        const uow = new SqliteUnitOfWork(db, undefined, { writeLockWaitMs: 100, now: () => (calls++ ? 1_000 : 0) });
+        await holdWriteLock(path, 50);
+        await expect(
+            uow.run(async () => {
+                db.prepare('INSERT INTO probe_writes VALUES (?, ?)').run('late', Date.now());
+            }),
+        ).rejects.toBeInstanceOf(WriteLockBusyError);
+        expect(writes(db)).toEqual([]);
+    });
+
+    it('a launch code issued while another process holds the lock is redeemable once the write lands', async () => {
+        const { path, db } = serving();
+        db.exec(
+            'CREATE TABLE IF NOT EXISTS app_launch_codes (hash TEXT PRIMARY KEY, appId TEXT, userId TEXT, next TEXT, expiresAt INTEGER)',
+        );
+        const codes = new SqliteLaunchCodes(db);
+        await holdWriteLock(path, 300);
+        const code = { appId: 'board', userId: 'alice', next: '/', expiresAt: Date.now() + 60_000 };
+        codes.add('h1', code, Date.now());
+        // Redeemed at once: it waits behind the queued add, not missing it.
+        expect(await codes.take('h1')).toEqual(code);
     });
 
     it('a synchronous transaction fails at once with WriteLockBusyError instead of waiting', async () => {

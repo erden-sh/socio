@@ -1612,7 +1612,7 @@ export class AppsService implements AppsShape {
             return undefined;
         }
         // Single use, on every runtime: gone whatever happens next.
-        const entry = this.codes.take(hash(code));
+        const entry = await this.codes.take(hash(code));
         if (!entry || entry.expiresAt <= Date.now() || entry.appId !== appId) {
             return undefined;
         }

@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 
-import { writeSoon } from '@socio/data/open';
+import { sqliteData, WRITE_SOON_WAIT_MS, writeSoon } from '@socio/data/open';
 import type { DataTokenScope } from '@socio/foundation/http/app-env';
 
 /**
@@ -8,8 +8,9 @@ import type { DataTokenScope } from '@socio/foundation/http/app-env';
  * `runtime_data_tokens` (runtime/ownership.ts makes it and prunes a dead
  * issuer's rows): by SHA-256 hash only, never the token itself. Writes run
  * at once when the connection is free, else queue behind the open unit of
- * work (`writeSoon`), so the synchronous `DataTokens` calls never fail
- * because one is open.
+ * work or wait for another process's write lock off the thread
+ * (`writeSoon`), so the synchronous `DataTokens` calls never fail because
+ * of either; a revocation keeps trying until its row is gone.
  */
 export class SqliteDataTokenStore {
     constructor(private db: DatabaseSync) {}
@@ -79,9 +80,29 @@ export class SqliteDataTokenStore {
         if (!this.db.isOpen) {
             return done();
         }
-        writeSoon(this.db, label, () => {
+        const revoke = () => {
             this.db.prepare(`DELETE FROM runtime_data_tokens WHERE ${where}`).run(...values);
             done();
-        });
+        };
+        const { uow } = sqliteData(this.db);
+        // At once when the connection is free, as `writeSoon` does.
+        if (uow.writable && uow.transactNow(revoke, label)) {
+            return;
+        }
+        // Else queued, and never given up while the process runs: only this
+        // runtime refuses the token until the row is gone, so another
+        // process holding the write lock must not drop the revocation.
+        const attempt = () => {
+            uow.transact(revoke, { label, waitMs: WRITE_SOON_WAIT_MS }).catch((error: unknown) => {
+                if (!this.db.isOpen) {
+                    return done();
+                }
+                console.error(
+                    `A data token revocation is still waiting for the database (${label}): ${error instanceof Error ? error.name : 'unknown'}; trying again.`,
+                );
+                setTimeout(attempt, 1_000).unref();
+            });
+        };
+        attempt();
     }
 }
