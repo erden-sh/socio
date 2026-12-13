@@ -17,6 +17,7 @@ import {
     statSync,
     writeFileSync,
 } from 'node:fs';
+import { chmod, copyFile, readdir, rename, rm, stat } from 'node:fs/promises';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { backup, DatabaseSync } from 'node:sqlite';
 import { Worker } from 'node:worker_threads';
@@ -76,6 +77,26 @@ function prune(directory: string, pattern: RegExp, keep: number, remove: (path: 
         .slice(keep);
     for (const name of removed) {
         remove(join(directory, name));
+    }
+    return removed;
+}
+/**
+ * `prune`, off the main thread: an old copy is as large as the database,
+ * and unlinking one (its extents freed, its cached pages dropped) holds the
+ * thread for as long as the disk takes, seconds on a slow disk under load.
+ * `fs/promises` runs each removal on libuv's pool instead.
+ */
+async function pruneApart(directory: string, pattern: RegExp, keep: number, remove: (path: string) => Promise<void>) {
+    const order = (name: string) => {
+        const [, time, n] = name.match(pattern)!;
+        return `${time}-${(n ?? '0').padStart(6, '0')}`;
+    };
+    const removed = (await readdir(directory))
+        .filter((name) => pattern.test(name))
+        .sort((a, b) => order(b).localeCompare(order(a)))
+        .slice(keep);
+    for (const name of removed) {
+        await remove(join(directory, name));
     }
     return removed;
 }
@@ -201,38 +222,46 @@ export function backupDatabase(
 /**
  * `partial` (a checked plaintext copy) sealed into `<target>.sealed`, by
  * way of `<target>.sealed.partial`; the plaintext goes whether or not the
- * seal worked. Returns the sealed path.
+ * seal worked. Returns the sealed path. Synchronous: the boot backup.
  */
-function finishSealed(partial: string, target: string, seal: (from: string, to: string) => void): string;
-function finishSealed(
-    partial: string,
-    target: string,
-    seal: (from: string, to: string) => Promise<void>,
-): Promise<string>;
-function finishSealed(
-    partial: string,
-    target: string,
-    seal: (from: string, to: string) => void | Promise<void>,
-): string | Promise<string> {
+function finishSealed(partial: string, target: string, seal: (from: string, to: string) => void): string {
     const sealed = `${target}${SEALED_SUFFIX}`;
     const sealing = `${sealed}.partial`;
-    const done = () => {
-        rmSync(partial, { force: true });
-        renameSync(sealing, sealed);
-        return sealed;
-    };
-    const failed = (error: unknown): never => {
+    try {
+        seal(partial, sealing);
+    } catch (error) {
         rmSync(partial, { force: true });
         rmSync(sealing, { force: true });
         throw error;
-    };
-    let result: void | Promise<void>;
-    try {
-        result = seal(partial, sealing);
-    } catch (error) {
-        return failed(error);
     }
-    return result instanceof Promise ? result.then(done, failed) : done();
+    rmSync(partial, { force: true });
+    renameSync(sealing, sealed);
+    return sealed;
+}
+
+/**
+ * `finishSealed` for a running server: the seal and every removal and
+ * rename off the main thread. The plaintext is as large as the database,
+ * and unlinking it synchronously stalled the server at every scheduled
+ * backup.
+ */
+async function finishSealedApart(
+    partial: string,
+    target: string,
+    seal: (from: string, to: string) => Promise<void>,
+): Promise<string> {
+    const sealed = `${target}${SEALED_SUFFIX}`;
+    const sealing = `${sealed}.partial`;
+    try {
+        await seal(partial, sealing);
+    } catch (error) {
+        await rm(partial, { force: true });
+        await rm(sealing, { force: true });
+        throw error;
+    }
+    await rm(partial, { force: true });
+    await rename(sealing, sealed);
+    return sealed;
 }
 
 /**
@@ -240,7 +269,7 @@ function finishSealed(
  * directory): `<copy>.sealed`, and the plaintext removed.
  */
 function sealInPlace(copy: string, seal: BackupSealer) {
-    return finishSealed(copy, copy, (from, to) => seal.seal(from, to));
+    return finishSealedApart(copy, copy, (from, to) => seal.seal(from, to));
 }
 
 /**
@@ -265,7 +294,7 @@ export async function backupDatabaseOnline(
     const target = databaseTarget(directory, now);
     // Checked before it gets its name: a damaged copy never counts as a backup.
     const path = await copyDatabase(databasePath, target, { verify: true, seal: options.seal });
-    const removed = options.prune === false ? [] : prune(directory, NAME, keep, (file) => rmSync(file));
+    const removed = options.prune === false ? [] : await pruneApart(directory, NAME, keep, (file) => rm(file));
     return { path, removed };
 }
 async function copyDatabase(
@@ -274,71 +303,104 @@ async function copyDatabase(
     options: { verify?: boolean; seal?: BackupSealer } = {},
 ): Promise<string> {
     const partial = `${to}.partial`;
-    rmSync(partial, { force: true });
+    // Every file step here runs off the main thread (fs/promises, or the
+    // worker below): the copy is as large as the database, and on a slow
+    // disk under load a synchronous unlink or fsync of it held a running
+    // server for seconds.
+    await rm(partial, { force: true });
     const db = new DatabaseSync(from, { readOnly: true });
     try {
         db.exec('PRAGMA busy_timeout=5000');
         await backup(db, partial, { rate: ALL_PAGES });
     } catch (error) {
-        rmSync(partial, { force: true });
-        throw error;
-    } finally {
         db.close();
+        await rm(partial, { force: true });
+        throw error;
     }
-    // The copy keeps the source's WAL mode; a single file is what a backup
-    // should be (no -wal or -shm left beside it), and a private one.
-    const copy = new DatabaseSync(partial);
+    db.close();
     try {
-        copy.exec('PRAGMA journal_mode=DELETE');
-    } finally {
-        copy.close();
-    }
-    for (const suffix of ['-wal', '-shm']) {
-        rmSync(`${partial}${suffix}`, { force: true });
-    }
-    chmodSync(partial, 0o600);
-    if (options.verify) {
-        try {
-            await checkIntegrityApart(partial);
-        } catch (error) {
-            rmSync(partial, { force: true });
-            throw error;
+        // The copy keeps the source's WAL mode; a single file is what a
+        // backup should be (no -wal or -shm left beside it), and a private one.
+        await finishCopyApart(partial, options.verify === true);
+        for (const suffix of ['-wal', '-shm']) {
+            await rm(`${partial}${suffix}`, { force: true });
         }
+        await chmod(partial, 0o600);
+    } catch (error) {
+        await rm(partial, { force: true });
+        throw error;
     }
     if (options.seal) {
         const seal = options.seal;
-        return finishSealed(partial, to, (input, output) => seal.seal(input, output));
+        return finishSealedApart(partial, to, (input, output) => seal.seal(input, output));
     }
-    renameSync(partial, to);
+    await rename(partial, to);
     return to;
 }
-/** The integrity check, run by a worker. */
-const INTEGRITY_WORKER = `
+/**
+ * A copy's last steps, run by a worker: `journal_mode=DELETE` (which
+ * syncs the file), then with `verify` the integrity check. Posts its
+ * state: `ok`, `damaged`, `unchecked` (the check couldn't run), or
+ * `failed` with the error of the journal mode's change.
+ */
+const FINISH_WORKER = `
 const { parentPort, workerData } = require('node:worker_threads');
 const { DatabaseSync } = require('node:sqlite');
-const db = new DatabaseSync(workerData, { readOnly: true });
+let state = 'failed';
+let message;
 try {
-  parentPort.postMessage(db.prepare('PRAGMA integrity_check').get().integrity_check === 'ok');
-} finally {
-  db.close();
-}`;
+  const copy = new DatabaseSync(workerData.path);
+  try {
+    copy.exec('PRAGMA journal_mode=DELETE');
+  } finally {
+    copy.close();
+  }
+  state = 'ok';
+  if (workerData.verify) {
+    const db = new DatabaseSync(workerData.path, { readOnly: true });
+    try {
+      state = db.prepare('PRAGMA integrity_check').get().integrity_check === 'ok' ? 'ok' : 'damaged';
+    } finally {
+      db.close();
+    }
+  }
+} catch (error) {
+  if (state === 'ok') {
+    state = 'unchecked';
+  } else {
+    message = error instanceof Error ? error.message : String(error);
+  }
+}
+parentPort.postMessage({ state, message });`;
 /**
- * `PRAGMA integrity_check` in a worker thread: it reads the whole file, so
- * on a large database the server would stop answering meanwhile.
+ * The copy's journal mode and, with `verify`, `PRAGMA integrity_check`, in
+ * a worker thread: the check reads the whole file, and switching the
+ * journal mode syncs it, so on a large database the server would stop
+ * answering meanwhile.
  */
-function checkIntegrityApart(path: string) {
+type FinishState = 'ok' | 'damaged' | 'unchecked' | 'failed';
+function finishCopyApart(path: string, verify: boolean) {
     return new Promise<void>((resolve, reject) => {
-        const worker = new Worker(INTEGRITY_WORKER, {
+        const worker = new Worker(FINISH_WORKER, {
             eval: true,
-            workerData: path,
+            workerData: { path, verify },
             // Nothing of the parent's loaders or flags: it needs node:sqlite only.
             execArgv: [],
         });
-        worker.once('message', (ok: boolean) =>
-            ok ? resolve() : reject(new Error('The backup failed its integrity check.')),
-        );
-        worker.once('error', () => reject(new Error('The backup’s integrity check failed to run.')));
-        worker.once('exit', () => reject(new Error('The backup’s integrity check stopped.')));
+        worker.once('message', ({ state, message }: { state: FinishState; message?: string }) => {
+            if (state === 'ok') {
+                resolve();
+            } else if (state === 'damaged') {
+                reject(new Error('The backup failed its integrity check.'));
+            } else if (state === 'unchecked') {
+                reject(new Error('The backup’s integrity check failed to run.'));
+            } else {
+                // The journal mode's change failed: its error, as on the main thread before.
+                reject(new Error(message ?? 'The backup copy couldn’t be finished.'));
+            }
+        });
+        worker.once('error', () => reject(new Error('The backup copy couldn’t be finished.')));
+        worker.once('exit', () => reject(new Error('The backup copy couldn’t be finished.')));
     });
 }
 function existsFile(path: string) {
@@ -359,13 +421,14 @@ const LEFTOVER =
  * among them). Only under the backup lock, so
  * never another run's.
  */
-export function removeLeftovers(directory: string) {
+export async function removeLeftovers(directory: string) {
     if (!existsSync(directory)) {
         return 0;
     }
-    const names = readdirSync(directory).filter((name) => LEFTOVER.test(name));
+    const names = (await readdir(directory)).filter((name) => LEFTOVER.test(name));
     for (const name of names) {
-        rmSync(join(directory, name), { recursive: true, force: true });
+        // A cut-off copy is as large as the database: removed off the main thread.
+        await rm(join(directory, name), { recursive: true, force: true });
     }
     return names.length;
 }
@@ -402,7 +465,7 @@ export async function backupUserData(
     }
     const target = join(directory, name);
     const partial = `${target}.partial`;
-    rmSync(partial, { recursive: true, force: true });
+    await rm(partial, { recursive: true, force: true });
     let datasets = 0;
     let files = 0;
     const users = existsSync(userDataDir)
@@ -419,7 +482,7 @@ export async function backupUserData(
                 leaveGenerationPending(copy);
                 datasets++;
                 // Its analytical parts (CB-369), as the copied catalog lists them.
-                const linked = linkParts(copy, join(datasetDir, file), partsMirror);
+                const linked = await linkParts(copy, join(datasetDir, file), partsMirror);
                 parts += linked.parts;
                 missingParts += linked.missing;
                 if (options.seal) {
@@ -432,21 +495,22 @@ export async function backupUserData(
             for (const file of readdirSync(fileDir).filter((f) => f.endsWith('.bin'))) {
                 mkdirSync(join(partial, user.name, 'files'), { recursive: true });
                 const copy = join(partial, user.name, 'files', file);
-                copyFileSync(join(fileDir, file), copy);
-                chmodSync(copy, 0o600);
+                // Off the main thread: a stored file can be large.
+                await copyFile(join(fileDir, file), copy);
+                await chmod(copy, 0o600);
                 files++;
             }
         }
     }
     mkdirSync(partial, { recursive: true });
     options.extra?.(partial);
-    renameSync(partial, target);
+    await rename(partial, target);
     const removed =
         options.prune === false
             ? []
-            : prune(directory, USERDATA, keep, (path) => rmSync(path, { recursive: true, force: true }));
+            : await pruneApart(directory, USERDATA, keep, (path) => rm(path, { recursive: true, force: true }));
     if (options.prune !== false) {
-        pruneParts(directory);
+        await pruneParts(directory);
     }
     return { path: target, datasets, files, removed, parts, missingParts };
 }
@@ -486,7 +550,7 @@ const PARTITION = /^\d{4}-\d{2}(-\d{2})?$/;
  * not swept) into the run, beside the copy: `<id>.parts/<table>/<partition>/
  * <part>.parquet`. A listed part missing on disk is counted, not fatal.
  */
-function linkParts(copy: string, source: string, mirror: string) {
+async function linkParts(copy: string, source: string, mirror: string) {
     const out = { parts: 0, missing: 0 };
     const listed = (() => {
         const db = new DatabaseSync(copy, { readOnly: true });
@@ -522,9 +586,9 @@ function linkParts(copy: string, source: string, mirror: string) {
                 continue;
             }
             mkdirSync(dirname(mirrored), { recursive: true });
-            copyFileSync(from, `${mirrored}.tmp`);
-            chmodSync(`${mirrored}.tmp`, 0o400);
-            renameSync(`${mirrored}.tmp`, mirrored);
+            await copyFile(from, `${mirrored}.tmp`);
+            await chmod(`${mirrored}.tmp`, 0o400);
+            await rename(`${mirrored}.tmp`, mirrored);
         }
         const into = join(copyParts, part.tableId, part.partition, `${part.id}.parquet`);
         mkdirSync(dirname(into), { recursive: true });
@@ -535,14 +599,14 @@ function linkParts(copy: string, source: string, mirror: string) {
 }
 
 /** Drops mirrored parts no kept run links any more (only the mirror's own link is left). */
-export function pruneParts(directory: string) {
+export async function pruneParts(directory: string) {
     const mirror = join(directory, PARTS_MIRROR);
     let removed = 0;
     for (const file of filesUnder(mirror)) {
         const path = join(mirror, ...file.split('/'));
         try {
-            if (path.endsWith('.tmp') || statSync(path).nlink <= 1) {
-                rmSync(path, { force: true });
+            if (path.endsWith('.tmp') || (await stat(path)).nlink <= 1) {
+                await rm(path, { force: true });
                 removed++;
             }
         } catch {
@@ -558,14 +622,15 @@ export function pruneParts(directory: string) {
  * Scheduled runs prune only once a run is complete, so failed ones never
  * push good backups out.
  */
-export function pruneBackups(directory: string, keep: number) {
+export async function pruneBackups(directory: string, keep: number) {
     checkKeep(keep);
+    // Off the main thread: each old copy is as large as the database.
     const removed = [
-        ...prune(directory, NAME, keep, (path) => rmSync(path)),
-        ...prune(directory, USERDATA, keep, (path) => rmSync(path, { recursive: true, force: true })),
+        ...(await pruneApart(directory, NAME, keep, (path) => rm(path))),
+        ...(await pruneApart(directory, USERDATA, keep, (path) => rm(path, { recursive: true, force: true }))),
     ];
     // Parts only the pruned runs linked (CB-369).
-    pruneParts(directory);
+    await pruneParts(directory);
     return removed;
 }
 

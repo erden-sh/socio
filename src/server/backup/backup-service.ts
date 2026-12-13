@@ -1,4 +1,5 @@
 import { mkdirSync, readFileSync, rmSync, statSync, utimesSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import {
@@ -342,7 +343,7 @@ export async function runBackup(run: BackupRun): Promise<BackupResult> {
     // never counts against BACKUP_KEEP or pushes a good backup out.
     const made: string[] = [];
     try {
-        removeLeftovers(settings.directory);
+        await removeLeftovers(settings.directory);
         if (settings.sealLocal && !run.keys?.current) {
             throw new Error('Sealed local backups need DATA_ENCRYPTION_KEY.');
         }
@@ -383,7 +384,7 @@ export async function runBackup(run: BackupRun): Promise<BackupResult> {
                 run.log?.(`Plugin backups: the run's plugin step failed: ${backupFailure(error)}`);
             }
         }
-        pruneBackups(settings.directory, localKeep);
+        await pruneBackups(settings.directory, localKeep);
         const pluginStore = pluginStoreOf(settings, run.keys);
         if (pluginStore) {
             try {
@@ -474,7 +475,8 @@ export async function runBackup(run: BackupRun): Promise<BackupResult> {
         return result;
     } catch (error) {
         for (const path of made) {
-            rmSync(path, { recursive: true, force: true });
+            // Off the main thread: a database copy as large as the database.
+            await rm(path, { recursive: true, force: true });
         }
         status.lastErrorAt = now.getTime();
         status.lastError = backupFailure(error);

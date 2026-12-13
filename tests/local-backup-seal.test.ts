@@ -176,7 +176,7 @@ it('still lists and restores a plaintext local backup from before sealing', asyn
         body: 'in the dataset',
     });
     // Pruning counts both kinds as runs: the plaintext one is older, so it goes first.
-    pruneBackups(w.backups, 1);
+    await pruneBackups(w.backups, 1);
     expect(existsSync(legacy.database)).toBe(false);
     expect(existsSync(sealed.database)).toBe(true);
 });
