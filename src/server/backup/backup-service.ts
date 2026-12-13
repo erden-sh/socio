@@ -62,7 +62,14 @@ import {
     type CheckpointResult,
     type CopyAlertNotice,
 } from './copy-alerts.js';
-import { COPY_BEHIND_MS, continuousCopyStatus, newestCopyAt } from './litestream-status.js';
+import {
+    COPY_BEHIND_MS,
+    copyStatusFrom,
+    newestCopyAt,
+    readCopyFacts,
+    readCopyFactsSync,
+    type CopyFacts,
+} from './litestream-status.js';
 import { localBackupFromEnv, localSealer } from './local-seal.js';
 import {
     delivered,
@@ -93,6 +100,11 @@ import { RestoreDrill } from './restore-drill.js';
 const HOUR = 3_600_000;
 /** A running backup touches its lock this often. */
 const LOCK_BEAT_MS = 60_000;
+/**
+ * How old the continuous copy's files may be, as `status()` last read them,
+ * before it reads them again (off the main thread, `refreshCopy`).
+ */
+export const COPY_FACTS_REFRESH_MS = 5_000;
 /** A lock untouched for this long is from a run that died: taken over. */
 export const STALE_LOCK_MS = 15 * 60_000;
 
@@ -590,6 +602,9 @@ export class BackupService implements BackupsShape {
     private pluginStoreCache?: PluginSnapshotStore | null;
     private shipping?: Promise<boolean>;
     private ltxState?: LtxState;
+    /** The continuous copy's files as last read off the main thread, and when (`refreshCopy`). */
+    private copyFacts?: { facts: CopyFacts; at: number };
+    private copyReading?: Promise<CopyFacts | undefined>;
     private target?: ObjectStore;
     private stopped = false;
     /** When it started: nothing waits off-site from before then. */
@@ -664,16 +679,46 @@ export class BackupService implements BackupsShape {
     private ltx() {
         return (this.ltxState ??= readLtxState(this.ltxPath()));
     }
+    /**
+     * Reads the continuous copy's files again, off the main thread (CB-318):
+     * the replica's listing can be thousands of files on a busy disk.
+     * `status()` serves what this read last; one read at a time.
+     */
+    refreshCopy(): Promise<CopyFacts | undefined> {
+        const replica = this.options.settings.continuous;
+        if (!replica) {
+            return Promise.resolve(undefined);
+        }
+        return (this.copyReading ??= readCopyFacts(replica, this.options.databasePath)
+            .then((facts) => {
+                this.copyFacts = { facts, at: this.now() };
+                return facts;
+            })
+            .finally(() => {
+                this.copyReading = undefined;
+            }));
+    }
+    /**
+     * The continuous copy's files for `status()`: as last read, starting a
+     * new read off the thread once that is `COPY_FACTS_REFRESH_MS` old. Only
+     * before the first read (at boot) are they read here, synchronously.
+     */
+    private currentCopyFacts(replica: string): CopyFacts {
+        const known = this.copyFacts;
+        if (!known) {
+            const facts = readCopyFactsSync(replica, this.options.databasePath);
+            this.copyFacts = { facts, at: this.now() };
+            return facts;
+        }
+        if (this.now() - known.at >= COPY_FACTS_REFRESH_MS) {
+            void this.refreshCopy().catch(() => undefined);
+        }
+        return known.facts;
+    }
     /** The continuous copy, and its files off-site when they go. */
     private continuousStatus(replica: string): ContinuousCopyStatus {
         const now = this.now();
-        const copy = continuousCopyStatus(
-            replica,
-            this.options.databasePath,
-            now,
-            this.options.copyAlerts?.(),
-            this.since,
-        );
+        const copy = copyStatusFrom(this.currentCopyFacts(replica), now, this.options.copyAlerts?.(), this.since);
         if (!this.ltxConfigured()) {
             return copy;
         }
@@ -1249,8 +1294,9 @@ export class BackupService implements BackupsShape {
         if (!replica || !thresholds) {
             return;
         }
+        const facts = (await this.refreshCopy()) ?? readCopyFactsSync(replica, this.options.databasePath);
         const now = this.now();
-        const status = continuousCopyStatus(replica, this.options.databasePath, now, thresholds, this.since);
+        const status = copyStatusFrom(facts, now, thresholds, this.since);
         const notice = this.copyAlerts.observe(status, now);
         if (notice) {
             this.options.log(`Continuous copy: ${notice.title.toLowerCase()} (${status.level}).`);

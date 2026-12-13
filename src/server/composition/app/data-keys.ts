@@ -14,6 +14,7 @@ import { dataKeyId, SEAL_PURPOSES, type SealPurpose, type SealState } from '@soc
 import type { DataKeyResealStatus, DataKeyStatus, RecoveryKeyCheck } from '@socio/shared/types';
 
 import type { BackupService } from '../../backup/backup-service.js';
+import type { ReplyReportsService } from '../../cloud/reply-reports.js';
 import type { CloudService } from '../../cloud/service.js';
 import type { DataSpace } from '../../dataspace/space.js';
 import type { GitHubAppSettings } from '../../github/settings.js';
@@ -45,9 +46,25 @@ export interface ResealOutcome {
 }
 
 /** The data keys' admin: their status, the re-seal and the recovery key check. */
+/**
+ * The seal counts of the stores that can be large (dataset files, the reply
+ * reports' unsent bodies), counted off the main thread (CB-318).
+ */
+export interface LargeSealCounts {
+    dataFiles: Record<SealState, number>;
+    /** The reply reports' unsent bodies (their hash key is a setting, read with the rest). */
+    replyOutbox?: Record<SealState, number>;
+}
+
 export interface DataKeyAdminShape {
-    /** The data key, and what files and stored credentials are left to re-seal (CB-62). */
-    status(): Promise<DataKeyStatus>;
+    /**
+     * The data key, and what files and stored credentials are left to
+     * re-seal (CB-62). With `large`, those counts as `countLargeSeals` read
+     * them; else it counts them first.
+     */
+    status(large?: LargeSealCounts): Promise<DataKeyStatus>;
+    /** The large stores' seal counts, read off the main thread (CB-318). */
+    countLargeSeals(): Promise<LargeSealCounts>;
     /** The re-seal: one run at a time; asked while one runs, it's that one (the same promise). */
     reseal(): Promise<ResealOutcome | undefined>;
     /** An admin's re-seal, now (CB-322). */
@@ -70,14 +87,15 @@ export interface DataKeySources {
     readonly config: Pick<PlatformConfig, 'dataKeys'>;
     readonly workspace: Pick<AppWorkspace, 'audit'>;
     readonly inference: Pick<InferenceService, 'store'>;
-    readonly data: Pick<DataSpace, 'sealStates' | 'resealDue' | 'resealFiles' | 'sealedObject'>;
+    /** `sealStatesApart` counts off the main thread (CB-318). */
+    readonly data: Pick<DataSpace, 'sealStatesApart' | 'resealDue' | 'resealFiles' | 'sealedObject'>;
     readonly notifications: Pick<NotificationService, 'push'>;
     readonly github: Pick<GitHubAppSettings, 'sealStates' | 'reseal'>;
     readonly transcriptionKeys: Pick<TranscriptionKeys, 'sealStates' | 'reseal'>;
     readonly updates: Pick<UpdateService, 'sealStates' | 'reseal'>;
     readonly cloud: Pick<CloudService, 'sealStates' | 'reseal'>;
     /** The reply reports' hash key and unsent bodies (CB-382). */
-    readonly replyReports?: Pick<CloudService, 'sealStates' | 'reseal'>;
+    readonly replyReports?: Pick<ReplyReportsService, 'keySealStates' | 'outboxSealStatesApart' | 'reseal'>;
     readonly mcpConnections: Pick<McpConnections, 'sealStates' | 'reseal'>;
     readonly workspaceSecrets: Pick<WorkspaceSecrets, 'sealStates' | 'reseal'>;
     /** Scheduled backups, read at the moment of use (their late-bound port). */
@@ -107,12 +125,23 @@ export class DataKeys implements DataKeyAdminShape {
         return this.last;
     }
 
-    async status(): Promise<DataKeyStatus> {
-        const { config, data, github, mcpConnections, workspaceSecrets } = this.sources;
+    async countLargeSeals(): Promise<LargeSealCounts> {
+        const { data, replyReports } = this.sources;
+        const [dataFiles, replyOutbox] = await Promise.all([
+            data.sealStatesApart(),
+            replyReports?.outboxSealStatesApart(),
+        ]);
+        return { dataFiles, ...(replyOutbox ? { replyOutbox } : {}) };
+    }
+
+    async status(large?: LargeSealCounts): Promise<DataKeyStatus> {
+        const { config, github, mcpConnections, workspaceSecrets } = this.sources;
+        const counted = large ?? (await this.countLargeSeals());
         const configured = !!config.dataKeys?.current;
         const purposes: Record<SealPurpose, Record<SealState, number>> = {
             'inference-credentials': await this.sources.inference.store.sealStates(),
-            'data-files': data.sealStates(),
+            // The two that can be large are counted in a worker (CB-318).
+            'data-files': counted.dataFiles,
             // The continuous copy's files off-site: never legacy (CB-322).
             backups: this.sources.backups()?.sealStates() ?? { current: 0, previous: 0, legacy: 0, unknown: 0 },
             'push-keys': await this.sources.notifications.push.sealStates(),
@@ -123,7 +152,9 @@ export class DataKeys implements DataKeyAdminShape {
                 addStates(this.sources.transcriptionKeys.sealStates(), this.sources.updates.sealStates()),
                 addStates(
                     this.sources.cloud.sealStates(),
-                    this.sources.replyReports?.sealStates() ?? { current: 0, previous: 0, legacy: 0, unknown: 0 },
+                    this.sources.replyReports && counted.replyOutbox
+                        ? addStates(this.sources.replyReports.keySealStates(), counted.replyOutbox)
+                        : { current: 0, previous: 0, legacy: 0, unknown: 0 },
                 ),
             ),
             'mcp-credentials': mcpConnections.sealStates(),

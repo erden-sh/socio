@@ -1,4 +1,5 @@
 import { readdirSync, statSync } from 'node:fs';
+import { readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { copyAlertLevel, type CopyAlertThresholds } from '@socio/shared/continuous-copy';
@@ -24,10 +25,19 @@ function mtime(path: string) {
     }
 }
 
+/** The newest `.ltx` name of a level's names (one width of hex, so the last sorted). */
+const newestName = (names: string[]) =>
+    names
+        .filter((name) => name.endsWith('.ltx'))
+        .sort()
+        .at(-1);
+
 /**
  * The newest copy in Litestream's file replica (CB-109): its files are
  * `<dir>/ltx/<level>/<min txid>-<max txid>.ltx`, in hex of one width, so
  * each level's last name is its newest, and only those are looked at.
+ * Synchronous: for boot and the restore drill's readiness; the server's
+ * status reads `readCopyFacts`, which doesn't hold the main thread.
  */
 export function newestCopyAt(replicaDir: string) {
     let levels: string[];
@@ -44,16 +54,72 @@ export function newestCopyAt(replicaDir: string) {
         } catch {
             continue;
         }
-        const last = names
-            .filter((name) => name.endsWith('.ltx'))
-            .sort()
-            .at(-1);
+        const last = newestName(names);
         const at = last && mtime(join(replicaDir, 'ltx', level, last));
         if (at && (newest === undefined || at > newest)) {
             newest = at;
         }
     }
     return newest;
+}
+
+/**
+ * What the continuous copy's status is made of, read from the files: the
+ * newest copy's time, the database's last write (its WAL's time, else the
+ * file's) and the WAL's size.
+ */
+export interface CopyFacts {
+    lastCopiedAt?: number;
+    lastWriteAt?: number;
+    walBytes?: number;
+}
+
+/** `CopyFacts`, synchronously (the tests' and the pure function's own reads). */
+export function readCopyFactsSync(replicaDir: string, databasePath: string): CopyFacts {
+    const lastCopiedAt = newestCopyAt(replicaDir);
+    const lastWriteAt = mtime(`${databasePath}-wal`) ?? mtime(databasePath);
+    const walBytes = size(`${databasePath}-wal`);
+    return {
+        ...(lastCopiedAt !== undefined ? { lastCopiedAt } : {}),
+        ...(lastWriteAt !== undefined ? { lastWriteAt } : {}),
+        ...(walBytes !== undefined ? { walBytes } : {}),
+    };
+}
+
+async function statOf(path: string) {
+    try {
+        return await stat(path);
+    } catch {
+        return undefined;
+    }
+}
+
+/**
+ * `CopyFacts` without holding the main thread (CB-318): the replica's
+ * listing and the files' times are read on libuv's thread pool, so a
+ * replica of thousands of files on a busy disk can't stall the server the
+ * way the synchronous walk did while `/healthz` reloaded its details.
+ */
+export async function readCopyFacts(replicaDir: string, databasePath: string): Promise<CopyFacts> {
+    let lastCopiedAt: number | undefined;
+    const levels = await readdir(join(replicaDir, 'ltx')).catch(() => undefined);
+    for (const level of levels ?? []) {
+        const names = await readdir(join(replicaDir, 'ltx', level)).catch(() => undefined);
+        const last = names && newestName(names);
+        const info = last ? await statOf(join(replicaDir, 'ltx', level, last)) : undefined;
+        const at = info && Math.round(info.mtimeMs);
+        if (at && (lastCopiedAt === undefined || at > lastCopiedAt)) {
+            lastCopiedAt = at;
+        }
+    }
+    const wal = await statOf(`${databasePath}-wal`);
+    const file = wal ? undefined : await statOf(databasePath);
+    const written = wal ?? file;
+    return {
+        ...(lastCopiedAt !== undefined ? { lastCopiedAt } : {}),
+        ...(written ? { lastWriteAt: Math.round(written.mtimeMs) } : {}),
+        ...(wal ? { walBytes: wal.size } : {}),
+    };
 }
 
 /**
@@ -81,8 +147,16 @@ export function continuousCopyStatus(
     thresholds?: CopyAlertThresholds,
     since?: number,
 ): ContinuousCopyStatus {
-    const lastCopiedAt = newestCopyAt(replicaDir);
-    const lastWriteAt = mtime(`${databasePath}-wal`) ?? mtime(databasePath);
+    return copyStatusFrom(readCopyFactsSync(replicaDir, databasePath), now, thresholds, since);
+}
+
+/** `continuousCopyStatus` from facts already read (`readCopyFacts`). */
+export function copyStatusFrom(
+    { lastCopiedAt, lastWriteAt, walBytes }: CopyFacts,
+    now: number,
+    thresholds?: CopyAlertThresholds,
+    since?: number,
+): ContinuousCopyStatus {
     const behind =
         lastWriteAt !== undefined &&
         (lastCopiedAt === undefined ? now - lastWriteAt > COPY_BEHIND_MS : lastWriteAt - lastCopiedAt > COPY_BEHIND_MS);
@@ -102,7 +176,6 @@ export function continuousCopyStatus(
               : lastWriteAt > lastCopiedAt
                 ? now - lastCopiedAt
                 : 0;
-    const walBytes = size(`${databasePath}-wal`);
     return {
         ...status,
         lagMs,

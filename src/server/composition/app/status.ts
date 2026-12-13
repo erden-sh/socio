@@ -32,7 +32,7 @@ import { LegacyAnalytics } from '../operations.js';
 import { Ports } from '../ports.js';
 import { LegacyTranscriptionKeys } from '../voice.js';
 
-import { DataKeyAdmin, type DataKeyAdminShape } from './data-keys.js';
+import { DataKeyAdmin, type DataKeyAdminShape, type LargeSealCounts } from './data-keys.js';
 import { HealthSnapshot, type HealthSnapshotOptions } from './health-snapshot.js';
 
 /** What `/healthz` answers (`AppStatus.health`). */
@@ -110,7 +110,7 @@ export interface StatusSources {
     readonly analytics?: Pick<AnalyticsClient, 'mode' | 'health'>;
     readonly modules: readonly ServerModule[];
     readonly context: ModuleContext;
-    readonly dataKeys: Pick<DataKeyAdminShape, 'status' | 'resealing' | 'lastReseal'>;
+    readonly dataKeys: Pick<DataKeyAdminShape, 'status' | 'countLargeSeals' | 'resealing' | 'lastReseal'>;
     /** Dictation's streams, read at the moment of use. */
     dictation(): DictationShape;
     /** Scheduled backups, read at the moment of use (their late-bound port). */
@@ -118,15 +118,48 @@ export interface StatusSources {
     /** Whether the server drains (its late-bound port), read at the moment of use. */
     draining(): boolean;
     /** How `/healthz`'s snapshot reloads: whether the database is free, the clock (tests). */
-    snapshot?: Omit<HealthSnapshotOptions<HealthStatus>, 'load'>;
+    snapshot?: Omit<HealthSnapshotOptions<HealthStatus, Gathered>, 'load' | 'prepare'>;
+}
+
+/**
+ * What the health details read off the main thread before the rest
+ * (CB-318): the large stores' seal counts, scanned in a worker.
+ */
+interface Gathered {
+    seals: LargeSealCounts;
 }
 
 /** The app's status over its sources (`AppStatus`). */
 export class Status implements AppStatusShape {
     private epoch = { epoch: 0, fingerprint: '' };
-    private readonly snapshot: HealthSnapshot<HealthStatus>;
+    private readonly snapshot: HealthSnapshot<HealthStatus, Gathered>;
     constructor(private readonly sources: StatusSources) {
-        this.snapshot = new HealthSnapshot({ ...sources.snapshot, load: () => this.health() });
+        this.snapshot = new HealthSnapshot<HealthStatus, Gathered>({
+            ...sources.snapshot,
+            prepare: () => this.gather(),
+            load: (gathered) => this.health(gathered),
+        });
+    }
+
+    /**
+     * The sources' scans, off the main thread (CB-318): the continuous
+     * copy's replica and the dataset files read again, for `health` and
+     * `adminSetup` to report from memory. A scan that fails leaves what was
+     * read before.
+     */
+    private async refreshSources() {
+        const { context, modules } = this.sources;
+        await Promise.all(
+            [this.sources.backups()?.refreshCopy(), ...modules.map((module) => module.refreshHealth?.(context))].map(
+                (scan) => Promise.resolve(scan).catch(() => undefined),
+            ),
+        );
+    }
+
+    /** What `health` reads off the main thread first: the scans and the large seal counts. */
+    private async gather(): Promise<Gathered> {
+        const [, seals] = await Promise.all([this.refreshSources(), this.sources.dataKeys.countLargeSeals()]);
+        return { seals };
     }
 
     liveness(): LivenessStatus {
@@ -151,9 +184,10 @@ export class Status implements AppStatusShape {
      * `/healthz`. Stays 200 while draining: it is a liveness check, and a
      * failing one could get the task replaced while it drains.
      */
-    async health(): Promise<HealthStatus> {
+    async health(gathered?: Gathered): Promise<HealthStatus> {
+        const { seals } = gathered ?? (await this.gather());
         const setup = await this.setup();
-        const key = await this.sources.dataKeys.status();
+        const key = await this.sources.dataKeys.status(seals);
         const files = this.moduleHealth().datasetFiles;
         const backups = this.sources.backups();
         const copy = backups?.status().continuous;
@@ -223,6 +257,7 @@ export class Status implements AppStatusShape {
     }
 
     async adminSetup(): Promise<Pick<SetupStatus, 'dataKey' | 'backup' | 'datasetFiles'>> {
+        await this.refreshSources();
         const backups = this.sources.backups();
         const files = this.moduleHealth().datasetFiles;
         return {

@@ -123,6 +123,8 @@ export const makeDataModule = (jobRoutes: (services: ModuleServicesAccess) => Ho
     ],
     setup: ({ services }) => ({ storage: services.get(DataSpaceInstance).storageStatus() }),
     health: ({ services }) => ({ datasetFiles: services.get(DataSpaceInstance).missingDatasetFiles() }),
+    // The dataset files' check, off the main thread (CB-318).
+    refreshHealth: ({ services }) => services.get(DataSpaceInstance).refreshDatasetFiles(),
     start: ({ services, log }) => {
         const data = services.get(DataSpaceInstance);
         // CB-451: `plugin:<id>` datasets are bound to their plugins, and move

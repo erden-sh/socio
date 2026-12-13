@@ -10,11 +10,13 @@ import {
     rmSync,
     statSync,
 } from 'node:fs';
+import { stat } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 import { z } from 'zod';
 
+import { readApart } from '@socio/data/read-apart';
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import { errorParamsOf } from '@socio/foundation/http/error-body';
 import {
@@ -2912,6 +2914,33 @@ export class DatasetEngine {
                   ).map((part) => ({ ...part, bytes: Number(part.bytes), file: partPath(path, part) }))
                 : [],
         );
+    }
+    /**
+     * `listedParts`, read in a worker (`readApart`) without holding the main
+     * thread: for the background check of missing files (CB-318), which
+     * opens every dataset's file.
+     */
+    async listedPartsApart(
+        path: string,
+    ): Promise<Array<{ id: string; tableId: string; partition: string; bytes: number; file: string }>> {
+        const bytes = await stat(path).then(
+            (info) => info.size,
+            () => 0,
+        );
+        if (!bytes) {
+            return [];
+        }
+        const listed = await readApart(path, "SELECT 1 AS listed FROM sqlite_master WHERE type='table' AND name=?", [
+            OLAP_PARTS,
+        ]);
+        if (!listed.length) {
+            return [];
+        }
+        const parts = await readApart<{ id: string; tableId: string; partition: string; bytes: number }>(
+            path,
+            `SELECT id, table_id AS tableId, partition, bytes FROM ${OLAP_PARTS}`,
+        );
+        return parts.map((part) => ({ ...part, bytes: Number(part.bytes), file: partPath(path, part) }));
     }
     /** The live parts' bytes, which the owner's analytical budget counts. */
     analyticalBytes(path: string) {

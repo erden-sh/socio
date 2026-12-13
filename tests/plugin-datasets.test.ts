@@ -1230,6 +1230,7 @@ describe('analytical tables (CB-369 Phase 1)', () => {
         // A dataset file restored without its parts directory: health names the parts.
         const path = f.platform.data.datasetPath({ id, ownerUserId: 'ws:workspace' });
         rmSync(path.replace(/\.sqlite$/, '.parts'), { recursive: true, force: true });
+        await f.platform.data.refreshDatasetFiles();
         expect(f.platform.data.missingDatasetFiles()).toMatchObject({ missingParts: 2, partDatasetIds: [id] });
     });
 
@@ -1457,6 +1458,7 @@ describe('analytical tables (CB-369 Phase 1)', () => {
         expect((await admin(`/data/datasets/${id}/analytics/query`, 'POST', { sql: 'SELECT 1' })).status).toBe(200);
         // Nothing is left in staging.
         expect(f.platform.data.sweepAnalytical(Date.now() + 2 * 3_600_000)).toBe(0);
+        await f.platform.data.refreshDatasetFiles();
         expect(f.platform.data.missingDatasetFiles().missingParts).toBeUndefined();
     });
     it('commits inside a write transaction on the app database, which every runtime shares', async () => {

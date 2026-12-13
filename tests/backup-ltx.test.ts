@@ -1059,6 +1059,8 @@ it('records failures, backs off, and shows the continuous copy off-site on Servi
     const path = f.write(0, 4, 4);
     f.tick(1000);
     utimesSync(path, new Date(f.now()), new Date(f.now()));
+    // `status()` serves the replica as last read off the main thread (CB-318).
+    await service.refreshCopy();
     f.tick(5 * 60_000);
     expect(service.status().continuous!.offsite).toMatchObject({
         lagMs: 5 * 60_000 + 1000,
