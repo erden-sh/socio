@@ -42,7 +42,7 @@ function tempDir() {
     return dir;
 }
 
-/** The event loop's worst lateness while `work` runs, against a 10 ms timer. */
+/** The event loop's worst lateness while `work` runs, against a 10 ms timer, to its end. */
 async function worstLag<T>(work: () => Promise<T>): Promise<{ lag: number; value: T }> {
     const every = 10;
     let last = performance.now();
@@ -53,10 +53,12 @@ async function worstLag<T>(work: () => Promise<T>): Promise<{ lag: number; value
         last = now;
     }, every);
     try {
-        return { lag, value: await work() };
+        const value = await work();
+        // The stretch since the last tick: a block that ends with `work` counts.
+        lag = Math.max(lag, performance.now() - last - every);
+        return { lag, value };
     } finally {
         clearInterval(timer);
-        lag = Math.max(lag, performance.now() - last - every);
     }
 }
 
@@ -151,6 +153,14 @@ function scanOnMainThread(path: string, data: { missingDatasetFiles(): unknown; 
     data.missingDatasetFiles();
     return performance.now() - started;
 }
+
+it('worstLag sees a synchronous block, one that ends with the work included', async () => {
+    const { lag } = await worstLag(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300);
+    });
+    expect(lag).toBeGreaterThanOrEqual(250);
+});
 
 describe('the /healthz details reload', () => {
     it('scans a large database off the main thread while another process holds the write lock', async () => {
