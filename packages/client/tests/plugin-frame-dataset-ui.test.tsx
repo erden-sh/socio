@@ -99,7 +99,10 @@ const settled = () => act(() => new Promise((resolve) => setTimeout(resolve, 20)
 const armed = () => act(() => new Promise((resolve) => setTimeout(resolve, DATASET_PICKER_ARM_MS + 50)));
 const iframe = () => document.querySelector<HTMLIFrameElement>('[data-slot="plugin-iframe"]');
 const slot = (name: string) => document.querySelector<HTMLElement>(`[data-slot="${name}"]`);
-const button = (name: string) => slot(`plugin-dataset-${name}`) as HTMLButtonElement | null;
+const button = (name: string) =>
+    document.querySelector<HTMLButtonElement>(
+        `[data-slot="plugin-dataset-${name}"], [data-part="plugin-dataset-${name}"]`,
+    );
 
 async function mount(plugin = entry()) {
     const workspace = { plugins: [plugin], dots: [], spaces: [] } as unknown as WorkspaceState;

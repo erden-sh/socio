@@ -161,7 +161,7 @@ export function DatasetPickerDialog({
                     <Button
                         type="button"
                         disabled={!armed || !picked || saving}
-                        data-slot="plugin-dataset-share"
+                        data-part="plugin-dataset-share"
                         onClick={() => void share()}
                     >
                         {t('plugins.frame:picker.share')}
