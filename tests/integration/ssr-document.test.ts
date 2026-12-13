@@ -266,7 +266,10 @@ const cookie = (userId: string) => `${SESSION_COOKIE}=${createSessionValue(SESSI
 
 /**
  * A page's HTML (without the empty comments React puts between text
- * parts), its nonce (from the CSP header) and its scripts.
+ * parts), its nonce (from the CSP header) and its scripts. The nonce is
+ * random base64, so it can spell any short word ("Bob" once): `html` has it
+ * replaced by `NONCE`, so a check that a word is absent can't fail on it.
+ * `scripts` keep the real one.
  */
 async function document(path: string, as?: 'alice' | 'bob' | 'olga', headers: Record<string, string> = {}) {
     const response = await fetch(`${base}${path}`, {
@@ -275,8 +278,9 @@ async function document(path: string, as?: 'alice' | 'bob' | 'olga', headers: Re
     });
     const csp = response.headers.get('content-security-policy') ?? '';
     const nonce = csp.match(/'nonce-([^']+)'/)?.[1] ?? '';
-    const html = (await response.text()).replaceAll('<!-- -->', '');
-    const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)].map(([, attributes, body]) => ({
+    const raw = (await response.text()).replaceAll('<!-- -->', '');
+    const html = nonce ? raw.replaceAll(nonce, 'NONCE') : raw;
+    const scripts = [...raw.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)].map(([, attributes, body]) => ({
         attributes: attributes!,
         body: body!,
     }));
@@ -599,10 +603,11 @@ it('answers a missing or hidden help article with the same Not found page and a 
             expect(page.html).not.toMatch(/ADMIN-DOC-CANARY|Admin guide canary/);
         }
         // What could tell them apart (the article, the navigation and the
-        // data handed to the browser) is the same; only the nonce differs.
-        // Streaming order may vary with module loading, so compare the parts.
-        const [missing, hidden] = pages.map(({ html, nonce }) => {
-            const part = (pattern: RegExp) => html.replaceAll(nonce, 'NONCE').match(pattern)?.[0];
+        // data handed to the browser) is the same; only the nonce differs,
+        // and `document` masks it. Streaming order may vary with module
+        // loading, so compare the parts.
+        const [missing, hidden] = pages.map(({ html }) => {
+            const part = (pattern: RegExp) => html.match(pattern)?.[0];
             return {
                 article: part(/<article [^>]*id="nd-page"[\s\S]*?<\/article>/),
                 sidebar: part(/<aside id="nd-sidebar"[\s\S]*?<\/aside>/),
