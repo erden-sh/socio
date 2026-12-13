@@ -11,15 +11,15 @@ Search for the behavior or capability you need, including closed items. A matchi
 
 When a turn fails, **File issue** under it in Runs fills in the report and links the item to that run, so the team can find the failure and see how long failures take to be reported. When filing a problem, describe what you tried, what happened, what you expected and how someone can reproduce it. Include the relevant screen, approximate time and version if known. An image can help, but crop credentials, private conversations and customer material before attaching it. A failed request is evidence of a problem, not proof of its cause.
 
-## Tag the plugins and apps an item is about
+## Tag the extensions and apps an item is about
 
-**Components** say which plugins or apps an item is about: one or more plugins, one or more apps, **All plugins** or **All apps**. Choose them under **Components** when you report an item. Reporting from a plugin's page, from **Report issue** on a plugin's settings, or from an app's **Report issue** on the Apps page or a socio's home page starts with that plugin or app chosen; remove it if it doesn't fit. After filing, only admins change an item's components, as with its area.
+**Components** say which extensions or apps an item is about: one or more extensions, one or more apps, **All extensions** or **All apps**. Choose them under **Components** when you report an item. Reporting from an extension's page, from **Report issue** on an extension's settings, or from an app's **Report issue** on the Apps page or a socio's home page starts with that extension or app chosen; remove it if it doesn't fit. After filing, only admins change an item's components, as with its area.
 
-You can choose, and see, only the plugins you may use and the apps you may open: your own, and those shared with a Space you belong to. Admins see every plugin and every app's name and owner. A tag you can't see is left out entirely, wherever the item appears; the item itself stays visible. When an admin changes the components, the tags you can't see stay as they were.
+You can choose, and see, only the extensions you may use and the apps you may open: your own, and those shared with a Space you belong to. Admins see every extension and every app's name and owner. A tag you can't see is left out entirely, wherever the item appears; the item itself stays visible. When an admin changes the components, the tags you can't see stay as they were.
 
-Filter the board by one component with the **Component** filter. It matches exactly: **All plugins** finds the items tagged **All plugins**, not those tagged with one plugin. A plugin that was uninstalled, or an app that was deleted, keeps the name it had and is shown as such; a new app at a deleted app's address is a different app.
+Filter the board by one component with the **Component** filter. It matches exactly: **All extensions** finds the items tagged **All extensions**, not those tagged with one extension. An extension that was uninstalled, or an app that was deleted, keeps the name it had and is shown as such; a new app at a deleted app's address is a different app.
 
-When automatic triage is on, its proposal can suggest components too. Admins see every suggestion while they review; anyone else sees only the suggestions for plugins and apps they can see. The proposal's comment says only how many were suggested.
+When automatic triage is on, its proposal can suggest components too. Admins see every suggestion while they review; anyone else sees only the suggestions for extensions and apps they can see. The proposal's comment says only how many were suggested.
 
 ## Understand progress
 

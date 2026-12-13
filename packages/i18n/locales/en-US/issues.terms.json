@@ -59,7 +59,7 @@
     },
     "ref": "{{key}}: {{title}}",
     "component": {
-        "all-plugins": "All plugins",
+        "all-plugins": "All extensions",
         "all-apps": "All apps",
         "title": "Component: {{name}}",
         "title_owner": "Component: {{name}}, owned by {{owner}}",

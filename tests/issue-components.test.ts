@@ -164,7 +164,7 @@ describe('options', () => {
         const bob = await f.bob<IssueComponentOptions>('/issues/components');
         expect(bob.status).toBe(200);
         expect(bob.body.options).toEqual([
-            { ref: 'plugins:*', label: 'All plugins', kind: 'plugins' },
+            { ref: 'plugins:*', label: 'All extensions', kind: 'plugins' },
             { ref: 'apps:*', label: 'All apps', kind: 'apps' },
             { ref: 'plugin:forms', label: 'Forms', kind: 'plugin' },
             { ref: 'app:tracker', label: 'Tracker', kind: 'app', ownerName: 'Bob' },
@@ -419,10 +419,10 @@ describe('writing', () => {
 });
 
 describe('filtering', () => {
-    it('matches exactly: “All plugins” is its own value', async () => {
+    it('matches exactly: “All extensions” is its own value', async () => {
         const f = await fixture();
         const forms = await f.tagged(['plugin:forms'], 'Forms one');
-        const all = await f.tagged(['plugins:*'], 'All plugins one');
+        const all = await f.tagged(['plugins:*'], 'All extensions one');
         const byForms = await f.bob<IssueList>('/issues?component=plugin:forms');
         expect(byForms.body.issues.map((one) => one.number)).toEqual([forms.number]);
         const byAll = await f.bob<IssueList>('/issues?component=plugins:*');

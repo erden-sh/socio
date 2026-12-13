@@ -1107,8 +1107,8 @@ it('gives a member’s agent the calendar’s tools within its own consented sco
     ).json()) as AgentConsentView;
     expect(consent.scopes).toEqual(['plugins:calendar:read', 'plugins:calendar:write']);
     expect(consent.scopeLabels).toEqual({
-        'plugins:calendar:read': 'Read data in the Calendar plugin, if you may use it',
-        'plugins:calendar:write': 'Add and change data in the Calendar plugin, if you may use it',
+        'plugins:calendar:read': 'Read data in the Calendar extension, if you may use it',
+        'plugins:calendar:write': 'Add and change data in the Calendar extension, if you may use it',
     });
 
     const sync = await connect(b, jar, {

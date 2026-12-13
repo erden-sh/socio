@@ -456,7 +456,7 @@ it('asks before a role change that takes something away, and not before one that
     pick('Role of Ben Admin', 'member');
     await until(() => !!dialog('confirm-role'), 'the confirmation');
     expect(dialog('confirm-role')!.textContent).toContain('Make Ben Admin a member?');
-    expect(dialog('confirm-role')!.textContent).toContain('plugin sessions');
+    expect(dialog('confirm-role')!.textContent).toContain('extension sessions');
     expect(patches()).toHaveLength(1);
     await act(async () => button(dialog('confirm-role')!, 'Make member').click());
     await until(() => patches().length === 2, 'the demotion');

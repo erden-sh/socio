@@ -82,7 +82,7 @@ const retentionLine = (retention: AnalyticalRetention) => {
 };
 
 it('says where the retention comes from', () => {
-    expect(retentionLine(manifest)).toBe('Retention: 30 days, from the plugin.');
+    expect(retentionLine(manifest)).toBe('Retention: 30 days, from the extension.');
     expect(retentionLine({ ...manifest, days: null, source: 'override', override: null })).toBe(
         'Retention: every partition, from an admin’s override.',
     );

@@ -35,7 +35,7 @@
         "detail": "Detail",
         "you": "You",
         "system": "Socio",
-        "plugin": "Plugin",
+        "plugin": "Extension",
         "computer": "{{socio}} (computer)",
         "deleted": "A deleted socio",
         "deleted-computer": "A deleted socio (computer)",

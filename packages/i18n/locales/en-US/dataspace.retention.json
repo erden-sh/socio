@@ -4,7 +4,7 @@
     "save": "Save override",
     "keep-all": "Keep everything",
     "clear": "Clear override ({{keeps}})",
-    "explain": "An override wins over the plugin’s updates until you clear it. The plugin declares {{declared}}; the workspace default is {{fallback}}.",
+    "explain": "An override wins over the extension’s updates until you clear it. The extension declares {{declared}}; the workspace default is {{fallback}}.",
     "days_one": "{{count, number}} day",
     "days_other": "{{count, number}} days",
     "every": "every partition",

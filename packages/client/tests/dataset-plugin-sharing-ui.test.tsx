@@ -94,7 +94,7 @@ it('shares with a plugin the person may use, and stops sharing, from the dataset
     expect(host.textContent).toContain('Off for now');
     // Only plugins not shared with yet are offered.
     const options = [...host.querySelectorAll('option')].map((option) => option.textContent);
-    expect(options).toEqual(['Choose a plugin', 'Charts', 'Maps']);
+    expect(options).toEqual(['Choose an extension', 'Charts', 'Maps']);
     expect(button('Share').disabled).toBe(true);
     choose('charts');
     await act(async () => button('Share').click());
@@ -102,7 +102,7 @@ it('shares with a plugin the person may use, and stops sharing, from the dataset
     expect(calls.at(-1)).toEqual({ method: 'PUT', path: '/api/data/datasets/d%201/plugins/charts' });
     await until(() => !!buttons().find((item) => item.textContent === 'Stop sharing with Charts'), 'the grant');
     expect([...host.querySelectorAll('option')].map((option) => option.textContent)).toEqual([
-        'Choose a plugin',
+        'Choose an extension',
         'Maps',
     ]);
 

@@ -157,7 +157,7 @@
     "edit.offline": "Error toast when a cell edit could not be sent. {{field}} is the field's label. The cell shows its earlier value.",
     "edit.retry": "Button in that toast: sends the same edit again.",
     "edit.failed": "Error toast when a cell edit was refused without a reason this app can word. {{field}} is the field's label.",
-    "edit.written-by": "Note above the rows for a person who may write the dataset when a plugin writes the table. {{plugin}} is the plugin's name.",
+    "edit.written-by": "Note above the rows for a person who may write the dataset when an extension writes the table. {{plugin}} is the extension's name.",
     "edit.analytical": "Note above the rows of an analytical table, for a person who may write the dataset.",
     "edit.no-key": "Note above the rows of a table without a primary key, for a person who may write the dataset.",
     "edit.problem.number": "Beside a cell or new-row value that is not a number.",

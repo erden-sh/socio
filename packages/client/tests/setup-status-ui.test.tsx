@@ -134,7 +134,9 @@ it('shows admins each plugin whose own storage isn’t backed up, in red when it
         { backup: { intervalHours: 24, offsite: false, running: false, plugins: [notes, kept] } },
     );
     const line = host.querySelector('[data-slot="setup-plugin-backups"]');
-    expect(line?.textContent).toMatch(/^Plugin data: Notes is not backed up: the installed version declares no backup/);
+    expect(line?.textContent).toMatch(
+        /^Extension data: Notes is not backed up: the installed version declares no backup/,
+    );
     expect(line?.className).toContain('text-destructive');
 
     await settingsPage(
@@ -168,7 +170,7 @@ it('shows admins a plugin whose backups fail, are out of date or paused, and say
     };
     const stale: PluginBackupStatus = { ...base, id: 'stale', name: 'Acme Files', state: 'stale', lastSuccessAt: at };
     const disabled: PluginBackupStatus = { ...base, id: 'off', name: 'Acme Old', state: 'disabled', since: at };
-    expect(pluginBackupsLine([ok], when)).toBe('every plugin with its own storage is backed up');
+    expect(pluginBackupsLine([ok], when)).toBe('every extension with its own storage is backed up');
     expect(pluginBackupsLine([ok, failing, stale, disabled], when)).toBe(
         'Acme Tasks’s backup is failing since 2026-11-22T09:00:00.000Z: The snapshot ran out of time. (last backed up 2026-11-21T09:00:00.000Z); Acme Files’s backup is out of date (last backed up 2026-11-22T09:00:00.000Z); Acme Old is disabled since 2026-11-22T09:00:00.000Z, so it isn’t backed up (no good backup yet)',
     );
@@ -182,7 +184,7 @@ it('shows admins a plugin whose backups fail, are out of date or paused, and say
         { backup: { intervalHours: 24, offsite: false, running: false, plugins: [ok, failing] } },
     );
     const line = host.querySelector('[data-slot="setup-plugin-backups"]');
-    expect(line?.textContent).toMatch(/^Plugin data: Acme Tasks’s backup is failing/);
+    expect(line?.textContent).toMatch(/^Extension data: Acme Tasks’s backup is failing/);
     expect(line?.className).toContain('text-destructive');
 });
 

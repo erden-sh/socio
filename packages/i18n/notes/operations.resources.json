@@ -59,7 +59,7 @@
     "deployment.node-shared": "Beside the node memory bar: the host machine also runs other customers' services.",
     "deployment.computers": "A row standing for every socio's computer together (socios are AI agents).",
     "deployment.kind.stack": "Each deployment.kind.*: what kind of service a row is.",
-    "deployment.kind.plugin": "A row's kind: a service that a plugin added.",
+    "deployment.kind.plugin": "A row's kind: a service that an extension added.",
     "deployment.kind.computer": "A row's kind: the containers of socios' computers (sandboxes the AI agents work in).",
     "deployment.containers": "After a row's kind: how many containers the service runs.",
     "deployment.no-limit-badge": "Badge on a service without a memory limit.",

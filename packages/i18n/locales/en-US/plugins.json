@@ -1,9 +1,9 @@
 {
-    "title": "Plugins",
-    "crumb-fallback": "Plugin",
+    "title": "Extensions",
+    "crumb-fallback": "Extension",
     "open": "Open",
-    "load-failed": "Could not load plugins.",
-    "update-failed": "Could not update the plugin.",
+    "load-failed": "Could not load extensions.",
+    "update-failed": "Could not update the extension.",
     "update-to": "Update to {{version}}",
     "meta": "{{author}} · {{version}}",
     "meta_removed": "{{author}} · {{version}} · no longer in the catalog",

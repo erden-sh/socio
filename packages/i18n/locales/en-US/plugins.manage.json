@@ -1,11 +1,11 @@
 {
-    "back": "Installed plugins",
-    "loading": "Loading the plugin",
-    "load-failed": "Could not load the plugin.",
+    "back": "Installed extensions",
+    "loading": "Loading the extension",
+    "load-failed": "Could not load the extension.",
     "report": "Report issue",
     "missing": {
-        "title": "Plugin not installed",
-        "description": "No plugin with this id is installed on this instance."
+        "title": "Extension not installed",
+        "description": "No extension with this id is installed on this instance."
     },
     "overview": {
         "title": "Overview",
@@ -22,8 +22,8 @@
     },
     "settings": {
         "title": "Settings",
-        "intro": "What this plugin lets you change. Changes save as you make them; a field left empty uses its default.",
-        "none": "This plugin has no settings."
+        "intro": "What this extension lets you change. Changes save as you make them; a field left empty uses its default.",
+        "none": "This extension has no settings."
     },
     "egress": {
         "title": "Outbound network",
@@ -35,16 +35,16 @@
     },
     "datasets": {
         "title": "Datasets",
-        "intro": "The workspace datasets it reads or writes, and how many data operations it may make a minute. Each dataset has one plugin that writes it; a read need may stay unbound. Uninstalling keeps them."
+        "intro": "The workspace datasets it reads or writes, and how many data operations it may make a minute. Each dataset has one extension that writes it; a read need may stay unbound. Uninstalling keeps them."
     },
     "budget": {
         "label": "Data operations a minute",
         "save": "Save",
         "use-default": "Use the default",
-        "default": "The workspace’s default for plugins, {{limit, number}}, set in Settings → General → Plugin datasets.",
-        "override": "Set for this plugin; the workspace’s default is {{limit, number}}.",
+        "default": "The workspace’s default for extensions, {{limit, number}}, set in Settings → General → Extension datasets.",
+        "override": "Set for this extension; the workspace’s default is {{limit, number}}.",
         "counts": "A query or a read batch counts as one, a write batch as one per statement. Socios and people keep their own limit.",
-        "load-failed": "Could not load the plugin’s data budget.",
+        "load-failed": "Could not load the extension’s data budget.",
         "save-failed": "Could not save the data budget.",
         "saved": "Data budget saved.",
         "reset": "It uses the workspace’s default again."
@@ -65,11 +65,11 @@
     },
     "backups": {
         "title": "Backups",
-        "intro": "The workspace backs up this plugin’s own storage with every scheduled backup, sealed under the data key, and off-site with the rest.",
+        "intro": "The workspace backs up this extension’s own storage with every scheduled backup, sealed under the data key, and off-site with the rest.",
         "running": "Backing up now…",
         "now": "Back up now",
         "started": "Backup started",
-        "load-failed": "Could not load the plugin’s backups.",
+        "load-failed": "Could not load the extension’s backups.",
         "start-failed": "Could not start the backup.",
         "empty": "No backups kept yet.",
         "entry": "{{reason}} · {{size, bytes}} · version {{version}}",
@@ -77,7 +77,7 @@
         "reasons": {
             "scheduled": "Scheduled",
             "manual": "Back up now",
-            "request": "Asked for by the plugin",
+            "request": "Asked for by the extension",
             "pre-update": "Before an update",
             "uninstall": "Before uninstall"
         }
@@ -89,7 +89,7 @@
         "uninstall-bundled": "Removes it from this instance. Rows it saved stay, and its datasets stay the workspace’s.",
         "uninstall-service": "Removes its service, volumes and identity. Rows it saved stay, and its datasets stay the workspace’s.",
         "uninstall": "Uninstall…",
-        "failed": "Could not uninstall the plugin.",
+        "failed": "Could not uninstall the extension.",
         "done": "{{name}} uninstalled. Its saved rows stay."
     }
 }

@@ -13,7 +13,7 @@
     },
     "delete-dataset": {
         "title": "Delete “{{name}}”?",
-        "plugin": "The {{plugin}} plugin can no longer write to it; enabling the plugin again starts a new, empty one.",
+        "plugin": "The {{plugin}} extension can no longer write to it; enabling the extension again starts a new, empty one.",
         "body": "It’s removed from your data. Socios lose access to it, and views of it on pages stop showing its rows.",
         "body_shared": "It’s removed from your data and from the Space it’s shared with. Socios lose access to it, and views of it on pages stop showing its rows.",
         "body_workspace": "It’s removed from the workspace’s data. Socios lose access to it, and views of it on pages stop showing its rows.",

@@ -1,6 +1,6 @@
 {
     "sections.workspace": "Heading of the sidebar's section of everyday features (Issues, Data, Approvals…); it folds the section open or closed. Keep it short: the sidebar is narrow.",
-    "sections.apps": "Heading of the sidebar's section of mini apps and plugins; it folds the section open or closed. Keep it short.",
+    "sections.apps": "Heading of the sidebar's section of mini apps and extensions; it folds the section open or closed. Keep it short.",
     "sections.integrations": "Heading of the sidebar's section of connections to outside services, such as Telegram; it folds the section open or closed. Keep it short.",
     "sections.settings": "Heading of the sidebar's section that holds Settings; it folds the section open or closed. Keep it short.",
     "sections.platform": "Heading of the sidebar's section for admins and the server's operators (Operations, Platform); it folds the section open or closed. Keep it short.",

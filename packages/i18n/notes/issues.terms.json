@@ -46,11 +46,11 @@
     "tag.area": "Tooltip of the tag that shows an issue's area.",
     "tag.label": "Tooltip of a tag that shows one of an issue's labels.",
     "ref": "Tooltip and accessible name of a link to an issue: {{key}} is its key (CB-12), {{title}} its title.",
-    "component.all-plugins": "A component (what an issue is about) that stands for every plugin. Plugins add pages and tools to the app.",
+    "component.all-plugins": "A component (what an issue is about) that stands for every extension. Extensions add pages and tools to the app.",
     "component.all-apps": "A component that stands for every mini app people publish in the workspace.",
-    "component.title": "Tooltip of a component chip; {{name}} is the plugin's or app's name, {{owner}} the person who owns the app, {{note}} its state (component.state.*). The forms add the owner, the note, or both.",
-    "component.state.disabled": "After a plugin's name: an admin turned the plugin off.",
-    "component.state.uninstalled": "After a plugin's name: the plugin was removed.",
+    "component.title": "Tooltip of a component chip; {{name}} is the extension's or app's name, {{owner}} the person who owns the app, {{note}} its state (component.state.*). The forms add the owner, the note, or both.",
+    "component.state.disabled": "After an extension's name: an admin turned the extension off.",
+    "component.state.uninstalled": "After an extension's name: the extension was removed.",
     "component.state.deleted": "After an app's name: the app was deleted.",
     "component.note": "A component's state in parentheses after its name; {{note}} is a component.state.* word."
 }

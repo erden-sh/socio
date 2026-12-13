@@ -237,10 +237,10 @@ it('lists secrets and apps’ needs without values, and sets a missing one write
 
 it('lists plugins’ needs apart from apps’, and grants a plugin by its workload key (phase 2)', async () => {
     act(() => root.render(<WorkspaceSecretsSection />));
-    await until(() => !!host.querySelector('ul[aria-label="Plugins and the secrets they declare"]'), 'the plugins');
-    const plugins = host.querySelector('ul[aria-label="Plugins and the secrets they declare"]')!;
+    await until(() => !!host.querySelector('ul[aria-label="Extensions and the secrets they declare"]'), 'the plugins');
+    const plugins = host.querySelector('ul[aria-label="Extensions and the secrets they declare"]')!;
     expect(plugins.textContent).toContain('Social strategy');
-    expect(plugins.textContent).toContain('Plugin');
+    expect(plugins.textContent).toContain('Extension');
     expect(plugins.textContent).toContain('Needs setup');
     expect(host.querySelector('ul[aria-label="Apps and the secrets they declare"]')!.textContent).not.toContain(
         'Social strategy',
@@ -327,8 +327,8 @@ it('shows every plugin service, even one that declares no secrets, so its identi
         },
     );
     act(() => root.render(<WorkspaceSecretsSection />));
-    await until(() => !!host.querySelector('ul[aria-label="Plugins and the secrets they declare"]'), 'the plugins');
-    const plugins = host.querySelector('ul[aria-label="Plugins and the secrets they declare"]')!;
+    await until(() => !!host.querySelector('ul[aria-label="Extensions and the secrets they declare"]'), 'the plugins');
+    const plugins = host.querySelector('ul[aria-label="Extensions and the secrets they declare"]')!;
     expect(plugins.textContent).toContain('Planner');
     expect(plugins.textContent).toContain('Declares no secrets.');
     expect(button('Rotate Planner’s identity')).toBeDefined();

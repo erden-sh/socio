@@ -142,26 +142,26 @@ export const LIMIT_SPECS = {
     // `datasets`): company data a plugin syncs, which no person's quota counts.
     dataPluginDatasetMaxMb: spec({
         env: 'DATA_PLUGIN_DATASET_MAX_MB',
-        label: 'Largest plugin dataset',
+        label: 'Largest extension dataset',
         unit: 'MB',
-        help: 'What one dataset a plugin owns may grow to. It counts against no person’s data.',
+        help: 'What one dataset an extension owns may grow to. It counts against no person’s data.',
         min: 1,
         max: 102_400,
     }),
     dataPluginQueryMaxRows: spec({
         env: 'DATA_PLUGIN_QUERY_MAX_ROWS',
-        label: 'Rows per query of a plugin dataset',
+        label: 'Rows per query of an extension dataset',
         unit: 'rows',
-        help: 'The most rows one query of a plugin’s dataset returns, for the plugin, socios and people alike.',
+        help: 'The most rows one query of an extension’s dataset returns, for the extension, socios and people alike.',
         min: 1,
         max: 100_000,
     }),
     // CB-473: each plugin's data token has its own budget, apart from socios'.
     dataPluginStatementsPerMinute: spec({
         env: 'DATA_PLUGIN_STATEMENTS_PER_MINUTE',
-        label: 'Data operations a minute per plugin',
+        label: 'Data operations a minute per extension',
         unit: 'operations',
-        help: 'How many data operations one plugin’s token makes a minute: a query or a read batch is one, a write batch one per statement. A plugin’s page raises it for that plugin. Socios and people keep their own limit.',
+        help: 'How many data operations one extension’s token makes a minute: a query or a read batch is one, a write batch one per statement. An extension’s page raises it for that extension. Socios and people keep their own limit.',
         min: 1,
         max: 100_000,
     }),
@@ -172,7 +172,7 @@ export const LIMIT_SPECS = {
         env: 'DATA_ANALYTICS_MAX_MB',
         label: 'Analytical data per owner',
         unit: 'MB',
-        help: 'What the analytical tables of one owner (a person, a socio’s shared area or a plugin) may hold on disk, apart from that person’s data.',
+        help: 'What the analytical tables of one owner (a person, a socio’s shared area or an extension) may hold on disk, apart from that person’s data.',
         min: 1,
         max: 1_048_576,
     }),
@@ -222,7 +222,7 @@ export const LIMIT_SPECS = {
         env: 'DATA_ANALYTICS_RETAIN_DAYS',
         label: 'Keep analytical partitions for',
         unit: 'days',
-        help: 'Partitions older than this are dropped each night from analytical tables whose plugin sets no retention and that no admin changed on the Data page. Backups still hold them for a while. 0 keeps everything.',
+        help: 'Partitions older than this are dropped each night from analytical tables whose extension sets no retention and that no admin changed on the Data page. Backups still hold them for a while. 0 keeps everything.',
         min: 0,
         max: 36_500,
     }),
@@ -362,9 +362,9 @@ export const LIMIT_SPECS = {
     // hold. A snapshot over it fails, and admins hear why.
     pluginBackupMaxGb: spec({
         env: 'PLUGIN_BACKUP_MAX_GB',
-        label: 'Largest snapshot per plugin',
+        label: 'Largest snapshot per extension',
         unit: 'GiB',
-        help: 'The most one plugin’s backup may hold: the data on its own storage. A plugin over it isn’t backed up, and admins are told. Raise it for a plugin that keeps more.',
+        help: 'The most one extension’s backup may hold: the data on its own storage. An extension over it isn’t backed up, and admins are told. Raise it for an extension that keeps more.',
         min: 1,
         max: 10_240,
     }),
@@ -410,14 +410,14 @@ export const LIMIT_GROUPS: {
     },
     {
         id: 'plugin-datasets',
-        title: 'Plugin datasets',
-        intro: 'Datasets a plugin owns and fills, such as synced bookings or sales. Admins see and delete them on the Data page; disabling or uninstalling a plugin keeps them.',
+        title: 'Extension datasets',
+        intro: 'Datasets an extension owns and fills, such as synced bookings or sales. Admins see and delete them on the Data page; disabling or uninstalling an extension keeps them.',
         keys: ['dataPluginDatasetMaxMb', 'dataPluginQueryMaxRows', 'dataPluginStatementsPerMinute'],
     },
     {
         id: 'analytical-tables',
         title: 'Analytical tables',
-        intro: 'Append-only history a plugin keeps in its datasets, such as daily occupancy or bookings, stored compressed beside the dataset and queried with DuckDB. Lowering a limit never deletes anything, except the retention, which drops older partitions at the next nightly run.',
+        intro: 'Append-only history an extension keeps in its datasets, such as daily occupancy or bookings, stored compressed beside the dataset and queried with DuckDB. Lowering a limit never deletes anything, except the retention, which drops older partitions at the next nightly run.',
         keys: [
             'dataAnalyticalMaxMb',
             'dataAnalyticsQueryTimeoutSeconds',
@@ -455,8 +455,8 @@ export const LIMIT_GROUPS: {
     },
     {
         id: 'plugin-backups',
-        title: 'Plugin backups',
-        intro: 'Plugins that keep data on their own storage are backed up with every scheduled backup. Changes apply to the next snapshot.',
+        title: 'Extension backups',
+        intro: 'Extensions that keep data on their own storage are backed up with every scheduled backup. Changes apply to the next snapshot.',
         keys: ['pluginBackupMaxGb'],
     },
 ];

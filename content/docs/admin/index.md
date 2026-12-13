@@ -9,7 +9,7 @@ Admins organize the workspace, configure shared behavior and review the work tha
 
 Use [Socios administration](/docs/admin/socios) to review role instructions, Space access, computer capabilities and personal versus workspace creation. Use [Settings and people](/docs/admin/settings) for global controls, invitations, account lifecycle and model availability.
 
-[Plugins](/docs/admin/plugins) adds features such as the shared calendar to this instance and decides who can use them. Choose [Service accounts](/docs/admin/service-accounts) for company-owned REST automation. Choose [Connected agents](/docs/admin/connected-agents) when a person authorizes an external agent to act for them. External MCP connections in a person's profile are the opposite direction: Socio calls another service using that person's connection. [Socio access for apps](/docs/admin/socio-access-for-apps) explains how a mini app lets socios use it for a person, and what each of its actions needs.
+[Extensions](/docs/admin/plugins) adds features such as the shared calendar to this instance and decides who can use them. Choose [Service accounts](/docs/admin/service-accounts) for company-owned REST automation. Choose [Connected agents](/docs/admin/connected-agents) when a person authorizes an external agent to act for them. External MCP connections in a person's profile are the opposite direction: Socio calls another service using that person's connection. [Socio access for apps](/docs/admin/socio-access-for-apps) explains how a mini app lets socios use it for a person, and what each of its actions needs.
 
 ## Private Spaces
 

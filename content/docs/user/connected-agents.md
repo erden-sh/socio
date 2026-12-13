@@ -17,9 +17,9 @@ Under **Account → Connected agents**, inspect your grants and disconnect those
 
 The inbound MCP tools `list_docs`, `read_docs` and `search_docs` require the separate `docs:read` scope. Ask the client to request that scope and approve the new consent; reconnect or authorize again as needed. Existing issue/page grants are not silently extended. Help tools apply your current role, so a member's agent sees user help, not administrative or operator articles. Public Markdown and `/llms.txt` exports remain available without an MCP grant; they contain public documentation, not private workspace content.
 
-## Plugin tools
+## Extension tools
 
-A plugin your admin installed can add tools, such as the [calendar](/docs/calendar)'s `list_events` and `create_event`. Each plugin asks for its own permissions on the consent screen (**Read data in the Calendar plugin**, **Add and change data in the Calendar plugin**). Approve them only for the plugins you want the agent to use. A connection approved before the plugin was installed does not have them, and the older general plugin permissions do not cover new plugins: authorize again. The tools appear only while you can use the plugin, and they act with your permissions on it.
+An extension your admin installed can add tools, such as the [calendar](/docs/calendar)'s `list_events` and `create_event`. Each extension asks for its own permissions on the consent screen (**Read data in the Calendar extension**, **Add and change data in the Calendar extension**). Approve them only for the extensions you want the agent to use. A connection approved before the extension was installed does not have them, and the older general extension permissions do not cover new extensions: authorize again. The tools appear only while you can use the extension, and they act with your permissions on it.
 
 ## Let your socio request external tools
 

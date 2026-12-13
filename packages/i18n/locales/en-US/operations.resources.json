@@ -40,7 +40,7 @@
     },
     "deployment": {
         "title": "Deployment services",
-        "description": "Every running container of this deployment: its stacks, plugin services and socios’ computers, read through the read-only disk usage proxy with each resource sample. These are this deployment’s own numbers, apart from the host-wide ones below, which include other tenants on a shared host. CPU is a percent of one CPU. Restarts count the replaced tasks the orchestrator still keeps (updates included).",
+        "description": "Every running container of this deployment: its stacks, extension services and socios’ computers, read through the read-only disk usage proxy with each resource sample. These are this deployment’s own numbers, apart from the host-wide ones below, which include other tenants on a shared host. CPU is a percent of one CPU. Restarts count the replaced tasks the orchestrator still keeps (updates included).",
         "last-sample": "Last sample: <time/>",
         "state": {
             "off": "Deployment metrics are unavailable: they need the read-only disk usage proxy (COMPUTER_DISK_USAGE_URL).",
@@ -72,7 +72,7 @@
         "computers": "Socios’ computers",
         "kind": {
             "stack": "Stack service",
-            "plugin": "Plugin service",
+            "plugin": "Extension service",
             "computer": "Socio computers"
         },
         "containers_one": "{{count, number}} container",

@@ -3,7 +3,7 @@ title: 'Socio access for apps'
 description: 'Let socios use a mini app for the person they act for, and decide what each action needs.'
 ---
 
-Socio access lets a socio open a mini app or plugin for the person it acts for: read a dashboard, update a record, or ask to send a message. The socio never gets the person's sign-in. It uses the app through Socio, under a grant the person approved, for a limited time, and every step is recorded.
+Socio access lets a socio open a mini app or extension for the person it acts for: read a dashboard, update a record, or ask to send a message. The socio never gets the person's sign-in. It uses the app through Socio, under a grant the person approved, for a limited time, and every step is recorded.
 
 It is off unless the **Socios use apps for you** feature (`socio-actor-access`) is on in [Settings → Features](/docs/admin/features), for everyone or for some people. Turning it off for someone ends their socios' access at once.
 
@@ -49,7 +49,7 @@ Rows belong to nobody yet. Everyone who can open the app sees the same rows thro
 
 When a socio first asks to use an app, the person sees an access card for read, write or act access, for a set time (at most 8 hours, ended sooner after 30 idle minutes). Read access may skip the card if the person opted in for that socio. Write and act access always show it, and only the person can approve.
 
-With act access, each consequential action still shows its own card with the app, the action and its exact parameters. The person clicks Allow for that one call; it runs once. Changed parameters need a new card. Installed plugins that declare the contract work the same way: their consequential actions show the same card, naming the plugin as installed in your workspace. Deleting rows, tables, datasets or files through a socio works the same way: the person approves that exact delete. (Apps can't delete through the data API yet; when they can, this is how a socio's delete is approved.)
+With act access, each consequential action still shows its own card with the app, the action and its exact parameters. The person clicks Allow for that one call; it runs once. Changed parameters need a new card. Installed extensions that declare the contract work the same way: their consequential actions show the same card, naming the extension as installed in your workspace. Deleting rows, tables, datasets or files through a socio works the same way: the person approves that exact delete. (Apps can't delete through the data API yet; when they can, this is how a socio's delete is approved.)
 
 `admin` actions are never a socio's, whoever it acts for, and never a Space member's: only the app's owner, in person.
 
@@ -69,13 +69,13 @@ A Space member who opens a shared app may read its datasets through it. List a d
 
 ## Repository extractions
 
-A published app can take read-only copies of part of a repository listed under **Settings → Coding → Repositories** with **Extraction** on, for example to pack code for review. The app declares `"accepts": ["repo-extract"]` in its `delegation` block. Each extraction is the person's approval of one repository, one commit, its paths and that app (or falls under a standing grant they made), and only that app reads it, through Socio, during a request of that person. The app gets the files' contents only: no GitHub access, nothing else from the repository, no pushes. Development apps and service plugins can't take extractions.
+A published app can take read-only copies of part of a repository listed under **Settings → Coding → Repositories** with **Extraction** on, for example to pack code for review. The app declares `"accepts": ["repo-extract"]` in its `delegation` block. Each extraction is the person's approval of one repository, one commit, its paths and that app (or falls under a standing grant they made), and only that app reads it, through Socio, during a request of that person. The app gets the files' contents only: no GitHub access, nothing else from the repository, no pushes. Development apps and service extensions can't take extractions.
 
 ## Published and development apps
 
 Delegated access runs only code nobody sharing a computer can change:
 
-- A company socio can use published (promoted) apps and installed plugins only. For an app still in development it says "promote the app first".
+- A company socio can use published (promoted) apps and installed extensions only. For an app still in development it says "promote the app first".
 - A person's own socio can also use that person's own development apps, for that person only. Its shell can rewrite those apps, so the access levels there are advisory: the card says so, and the boundary is the person's trust in their own socio.
 
 ## Changing the action set

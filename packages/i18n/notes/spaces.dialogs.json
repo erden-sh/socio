@@ -24,7 +24,7 @@
     "dataset.choose-label": "Accessible name of the picker of the dataset to add.",
     "dataset.option": "An option in the dataset picker: {{title}} is the dataset's name, {{note}} who wrote or owns it (a socio's name, \"Written by …\" or \"Workspace\").",
     "dataset.socio": "Fallback owner name in the picker for a dataset a socio (AI agent) wrote, when it has no name. \"Socio\" is a product noun.",
-    "dataset.written-by": "Owner note in the picker: a plugin wrote the dataset. {{plugin}} is the plugin's name.",
+    "dataset.written-by": "Owner note in the picker: an extension wrote the dataset. {{plugin}} is the extension's name.",
     "dataset.workspace": "Owner note in the picker: the dataset is the workspace's, not a person's.",
     "dataset.none": "In the dialog that places an existing dataset in the Space, when every dataset the person manages is in a Space already. Space is a product noun.",
     "dataset.cancel": "Button that closes the dataset dialog without changing anything.",

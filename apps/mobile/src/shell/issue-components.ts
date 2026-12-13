@@ -22,7 +22,7 @@ import { foldText } from '@socio/shared/pages/page-search';
 //   uninstalled plugin or a deleted app keeps the name it was tagged with,
 //   struck through, then "(uninstalled)" or "(deleted)".
 // - **Chips**: two at most on a card or a row, then "+n".
-// - **The picker** groups the reader's options as All, Plugins and Apps, at
+// - **The picker** groups the reader's options as All, Extensions and Apps, at
 //   most ISSUE_COMPONENTS_MAX chosen; a chosen ref no longer offered still
 //   shows, by its label, and can be removed.
 // - **The Board's facet**: the refs on the listed issues, exact match ("All
@@ -40,14 +40,14 @@ export { ISSUE_COMPONENTS_MAX };
 
 /** The Board's facet and the fields' row: the web's word. */
 export const COMPONENTS_LABEL = 'Components';
-/** The File an issue field and the picker's title (CB-442's "Plugins and apps"). */
-export const COMPONENTS_PICKER_TITLE = 'Plugins and apps';
+/** The File an issue field and the picker's title (CB-442's "Plugins and apps", now "Extensions and apps"). */
+export const COMPONENTS_PICKER_TITLE = 'Extensions and apps';
 export const NO_COMPONENTS = 'None';
 export const COMPONENTS_FULL = `At most ${ISSUE_COMPONENTS_MAX} components. Remove one to add another.`;
 export const NO_MATCHING_COMPONENTS = 'No matching components.';
 export const LOADING_COMPONENTS = 'Loading components…';
-export const NO_COMPONENT_OPTIONS = 'No plugins or apps to choose from.';
-export const SEARCH_COMPONENTS = 'Search plugins and apps';
+export const NO_COMPONENT_OPTIONS = 'No extensions or apps to choose from.';
+export const SEARCH_COMPONENTS = 'Search extensions and apps';
 /** The picker shows its search field past this many options. */
 export const SEARCH_FROM = 9;
 
@@ -177,11 +177,11 @@ export const componentsSpoken = (refs: readonly string[] | undefined, labels?: C
 
 const GROUPS: readonly { readonly title: string; readonly kinds: readonly ComponentKind[] }[] = [
     { title: 'All', kinds: ['plugins', 'apps'] },
-    { title: 'Plugins', kinds: ['plugin'] },
+    { title: 'Extensions', kinds: ['plugin'] },
     { title: 'Apps', kinds: ['app'] },
 ];
 
-/** The options matching a search (name or owner, case and accents folded), grouped All, Plugins, Apps. */
+/** The options matching a search (name or owner, case and accents folded), grouped All, Extensions, Apps. */
 export function groupOptions(options: readonly IssueComponentOption[], query: string) {
     const words = foldText(query).split(' ').filter(Boolean);
     const matching = options.filter((option) => {

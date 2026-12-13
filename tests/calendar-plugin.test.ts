@@ -309,7 +309,7 @@ it.each([
     // Connected agents can still be granted its scopes, offered or not.
     expect(after.oauthScopes()).toEqual(['plugins:calendar:read', 'plugins:calendar:write']);
     expect(after.scopeLabels(['plugins:calendar:read'])).toEqual({
-        'plugins:calendar:read': 'Read data in the Calendar plugin, if you may use it',
+        'plugins:calendar:read': 'Read data in the Calendar extension, if you may use it',
     });
 });
 
@@ -618,8 +618,8 @@ it('offers per-plugin scopes the consent screen names', () => {
     const calendarScopes = {
         scopes: ['plugins:calendar:read', 'plugins:calendar:write'],
         labels: {
-            'plugins:calendar:read': 'Read data in the Calendar plugin, if you may use it',
-            'plugins:calendar:write': 'Add and change data in the Calendar plugin, if you may use it',
+            'plugins:calendar:read': 'Read data in the Calendar extension, if you may use it',
+            'plugins:calendar:write': 'Add and change data in the Calendar extension, if you may use it',
         },
     };
     expect(pluginOAuthScopes(catalogsFromEnv({ PLUGIN_CATALOGS: 'bundled:calendar' }))).toEqual(calendarScopes);
