@@ -604,7 +604,9 @@ export class BackupService implements BackupsShape {
     private ltxState?: LtxState;
     /** The continuous copy's files as last read off the main thread, and when (`refreshCopy`). */
     private copyFacts?: { facts: CopyFacts; at: number };
-    private copyReading?: Promise<CopyFacts | undefined>;
+    private copyReading?: Promise<CopyFacts>;
+    /** The read that follows the one under way, for refreshes asked during it. */
+    private copyQueued?: Promise<CopyFacts>;
     private target?: ObjectStore;
     private stopped = false;
     /** When it started: nothing waits off-site from before then. */
@@ -682,21 +684,42 @@ export class BackupService implements BackupsShape {
     /**
      * Reads the continuous copy's files again, off the main thread (CB-318):
      * the replica's listing can be thousands of files on a busy disk.
-     * `status()` serves what this read last; one read at a time.
+     * `status()` serves what this read last; one read at a time. What it
+     * answers was read after it was asked: a read already under way may have
+     * listed the replica before a change the caller has seen, so another
+     * follows it, and every request meanwhile joins that one.
      */
     refreshCopy(): Promise<CopyFacts | undefined> {
         const replica = this.options.settings.continuous;
         if (!replica) {
             return Promise.resolve(undefined);
         }
-        return (this.copyReading ??= readCopyFacts(replica, this.options.databasePath)
+        if (this.copyQueued) {
+            return this.copyQueued;
+        }
+        if (!this.copyReading) {
+            return this.readCopy(replica);
+        }
+        return (this.copyQueued = this.copyReading
+            .catch(() => undefined)
+            .then(() => {
+                this.copyQueued = undefined;
+                return this.readCopy(replica);
+            }));
+    }
+    private readCopy(replica: string): Promise<CopyFacts> {
+        const reading: Promise<CopyFacts> = readCopyFacts(replica, this.options.databasePath)
             .then((facts) => {
                 this.copyFacts = { facts, at: this.now() };
                 return facts;
             })
             .finally(() => {
-                this.copyReading = undefined;
-            }));
+                if (this.copyReading === reading) {
+                    this.copyReading = undefined;
+                }
+            });
+        this.copyReading = reading;
+        return reading;
     }
     /**
      * The continuous copy's files for `status()`: as last read, starting a
@@ -710,7 +733,8 @@ export class BackupService implements BackupsShape {
             this.copyFacts = { facts, at: this.now() };
             return facts;
         }
-        if (this.now() - known.at >= COPY_FACTS_REFRESH_MS) {
+        // Facts read a little later are as good here: a read under way will do.
+        if (this.now() - known.at >= COPY_FACTS_REFRESH_MS && !this.copyReading) {
             void this.refreshCopy().catch(() => undefined);
         }
         return known.facts;
