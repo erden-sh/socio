@@ -5,9 +5,10 @@ import { staleApprovalNotifications } from '../push';
 
 // Settled approvals' notifications. An approval's waiting and settled pushes
 // share the tag `approval:<id>`, so once the approvals API says the request is
-// no longer pending (src/push/inbox.ts) the older notification for it is
-// stale: every one in the tray for that tag is dismissed but the newest, which
-// is the settled push itself (it comes after the waiting one).
+// no longer pending (src/push/inbox.ts) every delivered notification with that
+// tag is dismissed: nothing the system lists tells the settled one from the
+// waiting one, and a stale "needs your approval" is worse than a settled push
+// not yet seen.
 //
 // iOS only: the extension keeps the tag in the notification's `userInfo.socio`,
 // which expo-notifications lists. Android's messaging service posts each push
@@ -15,15 +16,17 @@ import { staleApprovalNotifications } from '../push';
 // needs a socio-push change (a cancel-by-tag call); until then the waiting
 // notification stays in the tray after the request is settled.
 
-/** Clears the older notifications of a settled approval. Never rejects. */
-export async function clearSettledApproval(approvalId: string, onError: (error: unknown) => void): Promise<void> {
+/** Clears a settled approval's notifications; false when listing or dismissing failed (the caller retries). */
+export async function clearSettledApproval(approvalId: string, onError: (error: unknown) => void): Promise<boolean> {
     if (Platform.OS !== 'ios') {
-        return;
+        return true;
     }
     try {
         const presented = await getPresentedNotificationsAsync();
         await Promise.all(staleApprovalNotifications(presented, approvalId).map((id) => dismissNotificationAsync(id)));
+        return true;
     } catch (error) {
         onError(error);
+        return false;
     }
 }

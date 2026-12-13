@@ -258,7 +258,7 @@ describe("Android's tap on the activity's intent", () => {
 });
 
 describe('stale approval notifications', () => {
-    const shown = (identifier: string, date: number, tag: string) => ({
+    const shown = (identifier: string, tag: string, date?: number) => ({
         date,
         request: {
             identifier,
@@ -266,15 +266,25 @@ describe('stale approval notifications', () => {
         },
     });
 
-    it('keeps the newest one with the approval tag and lists the others', () => {
+    it('lists every notification with the approval tag, whatever the order, and no other', () => {
         const presented = [
-            shown('waiting', 10, 'approval:a1'),
-            shown('settled', 20, 'approval:a1'),
-            shown('other', 5, 'approval:a2'),
-            shown('chat', 1, 'room-1'),
+            shown('settled', 'approval:a1', 20),
+            shown('waiting', 'approval:a1', 10),
+            shown('other', 'approval:a2', 5),
+            shown('chat', 'room-1', 1),
         ];
-        expect(staleApprovalNotifications(presented, 'a1')).toEqual(['waiting']);
-        expect(staleApprovalNotifications(presented, 'a2')).toEqual([]);
+        expect(staleApprovalNotifications(presented, 'a1')).toEqual(['settled', 'waiting']);
+        expect(staleApprovalNotifications(presented, 'a2')).toEqual(['other']);
         expect(staleApprovalNotifications(presented, 'none')).toEqual([]);
+    });
+
+    it('clears a lone waiting notification left after the settled one was tapped away', () => {
+        expect(staleApprovalNotifications([shown('waiting', 'approval:a1', 10)], 'a1')).toEqual(['waiting']);
+    });
+
+    it('lists both when the settled push was delivered first', () => {
+        expect(
+            staleApprovalNotifications([shown('settled', 'approval:a1', 1), shown('waiting', 'approval:a1', 2)], 'a1'),
+        ).toEqual(['settled', 'waiting']);
     });
 });

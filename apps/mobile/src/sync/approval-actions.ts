@@ -562,7 +562,12 @@ export function createApprovalActions(options: ApprovalActionsOptions): Approval
             };
         },
         reconcile,
-        refresh: (id) => read(id),
+        refresh: async (id) => {
+            const answer = await read(id);
+            // The read cleared the shown request's timer (`keep`): set the next one.
+            follow(id);
+            return answer;
+        },
         dispose() {
             disposed = true;
             for (const unsubscribe of unsubscribes.splice(0)) {

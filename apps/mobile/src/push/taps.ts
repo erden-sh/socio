@@ -79,22 +79,22 @@ export function notificationTarget(request: NotificationRequestLike | null | und
 
 /** The slice of a delivered notification (expo-notifications') the clearing reads. */
 export interface PresentedLike {
-    /** Seconds or ms since the epoch: only the order matters. */
-    readonly date: number;
+    readonly date?: number;
     readonly request: NotificationRequestLike & { readonly identifier: string };
 }
 
 /**
- * Identifiers of an approval's stale notifications among the delivered ones:
- * those with its tag (`approval:<id>`) but the newest, which is its settled
- * push, since that one always comes after the waiting push.
+ * Identifiers of an approval's notifications to clear once the request is
+ * settled: every delivered one with its tag (`approval:<id>`). Nothing the
+ * system lists says which is the settled push (its title is localized and
+ * never read, and the tray keeps no order the tag could rely on), so none is
+ * kept: a settled push not yet seen may go with the waiting one, which is
+ * better than a "needs your approval" left behind.
  */
 export function staleApprovalNotifications(presented: readonly PresentedLike[], approvalId: string): string[] {
     const tag = `approval:${approvalId}`;
     return presented
         .filter((item) => notificationTarget(item.request)?.tag === tag)
-        .sort((a, b) => b.date - a.date)
-        .slice(1)
         .map((item) => item.request.identifier);
 }
 

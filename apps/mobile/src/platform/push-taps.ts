@@ -170,6 +170,7 @@ export function startPushTaps(store: Store): void {
                     (id) => void clearSettledApproval(id, warn),
                 );
             }
+            return [];
         },
         onError: warn,
     });

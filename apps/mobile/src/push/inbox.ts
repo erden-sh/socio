@@ -88,8 +88,12 @@ export interface InboxDeps {
     readonly open: () => string | null;
     /** Whether a workspace is on this phone (any state but gone). */
     readonly known: (workspaceId: string) => Promise<boolean>;
-    /** Pulls for the open workspace (`workspaceId`, still open when called). */
-    readonly pull: (workspaceId: string, pulls: InboxPulls) => void;
+    /**
+     * Pulls for the open workspace (`workspaceId`, still open when called).
+     * Resolves to the approval ids whose cleanup must be tried again (a read
+     * that failed, a notification that couldn't be cleared).
+     */
+    readonly pull: (workspaceId: string, pulls: InboxPulls) => void | readonly string[] | Promise<readonly string[]>;
     /** The time now, in ms since the epoch. */
     readonly now?: () => number;
     readonly onError?: (error: unknown) => void;
@@ -104,6 +108,8 @@ export function createInboxDrain(deps: InboxDeps): InboxDrain {
     const { onError = () => {}, now = Date.now } = deps;
     let running: Promise<void> | null = null;
     let again = false;
+    /** Approval ids whose cleanup failed, per workspace, tried again at the next drain. */
+    const retry = new Map<string, Set<string>>();
 
     const once = async () => {
         const { entries, unreadable } = await deps.read();
@@ -140,10 +146,28 @@ export function createInboxDrain(deps: InboxDeps): InboxDrain {
                 done.push(entry.id);
             }
         }
-        if (open !== null && mine.length > 0 && deps.open() === open) {
+        if (open !== null && deps.open() === open) {
             const pulls = inboxPulls(mine);
-            if (pulls.shell) {
-                deps.pull(open, pulls);
+            const redo = retry.get(open) ?? new Set<string>();
+            retry.delete(open);
+            const approvals = [...new Set([...pulls.approvals, ...redo])];
+            if (pulls.shell || approvals.length > 0) {
+                const failed = Promise.resolve(deps.pull(open, { ...pulls, approvals }));
+                failed.then(
+                    (ids) => {
+                        if (Array.isArray(ids) && ids.length > 0) {
+                            const held = retry.get(open) ?? new Set<string>();
+                            for (const id of ids) {
+                                held.add(id);
+                            }
+                            retry.set(open, held);
+                        }
+                    },
+                    (error: unknown) => {
+                        onError(error);
+                        retry.set(open, new Set([...(retry.get(open) ?? []), ...approvals]));
+                    },
+                );
             }
         }
         if (done.length > 0) {
@@ -202,8 +226,8 @@ export function applyInboxPulls(
     pulls: InboxPulls,
     invitesSource: string,
     onError: (error: unknown) => void = () => {},
-    onSettled: (approvalId: string) => void = () => {},
-): void {
+    onSettled: (approvalId: string) => unknown = () => {},
+): Promise<string[]> {
     for (const id of pulls.conversations) {
         const chat = scope.histories.held().includes(id)
             ? Promise.resolve(scope.histories.history(id))
@@ -213,20 +237,28 @@ export function applyInboxPulls(
             Promise.resolve(scope.steering.steering(id).refresh()).catch(onError);
         }
     }
-    for (const id of pulls.approvals) {
-        scope.approvals
-            .refresh(id)
-            .then((view) => {
-                if (view === null || (view !== undefined && view.status !== 'pending')) {
-                    onSettled(id);
+    /** Ids to try again: a read that failed, or a clearing that did not succeed. */
+    const failed: string[] = [];
+    const reads = pulls.approvals.map(async (id) => {
+        try {
+            const view = await scope.approvals.refresh(id);
+            if (view === undefined) {
+                failed.push(id);
+            } else if (view === null || view.status !== 'pending') {
+                if ((await onSettled(id)) === false) {
+                    failed.push(id);
                 }
-            })
-            .catch(onError);
-    }
+            }
+        } catch (error) {
+            onError(error);
+            failed.push(id);
+        }
+    });
     if (pulls.shell) {
         scope.scheduler.poke();
     }
     if (pulls.invites) {
         scope.scheduler.poke([invitesSource]);
     }
+    return Promise.all(reads).then(() => failed);
 }
