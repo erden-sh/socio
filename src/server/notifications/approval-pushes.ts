@@ -17,7 +17,7 @@ export const APPROVAL_PUSH_TAG = 'approval:';
 export const approvalPath = (id: string) => `/approvals/${encodeURIComponent(id)}`;
 
 export interface ApprovalPushSources {
-    readonly approvals: Pick<ApprovalsShape, 'onPending' | 'onResolved'>;
+    readonly approvals: Pick<ApprovalsShape, 'onPending' | 'onResolved' | 'get'>;
     readonly notifier: Pick<NotifierShape, 'notifyPerson'>;
     readonly workspace: Pick<NotificationsWorkspaceShape, 'isDeactivated' | 'dot'>;
     /** Each approval's pushes, claimed once (`notification_approval_pushes`). */
@@ -123,7 +123,8 @@ export function approvalResolvedPush(
  *   its way gets that push from the waiting side once it went out.
  * - **Once.** Each step is claimed in `notification_approval_pushes`
  *   before it is sent: a retry, a restart or a second runtime never sends
- *   either push twice, and a waiting push never follows its settling.
+ *   either push twice. The waiting push is sent only if the request is
+ *   still pending once claimed, so it never follows its settling.
  *
  * Both are sent after the change is stored, on a later turn of the event
  * loop, and never fail or delay it: a failure is logged without anything
@@ -150,6 +151,14 @@ export function approvalPushes(sources: ApprovalPushSources) {
                 return;
             }
             if (!(await sources.ledger.claim(view.id, origin.userId, now()))) {
+                return;
+            }
+            // Read after the claim: a decision committed before this read is
+            // seen here, and one after it finds the claim (`resolve`), so a
+            // request settled in the turn it was asked never sends its
+            // waiting push.
+            const current = await sources.approvals.get(view.id, origin.userId).catch(() => undefined);
+            if (current?.status !== 'pending') {
                 return;
             }
             const report = await sources.notifier.notifyPerson(approvalPush(view, origin, sources));

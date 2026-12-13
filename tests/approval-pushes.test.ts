@@ -1,11 +1,17 @@
 import { createECDH, randomBytes, type ECDH } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer, type IncomingHttpHeaders } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 
 import ece from 'http_ece';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { sqliteData } from '@socio/data/open';
+import { applyConnectionPragmas } from '@socio/data/sqlite-pragmas';
+import type { ApprovalStatus } from '@socio/shared/approvals';
 import { APP_POLICY_DEFAULTS } from '@socio/shared/device-sign-in';
 import { dotAvatarPath } from '@socio/shared/mascot';
 import type { PushPayload } from '@socio/shared/notifications';
@@ -14,13 +20,13 @@ import type { User } from '@socio/shared/types';
 import type { PendingListener, ResolvedListener } from '../src/server/approvals/contract.js';
 import { MockAuthProvider } from '../src/server/auth/mock.js';
 import type { PlatformConfig } from '../src/server/composition/config.js';
-import { approvalPush, approvalPushes } from '../src/server/notifications/approval-pushes.js';
+import { approvalPush, approvalPushes, approvalResolvedPush } from '../src/server/notifications/approval-pushes.js';
 import { render } from '../src/server/notifications/channel.js';
 import type { PersonNotice } from '../src/server/notifications/contract.js';
 import { sqliteNotificationRepositories } from '../src/server/notifications/infra/sqlite/index.js';
 
 import { englishT } from './helpers/server-text.js';
-import { testDatabase } from './helpers/test-database.js';
+import { testDatabase, testDatabaseFile } from './helpers/test-database.js';
 import { makeTestRuntime } from './helpers/test-runtime.js';
 
 const SECRET = 'approval-pushes-test-secret-0123456789abcdef';
@@ -233,6 +239,20 @@ it('replaces the push when the request expires, and when its socio is deleted', 
     expect(await f.platform.approvals.expire(Date.now() + 9 * 86_400_000)).toBe(0);
     await settle();
     expect(f.push.pushes).toHaveLength(2);
+
+    // Its socio deleted: its waiting requests expire, and each push is replaced.
+    const second = await f.ask({ summary: 'Create dataset “Costs”' });
+    await vi.waitFor(() => expect(f.received('alice')).toHaveLength(3));
+    await f.platform.approvals.forgetDot(f.dot.id);
+    await vi.waitFor(() => expect(f.received('alice')).toHaveLength(4));
+    expect(f.received('alice')[3]).toMatchObject({
+        title: `${f.dot.name}’s request expired`,
+        body: 'Create dataset “Costs”',
+        link: `/approvals/${second.id}`,
+        tag: `approval:${second.id}`,
+    });
+    await settle();
+    expect(f.push.pushes).toHaveLength(4);
 });
 
 it('sends no settled push when the waiting one never went out', async () => {
@@ -252,7 +272,7 @@ it('sends no settled push when the waiting one never went out', async () => {
     expect(f.push.pushes).toHaveLength(0);
 });
 
-it('sends each push once with a second listener on the same data (a restart, a second runtime)', async () => {
+it('sends each push once with a second listener on the same service and connection', async () => {
     const f = await setup();
     // The same listeners again over the same tables, as a second runtime
     // sharing the database would register them.
@@ -390,18 +410,29 @@ function listener(
         fail?: boolean;
         /** Holds each send until released. */
         hold?: boolean;
+        /** Its own connection to this database file (a runtime of its own); else a private one. */
+        file?: string;
     } = {},
 ) {
+    /** The approval's status as the approvals read it: settled as `settle` is called. */
+    let status: ApprovalStatus = 'pending';
     let pending: PendingListener | undefined;
     let resolved: ResolvedListener | undefined;
     const sent: PersonNotice[] = [];
     const held: Array<() => void> = [];
     let failing = options.fail ?? false;
     const log = vi.fn();
-    const db = testDatabase();
+    const db = options.file ? new DatabaseSync(options.file) : testDatabase();
+    if (options.file) {
+        applyConnectionPragmas(db, {});
+    }
     cleanup.push(() => db.close());
     approvalPushes({
-        approvals: { onPending: (next) => (pending = next), onResolved: (next) => (resolved = next) },
+        approvals: {
+            onPending: (next) => (pending = next),
+            onResolved: (next) => (resolved = next),
+            get: async (id) => ({ ...VIEW, id, status }) as never,
+        },
         notifier: {
             notifyPerson: async (notice) => {
                 if (failing) {
@@ -421,11 +452,14 @@ function listener(
     });
     return {
         fire: (view = VIEW) => pending!(view as never, { userId: 'alice', threadId: 'chat-1' }),
-        settle: (status: 'approved' | 'denied' | 'expired', view = VIEW) =>
+        settle: (settled: 'approved' | 'denied' | 'expired', view = VIEW) => {
+            // The decision has committed before its listeners hear of it.
+            status = settled;
             resolved!(
                 { id: view.id, userId: 'alice', dotId: view.dotId, summary: view.summary, threadId: 'chat-1' },
-                { status, by: status === 'expired' ? 'platform' : 'alice', at: 1 },
-            ),
+                { status: settled, by: settled === 'expired' ? 'platform' : 'alice', at: 1 },
+            );
+        },
         release: () => held.splice(0).forEach((go) => go()),
         breakIt: () => (failing = true),
         held,
@@ -503,6 +537,39 @@ it('sends no waiting push for a request settled before its push was claimed', as
     expect(late.sent).toEqual([]);
 });
 
+it('sends nothing for a request settled in the turn it was asked', async () => {
+    const quick = listener();
+    // Reported waiting, then settled, before either listener ran.
+    quick.fire();
+    quick.settle('denied');
+    await settle();
+    expect(quick.sent).toEqual([]);
+});
+
+it('sends each push once across runtimes on one database, and after a restart', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'approval-pushes-'));
+    cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+    const file = testDatabaseFile(join(dir, 'socio.db'));
+    // Two runtimes during a deploy, each with its connection, both hear the request.
+    const one = listener({ file });
+    const two = listener({ file });
+    one.fire();
+    two.fire();
+    await vi.waitFor(() => expect(one.sent.length + two.sent.length).toBe(1));
+    await settle();
+    expect(one.sent.length + two.sent.length).toBe(1);
+
+    // Restarted: a new runtime on the file hears the settling, and replaces the push once.
+    const restarted = listener({ file });
+    const again = listener({ file });
+    restarted.settle('approved');
+    again.settle('approved');
+    await vi.waitFor(() => expect(restarted.sent.length + again.sent.length).toBe(1));
+    await settle();
+    expect([...restarted.sent, ...again.sent].map((notice) => notice.trigger)).toEqual(['approval_resolved']);
+    expect(one.sent.length + two.sent.length).toBe(1);
+});
+
 it('only logs a settled push that fails, naming nobody', async () => {
     const breaking = listener();
     breaking.fire();
@@ -516,6 +583,16 @@ it('only logs a settled push that fails, naming nobody', async () => {
     await settle();
     expect(breaking.log).toHaveBeenCalledTimes(1);
     expect(breaking.sent).toHaveLength(1);
+});
+
+it('names a socio that is gone "The socio" in its settled push', () => {
+    const notice = approvalResolvedPush({ id: 'ap-1', dotId: 'gone', summary: SUMMARY }, 'alice', 'expired', {
+        workspace: { isDeactivated: () => false, dot: () => undefined },
+        textShown: () => true,
+    });
+    const title = typeof notice.title === 'string' ? notice.title : notice.title(englishT);
+    expect(title).toBe('The socio’s request expired');
+    expect(notice).toMatchObject({ tag: 'approval:ap-1', path: '/approvals/ap-1', message: SUMMARY });
 });
 
 it('renders an approval push with its text, or only "<socio> needs you" under the policy or the person’s choice', () => {
