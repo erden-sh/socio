@@ -15,6 +15,7 @@ import {
 } from '../src/server/plugins/contract.js';
 import { PluginService } from '../src/server/plugins/service.js';
 
+import { AGENDA_ID } from './fixtures/agenda-plugin.js';
 import { testDatabase } from './helpers/test-database.js';
 
 const cleanup: Array<() => void> = [];
@@ -32,39 +33,39 @@ it('serves Plugins with the plugin service as it is', async () => {
     const db = testDatabase();
     cleanup.push(() => db.close());
     const service = new PluginService(db, {
-        catalogs: catalogsFromEnv({ PLUGIN_CATALOGS: 'bundled:calendar' }),
+        catalogs: catalogsFromEnv({ PLUGIN_CATALOGS: 'bundled:agenda' }),
         parentOrigin: 'https://socio.example',
         users: () => [ana],
     });
-    await service.install('calendar');
+    await service.install(AGENDA_ID);
     const program = Effect.gen(function* () {
         const plugins = yield* Plugins;
         return {
             ids: plugins.list().map((row) => row.id),
-            mode: plugins.get('calendar')?.mode,
-            mayUse: plugins.mayUse(plugins.get('calendar'), plugins.activeUser('ana')),
+            mode: plugins.get(AGENDA_ID)?.mode,
+            mayUse: plugins.mayUse(plugins.get(AGENDA_ID), plugins.activeUser('ana')),
             parentOrigin: plugins.parentOrigin,
             actors: plugins.actors,
             launcher: plugins.launcher(ana).map((entry) => entry.id),
-            target: yield* Effect.promise(() => plugins.target('calendar')),
+            target: yield* Effect.promise(() => plugins.target(AGENDA_ID)),
             ended: yield* Effect.promise(() => plugins.endAccessOf('ana')),
         };
     });
     const result = await Effect.runPromise(program.pipe(Effect.provide(Layer.succeed(Plugins, service))));
     expect(result).toEqual({
-        ids: ['calendar'],
+        ids: [AGENDA_ID],
         mode: 'bundled',
         mayUse: true,
         parentOrigin: 'https://socio.example',
         actors: undefined,
-        launcher: ['calendar'],
+        launcher: [AGENDA_ID],
         target: { state: 'not_configured' },
         ended: 0,
     });
 });
 
 it('serves PluginCatalog with the catalog scopes auth reads today', async () => {
-    const catalogs = catalogsFromEnv({ PLUGIN_CATALOGS: 'bundled:calendar' });
+    const catalogs = catalogsFromEnv({ PLUGIN_CATALOGS: 'bundled:agenda' });
     const program = Effect.gen(function* () {
         const catalog = yield* PluginCatalog;
         const config = yield* PluginsConfig;
@@ -80,11 +81,35 @@ it('serves PluginCatalog with the catalog scopes auth reads today', async () => 
             ),
         ),
     );
-    expect(result.scopes).toEqual(pluginOAuthScopes(catalogsFromEnv({ PLUGIN_CATALOGS: 'bundled:calendar' })));
+    expect(result.scopes).toEqual(pluginOAuthScopes(catalogsFromEnv({ PLUGIN_CATALOGS: 'bundled:agenda' })));
     expect(result.catalogs).toEqual(catalogs);
 });
 
 it('keeps the header names', () => {
     expect(PLUGIN_PERSON_HEADER).toBe('x-cb-person');
     expect(PLUGIN_TIME_ZONE_HEADER).toBe('x-cb-time-zone');
+});
+
+it('lists a removed bundled plugin still installed, and lets an admin uninstall it', async () => {
+    const db = testDatabase();
+    cleanup.push(() => db.close());
+    const service = new PluginService(db, {
+        catalogs: catalogsFromEnv({ PLUGIN_CATALOGS: 'bundled:agenda' }),
+        parentOrigin: 'https://socio.example',
+        users: () => [ana],
+    });
+    await service.install(AGENDA_ID);
+    // As an instance that installed the calendar, removed from this build, has it.
+    db.prepare("UPDATE plugin_installs SET id='calendar' WHERE id=?").run(AGENDA_ID);
+    // The next boot, on a build without it.
+    const booted = new PluginService(db, {
+        catalogs: catalogsFromEnv({ PLUGIN_CATALOGS: 'bundled:calendar' }, () => {}),
+        parentOrigin: 'https://socio.example',
+        users: () => [ana],
+    });
+    expect(booted.list().map((row) => row.id)).toEqual(['calendar']);
+    expect(booted.get('calendar')?.mode).toBe('bundled');
+    expect(booted.oauthScopes()).toEqual([]);
+    await booted.uninstall('calendar');
+    expect(booted.list()).toEqual([]);
 });

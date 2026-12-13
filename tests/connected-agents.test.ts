@@ -21,6 +21,7 @@ import { loadDocs } from '../src/server/composition/lifecycle/docs.js';
 import type { DocsCatalogShape } from '../src/server/docs/contract.js';
 import { schemas } from '../src/server/modules/index.js';
 
+import { AGENDA_ID } from './fixtures/agenda-plugin.js';
 import { makeTestRuntime } from './helpers/test-runtime.js';
 
 const SECRET = 'test-session-secret-0123456789';
@@ -152,11 +153,11 @@ async function metadataServer() {
 /** An app on Better Auth, with a fake metadata host. */
 async function brain({
     plugins = false,
-    calendar = false,
+    agenda = false,
     flags,
 }: {
     plugins?: boolean;
-    calendar?: boolean;
+    agenda?: boolean;
     /** Flags on for everyone, on an internal deployment (a flag in development). */
     flags?: Record<string, boolean>;
 } = {}) {
@@ -177,6 +178,8 @@ async function brain({
             APP_ORIGIN: ORIGIN,
             SESSION_SECRET: SECRET,
             AUTH_TRUST_PROXY: 'true',
+            // The authorization server offers the catalog's per-plugin scopes.
+            ...(agenda ? { PLUGIN_CATALOGS: `bundled:${AGENDA_ID}` } : {}),
         },
         '127.0.0.1',
         { database: path, hasher: fastHasher, cimd: metadata.cimd },
@@ -195,7 +198,7 @@ async function brain({
                       apps: appsSettingsFromEnv({ APPS_HOST: 'apps.example' }, ORIGIN),
                       plugins: {
                           catalogs: [
-                              ...(calendar ? [{ kind: 'bundled' as const, id: 'calendar' }] : []),
+                              ...(agenda ? [{ kind: 'bundled' as const, id: AGENDA_ID }] : []),
                               { kind: 'bundled' as const, id: 'social-strategy' },
                           ],
                           serviceToken: 'plugin-service-token-plugin-service-token',
@@ -375,10 +378,6 @@ it('is discoverable: protected resource metadata, then the authorization server,
             'dashboards:write',
             'plugins:read',
             'plugins:write',
-            // The calendar was offered on every instance before CB-371, so an
-            // installed copy may run without an offer: its scopes stay listed.
-            'plugins:calendar:read',
-            'plugins:calendar:write',
             'offline_access',
         ],
         bearer_methods_supported: ['header'],
@@ -1081,12 +1080,12 @@ it('gives plugin tools only within the connection’s plugin scopes, and refuses
     expect((await listTools(writer.access_token)).filter((name) => planner.includes(name))).toEqual(planner);
 });
 
-it('gives a member’s agent the calendar’s tools within its own consented scopes (CB-254)', async () => {
-    const b = await brain({ plugins: true, calendar: true });
-    await b.platform.plugins.install('calendar');
+it('gives a member’s agent a bundled plugin’s tools within its own consented scopes (CB-254)', async () => {
+    const b = await brain({ plugins: true, agenda: true });
+    await b.platform.plugins.install(AGENDA_ID);
     const { jar } = await b.person('juli@example.com', 'Juli', 'member');
     const tools = async (token: string) => {
-        const client = new Client({ name: 'calendar-sync', version: '1' });
+        const client = new Client({ name: 'agenda-sync', version: '1' });
         await client.connect(
             new StreamableHTTPClientTransport(new URL(MCP), {
                 requestInit: { headers: { Authorization: `Bearer ${token}` } },
@@ -1095,25 +1094,25 @@ it('gives a member’s agent the calendar’s tools within its own consented sco
         );
         return client;
     };
-    // The consent screen names the calendar's own scopes.
+    // The consent screen names the plugin's own scopes.
     const { challenge } = pkce();
     const { location } = await authorize(
         b,
         jar,
-        authorizeQuery({ scope: 'plugins:calendar:read plugins:calendar:write' }, challenge),
+        authorizeQuery({ scope: 'plugins:agenda:read plugins:agenda:write' }, challenge),
     );
     const consent = (await (
         await b.call(jar, `/api/agent-consent?query=${encodeURIComponent(location.search.slice(1))}`)
     ).json()) as AgentConsentView;
-    expect(consent.scopes).toEqual(['plugins:calendar:read', 'plugins:calendar:write']);
+    expect(consent.scopes).toEqual(['plugins:agenda:read', 'plugins:agenda:write']);
     expect(consent.scopeLabels).toEqual({
-        'plugins:calendar:read': 'Read data in the Calendar extension, if you may use it',
-        'plugins:calendar:write': 'Add and change data in the Calendar extension, if you may use it',
+        'plugins:agenda:read': 'Read data in the Agenda extension, if you may use it',
+        'plugins:agenda:write': 'Add and change data in the Agenda extension, if you may use it',
     });
 
     const sync = await connect(b, jar, {
         label: 'Grok Bot',
-        scope: 'plugins:calendar:read plugins:calendar:write',
+        scope: 'plugins:agenda:read plugins:agenda:write',
     });
     const client = await tools(sync.access_token);
     try {
@@ -1125,8 +1124,7 @@ it('gives a member’s agent the calendar’s tools within its own consented sco
             name: 'create_event',
             arguments: {
                 title: 'Main Hall',
-                start: '2026-11-05T18:00',
-                timeZone: 'America/New_York',
+                start: '2026-11-05T23:00:00.000Z',
                 source: 'notion',
                 sourceId: '1a2b3c4d-5e6f-47a8-b9c0-d1e2f3a4b5c6',
             },
@@ -1144,10 +1142,9 @@ it('gives a member’s agent the calendar’s tools within its own consented sco
             name: 'create_event',
             arguments: {
                 title: 'Main Hall',
-                start: '2026-11-05T18:00',
-                timeZone: 'America/New_York',
+                start: '2026-11-05T23:00:00.000Z',
                 source: 'notion',
-                sourceId: '1a2b3c4d5e6f47a8b9c0d1e2f3a4b5c6',
+                sourceId: '1a2b3c4d-5e6f-47a8-b9c0-d1e2f3a4b5c6',
             },
         });
         expect(again.structuredContent).toMatchObject({ outcome: 'unchanged' });
@@ -1155,7 +1152,7 @@ it('gives a member’s agent the calendar’s tools within its own consented sco
         await client.close();
     }
     // A legacy-scope grant (plugins:read plugins:write, v0.22.0) covers the
-    // planner only: no calendar tool, and a call is refused before it runs.
+    // planner only: no agenda tool, and a call is refused before it runs.
     const legacy = await connect(b, jar, {
         label: 'Legacy',
         scope: 'plugins:read plugins:write',
@@ -1195,13 +1192,13 @@ it('gives a member’s agent the calendar’s tools within its own consented sco
             code: 'insufficient_scope',
         });
         expect(legacyCall.headers.get('www-authenticate')).toContain(
-            `scope="plugins:calendar:${name === 'list_events' ? 'read' : 'write'}"`,
+            `scope="plugins:agenda:${name === 'list_events' ? 'read' : 'write'}"`,
         );
     }
     // A read-only grant lists, and a write is refused before it runs.
     const reader = await connect(b, jar, {
         label: 'Reader',
-        scope: 'plugins:calendar:read',
+        scope: 'plugins:agenda:read',
     });
     const refused = await b.app.request(MCP, {
         method: 'POST',
@@ -1218,10 +1215,10 @@ it('gives a member’s agent the calendar’s tools within its own consented sco
         }),
     });
     expect(refused.status).toBe(403);
-    expect(refused.headers.get('www-authenticate')).toContain('scope="plugins:calendar:write"');
-    // An admins-only calendar has no tools for a member’s agent (with no
+    expect(refused.headers.get('www-authenticate')).toContain('scope="plugins:agenda:write"');
+    // An admins-only agenda has no tools for a member’s agent (with no
     // tool at all, the server has no tools/list either).
-    await b.platform.plugins.setAudience('calendar', 'admins');
+    await b.platform.plugins.setAudience(AGENDA_ID, 'admins');
     const after = await tools(sync.access_token);
     try {
         const left = await after.listTools().then(

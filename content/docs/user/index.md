@@ -13,7 +13,7 @@ Follow [Getting started](/docs/getting-started) to choose a socio, send a messag
 
 [Spaces](/docs/spaces) organize shared knowledge. [Pages](/docs/pages) hold the documents, and [page conversations](/docs/page-conversations) let you work with a specialist beside a document. [Rooms](/docs/rooms) (a preview) put several people and a company socio in one conversation. [Ask a socio](/docs/ask-a-socio) opens a conversation about the page, issue, dataset or schedule on your screen from anywhere. Saving a conversation as a page publishes saved conversation text into that shared knowledge, so review it first. [Link cards](/docs/link-cards) explain how `/unfurl` saves a post, video or article to a page.
 
-For work beyond a single reply, use [goals](/docs/goals) or [schedules and jobs](/docs/schedules). Review consequential actions in [Approvals](/docs/approvals). Report a problem, request a feature or follow a decision on the [Improvements board](/docs/improvements). Try features before they are released with [Early access](/docs/early-access). When an admin has installed it, the [calendar](/docs/calendar) keeps the team's events.
+For work beyond a single reply, use [goals](/docs/goals) or [schedules and jobs](/docs/schedules). Review consequential actions in [Approvals](/docs/approvals). Report a problem, request a feature or follow a decision on the [Improvements board](/docs/improvements). Try features before they are released with [Early access](/docs/early-access).
 
 ## Your files and connections
 

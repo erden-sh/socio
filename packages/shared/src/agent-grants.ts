@@ -61,7 +61,7 @@ export interface AgentConsentView {
     scopes: string[];
     /**
      * Plain words for scopes `AGENT_SCOPE_LABELS` does not list: one
-     * plugin's own scopes (`plugins:calendar:write`), named after it.
+     * plugin's own scopes (`plugins:social-strategy:write`), named after it.
      */
     scopeLabels?: Record<string, string>;
     /** The person approving it. */

@@ -37,7 +37,13 @@ import { PluginServices } from '../../src/apps-runtime/services.js';
 import { pluginSessionCookie } from '../../src/server/apps/proxy.js';
 import { AppsRuntimeClient, RuntimeRefused, RuntimeUnavailable } from '../../src/server/apps/runtime-client.js';
 import { accountLifecycle } from '../../src/server/auth/accounts.js';
-import { catalogsFromEnv, loadCatalog, parseManifest } from '../../src/server/plugins/catalog.js';
+import {
+    catalogsFromEnv,
+    loadCatalog,
+    parseManifest,
+    pluginOAuthScopes,
+    RETIRED_BUNDLED_PLUGINS,
+} from '../../src/server/plugins/catalog.js';
 import { pluginHash } from '../../src/server/plugins/infra/repository.js';
 import { SqlitePlanner } from '../../src/server/plugins/planner/infra/repository.js';
 import { plannedPosts, plannerVoice, replyQueue } from '../../src/server/plugins/planner/infra/schema.js';
@@ -107,21 +113,51 @@ function toolNames() {
     return { names, server };
 }
 
+it('ignores the removed calendar in PLUGIN_CATALOGS, with one warning, so an old setting still boots', () => {
+    const lines: string[] = [];
+    const warn = (line: string) => lines.push(line);
+    expect(RETIRED_BUNDLED_PLUGINS).toEqual(['calendar']);
+    expect(catalogsFromEnv({ PLUGIN_CATALOGS: 'bundled:calendar' }, warn)).toEqual([]);
+    expect(catalogsFromEnv({ PLUGIN_CATALOGS: '-bundled:calendar' }, warn)).toEqual([]);
+    expect(
+        catalogsFromEnv({ PLUGIN_CATALOGS: 'file:/run/catalog.json,bundled:calendar,bundled:social-strategy' }, warn),
+    ).toEqual([
+        { kind: 'file', path: '/run/catalog.json' },
+        { kind: 'bundled', id: 'social-strategy' },
+    ]);
+    expect(catalogsFromEnv({ PLUGIN_CATALOGS: 'file:/run/catalog.json,-bundled:calendar' }, warn)).toEqual([
+        { kind: 'file', path: '/run/catalog.json' },
+    ]);
+    // Listed and excluded at once is no longer a contradiction: both are ignored.
+    expect(catalogsFromEnv({ PLUGIN_CATALOGS: 'bundled:calendar,-bundled:calendar' }, warn)).toEqual([]);
+    // One warning per process, naming the setting to drop.
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/calendar plugin was removed from Socio\. It is ignored; drop it from PLUGIN_CATALOGS/);
+    // A bundled id that never shipped still refuses to boot.
+    expect(() => catalogsFromEnv({ PLUGIN_CATALOGS: 'bundled:calender' }, warn)).toThrow(
+        /Unknown bundled plugin "calender"/,
+    );
+    expect(() => catalogsFromEnv({ PLUGIN_CATALOGS: '-bundled:calender' }, warn)).toThrow(
+        /Unknown bundled plugin "calender"/,
+    );
+    // Its scopes are no longer offered to connected agents.
+    expect(pluginOAuthScopes(catalogsFromEnv({ PLUGIN_CATALOGS: 'bundled:calendar' }, warn)).scopes).toEqual([]);
+});
+
 it('offers only what PLUGIN_CATALOGS lists, bundled plugins included', () => {
-    // No plugin is offered because this build ships it (CB-371): the
-    // calendar too needs `bundled:calendar`. Offering is not installing.
-    const CALENDAR = { kind: 'bundled', id: 'calendar' };
+    // No plugin is offered because this build ships it (CB-371): each
+    // needs `bundled:<id>`. Offering is not installing.
+    const PLANNER = { kind: 'bundled', id: 'social-strategy' };
     expect(catalogsFromEnv({})).toEqual([]);
     expect(catalogsFromEnv({ PLUGIN_CATALOGS: '  ' })).toEqual([]);
     expect(catalogsFromEnv({ PLUGIN_CATALOGS: 'off' })).toEqual([]);
     expect(catalogsFromEnv({ PLUGIN_CATALOGS: 'bundled:social-strategy' })).toEqual([
         { kind: 'bundled', id: 'social-strategy' },
     ]);
-    expect(catalogsFromEnv({ PLUGIN_CATALOGS: 'bundled:calendar,bundled:social-strategy' })).toEqual([
-        CALENDAR,
-        { kind: 'bundled', id: 'social-strategy' },
+    expect(catalogsFromEnv({ PLUGIN_CATALOGS: 'bundled:social-strategy,file:/run/catalog.json' })).toEqual([
+        PLANNER,
+        { kind: 'file', path: '/run/catalog.json' },
     ]);
-    expect(catalogsFromEnv({ PLUGIN_CATALOGS: 'bundled:calendar' })).toEqual([CALENDAR]);
     // The deployment's lists decide where a catalog may run; Socio names no host.
     expect(
         catalogsFromEnv({
@@ -160,10 +196,10 @@ it('offers only what PLUGIN_CATALOGS lists, bundled plugins included', () => {
     ).toThrow(/PLUGIN_CATALOG_DENY_HOSTS/);
     // Without PLUGIN_CATALOGS the lists change nothing: nothing is offered.
     expect(catalogsFromEnv({ PLUGIN_CATALOG_HOSTS: 'planner.example' })).toEqual([]);
-    // `bundled:calendar` is a catalog the deployment set, so the lists apply.
+    // `bundled:<id>` is a catalog the deployment set, so the lists apply.
     expect(() =>
         catalogsFromEnv({
-            PLUGIN_CATALOGS: 'bundled:calendar',
+            PLUGIN_CATALOGS: 'bundled:social-strategy',
             HOST: 'planner.example',
             PLUGIN_CATALOG_DENY_HOSTS: 'planner.example',
         }),
@@ -171,31 +207,27 @@ it('offers only what PLUGIN_CATALOGS lists, bundled plugins included', () => {
     expect(() => catalogsFromEnv({ PLUGIN_CATALOGS: 'bundled:missing' })).toThrow(/Unknown bundled plugin/);
     // `-bundled:<id>` is still accepted (it stopped the calendar's default
     // offer before CB-371); with no default offers it takes nothing away.
-    expect(catalogsFromEnv({ PLUGIN_CATALOGS: '-bundled:calendar' })).toEqual([]);
-    expect(catalogsFromEnv({ PLUGIN_CATALOGS: ' -bundled:calendar , file:/run/catalog.json ' })).toEqual([
+    expect(catalogsFromEnv({ PLUGIN_CATALOGS: '-bundled:social-strategy' })).toEqual([]);
+    expect(catalogsFromEnv({ PLUGIN_CATALOGS: ' -bundled:social-strategy , file:/run/catalog.json ' })).toEqual([
         { kind: 'file', path: '/run/catalog.json' },
     ]);
-    expect(catalogsFromEnv({ PLUGIN_CATALOGS: 'bundled:social-strategy,-bundled:calendar' })).toEqual([
-        { kind: 'bundled', id: 'social-strategy' },
-    ]);
-    expect(catalogsFromEnv({ PLUGIN_CATALOGS: '-bundled:social-strategy' })).toEqual([]);
     expect(() => catalogsFromEnv({ PLUGIN_CATALOGS: '-bundled:missing' })).toThrow(/Unknown bundled plugin "missing"/);
     expect(() => catalogsFromEnv({ PLUGIN_CATALOGS: '-bundled:' })).toThrow(/Unknown bundled plugin/);
-    expect(() => catalogsFromEnv({ PLUGIN_CATALOGS: 'bundled:calendar,-bundled:calendar' })).toThrow(
-        /both lists and excludes "calendar"/,
+    expect(() => catalogsFromEnv({ PLUGIN_CATALOGS: 'bundled:social-strategy,-bundled:social-strategy' })).toThrow(
+        /both lists and excludes "social-strategy"/,
     );
     expect(() => catalogsFromEnv({ PLUGIN_CATALOGS: '-file:/run/catalog.json' })).toThrow(/must be bundled:<id>/);
     // Only taking offers away: the host lists do not apply. Adding still checks them.
     expect(
         catalogsFromEnv({
-            PLUGIN_CATALOGS: '-bundled:calendar',
+            PLUGIN_CATALOGS: '-bundled:social-strategy',
             HOST: 'planner.example',
             PLUGIN_CATALOG_DENY_HOSTS: 'planner.example',
         }),
     ).toEqual([]);
     expect(() =>
         catalogsFromEnv({
-            PLUGIN_CATALOGS: '-bundled:calendar,file:/run/catalog.json',
+            PLUGIN_CATALOGS: '-bundled:social-strategy,file:/run/catalog.json',
             HOST: 'planner.example',
             PLUGIN_CATALOG_DENY_HOSTS: 'planner.example',
         }),

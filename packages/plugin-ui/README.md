@@ -140,9 +140,8 @@ export function App() {
 Map your rows to `CalendarEvent` (`id`, `title`, `start` as UTC
 milliseconds, `color`, and optional `hint`, `detail`, `meta`). Pass a
 `CalendarTime` for the zone you use. The planner's New York helpers stay
-in `packages/client/src/plugins/planner/dates.ts`; the calendar plugin builds one
-for any IANA zone in `packages/client/src/plugins/calendar/time.ts`. Neither is in
-this package.
+in `packages/client/src/plugins/planner/dates.ts`, which is not in this
+package.
 
 An event may also have `end` (UTC milliseconds, exclusive) and `allDay`:
 

@@ -5626,26 +5626,6 @@ export interface EnglishResources {
         setting_invalid: '{{key}}: {{problem}}';
         bundled_no_launch: 'This plugin opens inside Socio; it has no launch link.';
         open_forbidden: 'You can’t open this plugin.';
-        calendar_request_invalid: 'The calendar couldn’t use this request.';
-        calendar_body_invalid: 'Send a JSON object.';
-        calendar_sign_in: 'Sign in to continue.';
-        calendar_source_url_invalid: 'sourceUrl must be an https URL.';
-        calendar_bound_not_time: 'A range bound is not a time.';
-        calendar_bound_invalid: 'from and to are dates (YYYY-MM-DD), times (YYYY-MM-DDTHH:mm in {{zone}}) or ISO times.';
-        calendar_range_reversed: 'to must be after from.';
-        calendar_range_too_long: 'A range can cover at most {{max, number}} days.';
-        calendar_event_unnamed: 'Name the event by id, or by source and sourceId.';
-        calendar_event_not_found: 'No such event.';
-        calendar_add_forbidden: 'You can’t add events to this calendar.';
-        calendar_title_missing: 'An event needs a title.';
-        calendar_start_missing: 'An event needs a start.';
-        calendar_source_missing: 'Name the source of a sourceId, for example notion.';
-        calendar_event_exists: 'An event with that source and sourceId already exists, and you can’t change it.';
-        calendar_change_forbidden: 'You can’t change this event.';
-        calendar_private_forbidden: 'Only the person who created an event can make it private.';
-        calendar_delete_forbidden: 'You can’t delete this event.';
-        calendar_zone_invalid: '{{zone}} is not a time zone. Use an IANA name such as America/New_York.';
-        calendar_use_forbidden: 'You can’t use this calendar.';
         planner_request_invalid: 'Invalid request.';
         planner_time_missing: 'Send a planned time.';
         planner_post_not_found: 'No such post.';
@@ -9842,8 +9822,6 @@ export interface EnglishResources {
         permissions: {
             'social-read': 'Read planned posts and the reply queue';
             'social-write': 'Edit planned posts and replies';
-            'calendar-read': 'Read calendar events';
-            'calendar-write': 'Add, change and delete calendar events';
             'person-read': 'See who is using it: their name, role and time zone (signed by Socio)';
         };
         audience: {

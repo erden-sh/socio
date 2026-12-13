@@ -61,7 +61,7 @@ import type { ActorsShape } from '../actors/contract.js';
 
 import { PluginActors } from './actor.js';
 import { bundledPlugins, type PluginContext, type PluginToolCall, type PluginToolDefinition } from './bundled.js';
-import { loadCatalog, scopedManifests } from './catalog.js';
+import { loadCatalog } from './catalog.js';
 import {
     PLUGIN_PERSON_HEADER,
     PLUGIN_TIME_ZONE_HEADER,
@@ -2364,14 +2364,13 @@ export class PluginService implements PluginsShape, PluginHostShape {
 
     /**
      * Every per-plugin scope this instance may grant: one read and one write
-     * scope for each plugin with tools in the catalog or among the former
-     * default offers (`scopedManifests`).
+     * scope for each plugin with tools in the catalog.
      * Fixed at boot, like the catalog, so the authorization server can list
      * them.
      */
     oauthScopes() {
         const scopes = new Set<string>();
-        for (const manifest of scopedManifests(this.catalog)) {
+        for (const manifest of this.catalog.values()) {
             for (const tool of manifest.mcp?.tools ?? []) {
                 scopes.add(pluginScope(manifest.id, tool.scope));
             }
@@ -2407,7 +2406,7 @@ export class PluginService implements PluginsShape, PluginHostShape {
     }
 
     /**
-     * A bundled plugin's token-authenticated feed (a calendar subscription):
+     * A bundled plugin's token-authenticated feed (a subscription link):
      * no session, so the plugin checks the token and its person.
      */
     async feed(id: string, token: string) {

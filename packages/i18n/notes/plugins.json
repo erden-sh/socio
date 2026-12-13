@@ -10,8 +10,6 @@
     "permission-sentence": "One permission as a sentence, in a line of them. {{permission}} is one of the permissions (permissions.*), or a scope's technical name.",
     "permissions.social-read": "What the extension permission social:read lets it do.",
     "permissions.social-write": "What the extension permission social:write lets it do.",
-    "permissions.calendar-read": "What the extension permission calendar:read lets it do.",
-    "permissions.calendar-write": "What the extension permission calendar:write lets it do.",
     "permissions.person-read": "What the extension permission person:read lets it do. Socio is the product's name.",
     "audience.admins": "Choice of who can use an installed extension: the workspace's admins only.",
     "audience.members": "Choice of who can use an installed extension: every member of the workspace, admins included.",

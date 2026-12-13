@@ -212,7 +212,7 @@ it.each([
     // The plugin pass, outside the install.
     [
         'migrateBundledPlugin',
-        'class S {\n    constructor(db) {\n        migrateBundledPlugin(db, "calendar");\n    }\n}',
+        'class S {\n    constructor(db) {\n        migrateBundledPlugin(db, "social-strategy");\n    }\n}',
     ],
     ['its import', "import { migrateBundledPlugin } from './plugin-schemas.js';"],
 ])('fails on %s', (_name, planted) => {

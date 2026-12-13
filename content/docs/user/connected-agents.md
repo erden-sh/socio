@@ -19,7 +19,7 @@ The inbound MCP tools `list_docs`, `read_docs` and `search_docs` require the sep
 
 ## Extension tools
 
-An extension your admin installed can add tools, such as the [calendar](/docs/calendar)'s `list_events` and `create_event`. Each extension asks for its own permissions on the consent screen (**Read data in the Calendar extension**, **Add and change data in the Calendar extension**). Approve them only for the extensions you want the agent to use. A connection approved before the extension was installed does not have them, and the older general extension permissions do not cover new extensions: authorize again. The tools appear only while you can use the extension, and they act with your permissions on it.
+An extension your admin installed can add tools, such as the social planner's `list_planned_posts`. Each extension asks for its own permissions on the consent screen (**Read data in the Social strategy extension**, **Add and change data in the Social strategy extension**). Approve them only for the extensions you want the agent to use. A connection approved before the extension was installed does not have them, and the older general extension permissions do not cover new extensions: authorize again. The tools appear only while you can use the extension, and they act with your permissions on it.
 
 ## Let your socio request external tools
 

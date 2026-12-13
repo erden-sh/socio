@@ -1922,7 +1922,7 @@ sid:package-socio-mobile
 
 sid:package-socio-plugin-ui
     a socio:Package ;
-    dcterms:description "Shared UI for Socio plugin apps: calendar, editor shell, preview frame, catalog cards, page shell, and the iframe bridge." ;
+    dcterms:description "Shared UI for Socio plugin apps: calendar views, editor shell, preview frame, catalog cards, page shell, and the iframe bridge." ;
     rdfs:label "@socio/plugin-ui" ;
     socio:dependsOn sid:package-socio-shared ;
     socio:packageName "@socio/plugin-ui" ;

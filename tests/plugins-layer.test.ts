@@ -18,6 +18,7 @@ import {
 import { PluginsHost, PluginsLive, type PluginsHostShape } from '../src/server/plugins/layer.js';
 import { PluginService } from '../src/server/plugins/service.js';
 
+import './fixtures/agenda-plugin.js';
 import { testDatabase } from './helpers/test-database.js';
 
 const cleanup: Array<() => void> = [];
@@ -60,7 +61,7 @@ const build = (config: PluginsConfigShape, hostShape: PluginsHostShape) => {
 };
 
 it('offers one plugin service as Plugins, with the catalog scopes as PluginCatalog', async () => {
-    const catalogs = catalogsFromEnv({ PLUGIN_CATALOGS: 'bundled:calendar' });
+    const catalogs = catalogsFromEnv({ PLUGIN_CATALOGS: 'bundled:agenda' });
     const { shape, calls } = host();
     const context = await build({ catalogs, parentOrigin: 'https://socio.example' }, shape);
     const plugins = Context.get(context, Plugins);
@@ -90,7 +91,7 @@ it('runs service plugins on the config runtime (tests), else the host apps runti
 });
 
 it('builds PluginsConfig from the supplied startup configuration', () => {
-    const catalogs = catalogsFromEnv({ PLUGIN_CATALOGS: 'bundled:calendar' });
+    const catalogs = catalogsFromEnv({ PLUGIN_CATALOGS: 'bundled:agenda' });
     const config = {
         plugins: { catalogs, serviceToken: 'shared-token' },
         apps: { host: 'apps.socio.example' },

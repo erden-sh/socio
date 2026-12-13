@@ -26,11 +26,11 @@ import { actorTools } from '../src/server/actors/tools.js';
 import { createAppsInternalServer } from '../src/server/apps/internal-listener.js';
 import { MockAuthProvider } from '../src/server/auth/mock.js';
 import { pluginActionSet, pluginPolicyVersion } from '../src/server/plugins/actor.js';
-import { calendarTools } from '../src/server/plugins/calendar/tools.js';
 import { parseManifest } from '../src/server/plugins/catalog.js';
 import { PLUGIN_PERSON_HEADER } from '../src/server/plugins/contract.js';
 import { verifyPluginPerson } from '../src/server/plugins/person.js';
 
+import { agendaTools } from './fixtures/agenda-plugin.js';
 import { makeTestRuntime } from './helpers/test-runtime.js';
 
 // CB-232: socio-actor access for plugins. One audience model (the
@@ -189,7 +189,7 @@ async function fixture(
             },
             plugins: {
                 catalogs: [
-                    { kind: 'bundled', id: 'calendar' },
+                    { kind: 'bundled', id: 'agenda' },
                     { kind: 'file', path: catalog },
                 ],
                 serviceToken: SERVICE,
@@ -218,7 +218,7 @@ async function fixture(
         workspace.recordUser(user);
     }
     const { plugins } = platform;
-    await plugins.install('calendar');
+    await plugins.install('agenda');
     await plugins.install('crm');
     if (options.second) {
         await plugins.install('leads');
@@ -240,7 +240,7 @@ async function fixture(
         toolNames: () => [],
     });
     const grant = (
-        id: 'calendar' | 'crm' | 'leads',
+        id: 'agenda' | 'crm' | 'leads',
         scopes: ActorScope[],
         over: { personId?: string; conversationId?: string } = {},
     ) =>
@@ -256,7 +256,7 @@ async function fixture(
             approvedBy: over.personId ?? 'bob',
             correlationId: 'test',
         });
-    /** The socio's calendar tools on a turn, by name. */
+    /** The socio's agenda tools on a turn, by name. */
     const tools = (userId: string, threadId: string) =>
         Object.fromEntries(
             (
@@ -416,24 +416,24 @@ const denies = (f: Fixture, reason: string) =>
 describe('one audience model for plugins (the plugin:<id> policy, CB-254’s audience and scopes)', () => {
     it('registers the plugin policy: no version until installed and enabled, none for a service plugin without the contract', async () => {
         const f = await fixture({ delegation: null });
-        const policy = f.platform.actors.audiences.for('plugin:calendar')!;
+        const policy = f.platform.actors.audiences.for('plugin:agenda')!;
         expect(policy).toBeDefined();
         // A service plugin that doesn't verify the envelope can't be delegated.
         expect(await f.platform.actors.audiences.for('plugin:crm')!.policyVersion('plugin:crm')).toBeUndefined();
         expect(await policy.policyVersion('plugin:nope')).toBeUndefined();
-        const version = await policy.policyVersion('plugin:calendar');
+        const version = await policy.policyVersion('plugin:agenda');
         expect(version).toMatch(/^[0-9a-f]{64}$/);
-        await f.plugins.setEnabled('calendar', false, 'alice');
-        expect(await policy.policyVersion('plugin:calendar')).toBeUndefined();
-        await f.plugins.setEnabled('calendar', true, 'alice');
-        expect(await policy.policyVersion('plugin:calendar')).toBe(version);
+        await f.plugins.setEnabled('agenda', false, 'alice');
+        expect(await policy.policyVersion('plugin:agenda')).toBeUndefined();
+        await f.plugins.setEnabled('agenda', true, 'alice');
+        expect(await policy.policyVersion('plugin:agenda')).toBe(version);
         // Read from the database, not this process's list: a change the
         // other runtime of a deploy made counts here at once.
-        f.workspace.db.prepare("UPDATE plugin_installs SET enabled=0 WHERE id='calendar'").run();
-        expect(f.plugins.get('calendar')?.enabled).toBe(true);
-        expect(await policy.policyVersion('plugin:calendar')).toBeUndefined();
-        f.workspace.db.prepare("UPDATE plugin_installs SET enabled=1, audience='admins' WHERE id='calendar'").run();
-        const g = await f.grant('calendar', ['app:read']);
+        f.workspace.db.prepare("UPDATE plugin_installs SET enabled=0 WHERE id='agenda'").run();
+        expect(f.plugins.get('agenda')?.enabled).toBe(true);
+        expect(await policy.policyVersion('plugin:agenda')).toBeUndefined();
+        f.workspace.db.prepare("UPDATE plugin_installs SET enabled=1, audience='admins' WHERE id='agenda'").run();
+        const g = await f.grant('agenda', ['app:read']);
         expect(await f.platform.actors.authorizer.authorizeGrant(g.id, { fresh: true })).toEqual({
             allowed: false,
             reason: 'person_no_access',
@@ -442,14 +442,14 @@ describe('one audience model for plugins (the plugin:<id> policy, CB-254’s aud
 
     it('takes each action’s tier from the same mapping as the per-plugin scopes, and admin is never a socio’s', async () => {
         const f = await fixture();
-        const policy = f.platform.actors.audiences.for('plugin:calendar')!;
-        for (const tool of calendarTools) {
-            const tier = await policy.actionTier!('plugin:calendar', tool.name);
+        const policy = f.platform.actors.audiences.for('plugin:agenda')!;
+        for (const tool of agendaTools) {
+            const tier = await policy.actionTier!('plugin:agenda', tool.name);
             // The connected agent's scope for the tool names the same access.
-            expect(pluginScope('calendar', tool.permission)).toBe(`plugins:calendar:${tier}`);
+            expect(pluginScope('agenda', tool.permission)).toBe(`plugins:agenda:${tier}`);
         }
-        expect(await policy.actionTier!('plugin:calendar', 'drop_all')).toBe(undefined);
-        expect(await policy.actionTier!('plugin:calendar', 'toString')).toBe(undefined);
+        expect(await policy.actionTier!('plugin:agenda', 'drop_all')).toBe(undefined);
+        expect(await policy.actionTier!('plugin:agenda', 'toString')).toBe(undefined);
         expect(pluginActionSet(f.plugins.get('crm'))).toEqual(CRM_ACTIONS);
         const g = await f.grant('crm', ['app:act']);
         expect(
@@ -468,13 +468,13 @@ describe('one audience model for plugins (the plugin:<id> policy, CB-254’s aud
 
     it('the install’s audience is the policy’s personMay', async () => {
         const f = await fixture();
-        const policy = f.platform.actors.audiences.for('plugin:calendar')!;
-        const g = await f.grant('calendar', ['app:read']);
-        expect(await policy.personMay('bob', 'plugin:calendar', g)).toBe(true);
-        expect(await policy.personMay('ghost', 'plugin:calendar', g)).toBe(false);
-        await f.plugins.setAudience('calendar', 'admins', 'alice');
-        expect(await policy.personMay('bob', 'plugin:calendar', g)).toBe(false);
-        expect(await policy.personMay('alice', 'plugin:calendar', g)).toBe(true);
+        const policy = f.platform.actors.audiences.for('plugin:agenda')!;
+        const g = await f.grant('agenda', ['app:read']);
+        expect(await policy.personMay('bob', 'plugin:agenda', g)).toBe(true);
+        expect(await policy.personMay('ghost', 'plugin:agenda', g)).toBe(false);
+        await f.plugins.setAudience('agenda', 'admins', 'alice');
+        expect(await policy.personMay('bob', 'plugin:agenda', g)).toBe(false);
+        expect(await policy.personMay('alice', 'plugin:agenda', g)).toBe(true);
     });
 
     it('refuses a plugin manifest’s data: names, unknown keys and scopes of its own; takes consequential', () => {
@@ -510,7 +510,7 @@ describe('one audience model for plugins (the plugin:<id> policy, CB-254’s aud
 });
 
 describe('bundled plugin tools honor the same check', () => {
-    it('a socio with no grant, or another conversation’s or person’s, can’t use the calendar', async () => {
+    it('a socio with no grant, or another conversation’s or person’s, can’t use the agenda', async () => {
         const f = await fixture();
         expect(await f.tools('bob', f.chats.bob.id).list_events!({})).toMatchObject({
             code: 'http_403',
@@ -519,10 +519,10 @@ describe('bundled plugin tools honor the same check', () => {
             ),
         });
         // A grant from another conversation, or for another person.
-        await f.grant('calendar', ['app:write'], {
+        await f.grant('agenda', ['app:write'], {
             conversationId: f.chats.bobOther.id,
         });
-        await f.grant('calendar', ['app:write'], {
+        await f.grant('agenda', ['app:write'], {
             personId: 'alice',
             conversationId: f.chats.alice.id,
         });
@@ -530,9 +530,9 @@ describe('bundled plugin tools honor the same check', () => {
         expect(denies(f, 'grant_missing').length).toBeGreaterThanOrEqual(2);
     });
 
-    it('a socio’s read grant can’t write calendar events', async () => {
+    it('a socio’s read grant can’t write agenda events', async () => {
         const f = await fixture();
-        const read = await f.grant('calendar', ['app:read']);
+        const read = await f.grant('agenda', ['app:read']);
         const tools = f.tools('bob', f.chats.bob.id);
         expect(await tools.list_events!({})).toMatchObject({ events: [] });
         for (const [name, input] of [
@@ -545,12 +545,12 @@ describe('bundled plugin tools honor the same check', () => {
                 error: expect.stringMatching(/read-only/),
             });
         }
-        expect(f.workspace.db.prepare('SELECT COUNT(*) AS n FROM calendar_events').get()).toEqual({ n: 0 });
+        expect(f.workspace.db.prepare('SELECT COUNT(*) AS n FROM agenda_events').get()).toEqual({ n: 0 });
         expect(
             denies(f, 'scope_insufficient').some((row) => row.grantId === read.id && row.action === 'create_event'),
         ).toBe(true);
         // A write grant in the same conversation replaces it and can.
-        await f.grant('calendar', ['app:write']);
+        await f.grant('agenda', ['app:write']);
         const made = (await f.tools('bob', f.chats.bob.id).create_event!({
             title: 'Venue hold',
             start: '2026-11-02T10:00',
@@ -560,7 +560,7 @@ describe('bundled plugin tools honor the same check', () => {
             createdVia: f.dot.name,
         });
         // Connected agents keep their own scopes (CB-90 identities): untouched.
-        expect(pluginToolScopes('calendar', 'calendar:write')).toEqual(['plugins:calendar:write']);
+        expect(pluginToolScopes('agenda', 'agenda:write')).toEqual(['plugins:agenda:write']);
     });
 
     it('works as before (the person’s own permissions) while the flag is off for the person', async () => {
@@ -576,13 +576,13 @@ describe('bundled plugin tools honor the same check', () => {
 describe('a person outside the plugin’s audience can’t be acted for', () => {
     it('narrowing the audience ends their grants at once and their socio’s tools with them', async () => {
         const f = await fixture();
-        const bobs = await f.grant('calendar', ['app:write']);
-        const alices = await f.grant('calendar', ['app:write'], {
+        const bobs = await f.grant('agenda', ['app:write']);
+        const alices = await f.grant('agenda', ['app:write'], {
             personId: 'alice',
             conversationId: f.chats.alice.id,
         });
         const held = f.tools('bob', f.chats.bob.id);
-        await f.plugins.setAudience('calendar', 'admins', 'alice');
+        await f.plugins.setAudience('agenda', 'admins', 'alice');
         expect(f.platform.actors.grants.get(bobs.id)).toMatchObject({
             revokeReason: 'access_changed',
             revokedBy: 'alice',
@@ -600,7 +600,7 @@ describe('a person outside the plugin’s audience can’t be acted for', () => 
             }),
         ).toMatchObject({ outcome: 'created' });
         // A new grant for bob can't pass the intersection.
-        const late = await f.grant('calendar', ['app:read']);
+        const late = await f.grant('agenda', ['app:read']);
         expect(
             await f.platform.actors.authorizer.authorizeGrant(late.id, {
                 fresh: true,
@@ -618,24 +618,24 @@ describe('a person outside the plugin’s audience can’t be acted for', () => 
                     execute: (input: unknown) => Promise<Record<string, unknown>>;
                 }
             ).execute(input);
-        await f.plugins.setAudience('calendar', 'admins', 'alice');
-        expect(await ask('bob', f.chats.bob.id, { app: 'Calendar', task: 'Plan' })).toMatchObject({
+        await f.plugins.setAudience('agenda', 'admins', 'alice');
+        expect(await ask('bob', f.chats.bob.id, { app: 'Agenda', task: 'Plan' })).toMatchObject({
             status: 'refused',
             error: expect.stringMatching(/No app/),
         });
-        await f.plugins.setAudience('calendar', 'members', 'alice');
+        await f.plugins.setAudience('agenda', 'members', 'alice');
         // Bob's read opt-in for this socio: granted at once, on the plugin.
         await f.platform.approvals.setPolicy('bob', f.dot.id, SOCIO_ACCESS_CAPABILITIES.read, 'bypass');
         const granted = await ask('bob', f.chats.bob.id, {
-            app: 'plugin:calendar',
+            app: 'plugin:agenda',
             task: 'Plan the week',
         });
         expect(granted).toMatchObject({ status: 'granted', access: 'read' });
-        expect(f.platform.actors.grants.get(granted.grant as string)?.audiences).toEqual(['plugin:calendar']);
+        expect(f.platform.actors.grants.get(granted.grant as string)?.audiences).toEqual(['plugin:agenda']);
         expect(await f.tools('bob', f.chats.bob.id).list_events!({})).toMatchObject({ events: [] });
         // Write always waits for the person; the card names the plugin.
         const pending = await ask('bob', f.chats.bob.id, {
-            app: 'Calendar',
+            app: 'Agenda',
             task: 'Add the venue holds',
             access: 'write',
         });
@@ -644,8 +644,8 @@ describe('a person outside the plugin’s audience can’t be acted for', () => 
             app: { label: string; origin: string; owner: string };
         };
         expect(card.app).toMatchObject({
-            label: 'Calendar',
-            origin: 'http://localhost:4310/plugins/calendar',
+            label: 'Agenda',
+            origin: 'http://localhost:4310/plugins/agenda',
             owner: expect.stringMatching(/installed plugin/),
         });
         // A service plugin without the contract can't be asked for.
@@ -668,18 +668,18 @@ describe('a person outside the plugin’s audience can’t be acted for', () => 
 describe('revocation', () => {
     it('disabling or uninstalling a plugin ends its grants; a revoked grant’s tools stop', async () => {
         const f = await fixture();
-        const g = await f.grant('calendar', ['app:write']);
+        const g = await f.grant('agenda', ['app:write']);
         const tools = f.tools('bob', f.chats.bob.id);
         expect(await tools.list_events!({})).toMatchObject({ events: [] });
         await f.platform.actors.revoke({ grantId: g.id }, 'bob', 'person_revoked');
         expect(await tools.list_events!({})).toMatchObject({ code: 'http_403' });
-        const again = await f.grant('calendar', ['app:read']);
-        await f.plugins.setEnabled('calendar', false, 'alice');
+        const again = await f.grant('agenda', ['app:read']);
+        await f.plugins.setEnabled('agenda', false, 'alice');
         expect(f.platform.actors.grants.get(again.id)).toMatchObject({
             revokeReason: 'audience_unavailable',
             revokedBy: 'alice',
         });
-        await f.plugins.setEnabled('calendar', true, 'alice');
+        await f.plugins.setEnabled('agenda', true, 'alice');
         const third = await f.grant('crm', ['app:read']);
         await f.plugins.uninstall('crm', 'alice');
         expect(f.platform.actors.grants.get(third.id)?.revokeReason).toBe('audience_unavailable');
@@ -731,18 +731,18 @@ describe('service plugins: signed envelopes, no unsigned legacy headers', () => 
         const before = f.task.seen.length;
         expect((await s.send('/deals', { proof: null })).status).toBe(401);
         expect((await s.send('/deals', { proof: s.proof('GET', '/other') })).status).toBe(401);
-        // The calendar's credential on the CRM's host.
-        const cal = await f.grant('calendar', ['app:read']);
+        // The agenda's credential on the CRM's host.
+        const cal = await f.grant('agenda', ['app:read']);
         const context = await f.platform.actors.contexts.open({
             grant: cal,
             kind: 'browser',
-            audience: 'plugin:calendar',
+            audience: 'plugin:agenda',
             correlationId: 'test',
         });
         const { token } = await f.platform.actors.credentials.issue({
             grant: cal,
             kind: 'cbsa',
-            audiences: ['plugin:calendar'],
+            audiences: ['plugin:agenda'],
             contextId: context.id,
             holder: { kind: 'context', id: context.id },
             correlationId: 'test',
@@ -1019,14 +1019,14 @@ describe('a plugin service’s calls back into Socio', () => {
 describe('the legacy plugin scopes stay limited', () => {
     it('cover the planner only, and are never a socio’s scope', async () => {
         expect(LEGACY_SCOPE_PLUGINS).toEqual(['social-strategy']);
-        expect(pluginToolScopes('calendar', 'calendar:read')).toEqual(['plugins:calendar:read']);
+        expect(pluginToolScopes('agenda', 'agenda:read')).toEqual(['plugins:agenda:read']);
         expect(pluginToolScopes('crm', 'crm:write')).toEqual(['plugins:crm:write']);
         expect(pluginToolScopes('social-strategy', 'social:write')).toEqual([
             'plugins:social-strategy:write',
             'plugins:write',
         ]);
         // Not in the closed actor scope list: a grant can't carry them.
-        expect(closeScopes(['plugins:read', 'plugins:write', 'plugins:calendar:write'])).toEqual([]);
+        expect(closeScopes(['plugins:read', 'plugins:write', 'plugins:agenda:write'])).toEqual([]);
         const f = await fixture();
         const names = (scopes: string[]) => {
             const registered: string[] = [];
@@ -1038,7 +1038,7 @@ describe('the legacy plugin scopes stay limited', () => {
             return registered;
         };
         expect(names(['plugins:read', 'plugins:write'])).toEqual([]);
-        expect(names(['plugins:calendar:read'])).toEqual(['list_events']);
+        expect(names(['plugins:agenda:read'])).toEqual(['list_events']);
     });
 });
 
@@ -1084,7 +1084,7 @@ describe('consequential plugin actions and continuations', () => {
             (
                 await f.actorCall('/approvals', body, {
                     obo,
-                    plugin: 'calendar',
+                    plugin: 'agenda',
                 })
             ).status,
         ).toBe(401);
