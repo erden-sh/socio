@@ -73,7 +73,7 @@ describe('a manifest’s default views', () => {
                 query: {},
                 options: { groupField: 'status', titleField: 'title' },
             },
-            { key: 'open', ...OPEN, query: { ...OPEN.query, sort: [{ field: 'total', dir: 'desc' }] }, options: {} },
+            { ...OPEN, query: { ...OPEN.query, sort: [{ field: 'total', dir: 'desc' }] }, options: {} },
         ]);
         // `visibility: "dataset"` and the current schema may be said.
         expect(parse([{ ...BOARD, visibility: 'dataset', schema: 1 }])()).toHaveLength(1);
@@ -121,7 +121,13 @@ const stored = (f: World, datasetId: string) =>
         )
         .all(datasetId)
         .map((row) => {
-            const { definition, ...rest } = row as { definition: string } & Record<string, unknown>;
+            const { definition, ...rest } = row as {
+                id: string;
+                ownerUserId: string;
+                updatedBy: string;
+                version: number;
+                definition: string;
+            };
             return { ...rest, definition: JSON.parse(definition) as ViewDefinition };
         });
 
@@ -153,7 +159,7 @@ describe('default views at install, enable and update', () => {
         const list = views.list('alice', dataset!.id, 'events', '1');
         expect(list.views.map((view) => view.name)).toEqual(['All rows', 'By status', 'Open events']);
         const open = made[1]!;
-        views.save('alice', dataset!.id, 'events', open.id as string, {
+        views.save('alice', dataset!.id, 'events', open.id, {
             schema: 1,
             definition: { ...open.definition, name: 'Open, by total' },
             baseVersion: 1,
