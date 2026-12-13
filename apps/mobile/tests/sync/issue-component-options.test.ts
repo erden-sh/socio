@@ -31,7 +31,7 @@ afterEach(async () => {
 
 const OPTIONS: IssueComponentOptions = {
     options: [
-        { ref: 'plugins:*', label: 'All plugins', kind: 'plugins' },
+        { ref: 'plugins:*', label: 'All extensions', kind: 'plugins' },
         { ref: 'apps:*', label: 'All apps', kind: 'apps' },
         { ref: 'plugin:forms', label: 'Forms', kind: 'plugin', state: 'live' },
         { ref: 'app:crm', label: 'CRM', kind: 'app', ownerName: 'Ada' },
@@ -93,8 +93,8 @@ describe('the component options (CB-442)', () => {
         const item = await settle(again.list);
         const view = componentPicker({ list: item.state, value: ['app:crm'], query: '', timeZone: 'UTC' });
         expect(view.groups.map((group) => [group.title, group.choices.map((choice) => choice.label)])).toEqual([
-            ['All', ['All plugins', 'All apps']],
-            ['Plugins', ['Forms']],
+            ['All', ['All extensions', 'All apps']],
+            ['Extensions', ['Forms']],
             ['Apps', ['CRM']],
         ]);
         expect(view.groups[2]!.choices[0]).toMatchObject({ selected: true, detail: 'Ada' });

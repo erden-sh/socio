@@ -71,7 +71,7 @@ export const MODULES: readonly ModuleEntry[] = [
         icon: 'CalendarClock',
         tone: 'violet',
     },
-    { id: MODULE_IDS.plugins, title: 'Plugins', icon: 'Puzzle', tone: 'violet' },
+    { id: MODULE_IDS.plugins, title: 'Extensions', icon: 'Puzzle', tone: 'violet' },
     { id: MODULE_IDS.learning, title: 'Learning', memberTitle: 'Skills', icon: 'GraduationCap', tone: 'emerald' },
     { id: MODULE_IDS.issues, title: 'Issues', icon: 'ListTodo', tone: 'orange' },
     { id: MODULE_IDS.runs, title: 'Runs', icon: 'History', tone: 'slate' },

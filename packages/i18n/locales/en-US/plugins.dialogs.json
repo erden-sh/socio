@@ -41,7 +41,7 @@
         "description-bundled": "It is removed from this instance and nobody can open it. The rows it saved stay, and so do its datasets, the workspace’s: installing it again offers them back.",
         "description-service": "Its service stops and is removed, with its volumes and its identity. The rows it saved stay, and so do its datasets, the workspace’s: installing it again offers them back.",
         "type": "Type <name>{{name}}</name> to confirm",
-        "name": "Plugin name",
+        "name": "Extension name",
         "mismatch": "Type it exactly as shown.",
         "keep": "Keep it",
         "uninstall": "Uninstall",

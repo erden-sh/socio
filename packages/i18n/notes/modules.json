@@ -9,7 +9,7 @@
     "title.approvals": "Name of the Approvals feature: what socios (Socio's AI agents) ask permission to do. Sidebar item, page header, browser tab, Home and search.",
     "title.apps": "Name of the Apps feature: mini apps socios run, each on its own web address. Sidebar item, page header, browser tab, Home and search.",
     "title.schedules": "Name of the Schedules feature in full: recurring work socios do and the background jobs they run. Page header, Home and search; the sidebar shows the shorter nav label.",
-    "title.plugins": "Name of the Plugins feature: add-on features installed on this server. Sidebar item, page header, browser tab, Home and search.",
+    "title.plugins": "Name of the Extensions feature: add-on features installed on this server. Sidebar item, page header, browser tab, Home and search. Extensions is the product's name for them (they were called Plugins before); use your language's usual word for a software extension.",
     "title.learning": "Name of the Learning feature, as admins see it: where they review what socios learn from finished conversations. Members see the member title (Skills) instead.",
     "title.issues": "Name of the Issues feature: the team's issue tracker of bugs and ideas. Sidebar item, page header, browser tab, Home and search.",
     "title.runs": "Name of the Runs feature: the record of each turn a socio (Socio's AI agent) took, step by step. Sidebar item, page header, browser tab, Home and search.",

@@ -10,7 +10,7 @@
         "label": "Version {{version}}"
     },
     "plugin": {
-        "list": "Plugins",
+        "list": "Extensions",
         "label": "{{name}} v{{version}}",
         "earlier": "Earlier versions ({{n, number}})",
         "versions": "Versions ({{n, number}})"

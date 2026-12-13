@@ -158,7 +158,7 @@ const issue = (number: number, fields: Partial<Issue> = {}): Issue => ({
 });
 const issues = ISSUE_STATUSES.map((_, index) => issue(index + 1));
 const labels = {
-    'plugins:*': { label: 'All plugins', kind: 'plugins', state: 'live' },
+    'plugins:*': { label: 'All extensions', kind: 'plugins', state: 'live' },
     'plugin:forms': { label: 'Delta', kind: 'plugin', state: 'disabled' },
     'app:crm': { label: 'Epsilon', kind: 'app', state: 'deleted', ownerName: 'Bob' },
 } as const;
@@ -320,7 +320,7 @@ const respond = (path: string): [number, unknown] => {
                 200,
                 {
                     options: [
-                        { ref: 'plugins:*', label: 'All plugins', kind: 'plugins' },
+                        { ref: 'plugins:*', label: 'All extensions', kind: 'plugins' },
                         { ref: 'plugin:forms', label: 'Delta', kind: 'plugin', state: 'disabled' },
                     ],
                 },

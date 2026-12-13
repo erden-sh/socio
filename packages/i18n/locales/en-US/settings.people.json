@@ -99,7 +99,7 @@
     "demote": {
         "title_admin": "Make {{name}} an admin?",
         "title_member": "Make {{name}} a member?",
-        "loses": "{{first}} loses the admin pages (People, Features, Secrets and the rest of the workspace’s settings) and what only admins may do; and their plugin sessions, which end now.",
+        "loses": "{{first}} loses the admin pages (People, Features, Secrets and the rest of the workspace’s settings) and what only admins may do; and their extension sessions, which end now.",
         "confirm_admin": "Make admin",
         "confirm_member": "Make member",
         "cancel": "Cancel"

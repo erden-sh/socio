@@ -29,7 +29,7 @@
     "new": {
         "open": "New token",
         "title": "New data API token",
-        "description": "For a script of yours, such as an import. It reaches the company’s datasets only, never a person’s, a socio’s or a plugin’s.",
+        "description": "For a script of yours, such as an import. It reaches the company’s datasets only, never a person’s, a socio’s or an extension’s.",
         "copyNow": "Copy it now: it isn’t shown again.",
         "created": "Token “{{name}}”. $t(settings.data-api:new.copyNow)",
         "copy": "Copy",

@@ -69,7 +69,7 @@ const row = (fields: Partial<Issue> = {}) => issueSummary(issue(fields));
  * refs, so a name made from a ref would show.
  */
 const labels: Record<string, IssueComponentLabel> = {
-    'plugins:*': { label: 'All plugins', kind: 'plugins', state: 'live' },
+    'plugins:*': { label: 'All extensions', kind: 'plugins', state: 'live' },
     'apps:*': { label: 'All apps', kind: 'apps', state: 'live' },
     'plugin:forms': { label: 'Feedback Forms', kind: 'plugin', state: 'live' },
     'plugin:old': { label: 'Old Planner', kind: 'plugin', state: 'uninstalled' },
@@ -77,7 +77,7 @@ const labels: Record<string, IssueComponentLabel> = {
     'app:crm@5': { label: 'Former CRM', kind: 'app', state: 'deleted', ownerName: 'Carol' },
 };
 const options: IssueComponentOption[] = [
-    { ref: 'plugins:*', label: 'All plugins', kind: 'plugins' },
+    { ref: 'plugins:*', label: 'All extensions', kind: 'plugins' },
     { ref: 'apps:*', label: 'All apps', kind: 'apps' },
     { ref: 'plugin:calendar', label: 'Calendar', kind: 'plugin', state: 'disabled' },
     { ref: 'plugin:forms', label: 'Feedback Forms', kind: 'plugin', state: 'live' },
@@ -218,7 +218,7 @@ it('offers the facet only the label map’s refs on the list, and matches them e
     expect(componentFacetOptions(issues, labels, ['plugin:old'])).toContain('plugin:old');
     const numbers = (chosen: string[]) => filterByComponents(issues, chosen).map((item) => item.number);
     expect(numbers([])).toEqual([1, 2, 3, 4]);
-    // "All plugins" is its own value: it doesn't match one plugin, nor the reverse.
+    // "All extensions" is its own value: it doesn't match one plugin, nor the reverse.
     expect(numbers(['plugins:*'])).toEqual([2]);
     expect(numbers(['plugin:forms'])).toEqual([1, 3]);
     expect(numbers(['app:crm', 'plugins:*'])).toEqual([2, 3]);
@@ -253,7 +253,7 @@ it('picks components in groups with a search, owners and disabled plugins marked
     await until(() => !!$('[data-slot="issue-components-picker"]'), 'the picker');
     expect(groups()).toEqual([
         ['All', ['plugins:*', 'apps:*']],
-        ['Plugins', ['plugin:calendar', 'plugin:forms']],
+        ['Extensions', ['plugin:calendar', 'plugin:forms']],
         ['Apps', ['app:crm', 'app:garden']],
     ]);
     const option = (ref: string) => $(`[data-slot="issue-components-option"][data-ref="${ref}"]`)!;
@@ -366,10 +366,10 @@ it('filters the board by a Component facet built from the list’s label map', a
     });
     const items = () => $$('[role="menuitemcheckbox"]');
     await until(() => items().length > 0, 'the facet menu');
-    expect(items().map((item) => item.textContent)).toEqual(['All plugins', 'Feedback Forms']);
+    expect(items().map((item) => item.textContent)).toEqual(['All extensions', 'Feedback Forms']);
     act(() => items()[0]!.click());
     await until(() => shown().length === 1, 'the filter');
-    // Exact: "All plugins" doesn't match the issue tagged with one plugin.
+    // Exact: "All extensions" doesn't match the issue tagged with one plugin.
     expect(shown()).toEqual(['CB-2']);
     expect($('[data-slot="issue-toolbar-count"]')?.textContent).toBe('1 of 3');
 });
@@ -419,7 +419,7 @@ it('tells components changes in words, by the label map’s names', () => {
     ).toEqual([
         'added the component Feedback Forms',
         'added the components Customer Desk and All apps',
-        'added the component All plugins; removed the components Customer Desk and Old Planner',
+        'added the component All extensions; removed the components Customer Desk and Old Planner',
         'removed the component Former CRM',
     ]);
 });

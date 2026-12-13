@@ -201,7 +201,7 @@
     },
     "dataspace.retention": {
         "label": "Data · Retention of an analytical table",
-        "where": "On a dataset's page, under a plugin's analytical table, for admins: how many days its partitions are kept, buttons to override or clear that, and the confirmation that lists what the next nightly run would drop."
+        "where": "On a dataset's page, under an extension's analytical table, for admins: how many days its partitions are kept, buttons to override or clear that, and the confirmation that lists what the next nightly run would drop."
     },
     "dataspace.views": {
         "label": "Data · Table views",
@@ -229,7 +229,7 @@
     },
     "errors.actors": {
         "label": "Errors · Socio access for apps",
-        "where": "Error messages for socio access requests that mini apps and plugins make (asking to act as a socio for a while), shown in the app or plugin that asked and on the Approvals page."
+        "where": "Error messages for socio access requests that mini apps and extensions make (asking to act as a socio for a while), shown in the app or extension that asked and on the Approvals page."
     },
     "errors.agents": {
         "label": "Errors · Connected agents",
@@ -317,7 +317,7 @@
     },
     "errors.gateway": {
         "label": "Errors · Model gateway",
-        "where": "Error messages from the server’s model gateway, which apps, plugins and socios call to reach AI models. Mostly seen by integrations and developers."
+        "where": "Error messages from the server’s model gateway, which apps, extensions and socios call to reach AI models. Mostly seen by integrations and developers."
     },
     "errors.github": {
         "label": "Errors · GitHub",
@@ -372,8 +372,8 @@
         "where": "Error messages in a Space’s pages: opening, editing, moving, deleting and reviewing pages, and their covers."
     },
     "errors.plugins": {
-        "label": "Errors · Plugins",
-        "where": "Error messages on the Plugins pages and in an open plugin: installing, configuring and running plugins, and their data."
+        "label": "Errors · Extensions",
+        "where": "Error messages on the Extensions pages and in an open extension: installing, configuring and running extensions, and their data. Their English says plugin, the technical name the server's answers keep."
     },
     "errors.rooms": {
         "label": "Errors · Rooms",
@@ -449,7 +449,7 @@
     },
     "issues.form": {
         "label": "Issues · Attachments and components",
-        "where": "Pieces shared by the issue window and the Report an issue dialog: the buttons and thumbnails for attached files, and the Components field where you pick the plugins and apps an issue is about."
+        "where": "Pieces shared by the issue window and the Report an issue dialog: the buttons and thumbnails for attached files, and the Components field where you pick the extensions and apps an issue is about."
     },
     "issues.report": {
         "label": "Issues · Report an issue",
@@ -461,7 +461,7 @@
     },
     "issues.terms": {
         "label": "Issues · Statuses, priorities and labels",
-        "where": "The fixed words of the issue tracker, used on badges, board columns, filters and menus everywhere issues appear: each status, priority, kind, product area and label, and the names of plugin and app components."
+        "where": "The fixed words of the issue tracker, used on badges, board columns, filters and menus everywhere issues appear: each status, priority, kind, product area and label, and the names of extension and app components."
     },
     "learning": {
         "label": "Learning · Learning page",
@@ -672,32 +672,32 @@
         "where": "The card in a conversation where you approve or decline a page a socio drafted; once approved, the draft is saved as a page in the Space."
     },
     "plugins": {
-        "label": "Plugins · Shared words",
-        "where": "Words the Plugins page and a plugin's admin page share: the page title, badges for how a plugin opens and runs and whether its storage is backed up, what each permission lets it do, who can use it, and the Open button."
+        "label": "Extensions · Shared words",
+        "where": "Words the Extensions page and an extension's admin page share: the page title, badges for how an extension opens and runs and whether its storage is backed up, what each permission lets it do, who can use it, and the Open button."
     },
     "plugins.bindings": {
-        "label": "Plugins · Dataset choices",
-        "where": "Choosing which workspace datasets a plugin reads or writes: the install dialog an admin sees before installing it, and the Datasets section of its admin page, with each need, the datasets offered and why some can't be chosen."
+        "label": "Extensions · Dataset choices",
+        "where": "Choosing which workspace datasets an extension reads or writes: the install dialog an admin sees before installing it, and the Datasets section of its admin page, with each need, the datasets offered and why some can't be chosen."
     },
     "plugins.catalog": {
-        "label": "Plugins · Plugins page",
-        "where": "The admin-only Plugins page: the catalog of plugins to install with its search, categories and rows, a plugin's details with its permissions and Install or Manage, and the Installed tab listing what is installed."
+        "label": "Extensions · Extensions page",
+        "where": "The admin-only Extensions page: the catalog of extensions to install with its search, categories and rows, an extension's details with its permissions and Install or Manage, and the Installed tab listing what is installed."
     },
     "plugins.dialogs": {
-        "label": "Plugins · Update and uninstall dialogs",
-        "where": "Dialogs on a plugin's admin page: the review of an update, listing in plain words what the new version may do that the installed one can't, and uninstalling a plugin after typing its name."
+        "label": "Extensions · Update and uninstall dialogs",
+        "where": "Dialogs on an extension's admin page: the review of an update, listing in plain words what the new version may do that the installed one can't, and uninstalling an extension after typing its name."
     },
     "plugins.frame": {
-        "label": "Plugins · Around a plugin's page",
-        "where": "What Socio shows around an installed plugin's own page: the Open in a new tab button beside its name in the header, the page while it opens or when it can't open, the page that opens a plugin in a new tab, and the confirmation before a plugin opens a link."
+        "label": "Extensions · Around an extension's page",
+        "where": "What Socio shows around an installed extension's own page: the Open in a new tab button beside its name in the header, the page while it opens or when it can't open, the page that opens an extension in a new tab, and the confirmation before an extension opens a link."
     },
     "plugins.manage": {
-        "label": "Plugins · Plugin admin page",
-        "where": "An installed plugin's admin page under Settings: its overview and on/off switch, who can use it, the hosts it may reach, its datasets and data budget, its backups, and the danger zone with Uninstall."
+        "label": "Extensions · Extension admin page",
+        "where": "An installed extension's admin page under Settings: its overview and on/off switch, who can use it, the hosts it may reach, its datasets and data budget, its backups, and the danger zone with Uninstall."
     },
     "plugins.settings": {
-        "label": "Plugins · Plugin settings form",
-        "where": "The Settings section of a plugin's admin page: the settings its maker declares, which save as you change them, with Undo and Redo, each field's default and required hints, and whether the running plugin has them yet."
+        "label": "Extensions · Extension settings form",
+        "where": "The Settings section of an extension's admin page: the settings its maker declares, which save as you change them, with Undo and Redo, each field's default and required hints, and whether the running extension has them yet."
     },
     "roles": {
         "label": "People · Roles",
@@ -861,7 +861,7 @@
     },
     "settings.secrets": {
         "label": "Settings · Secrets",
-        "where": "The Secrets page in Settings, where admins set the API keys and passwords that workspace apps and plugins read while they run, see who read them and grant them to apps. Admins only."
+        "where": "The Secrets page in Settings, where admins set the API keys and passwords that workspace apps and extensions read while they run, see who read them and grant them to apps. Admins only."
     },
     "settings.service-accounts": {
         "label": "Settings · Service accounts",
@@ -989,6 +989,6 @@
     },
     "whats-new": {
         "label": "What’s new · Release notes",
-        "where": "What’s new, opened from the header’s Help menu: Socio’s release cards and installed plugins’ notes; the dialog that shows once after an update; and, for admins, the releases a person has seen in Settings › People."
+        "where": "What’s new, opened from the header’s Help menu: Socio’s release cards and installed extensions’ notes; the dialog that shows once after an update; and, for admins, the releases a person has seen in Settings › People."
     }
 }

@@ -18,7 +18,7 @@ export type ComponentKind = (typeof COMPONENT_KINDS)[number];
 export const COMPONENT_WILDCARDS = ['plugins:*', 'apps:*'] as const;
 export type ComponentWildcard = (typeof COMPONENT_WILDCARDS)[number];
 export const WILDCARD_LABELS: Record<ComponentWildcard, string> = {
-    'plugins:*': 'All plugins',
+    'plugins:*': 'All extensions',
     'apps:*': 'All apps',
 };
 

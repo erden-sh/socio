@@ -59,7 +59,9 @@ const state = () => host.querySelector('[data-slot="plugin-data-budget-state"]')
 it('shows the default, raises the plugin’s budget, and clears it back to the default', async () => {
     await act(async () => root.render(<PluginDataBudgetField pluginId="events" />));
     expect(input().value).toBe('600');
-    expect(state()).toMatch(/^The workspace’s default for plugins, 600, set in Settings → General → Plugin datasets\./);
+    expect(state()).toMatch(
+        /^The workspace’s default for extensions, 600, set in Settings → General → Extension datasets\./,
+    );
     expect(button('Save')!.disabled).toBe(true);
     expect(button('Use the default')).toBeUndefined();
 
@@ -82,7 +84,7 @@ it('shows the default, raises the plugin’s budget, and clears it back to the d
         body: { statementsPerMinute: 2400 },
     });
     expect(input().value).toBe('2400');
-    expect(state()).toMatch(/^Set for this plugin; the workspace’s default is 600\./);
+    expect(state()).toMatch(/^Set for this extension; the workspace’s default is 600\./);
 
     await act(async () => button('Use the default')!.click());
     expect(calls.at(-1)).toEqual({

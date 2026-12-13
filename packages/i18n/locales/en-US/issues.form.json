@@ -16,10 +16,10 @@
         "add": "Add component",
         "loading": "Loading components…",
         "search": "Search components",
-        "search-placeholder": "Search plugins and apps",
+        "search-placeholder": "Search extensions and apps",
         "group": {
             "all": "All",
-            "plugins": "Plugins",
+            "plugins": "Extensions",
             "apps": "Apps"
         },
         "off": "off",

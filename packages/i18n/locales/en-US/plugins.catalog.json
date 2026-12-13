@@ -1,16 +1,16 @@
 {
     "description": "Features installed on this instance. Some run inside Socio, others as their own service. Nothing is installed until you install it.",
-    "search": "Search plugins",
-    "datasets-failed": "Could not load the plugin’s datasets.",
-    "loading": "Loading plugins",
+    "search": "Search extensions",
+    "datasets-failed": "Could not load the extension’s datasets.",
+    "loading": "Loading extensions",
     "tabs": {
-        "label": "Plugin sections",
+        "label": "Extension sections",
         "discover": "Discover",
         "installed": "Installed"
     },
     "empty-catalog": {
-        "title": "No plugins in the catalog",
-        "body": "This instance offers no plugins. Whoever operates the server lists them in PLUGIN_CATALOGS."
+        "title": "No extensions in the catalog",
+        "body": "This instance offers no extensions. Whoever operates the server lists them in PLUGIN_CATALOGS."
     },
     "featured": "Featured categories",
     "categories": {
@@ -57,7 +57,7 @@
         }
     },
     "empty-installed": {
-        "title": "No plugin is installed",
+        "title": "No extension is installed",
         "body": "Install one from the catalog on this instance. It stays off everywhere else."
     },
     "manage": "Manage",

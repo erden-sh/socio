@@ -3538,7 +3538,7 @@ export interface EnglishResources {
             detail: 'Detail';
             you: 'You';
             system: 'Socio';
-            plugin: 'Plugin';
+            plugin: 'Extension';
             computer: '{{socio}} (computer)';
             deleted: 'A deleted socio';
             'deleted-computer': 'A deleted socio (computer)';
@@ -3615,7 +3615,7 @@ export interface EnglishResources {
             'keeps-all': 'every partition';
             source: {
                 override: 'an admin’s override';
-                manifest: 'the plugin';
+                manifest: 'the extension';
                 default: 'the workspace default';
             };
             'read-analytical': 'Read it with an analytical query below.';
@@ -3658,12 +3658,12 @@ export interface EnglishResources {
             description: 'Which socio read or wrote what, and when.';
         };
         plugins: {
-            title: 'Plugins';
-            description: 'Share this dataset with a plugin to see it on the plugin’s pages. It can only read the data, only when you use it, and never more than you can read here.';
-            none: 'Not shared with any plugin.';
+            title: 'Extensions';
+            description: 'Share this dataset with an extension to see it on the extension’s pages. It can only read the data, only when you use it, and never more than you can read here.';
+            none: 'Not shared with any extension.';
             unavailable: 'Off for now';
             choose: 'Share with';
-            pick: 'Choose a plugin';
+            pick: 'Choose an extension';
             share: 'Share';
             'share-failed': 'Couldn’t share the dataset.';
             stop: 'Stop sharing with {{plugin}}';
@@ -3685,7 +3685,7 @@ export interface EnglishResources {
         };
         'delete-dataset': {
             title: 'Delete “{{name}}”?';
-            plugin: 'The {{plugin}} plugin can no longer write to it; enabling the plugin again starts a new, empty one.';
+            plugin: 'The {{plugin}} extension can no longer write to it; enabling the extension again starts a new, empty one.';
             body: 'It’s removed from your data. Socios lose access to it, and views of it on pages stop showing its rows.';
             body_shared: 'It’s removed from your data and from the Space it’s shared with. Socios lose access to it, and views of it on pages stop showing its rows.';
             body_workspace: 'It’s removed from the workspace’s data. Socios lose access to it, and views of it on pages stop showing its rows.';
@@ -3890,7 +3890,7 @@ export interface EnglishResources {
         save: 'Save override';
         'keep-all': 'Keep everything';
         clear: 'Clear override ({{keeps}})';
-        explain: 'An override wins over the plugin’s updates until you clear it. The plugin declares {{declared}}; the workspace default is {{fallback}}.';
+        explain: 'An override wins over the extension’s updates until you clear it. The extension declares {{declared}}; the workspace default is {{fallback}}.';
         days_one: '{{count, number}} day';
         days_other: '{{count, number}} days';
         every: 'every partition';
@@ -6265,10 +6265,10 @@ export interface EnglishResources {
             add: 'Add component';
             loading: 'Loading components…';
             search: 'Search components';
-            'search-placeholder': 'Search plugins and apps';
+            'search-placeholder': 'Search extensions and apps';
             group: {
                 all: 'All';
-                plugins: 'Plugins';
+                plugins: 'Extensions';
                 apps: 'Apps';
             };
             off: 'off';
@@ -6393,7 +6393,7 @@ export interface EnglishResources {
         };
         ref: '{{key}}: {{title}}';
         component: {
-            'all-plugins': 'All plugins';
+            'all-plugins': 'All extensions';
             'all-apps': 'All apps';
             title: 'Component: {{name}}';
             title_owner: 'Component: {{name}}, owned by {{owner}}';
@@ -6881,7 +6881,7 @@ export interface EnglishResources {
             approvals: 'Approvals';
             apps: 'Apps';
             schedules: 'Schedules & jobs';
-            plugins: 'Plugins';
+            plugins: 'Extensions';
             learning: 'Learning';
             issues: 'Issues';
             runs: 'Runs';
@@ -8635,7 +8635,7 @@ export interface EnglishResources {
         };
         deployment: {
             title: 'Deployment services';
-            description: 'Every running container of this deployment: its stacks, plugin services and socios’ computers, read through the read-only disk usage proxy with each resource sample. These are this deployment’s own numbers, apart from the host-wide ones below, which include other tenants on a shared host. CPU is a percent of one CPU. Restarts count the replaced tasks the orchestrator still keeps (updates included).';
+            description: 'Every running container of this deployment: its stacks, extension services and socios’ computers, read through the read-only disk usage proxy with each resource sample. These are this deployment’s own numbers, apart from the host-wide ones below, which include other tenants on a shared host. CPU is a percent of one CPU. Restarts count the replaced tasks the orchestrator still keeps (updates included).';
             'last-sample': 'Last sample: <time/>';
             state: {
                 off: 'Deployment metrics are unavailable: they need the read-only disk usage proxy (COMPUTER_DISK_USAGE_URL).';
@@ -8667,7 +8667,7 @@ export interface EnglishResources {
             computers: 'Socios’ computers';
             kind: {
                 stack: 'Stack service';
-                plugin: 'Plugin service';
+                plugin: 'Extension service';
                 computer: 'Socio computers';
             };
             containers_one: '{{count, number}} container';
@@ -9829,11 +9829,11 @@ export interface EnglishResources {
         };
     };
     plugins: {
-        title: 'Plugins';
-        'crumb-fallback': 'Plugin';
+        title: 'Extensions';
+        'crumb-fallback': 'Extension';
         open: 'Open';
-        'load-failed': 'Could not load plugins.';
-        'update-failed': 'Could not update the plugin.';
+        'load-failed': 'Could not load extensions.';
+        'update-failed': 'Could not update the extension.';
         'update-to': 'Update to {{version}}';
         meta: '{{author}} · {{version}}';
         meta_removed: '{{author}} · {{version}} · no longer in the catalog';
@@ -9895,35 +9895,35 @@ export interface EnglishResources {
         problem: '<name>{{name}}</name>: {{problem}}';
         install: {
             title: 'Install {{name}}';
-            description: 'Choose the workspace data it uses. The data stays the workspace’s: uninstalling it never deletes a dataset, and each dataset has one plugin that writes it.';
+            description: 'Choose the workspace data it uses. The data stays the workspace’s: uninstalling it never deletes a dataset, and each dataset has one extension that writes it.';
             cancel: 'Cancel';
             install: 'Install';
             installing: 'Installing…';
         };
-        'load-failed': 'Could not load the plugin’s datasets.';
+        'load-failed': 'Could not load the extension’s datasets.';
         none: 'It uses no workspace datasets.';
         bound: '{{need}} is bound.';
         unbound: '{{need}} is unbound.';
         'change-failed': 'Could not change the binding.';
         state: {
             bound_read: 'Bound to {{name}}, read only.';
-            bound_write: 'Bound to {{name}}, which only this plugin writes.';
-            unbound: 'Not bound: the plugin’s data token doesn’t cover it.';
+            bound_write: 'Bound to {{name}}, which only this extension writes.';
+            unbound: 'Not bound: the extension’s data token doesn’t cover it.';
         };
     };
     'plugins.catalog': {
         description: 'Features installed on this instance. Some run inside Socio, others as their own service. Nothing is installed until you install it.';
-        search: 'Search plugins';
-        'datasets-failed': 'Could not load the plugin’s datasets.';
-        loading: 'Loading plugins';
+        search: 'Search extensions';
+        'datasets-failed': 'Could not load the extension’s datasets.';
+        loading: 'Loading extensions';
         tabs: {
-            label: 'Plugin sections';
+            label: 'Extension sections';
             discover: 'Discover';
             installed: 'Installed';
         };
         'empty-catalog': {
-            title: 'No plugins in the catalog';
-            body: 'This instance offers no plugins. Whoever operates the server lists them in PLUGIN_CATALOGS.';
+            title: 'No extensions in the catalog';
+            body: 'This instance offers no extensions. Whoever operates the server lists them in PLUGIN_CATALOGS.';
         };
         featured: 'Featured categories';
         categories: {
@@ -9970,7 +9970,7 @@ export interface EnglishResources {
             };
         };
         'empty-installed': {
-            title: 'No plugin is installed';
+            title: 'No extension is installed';
             body: 'Install one from the catalog on this instance. It stays off everywhere else.';
         };
         manage: 'Manage';
@@ -10019,7 +10019,7 @@ export interface EnglishResources {
             'description-bundled': 'It is removed from this instance and nobody can open it. The rows it saved stay, and so do its datasets, the workspace’s: installing it again offers them back.';
             'description-service': 'Its service stops and is removed, with its volumes and its identity. The rows it saved stay, and so do its datasets, the workspace’s: installing it again offers them back.';
             type: 'Type <name>{{name}}</name> to confirm';
-            name: 'Plugin name';
+            name: 'Extension name';
             mismatch: 'Type it exactly as shown.';
             keep: 'Keep it';
             uninstall: 'Uninstall';
@@ -10027,13 +10027,13 @@ export interface EnglishResources {
         };
     };
     'plugins.frame': {
-        'crumb-fallback': 'Plugin';
+        'crumb-fallback': 'Extension';
         'open-tab': 'Open in a new tab';
         open: {
             opening: 'Opening in a new tab.';
             opened: 'Opened in a new tab. You can close this page.';
             blocked: 'The browser blocked the new tab.';
-            failed: 'Could not open the plugin.';
+            failed: 'Could not open the extension.';
         };
         link: {
             title: 'Open <host>{{host}}</host> in a new tab?';
@@ -10042,24 +10042,24 @@ export interface EnglishResources {
             open: 'Open';
         };
         missing: {
-            title: 'Plugin not available';
-            description: 'It is not installed on this instance, it is disabled, or it is not open to you. An admin can change that from Plugins.';
+            title: 'Extension not available';
+            description: 'It is not installed on this instance, it is disabled, or it is not open to you. An admin can change that from Extensions.';
         };
         'no-page': {
-            title: 'No page for this plugin';
+            title: 'No page for this extension';
             description: 'This version of Socio has no page for it. Its tools may still work for socios and connected agents.';
         };
-        opening: 'Opening the plugin';
-        fallback: 'This plugin did not open inside the workspace.';
+        opening: 'Opening the extension';
+        fallback: 'This extension did not open inside the workspace.';
     };
     'plugins.manage': {
-        back: 'Installed plugins';
-        loading: 'Loading the plugin';
-        'load-failed': 'Could not load the plugin.';
+        back: 'Installed extensions';
+        loading: 'Loading the extension';
+        'load-failed': 'Could not load the extension.';
         report: 'Report issue';
         missing: {
-            title: 'Plugin not installed';
-            description: 'No plugin with this id is installed on this instance.';
+            title: 'Extension not installed';
+            description: 'No extension with this id is installed on this instance.';
         };
         overview: {
             title: 'Overview';
@@ -10076,8 +10076,8 @@ export interface EnglishResources {
         };
         settings: {
             title: 'Settings';
-            intro: 'What this plugin lets you change. Changes save as you make them; a field left empty uses its default.';
-            none: 'This plugin has no settings.';
+            intro: 'What this extension lets you change. Changes save as you make them; a field left empty uses its default.';
+            none: 'This extension has no settings.';
         };
         egress: {
             title: 'Outbound network';
@@ -10089,16 +10089,16 @@ export interface EnglishResources {
         };
         datasets: {
             title: 'Datasets';
-            intro: 'The workspace datasets it reads or writes, and how many data operations it may make a minute. Each dataset has one plugin that writes it; a read need may stay unbound. Uninstalling keeps them.';
+            intro: 'The workspace datasets it reads or writes, and how many data operations it may make a minute. Each dataset has one extension that writes it; a read need may stay unbound. Uninstalling keeps them.';
         };
         budget: {
             label: 'Data operations a minute';
             save: 'Save';
             'use-default': 'Use the default';
-            default: 'The workspace’s default for plugins, {{limit, number}}, set in Settings → General → Plugin datasets.';
-            override: 'Set for this plugin; the workspace’s default is {{limit, number}}.';
+            default: 'The workspace’s default for extensions, {{limit, number}}, set in Settings → General → Extension datasets.';
+            override: 'Set for this extension; the workspace’s default is {{limit, number}}.';
             counts: 'A query or a read batch counts as one, a write batch as one per statement. Socios and people keep their own limit.';
-            'load-failed': 'Could not load the plugin’s data budget.';
+            'load-failed': 'Could not load the extension’s data budget.';
             'save-failed': 'Could not save the data budget.';
             saved: 'Data budget saved.';
             reset: 'It uses the workspace’s default again.';
@@ -10119,11 +10119,11 @@ export interface EnglishResources {
         };
         backups: {
             title: 'Backups';
-            intro: 'The workspace backs up this plugin’s own storage with every scheduled backup, sealed under the data key, and off-site with the rest.';
+            intro: 'The workspace backs up this extension’s own storage with every scheduled backup, sealed under the data key, and off-site with the rest.';
             running: 'Backing up now…';
             now: 'Back up now';
             started: 'Backup started';
-            'load-failed': 'Could not load the plugin’s backups.';
+            'load-failed': 'Could not load the extension’s backups.';
             'start-failed': 'Could not start the backup.';
             empty: 'No backups kept yet.';
             entry: '{{reason}} · {{size, bytes}} · version {{version}}';
@@ -10131,7 +10131,7 @@ export interface EnglishResources {
             reasons: {
                 scheduled: 'Scheduled';
                 manual: 'Back up now';
-                request: 'Asked for by the plugin';
+                request: 'Asked for by the extension';
                 'pre-update': 'Before an update';
                 uninstall: 'Before uninstall';
             };
@@ -10143,19 +10143,19 @@ export interface EnglishResources {
             'uninstall-bundled': 'Removes it from this instance. Rows it saved stay, and its datasets stay the workspace’s.';
             'uninstall-service': 'Removes its service, volumes and identity. Rows it saved stay, and its datasets stay the workspace’s.';
             uninstall: 'Uninstall…';
-            failed: 'Could not uninstall the plugin.';
+            failed: 'Could not uninstall the extension.';
             done: '{{name}} uninstalled. Its saved rows stay.';
         };
     };
     'plugins.settings': {
-        label: 'Plugin settings';
+        label: 'Extension settings';
         undo: 'Undo';
         redo: 'Redo';
         footnote: 'A setting with an error keeps its saved value until it is fixed. Undo and Redo step through this page’s saves.';
         'save-failed': 'Could not save the settings.';
-        'apply-failed': 'The settings are saved, but the plugin could not be given them.';
+        'apply-failed': 'The settings are saved, but the extension could not be given them.';
         apply: {
-            pending: 'The plugin restarts with them in a few seconds.';
+            pending: 'The extension restarts with them in a few seconds.';
             applying: 'Applying…';
             applied: 'Applied.';
             failed: 'Not applied yet.';
@@ -11637,7 +11637,7 @@ export interface EnglishResources {
         new: {
             open: 'New token';
             title: 'New data API token';
-            description: 'For a script of yours, such as an import. It reaches the company’s datasets only, never a person’s, a socio’s or a plugin’s.';
+            description: 'For a script of yours, such as an import. It reaches the company’s datasets only, never a person’s, a socio’s or an extension’s.';
             copyNow: 'Copy it now: it isn’t shown again.';
             created: 'Token “{{name}}”. $t(settings.data-api:new.copyNow)';
             copy: 'Copy';
@@ -12227,7 +12227,7 @@ export interface EnglishResources {
         demote: {
             title_admin: 'Make {{name}} an admin?';
             title_member: 'Make {{name}} a member?';
-            loses: '{{first}} loses the admin pages (People, Features, Secrets and the rest of the workspace’s settings) and what only admins may do; and their plugin sessions, which end now.';
+            loses: '{{first}} loses the admin pages (People, Features, Secrets and the rest of the workspace’s settings) and what only admins may do; and their extension sessions, which end now.';
             confirm_admin: 'Make admin';
             confirm_member: 'Make member';
             cancel: 'Cancel';
@@ -12437,7 +12437,7 @@ export interface EnglishResources {
                 models: 'models';
                 git: 'git';
                 app: 'an app';
-                plugin: 'a plugin';
+                plugin: 'an extension';
             };
             disconnect: 'Disconnect';
             agentKind: 'connected agent';
@@ -12548,8 +12548,8 @@ export interface EnglishResources {
                 socioGrants_other: '{{count}} socio access grants';
                 appSessions_one: '{{count}} mini app session';
                 appSessions_other: '{{count}} mini app sessions';
-                pluginAccess_one: '{{count}} plugin session and launch codes';
-                pluginAccess_other: '{{count}} plugin sessions and launch codes';
+                pluginAccess_one: '{{count}} extension session and launch codes';
+                pluginAccess_other: '{{count}} extension sessions and launch codes';
                 scheduledTasks_one: '{{count}} scheduled task';
                 scheduledTasks_other: '{{count}} scheduled tasks';
                 jobRuns_one: '{{count}} job run';
@@ -12747,12 +12747,12 @@ export interface EnglishResources {
     };
     'settings.secrets': {
         title: 'Secrets';
-        intro: 'API keys and other secrets your workspace apps and plugins read at runtime, sealed with the data key. Values are write-only: once saved, nobody can see them again, here or anywhere; replace a value to change it. An app or plugin reads only the secrets its manifest declares and you grant it. Every change and every read is recorded in the audit log, without the value.';
+        intro: 'API keys and other secrets your workspace apps and extensions read at runtime, sealed with the data key. Values are write-only: once saved, nobody can see them again, here or anywhere; replace a value to change it. An app or extension reads only the secrets its manifest declares and you grant it. Every change and every read is recorded in the audit log, without the value.';
         loading: 'Loading…';
         when: '{{at, datetime(dateStyle: medium; timeStyle: short)}}';
         workload: '{{name}}';
-        workload_plugin: '{{name}} (plugin)';
-        plugin: '(plugin)';
+        workload_plugin: '{{name}} (extension)';
+        plugin: '(extension)';
         cancel: 'Cancel';
         ago: {
             justNow: 'just now';
@@ -12776,7 +12776,7 @@ export interface EnglishResources {
             namePlaceholder: 'NAME, e.g. STRIPE_API_KEY';
             nameHint: 'Name: UPPER_CASE letters, digits and _, starting with a letter (at most 64).';
             owner: 'Who it belongs to';
-            ownerWorkspace: 'The workspace (grant it to apps and plugins)';
+            ownerWorkspace: 'The workspace (grant it to apps and extensions)';
             only: 'Only {{name}}';
             description: 'Description';
             descriptionPlaceholder: 'What it is for (optional)';
@@ -12808,7 +12808,7 @@ export interface EnglishResources {
             rule: {
                 'read-spike': 'Unusual read rate';
                 'read-after-revoke': 'Reads after a revoke';
-                'stale-identity': 'Stale plugin identity';
+                'stale-identity': 'Stale extension identity';
             };
             dismissed: 'Dismissed by {{name}} <when></when>';
             anAdmin: 'an admin';
@@ -12827,7 +12827,7 @@ export interface EnglishResources {
             version_previousUntil: 'Version {{version}} (previous), set by {{name}} <when></when>, readable until <until></until>';
             version_retired: 'Version {{version}} (retired), set by {{name}} <when></when>';
             reads: 'Reads';
-            noReads: 'No app or plugin has read it or tried to.';
+            noReads: 'No app or extension has read it or tried to.';
             readsLabel: 'Reads of {{name}}';
             workload: 'Workload';
             firstRead: 'First read';
@@ -12858,12 +12858,12 @@ export interface EnglishResources {
             neverRead: 'never read';
             delete: 'Delete';
             deleteLabel: 'Delete {{name}}';
-            deleteConfirm: 'Delete {{name}}? Apps and plugins can no longer read it, and its grants end now. Its versions are kept sealed for the record.';
-            readersLabel: 'Apps and plugins that may read {{name}}';
+            deleteConfirm: 'Delete {{name}}? Apps and extensions can no longer read it, and its grants end now. Its versions are kept sealed for the record.';
+            readersLabel: 'Apps and extensions that may read {{name}}';
             readBy: 'Read by:';
             noReaders: 'none yet';
             revokeLabel: 'Revoke {{secret}} from {{app}}';
-            grantLabel: 'Grant {{name}} to an app or plugin';
+            grantLabel: 'Grant {{name}} to an app or extension';
             grantTo: 'Grant to…';
         };
         identity: {
@@ -12885,7 +12885,7 @@ export interface EnglishResources {
             setValueLabel: 'Set a value for {{name}}';
         };
         app: {
-            plugin: 'Plugin';
+            plugin: 'Extension';
             needsSetup: 'Needs setup';
             ready: 'Ready';
             progress_one: '{{set}} of {{count}} required set';
@@ -12898,8 +12898,8 @@ export interface EnglishResources {
             label: 'Apps and the secrets they declare';
         };
         plugins: {
-            title: 'Plugins';
-            label: 'Plugins and the secrets they declare';
+            title: 'Extensions';
+            label: 'Extensions and the secrets they declare';
         };
         all: {
             title: 'All secrets';
@@ -13343,12 +13343,12 @@ export interface EnglishResources {
                 intro: 'What a company socio’s computer keeps for everyone who uses the socio. People who use it, and admins, see and delete it under Data → Shared with socios.';
             };
             'plugin-datasets': {
-                title: 'Plugin datasets';
-                intro: 'Datasets a plugin owns and fills, such as synced bookings or sales. Admins see and delete them on the Data page; disabling or uninstalling a plugin keeps them.';
+                title: 'Extension datasets';
+                intro: 'Datasets an extension owns and fills, such as synced bookings or sales. Admins see and delete them on the Data page; disabling or uninstalling an extension keeps them.';
             };
             'analytical-tables': {
                 title: 'Analytical tables';
-                intro: 'Append-only history a plugin keeps in its datasets, such as daily occupancy or bookings, stored compressed beside the dataset and queried with DuckDB. Lowering a limit never deletes anything, except the retention, which drops older partitions at the next nightly run.';
+                intro: 'Append-only history an extension keeps in its datasets, such as daily occupancy or bookings, stored compressed beside the dataset and queried with DuckDB. Lowering a limit never deletes anything, except the retention, which drops older partitions at the next nightly run.';
             };
             'dot-turns': {
                 title: 'Socio replies';
@@ -13367,8 +13367,8 @@ export interface EnglishResources {
                 intro: 'When the server keeps a continuous copy of its database (Litestream), admins are notified once the copy falls behind or the write-ahead log grows past these, again when it gets worse, and once it recovers. Changes apply to the next check, within a minute.';
             };
             'plugin-backups': {
-                title: 'Plugin backups';
-                intro: 'Plugins that keep data on their own storage are backed up with every scheduled backup. Changes apply to the next snapshot.';
+                title: 'Extension backups';
+                intro: 'Extensions that keep data on their own storage are backed up with every scheduled backup. Changes apply to the next snapshot.';
             };
         };
         limits: {
@@ -13443,24 +13443,24 @@ export interface EnglishResources {
                 help: 'How long the server remembers which dataset rows were deleted, for apps that keep a copy offline. A copy last synced longer ago than this checks every row it holds instead of only the changes.';
             };
             dataPluginDatasetMaxMb: {
-                label: 'Largest plugin dataset';
+                label: 'Largest extension dataset';
                 unit: 'MB';
-                help: 'What one dataset a plugin owns may grow to. It counts against no person’s data.';
+                help: 'What one dataset an extension owns may grow to. It counts against no person’s data.';
             };
             dataPluginQueryMaxRows: {
-                label: 'Rows per query of a plugin dataset';
+                label: 'Rows per query of an extension dataset';
                 unit: 'rows';
-                help: 'The most rows one query of a plugin’s dataset returns, for the plugin, socios and people alike.';
+                help: 'The most rows one query of an extension’s dataset returns, for the extension, socios and people alike.';
             };
             dataPluginStatementsPerMinute: {
-                label: 'Data operations a minute per plugin';
+                label: 'Data operations a minute per extension';
                 unit: 'operations';
-                help: 'How many data operations one plugin’s token makes a minute: a query or a read batch is one, a write batch one per statement. A plugin’s page raises it for that plugin. Socios and people keep their own limit.';
+                help: 'How many data operations one extension’s token makes a minute: a query or a read batch is one, a write batch one per statement. An extension’s page raises it for that extension. Socios and people keep their own limit.';
             };
             dataAnalyticalMaxMb: {
                 label: 'Analytical data per owner';
                 unit: 'MB';
-                help: 'What the analytical tables of one owner (a person, a socio’s shared area or a plugin) may hold on disk, apart from that person’s data.';
+                help: 'What the analytical tables of one owner (a person, a socio’s shared area or an extension) may hold on disk, apart from that person’s data.';
             };
             dataAnalyticsQueryTimeoutSeconds: {
                 label: 'Longest analytical query';
@@ -13490,7 +13490,7 @@ export interface EnglishResources {
             dataAnalyticsRetainDays: {
                 label: 'Keep analytical partitions for';
                 unit: 'days';
-                help: 'Partitions older than this are dropped each night from analytical tables whose plugin sets no retention and that no admin changed on the Data page. Backups still hold them for a while. 0 keeps everything.';
+                help: 'Partitions older than this are dropped each night from analytical tables whose extension sets no retention and that no admin changed on the Data page. Backups still hold them for a while. 0 keeps everything.';
             };
             dotModelRounds: {
                 label: 'Model rounds per turn';
@@ -13563,9 +13563,9 @@ export interface EnglishResources {
                 help: 'Critical from this size: admins are reminded every hour. If the copy has also been critically behind, the app checkpoints the log itself so the disk doesn’t fill.';
             };
             pluginBackupMaxGb: {
-                label: 'Largest snapshot per plugin';
+                label: 'Largest snapshot per extension';
                 unit: 'GiB';
-                help: 'The most one plugin’s backup may hold: the data on its own storage. A plugin over it isn’t backed up, and admins are told. Raise it for a plugin that keeps more.';
+                help: 'The most one extension’s backup may hold: the data on its own storage. An extension over it isn’t backed up, and admins are told. Raise it for an extension that keeps more.';
             };
         };
         saved: '{{title}} saved';
@@ -13623,7 +13623,7 @@ export interface EnglishResources {
             reseal: 'Re-seal: {{line}}.';
             keyCheck: 'Recovery key check: {{line}}.';
             backups: 'Backups: {{line}}.';
-            plugins: 'Plugin data: {{line}}.';
+            plugins: 'Extension data: {{line}}.';
             continuous: 'Continuous copy: {{line}}.';
             offsite: 'Continuous copy off-site: {{line}}.';
             drill: 'Restore drill: {{line}}.';
@@ -13700,7 +13700,7 @@ export interface EnglishResources {
             disabledSince: '{{name}} is disabled since {{since}}, so it isn’t backed up ({{last}})';
             lastAt: 'last backed up {{at}}';
             lastNone: 'no good backup yet';
-            allBackedUp: 'every plugin with its own storage is backed up';
+            allBackedUp: 'every extension with its own storage is backed up';
         };
         offsite: {
             off: 'off; set how often in Backup schedule';
@@ -14903,7 +14903,7 @@ export interface EnglishResources {
             label: 'Version {{version}}';
         };
         plugin: {
-            list: 'Plugins';
+            list: 'Extensions';
             label: '{{name}} v{{version}}';
             earlier: 'Earlier versions ({{n, number}})';
             versions: 'Versions ({{n, number}})';

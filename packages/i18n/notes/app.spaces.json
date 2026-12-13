@@ -12,7 +12,7 @@
     "items.not-supported": "Shown under an item of a kind this version of the app can't open (a newer server added it). Updating the app may help.",
     "items.tables": "Under a dataset's name: how many tables it holds; {{count}} is the number.",
     "items.rows": "Under the name of a dataset with one table: how many rows of data that table holds; {{count}} is the number.",
-    "items.written-by": "Under a dataset a plugin (an add-on app) writes: {{name}} is the plugin's name.",
+    "items.written-by": "Under a dataset an extension (an add-on app) writes: {{name}} is the extension's name.",
     "items.socio": "Under a dataset a socio (an AI agent) keeps for itself, when the socio's name isn't known: whose it is. Possessive, as in \"a socio's dataset\".",
     "items.opens": "What a screen reader says a tap on a dataset row does.",
     "library.private": "Shown under a Space's name at the top of its page when the Space is private: only the people added to it see it.",

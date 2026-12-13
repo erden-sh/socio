@@ -20,7 +20,7 @@
     "revoke.done": "Toast after a token was revoked; {{name}} is its name, in quotation marks (use your language's).",
     "new.open": "Button on Settings › Data API: opens the dialog that makes a new token.",
     "new.title": "Title of the dialog that makes a data API token; also the accessible name of its form and of the field showing the new token.",
-    "new.description": "Dialog text before a token is made. The token is limited to the company's shared datasets; it can never reach datasets that belong to one person, an AI agent (socio) or a plugin.",
+    "new.description": "Dialog text before a token is made. The token is limited to the company's shared datasets; it can never reach datasets that belong to one person, an AI agent (socio) or an extension.",
     "new.copyNow": "Security wording: the token's value appears only now and can't be shown again. Keep this precise.",
     "new.created": "Shown with the new token's value; {{name}} is the token's name.",
     "new.copy": "Button: copies the new token's value to the clipboard.",

@@ -15,9 +15,9 @@ export const AGENT_SCOPE_LABELS: Record<string, string> = {
     'dashboards:write':
         'Make draft dashboards and personal views for you, and change drafts; only you publish them or share them',
     'plugins:read':
-        'Read data in the Social strategy plugin, if you may use it (other plugins ask for their own permission)',
+        'Read data in the Social strategy extension, if you may use it (other extensions ask for their own permission)',
     'plugins:write':
-        'Add and change data in the Social strategy plugin, if you may use it (other plugins ask for their own permission)',
+        'Add and change data in the Social strategy extension, if you may use it (other extensions ask for their own permission)',
     offline_access: 'Stay connected until you disconnect it, without asking again',
 };
 

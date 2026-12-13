@@ -450,7 +450,7 @@ export function agentMcpServer({
                     .max(100)
                     .optional()
                     .describe(
-                        `Only items tagged with this plugin or app, exactly: "plugins:*" is the tag "All plugins", not every plugin. ${choiceText}`,
+                        `Only items tagged with this plugin or app, exactly: "plugins:*" is the tag "All extensions", not every plugin. ${choiceText}`,
                     ),
                 sort: z.enum(LIST_SORTS).optional(),
                 limit: z.number().int().min(1).max(100).optional(),

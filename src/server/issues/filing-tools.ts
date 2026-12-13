@@ -102,7 +102,7 @@ export function filingTools(
             description: `Enumerate every live issue on the workspace board, including closed states when status is omitted. Filter status, priority, area and kind; follow next offsets until null (complete). Number breaks sort ties. These are live views, not frozen snapshots; concurrent changes may shift pages. ${untrusted}`,
             parameters: boardListInput.extend({
                 component: boardListInput.shape.component.describe(
-                    `Optional: only items tagged with this component, exactly ("plugins:*" means tagged "All plugins", not every plugin). ${componentNote}`,
+                    `Optional: only items tagged with this component, exactly ("plugins:*" means tagged "All extensions", not every plugin). ${componentNote}`,
                 ),
             }),
             execute: async ({ sort, limit, offset, ...filter }) => {

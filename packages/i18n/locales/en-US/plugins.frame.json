@@ -1,11 +1,11 @@
 {
-    "crumb-fallback": "Plugin",
+    "crumb-fallback": "Extension",
     "open-tab": "Open in a new tab",
     "open": {
         "opening": "Opening in a new tab.",
         "opened": "Opened in a new tab. You can close this page.",
         "blocked": "The browser blocked the new tab.",
-        "failed": "Could not open the plugin."
+        "failed": "Could not open the extension."
     },
     "link": {
         "title": "Open <host>{{host}}</host> in a new tab?",
@@ -14,13 +14,13 @@
         "open": "Open"
     },
     "missing": {
-        "title": "Plugin not available",
-        "description": "It is not installed on this instance, it is disabled, or it is not open to you. An admin can change that from Plugins."
+        "title": "Extension not available",
+        "description": "It is not installed on this instance, it is disabled, or it is not open to you. An admin can change that from Extensions."
     },
     "no-page": {
-        "title": "No page for this plugin",
+        "title": "No page for this extension",
         "description": "This version of Socio has no page for it. Its tools may still work for socios and connected agents."
     },
-    "opening": "Opening the plugin",
-    "fallback": "This plugin did not open inside the workspace."
+    "opening": "Opening the extension",
+    "fallback": "This extension did not open inside the workspace."
 }

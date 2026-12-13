@@ -67,7 +67,7 @@
             "models": "models",
             "git": "git",
             "app": "an app",
-            "plugin": "a plugin"
+            "plugin": "an extension"
         },
         "disconnect": "Disconnect",
         "agentKind": "connected agent",

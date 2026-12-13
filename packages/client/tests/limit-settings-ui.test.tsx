@@ -169,8 +169,8 @@ it('lets an admin raise the per-plugin backup size over the server’s 20 GiB (C
     const mutate = vi.fn(async () => true);
     await page({ id: 'alice', name: 'Alice', role: 'admin' }, mutate);
     const card = host.querySelector('[data-slot="limits-plugin-backups"]')!;
-    expect(card.querySelector('h3')!.textContent).toBe('Plugin backups');
-    expect(card.textContent).toContain('Largest snapshot per plugin');
+    expect(card.querySelector('h3')!.textContent).toBe('Extension backups');
+    expect(card.textContent).toContain('Largest snapshot per extension');
     expect(input('pluginBackupMaxGb').value).toBe('20');
     expect(input('pluginBackupMaxGb').disabled).toBe(false);
 
@@ -178,7 +178,7 @@ it('lets an admin raise the per-plugin backup size over the server’s 20 GiB (C
     await submit('plugin-backups');
     expect(mutate).not.toHaveBeenCalled();
     expect(host.querySelector('[role="alert"]')!.textContent).toContain(
-        'Largest snapshot per plugin: use a number from 1 to 10,240 GiB.',
+        'Largest snapshot per extension: use a number from 1 to 10,240 GiB.',
     );
 
     type(input('pluginBackupMaxGb'), '64');

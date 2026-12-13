@@ -12,7 +12,7 @@
         "reseal": "Re-seal: {{line}}.",
         "keyCheck": "Recovery key check: {{line}}.",
         "backups": "Backups: {{line}}.",
-        "plugins": "Plugin data: {{line}}.",
+        "plugins": "Extension data: {{line}}.",
         "continuous": "Continuous copy: {{line}}.",
         "offsite": "Continuous copy off-site: {{line}}.",
         "drill": "Restore drill: {{line}}."
@@ -89,7 +89,7 @@
         "disabledSince": "{{name}} is disabled since {{since}}, so it isn’t backed up ({{last}})",
         "lastAt": "last backed up {{at}}",
         "lastNone": "no good backup yet",
-        "allBackedUp": "every plugin with its own storage is backed up"
+        "allBackedUp": "every extension with its own storage is backed up"
     },
     "offsite": {
         "off": "off; set how often in Backup schedule",

@@ -870,8 +870,8 @@ export function parsePluginScope(scope: string) {
 /** A per-plugin scope in plain words, for the consent screen. */
 export function pluginScopeLabel(name: string, access: 'read' | 'write') {
     return access === 'read'
-        ? `Read data in the ${name} plugin, if you may use it`
-        : `Add and change data in the ${name} plugin, if you may use it`;
+        ? `Read data in the ${name} extension, if you may use it`
+        : `Add and change data in the ${name} extension, if you may use it`;
 }
 
 /**

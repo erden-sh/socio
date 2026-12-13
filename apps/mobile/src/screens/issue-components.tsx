@@ -117,7 +117,7 @@ export function ComponentField(props: { chips: readonly ComponentChipView[]; dis
                 COMPONENTS_PICKER_TITLE,
                 props.chips.length ? props.chips.map((chip) => chip.label).join(', ') : NO_COMPONENTS,
             ].join(', ')}
-            accessibilityHint="Chooses the plugins and apps it is about"
+            accessibilityHint="Chooses the extensions and apps it is about"
             accessibilityState={{ disabled: props.disabled }}
             disabled={props.disabled}
             onPress={props.onPress}

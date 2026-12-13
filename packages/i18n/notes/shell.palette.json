@@ -11,7 +11,7 @@
     "groups.actions": "Group heading in the search palette over commands that do something (for example New chat).",
     "groups.theme": "Group heading in the search palette over the color theme choices.",
     "groups.go-to": "Group heading of the palette rows that open a module (Go to Chat, Go to Issues…).",
-    "groups.apps": "Group heading in the search palette over the workspace's added apps and plugins, to open one.",
+    "groups.apps": "Group heading in the search palette over the workspace's added apps and extensions, to open one.",
     "groups.help": "Group heading in the search palette over the guides and help.",
     "groups.issues": "Group heading in the search palette over matching issues from the Improvements board.",
     "groups.socios": "Group heading: the socios (AI agents), to start a chat with one.",

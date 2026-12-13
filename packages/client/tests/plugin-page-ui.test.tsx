@@ -268,7 +268,7 @@ it('opens a plugin’s page from its path, with settings and no replica control 
 it('says so for a plugin that is not installed', async () => {
     open('/settings/plugins/nope');
     await until(() => !!slot('plugin-missing'), 'the missing note');
-    expect(slot('plugin-page')?.querySelector('h1')?.textContent).toBe('Plugin not installed');
+    expect(slot('plugin-page')?.querySelector('h1')?.textContent).toBe('Extension not installed');
     expect(slot('plugin-back')?.getAttribute('href')).toBe('/plugins?tab=installed');
 });
 
@@ -282,7 +282,7 @@ it('uninstalls only after the plugin’s name is typed exactly, then goes back t
     const dialog = slot('plugin-uninstall')!;
     const confirm = button('Uninstall', dialog)!;
     expect(confirm.disabled).toBe(true);
-    const field = dialog.querySelector<HTMLInputElement>('input[aria-label="Plugin name"]')!;
+    const field = dialog.querySelector<HTMLInputElement>('input[aria-label="Extension name"]')!;
     type(field, 'lab events');
     expect(confirm.disabled).toBe(true);
     expect(slot('uninstall-name-mismatch', dialog)).not.toBeNull();
@@ -984,7 +984,7 @@ it('shows a plugin’s backups, starts Back up now, and lists what the workspace
         '01JREQUEST00000000000000000',
         '01JSCHEDULED000000000000000',
     ]);
-    expect(rows[0]!.textContent).toContain('Asked for by the plugin: Imported 1,200 notes · 3.1 MB · version 1.2.0');
+    expect(rows[0]!.textContent).toContain('Asked for by the extension: Imported 1,200 notes · 3.1 MB · version 1.2.0');
     expect(rows[1]!.textContent).toContain('Scheduled · 2 kB');
     // Healthy: no badge in the overview.
     expect(part('plugin-not-backed-up')).toBeNull();

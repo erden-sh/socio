@@ -28,7 +28,7 @@ import { issueDetailView, type IssueDetailInput, TRIAGE_WAITING } from '../../sr
 // nothing at all from a server before components.
 
 const LABELS: Record<string, IssueComponentLabel> = {
-    'plugins:*': { label: 'All plugins', kind: 'plugins', state: 'live' },
+    'plugins:*': { label: 'All extensions', kind: 'plugins', state: 'live' },
     'plugin:forms': { label: 'Forms', kind: 'plugin', state: 'live' },
     'plugin:old': { label: 'Old sync', kind: 'plugin', state: 'uninstalled' },
     'plugin:off': { label: 'Polls', kind: 'plugin', state: 'disabled' },
@@ -37,7 +37,7 @@ const LABELS: Record<string, IssueComponentLabel> = {
 };
 
 const OPTIONS: IssueComponentOption[] = [
-    { ref: 'plugins:*', label: 'All plugins', kind: 'plugins' },
+    { ref: 'plugins:*', label: 'All extensions', kind: 'plugins' },
     { ref: 'apps:*', label: 'All apps', kind: 'apps' },
     { ref: 'plugin:forms', label: 'Forms', kind: 'plugin', state: 'live' },
     { ref: 'plugin:off', label: 'Polls', kind: 'plugin', state: 'disabled' },
@@ -89,7 +89,7 @@ describe('a component as a chip (the web’s ComponentChip)', () => {
     it('shows two on a card, then "+n" with the rest named for screen readers', () => {
         const view = componentChips(['plugin:forms', 'app:crm', 'plugins:*', 'plugin:old'], LABELS);
         expect(view.chips.map((chip) => chip.label)).toEqual(['Forms', 'CRM']);
-        expect(view.more).toEqual({ label: '+2', accessibilityLabel: 'And All plugins, Old sync' });
+        expect(view.more).toEqual({ label: '+2', accessibilityLabel: 'And All extensions, Old sync' });
         expect(componentChips(undefined).chips).toEqual([]);
     });
 });
@@ -97,7 +97,7 @@ describe('a component as a chip (the web’s ComponentChip)', () => {
 describe('the picker (CB-442: All, Plugins, Apps, at most ten)', () => {
     it('groups the options, says an app’s owner and a plugin that is off, and marks the chosen', () => {
         const view = componentPicker({ list: list(OPTIONS), value: ['plugin:forms'], query: '' });
-        expect(view.groups.map((group) => group.title)).toEqual(['All', 'Plugins', 'Apps']);
+        expect(view.groups.map((group) => group.title)).toEqual(['All', 'Extensions', 'Apps']);
         expect(view.groups[1]!.choices.map((choice) => [choice.label, choice.detail, choice.selected])).toEqual([
             ['Forms', null, true],
             ['Polls', 'off', false],
@@ -174,7 +174,7 @@ describe('the Board (CB-442: the Component facet and the cards’ chips)', () =>
         });
 
     it('offers the refs on listed issues, wildcards first, and matches exactly', () => {
-        expect(board().componentFacet.map((option) => option.label)).toEqual(['All plugins', 'Forms', 'CRM']);
+        expect(board().componentFacet.map((option) => option.label)).toEqual(['All extensions', 'Forms', 'CRM']);
         const forms = board(['plugin:forms']);
         expect(forms.rows.map((row) => (row.type === 'issue' ? row.number : null)).sort()).toEqual(
             [issues[0]!.number, issues[2]!.number].sort(),
@@ -331,7 +331,7 @@ describe('the issue page (CB-442)', () => {
                 { fromValue: '["app:crm","plugins:*","plugin:old"]', toValue: '["plugin:forms"]' },
                 LABELS,
             ),
-        ).toBe('added the component Forms; removed the components CRM, All plugins and Old sync');
+        ).toBe('added the component Forms; removed the components CRM, All extensions and Old sync');
         expect(componentEventText({ fromValue: null, toValue: null })).toBe('changed the components');
     });
 

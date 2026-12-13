@@ -21,7 +21,7 @@
     "deactivate.ends.connectedAgents": "Line of the \"Also ends\" list: outside AI agents (such as Claude Code) connected to the person's account.",
     "deactivate.ends.socioGrants": "Line of the \"Also ends\" list: access the person gave socios (AI agents) to act for them.",
     "deactivate.ends.appSessions": "Line of the \"Also ends\" list: open sessions of mini apps (small apps people build in Socio).",
-    "deactivate.ends.pluginAccess": "Plugin sessions and the one-time codes that launch plugins.",
+    "deactivate.ends.pluginAccess": "Extension sessions and the one-time codes that launch extensions.",
     "deactivate.ends.scheduledTasks": "Line of the \"Also ends\" list: tasks set to run at set times for the person.",
     "deactivate.ends.jobRuns": "Line of the \"Also ends\" list: background jobs running now for the person.",
     "deactivate.ends.subscriptionConnections": "Line of the \"Also ends\" list: the person's connected AI model subscriptions (their own paid plan with a model provider).",

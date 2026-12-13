@@ -3,7 +3,7 @@
     "description": "Text under it. {{table}} is the table's name.",
     "missing": "A field whose column is gone. <name> holds the field's label, {{kind}} is its kind (the words under kinds) and {{field}} the column's name. Keep the tag.",
     "key": "After a column's type: it is the table's key.",
-    "set-by": "After a column's type: who declared its setting. {{by}} is a plugin's or an app's name.",
+    "set-by": "After a column's type: who declared its setting. {{by}} is an extension's or an app's name.",
     "kind": "Label of the menu for the field's kind (text, number, date…).",
     "kind-of": "Accessible name of that menu. {{name}} is table.column.",
     "label": "Label of the box for the field's label, the name views show.",

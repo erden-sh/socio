@@ -10405,7 +10405,7 @@
                             "items": { "type": "string", "minLength": 1, "maxLength": 100 }
                         },
                         "components": {
-                            "description": "Optional: the plugins or apps it is about. Left out, the one plugin or app this conversation works in is set, if any (the result says so; tell the person); [] for none. Plugins and apps the item is about: plugins:* (All plugins); apps:* (All apps).",
+                            "description": "Optional: the plugins or apps it is about. Left out, the one plugin or app this conversation works in is set, if any (the result says so; tell the person); [] for none. Plugins and apps the item is about: plugins:* (All extensions); apps:* (All apps).",
                             "maxItems": 10,
                             "type": "array",
                             "items": { "type": "string", "minLength": 1, "maxLength": 100 }
@@ -10925,7 +10925,7 @@
                             "enum": ["bug", "feature", "improvement", "docs", "chore", "request"]
                         },
                         "component": {
-                            "description": "Optional: only items tagged with this component, exactly (\"plugins:*\" means tagged \"All plugins\", not every plugin). Plugins and apps the item is about: plugins:* (All plugins); apps:* (All apps).",
+                            "description": "Optional: only items tagged with this component, exactly (\"plugins:*\" means tagged \"All extensions\", not every plugin). Plugins and apps the item is about: plugins:* (All extensions); apps:* (All apps).",
                             "type": "string",
                             "minLength": 1,
                             "maxLength": 100
