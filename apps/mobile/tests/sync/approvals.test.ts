@@ -377,6 +377,24 @@ describe('a shown request', () => {
         leave();
     });
 
+    it('keeps its polling after a push reads it (refresh)', async () => {
+        vi.useFakeTimers();
+        const s = await setup();
+        const leave = s.actions.watch('a2');
+        await s.actions.refresh('a2');
+        expect(s.reads('a2')).toHaveLength(1);
+        await vi.advanceTimersByTimeAsync(APPROVAL_POLL_MS);
+        expect(s.reads('a2')).toHaveLength(2);
+
+        // Its socio carries on: still polled, every 2 s.
+        await s.actions.decide('a2', 'approve');
+        await s.actions.refresh('a2');
+        const before = s.reads('a2').length;
+        await vi.advanceTimersByTimeAsync(APPROVAL_CARRYING_POLL_MS);
+        expect(s.reads('a2')).toHaveLength(before + 1);
+        leave();
+    });
+
     it('isn’t read in the background, offline, or once no screen shows it', async () => {
         vi.useFakeTimers();
         const s = await setup();

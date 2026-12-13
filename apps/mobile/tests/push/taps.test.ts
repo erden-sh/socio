@@ -46,6 +46,12 @@ function phone(active: string | null, names: Record<string, string> = { [ACME]: 
 }
 
 describe('a notification tap', () => {
+    it("opens an approval's request from its link", async () => {
+        const { taps, log } = phone(ACME);
+        await taps.tap(target(ACME, '/approvals/ap-1', 'approval:ap-1'));
+        expect(log).toEqual(['open /approvals/ap-1']);
+    });
+
     it("opens the open workspace's path, with no switch and nothing said", async () => {
         const { taps, log } = phone(ACME);
         await taps.tap(target(ACME, '/chats/room-1', 'room-1'));
