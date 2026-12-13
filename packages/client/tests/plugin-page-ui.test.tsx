@@ -227,6 +227,62 @@ it('lists installed plugins as an overview that links to each plugin’s own pag
     expect(slot('plugin-page')?.querySelector('h1')?.textContent).toBe('Events');
 });
 
+it('lists the catalog once on Discover, installed first and then by name, and narrows it by search', async () => {
+    const entry = (id: string, name: string, installed: boolean) => ({
+        id,
+        name,
+        version: '1.0.0',
+        author: 'Example Co',
+        description: `${name} for the team.`,
+        display: 'embed' as const,
+        mode: 'service' as const,
+        audience: 'admins' as const,
+        permissions: [],
+        icon: '',
+        installed,
+    });
+    list = {
+        catalog: [
+            entry('zeta', 'Zeta', false),
+            entry('notes', 'notes', false),
+            entry('maps', 'Maps', true),
+            entry('alpha', 'Alpha', false),
+            entry('forms', 'Forms', true),
+        ],
+        installed: [],
+    };
+    open('/plugins');
+    await until(() => !!slot('plugin-catalog'), 'the catalog');
+    const names = () =>
+        [...document.querySelectorAll('[data-slot="plugin-catalog-card"] h3')].map((name) => name.textContent);
+    // Each entry once: installed ones first, then the rest by name.
+    expect(names()).toEqual(['Forms', 'Maps', 'Alpha', 'notes', 'Zeta']);
+    expect(slot('plugin-catalog')!.getAttribute('aria-label')).toBe('Extensions this instance offers');
+    expect(document.body.textContent).not.toMatch(/Featured categories|Popular|Recently added|Scheduling/);
+    const cards = [...document.querySelectorAll('[data-slot="plugin-catalog-card"]')];
+    expect(cards.map((card) => card.querySelector('[data-slot="badge"]')?.textContent)).toEqual([
+        'Installed',
+        'Installed',
+        'Not installed',
+        'Not installed',
+        'Not installed',
+    ]);
+
+    const search = document.querySelector<HTMLInputElement>('input[aria-label="Search extensions"]')!;
+    type(search, 'ma');
+    await until(() => names().length === 1, 'the search');
+    expect(names()).toEqual(['Maps']);
+    type(search, 'nothing like it');
+    await until(() => document.body.textContent!.includes('No extensions match'), 'the empty search');
+    expect(slot('plugin-catalog')).toBeNull();
+    type(search, '');
+    await until(() => names().length === 5, 'the whole catalog');
+
+    const alpha = [...document.querySelectorAll('[data-slot="plugin-catalog-card"]')][2]!;
+    act(() => button('Details', alpha)!.click());
+    await until(() => document.body.textContent!.includes('Alpha for the team.') && !slot('plugin-catalog'), 'details');
+});
+
 it('opens a plugin’s page from its path, with settings and no replica control (CB-393, CB-394, CB-396)', async () => {
     open('/settings/plugins/events');
     await until(() => !!slot('plugin-settings'), 'the settings');

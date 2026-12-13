@@ -184,8 +184,8 @@ icons). Put your text in `children`. For an X-style body, use the
 
 ## Catalog cards
 
-`CategoryCard`, `AppCard`, `AppDetail`, `ScreenshotFrame`,
-`InstalledCard`, and `CatalogEmpty` are the app-store pieces. The host
+`AppCard`, `AppDetail`, `ScreenshotFrame`, `InstalledCard`, and
+`CatalogEmpty` are the app-store pieces. The host
 Plugins page (`packages/client/src/modules/plugins/PluginsPage.tsx`) keeps search,
 install, enable, and scale, and passes icons and actions into these
 cards. A plugin can use the same cards for its own catalog-style list.

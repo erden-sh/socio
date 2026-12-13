@@ -17,7 +17,7 @@ export {
     timedOnDay,
 } from './calendar-model';
 export type { TimedItem } from './calendar-model';
-export { AppCard, AppDetail, CatalogEmpty, CategoryCard, InstalledCard, ScreenshotFrame } from './catalog';
+export { AppCard, AppDetail, CatalogEmpty, InstalledCard, ScreenshotFrame } from './catalog';
 export { EditorShell } from './EditorShell';
 export { EventChip } from './EventChip';
 export { MiniMonth, markedDayKeys } from './MiniMonth';

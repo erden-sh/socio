@@ -9918,19 +9918,10 @@ export interface EnglishResources {
             title: 'No extensions in the catalog';
             body: 'This instance offers no extensions. Whoever operates the server lists them in PLUGIN_CATALOGS.';
         };
-        featured: 'Featured categories';
-        categories: {
-            scheduling: 'Scheduling';
-            publishing: 'Publishing';
-            analytics: 'Analytics';
-        };
-        'category-count_one': '{{count}} app';
-        'category-count_other': '{{count}} apps';
-        popular: 'Popular';
-        recent: 'Recently added';
+        'list-label': 'Extensions this instance offers';
         'empty-view': {
-            title: 'No apps in this view';
-            body: 'Clear the search or pick another category.';
+            title: 'No extensions match';
+            body: 'Try other words, or clear the search.';
         };
         card: {
             installed: 'Installed';

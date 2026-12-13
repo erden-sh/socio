@@ -1,6 +1,6 @@
 /**
  * App-store cards adapted from calcom/cal.diy (MIT), apps/web/modules/apps
- * and packages/app-store: category tiles, app cards, and an app detail.
+ * and packages/app-store: app cards and an app detail.
  * Copyright (c) Cal.com, Inc.
  *
  * Empty states borrow the spacing and type of satnaing/shadcn-admin (MIT).
@@ -16,39 +16,6 @@ import type { ReactNode } from 'react';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { cn } from '@/lib/utils';
-
-export function CategoryCard({
-    name,
-    detail,
-    icon: Icon,
-    className,
-    selected,
-    onClick,
-}: {
-    name: string;
-    detail: string;
-    icon: LucideIcon;
-    className?: string;
-    selected?: boolean;
-    onClick: () => void;
-}) {
-    return (
-        <button
-            type="button"
-            onClick={onClick}
-            className={cn(
-                'relative flex h-36 flex-col justify-end overflow-hidden rounded-2xl bg-linear-to-br p-4 text-left text-white shadow-sm ring-offset-background',
-                className,
-                selected && 'ring-2 ring-ring ring-offset-2',
-            )}
-        >
-            <Icon className="absolute top-4 right-4 size-8 opacity-70" aria-hidden />
-            <span className="text-lg font-semibold">{name}</span>
-            <span className="text-sm text-white/80">{detail}</span>
-        </button>
-    );
-}
 
 /** An app card's own words. */
 export interface AppCardLabels {
