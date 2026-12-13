@@ -12,12 +12,16 @@ import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 import { Context } from 'effect';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { readApart, ReadApartError } from '@socio/data/read-apart';
 import { sealedKeySql, SecretBox } from '@socio/foundation/keys/secret-box';
 
+import { BackupService } from '../src/server/backup/backup-service.js';
 import { readCopyFacts, readCopyFactsSync } from '../src/server/backup/litestream-status.js';
+import { ReplyReports } from '../src/server/cloud/contract.js';
+import type { ReplyReportsService } from '../src/server/cloud/reply-reports.js';
+import { DataKeyAdmin, type LargeSealCounts } from '../src/server/composition/app/data-keys.js';
 import { AppStatus } from '../src/server/composition/app/status.js';
 import { mountProcessRoutes } from '../src/server/composition/http/index.js';
 import { OLAP_PARTS } from '../src/server/dataspace/analytics/declare.js';
@@ -93,7 +97,13 @@ async function holdWriteLock(path: string) {
  * datasets whose analytical catalogs list parts the disk lacks, all of
  * which the reload counts and checks.
  */
-async function servedLarge(size: { files: number; reports: number; missing: number; catalogs: number }) {
+async function servedLarge(size: {
+    files: number;
+    reports: number;
+    missing: number;
+    catalogs: number;
+    replica: { levels: number; files: number };
+}) {
     const dir = tempDir();
     const path = testDatabaseFile(join(dir, 'app.db'));
     const seed = new DatabaseSync(path);
@@ -133,14 +143,43 @@ async function servedLarge(size: { files: number; reports: number; missing: numb
             INSERT INTO ${OLAP_PARTS} VALUES ('aaaaaaaa-0001', 'bbbbbbbb-0001', '2026-12', 10), ('aaaaaaaa-0002', 'bbbbbbbb-0001', '2026-12', 10);`);
         catalog.close();
     }
+    // Litestream's replica, configured: many LTX files in each level.
+    const replica = join(dir, 'replica');
+    const ltx = (n: number) => `${n.toString(16).padStart(16, '0')}-${n.toString(16).padStart(16, '0')}.ltx`;
+    for (let level = 0; level < size.replica.levels; level++) {
+        mkdirSync(join(replica, 'ltx', String(level)), { recursive: true });
+        for (let i = 1; i <= size.replica.files; i++) {
+            writeFileSync(join(replica, 'ltx', String(level), ltx(i)), '');
+        }
+    }
+    const backups = new BackupService({
+        databasePath: path,
+        userDataDir: join(dir, 'userdata'),
+        settings: { directory: join(dir, 'backups'), keep: 3, intervalHours: 0, continuous: replica },
+        log: () => {},
+    });
+    t.platform.useBackups(backups);
     mountProcessRoutes(t.app, t.edge, { state: 'leader' } as LeaderLease);
     const status = Context.get(t.edge.services, AppStatus);
-    return { ...t, path, status };
+    // The reload mounting started ends first: the measured one is a whole one.
+    await status.refreshHealth();
+    /** A newer copy in the replica, which only a reload after this reads. */
+    const copyAgain = (at: number) => {
+        const file = join(replica, 'ltx', '0', ltx(size.replica.files + 1));
+        writeFileSync(file, '');
+        utimesSync(file, at / 1000, at / 1000);
+    };
+    return { ...t, path, status, backups, replica, copyAgain };
 }
 
 /** The same scans as the reload, the way it ran them before: on the main thread. */
-function scanOnMainThread(path: string, data: { missingDatasetFiles(): unknown; sealStates(): unknown }) {
+function scanOnMainThread(
+    path: string,
+    replica: string,
+    data: { missingDatasetFiles(): unknown; sealStates(): unknown },
+) {
     const started = performance.now();
+    readCopyFactsSync(replica, path);
     const db = new DatabaseSync(path, { readOnly: true });
     const box = new SecretBox('a test secret', 'backups');
     for (const { payload } of db.prepare('SELECT payload FROM cloud_outbox WHERE payload IS NOT NULL').all() as Array<{
@@ -164,15 +203,29 @@ it('worstLag sees a synchronous block, one that ends with the work included', as
 
 describe('the /healthz details reload', () => {
     it('scans a large database off the main thread while another process holds the write lock', async () => {
-        const { app, path, status, platform } = await servedLarge({
+        const { app, path, status, platform, edge, backups, replica, copyAgain } = await servedLarge({
             files: 200_000,
             reports: 20_000,
             missing: 3_000,
             catalogs: 300,
+            replica: { levels: 4, files: 25_000 },
         });
         // The load is heavy enough to stall the server, scanned the old way.
-        expect(scanOnMainThread(path, platform.data)).toBeGreaterThan(MAX_LAG_MS);
+        expect(scanOnMainThread(path, replica, platform.data)).toBeGreaterThan(MAX_LAG_MS);
         await holdWriteLock(path);
+        const copiedAt = Date.UTC(2030, 0, 1);
+        copyAgain(copiedAt);
+        // The seal counts the reload hands the data key's status.
+        const keys = Context.get(edge.services, DataKeyAdmin);
+        const counted: LargeSealCounts[] = [];
+        const original = keys.status.bind(keys);
+        vi.spyOn(keys, 'status').mockImplementation((large) => {
+            if (large) {
+                counted.push(large);
+            }
+            return original(large);
+        });
+        cleanups.push(() => vi.restoreAllMocks());
         let answeredIn = Infinity;
         const { lag, value: reloaded } = await worstLag(async () => {
             const reloading = status.refreshHealth();
@@ -186,11 +239,58 @@ describe('the /healthz details reload', () => {
         expect(reloaded).toBe(true);
         expect(lag).toBeLessThan(MAX_LAG_MS);
         expect(answeredIn).toBeLessThan(50);
-        // What it read: every missing dataset file and part, every seal.
+        // What this reload read, against the synchronous reads: every missing
+        // dataset file and part, the replica's newest copy, every seal.
         expect(status.liveness()).toMatchObject({ ok: true, datasetFiles: { missing: 3_000 } });
         expect(platform.data.missingDatasetFiles()).toMatchObject({ missingParts: 600 });
-        expect(await platform.data.sealStatesApart()).toMatchObject({ current: 200_000 });
-    }, 180_000);
+        expect(readCopyFactsSync(replica, path).lastCopiedAt).toBe(copiedAt);
+        expect(backups.status().continuous?.lastCopiedAt).toBe(copiedAt);
+        expect(counted).toHaveLength(1);
+        expect(counted[0]!.dataFiles).toEqual(platform.data.sealStates());
+        const reports = Context.get(edge.services, ReplyReports) as unknown as ReplyReportsService;
+        const outbox = counted[0]!.replyOutbox!;
+        const key = reports.keySealStates();
+        expect(
+            Object.fromEntries(Object.entries(outbox).map(([state, n]) => [state, n + key[state as keyof typeof key]])),
+        ).toEqual(reports.sealStates());
+        expect(Object.values(outbox).reduce((total, n) => total + n, 0)).toBe(20_000);
+    }, 240_000);
+});
+
+describe('the measured reload', () => {
+    // The control for the test above: a scan that blocks the main thread
+    // inside the reload shows up in the lag it measures.
+    it.each(['data files seal count', 'replica read'] as const)(
+        'catches a %s that blocks the main thread',
+        async (scan) => {
+            const { status, platform, backups } = await servedLarge({
+                files: 10,
+                reports: 10,
+                missing: 1,
+                catalogs: 1,
+                replica: { levels: 1, files: 10 },
+            });
+            const block = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300);
+            if (scan === 'data files seal count') {
+                const original = platform.data.sealStatesApart.bind(platform.data);
+                vi.spyOn(platform.data, 'sealStatesApart').mockImplementation(async () => {
+                    block();
+                    return original();
+                });
+            } else {
+                const original = backups.refreshCopy.bind(backups);
+                vi.spyOn(backups, 'refreshCopy').mockImplementation(async () => {
+                    block();
+                    return original();
+                });
+            }
+            cleanups.push(() => vi.restoreAllMocks());
+            const { lag, value: reloaded } = await worstLag(() => status.refreshHealth());
+            expect(reloaded).toBe(true);
+            expect(lag).toBeGreaterThanOrEqual(250);
+        },
+        60_000,
+    );
 });
 
 describe('reads off the main thread', () => {
