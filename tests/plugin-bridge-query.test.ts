@@ -2,10 +2,12 @@ import { expect, it } from 'vitest';
 
 import { pluginUpdateAdditionLabel, pluginUpdateDiff } from '../packages/shared/src/plugins/plugin-update.js';
 import {
+    PLUGIN_DATASET_NEED_MAX,
     PLUGIN_QUERY_MAX_BYTES,
     type PluginManifest,
     parseHostToPlugin,
     parsePluginToHost,
+    pluginDatasetNeedOk,
 } from '../packages/shared/src/plugins/plugins.js';
 
 // The bridge's `query`, `result` and `error` messages (CB-452, step 15c).
@@ -76,4 +78,58 @@ it('flags an update that adds bridge.query for the admin to acknowledge', () => 
     // Already declared, or dropped: nothing to acknowledge.
     expect(additions({ ...base, bridge: { query: true } } as PluginManifest, next)).toEqual([]);
     expect(additions(next, base)).toEqual([]);
+});
+
+// The bridge's `request-dataset`, `dataset` and `dataset-refused` messages (CB-452, step 15f).
+
+const ask = (patch: Record<string, unknown> = {}) => ({
+    v: 1,
+    source: 'socio-plugin',
+    type: 'request-dataset',
+    id: 'd-1',
+    ...patch,
+});
+
+it('takes a request-dataset with an id and an optional plain-text need, and nothing else', () => {
+    expect(parsePluginToHost(ask())).toEqual(ask());
+    expect(parsePluginToHost(ask({ need: 'Charts read the dataset you pick.' }))).toEqual(
+        ask({ need: 'Charts read the dataset you pick.' }),
+    );
+    for (const id of ['', 'has space', 'x'.repeat(65), 7]) {
+        expect(parsePluginToHost(ask({ id }))).toBeUndefined();
+    }
+    expect(parsePluginToHost({ ...ask(), extra: true })).toBeUndefined();
+    const { id: _id, ...noId } = ask();
+    expect(parsePluginToHost(noId)).toBeUndefined();
+});
+
+it('caps the need at PLUGIN_DATASET_NEED_MAX characters of one plain line', () => {
+    expect(parsePluginToHost(ask({ need: 'é'.repeat(PLUGIN_DATASET_NEED_MAX) }))).toBeDefined();
+    expect(parsePluginToHost(ask({ need: 'x'.repeat(PLUGIN_DATASET_NEED_MAX + 1) }))).toBeUndefined();
+    // A line break, a control character or a bidirectional override could pass for the workspace's own words.
+    for (const need of ['', '   ', 'two\nlines', 'tab\there', 'evil‮txt.exe', 'iso⁦late', 7, null, ['a']]) {
+        expect(pluginDatasetNeedOk(need)).toBe(false);
+        expect(parsePluginToHost(ask({ need }))).toBeUndefined();
+    }
+    expect(pluginDatasetNeedOk('<b>bold</b> & more')).toBe(true);
+});
+
+it('takes the host’s dataset and dataset-refused with exactly their keys', () => {
+    const picked = { v: 1, source: 'socio-host', type: 'dataset', id: 'd1', dataset: { id: 'ds-1', name: 'Ledger' } };
+    expect(parseHostToPlugin(picked)).toEqual(picked);
+    expect(parseHostToPlugin({ ...picked, extra: 1 })).toBeUndefined();
+    expect(parseHostToPlugin({ ...picked, dataset: { id: 'ds-1' } })).toBeUndefined();
+    expect(parseHostToPlugin({ ...picked, dataset: { id: '', name: 'x' } })).toBeUndefined();
+    expect(parseHostToPlugin({ ...picked, dataset: { id: 'ds-1', name: 'x', owner: 'a' } })).toBeUndefined();
+    const refused = {
+        v: 1,
+        source: 'socio-host',
+        type: 'dataset-refused',
+        id: 'd1',
+        code: 'bridge.dataset_canceled',
+        error: 'No.',
+    };
+    expect(parseHostToPlugin(refused)).toEqual(refused);
+    expect(parseHostToPlugin({ ...refused, status: 0 })).toBeUndefined();
+    expect(parseHostToPlugin({ ...refused, id: 'bad id' })).toBeUndefined();
 });

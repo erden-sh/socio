@@ -2,18 +2,22 @@
  * Iframe bridge client. The message schema lives in Socio's
  * `packages/shared/src/plugins/plugins.ts` (`parseHostToPlugin`, `bridgeOrigin`). This file
  * only mounts it: ready, theme and palette, open, deep links (route, navigate and
- * go-to, CB-446), and workspace data for the person (query, CB-452).
+ * go-to, CB-446), and workspace data for the person (query and
+ * request-dataset, CB-452).
  */
 import {
+    PLUGIN_DATASET_BRIDGE_CODES,
     PLUGIN_QUERY_BRIDGE_CODES,
     PLUGIN_QUERY_ID,
     PLUGIN_QUERY_MAX_BYTES,
     PLUGIN_QUERY_MAX_IN_FLIGHT,
     bridgeOrigin,
     parseHostToPlugin,
+    pluginDatasetNeedOk,
     pluginRoute,
     pluginRouteFromString,
     pluginRouteString,
+    type PluginPickedDataset,
     type PluginRoute,
 } from '@socio/shared/plugins/plugins';
 import type { ThemeId } from '@socio/shared/settings/appearance';
@@ -50,7 +54,8 @@ export function postToPluginHost(
         | { type: 'embed-refused' }
         | ({ type: 'route' } & PluginRoute)
         | { type: 'navigate'; path: string; replace: boolean }
-        | { type: 'query'; id: string; body: Record<string, unknown> },
+        | { type: 'query'; id: string; body: Record<string, unknown> }
+        | { type: 'request-dataset'; id: string; need?: string },
 ) {
     const parentOrigin = pluginParentOrigin();
     if (!parentOrigin || window.parent === window) {
@@ -181,8 +186,13 @@ export function installPluginBridge(options: { onGoTo?: (route: PluginRoute) => 
         if (!data) {
             return;
         }
-        if (data.type === 'result' || data.type === 'error') {
-            // `queryHost`'s own listener answers these.
+        if (
+            data.type === 'result' ||
+            data.type === 'error' ||
+            data.type === 'dataset' ||
+            data.type === 'dataset-refused'
+        ) {
+            // `queryHost`'s and `requestDataset`'s own listeners answer these.
             return;
         }
         if (data.type === 'go-to') {
@@ -333,5 +343,123 @@ export function queryHost(
             },
         });
         postToPluginHost({ type: 'query', id, body });
+    });
+}
+
+/** A `request-dataset` the host refused (`PLUGIN_DATASET_BRIDGE_CODES`, `plugins.query_not_declared`): its code and English. */
+export class PluginDatasetError extends Error {
+    constructor(
+        message: string,
+        readonly code: string,
+    ) {
+        super(message);
+        this.name = 'PluginDatasetError';
+    }
+}
+
+/** The one `request-dataset` this page waits on, if any, and the listener that answers it. */
+let asking:
+    | { id: string; resolve: (value: PluginPickedDataset | null) => void; reject: (error: PluginDatasetError) => void }
+    | undefined;
+let listeningForDatasets = false;
+
+function listenForDatasets(parentOrigin: string) {
+    if (listeningForDatasets) {
+        return;
+    }
+    listeningForDatasets = true;
+    window.addEventListener('message', (event: MessageEvent) => {
+        if (event.origin !== parentOrigin || event.source !== window.parent) {
+            return;
+        }
+        const data = parseHostToPlugin(event.data);
+        if (!data || (data.type !== 'dataset' && data.type !== 'dataset-refused') || data.id !== asking?.id) {
+            return;
+        }
+        const pending = asking;
+        asking = undefined;
+        if (data.type === 'dataset') {
+            pending.resolve(data.dataset);
+        } else if (data.code === PLUGIN_DATASET_BRIDGE_CODES.canceled) {
+            pending.resolve(null);
+        } else {
+            pending.reject(new PluginDatasetError(data.error, data.code));
+        }
+    });
+}
+
+/**
+ * Asks the person to share one of their datasets with this plugin's
+ * pages, read-only (CB-452, owner decision 16). The workspace draws the
+ * picker, outside the frame, listing only datasets the person may share;
+ * nothing is shared unless they pick one, and they can stop sharing it
+ * from the dataset's page. Needs `bridge.query: true` in the manifest.
+ * `need` is an optional one-line reason, plain text up to
+ * `PLUGIN_DATASET_NEED_MAX` characters, shown as is.
+ *
+ * Resolves with the picked dataset's `{ id, name }` (query it by `id`), or
+ * `null` when the person canceled. Rejects with a `PluginDatasetError`:
+ * one request at a time (`bridge.dataset_busy`, also while the workspace
+ * shows another of its dialogs for this frame), a short wait after a
+ * cancel (`bridge.dataset_cooldown`), an invalid `need`
+ * (`bridge.dataset_need_invalid`, nothing sent), no `bridge.query`
+ * (`plugins.query_not_declared`), or `bridge.dataset_failed` when the page
+ * isn't embedded or `signal` aborts. There is no timeout: the person may
+ * take their time.
+ */
+export function requestDataset(
+    options: { need?: string; signal?: AbortSignal } = {},
+): Promise<PluginPickedDataset | null> {
+    const parentOrigin = pluginParentOrigin();
+    if (!parentOrigin || window.parent === window) {
+        return Promise.reject(
+            new PluginDatasetError('This page isn’t open in the workspace.', PLUGIN_DATASET_BRIDGE_CODES.failed),
+        );
+    }
+    if (options.need !== undefined && !pluginDatasetNeedOk(options.need)) {
+        return Promise.reject(
+            new PluginDatasetError(
+                'The reason must be one line of plain text, up to 200 characters.',
+                PLUGIN_DATASET_BRIDGE_CODES.invalidNeed,
+            ),
+        );
+    }
+    if (asking) {
+        return Promise.reject(
+            new PluginDatasetError('A dataset request is already waiting.', PLUGIN_DATASET_BRIDGE_CODES.busy),
+        );
+    }
+    if (options.signal?.aborted) {
+        return Promise.reject(new PluginDatasetError('The request was canceled.', PLUGIN_DATASET_BRIDGE_CODES.failed));
+    }
+    listenForDatasets(parentOrigin);
+    counter += 1;
+    const random = typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}`;
+    const id = `d${counter}-${random}`.slice(0, 64);
+    return new Promise((resolve, reject) => {
+        const aborted = () => {
+            if (asking?.id === id) {
+                asking = undefined;
+            }
+            reject(new PluginDatasetError('The request was canceled.', PLUGIN_DATASET_BRIDGE_CODES.failed));
+        };
+        options.signal?.addEventListener('abort', aborted, { once: true });
+        const done = () => options.signal?.removeEventListener('abort', aborted);
+        asking = {
+            id,
+            resolve: (value) => {
+                done();
+                resolve(value);
+            },
+            reject: (error) => {
+                done();
+                reject(error);
+            },
+        };
+        postToPluginHost(
+            options.need === undefined
+                ? { type: 'request-dataset', id }
+                : { type: 'request-dataset', id, need: options.need },
+        );
     });
 }

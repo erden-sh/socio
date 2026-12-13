@@ -571,3 +571,40 @@ it('answers the sharing routes as absent while the dashboards flag is off', asyn
     }
     expect(w.data.pluginGrantsOf('alice')).toEqual([]);
 });
+
+it('lists for a page’s picker exactly the datasets the person may share with the plugin (step 15f)', async () => {
+    const w = await chartsWorld();
+    await w.f.platform.plugins.install('maps');
+    await w.f.platform.plugins.install('plainembed');
+    const shareable = (api: Api, plugin: string) => api(`/data/plugins/${plugin}/shareable-datasets`);
+    // Alice (an admin) reads her own dataset and the workspace one the charts plugin is bound to.
+    const listed = await shareable(w.alice, 'maps');
+    expect(listed.status).toBe(200);
+    const ids = (listed.body.datasets as Array<{ id: string; name: string }>).map((d) => d.id);
+    expect(ids).toContain(w.own);
+    expect(ids).toContain(w.bound);
+    expect(listed.body.datasets).toContainEqual({ id: w.own, name: 'Ledger' });
+    // Each one listed is one the share takes.
+    for (const id of ids) {
+        expect((await w.alice(`/data/datasets/${id}/plugins/maps`, 'PUT')).status).toBe(200);
+    }
+    // Bob reads neither: his list holds only his own, once the plugin is open to him.
+    const notes = w.data.createDataset('bob', { name: 'Notes' }).id;
+    const closed = await shareable(w.bob, 'maps');
+    expect([closed.status, closed.body.code]).toEqual([404, 'dataspace.plugin_unavailable']);
+    await w.f.platform.plugins.setAudience('maps', 'members');
+    expect((await shareable(w.bob, 'maps')).body).toEqual({ datasets: [{ id: notes, name: 'Notes' }] });
+    // Nothing for a plugin without bridge.query, one not installed, or one disabled: as the share answers.
+    for (const plugin of ['plainembed', 'nope']) {
+        const refused = await shareable(w.alice, plugin);
+        expect([refused.status, refused.body.code]).toEqual([404, 'dataspace.plugin_unavailable']);
+    }
+    await w.f.platform.plugins.setEnabled('maps', false);
+    expect((await shareable(w.alice, 'maps')).body.code).toBe('dataspace.plugin_unavailable');
+});
+
+it('answers the picker’s list as absent while the dashboards flag is off', async () => {
+    const w = await chartsWorld({});
+    const answer = await w.alice('/data/plugins/charts/shareable-datasets');
+    expect([answer.status, answer.body.code]).toEqual([404, 'flags.unavailable']);
+});
