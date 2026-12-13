@@ -16,3 +16,16 @@ export function applyConnectionPragmas(db: DatabaseSync, env: Record<string, str
         db.exec('PRAGMA wal_autocheckpoint=0');
     }
 }
+
+/**
+ * The server's shared connection once it serves: no busy timeout. Its
+ * writes go through the unit of work, which waits for another process's
+ * write lock off the thread (`packages/data/src/uow.ts`), so a synchronous
+ * wait could only freeze the process: a write that still can't wait
+ * (`transactionSync`, a bare statement) fails at once with SQLITE_BUSY
+ * (`WriteLockBusyError` from `transactionSync`) instead. Boot runs before
+ * this, with the usual 5 s wait, while nothing is served yet.
+ */
+export function stopLockWaits(db: DatabaseSync) {
+    db.exec('PRAGMA busy_timeout=0');
+}

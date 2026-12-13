@@ -1,0 +1,236 @@
+import { type ChildProcess, spawn } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { DatabaseSync } from 'node:sqlite';
+
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import { blockedDuring, resetBlocking } from '@socio/data/blocking';
+import { openDatabase, sqliteData, transaction, transactionSync, writeSoon } from '@socio/data/open';
+import { RuntimeSession } from '@socio/data/runtime-ownership';
+import { stopLockWaits } from '@socio/data/sqlite-pragmas';
+import { SqliteUnitOfWork, WriteLockBusyError } from '@socio/data/uow';
+
+import { LeaderLease } from '../src/server/runtime/background.js';
+
+import { testDatabaseFile } from './helpers/test-database.js';
+
+/*
+ * The CBN upgrade's 3.7 s stall (memos/reports): a write on the main thread
+ * waited for another process's write lock with the connection's 5 s busy
+ * timeout, and the whole process froze meanwhile. Here another process
+ * holds the write lock while this one writes, and the event loop's lag is
+ * measured: the waits happen off the thread, so it stays small, and every
+ * write lands once the lock is free.
+ */
+
+/** The most the event loop may lag while another process holds the lock. */
+const MAX_LAG_MS = 100;
+/** How long the other process holds the write lock. */
+const HOLD_MS = 1_500;
+
+let dir: string;
+const cleanup: Array<() => unknown> = [];
+beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'write-lock-'));
+    resetBlocking();
+});
+afterEach(async () => {
+    for (const close of cleanup.splice(0).reverse()) {
+        await close();
+    }
+    rmSync(dir, { recursive: true, force: true });
+});
+
+/** The app's database, migrated, opened as the server's shared connection is once it serves. */
+function serving(): { path: string; db: DatabaseSync } {
+    const path = testDatabaseFile(join(dir, 'app.sqlite'));
+    const db = openDatabase(path, {});
+    stopLockWaits(db);
+    db.exec('CREATE TABLE IF NOT EXISTS probe_writes (label TEXT NOT NULL, at INTEGER NOT NULL)');
+    cleanup.push(() => db.isOpen && db.close());
+    return { path, db };
+}
+
+/**
+ * Another process that takes the write lock and holds it for `ms`; resolves
+ * once it holds it, and `released` once it committed (the time it did).
+ */
+async function holdWriteLock(path: string, ms: number) {
+    const child: ChildProcess = spawn(
+        process.execPath,
+        [
+            '-e',
+            `const { DatabaseSync } = require('node:sqlite');
+             const db = new DatabaseSync(process.argv[1]);
+             db.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000');
+             db.exec('BEGIN IMMEDIATE');
+             db.exec("CREATE TABLE IF NOT EXISTS holder_writes (at INTEGER)");
+             console.log('locked');
+             setTimeout(() => { db.exec('COMMIT'); console.log('released ' + Date.now()); db.close(); }, Number(process.argv[2]));`,
+            path,
+            String(ms),
+        ],
+        { stdio: ['ignore', 'pipe', 'inherit'] },
+    );
+    cleanup.push(() => child.kill());
+    let output = '';
+    const released = new Promise<number>((resolve, reject) => {
+        child.stdout!.on('data', (chunk: Buffer) => {
+            output += chunk.toString();
+            const match = /released (\d+)/.exec(output);
+            if (match) {
+                resolve(Number(match[1]));
+            }
+        });
+        child.once('exit', (code) => (code ? reject(new Error(`The lock holder exited with ${code}.`)) : undefined));
+    });
+    await new Promise<void>((resolve, reject) => {
+        const check = () => (output.includes('locked') ? resolve() : undefined);
+        child.stdout!.on('data', check);
+        child.once('error', reject);
+    });
+    return { released };
+}
+
+/** The event loop's worst lateness while `work` runs, against a 10 ms timer. */
+async function worstLag<T>(work: () => Promise<T>): Promise<{ lag: number; value: T }> {
+    const every = 10;
+    let last = performance.now();
+    let lag = 0;
+    const timer = setInterval(() => {
+        const now = performance.now();
+        lag = Math.max(lag, now - last - every);
+        last = now;
+    }, every);
+    try {
+        const value = await work();
+        return { lag, value };
+    } finally {
+        clearInterval(timer);
+    }
+}
+
+function writes(db: DatabaseSync) {
+    return db.prepare('SELECT label, at FROM probe_writes ORDER BY rowid').all() as Array<{
+        label: string;
+        at: number;
+    }>;
+}
+
+describe('writes while another process holds the write lock', () => {
+    it('a unit of work waits off the thread, then commits', async () => {
+        const { path, db } = serving();
+        const { uow } = sqliteData(db);
+        const holder = await holdWriteLock(path, HOLD_MS);
+        const { lag, value: committedAt } = await worstLag(() =>
+            uow.run(
+                async () => {
+                    db.prepare('INSERT INTO probe_writes VALUES (?, ?)').run('unit', Date.now());
+                    return Date.now();
+                },
+                { label: 'probe unit' },
+            ),
+        );
+        expect(lag).toBeLessThan(MAX_LAG_MS);
+        expect(committedAt).toBeGreaterThanOrEqual(await holder.released);
+        expect(writes(db).map((row) => row.label)).toEqual(['unit']);
+    });
+
+    it('transaction() and writeSoon wait off the thread, in order, and land', async () => {
+        const { path, db } = serving();
+        const holder = await holdWriteLock(path, HOLD_MS);
+        const { lag } = await worstLag(async () => {
+            writeSoon(db, 'probe soon', () => {
+                db.prepare('INSERT INTO probe_writes VALUES (?, ?)').run('soon', Date.now());
+            });
+            await transaction(db, 'probe transaction', () =>
+                db.prepare('INSERT INTO probe_writes VALUES (?, ?)').run('transaction', Date.now()),
+            );
+        });
+        const released = await holder.released;
+        expect(lag).toBeLessThan(MAX_LAG_MS);
+        expect(writes(db).map((row) => row.label)).toEqual(['soon', 'transaction']);
+        expect(writes(db).every((row) => row.at >= released)).toBe(true);
+    });
+
+    it('the leader lease and the runtime heartbeat wait off the thread', async () => {
+        const { path, db } = serving();
+        const session = new RuntimeSession({ heartbeat: false });
+        const ownership = session.attach(db);
+        cleanup.push(() => db.isOpen && session.detachSync(db));
+        const started: number[] = [];
+        const leader = new LeaderLease(ownership, 'leader', {
+            start: async () => {
+                started.push(Date.now());
+            },
+            stop: async () => {},
+        });
+        cleanup.push(() => leader.stop());
+        const holder = await holdWriteLock(path, HOLD_MS);
+        const { lag } = await worstLag(async () => {
+            await Promise.all([leader.check(), ownership.heartbeat()]);
+        });
+        expect(lag).toBeLessThan(MAX_LAG_MS);
+        expect(leader.state).toBe('leader');
+        expect(started[0]).toBeGreaterThanOrEqual(await holder.released);
+    });
+
+    it('a unit that waited past its deadline fails with WriteLockBusyError, writes nothing, and the next one runs', async () => {
+        const { path, db } = serving();
+        const uow = new SqliteUnitOfWork(db, undefined, { writeLockWaitMs: 200 });
+        const holder = await holdWriteLock(path, HOLD_MS);
+        const { lag, value: failure } = await worstLag(() =>
+            uow
+                .run(
+                    async () => {
+                        db.prepare('INSERT INTO probe_writes VALUES (?, ?)').run('late', Date.now());
+                    },
+                    { label: 'probe deadline' },
+                )
+                .then(
+                    () => undefined,
+                    (error: unknown) => error,
+                ),
+        );
+        expect(lag).toBeLessThan(MAX_LAG_MS);
+        expect(failure).toBeInstanceOf(WriteLockBusyError);
+        expect((failure as WriteLockBusyError).label).toBe('probe deadline');
+        expect((failure as WriteLockBusyError).waitedMs).toBeGreaterThanOrEqual(200);
+        expect(writes(db)).toEqual([]);
+        await holder.released;
+        await uow.run(async () => {
+            db.prepare('INSERT INTO probe_writes VALUES (?, ?)').run('next', Date.now());
+        });
+        expect(writes(db).map((row) => row.label)).toEqual(['next']);
+    });
+
+    it('a synchronous transaction fails at once with WriteLockBusyError instead of waiting', async () => {
+        const { path, db } = serving();
+        await holdWriteLock(path, HOLD_MS);
+        const started = Date.now();
+        expect(() =>
+            transactionSync(db, 'probe sync', () =>
+                db.prepare('INSERT INTO probe_writes VALUES (?, ?)').run('sync', Date.now()),
+            ),
+        ).toThrow(WriteLockBusyError);
+        expect(Date.now() - started).toBeLessThan(MAX_LAG_MS);
+        expect(writes(db)).toEqual([]);
+    });
+
+    it('a synchronous wait that remains is named for the stall line', async () => {
+        const { path, db } = serving();
+        // A connection that still waits on the thread (as at boot).
+        db.exec('PRAGMA busy_timeout=300');
+        await holdWriteLock(path, HOLD_MS);
+        const from = Date.now();
+        expect(() => transactionSync(db, 'probe boot write', () => undefined)).toThrow(WriteLockBusyError);
+        expect(blockedDuring(from, Date.now()).join()).toMatch(/^write lock wait: probe boot write \(0\.\d s\)$/);
+    });
+});
+
+it('stopLockWaits leaves the shared connection with no busy timeout', () => {
+    const { db } = serving();
+    expect((db.prepare('PRAGMA busy_timeout').get() as { timeout: number }).timeout).toBe(0);
+});
