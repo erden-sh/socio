@@ -973,7 +973,7 @@ export class AppPromotions {
     /** Deploys (if the runtime lacks it) and starts one version. */
     /**
      * `guard` (a repair's): called right before deploying and right before
-     * starting; it throws `RepairSuperseded` when what the repair was for
+     * starting (after the data token is issued); it throws `RepairSuperseded` when what the repair was for
      * changed, so a stale version is never started.
      */
     private async run(app: AppRecord, version: number, guard?: () => void) {
@@ -1000,6 +1000,9 @@ export class AppPromotions {
             }
             guard?.();
             const { token } = await this.token(app);
+            // Issuing the token waited for the database: what the guard checks
+            // may have changed meanwhile.
+            guard?.();
             const started = await runtime.start(app.id, this.startRequest(app, version, token));
             this.statuses.set(app.id, {
                 at: Date.now(),

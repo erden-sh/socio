@@ -85,27 +85,37 @@ export class SqliteDataTokenStore {
         }
         const revoke = () => {
             this.db.prepare(`DELETE FROM runtime_data_tokens WHERE ${where}`).run(...values);
-            done();
         };
         const { uow } = sqliteData(this.db);
-        // At once when the connection is free, as `writeSoon` does.
-        if (uow.writable && uow.transactNow(revoke, label)) {
-            return;
-        }
-        // Else queued, and never given up while the process runs: only this
-        // runtime refuses the token until the row is gone, so another
-        // process holding the write lock must not drop the revocation.
-        const attempt = () => {
-            uow.transact(revoke, { label, waitMs: WRITE_SOON_WAIT_MS }).catch((error: unknown) => {
-                if (!this.db.isOpen) {
-                    return done();
-                }
-                console.error(
-                    `A data token revocation is still waiting for the database (${label}): ${error instanceof Error ? error.name : 'unknown'}; trying again.`,
-                );
-                setTimeout(attempt, 1_000).unref();
-            });
+        // `done` lifts this runtime's own refusal, so only once the delete
+        // has committed: a write that fails (the commit refused, another
+        // process holding the write lock past the wait) leaves the token
+        // refused here and is tried again, never given up while the process
+        // runs, since until the row is gone other runtimes accept the token.
+        const retry = (error: unknown) => {
+            if (!this.db.isOpen) {
+                return done();
+            }
+            console.error(
+                `A data token revocation is still waiting for the database (${label}): ${error instanceof Error ? error.name : 'unknown'}; trying again.`,
+            );
+            setTimeout(attempt, 1_000).unref();
         };
-        attempt();
+        const attempt = () => {
+            uow.transact(revoke, { label, waitMs: WRITE_SOON_WAIT_MS }).then(landed, retry);
+        };
+        // Inside a unit of work the delete commits with it.
+        const landed = () => (uow.active ? uow.afterCommit(done) : done());
+        // At once when the connection is free, as `writeSoon` does; else queued.
+        if (!uow.writable) {
+            return attempt();
+        }
+        let now: { value: void } | undefined;
+        try {
+            now = uow.transactNow(revoke, label);
+        } catch (error) {
+            return retry(error);
+        }
+        return now ? landed() : attempt();
     }
 }

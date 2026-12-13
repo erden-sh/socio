@@ -364,6 +364,89 @@ describe('writes while another process holds the write lock', () => {
         expect(db.prepare('SELECT COUNT(*) AS n FROM runtime_data_tokens').get()).toEqual({ n: 0 });
     });
 
+    /** Two runtimes on the file, each with its data tokens; a token issued on the first. */
+    async function tokenRuntimes() {
+        const { path, db } = serving();
+        const other = openDatabase(path, {});
+        cleanup.push(() => other.isOpen && other.close());
+        const issuer = new RuntimeSession({ heartbeat: false });
+        const peer = new RuntimeSession({ heartbeat: false });
+        const onIssuer = new DataTokens(60_000, { ownership: issuer.attach(db) });
+        const onPeer = new DataTokens(60_000, { ownership: peer.attach(other) });
+        cleanup.push(() => {
+            if (db.isOpen) {
+                issuer.detachSync(db);
+            }
+            if (other.isOpen) {
+                peer.detachSync(other);
+            }
+        });
+        const token = await onIssuer.issue({ userId: 'u1', dotId: 'dot-1', purpose: 'job', session: 'run:1' });
+        expect(onPeer.resolve(token)).toBeDefined();
+        return { path, db, onIssuer, onPeer, token };
+    }
+
+    it('a revocation that meets the lock is refused here at once, and everywhere once it lands', async () => {
+        const { path, onIssuer, onPeer, token } = await tokenRuntimes();
+        const holder = await holdWriteLock(path, 300);
+        onIssuer.revokeSession('run:1');
+        expect(onIssuer.resolve(token)).toBeUndefined();
+        expect(onPeer.resolve(token)).toBeDefined();
+        await holder.released;
+        await vi.waitFor(() => expect(onPeer.resolve(token)).toBeUndefined());
+        expect(onIssuer.resolve(token)).toBeUndefined();
+    });
+
+    it.each(['at once', 'queued behind a unit of work'] as const)(
+        'a revocation whose commit fails (%s) stays refused here and lands on a retry',
+        async (when) => {
+            const { db, onIssuer, onPeer, token } = await tokenRuntimes();
+            vi.spyOn(console, 'error').mockImplementation(() => undefined);
+            cleanup.push(() => vi.restoreAllMocks());
+            // SQLite refuses the revocation's first commit: it rolls back.
+            const exec = db.exec.bind(db);
+            const rows = () =>
+                (
+                    db.prepare('SELECT COUNT(*) AS n FROM runtime_data_tokens WHERE session=?').get('run:1') as {
+                        n: number;
+                    }
+                ).n;
+            let refused = false;
+            vi.spyOn(db, 'exec').mockImplementation((sql: string) => {
+                if (sql === 'COMMIT' && !refused && db.isTransaction && rows() === 0) {
+                    refused = true;
+                    throw new Error('The commit was refused.');
+                }
+                return exec(sql);
+            });
+            if (when === 'at once') {
+                onIssuer.revokeSession('run:1');
+            } else {
+                // Another unit holds the connection: the revocation queues.
+                let queued = false;
+                await Promise.all([
+                    sqliteData(db).uow.run(async () => {
+                        await Promise.resolve();
+                        await Promise.resolve();
+                    }),
+                    (async () => {
+                        await Promise.resolve();
+                        queued = !sqliteData(db).uow.writable;
+                        onIssuer.revokeSession('run:1');
+                    })(),
+                ]);
+                expect(queued).toBe(true);
+            }
+            await vi.waitFor(() => expect(refused).toBe(true));
+            // Rolled back: the other runtime still has the row, this one refuses it.
+            expect(onIssuer.resolve(token)).toBeUndefined();
+            expect(onPeer.resolve(token)).toBeDefined();
+            // Tried again a second later, and landed.
+            await vi.waitFor(() => expect(onPeer.resolve(token)).toBeUndefined(), { timeout: 3_000 });
+            expect(onIssuer.resolve(token)).toBeUndefined();
+        },
+    );
+
     it('a synchronous transaction fails at once with WriteLockBusyError instead of waiting', async () => {
         const { path, db } = serving();
         await holdWriteLock(path, HOLD_MS);
