@@ -11,10 +11,10 @@
 //   no tag); any other link pulls the shell;
 // - an `approval:<id>` tag (the waiting push and the settled push share it)
 //   pulls the shell, which carries the approvals list and the badge, and reads
-//   that request directly, once per id. The title is localized and never read:
-//   whether the request is still pending decides, and a request no longer
-//   pending (or gone) is the settled push, so `applyInboxPulls` reports it for
-//   the platform to clear the older notification;
+//   that request directly, once per id. The title is localized and never read.
+//   Clearing the notifications of a settled request is not the inbox's work
+//   (approval-reconcile.ts reads what is delivered, so no file or memory has
+//   to survive a failed read or a restart);
 // - another workspace's wait until it opens, only the newest per conversation
 //   (or per kind of link without one) and none older than `INBOX_MAX_AGE_MS`:
 //   the older ones pull nothing more, so a workspace that stays on the phone
@@ -88,12 +88,8 @@ export interface InboxDeps {
     readonly open: () => string | null;
     /** Whether a workspace is on this phone (any state but gone). */
     readonly known: (workspaceId: string) => Promise<boolean>;
-    /**
-     * Pulls for the open workspace (`workspaceId`, still open when called).
-     * Resolves to the approval ids whose cleanup must be tried again (a read
-     * that failed, a notification that couldn't be cleared).
-     */
-    readonly pull: (workspaceId: string, pulls: InboxPulls) => void | readonly string[] | Promise<readonly string[]>;
+    /** Pulls for the open workspace (`workspaceId`, still open when called). */
+    readonly pull: (workspaceId: string, pulls: InboxPulls) => void;
     /** The time now, in ms since the epoch. */
     readonly now?: () => number;
     readonly onError?: (error: unknown) => void;
@@ -108,8 +104,6 @@ export function createInboxDrain(deps: InboxDeps): InboxDrain {
     const { onError = () => {}, now = Date.now } = deps;
     let running: Promise<void> | null = null;
     let again = false;
-    /** Approval ids whose cleanup failed, per workspace, tried again at the next drain. */
-    const retry = new Map<string, Set<string>>();
 
     const once = async () => {
         const { entries, unreadable } = await deps.read();
@@ -146,28 +140,10 @@ export function createInboxDrain(deps: InboxDeps): InboxDrain {
                 done.push(entry.id);
             }
         }
-        if (open !== null && deps.open() === open) {
+        if (open !== null && mine.length > 0 && deps.open() === open) {
             const pulls = inboxPulls(mine);
-            const redo = retry.get(open) ?? new Set<string>();
-            retry.delete(open);
-            const approvals = [...new Set([...pulls.approvals, ...redo])];
-            if (pulls.shell || approvals.length > 0) {
-                const failed = Promise.resolve(deps.pull(open, { ...pulls, approvals }));
-                failed.then(
-                    (ids) => {
-                        if (Array.isArray(ids) && ids.length > 0) {
-                            const held = retry.get(open) ?? new Set<string>();
-                            for (const id of ids) {
-                                held.add(id);
-                            }
-                            retry.set(open, held);
-                        }
-                    },
-                    (error: unknown) => {
-                        onError(error);
-                        retry.set(open, new Set([...(retry.get(open) ?? []), ...approvals]));
-                    },
-                );
+            if (pulls.shell) {
+                deps.pull(open, pulls);
             }
         }
         if (done.length > 0) {
@@ -218,16 +194,14 @@ export interface PullScope {
  * (read from disk first when memory doesn't hold it, so the pull lands on the
  * phone's copy) and its steering while a screen holds it, the shell, and the
  * invites (`invitesSource`, the room-invites kind's id), and each approval
- * request (`onSettled` is called for one no longer pending or gone: the push
- * that named it was the settled one, or the request was decided since).
+ * request (its row, so the list and the badge follow).
  */
 export function applyInboxPulls(
     scope: PullScope,
     pulls: InboxPulls,
     invitesSource: string,
     onError: (error: unknown) => void = () => {},
-    onSettled: (approvalId: string) => unknown = () => {},
-): Promise<string[]> {
+): void {
     for (const id of pulls.conversations) {
         const chat = scope.histories.held().includes(id)
             ? Promise.resolve(scope.histories.history(id))
@@ -237,28 +211,13 @@ export function applyInboxPulls(
             Promise.resolve(scope.steering.steering(id).refresh()).catch(onError);
         }
     }
-    /** Ids to try again: a read that failed, or a clearing that did not succeed. */
-    const failed: string[] = [];
-    const reads = pulls.approvals.map(async (id) => {
-        try {
-            const view = await scope.approvals.refresh(id);
-            if (view === undefined) {
-                failed.push(id);
-            } else if (view === null || view.status !== 'pending') {
-                if ((await onSettled(id)) === false) {
-                    failed.push(id);
-                }
-            }
-        } catch (error) {
-            onError(error);
-            failed.push(id);
-        }
-    });
+    for (const id of pulls.approvals) {
+        scope.approvals.refresh(id).catch(onError);
+    }
     if (pulls.shell) {
         scope.scheduler.poke();
     }
     if (pulls.invites) {
         scope.scheduler.poke([invitesSource]);
     }
-    return Promise.all(reads).then(() => failed);
 }

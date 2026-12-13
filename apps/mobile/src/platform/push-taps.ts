@@ -29,7 +29,7 @@ import { ROOM_INVITES_SNAPSHOT } from '../sync/room-invites';
 
 import { activeScope, switchTo } from './active-scope';
 import { appState } from './app-state';
-import { clearSettledApproval } from './approval-notifications';
+import { createPlatformApprovalReconciler } from './approval-notifications';
 
 // Notification taps, the foreground and the inbox files on the phone
 // (src/push/taps.ts and inbox.ts):
@@ -162,18 +162,18 @@ export function startPushTaps(store: Store): void {
         pull: (workspaceId, pulls) => {
             const state = activeScope.get();
             if (state.kind === 'open' && state.scope.workspace.id === workspaceId) {
-                applyInboxPulls(
-                    state.scope,
-                    pulls,
-                    ROOM_INVITES_SNAPSHOT.id,
-                    warn,
-                    (id) => void clearSettledApproval(id, warn),
-                );
+                applyInboxPulls(state.scope, pulls, ROOM_INVITES_SNAPSHOT.id, warn);
             }
-            return [];
         },
         onError: warn,
     });
+
+    // Each drain is followed by the clearing of settled approvals' notifications (iOS).
+    const reconciler = createPlatformApprovalReconciler(warn);
+    const drain = async () => {
+        await inbox.drain();
+        await reconciler?.run();
+    };
 
     if (Platform.OS === 'ios') {
         const respond = (response: NotificationResponse | null) => {
@@ -190,7 +190,7 @@ export function startPushTaps(store: Store): void {
             respond(launch);
         }
         addNotificationResponseReceivedListener(respond);
-        addNotificationReceivedListener(() => void inbox.drain());
+        addNotificationReceivedListener(() => void drain());
     } else if (hasSocioPush()) {
         const tapped = (tap: PushTarget) => void taps.tap(tap);
         addTapListener(tapped);
@@ -214,7 +214,7 @@ export function startPushTaps(store: Store): void {
     let last = appState.current();
     appState.subscribe((next) => {
         if (next === 'active' && last !== 'active') {
-            void inbox.drain();
+            void drain();
         }
         last = next;
     });
@@ -222,9 +222,9 @@ export function startPushTaps(store: Store): void {
     activeScope.subscribe(() => {
         const id = openWorkspace();
         if (id !== null && id !== lastScope) {
-            void inbox.drain();
+            void drain();
         }
         lastScope = id;
     });
-    void inbox.drain();
+    void drain();
 }

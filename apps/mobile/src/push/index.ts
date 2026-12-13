@@ -77,6 +77,12 @@ export {
     USER_INFO_KEY,
 } from './taps';
 export {
+    type ApprovalReconcileDeps,
+    type ApprovalReconciler,
+    createApprovalReconciler,
+    deliveredApprovalIds,
+} from './approval-reconcile';
+export {
     createShowTextSetting,
     HAND_OVER_RETRIES_MS,
     ShowTextHandOverError,

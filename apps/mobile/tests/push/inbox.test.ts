@@ -131,104 +131,21 @@ describe('approvals read by a push', () => {
     };
     const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-    it('reads each request and reports the ones no longer pending (never by title)', async () => {
+    it('reads each request once, whatever it answers, and pulls the shell', async () => {
         const { scope, reads } = scopeWith({
             wait: { status: 'pending' },
             done: { status: 'approved' },
             gone: null,
             failed: undefined,
         });
-        const settled: string[] = [];
         applyInboxPulls(
             scope,
             { conversations: [], shell: true, invites: false, approvals: ['wait', 'done', 'gone', 'failed'] },
             'room-invites',
-            () => {},
-            (id) => settled.push(id),
         );
         await tick();
         expect(reads).toEqual(['wait', 'done', 'gone', 'failed']);
-        expect(settled).toEqual(['done', 'gone']);
         expect(scope.scheduler.poke).toHaveBeenCalledWith();
-    });
-});
-
-describe('retrying an approval cleanup', () => {
-    it('an offline drain then an online drain clears exactly once', async () => {
-        const answers: ({ status: string } | null | undefined)[] = [undefined, { status: 'approved' }];
-        const cleared: string[] = [];
-        let reads = 0;
-        const state = { files: [file(ACME, '/approvals/x', 'approval:x')] };
-        const drain = createInboxDrain({
-            read: async () => ({ entries: [...state.files], unreadable: [] }),
-            remove: async (gone) => {
-                state.files = state.files.filter((entry) => !gone.includes(entry.id));
-            },
-            open: () => ACME,
-            known: async () => true,
-            pull: (_workspaceId, pulls) =>
-                applyInboxPulls(
-                    {
-                        histories: {
-                            held: () => [],
-                            history: () => ({ pull: async () => {} }),
-                            preload: async () => ({ pull: async () => {} }),
-                        },
-                        steering: { held: () => [], steering: () => ({ refresh: () => {} }) },
-                        scheduler: { poke: () => {} },
-                        approvals: { refresh: async () => answers[reads++] },
-                    },
-                    pulls,
-                    'room-invites',
-                    () => {},
-                    (id) => {
-                        cleared.push(id);
-                    },
-                ),
-            now: () => START + 1_000_000,
-        });
-        await drain.drain();
-        await new Promise((resolve) => setTimeout(resolve, 0));
-        expect(cleared).toEqual([]);
-        await drain.drain();
-        await new Promise((resolve) => setTimeout(resolve, 0));
-        expect(cleared).toEqual(['x']);
-        await drain.drain();
-        await new Promise((resolve) => setTimeout(resolve, 0));
-        expect(reads).toBe(2);
-        expect(cleared).toEqual(['x']);
-    });
-
-    it('keeps the id when the clearing fails, and tries again', async () => {
-        const scope = {
-            histories: {
-                held: () => [],
-                history: () => ({ pull: async () => {} }),
-                preload: async () => ({ pull: async () => {} }),
-            },
-            steering: { held: () => [], steering: () => ({ refresh: () => {} }) },
-            scheduler: { poke: () => {} },
-            approvals: { refresh: async () => ({ status: 'denied' }) },
-        };
-        const pulls = { conversations: [], shell: false, invites: false, approvals: ['x'] };
-        expect(
-            await applyInboxPulls(
-                scope,
-                pulls,
-                'room-invites',
-                () => {},
-                () => false,
-            ),
-        ).toEqual(['x']);
-        expect(
-            await applyInboxPulls(
-                scope,
-                pulls,
-                'room-invites',
-                () => {},
-                () => true,
-            ),
-        ).toEqual([]);
     });
 });
 
