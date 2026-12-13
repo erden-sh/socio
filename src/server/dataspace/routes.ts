@@ -894,6 +894,14 @@ export function dataRoutes(
         `${pluginsPath}/:pluginId`,
         handle((c) => space.unsharePluginPage(c.get('user').id, param(c, 'id'), param(c, 'pluginId'))),
     );
+    // The datasets a plugin page's `request-dataset` picker offers (step
+    // 15f): those the PUT above would share for this person, nothing else.
+    const shareablePath = '/data/plugins/:pluginId/shareable-datasets';
+    app.use(shareablePath, userOnly, requireFlag(platform.flags, 'dashboards'));
+    app.get(
+        shareablePath,
+        handle((c) => space.pluginShareable(c.get('user').id, param(c, 'pluginId'))),
+    );
 
     // Dataset views (CB-451, table layout): saved views of a table, shared
     // and personal, their drafts, and their rows by keyset with signed

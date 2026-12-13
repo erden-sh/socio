@@ -66,3 +66,23 @@ export interface DatasetPluginSharing {
     /** The person's own grants of this dataset, oldest first. Nobody else's are shown. */
     grants: DatasetPluginGrant[];
 }
+
+/**
+ * The datasets a person may share with a plugin's pages now (step 15f,
+ * `GET /api/data/plugins/:pluginId/shareable-datasets`), for the picker a
+ * page's `request-dataset` opens: exactly those where `PUT
+ * …/datasets/:id/plugins/:pluginId` would share.
+ */
+export const pluginShareableDatasetsPath = (pluginId: string) =>
+    `/data/plugins/${encodeURIComponent(pluginId)}/shareable-datasets`;
+
+/** One dataset the person may share with the plugin. */
+export interface ShareableDataset {
+    id: string;
+    name: string;
+}
+
+export interface PluginShareableDatasets {
+    /** The datasets the person reads, in the order their dataset list shows them. */
+    datasets: ShareableDataset[];
+}

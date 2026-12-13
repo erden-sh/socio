@@ -134,6 +134,22 @@ try {
 }
 ```
 
+To ask the person for a dataset of theirs, `requestDataset` opens a
+picker the workspace draws, listing only the datasets the person may
+share. Nothing is shared unless they pick one; the share is read-only and
+they can stop it from the dataset's page. It resolves with `{ id, name }`,
+or `null` when the person cancels; see docs/PLUGINS.md, "Asking for a
+dataset".
+
+```tsx
+import { requestDataset } from '@socio/plugin-ui';
+
+const picked = await requestDataset({ need: 'Charts read the dataset you pick.' });
+if (picked) {
+    const result = await queryHost({ kind: 'spec', spec: { ...spec, source: { dataset: picked.id, table } } });
+}
+```
+
 A whole dashboard is one component: `Dashboard` from
 `@socio/plugin-ui/blocks` runs a dashboard definition (the format the
 workspace's Dashboards page saves) through `queryHost` and draws it with
