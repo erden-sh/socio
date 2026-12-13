@@ -1,18 +1,19 @@
-import { BarChart3, CalendarDays, ChevronRight, Search, Send } from 'lucide-react';
+import { ChevronRight, Search } from 'lucide-react';
 /**
- * Plugins catalog layout adapted from calcom/cal.diy (MIT),
- * apps/web/modules/apps and packages/app-store: category cards, Popular
- * and Recently added rows, an app detail page, and an Installed tab.
+ * Extensions catalog layout adapted from calcom/cal.diy (MIT),
+ * apps/web/modules/apps and packages/app-store: app cards, an app detail
+ * page, and an Installed tab.
  * Copyright (c) Cal.com, Inc.
  *
  * Empty states borrow the spacing and type of satnaing/shadcn-admin (MIT).
  * Copyright (c) Sat Naing.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 
 import { useTranslation } from '@socio/i18n/react';
-import { AppCard, AppDetail, CatalogEmpty, CategoryCard, ScreenshotFrame } from '@socio/plugin-ui';
+import { AppCard, AppDetail, CatalogEmpty, ScreenshotFrame } from '@socio/plugin-ui';
+import { compareText } from '@socio/shared/locale';
 import { MODULE_IDS } from '@socio/shared/modules';
 import type { PluginBindingPlan } from '@socio/shared/plugins/bindings';
 import { OPEN_ANY_HTTPS_SCOPE } from '@socio/shared/plugins/plugins';
@@ -41,36 +42,6 @@ import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 
-/** The featured categories; their names are plugins.catalog's (`categories.<id>`). */
-const CATEGORIES: {
-    id: 'scheduling' | 'publishing' | 'analytics';
-    className: string;
-    icon: typeof CalendarDays;
-    match: (plugin: CatalogRow) => boolean;
-}[] = [
-    {
-        id: 'scheduling',
-        className: 'from-emerald-900 via-teal-800 to-slate-900',
-        icon: CalendarDays,
-        match: (plugin) =>
-            plugin.permissions.some((item) => item.startsWith('social') || item.startsWith('calendar')) ||
-            plugin.id === 'social-strategy' ||
-            plugin.id === 'calendar',
-    },
-    {
-        id: 'publishing',
-        className: 'from-indigo-900 via-blue-800 to-slate-900',
-        icon: Send,
-        match: () => false,
-    },
-    {
-        id: 'analytics',
-        className: 'from-rose-900 via-orange-800 to-slate-900',
-        icon: BarChart3,
-        match: () => false,
-    },
-];
-
 /**
  * `/plugins`: this instance's catalog and the services an admin has
  * installed. The catalog is empty until `PLUGIN_CATALOGS` names something.
@@ -88,7 +59,6 @@ export function PluginsPage() {
     const navigate = useNavigate();
     const [data, setData] = useState<PluginList>();
     const [query, setQuery] = useState('');
-    const [category, setCategory] = useState<string>();
     const tab = params.get('tab') === 'installed' ? 'installed' : 'discover';
     const appId = params.get('app') ?? '';
     const load = useCallback(
@@ -154,21 +124,15 @@ export function PluginsPage() {
     };
     const detail = data?.catalog.find((row) => row.id === appId);
     const needle = query.trim().toLowerCase();
-    const visible = useMemo(() => {
-        const rows = data?.catalog ?? [];
-        return rows.filter((row) => {
-            if (category) {
-                const group = CATEGORIES.find((item) => item.id === category);
-                if (group && !group.match(row)) {
-                    return false;
-                }
-            }
-            if (!needle) {
-                return true;
-            }
-            return `${row.name} ${row.description} ${row.author}`.toLowerCase().includes(needle);
-        });
-    }, [data, category, needle]);
+    /**
+     * The catalog as Discover lists it: what the search matches, installed
+     * first, then by name in the reader's language. It is sorted at each
+     * render, not memoized: compareText reads the active locale, so a
+     * language change (which renders the page again) sorts it again.
+     */
+    const visible = (data?.catalog ?? [])
+        .filter((row) => !needle || `${row.name} ${row.description} ${row.author}`.toLowerCase().includes(needle))
+        .sort((a, b) => Number(b.installed) - Number(a.installed) || compareText(a.name, b.name));
 
     return (
         <WorkspacePage
@@ -224,13 +188,7 @@ export function PluginsPage() {
                     catalogIds={catalogIds}
                 />
             ) : (
-                <Discover
-                    catalog={data.catalog}
-                    visible={visible}
-                    category={category}
-                    onCategory={setCategory}
-                    onOpen={openApp}
-                />
+                <Discover catalog={data.catalog} visible={visible} onOpen={openApp} />
             )}
             {binding && (
                 <PluginInstallDialog
@@ -250,17 +208,19 @@ export function PluginsPage() {
     );
 }
 
+/**
+ * The Discover tab: one grid of everything this instance's catalog offers,
+ * as the search narrows it, installed first and then by name. Categories
+ * and a public registry come later, from Socio Cloud.
+ */
 function Discover({
     catalog,
     visible,
-    category,
-    onCategory,
     onOpen,
 }: {
     catalog: CatalogRow[];
+    /** The catalog's rows the search matches, in order. */
     visible: CatalogRow[];
-    category?: string;
-    onCategory: (id?: string) => void;
     onOpen: (id: string) => void;
 }) {
     const { t } = useTranslation(['plugins.catalog']);
@@ -272,88 +232,37 @@ function Discover({
             />
         );
     }
-    const popular = [...visible].sort((a, b) => Number(b.installed) - Number(a.installed));
-    const recent = [...visible].reverse();
-    return (
-        <div className="grid gap-8">
-            <section className="grid gap-3" aria-label={t('plugins.catalog:featured')}>
-                <h2 className="text-sm font-medium">{t('plugins.catalog:featured')}</h2>
-                <div className="grid gap-3 sm:grid-cols-3">
-                    {CATEGORIES.map((item) => {
-                        const count = catalog.filter((row) => item.match(row)).length;
-                        const selected = category === item.id;
-                        return (
-                            <CategoryCard
-                                key={item.id}
-                                name={t(`plugins.catalog:categories.${item.id}`)}
-                                detail={t('plugins.catalog:category-count', { count })}
-                                icon={item.icon}
-                                className={item.className}
-                                selected={selected}
-                                onClick={() => onCategory(selected ? undefined : item.id)}
-                            />
-                        );
-                    })}
-                </div>
-            </section>
-            <AppRow
-                id="popular"
-                title={t('plugins.catalog:popular')}
-                rows={popular}
-                onOpen={onOpen}
-                slot="plugin-catalog"
-            />
-            <AppRow id="recent" title={t('plugins.catalog:recent')} rows={recent} onOpen={onOpen} />
-        </div>
-    );
-}
-
-function AppRow({
-    id,
-    title,
-    rows,
-    onOpen,
-    slot,
-}: {
-    /** Which row, for its cards' keys. */
-    id: string;
-    title: string;
-    rows: CatalogRow[];
-    onOpen: (id: string) => void;
-    slot?: string;
-}) {
-    const { t } = useTranslation(['plugins.catalog']);
+    if (visible.length === 0) {
+        return (
+            <CatalogEmpty title={t('plugins.catalog:empty-view.title')} body={t('plugins.catalog:empty-view.body')} />
+        );
+    }
     const labels = {
         installed: t('plugins.catalog:card.installed'),
         notInstalled: t('plugins.catalog:card.not-installed'),
         details: t('plugins.catalog:card.details'),
     };
     return (
-        <section className="grid gap-3" data-slot={slot}>
-            <h2 className="text-sm font-medium">{title}</h2>
-            {rows.length === 0 ? (
-                <CatalogEmpty
-                    title={t('plugins.catalog:empty-view.title')}
-                    body={t('plugins.catalog:empty-view.body')}
-                />
-            ) : (
-                <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-                    {rows.map((plugin) => (
-                        <AppCard
-                            key={`${id}-${plugin.id}`}
-                            name={plugin.name}
-                            author={plugin.author}
-                            version={plugin.version}
-                            description={plugin.description}
-                            installed={plugin.installed}
-                            icon={<PluginMark id={plugin.id} />}
-                            onOpen={() => onOpen(plugin.id)}
-                            labels={labels}
-                        />
-                    ))}
-                </div>
-            )}
-        </section>
+        <ul
+            className="grid gap-3 md:grid-cols-2 xl:grid-cols-3"
+            aria-label={t('plugins.catalog:list-label')}
+            data-slot="plugin-catalog"
+        >
+            {visible.map((plugin) => (
+                <li key={plugin.id} className="grid">
+                    <AppCard
+                        name={plugin.name}
+                        author={plugin.author}
+                        version={plugin.version}
+                        description={plugin.description}
+                        installed={plugin.installed}
+                        icon={<PluginMark id={plugin.id} />}
+                        onOpen={() => onOpen(plugin.id)}
+                        labels={labels}
+                    />
+                </li>
+            ))}
+        </ul>
     );
 }
 

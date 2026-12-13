@@ -36,6 +36,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 ### Changed
 
 - **Plugins are now called Extensions.** The sidebar, the Extensions page and an extension's admin page, its settings, dialogs and messages, Settings, the help center, issue components (**All extensions**), the connected agents' consent screen and the phone app say Extensions. Nothing else changes: addresses (`/plugins`), the API, `PLUGIN_*` settings, manifests and the `@socio/plugin-ui` package keep their names, and so do the server's API error messages.
+- **Extensions → Discover is one list.** It shows everything this instance's catalog offers once, installed extensions first and then by name, each with its install state and **Details**, and the search narrows it. The featured category cards (Scheduling, Publishing, Analytics) and the repeated Popular and Recently added rows are gone, and so is `CategoryCard` from `@socio/plugin-ui`, which nothing else used.
 - Settings → General → The Socio app on phones no longer shows the **Require the app lock** switch, until the Socio app enforces the lock. Nothing else changes: a workspace that turned it on keeps it, `AUTH_APP_LOCK` and `PATCH /api/settings` `appPolicy.appLock` still set it, and the workspace manifest still gives it to the app.
 
 ### Fixed

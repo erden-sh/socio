@@ -681,7 +681,7 @@
     },
     "plugins.catalog": {
         "label": "Extensions · Extensions page",
-        "where": "The admin-only Extensions page: the catalog of extensions to install with its search, categories and rows, an extension's details with its permissions and Install or Manage, and the Installed tab listing what is installed."
+        "where": "The admin-only Extensions page: the catalog of extensions to install, one list with its search, an extension's details with its permissions and Install or Manage, and the Installed tab listing what is installed."
     },
     "plugins.dialogs": {
         "label": "Extensions · Update and uninstall dialogs",
