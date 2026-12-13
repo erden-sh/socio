@@ -336,21 +336,21 @@ If the frame does not post `ready` within about 8 seconds, or posts `embed-refus
 
 Messages are `{ v: 1, source, type, … }`.
 
-| Direction     | `source`       | `type`          |                                                                                                                                                       |
-| ------------- | -------------- | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Plugin → host | `socio-plugin` | `ready`         | The frame painted.                                                                                                                                    |
-| Plugin → host | `socio-plugin` | `resize`        | `height` in pixels.                                                                                                                                   |
-| Plugin → host | `socio-plugin` | `open`          | `url` is one the plugin's `bridge.open` allows (opened in a new tab), or with `bridge.openAnyHttps` any https URL (opened after the person confirms). |
-| Plugin → host | `socio-plugin` | `embed-refused` | The host shows the new-tab fallback.                                                                                                                  |
-| Plugin → host | `socio-plugin` | `open-settings` | `path`, one of `PLUGIN_SETTINGS_PATHS`: the workspace goes to that settings page in the same tab, whoever is looking (the page decides access).       |
-| Plugin → host | `socio-plugin` | `route`         | `path`, `query`, `hash`: where the app is. The address follows (replace).                                                                             |
-| Plugin → host | `socio-plugin` | `navigate`      | `path` (`/path?query#hash`) and `replace`. The address becomes that route.                                                                            |
-| Host → plugin | `socio-host`   | `theme`         | `theme` is `light` or `dark`, and `pluginId`.                                                                                                         |
-| Host → plugin | `socio-host`   | `palette`       | `themeId`, the workspace's palette for the person (`socio`, `erden`, `plum`, …), and `pluginId`. Always right after `theme`.                          |
-| Host → plugin | `socio-host`   | `go-to`         | `path`, `query`, `hash`. The workspace's address moved; the app goes there.                                                                           |
-| Plugin → host | `socio-plugin` | `query`         | `id` (letters, digits, `-`, `_`, at most 64) and `body`, an object: a read of workspace data for the person (`bridge.query`).                         |
-| Host → plugin | `socio-host`   | `result`        | `id` and `result`, the query route's answer.                                                                                                          |
-| Host → plugin | `socio-host`   | `error`         | `id`, `status`, `code` and `error` (English): the route's refusal, or the bridge's own.                                                               |
+| Direction     | `source`       | `type`            |                                                                                                                                                       |
+| ------------- | -------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Plugin → host | `socio-plugin` | `ready`           | The frame painted.                                                                                                                                    |
+| Plugin → host | `socio-plugin` | `resize`          | `height` in pixels.                                                                                                                                   |
+| Plugin → host | `socio-plugin` | `open`            | `url` is one the plugin's `bridge.open` allows (opened in a new tab), or with `bridge.openAnyHttps` any https URL (opened after the person confirms). |
+| Plugin → host | `socio-plugin` | `embed-refused`   | The host shows the new-tab fallback.                                                                                                                  |
+| Plugin → host | `socio-plugin` | `open-settings`   | `path`, one of `PLUGIN_SETTINGS_PATHS`: the workspace goes to that settings page in the same tab, whoever is looking (the page decides access).       |
+| Plugin → host | `socio-plugin` | `route`           | `path`, `query`, `hash`: where the app is. The address follows (replace).                                                                             |
+| Plugin → host | `socio-plugin` | `navigate`        | `path` (`/path?query#hash`) and `replace`. The address becomes that route.                                                                            |
+| Host → plugin | `socio-host`   | `theme`           | `theme` is `light` or `dark`, and `pluginId`.                                                                                                         |
+| Host → plugin | `socio-host`   | `palette`         | `themeId`, the workspace's palette for the person (`socio`, `erden`, `plum`, …), and `pluginId`. Always right after `theme`.                          |
+| Host → plugin | `socio-host`   | `go-to`           | `path`, `query`, `hash`. The workspace's address moved; the app goes there.                                                                           |
+| Plugin → host | `socio-plugin` | `query`           | `id` (letters, digits, `-`, `_`, at most 64) and `body`, an object: a read of workspace data for the person (`bridge.query`).                         |
+| Host → plugin | `socio-host`   | `result`          | `id` and `result`, the query route's answer.                                                                                                          |
+| Host → plugin | `socio-host`   | `error`           | `id`, `status`, `code` and `error` (English): the route's refusal, or the bridge's own.                                                               |
 | Plugin → host | `socio-plugin` | `request-dataset` | `id` (as a query's) and an optional `need`: asks the person to share one of their datasets, read-only (`bridge.query`).                               |
 | Host → plugin | `socio-host`   | `dataset`         | `id` and `dataset`, `{ id, name }`: the dataset the person picked, now shared with the plugin.                                                        |
 | Host → plugin | `socio-host`   | `dataset-refused` | `id`, `code` and `error` (English): the person canceled (`bridge.dataset_canceled`), or the bridge refused.                                           |

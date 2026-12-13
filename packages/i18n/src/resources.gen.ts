@@ -10560,7 +10560,7 @@ export interface EnglishResources {
             need: '{{plugin}} says:';
             list: 'Your datasets';
             loading: 'Loading your datasets…';
-            empty: 'You have no datasets you can share with this plugin.';
+            empty: 'You have no datasets you can share with this extension.';
             'load-failed': 'Could not load your datasets.';
             'share-failed': 'Could not share the dataset.';
             cancel: 'Cancel';
