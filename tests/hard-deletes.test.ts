@@ -60,11 +60,6 @@ const TABLES: Record<string, string> = {
     plugin_release_notes: 'copies of a plugin manifest’s notes, beyond 50 versions or after uninstall (CB-527)',
     plugin_release_state: 'the version a plugin’s notes were read for, after uninstall (CB-527)',
     plugin_release_seen: 'read markers of people who can no longer open the plugin (CB-527)',
-    // The calendar plugin (CB-254): deleting an event is the person's own
-    // choice (canceling keeps it, with its status); a feed token is a hashed
-    // secret that a new link or turning it off replaces.
-    calendar_events: 'an event its creator or an admin deleted; cancelled ones stay',
-    calendar_feeds: 'hashed subscription tokens, replaced or turned off',
     telegram_link_codes: 'one-time secrets',
     telegram_room_codes: 'one-time secrets (CB-214)',
     // CB-216: a queued message's picked mentions go with its cancel or once

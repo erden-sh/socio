@@ -8,6 +8,7 @@ import {
     mcpResource,
     oauthScopes,
 } from '@socio/foundation/agents/oauth';
+import { RETIRED_PLUGIN_SCOPES } from '@socio/shared/agents/scopes';
 
 import { redirectUriMatches } from './cimd.js';
 import type { CimdShape, ClientMetadata } from './contract.js';
@@ -108,8 +109,15 @@ export function agentOAuthOptions({
     /** Per-plugin scopes this instance offers (CB-254). */
     pluginScopes?: readonly string[];
 }): OAuthOptions<Scope[]> {
+    const offered = oauthScopes(pluginScopes);
+    const retired = RETIRED_PLUGIN_SCOPES.filter((scope) => !offered.includes(scope));
     return {
-        scopes: oauthScopes(pluginScopes),
+        // Removed plugins' scopes stay known, so a client registered (or
+        // registered again) keeps them and grants that carry them still
+        // refresh; they aren't advertised, and consent never grants them.
+        scopes: [...offered, ...retired],
+        clientRegistrationAllowedScopes: retired,
+        advertisedMetadata: { scopes_supported: offered },
         grantTypes: ['authorization_code', 'refresh_token'],
         loginPage: CONTINUE_PATH,
         consentPage: CONSENT_PATH,

@@ -21,7 +21,6 @@ const DIRS = [
 const SAFE: Record<string, string> = {
     'packages/client/src/modules/operations/format.ts': 'keyed by activeLocale(), zone and shape',
     'packages/shared/src/dataset-views/format.ts': 'keyed by the locale it is given',
-    'packages/shared/src/calendar.ts': 'en-US, to read a zoned date into parts',
     'packages/shared/src/operations/operations.ts': 'en-US, to read a zoned date into parts',
     'src/server/schedules/cadence.ts': 'en-US, to read a zoned date into parts',
     'packages/shared/src/locale.ts': 'one instance per locale (perLocale)',

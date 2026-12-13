@@ -12,8 +12,6 @@
     "permissions": {
         "social-read": "Read planned posts and the reply queue",
         "social-write": "Edit planned posts and replies",
-        "calendar-read": "Read calendar events",
-        "calendar-write": "Add, change and delete calendar events",
         "person-read": "See who is using it: their name, role and time zone (signed by Socio)"
     },
     "audience": {

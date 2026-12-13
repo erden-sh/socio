@@ -169,8 +169,6 @@ export interface PluginList {
 const PERMISSIONS = {
     'social:read': 'social-read',
     'social:write': 'social-write',
-    'calendar:read': 'calendar-read',
-    'calendar:write': 'calendar-write',
     'person:read': 'person-read',
 } as const;
 
@@ -255,7 +253,7 @@ export function usePluginWords() {
 }
 
 export function PluginMark({ id, large }: { id: string; large?: boolean }) {
-    const Icon = id === 'social-strategy' || id === 'calendar' ? CalendarDays : Puzzle;
+    const Icon = id === 'social-strategy' ? CalendarDays : Puzzle;
     return (
         <div
             className={cn(

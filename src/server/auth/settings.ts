@@ -51,7 +51,7 @@ export interface BetterAuthSettings {
      */
     firstAdmin?: { email: string; link?: string; envName: 'AUTH_FIRST_ADMIN' | 'AUTH_OPERATOR' };
     /**
-     * One plugin's own connected-agent scopes (`plugins:calendar:write`,
+     * One plugin's own connected-agent scopes (`plugins:social-strategy:write`,
      * CB-254), from this instance's plugin catalog, with their plain words.
      */
     pluginScopes?: { scopes: readonly string[]; labels: Record<string, string> };

@@ -11,7 +11,7 @@
     "additions.egress": "One addition: the extension's service may reach a new host ({{host}}, a domain name).",
     "additions.egress-setting": "One addition: it may reach the host a setting names. {{field}} is the setting's technical name, {{host}} the host it names now.",
     "additions.egress-setting-any": "One addition: it may reach whatever host an admin enters in a setting. {{field}} is the setting's technical name.",
-    "additions.permission": "One addition: a new permission. {{permission}} is its technical name, like calendar:read.",
+    "additions.permission": "One addition: a new permission. {{permission}} is its technical name, like social:read.",
     "additions.bridge-open": "One addition: the extension may ask the workspace to open a link. {{url}} is the link.",
     "additions.bridge-open-any-https": "One addition: it may ask to open any https link, each one confirmed by the person. https is a protocol; keep it.",
     "additions.embed": "One addition: it now shows inside the workspace, in a frame.",

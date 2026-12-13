@@ -284,7 +284,7 @@ socio:Plugin
     a owl:Class ;
     rdfs:subClassOf prov:Entity ;
     rdfs:label "plugin" ;
-    skos:definition "A feature an admin installs from the workspace's catalog, either as its own service or bundled into Socio, such as the calendar." ;
+    skos:definition "A feature an admin installs from the workspace's catalog, either as its own service or bundled into Socio, such as the social planner." ;
     socio:module <https://socio.sh/ontology/domain> .
 
 socio:MiniApp

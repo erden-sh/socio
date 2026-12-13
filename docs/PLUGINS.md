@@ -7,7 +7,7 @@ A plugin is a feature an admin installs on one Socio instance. It runs in one of
 
 Nothing is installed by default. An instance offers what its catalog lists (below), and an admin installs from that.
 
-The plugins are the social planner (`social-strategy`, a service; it plans X posts and never posts them) and the calendar (`calendar`, bundled; see [Calendar](#calendar)).
+The plugin this build ships is the social planner (`social-strategy`, a service; it plans X posts and never posts them). The calendar (`calendar`, bundled, CB-254) was removed: dataset views' calendar layout replaces it. See [The removed calendar](#the-removed-calendar).
 
 ## What already existed
 
@@ -237,8 +237,8 @@ The audience applies to all of a plugin's doors: the sidebar and `GET /api/works
 Socio access (CB-232, behind the **Socios use apps for you** flag, `socio-actor-access`, in development and off) treats a plugin like an app, with the audience `plugin:<id>`, and adds no permission system of its own. Three things decide what a socio may do in a plugin for a person, and each is the one the rest of this page describes:
 
 - **Who may use the plugin** is the install's audience. It is the `plugin:<id>` audience policy's `personMay`, read from the database on every check, so a change on the other runtime of a deploy counts at once.
-- **What the plugin does** is its action set: a bundled plugin's tools (only those whose permission the install granted), or a service plugin's `delegation.actions`. A tool's tier comes from its permission by the same rule as a connected agent's per-plugin scope: `<area>:read` reads, anything else writes. So `app:read` on `plugin:calendar` covers exactly what `plugins:calendar:read` covers. The action set's hash is the policy version: a build or manifest that changes it suspends older grants until the person approves again.
-- **What the person allowed** is the socio's grant: `request_app_access` names a plugin by name or as `plugin:<id>`, and the person decides on the same card as for an app ("Calendar, installed in your workspace"). Read may skip the card only by the person's own opt-in for that socio; write always waits for them.
+- **What the plugin does** is its action set: a bundled plugin's tools (only those whose permission the install granted), or a service plugin's `delegation.actions`. A tool's tier comes from its permission by the same rule as a connected agent's per-plugin scope: `<area>:read` reads, anything else writes. So `app:read` on `plugin:<id>` covers exactly what `plugins:<id>:read` covers. The action set's hash is the policy version: a build or manifest that changes it suspends older grants until the person approves again.
+- **What the person allowed** is the socio's grant: `request_app_access` names a plugin by name or as `plugin:<id>`, and the person decides on the same card as for an app ("Social strategy, installed in your workspace"). Read may skip the card only by the person's own opt-in for that socio; write always waits for them.
 
 With the flag on for a person, a socio's call of a bundled plugin's tool needs a live grant of that person, that socio and that conversation for the plugin that covers the tool's tier; the grant comes from the turn, never from the model. Every refusal is recorded in Socio access's audit. With the flag off, socios use plugin tools as the person, as before. A service plugin is opened by a socio only through the app browser, and only when its manifest declares `delegation` (it verifies the envelope with `@socio/app-sdk`, `appId: plugin:<id>`); a bundled plugin has nothing on the apps host, so a socio uses its tools instead.
 
@@ -545,9 +545,9 @@ A plugin's tests run against the real data API rules through the data test harne
 
 ## MCP tools
 
-Tools are registered on `/mcp` only when the plugin is installed and enabled, the person is in its audience, the install granted the tool's permission, and the connection's OAuth grant has a matching scope. Each plugin has its own scopes: a `<area>:read` permission needs `plugins:<id>:read` and any other `plugins:<id>:write` (`pluginScope`), so a person can consent to one plugin's tools without every plugin's. The legacy `plugins:read` and `plugins:write` (v0.22.0) cover only the plugins that existed when they shipped, `LEGACY_SCOPE_PLUGINS` (the social planner), so grants from then keep working for it; they never cover a plugin added since. Every other plugin, the calendar included, needs its own scopes. A read-only connection gets only the list tools. `/mcp` refuses a `tools/call` outside the granted scopes with `403 insufficient_scope` (naming the plugin's own scope) before any tool runs, as it does for the built-in tools.
+Tools are registered on `/mcp` only when the plugin is installed and enabled, the person is in its audience, the install granted the tool's permission, and the connection's OAuth grant has a matching scope. Each plugin has its own scopes: a `<area>:read` permission needs `plugins:<id>:read` and any other `plugins:<id>:write` (`pluginScope`), so a person can consent to one plugin's tools without every plugin's. The legacy `plugins:read` and `plugins:write` (v0.22.0) cover only the plugins that existed when they shipped, `LEGACY_SCOPE_PLUGINS` (the social planner), so grants from then keep working for it; they never cover a plugin added since. Every other plugin needs its own scopes. A read-only connection gets only the list tools. `/mcp` refuses a `tools/call` outside the granted scopes with `403 insufficient_scope` (naming the plugin's own scope) before any tool runs, as it does for the built-in tools.
 
-The authorization server offers the per-plugin scopes of this instance's catalog (fixed at boot), lists them in `scopes_supported`, and the consent screen names them after the plugin ("Add and change data in the Calendar plugin, if you may use it"). Existing connections do not gain them; the client asks for them and the person approves them on the consent screen.
+The authorization server offers the per-plugin scopes of this instance's catalog (fixed at boot), lists them in `scopes_supported`, and the consent screen names them after the plugin ("Add and change data in the Social strategy plugin, if you may use it"). Existing connections do not gain them; the client asks for them and the person approves them on the consent screen.
 
 A plugin tool cannot take a built-in tool's name. Each call checks the install and the audience again, so a grant outlives neither an uninstall nor a narrowed audience.
 
@@ -570,23 +570,21 @@ The planner contributes, and none of them post to X:
 
 Install grants the whole `permissions` list. There is no partial grant in this version.
 
-The calendar contributes `list_events` (`calendar:read`), `create_event`, `update_event` and `delete_event` (`calendar:write`); see [Calendar](#calendar).
-
 ## Catalogs
 
-An instance offers exactly what `PLUGIN_CATALOGS` lists, and nothing else (CB-371). No plugin is offered just because this build ships it: the bundled plugins, the calendar included, are catalog entries like any other. Unset, empty or `off`, the catalog is empty. Offering is not installing; nothing runs until an admin installs it. Entries, comma-separated:
+An instance offers exactly what `PLUGIN_CATALOGS` lists, and nothing else (CB-371). No plugin is offered just because this build ships it: the bundled plugins are catalog entries like any other. Unset, empty or `off`, the catalog is empty. Offering is not installing; nothing runs until an admin installs it. Entries, comma-separated:
 
-- `bundled:<id>` — a plugin shipped in this build. Unknown ids refuse to boot.
+- `bundled:<id>` — a plugin shipped in this build. Unknown ids refuse to boot, except a removed plugin's (`calendar`), which is ignored with one warning.
 - `file:<path>` — a JSON file `{ "plugins": [ PluginManifest, … ] }` on the server. No URL is fetched.
-- `-bundled:<id>` — accepted for compatibility: it stopped the calendar's default offer before CB-371. Since nothing is offered unless listed, it now takes nothing away; drop it from your settings when convenient. Unknown ids still refuse to boot, and listing an id as both `bundled:<id>` and `-bundled:<id>` still refuses to boot, since it is contradictory.
+- `-bundled:<id>` — accepted for compatibility: it stopped the calendar's default offer before CB-371. Since nothing is offered unless listed, it now takes nothing away; drop it from your settings when convenient. Unknown ids still refuse to boot (a removed plugin's is ignored, as above), and listing an id as both `bundled:<id>` and `-bundled:<id>` still refuses to boot, since it is contradictory.
 
-The bundled ids today are `calendar` and `social-strategy`. For example, `PLUGIN_CATALOGS=bundled:calendar,file:/run/catalog.json` offers the calendar and the file's plugins.
+The bundled id today is `social-strategy`. For example, `PLUGIN_CATALOGS=bundled:social-strategy,file:/run/catalog.json` offers the planner and the file's plugins.
 
-**Upgrading from a release that offered the calendar by default (v0.39.0 and earlier).** The calendar used to be offered on every instance without `PLUGIN_CATALOGS`. To keep offering it, add `bundled:calendar` to the instance's `PLUGIN_CATALOGS` (`PLUGIN_CATALOGS=bundled:calendar` if it was unset). An installed calendar keeps working either way: see below.
+**The removed calendar in `PLUGIN_CATALOGS`.** `bundled:calendar` and `-bundled:calendar` still boot: Socio logs one warning ("the calendar plugin was removed from Socio. It is ignored; drop it from PLUGIN_CATALOGS") and offers nothing for them. Drop them from your settings.
 
-An exclusion only stops the offer; it never uninstalls anything or deletes data. A plugin already installed when its offer is removed (by `-bundled:<id>`, `off`, or a file entry taken out) stays installed and keeps working, in the state it was in: enabled or disabled, with its audience, settings, tools and data. **Plugins → Installed** shows it marked "no longer in the catalog", and an admin can still disable it or uninstall it there. Uninstall keeps its data, as always. Once uninstalled, it cannot be installed again until the catalog offers it again. Connected-agent scopes come from the catalog at boot, so while a plugin is not offered a new connection cannot be granted its scopes; socios keep its tools. The calendar is the exception: every instance offered it before CB-371, so an installed copy may run anywhere without `bundled:calendar`, and its scopes (`plugins:calendar:read`, `plugins:calendar:write`) stay listed on every instance. On an instance without it installed they grant nothing.
+An exclusion only stops the offer; it never uninstalls anything or deletes data. A plugin already installed when its offer is removed (by `-bundled:<id>`, `off`, or a file entry taken out) stays installed and keeps working, in the state it was in: enabled or disabled, with its audience, settings, tools and data. **Plugins → Installed** shows it marked "no longer in the catalog", and an admin can still disable it or uninstall it there. Uninstall keeps its data, as always. Once uninstalled, it cannot be installed again until the catalog offers it again. Connected-agent scopes come from the catalog at boot, so while a plugin is not offered a new connection cannot be granted its scopes; socios keep its tools.
 
-Two operator settings say where a catalog set in `PLUGIN_CATALOGS` may be used (`bundled:calendar` is a catalog too; an exclusion adds nothing, so a `PLUGIN_CATALOGS` of only `-bundled:` entries is allowed on any host). `PLUGIN_CATALOG_HOSTS` lists the public hosts (from `APP_ORIGIN`, or `HOST`) that may offer one; unset, it is this instance's own host, so it adds no restriction. `PLUGIN_CATALOG_DENY_HOSTS` lists hosts that never may. When `PLUGIN_CATALOGS` is set on a host outside the first list or inside the second, Socio refuses to boot rather than offer plugins there. Pin `PLUGIN_CATALOG_HOSTS` to the instance a catalog is for, so a copy of that environment on another instance fails closed; put other instances' hosts in `PLUGIN_CATALOG_DENY_HOSTS` on their stacks as well. These are boot-time environment settings, not admin settings: an admin of the instance they protect must not be able to turn them off.
+Two operator settings say where a catalog set in `PLUGIN_CATALOGS` may be used (`bundled:<id>` is a catalog too; an exclusion adds nothing, so a `PLUGIN_CATALOGS` of only `-bundled:` entries is allowed on any host). `PLUGIN_CATALOG_HOSTS` lists the public hosts (from `APP_ORIGIN`, or `HOST`) that may offer one; unset, it is this instance's own host, so it adds no restriction. `PLUGIN_CATALOG_DENY_HOSTS` lists hosts that never may. When `PLUGIN_CATALOGS` is set on a host outside the first list or inside the second, Socio refuses to boot rather than offer plugins there. Pin `PLUGIN_CATALOG_HOSTS` to the instance a catalog is for, so a copy of that environment on another instance fails closed; put other instances' hosts in `PLUGIN_CATALOG_DENY_HOSTS` on their stacks as well. These are boot-time environment settings, not admin settings: an admin of the instance they protect must not be able to turn them off.
 
 ## Enable the planner on one instance
 
@@ -634,7 +632,7 @@ To run more than one replica, the operator sets `service.replicas` in the manife
 
 ## Confirm it stays off elsewhere
 
-On an instance that does not set `PLUGIN_CATALOGS` (any other tenant's instance, a checkout with the variable unset), **Plugins** offers nothing, the calendar included. For the planner:
+On an instance that does not set `PLUGIN_CATALOGS` (any other tenant's instance, a checkout with the variable unset), **Plugins** offers nothing. For the planner:
 
 - **Extensions** does not list it. Install of `social-strategy` answers 404.
 - The sidebar has no Social strategy entry. `GET /api/workspace` has no plugin launcher entries.
@@ -643,37 +641,16 @@ On an instance that does not set `PLUGIN_CATALOGS` (any other tenant's instance,
 - The planner tables (`planned_posts`, `reply_queue`, `planner_voice`) are not created. They are migrated when that plugin is installed, not at boot.
 - The apps runtime is not given `APPS_RUNTIME_DOCKER=on` and does not mount the Docker socket, and the socket proxy is not deployed, so nothing can create a `socio-plugin-social-strategy` service.
 
-The Plugins nav item is visible to every admin even when the catalog is empty. That is the marketplace page. The planner itself is absent until that instance's catalog lists it and an admin installs it. The calendar is offered only where the catalog lists `bundled:calendar`.
+The Plugins nav item is visible to every admin even when the catalog is empty. That is the marketplace page. The planner itself is absent until that instance's catalog lists it and an admin installs it.
 
-## Calendar
+## The removed calendar
 
-A shared calendar (`calendar`, CB-254), bundled: it runs inside Socio and is offered where `PLUGIN_CATALOGS` lists `bundled:calendar` (CB-371; before that it was offered on every instance). It was built for a venue whose agent copies bookings from Notion, but nothing in it is specific to venues.
+The calendar (`calendar`, CB-254) was a bundled plugin: a shared calendar with week, month and agenda views, tools for agents and socios (`list_events`, `create_event`, `update_event`, `delete_event`), and private subscription links. It was removed; dataset views' calendar layout (a view of any dataset with a date field) replaces it.
 
-**Enable it.** The operator adds `bundled:calendar` to `PLUGIN_CATALOGS`; then an admin opens **Plugins** and installs **Calendar**. That is all: no image, secret, overlay or apps host. Its audience starts as `members`; switch it to admins on its page if only admins should see it. Optional settings on its page:
-
-| Setting    | Values                                                    | Default                                    |
-| ---------- | --------------------------------------------------------- | ------------------------------------------ |
-| `timeZone` | an IANA zone, such as `America/New_York`                  | empty: the workspace's (Operations), `UTC` |
-| `writers`  | `everyone` (everyone in the audience) or `admins`         | `everyone`                                 |
-| `editing`  | `own` (its creator and admins) or `everyone` (any writer) | `own`                                      |
-
-**Events.** Title, start and end, all-day, the IANA zone the times are in, location, description, status (`confirmed`, `tentative` for a hold, `cancelled`), visibility (`workspace`: everyone who can open the calendar; `private`: its creator only, admins included), source and source id, a link to the original, who created it and through what (the connected agent or socio), and who changed it last. Times are stored as UTC instants plus the wall-clock times and zone they were given, so 9:00 in New York stays 9:00 there across a clock change. A wall-clock time that a clock change skips is read with the offset before the change (an hour later); one that happens twice is the first.
-
-**Permissions.** Seeing: shared events, and your own private ones. Adding: the audience, or admins when `writers=admins`. Changing and deleting: the creator, admins (shared events only), or every writer when `editing=everyone`. Only an event's creator makes it private.
-
-**Dedupe.** An event created with `source` and `sourceId` (such as `notion` and the Notion page id) is unique on that pair. Creating it again updates the existing event with what the call sends (`outcome: updated`, or `unchanged`) when the person may change it, and is refused with 409 otherwise, without saying whose it is. A Notion page id is the same with or without dashes, in either case, or as its page URL. Two syncs racing on one page make one event (the unique index, in one write).
-
-**Tools.** `list_events` (a range, default today and the next six days, at most 400 days; filters by location, status, source and source id, text, or only your own), `create_event`, `update_event` (by id, or by source and source id; a new start without an end keeps the length; a new zone keeps the wall clock) and `delete_event`. Times are `YYYY-MM-DDTHH:mm` in `timeZone` (default: the calendar's zone, which every answer names), or ISO times with `Z` or an offset; all-day events take dates and their end is the last day. Connected agents need `plugins:calendar:read` / `plugins:calendar:write`; the legacy `plugins:read` / `plugins:write` do not cover the calendar. Socios need nothing more than their person's audience, and, once socio access is on for the person, their grant for the calendar (read for `list_events`, write for the rest).
-
-**Page.** `/plugins/calendar` in the workspace: week, month and agenda views from `@socio/plugin-ui`, a location filter, canceled events hidden unless shown, an event dialog, and drag to move. Times show in the calendar's zone.
-
-**Subscription feed.** Each person can make a private link (`/plugin-feeds/calendar/<token>.ics`) that a calendar app subscribes to. It shows the events that person can see, from 90 days back to 400 days ahead, timed events in UTC and all-day events as dates. Only the token's hash is stored; making a new link ends the old one, and the link stops answering when its person is deactivated, leaves the audience, or the plugin is disabled. Anyone with the link can read what it shows.
-
-**Data routes.** `GET /api/plugins/calendar/data/state?from=<ms>&to=<ms>`, `POST /events`, `PATCH /events/:id`, `DELETE /events/:id`, `POST /feed` and `DELETE /feed`, for the signed-in person, with the same rules as the tools.
-
-Its tables (`calendar_events`, `calendar_feeds`) are created on install, not at boot, and stay on uninstall.
-
-Not in this version: reminders, schedule hooks (a plugin cannot run work on a timer yet), recurring events, and a list of rooms as calendars (use `location`).
+- **Settings.** `bundled:calendar` and `-bundled:calendar` in `PLUGIN_CATALOGS` are ignored with one warning at boot (`RETIRED_BUNDLED_PLUGINS`), so an old value never stops a boot. Any other unknown bundled id still refuses to boot. Never reuse the id.
+- **Data.** Its tables (`calendar_events`, `calendar_feeds`) and its `schema_migrations` row stay where an install made them. Migrations only expand, so the previous release still runs on the database after a rollback. Boot logs that the database has a `calendar` migration this build doesn't know, and carries on. Nothing reads or writes the tables.
+- **An installed copy.** It has no page, tools or feed any more. **Plugins → Installed** still lists it, and an admin uninstalls it there; uninstall keeps the data, as always.
+- **Connected agents.** Its scopes (`plugins:calendar:read`, `plugins:calendar:write`) are no longer offered: not in `scopes_supported`, and the consent screen drops them from a new request. The authorization server still knows them (`RETIRED_PLUGIN_SCOPES`, as scopes a client registration may carry), so a grant approved before the removal keeps refreshing after its client's metadata is fetched again. They grant nothing.
 
 ## Writing another plugin
 

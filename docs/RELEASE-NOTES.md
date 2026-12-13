@@ -29,6 +29,10 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### Breaking
+
+- **The calendar extension is removed (CB-254).** Dataset views' calendar layout replaces it: keep events in a dataset and add a calendar view. Its page, tools (`list_events`, `create_event`, `update_event`, `delete_event`), subscription links and its `plugins:calendar:*` connected-agent scopes are gone. An instance that still has it installed lists it under **Extensions → Installed** with nothing to open; an admin uninstalls it there.
+
 ### New
 
 - **Approval requests on your phone (CB-114).** When a socio asks you to approve something and you aren't looking at the chat it asked in, your push devices get "<socio> needs your approval" with the request's one line, opening the request's page. Only you, the person who decides it, are told. Once you approve or deny it, anywhere, or it expires, a second push with the same tag says so, so the first one is replaced. Each request sends each of these once, across retries and restarts. The request's words follow your notification choice and the workspace's "Show message text in notifications" policy; Telegram keeps its own approval message.
@@ -50,6 +54,8 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 - **A plugin's first install no longer fails on a network Swarm hasn't finished creating.** Swarm reports a new overlay network with no driver for a moment after it creates it. The socket proxy kept that first answer for as long as it ran, so it refused to attach the plugin's network to the infra services ("Only an internal <prefix>-net-<id> overlay can be attached or detached.") on that install and on every retry until the proxy restarted. The proxy now keeps only a network lookup that names a driver, and forgets the lookups of a request it refused, so a retry asks the engine again. The apps runtime also waits, up to 10 seconds, for a new plugin network to report its driver before it attaches it. No setting, migration or image change is needed beyond the new images.
 
 ### Upgrading
+
+- **`PLUGIN_CATALOGS` with `bundled:calendar` or `-bundled:calendar` still boots.** Socio logs one warning and ignores the entry; drop it from your settings. Any other unknown bundled id still refuses to boot. Nothing is migrated: the calendar's tables (`calendar_events`, `calendar_feeds`) stay where an install made them, so the previous release still runs on the database after a rollback, and boot logs that the database has a `calendar` migration this build doesn't know.
 
 - **Notifications.** Notifications migration 3 (expand only) adds the `notification_approval_pushes` table and its index. No older build reads or writes it. The release before runs on both; no setting to apply.
 

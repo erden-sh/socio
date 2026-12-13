@@ -2,7 +2,6 @@ import type { DatabaseSync } from 'node:sqlite';
 
 import { migrate, type SchemaSet } from '@socio/data/migrate';
 
-import { calendarSchema } from './calendar/migrations.js';
 import { plannerSchema } from './planner/migrations.js';
 
 /**
@@ -10,10 +9,16 @@ import { plannerSchema } from './planner/migrations.js';
  * registry (`modules/index.ts`): an instance only has a plugin's tables once
  * an admin installs it. So these are the two places a schema is conditional:
  * boot brings the installed ones up to date, and an install makes its own.
+ *
+ * The removed calendar's tables (`calendar_events`, `calendar_feeds`) and its
+ * `schema_migrations` rows stay where an install made them: migrations only
+ * expand, so the previous build still runs on the database after a rollback.
+ * Boot reports the calendar's migration as one this build doesn't know.
+ *
+ * Mutable like `bundledPlugins`, so a test can register a plugin of its own.
  */
-const bundledPluginSchemas: Readonly<Record<string, SchemaSet>> = {
+export const bundledPluginSchemas: Record<string, SchemaSet> = {
     'social-strategy': plannerSchema,
-    calendar: calendarSchema,
 };
 
 /** Boot: the sets of the bundled plugins this database has installed. */

@@ -95,14 +95,40 @@ export function catalogHostPolicy(env: Record<string, string | undefined>) {
 }
 
 /**
+ * Bundled plugins that later builds removed: the calendar (CB-254), which
+ * dataset views' calendar layout replaced. Instances may still name one in
+ * `PLUGIN_CATALOGS`, as `bundled:<id>` or `-bundled:<id>`; either is
+ * ignored with one warning, so an old setting never stops a boot. Never
+ * reuse one of these ids for a new plugin.
+ */
+export const RETIRED_BUNDLED_PLUGINS: readonly string[] = ['calendar'];
+
+/** Retired ids already warned about, so a process says it once. */
+const warnedRetired = new Set<string>();
+
+function skipRetired(id: string, value: string, warn: (line: string) => void) {
+    if (!RETIRED_BUNDLED_PLUGINS.includes(id)) {
+        return false;
+    }
+    if (!warnedRetired.has(id)) {
+        warnedRetired.add(id);
+        warn(
+            `PLUGIN_CATALOGS lists ${value}, but the ${id} plugin was removed from Socio. It is ignored; drop it from PLUGIN_CATALOGS.`,
+        );
+    }
+    return true;
+}
+
+/**
  * `PLUGIN_CATALOGS` is everything this instance offers (CB-371): no
  * plugin is offered just because this build ships it. Unset, or `off`,
- * offers nothing. `bundled:<id>` is a plugin shipped in this build (the
- * calendar is `bundled:calendar`). `file:<path>` is a JSON document
- * `{ plugins: PluginManifest[] }` on the server. There is no fetch of an
- * arbitrary URL. `-bundled:<id>` is still accepted, from when the calendar
- * was offered by default (CB-254), and now takes nothing away, since no
- * plugin is offered unless listed. An unknown bundled id refuses to boot,
+ * offers nothing. `bundled:<id>` is a plugin shipped in this build.
+ * `file:<path>` is a JSON document `{ plugins: PluginManifest[] }` on the
+ * server. There is no fetch of an arbitrary URL. `-bundled:<id>` is still
+ * accepted, from when the calendar was offered by default (CB-254), and
+ * now takes nothing away, since no plugin is offered unless listed. A
+ * retired bundled id (`RETIRED_BUNDLED_PLUGINS`), listed or excluded, is
+ * ignored with one warning. Any other unknown bundled id refuses to boot,
  * so a typo cannot silently offer nothing, and so does an id both listed
  * and excluded. A catalog on a host outside `PLUGIN_CATALOG_HOSTS`, or in
  * `PLUGIN_CATALOG_DENY_HOSTS`, refuses to boot (`catalogHostPolicy`); an
@@ -110,7 +136,10 @@ export function catalogHostPolicy(env: Record<string, string | undefined>) {
  * exclusions. Offering is not installing: nothing runs until an admin
  * installs it, and a plugin no longer offered stays installed.
  */
-export function catalogsFromEnv(env: Record<string, string | undefined>): CatalogRef[] {
+export function catalogsFromEnv(
+    env: Record<string, string | undefined>,
+    warn: (line: string) => void = (line) => console.warn(line),
+): CatalogRef[] {
     const raw = env.PLUGIN_CATALOGS?.trim();
     if (!raw || raw === 'off') {
         return [];
@@ -121,6 +150,9 @@ export function catalogsFromEnv(env: Record<string, string | undefined>): Catalo
         const value = item.trim();
         if (value.startsWith('-bundled:')) {
             const id = value.slice('-bundled:'.length).trim();
+            if (skipRetired(id, value, warn)) {
+                continue;
+            }
             if (!bundledPlugins[id]) {
                 throw new Error(
                     `Unknown bundled plugin "${id}" in -bundled:${id}. PLUGIN_CATALOGS only excludes plugins this build ships.`,
@@ -131,6 +163,9 @@ export function catalogsFromEnv(env: Record<string, string | undefined>): Catalo
         }
         if (value.startsWith('bundled:')) {
             const id = value.slice('bundled:'.length);
+            if (skipRetired(id, value, warn)) {
+                continue;
+            }
             if (!bundledPlugins[id]) {
                 throw new Error(`Unknown bundled plugin "${id}". PLUGIN_CATALOGS only lists plugins this build ships.`);
             }
@@ -960,42 +995,14 @@ export function loadCatalog(refs: readonly CatalogRef[]) {
 }
 
 /**
- * Bundled plugins every instance offered before CB-371, when no
- * `PLUGIN_CATALOGS` was needed for them. Any instance may have one
- * installed, which keeps running after the upgrade whether or not its
- * catalog lists it, so its connected-agent scopes stay grantable
- * (`scopedManifests`). Never add to this list: a new plugin is offered,
- * and its scopes listed, only where `PLUGIN_CATALOGS` names it.
- */
-export const FORMER_DEFAULT_OFFERS: readonly string[] = ['calendar'];
-
-/**
- * The manifests whose connected-agent scopes this instance lists: its
- * catalog's, and those of the former default offers even when they are no
- * longer offered (`FORMER_DEFAULT_OFFERS`). A scope of a plugin that is
- * not installed grants nothing.
- */
-export function scopedManifests(catalog: ReadonlyMap<string, PluginManifest>) {
-    const manifests = new Map(catalog);
-    for (const id of FORMER_DEFAULT_OFFERS) {
-        const plugin = bundledPlugins[id];
-        if (plugin && !manifests.has(id)) {
-            manifests.set(id, plugin.manifest);
-        }
-    }
-    return [...manifests.values()];
-}
-
-/**
  * The per-plugin connected-agent scopes this instance may grant
  * (`plugins:<id>:read|write`, one per kind of tool), with plain words for
- * the consent screen: its catalog's and the former default offers'
- * (`scopedManifests`). Fixed at boot, like the catalog.
+ * the consent screen: its catalog's. Fixed at boot, like the catalog.
  */
 export function pluginOAuthScopes(refs: readonly CatalogRef[]) {
     const scopes: string[] = [];
     const labels: Record<string, string> = {};
-    for (const manifest of scopedManifests(loadCatalog(refs))) {
+    for (const manifest of loadCatalog(refs).values()) {
         for (const tool of manifest.mcp?.tools ?? []) {
             const scope = pluginScope(manifest.id, tool.scope);
             if (labels[scope]) {

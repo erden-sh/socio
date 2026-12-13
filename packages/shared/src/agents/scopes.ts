@@ -25,6 +25,17 @@ export const AGENT_SCOPES = [
 export type AgentScope = (typeof AGENT_SCOPES)[number];
 
 /**
+ * Per-plugin scopes of plugins Socio removed: the calendar (CB-254). No
+ * instance offers them any more: they are not advertised and the consent
+ * screen drops them. Connected agents approved before the removal still
+ * hold them, so the authorization server keeps them as scopes a client
+ * registration may carry; otherwise refreshing the client's metadata
+ * would drop them and every refresh of such a grant would fail with
+ * `invalid_scope`. They grant nothing.
+ */
+export const RETIRED_PLUGIN_SCOPES: readonly string[] = ['plugins:calendar:read', 'plugins:calendar:write'];
+
+/**
  * Scopes behind a flag while it is in development: a person may grant one,
  * and a connection uses it, only while its flag is on for them.
  */
