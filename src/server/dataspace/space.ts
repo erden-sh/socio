@@ -101,6 +101,7 @@ import {
     type PluginDatasetAccess,
     type PluginDatasetColumn,
     type PluginDatasetTable,
+    type PluginDatasetView,
 } from '@socio/shared/plugins/plugins';
 import { isAdmin } from '@socio/shared/roles';
 import {
@@ -1461,7 +1462,7 @@ export class DataSpace implements DataSpaceShape {
         // Views last, on the tables and fields as they are now; never fatal.
         for (const { row, tables } of declaredViews) {
             const live = this.row(row);
-            if (live) {
+            if (live && tables.some((table) => table.views?.length)) {
                 this.ensureDeclaredViews(actor, live, tables);
             }
         }
@@ -2029,54 +2030,91 @@ export class DataSpace implements DataSpaceShape {
      */
     private ensureDeclaredViews(actor: AgentActor, row: DatasetRow, tables: readonly PluginDatasetTable[]) {
         const pluginId = pluginToken(actor) ? actor.pluginId : undefined;
-        if (!pluginId || !tables.some((table) => table.views?.length)) {
+        if (!pluginId) {
             return;
         }
-        const live = new Map(this.tablesOf(row).map((table) => [table.name.toLowerCase(), table]));
         for (const declared of tables) {
-            const info = live.get(declared.table.toLowerCase());
-            if (!info || !declared.views?.length) {
-                continue;
-            }
-            const made = this.repos.views.declaredKeys(pluginId, row.id, info.name);
-            const fresh = declared.views.filter((view) => !made.has(view.key.toLowerCase()));
-            if (!fresh.length) {
-                continue;
-            }
-            const t = this.viewTableOf(row, info, true);
-            for (const { key, ...view } of fresh) {
-                const claim = { pluginId, datasetId: row.id, tableName: info.name, viewKey: key };
-                try {
-                    const viewId = newViewId();
-                    if (!this.repos.views.claimDeclaredNow({ ...claim, viewId, createdAt: Date.now() })) {
-                        continue;
-                    }
-                    const created = this.tableViews.createDeclared(t, view, pluginOwnerId(pluginId), viewId);
-                    if (!created.ok) {
-                        this.repos.views.releaseDeclaredNow(claim);
+            for (const { key, ...view } of declared.views ?? []) {
+                const where = `plugin ${pluginId}'s view ${key} on ${row.id}.${declared.table}`;
+                // One serialized transaction per view: the claim, the view and
+                // its audit line commit together or not at all, queued behind
+                // another unit of work if one is open.
+                transaction(this.db, 'plugin view', () =>
+                    this.createDeclaredView(actor, pluginId, row.id, declared.table, key, view),
+                )
+                    .then((outcome) => {
+                        if (outcome?.skipped) {
+                            console.log(
+                                `Data: ${where} doesn't fit the table, skipped (${outcome.skipped.slice(0, 200)}).`,
+                            );
+                        }
+                    })
+                    .catch((error: unknown) => {
                         console.log(
-                            `Data: plugin ${pluginId}'s view ${key} on ${row.id}.${info.name} doesn't fit the table, skipped (${created.problem.slice(0, 200)}).`,
+                            `Data: making ${where} failed (${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}).`,
                         );
-                        continue;
-                    }
-                    this.audit(actor, 'view_create', 'ok', {
-                        area: row.ownerUserId,
-                        datasetId: row.id,
-                        target: `${row.name}.${info.name}: ${created.view.name}`,
-                        detail: `shared, as the manifest declares (${key})`,
                     });
-                } catch (error) {
-                    try {
-                        this.repos.views.releaseDeclaredNow(claim);
-                    } catch {
-                        /* The claim stays; the view is then never made. */
-                    }
-                    console.log(
-                        `Data: making plugin ${pluginId}'s view ${key} on ${row.id}.${info.name} failed (${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}).`,
-                    );
-                }
             }
         }
+    }
+    /**
+     * One declared view, inside its transaction: nothing when the plugin
+     * made it on this table before; else checked against the table as it
+     * is now and, if it fits, claimed, stored shared as the plugin's and
+     * audited. `skipped`: the problem that kept it out (not recorded, so
+     * it is tried again).
+     */
+    private createDeclaredView(
+        actor: AgentActor,
+        pluginId: string,
+        datasetId: string,
+        tableName: string,
+        key: string,
+        view: Omit<PluginDatasetView, 'key'>,
+    ): { skipped?: string } | undefined {
+        const row = this.row(datasetId);
+        const info = row && this.tablesOf(row).find((table) => table.name.toLowerCase() === tableName.toLowerCase());
+        if (!row || !info || this.repos.views.declaredKeys(pluginId, row.id, info.name).has(key.toLowerCase())) {
+            return undefined;
+        }
+        const viewId = newViewId();
+        const checked = this.tableViews.declaredDefinition(this.viewTableOf(row, info, true), view, viewId);
+        if (!checked.ok) {
+            return { skipped: checked.problem };
+        }
+        const at = Date.now();
+        if (
+            !this.repos.views.claimDeclaredNow({
+                pluginId,
+                datasetId: row.id,
+                tableName: info.name,
+                viewKey: key,
+                viewId,
+                createdAt: at,
+            })
+        ) {
+            return undefined;
+        }
+        const writer = pluginOwnerId(pluginId);
+        this.repos.views.insertNow({
+            id: viewId,
+            datasetId: row.id,
+            tableName: info.name,
+            ownerUserId: writer,
+            visibility: 'dataset',
+            definition: checked.view,
+            version: 1,
+            updatedBy: writer,
+            createdAt: at,
+            updatedAt: at,
+        });
+        this.audit(actor, 'view_create', 'ok', {
+            area: row.ownerUserId,
+            datasetId: row.id,
+            target: `${row.name}.${info.name}: ${checked.view.name}`,
+            detail: `shared, as the manifest declares (${key})`,
+        });
+        return {};
     }
     /**
      * One declared analytical table (CB-387), additively: made when

@@ -127,18 +127,4 @@ export class SqliteViews extends SqliteRepository implements ViewRepository {
         const { changes } = this.db.insert(p).values(record).onConflictDoNothing().run();
         return Number(changes) > 0;
     }
-
-    releaseDeclaredNow(record: Omit<DeclaredViewRecord, 'viewId' | 'createdAt'>) {
-        this.db
-            .delete(p)
-            .where(
-                and(
-                    eq(p.pluginId, record.pluginId),
-                    eq(p.datasetId, record.datasetId),
-                    eq(p.tableName, record.tableName),
-                    eq(p.viewKey, record.viewKey),
-                ),
-            )
-            .run();
-    }
 }

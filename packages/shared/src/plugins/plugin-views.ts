@@ -4,7 +4,22 @@
  * and checked when the manifest is parsed, so a bad one is refused then.
  * Install, enable and update create each one once (the data space).
  */
-import { specPath, type FilterNode, type QueryGroup, type QuerySegment } from '../dataset-query/spec.js';
+import {
+    GROUPABLE_KINDS,
+    inferFieldKind,
+    NUMBER_KINDS,
+    SORTABLE_KINDS,
+    typeKind,
+    type FieldKind,
+} from '../dataset-query/kinds.js';
+import { operatorsFor } from '../dataset-query/operators.js';
+import {
+    specPath,
+    type FilterCondition,
+    type FilterNode,
+    type QueryGroup,
+    type QuerySegment,
+} from '../dataset-query/spec.js';
 import { viewDefinition, viewDefinitionProblems } from '../dataset-views/definition.js';
 import { DATASET_VIEWS_SCHEMA } from '../dataset-views/schema.js';
 
@@ -16,7 +31,7 @@ export const PLUGIN_TABLE_VIEWS_MAX = 20;
 export const PLUGIN_VIEW_KEY = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/;
 
 /** The field kinds a layout's field option takes, as the server checks them against the table. */
-const LAYOUT_KINDS: Record<string, { layout: string; kinds: readonly string[] }> = {
+const LAYOUT_KINDS: Record<string, { layout: string; kinds: readonly FieldKind[] }> = {
     groupField: { layout: 'board', kinds: ['select', 'person', 'checkbox'] },
     dateField: { layout: 'calendar', kinds: ['date', 'datetime'] },
     endField: { layout: 'calendar', kinds: ['date', 'datetime'] },
@@ -72,15 +87,116 @@ function namedFields(view: Omit<PluginDatasetView, 'key'>): Array<[string, strin
     return out;
 }
 
+type DeclaredColumn = PluginDatasetTable['columns'][number];
+
+/** A declared column's kind, as the server reads it: its declared field's, else its type's. */
+const kindOf = (column: DeclaredColumn): FieldKind =>
+    column.field?.kind ?? inferFieldKind({ type: column.type ?? 'TEXT', primaryKey: column.primaryKey === true });
+/** What an `id` column filters, groups and sorts as: its stored type's kind. */
+const baseKindOf = (column: DeclaredColumn): FieldKind => typeKind(column.type ?? 'TEXT');
+
+/** Every filter condition, with its path. */
+function conditions(node: FilterNode | undefined, path: string, out: Array<[FilterCondition, string]>) {
+    if (!node) {
+        return;
+    }
+    if ('field' in node) {
+        out.push([node, path]);
+    } else if ('all' in node) {
+        node.all.forEach((child, i) => conditions(child, `${path}.all[${i}]`, out));
+    } else {
+        node.any.forEach((child, i) => conditions(child, `${path}.any[${i}]`, out));
+    }
+}
+
+/**
+ * The first rule of the server's check that a view breaks against the
+ * declared columns, as `path: message`, or nothing: each layout field's
+ * kind, a board's columns and total, no `groupBy` on a board or calendar,
+ * each total's kind, each filter's operator for its field's kind, and
+ * which kinds group and sort. Every field it names is a declared column
+ * (checked before). What only the live table knows is the server's.
+ */
+function semanticProblem(
+    view: Omit<PluginDatasetView, 'key'>,
+    columns: ReadonlyMap<string, DeclaredColumn>,
+): string | undefined {
+    const column = (name: string) => columns.get(name)!;
+    for (const [option, rule] of Object.entries(LAYOUT_KINDS)) {
+        const field = view.options[option as keyof typeof view.options];
+        if (view.layout !== rule.layout || typeof field !== 'string') {
+            continue;
+        }
+        const kind = kindOf(column(field));
+        if (!rule.kinds.includes(kind)) {
+            return `options.${option}: ${field} is a ${kind} field; a ${rule.layout} takes ${rule.kinds.join(', ')}.`;
+        }
+    }
+    if ((view.layout === 'board' || view.layout === 'calendar') && view.query.groupBy?.length) {
+        return `query.groupBy: a ${view.layout} isn't grouped by the query; leave out groupBy.`;
+    }
+    if (view.layout === 'board') {
+        const group = column(view.options.groupField!);
+        const kind = kindOf(group);
+        const options = kind === 'select' ? group.field?.options?.map((option) => option.id) : undefined;
+        for (const [i, { value }] of (view.options.columns ?? []).entries()) {
+            const fits =
+                value === null
+                    ? kind !== 'checkbox'
+                    : kind === 'checkbox'
+                      ? typeof value === 'boolean'
+                      : typeof value === 'string' && (!options || options.includes(value));
+            if (!fits) {
+                return `options.columns[${i}].value: ${JSON.stringify(value)} is not a column of a ${kind} board${kind === 'select' ? ' (one of its options, or null)' : ''}.`;
+            }
+        }
+        const totals = Object.values(view.totals ?? {});
+        if (totals.length > 1 || totals.some((op) => op !== 'sum')) {
+            return 'totals: a board sums one number field per column: one total, a sum.';
+        }
+    }
+    for (const [name, op] of Object.entries(view.totals ?? {})) {
+        const kind = kindOf(column(name));
+        if (['sum', 'avg', 'min', 'max'].includes(op) && !NUMBER_KINDS.includes(kind)) {
+            return `totals.${name}: a ${op} totals a number field; ${name} is a ${kind} field.`;
+        }
+    }
+    const found: Array<[FilterCondition, string]> = [];
+    conditions(view.query.filter, 'query.filter', found);
+    const segments = view.query.segments;
+    (segments === undefined ? [] : Array.isArray(segments) ? segments : [segments]).forEach((segment, i) =>
+        segment.rules.forEach((rule, r) => conditions(rule.when, `query.segments[${i}].rules[${r}].when`, found)),
+    );
+    for (const [condition, path] of found) {
+        const declared = column(condition.field);
+        const ops = operatorsFor(kindOf(declared), baseKindOf(declared));
+        if (!ops.includes(condition.op)) {
+            return `${path}.op: ${condition.op} doesn't fit the ${kindOf(declared)} field ${condition.field}; use one of ${ops.join(', ')}.`;
+        }
+    }
+    for (const [i, group] of (view.query.groupBy ?? []).entries()) {
+        if ('field' in group && !GROUPABLE_KINDS.includes(kindOf(column(group.field)))) {
+            return `query.groupBy[${i}].field: a ${kindOf(column(group.field))} field can't be grouped on.`;
+        }
+    }
+    for (const [i, sort] of (view.query.sort ?? []).entries()) {
+        if (!SORTABLE_KINDS.includes(kindOf(column(sort.field)))) {
+            return `query.sort[${i}].field: a ${kindOf(column(sort.field))} field can't be sorted on.`;
+        }
+    }
+    return undefined;
+}
+
 /**
  * A declared table's `views`: each a view definition in the view
  * contract's shape (`viewDefinition`) without `id`, `version`, `dataset`
  * or `table`, plus its `key`. Always shared: `visibility` is absent or
  * `dataset`. `query` and `options` default to `{}`; `fields` absent means
  * every field of the table when the view is created. Checked whole: the
- * strict schema, the rules between its parts, and that every field it
- * names is a declared column (and, where the column declares a field
- * kind, a kind its layout takes). Throws the first problem, with `from`.
+ * strict schema, the rules between its parts, that every field it names
+ * is a declared column, and the server's rules against the declared
+ * columns' kinds and options (`semanticProblem`). Throws the first
+ * problem, with `from`.
  */
 export function parsePluginTableViews(
     value: unknown,
@@ -135,9 +251,9 @@ export function parsePluginTableViews(
             const path = specPath(issue.path).replace(/^\$\.?/, '');
             throw new Error(`${named}${path ? ` ${path}` : ''}: ${issue.message}`);
         }
-        const problem = viewDefinitionProblems(parsed.data)[0];
-        if (problem) {
-            throw new Error(`${named} ${problem.path.replace(/^\$\.?/, '')}: ${problem.message}`);
+        const rule = viewDefinitionProblems(parsed.data)[0];
+        if (rule) {
+            throw new Error(`${named} ${rule.path.replace(/^\$\.?/, '')}: ${rule.message}`);
         }
         const view = parsed.data;
         for (const [field, path] of namedFields(view)) {
@@ -145,14 +261,9 @@ export function parsePluginTableViews(
                 throw new Error(`${named} ${path}: the table declares no column ${field.slice(0, 128)}.`);
             }
         }
-        for (const [option, rule] of Object.entries(LAYOUT_KINDS)) {
-            const field = view.options[option as keyof typeof view.options];
-            const kind = typeof field === 'string' ? columns.get(field)?.field?.kind : undefined;
-            if (view.layout === rule.layout && kind !== undefined && !rule.kinds.includes(kind)) {
-                throw new Error(
-                    `${named} options.${option}: ${field as string} is a ${kind} field; a ${rule.layout} takes ${rule.kinds.join(', ')}.`,
-                );
-            }
+        const problem = semanticProblem(view, columns);
+        if (problem) {
+            throw new Error(`${named} ${problem}`);
         }
         const {
             id: _id,

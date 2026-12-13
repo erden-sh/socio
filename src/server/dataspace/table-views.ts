@@ -1311,26 +1311,23 @@ export class TableViews {
     }
 
     /**
-     * A shared view a plugin's manifest declares (CB-451 follow-up), made
-     * by the data space at install, enable or update with no person
+     * A shared view a plugin's manifest declares (CB-451 follow-up), as the
+     * data space stores it at install, enable or update with no person
      * present: checked against the table exactly as a person's save is,
-     * and stored shared with `writer` (the plugin's `plugin:<id>`) as its
-     * owner and saver. `fields` absent: every field the default view
-     * shows. A definition that no longer fits the table isn't stored: its
-     * first problem is the answer ("loading forgives"; the caller logs it).
-     * The caller audits and records it.
+     * with `id` and version 1. `fields` absent: every field the default
+     * view shows. One that no longer fits the table answers its first
+     * problem ("loading forgives"; the caller logs it). The caller stores,
+     * records and audits it.
      */
-    createDeclared(
+    declaredDefinition(
         t: ViewTable,
         declared: Pick<ViewDefinition, 'name' | 'layout' | 'query' | 'options' | 'totals'> & {
             fields?: ViewDefinition['fields'];
         },
-        writer: string,
-        id = newViewId(),
+        id: string,
     ): { ok: true; view: ViewDefinition } | { ok: false; problem: string } {
-        let definition: ViewDefinition;
         try {
-            definition = this.checked(
+            const view = this.checked(
                 t,
                 {
                     ...declared,
@@ -1344,30 +1341,14 @@ export class TableViews {
                 },
                 id,
             );
+            return { ok: true, view };
         } catch (error) {
             if (error instanceof ViewRefusal) {
                 const problem = (error.body as Partial<InvalidWrite>).problems?.[0];
-                return {
-                    ok: false,
-                    problem: problem ? `${problem.path}: ${problem.message}` : error.body.error,
-                };
+                return { ok: false, problem: problem ? `${problem.path}: ${problem.message}` : error.body.error };
             }
             throw error;
         }
-        const at = this.now();
-        this.repo.insertNow({
-            id,
-            datasetId: t.dataset.id,
-            tableName: t.table.name,
-            ownerUserId: writer,
-            visibility: 'dataset',
-            definition,
-            version: 1,
-            updatedBy: writer,
-            createdAt: at,
-            updatedAt: at,
-        });
-        return { ok: true, view: definition };
     }
 
     /**

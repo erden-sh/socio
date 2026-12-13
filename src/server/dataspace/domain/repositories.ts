@@ -471,12 +471,10 @@ export interface ViewRepository {
     /** The keys of the views a plugin's manifest declared that were created on a table (CB-451 follow-up). */
     declaredKeys(pluginId: string, datasetId: string, table: string): Set<string>;
     /**
-     * Claims a declared view's key before its view is made: whether this
-     * claim is the first (another runtime's, or an earlier run's, wins).
+     * Records a declared view's key, in the transaction that stores its
+     * view: whether this record is the first (another runtime's wins).
      */
     claimDeclaredNow(record: DeclaredViewRecord): boolean;
-    /** Gives a claim back, when its view wasn't made after all. */
-    releaseDeclaredNow(record: Omit<DeclaredViewRecord, 'viewId' | 'createdAt'>): void;
 }
 
 /** A view a plugin's manifest declared, created once (`data_plugin_views`). */
