@@ -1,4 +1,5 @@
-import { closeSync, openSync, readFileSync, readSync, rmSync } from 'node:fs';
+import { closeSync, openSync, readFileSync, readSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 import { backupStamp, filesUnder, readManifest, writePrivate, type MirrorManifest } from '@socio/data/backup';
@@ -144,7 +145,8 @@ export async function copyOffsite(copy: OffsiteCopy): Promise<OffsiteResult> {
             await sealFile(box, path, sealedTmp, BACKUP_CONTEXT);
             await putFile(key, sealedTmp);
         } finally {
-            rmSync(sealedTmp, { force: true });
+            // Off the main thread: the sealed database is as large as the database.
+            await rm(sealedTmp, { force: true });
         }
     };
     /** Files and objects go as stored, which is sealed; never plaintext. */
