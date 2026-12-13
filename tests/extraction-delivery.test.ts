@@ -86,7 +86,7 @@ async function world(flags?: Record<string, boolean>) {
             secureCookies: false,
         },
     });
-    const token = (appId: string, promoted = true) =>
+    const token = async (appId: string, promoted = true) =>
         platform.data.tokens.issue({
             userId: 'alice',
             dotId: socio.id,
@@ -206,20 +206,20 @@ it('refuses a read without the app’s own promoted-app data token, before any l
     // No token: the person-session path, refused (host and sign-in checks).
     expect([401, 403]).toContain((await w.read(id, undefined, obo)).status);
     // A development app's token (no appId) and a computer's token.
-    expect((await w.read(id, w.token('devapp', false), obo)).status).toBe(403);
-    const computer = w.platform.data.tokens.forCommand('alice', w.socio.id, 60_000, 'person').token;
+    expect((await w.read(id, await w.token('devapp', false), obo)).status).toBe(403);
+    const computer = (await w.platform.data.tokens.forCommand('alice', w.socio.id, 60_000, 'person')).token;
     expect((await w.read(id, computer, obo)).status).toBe(403);
     // Another promoted app's token: no such extraction for it.
-    expect((await w.read(id, w.token('other'), w.personObo('alice', 'other'))).status).toBe(404);
+    expect((await w.read(id, await w.token('other'), w.personObo('alice', 'other'))).status).toBe(404);
     // A malformed id never reaches the store.
-    expect((await w.read('../x', w.token('repomix'), obo)).status).toBe(404);
+    expect((await w.read('../x', await w.token('repomix'), obo)).status).toBe(404);
     expect(w.readAudit().every((row) => row.decision === 'deny')).toBe(true);
 });
 
 it('refuses without the request’s obo, with another person’s, and with another socio’s grant', async () => {
     const w = await world();
     const id = await w.approved();
-    const token = w.token('repomix');
+    const token = await w.token('repomix');
     expect((await w.read(id, token, undefined)).status).toBe(401);
     // A cbob_ of another app doesn't open for this one.
     expect((await w.read(id, token, w.personObo('alice', 'other'))).status).toBe(401);
@@ -245,7 +245,7 @@ it('refuses without the request’s obo, with another person’s, and with anoth
 it('delivers once to the app, through the socio’s grant or the person’s session, with retries for 10 minutes only', async () => {
     const w = await world();
     const id = await w.approved();
-    const token = w.token('repomix');
+    const token = await w.token('repomix');
     const grant = await w.appGrant();
     const viaGrant = w.platform.actors.credentials.mintObo({
         appId: 'repomix',
@@ -281,7 +281,7 @@ it('delivers once to the app, through the socio’s grant or the person’s sess
 it('re-checks at delivery: an app that stopped accepting, or the feature switched off, reads nothing', async () => {
     const w = await world();
     const id = await w.approved();
-    const token = w.token('repomix');
+    const token = await w.token('repomix');
     // A new live version without `accepts`.
     w.manifests.set('repomix', manifestOf(false));
     expect((await w.read(id, token, w.personObo('alice'))).status).toBe(403);
@@ -299,7 +299,7 @@ it('re-checks at delivery: an app that stopped accepting, or the feature switche
 
 it('a revoked grant reads nothing, and an unapproved extraction never reaches an app', async () => {
     const w = await world();
-    const token = w.token('repomix');
+    const token = await w.token('repomix');
     // Asked, not approved: not ready.
     const [tool] = extractTools(gatewaySourcesOf(w.platform), {
         dot: w.workspace.dot(w.socio.id)!,
@@ -336,7 +336,7 @@ it('a revoked grant reads nothing, and an unapproved extraction never reaches an
 it('the SDK reads an extraction with the app’s token and the principal’s obo, and refuses for plugins', async () => {
     const w = await world();
     const id = await w.approved();
-    const token = w.token('repomix');
+    const token = await w.token('repomix');
     const obo = w.personObo('alice');
     const sdk = socioApp({
         appId: 'repomix',
@@ -365,7 +365,7 @@ it('reads nothing while a live runtime enforces an older actor-access contract',
     const w = await world();
     const id = await w.approved();
     vi.spyOn(w.platform.actors, 'issuable').mockReturnValue(false);
-    const answer = await w.read(id, w.token('repomix'), w.personObo('alice'));
+    const answer = await w.read(id, await w.token('repomix'), w.personObo('alice'));
     expect(answer.status).toBe(403);
     expect(w.gateway.extractions.get(id)?.firstReadAt).toBeNull();
 });

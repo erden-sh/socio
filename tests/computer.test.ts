@@ -597,7 +597,7 @@ it.each([
         }
         answerEnsure!();
         await starting;
-        const fresh = tokens.issue({
+        const fresh = await tokens.issue({
             userId: 'fixture-person',
             dotId: f.id,
             purpose: 'job',
@@ -626,7 +626,7 @@ it.each([
 ] as const)('does not revoke leases when %s has an unknown %s failure (CB-226)', async (operation, failure) => {
     const f = await fixture();
     const tokens = new DataTokens();
-    const live = tokens.issue({
+    const live = await tokens.issue({
         userId: 'fixture-person',
         dotId: f.id,
         purpose: 'job',

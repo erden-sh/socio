@@ -1,25 +1,44 @@
 import type { DatabaseSync } from 'node:sqlite';
 
-import { writeSoon } from '@socio/data/open';
+import { sqliteData, transaction, WRITE_SOON_WAIT_MS } from '@socio/data/open';
 import type { DataTokenScope } from '@socio/foundation/http/app-env';
+
+import { DataTokenScopeChanged } from '../../contract.js';
 
 /**
  * Data tokens every runtime on the database accepts (CB-108), in
  * `runtime_data_tokens` (runtime/ownership.ts makes it and prunes a dead
  * issuer's rows): by SHA-256 hash only, never the token itself. Writes run
  * at once when the connection is free, else queue behind the open unit of
- * work (`writeSoon`), so the synchronous `DataTokens` calls never fail
- * because one is open.
+ * work or wait for another process's write lock off the thread. Issuing is
+ * awaited (the token is handed out once stored); a revocation, which its
+ * synchronous callers can't await, keeps trying until its row is gone.
  */
 export class SqliteDataTokenStore {
     constructor(private db: DatabaseSync) {}
 
     /**
-     * Writes the token's row when the connection allows; `claim` says
-     * whether it is still wanted then (it was not revoked while queued).
+     * Writes the token's row; resolves once it is stored (or not wanted:
+     * `claim` says whether it still is, false when it was revoked while
+     * queued), so the token is handed out only when every runtime accepts
+     * it. `valid` says, inside the same transaction, whether what the token
+     * is for still holds (the app's owner, say); when it doesn't, nothing is
+     * written and it fails with `DataTokenScopeChanged`. Waits off the thread while another process holds the write lock,
+     * and fails (nothing written) past the wait (`WriteLockBusyError`).
      */
-    insert(hash: string, issuer: string, scope: DataTokenScope, claim: () => boolean) {
-        writeSoon(this.db, 'issue data token', () => {
+    insert(
+        hash: string,
+        issuer: string,
+        scope: DataTokenScope,
+        claim: () => boolean,
+        valid?: () => boolean,
+    ): Promise<void> {
+        return transaction(this.db, 'issue data token', () => {
+            // Checked in the writer transaction: nothing another runtime
+            // commits can come between the check and the row.
+            if (valid && !valid()) {
+                throw new DataTokenScopeChanged();
+            }
             if (!claim()) {
                 return;
             }
@@ -79,9 +98,44 @@ export class SqliteDataTokenStore {
         if (!this.db.isOpen) {
             return done();
         }
-        writeSoon(this.db, label, () => {
+        const revoke = () => {
             this.db.prepare(`DELETE FROM runtime_data_tokens WHERE ${where}`).run(...values);
-            done();
-        });
+        };
+        const { uow } = sqliteData(this.db);
+        // `done` lifts this runtime's own refusal, so only once the delete
+        // has committed in a transaction of its own: a write that fails (the
+        // commit refused, another process holding the write lock past the
+        // wait) leaves the token refused here and is tried again, never given
+        // up while the process runs, since until the row is gone other
+        // runtimes accept the token.
+        const retry = (error: unknown) => {
+            if (!this.db.isOpen) {
+                return done();
+            }
+            console.error(
+                `A data token revocation is still waiting for the database (${label}): ${error instanceof Error ? error.name : 'unknown'}; trying again.`,
+            );
+            setTimeout(attempt, 1_000).unref();
+        };
+        const attempt = () => {
+            uow.transact(revoke, { label, waitMs: WRITE_SOON_WAIT_MS }).then(done, retry);
+        };
+        // Asked inside a unit of work or a transaction: never part of it, so
+        // its rollback can't undo the delete unseen. Its own transaction,
+        // once that one has ended, whichever way.
+        if (uow.active || this.db.isTransaction) {
+            return uow.outside(() => queueMicrotask(attempt));
+        }
+        // At once when the connection is free, as `writeSoon` does; else queued.
+        if (!uow.writable) {
+            return attempt();
+        }
+        let now: { value: void } | undefined;
+        try {
+            now = uow.transactNow(revoke, label);
+        } catch (error) {
+            return retry(error);
+        }
+        return now ? done() : attempt();
     }
 }

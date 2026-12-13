@@ -481,7 +481,7 @@ export interface JobDataShape {
     deleteFile(userId: string, rawPath: string, stamp?: { by?: string; with?: string }): Promise<void>;
     /** A run's data token, and its end with the run. */
     readonly tokens: {
-        issue(scope: Omit<DataTokenScope, 'expiresAt'>, ttlMs?: number): string;
+        issue(scope: Omit<DataTokenScope, 'expiresAt'>, ttlMs?: number, valid?: () => boolean): Promise<string>;
         revokeSession(session: string): void;
     };
 }

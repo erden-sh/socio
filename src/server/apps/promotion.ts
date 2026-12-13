@@ -48,6 +48,7 @@ import type { AppRecord } from './contract.js';
 import type { AppAttemptRepository, AppGrant, AppRepositories } from './domain/repositories.js';
 import { AppError, appLogFile, RepairSuperseded } from './errors.js';
 import type { AppHealthBook } from './health.js';
+import { issueForOwner } from './owner-token.js';
 import { RuntimeRefused, RuntimeUnavailable, type AppsRuntime } from './runtime-client.js';
 import type { AppsWorkspace } from './slices.js';
 
@@ -913,30 +914,34 @@ export class AppPromotions {
      * caller may hold a record read before a transfer (CB-360), and a token
      * of the old owner's is never issued or reused after it.
      */
-    private token(app: AppRecord, fresh = false) {
-        const owner = this.apps.get(app.id)?.ownerUserId ?? app.ownerUserId;
+    private async token(app: AppRecord, fresh = false) {
+        const owner = () => this.apps.get(app.id)?.ownerUserId ?? app.ownerUserId;
         const current = this.tokens.get(app.id);
         if (
             !fresh &&
             current &&
-            current.userId === owner &&
+            current.userId === owner() &&
             current.expiresAt - Date.now() > DAY &&
             this.options.data.tokens.resolve(current.token)
         ) {
             return { token: current.token, renewed: false };
         }
         const ttl = this.options.tokenTtlMs;
-        const token = this.options.data.tokens.issue(
-            {
-                userId: owner,
+        // Issuing waits for the database: the owner is checked again in its
+        // transaction and once it is stored (`issueForOwner`).
+        const { token, userId } = await issueForOwner(
+            this.options.data.tokens,
+            owner,
+            (userId) => ({
+                userId,
                 dotId: app.dotId,
                 purpose: 'app',
                 session: `app:${app.id}`,
                 appId: app.id,
-            },
+            }),
             ttl,
         );
-        this.tokens.set(app.id, { token, expiresAt: Date.now() + ttl, userId: owner });
+        this.tokens.set(app.id, { token, expiresAt: Date.now() + ttl, userId });
         void this.apps.health.rememberToken(app.id, token).catch(() => undefined);
         return { token, renewed: true };
     }
@@ -973,7 +978,7 @@ export class AppPromotions {
     /** Deploys (if the runtime lacks it) and starts one version. */
     /**
      * `guard` (a repair's): called right before deploying and right before
-     * starting; it throws `RepairSuperseded` when what the repair was for
+     * starting (after the data token is issued); it throws `RepairSuperseded` when what the repair was for
      * changed, so a stale version is never started.
      */
     private async run(app: AppRecord, version: number, guard?: () => void) {
@@ -999,7 +1004,10 @@ export class AppPromotions {
                 await runtime.deploy(app.id, version, bundle, row.sha256);
             }
             guard?.();
-            const { token } = this.token(app);
+            const { token } = await this.token(app);
+            // Issuing the token waited for the database: what the guard checks
+            // may have changed meanwhile.
+            guard?.();
             const started = await runtime.start(app.id, this.startRequest(app, version, token));
             this.statuses.set(app.id, {
                 at: Date.now(),
@@ -1789,7 +1797,7 @@ export class AppPromotions {
                 if (status.state === 'running') {
                     await health.settle(app.id, status.startedAt);
                 }
-                const { token, renewed } = this.token(app);
+                const { token, renewed } = await this.token(app);
                 if (renewed || this.undelivered.has(app.id)) {
                     await this.options.runtime.setToken(app.id, token);
                     this.undelivered.delete(app.id);
@@ -1834,7 +1842,7 @@ export class AppPromotions {
      */
     async renewToken(app: AppRecord) {
         const runtime = this.requireRuntime();
-        const { token } = this.token(app);
+        const { token } = await this.token(app);
         // Until the runtime has it, the tick keeps delivering it.
         this.undelivered.add(app.id);
         await runtime.setToken(app.id, token);
@@ -1849,7 +1857,7 @@ export class AppPromotions {
         if (app.status !== 'promoted' || !app.liveVersion) {
             throw new AppError('This app is unpublished.', 409);
         }
-        const { token } = this.token(app, true);
+        const { token } = await this.token(app, true);
         await this.run(app, app.liveVersion, guard);
         await this.apps.health.forgetTokensExcept(app.id, token);
     }

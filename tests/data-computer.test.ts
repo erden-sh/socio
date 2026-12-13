@@ -323,7 +323,7 @@ it('scopes a company socio’s command token to its shared area: a copy taken wh
     const data = f.platform.data;
     // Alice's own data with this socio: her scratch (as the chat fills it),
     // her per-person folder, a private grant and a folder grant.
-    const person = data.tokens.forCommand('alice', f.id, 60_000, 'person');
+    const person = await data.tokens.forCommand('alice', f.id, 60_000, 'person');
     expect(
         (
             await f.api(person.token, '/data/datasets/scratch/tables', 'POST', {
@@ -478,7 +478,7 @@ it('copies a file to a company socio’s shared folder only when asked to, for i
     expect(data.fileAt(sharedOwner(f.id), `dots/${f.id}/scan.pdf`)).toBeDefined();
     expect(data.fileAt(sharedOwner(f.id), `dots/${f.id}/copy.pdf`)).toBeUndefined();
     // Bob's command on the same socio reads the shared copy, not Alice's.
-    const bob = data.tokens.forCommand('bob', f.id, 60_000, 'socio');
+    const bob = await data.tokens.forCommand('bob', f.id, 60_000, 'socio');
     expect((await f.api(bob.token, '/data/files/raw?path=scan.pdf')).status).toBe(200);
     expect((await f.api(bob.token, '/data/files/raw?path=copy.pdf')).status).toBe(404);
     // files_copy's shared/<name> is <name> for the token: a miss says so (CB-361).
@@ -516,7 +516,7 @@ it('gives a personal socio’s command its person’s reach', async () => {
         datasetId: salaries.id,
         access: 'read',
     });
-    const env = data.computerEnv(own.id, 'alice', 'http://app:4310', 60_000)!;
+    const env = (await data.computerEnv(own.id, 'alice', 'http://app:4310', 60_000))!;
     const token = /CB_DATA_TOKEN='([^']+)'/.exec(env.file.contents)![1];
     expect(data.tokens.resolve(token)?.reach).toBeUndefined();
     expect(
@@ -551,7 +551,7 @@ it('opens nothing with a socio’s command token once its person is deactivated,
     data.setGrant('alice', { dotId: own.id, datasetId: salaries.id, access: 'read' });
     const deactivated = new Set<string>();
     f.workspace.useDeactivated(() => [...deactivated]);
-    const env = data.computerEnv(own.id, 'alice', 'http://app:4310', 60_000)!;
+    const env = (await data.computerEnv(own.id, 'alice', 'http://app:4310', 60_000))!;
     const token = /CB_DATA_TOKEN='([^']+)'/.exec(env.file.contents)![1]!;
     const query = () => f.api(token, `/data/datasets/${salaries.id}/query`, 'POST', { sql: 'SELECT 1' });
     expect((await query()).status).toBe(200);
@@ -614,7 +614,7 @@ it('refuses paths with outer spaces or control characters, and the old folder’
 
 it('runs the prefix in a real shell: the command gets the variables and both token files are gone', async () => {
     const f = await fixture('http://company-brain-app:4310');
-    const env = f.platform.data.computerEnv(f.id, 'alice', 'http://app:4310', 60_000)!;
+    const env = (await f.platform.data.computerEnv(f.id, 'alice', 'http://app:4310', 60_000))!;
     const token = /CB_DATA_TOKEN='([^']+)'/.exec(env.file.contents)![1];
     const workspace = mkdtempSync(join(tmpdir(), 'cb-prefix-'));
     cleanup.push(() => rmSync(workspace, { recursive: true, force: true }));

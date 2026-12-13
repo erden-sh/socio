@@ -406,9 +406,20 @@ export interface AppDataDelegation {
 
 // ── Tags ─────────────────────────────────────────────────────────────────
 
+/**
+ * What a token was being issued for changed before its row was written (an
+ * app moved to another owner, say): nothing was issued; ask again.
+ */
+export class DataTokenScopeChanged extends Error {
+    constructor() {
+        super('What the data token was for changed while it was issued.');
+        this.name = 'DataTokenScopeChanged';
+    }
+}
+
 /** The scoped data tokens' calls other features and the server make (`DataTokens`). */
 export interface DataTokensShape {
-    issue(scope: Omit<DataTokenScope, 'expiresAt'>, ttlMs?: number): string;
+    issue(scope: Omit<DataTokenScope, 'expiresAt'>, ttlMs?: number, valid?: () => boolean): Promise<string>;
     /** The token's scope, if it is live. */
     resolve(token: string | undefined): DataTokenScope | undefined;
     /** Ends a session or run: every token issued for it, on every runtime. */
@@ -808,12 +819,12 @@ export interface DataSpaceShape {
         identityVersion: number,
         names?: readonly string[],
         ttlMs?: number,
-    ): {
+    ): Promise<{
         token?: string;
         expiresAt?: number;
         datasets?: PluginTokenNeed[];
         unbound: Array<{ name: string; access: PluginDatasetAccess }>;
-    };
+    }>;
     /** Ends every data token the plugin holds, on every runtime. */
     revokePluginTokens(pluginId: string): void;
     /** Runs up to `batchMaxStatements` statements in one transaction: all or nothing. */
@@ -836,7 +847,7 @@ export interface DataSpaceShape {
         userId: string | undefined,
         apiUrl: string | undefined,
         runMs: number,
-    ): ComputerExecEnv | undefined;
+    ): Promise<ComputerExecEnv | undefined>;
     forgetDot(dotId: string): { marked: number; grantsFrom: number };
     resealDue(): boolean;
     sealStates(): Record<SealState, number>;

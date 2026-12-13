@@ -7,7 +7,9 @@ import '@socio/foundation/keys/load-secret-files';
 import { createAdaptorServer } from '@hono/node-server';
 import { Context } from 'effect';
 
+import { blockedDuring } from '@socio/data/blocking';
 import { openDatabase } from '@socio/data/open';
+import { stopLockWaits } from '@socio/data/sqlite-pragmas';
 import { storageSettingsFromEnv } from '@socio/data/storage/settings';
 import { appLogRetentionFromEnv } from '@socio/foundation/apps/log-retention';
 import { appsSettingsFromEnv } from '@socio/foundation/apps/settings';
@@ -345,6 +347,10 @@ const started = startFeatures(edge, process.env);
 // and a first page render, which the first requests otherwise pay for on
 // the main thread (composition/lifecycle/warm.ts).
 await warmUp(app, auth, { origin: `http://${host === '::1' ? '[::1]' : '127.0.0.1'}:${port}` });
+// From here on the shared connection never waits for another process's
+// write lock on the main thread: its units of work wait off the thread, and
+// a write that can't wait fails at once (packages/data/src/sqlite-pragmas.ts).
+stopLockWaits(connection);
 server.listen(port, host, () =>
     listening(edge, leader, () => {
         const address = server.address();
@@ -372,7 +378,8 @@ const shutdown = shutdownSteps({
     server,
 });
 // CB-318: a main-thread stall leaves a log line with what was running
-// (turns, runs and the requests open during it), the
+// (what blocked the thread when it was recorded, turns, runs and the
+// requests open during it), the
 // shutdown says why it started, and an error that reaches the top is one
 // structured line (observed only: Node still exits as it would).
 const leaderWork = Context.get(edge.services, LeaderWork);
@@ -381,8 +388,11 @@ const stalls = startStallMonitor({
         const turns = runner.running;
         const other = leaderWork.inProgress();
         const answering = requests.during(from, to);
+        // What held the thread, when it was recorded (a lock wait, say).
+        const blocked = blockedDuring(from, to);
         return (
             [
+                blocked.length ? `blocked by ${blocked.join(', ')}` : '',
                 turns || other ? `${turns} turn(s), ${other} other run(s)` : '',
                 answering.length ? `requests ${answering.join(', ')}` : '',
             ]

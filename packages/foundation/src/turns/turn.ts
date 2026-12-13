@@ -87,8 +87,12 @@ export interface ComputerExecEnv {
     release?: () => void;
 }
 export interface ComputerHooks {
-    /** The env for one command that may run for `runMs`. */
-    execEnv?: (dotId: string, userId: string | undefined, runMs: number) => ComputerExecEnv | undefined;
+    /** The env for one command that may run for `runMs`, once its token is stored. */
+    execEnv?: (
+        dotId: string,
+        userId: string | undefined,
+        runMs: number,
+    ) => ComputerExecEnv | undefined | Promise<ComputerExecEnv | undefined>;
     /** The Dot's computer stopped, or was found stopped: end its sessions. */
     stopped?: (dotId: string) => void;
     /** More secrets the computer holds, redacted from every action's response. */

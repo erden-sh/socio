@@ -55,6 +55,41 @@ export async function withBusyTimeout<T>(db: DatabaseSync, ms: number, work: () 
 const SQLITE_BUSY = 5;
 const SQLITE_LOCKED = 6;
 
+/** Whether `error` is SQLite's busy or locked result: another connection holds the lock. */
+export function isLockBusy(error: unknown): boolean {
+    const code = (error as { errcode?: number } | undefined)?.errcode;
+    // Extended codes (SQLITE_BUSY_SNAPSHOT and the like) keep the primary code in the low byte.
+    return code !== undefined && ((code & 0xff) === SQLITE_BUSY || (code & 0xff) === SQLITE_LOCKED);
+}
+
+/**
+ * `BEGIN IMMEDIATE` on `db` if the write lock is free this moment, with no
+ * busy timeout whatever the connection's own: true when the transaction is
+ * open (the caller must commit or roll it back), false when another
+ * connection holds the lock. Any other error is thrown. Never waits, so it
+ * never blocks the thread; callers that must write poll it off the thread
+ * (the unit of work, `packages/data/src/uow.ts`).
+ */
+export function tryBeginImmediate(db: DatabaseSync): boolean {
+    const previous = (db.prepare('PRAGMA busy_timeout').get() as BusyTimeoutRow | undefined)?.timeout ?? 0;
+    if (previous) {
+        db.exec('PRAGMA busy_timeout=0');
+    }
+    try {
+        db.exec('BEGIN IMMEDIATE');
+        return true;
+    } catch (error) {
+        if (isLockBusy(error)) {
+            return false;
+        }
+        throw error;
+    } finally {
+        if (previous && db.isOpen) {
+            db.exec(`PRAGMA busy_timeout=${Math.max(0, Math.floor(previous))}`);
+        }
+    }
+}
+
 /**
  * Whether `db` could take the write lock this moment: `BEGIN IMMEDIATE`
  * with no busy timeout, rolled back at once. True inside a transaction
@@ -65,18 +100,15 @@ export function writableNow(db: DatabaseSync): boolean {
     if (db.isTransaction) {
         return true;
     }
-    const previous = (db.prepare('PRAGMA busy_timeout').get() as BusyTimeoutRow | undefined)?.timeout ?? 0;
-    db.exec('PRAGMA busy_timeout=0');
     try {
-        db.exec('BEGIN IMMEDIATE');
-        db.exec('ROLLBACK');
+        if (!tryBeginImmediate(db)) {
+            return false;
+        }
+    } catch {
         return true;
-    } catch (error) {
-        const code = (error as { errcode?: number }).errcode;
-        return code !== SQLITE_BUSY && code !== SQLITE_LOCKED;
-    } finally {
-        db.exec(`PRAGMA busy_timeout=${Math.max(0, Math.floor(previous))}`);
     }
+    db.exec('ROLLBACK');
+    return true;
 }
 
 /**

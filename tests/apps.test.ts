@@ -495,27 +495,27 @@ describe('registration', () => {
             f.platform.apps.endComputerServing(promoted.id);
             await f.platform.apps.setStatus(promoted.id, 'promoted');
             const tokens = f.platform.data.tokens;
-            const runtime = tokens.issue({
+            const runtime = await tokens.issue({
                 userId: 'alice',
                 dotId: f.dot.id,
                 purpose: 'app',
                 appId: promoted.id,
                 session: 'runtime:promoted-fixture',
             });
-            const command = tokens.issue({
+            const command = await tokens.issue({
                 userId: 'alice',
                 dotId: f.dot.id,
                 purpose: 'computer',
                 session: 'computer:fixture',
             });
-            const job = tokens.issue({
+            const job = await tokens.issue({
                 userId: 'alice',
                 dotId: f.dot.id,
                 purpose: 'job',
                 session: 'job:fixture',
             });
             const otherDot = f.workspace.createDot(f.dot.spaceId, 'Other', '', false, false);
-            const other = tokens.issue({
+            const other = await tokens.issue({
                 userId: 'alice',
                 dotId: otherDot.id,
                 purpose: 'job',
@@ -1382,7 +1382,7 @@ it('a development app on a company computer cannot expose its owner’s private 
     }>;
     expect(rows.map((row) => row.name)).not.toContain('Private payroll');
     // Even a previously-issued token with a person's reach is clamped at the API.
-    const legacy = f.platform.data.tokens.issue({
+    const legacy = await f.platform.data.tokens.issue({
         userId: 'alice',
         dotId: f.dot.id,
         purpose: 'app',

@@ -90,7 +90,9 @@ describe('a plugin’s statement budget (CB-473)', () => {
 
         // A socio's token keeps the workspace's own limit, untouched by the plugin's.
         const dot = f.workspace.dots()[0]!;
-        const computer = f.withToken(f.platform.data.tokens.forCommand('alice', dot.id, 60_000, 'person').token);
+        const computer = f.withToken(
+            (await f.platform.data.tokens.forCommand('alice', dot.id, 60_000, 'person')).token,
+        );
         const statuses: number[] = [];
         for (let i = 0; i < 6; i++) {
             statuses.push((await computer('/data/datasets/scratch')).status);

@@ -103,7 +103,7 @@ async function world(dataKeys?: { current?: Buffer }) {
             return { status: response.status, text: await response.text(), headers: response.headers };
         };
     };
-    const token = (appId: string, promoted = true) =>
+    const token = async (appId: string, promoted = true) =>
         platform.data.tokens.issue({
             userId: 'alice',
             dotId: 'dot1',
@@ -176,7 +176,7 @@ it('is write-only for admins: no response ever carries a value, and members and 
     expect((await member('GET', '/workspace-secrets')).status).toBe(403);
     expect((await member('POST', '/workspace-secrets', { name: 'X_KEY', value: 'whatever-value' })).status).toBe(403);
     const withToken = await http.request('/api/workspace-secrets', {
-        headers: { authorization: `Bearer ${token('bookings')}` },
+        headers: { authorization: `Bearer ${await token('bookings')}` },
     });
     // A data token isn't a session here: refused like no session.
     expect(withToken.status).toBe(401);
@@ -202,7 +202,7 @@ it('serves granted secrets to workspace apps only, and refuses (and audits) ever
     const shared = JSON.parse(
         (await admin('POST', '/workspace-secrets', { name: 'STRIPE_API_KEY', value: VALUE })).text,
     ) as { id: string };
-    const bookings = token('bookings');
+    const bookings = await token('bookings');
 
     // Declared but not granted.
     expect((await read(bookings, '/STRIPE_API_KEY')).status).toBe(403);
@@ -214,7 +214,7 @@ it('serves granted secrets to workspace apps only, and refuses (and audits) ever
     expect((await read(bookings, '/GITHUB_TOKEN')).status).toBe(403);
     // A development app can't be granted, and its token reads nothing.
     expect((await admin('PUT', `/workspace-secrets/${shared.id}/grants/devapp`)).status).toBe(404);
-    expect((await read(token('devapp', false), '/STRIPE_API_KEY')).status).toBe(401);
+    expect((await read(await token('devapp', false), '/STRIPE_API_KEY')).status).toBe(401);
     expect((await read(undefined, '/STRIPE_API_KEY')).status).toBe(401);
 
     expect((await admin('PUT', `/workspace-secrets/${shared.id}/grants/bookings`)).status).toBe(200);
@@ -224,7 +224,7 @@ it('serves granted secrets to workspace apps only, and refuses (and audits) ever
     expect(ok.body).toEqual({ value: VALUE, version: 1, expiresAt: expect.any(Number) });
     expect(ok.body.expiresAt as number).toBeLessThanOrEqual(Date.now() + SECRET_CACHE_MS);
     // Granted to one app is not granted to another.
-    expect((await read(token('other'), '/STRIPE_API_KEY')).status).toBe(403);
+    expect((await read(await token('other'), '/STRIPE_API_KEY')).status).toBe(403);
 
     // A workload secret is its own app's, implicitly, and nobody else's.
     const own = await admin('POST', '/workspace-secrets', {
@@ -307,7 +307,7 @@ it('redacts what an app may read from its logs and its socio’s computer output
         (await admin('POST', '/workspace-secrets', { name: 'STRIPE_API_KEY', value: VALUE })).text,
     );
     await admin('PUT', `/workspace-secrets/${shared.id}/grants/bookings`);
-    expect((await read(token('bookings'), '/STRIPE_API_KEY')).status).toBe(200);
+    expect((await read(await token('bookings'), '/STRIPE_API_KEY')).status).toBe(200);
     const values = platform.apps.secretsFor('dot1');
     expect(values).toContain(VALUE);
     expect(redactAppLog(`charging with ${VALUE} now`, values)).toBe('charging with [redacted] now');
@@ -323,7 +323,7 @@ it('serves the app SDK end to end', async () => {
         (await admin('POST', '/workspace-secrets', { name: 'STRIPE_API_KEY', value: VALUE })).text,
     );
     await admin('PUT', `/workspace-secrets/${shared.id}/grants/bookings`);
-    const bearer = token('bookings');
+    const bearer = await token('bookings');
     const sdk = socioApp({
         appId: 'bookings',
         apiUrl: 'http://localhost/api',
@@ -347,14 +347,14 @@ it('rate-limits reads per app', async () => {
         (await admin('POST', '/workspace-secrets', { name: 'STRIPE_API_KEY', value: VALUE })).text,
     );
     await admin('PUT', `/workspace-secrets/${shared.id}/grants/bookings`);
-    const bookings = token('bookings');
+    const bookings = await token('bookings');
     let status = 200;
     for (let i = 0; i < 121 && status === 200; i++) {
         status = (await read(bookings, '/STRIPE_API_KEY')).status;
     }
     expect(status).toBe(429);
     // Another app has its own allowance.
-    expect((await read(token('other'), '/STRIPE_API_KEY')).status).toBe(403);
+    expect((await read(await token('other'), '/STRIPE_API_KEY')).status).toBe(403);
 });
 
 it('deletes softly: never served again, grants gone, versions kept sealed', async () => {
@@ -365,7 +365,7 @@ it('deletes softly: never served again, grants gone, versions kept sealed', asyn
     );
     await admin('PUT', `/workspace-secrets/${shared.id}/grants/bookings`);
     expect((await admin('DELETE', `/workspace-secrets/${shared.id}`)).status).toBe(200);
-    expect((await read(token('bookings'), '/STRIPE_API_KEY')).status).toBe(403);
+    expect((await read(await token('bookings'), '/STRIPE_API_KEY')).status).toBe(403);
     expect((await admin('GET', `/workspace-secrets/${shared.id}`)).status).toBe(404);
     const repository = platform.workspaceSecrets.repository;
     expect(repository.withDeleted(shared.id)).toMatchObject({ deletedBy: 'alice', deletedAt: expect.any(Number) });

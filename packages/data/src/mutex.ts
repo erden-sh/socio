@@ -36,7 +36,8 @@ export class Mutex {
         return this.queue.length;
     }
 
-    acquire(label: string): Promise<() => void> {
+    /** `timeoutMs`: this wait's own, instead of the lock's. */
+    acquire(label: string, timeoutMs = this.timeoutMs): Promise<() => void> {
         if (this.holder === undefined) {
             this.holder = label;
             return Promise.resolve(this.release());
@@ -47,8 +48,8 @@ export class Mutex {
                 grant: () => resolve(this.release()),
                 timer: setTimeout(() => {
                     this.queue.splice(this.queue.indexOf(waiter), 1);
-                    reject(new MutexTimeoutError(label, this.holder!, this.timeoutMs));
-                }, this.timeoutMs),
+                    reject(new MutexTimeoutError(label, this.holder!, timeoutMs));
+                }, timeoutMs),
             };
             waiter.timer.unref?.();
             this.queue.push(waiter);

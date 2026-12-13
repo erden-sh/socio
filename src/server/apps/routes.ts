@@ -204,7 +204,7 @@ export function appRoutes(apps: AppsService, actions: AppsRoutesActions, extract
         }
         try {
             return c.json({
-                url: apps.launch(c.req.param('id'), c.get('user').id, safeNext(parsed.data.next)),
+                url: await apps.launch(c.req.param('id'), c.get('user').id, safeNext(parsed.data.next)),
             });
         } catch (error) {
             return fail(c, error);

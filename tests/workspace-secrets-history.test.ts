@@ -414,7 +414,7 @@ it('serves history and dismissals to admins only, never with a value', async () 
         (await admin('POST', '/workspace-secrets', { name: 'STRIPE_API_KEY', value: VALUE })).text,
     );
     await admin('PUT', `/workspace-secrets/${created.id}/grants/bookings`);
-    const token = platform.data.tokens.issue({
+    const token = await platform.data.tokens.issue({
         userId: 'alice',
         dotId: 'dot1',
         purpose: 'app',

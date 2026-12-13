@@ -36,6 +36,7 @@ import { AppError, appEnvFile, appLogFile, appPidFile, RepairSuperseded } from '
 import { AppHealthBook, type AppNotice } from './health.js';
 import { SqliteLaunchCodes } from './infra/launch-codes.js';
 import { sqliteAppRepositories } from './infra/sqlite/index.js';
+import { issueForOwner } from './owner-token.js';
 import { AppPromotions, bundlePath } from './promotion.js';
 import type { AppsRuntime } from './runtime-client.js';
 import type { AppsPlugins, AppsWorkspace } from './slices.js';
@@ -986,21 +987,25 @@ export class AppsService implements AppsShape {
      * replaced once less than a day is left (or after a restart, which ends
      * every token). The old one stays valid until its own expiry.
      */
-    private token(app: AppRecord) {
+    private async token(app: AppRecord) {
+        // Its owner as of now: a transfer on another runtime meanwhile (CB-360).
+        const owner = () => this.get(app.id)?.ownerUserId ?? app.ownerUserId;
         const current = this.tokens.get(app.id);
         if (
             current &&
             // Never the old owner's after a transfer (CB-360).
-            current.userId === app.ownerUserId &&
+            current.userId === owner() &&
             current.expiresAt - Date.now() > DAY &&
             this.options.data.tokens.resolve(current.token)
         ) {
             return { token: current.token, fresh: false };
         }
         const ttl = this.requireEnabled().tokenTtlMs;
-        const token = this.options.data.tokens.issue(
-            {
-                userId: app.ownerUserId,
+        const { token, userId } = await issueForOwner(
+            this.options.data.tokens,
+            owner,
+            (userId) => ({
+                userId,
                 dotId: app.dotId,
                 purpose: 'app',
                 // A development app shares the company's computer (CB-226).
@@ -1008,10 +1013,10 @@ export class AppsService implements AppsShape {
                 ...(this.options.workspace.dot(app.dotId)?.ownerId === null ? { reach: 'socio' as const } : {}),
                 session: `app:${app.id}`,
                 datasetIds: app.datasets,
-            },
+            }),
             ttl,
         );
-        this.tokens.set(app.id, { token, expiresAt: Date.now() + ttl, userId: app.ownerUserId });
+        this.tokens.set(app.id, { token, expiresAt: Date.now() + ttl, userId });
         void this.health.rememberToken(app.id, token).catch(() => undefined);
         return { token, fresh: true };
     }
@@ -1068,7 +1073,7 @@ export class AppsService implements AppsShape {
             return false;
         }
         app = current;
-        const { token, fresh } = this.token(app);
+        const { token, fresh } = await this.token(app);
         if (!fresh && !force && this.provisioned.has(app.id)) {
             return false;
         }
@@ -1576,9 +1581,10 @@ export class AppsService implements AppsShape {
     // ---- launch codes and sessions -----------------------------------------
     /**
      * A one-time code for the app's origin (60 s, single use, bound to this
-     * app and user); returns the URL that redeems it.
+     * app and user); returns the URL that redeems it once the code is
+     * stored, so any runtime can redeem it.
      */
-    launch(id: string, userId: string, next = '/') {
+    async launch(id: string, userId: string, next = '/') {
         const settings = this.requireEnabled();
         const app = this.get(id);
         if (!app || !this.access(userId, app)) {
@@ -1593,7 +1599,7 @@ export class AppsService implements AppsShape {
         }
         const now = Date.now();
         const code = randomBytes(24).toString('base64url');
-        this.codes.add(
+        await this.codes.add(
             hash(code),
             {
                 appId: id,
@@ -1612,7 +1618,7 @@ export class AppsService implements AppsShape {
             return undefined;
         }
         // Single use, on every runtime: gone whatever happens next.
-        const entry = this.codes.take(hash(code));
+        const entry = await this.codes.take(hash(code));
         if (!entry || entry.expiresAt <= Date.now() || entry.appId !== appId) {
             return undefined;
         }

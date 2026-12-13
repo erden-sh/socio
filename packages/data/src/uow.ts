@@ -2,6 +2,8 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { constants, type DatabaseSync } from 'node:sqlite';
 import { clearImmediate, setImmediate } from 'node:timers';
 
+import { blocking } from './blocking.js';
+import { isLockBusy, tryBeginImmediate } from './lock-probe.js';
 import { ACQUIRE_TIMEOUT_MS, Mutex } from './mutex.js';
 
 /** Work that runs once the outermost unit of work has committed. */
@@ -10,6 +12,15 @@ export type AfterCommit = () => void | Promise<void>;
 export interface UnitOfWorkOptions {
     /** Names the unit in the lock's timeout and the event-loop guard's report. */
     label?: string;
+    /**
+     * How long it waits, off the thread, for another process's write lock
+     * (`WRITE_LOCK_WAIT_MS` by default). Given, it bounds the whole wait:
+     * its turn behind this process's other units (at least the in-process
+     * lock's own timeout), then the other process's lock with what is left,
+     * so a write queued behind one that waits as long is not dropped first
+     * (`writeSoon` waits longer).
+     */
+    waitMs?: number;
     /** Inside an open unit of work: a nested one that can roll back alone. */
     savepoint?: boolean;
 }
@@ -43,6 +54,33 @@ export class UnitOfWorkError extends Error {
     }
 }
 
+/**
+ * How long a unit of work waits, off the thread, for SQLite's write lock
+ * while another process holds it (a deploy's other task, Litestream, a
+ * backup CLI). Shorter than the in-process lock's own timeout, so the
+ * units queued behind it fail on this, not on that.
+ */
+export const WRITE_LOCK_WAIT_MS = 10_000;
+
+/**
+ * Another process held SQLite's write lock for longer than the writer
+ * would wait: nothing was written, and the caller may try again. A unit of
+ * work throws it after `waitedMs` of waiting off the thread; `transactSync`
+ * at once (`waitedMs` 0 on a connection with no busy timeout), since it
+ * can't wait.
+ */
+export class WriteLockBusyError extends Error {
+    constructor(
+        readonly label: string,
+        readonly waitedMs: number,
+    ) {
+        super(
+            `"${label}" waited ${waitedMs} ms for the database write lock, which another process holds; nothing was written, try again.`,
+        );
+        this.name = 'WriteLockBusyError';
+    }
+}
+
 interface Tx {
     label: string;
     /** Set at commit or rollback: using it after that is a leak. */
@@ -70,8 +108,13 @@ const CONTROL = new Set<number>([constants.SQLITE_TRANSACTION, constants.SQLITE_
  * share (`Store`, `WorkspaceStore` and the repositories):
  *
  * 1. an in-process FIFO lock (`Mutex`), so one unit runs at a time;
- * 2. `BEGIN IMMEDIATE`, so the write lock is taken up front and other
- *    processes wait (`busy_timeout`) instead of failing on the upgrade;
+ * 2. `BEGIN IMMEDIATE`, so the write lock is taken up front. While another
+ *    process holds it, the unit waits for it off the thread: it tries
+ *    with no busy timeout and, when the lock is taken, tries again after
+ *    a pause (2 ms, doubling to 50 ms), for at most `writeLockWaitMs`
+ *    (`WRITE_LOCK_WAIT_MS`), then fails with `WriteLockBusyError`. A
+ *    synchronous `busy_timeout` wait would freeze the whole process
+ *    instead (the 3.7 s stall in memos/reports, CB-318);
  * 3. the work, with the transaction in an `AsyncLocalStorage`;
  * 4. `COMMIT`, or `ROLLBACK` on any error; the lock is released;
  * 5. the `afterCommit` effects.
@@ -115,6 +158,7 @@ const CONTROL = new Set<number>([constants.SQLITE_TRANSACTION, constants.SQLITE_
 export class SqliteUnitOfWork<Handle> implements UnitOfWork {
     private storage = new AsyncLocalStorage<Tx>();
     private lock: Mutex;
+    private acquireTimeoutMs: number;
     private reported = new Set<string>();
     /** The unit holding the connection's transaction, if any. */
     private current: Tx | undefined;
@@ -126,12 +170,16 @@ export class SqliteUnitOfWork<Handle> implements UnitOfWork {
             /** Fail on a spanned or leaked unit; on by default under vitest. */
             strict?: boolean;
             acquireTimeoutMs?: number;
+            /** How long a unit waits for another process's write lock (`WRITE_LOCK_WAIT_MS`). */
+            writeLockWaitMs?: number;
+            now?: () => number;
             log?: (line: string) => void;
             /** Lost writes (always reported, never deduplicated): console.error. */
             error?: (line: string) => void;
         } = {},
     ) {
-        this.lock = new Mutex(options.acquireTimeoutMs ?? ACQUIRE_TIMEOUT_MS);
+        this.acquireTimeoutMs = options.acquireTimeoutMs ?? ACQUIRE_TIMEOUT_MS;
+        this.lock = new Mutex(this.acquireTimeoutMs);
         db.setAuthorizer((action) => this.authorize(action));
     }
 
@@ -195,6 +243,14 @@ export class SqliteUnitOfWork<Handle> implements UnitOfWork {
         this.log(message);
     }
 
+    /**
+     * `work` outside this context's unit of work (and what it schedules):
+     * a write it starts is its own, queued behind the unit, not part of it.
+     */
+    outside<T>(work: () => T): T {
+        return this.storage.exit(work);
+    }
+
     /** Whether a unit of work is open in this async context. */
     get active() {
         const tx = this.storage.getStore();
@@ -216,14 +272,18 @@ export class SqliteUnitOfWork<Handle> implements UnitOfWork {
 
     async run<T>(
         work: () => Promise<T>,
-        { label = 'unit of work', savepoint = false }: UnitOfWorkOptions = {},
+        { label = 'unit of work', savepoint = false, waitMs }: UnitOfWorkOptions = {},
     ): Promise<T> {
         const open = this.storage.getStore();
         if (open && !open.closed) {
             return savepoint ? this.nested(open, work) : work();
         }
         // A finished unit's context (a timer it started) begins a new one.
-        const release = await this.lock.acquire(label);
+        const now = this.options.now ?? Date.now;
+        const queued = waitMs === undefined ? 0 : now();
+        const release = await (waitMs === undefined
+            ? this.lock.acquire(label)
+            : this.lock.acquire(label, Math.max(this.acquireTimeoutMs, waitMs)));
         const tx: Tx = {
             label,
             closed: false,
@@ -237,7 +297,11 @@ export class SqliteUnitOfWork<Handle> implements UnitOfWork {
             if (this.db.isTransaction) {
                 throw new UnitOfWorkError(`A transaction was already open on the connection: ${label}`);
             }
-            this.db.exec('BEGIN IMMEDIATE');
+            // At once when the lock is free: no extra turn, so a unit opens
+            // exactly when it did before (callers count on that ordering).
+            if (!tryBeginImmediate(this.db)) {
+                await this.beginWhenFree(label, waitMs === undefined ? undefined : waitMs - (now() - queued));
+            }
             this.current = tx;
             const guard = setImmediate(() => {
                 if (!tx.closed) {
@@ -278,27 +342,114 @@ export class SqliteUnitOfWork<Handle> implements UnitOfWork {
     }
 
     /**
-     * A legacy synchronous transaction (raw SQL on this connection): at once
-     * when no other context's unit is open, else queued on the lock behind
-     * it; inside this context's unit, a savepoint of it. Callers await it.
+     * `BEGIN IMMEDIATE` once no other process holds the write lock, after a
+     * first try found it held: waits for it off the thread (see the class
+     * notes). Runs while this unit holds the in-process lock, so nothing
+     * else here takes it meanwhile but a synchronous transaction, which ends
+     * before the next try.
      */
-    transact<T>(work: () => T, { label = 'transaction' }: { label?: string } = {}): Promise<T> {
+    private async beginWhenFree(label: string, waitMs = this.options.writeLockWaitMs ?? WRITE_LOCK_WAIT_MS) {
+        const now = this.options.now ?? Date.now;
+        const started = now();
+        const deadline = started + waitMs;
+        for (let pause = 2; ; pause = Math.min(pause * 2, 50)) {
+            await new Promise((resolve) => setTimeout(resolve, Math.max(0, Math.min(pause, deadline - now()))));
+            // Past the deadline, even if the lock is free now (the loop ran
+            // late): the caller was told how long it waits at most.
+            if (now() >= deadline) {
+                throw new WriteLockBusyError(label, now() - started);
+            }
+            if (this.db.isTransaction) {
+                throw new UnitOfWorkError(`A transaction was already open on the connection: ${label}`);
+            }
+            if (tryBeginImmediate(this.db)) {
+                return;
+            }
+        }
+    }
+
+    /**
+     * A legacy synchronous transaction (raw SQL on this connection): at once
+     * when no other context's unit is open and no other process holds the
+     * write lock, else queued on the lock behind the unit, or waiting for
+     * the other process's lock off the thread as a unit does; inside this
+     * context's unit, a savepoint of it. Callers await it.
+     */
+    transact<T>(
+        work: () => T,
+        { label = 'transaction', waitMs }: { label?: string; waitMs?: number } = {},
+    ): Promise<T> {
         // Behind a unit that is open or waiting for the lock: first come,
         // first served, so writes that depend on each other keep their order.
         if (!this.writable) {
-            return this.run(async () => work(), { label, savepoint: true });
+            return this.run(async () => work(), { label, savepoint: true, waitMs });
         }
+        let done: { value: T } | undefined;
         try {
-            return Promise.resolve(this.transactSync(work, { label }));
+            done = this.transactNow(work, label);
         } catch (error) {
             return Promise.reject(error as Error);
+        }
+        // Another process holds the write lock: wait for it as a unit does.
+        return done ? Promise.resolve(done.value) : this.run(async () => work(), { label, savepoint: true, waitMs });
+    }
+
+    /**
+     * `transactSync`, but answers undefined instead of waiting when another
+     * process holds the write lock: nothing ran then. For `transact` and
+     * `writeSoon`, which then wait off the thread.
+     */
+    transactNow<T>(work: () => T, label = 'transaction'): { value: T } | undefined {
+        if (this.joinable(label)) {
+            return { value: this.transactSync(work, { label }) };
+        }
+        if (!tryBeginImmediate(this.db)) {
+            return undefined;
+        }
+        return { value: this.commitWith(work) };
+    }
+
+    /** A unit of this context, or a transaction the caller opened itself, that a write joins. */
+    private joinable(label: string) {
+        const open = this.storage.getStore();
+        if (open && !open.closed) {
+            return true;
+        }
+        this.refuseForeign(label);
+        return this.db.isTransaction;
+    }
+
+    private refuseForeign(label: string) {
+        const foreign = this.foreignUnit;
+        if (foreign) {
+            throw new UnitOfWorkError(
+                `"${label}" can't start while the unit of work "${foreign}" is open on the connection: it has to wait for it (transact).`,
+            );
+        }
+    }
+
+    /** `work` inside the transaction just begun: committed, or rolled back on error. */
+    private commitWith<T>(work: () => T): T {
+        try {
+            const result = work();
+            this.db.exec('COMMIT');
+            return result;
+        } catch (error) {
+            if (this.db.isTransaction) {
+                this.db.exec('ROLLBACK');
+            }
+            throw error;
         }
     }
 
     /**
      * `transact` for a caller that can't wait: it fails while another
      * context's unit is open instead of joining it. A transaction the caller
-     * opened itself (a migration, a fixture) is joined.
+     * opened itself (a migration, a fixture) is joined. While another
+     * process holds the write lock it waits the connection's own busy
+     * timeout, on the thread: none on the server's shared connection once
+     * it serves (`stopLockWaits`), so it fails at once with
+     * `WriteLockBusyError` there instead of freezing the process.
      */
     transactSync<T>(work: () => T, { label = 'transaction' }: { label?: string } = {}): T {
         const open = this.storage.getStore();
@@ -315,26 +466,22 @@ export class SqliteUnitOfWork<Handle> implements UnitOfWork {
                 throw error;
             }
         }
-        const foreign = this.foreignUnit;
-        if (foreign) {
-            throw new UnitOfWorkError(
-                `"${label}" can't start while the unit of work "${foreign}" is open on the connection: it has to wait for it (transact).`,
-            );
-        }
+        this.refuseForeign(label);
         if (this.db.isTransaction) {
             return work();
         }
-        this.db.exec('BEGIN IMMEDIATE');
+        const now = this.options.now ?? Date.now;
+        const started = now();
         try {
-            const result = work();
-            this.db.exec('COMMIT');
-            return result;
+            // Named in the stall line when the busy timeout made it wait.
+            blocking(`write lock wait: ${label}`, () => this.db.exec('BEGIN IMMEDIATE'));
         } catch (error) {
-            if (this.db.isTransaction) {
-                this.db.exec('ROLLBACK');
+            if (isLockBusy(error)) {
+                throw new WriteLockBusyError(label, now() - started);
             }
             throw error;
         }
+        return this.commitWith(work);
     }
 
     /** A savepoint inside the open unit; its effects go if it rolls back. */

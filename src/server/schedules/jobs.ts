@@ -1383,7 +1383,7 @@ export class JobService implements JobsShape {
             const apiUrl = this.options.apiUrl;
             if (apiUrl) {
                 const datasets = version.datasets;
-                const token = this.options.data.tokens.issue(
+                const token = await this.options.data.tokens.issue(
                     {
                         userId: row.userId,
                         dotId: row.dotId,

@@ -1398,6 +1398,34 @@ describe('versions, retirement and the launcher', () => {
         });
     });
 
+    it('never starts an app whose repair was superseded while its data token was issued', async () => {
+        const { f, id } = await promotedFixture();
+        const promotions = f.platform.apps.promotions;
+        const runtime = promotions.runtime!;
+        const up = (await runtime.status(id))!;
+        vi.spyOn(runtime, 'status').mockResolvedValue({ ...up, state: 'failed', error: 'Version 1 kept crashing.' });
+        // Inside the repair, issuing the data token waits (another process
+        // holds the database's write lock, say).
+        let open!: () => void;
+        const gate = new Promise<void>((resolve) => (open = resolve));
+        let issuing = false;
+        const internals = promotions as unknown as { token(...args: unknown[]): Promise<unknown> };
+        const token = internals.token.bind(promotions);
+        vi.spyOn(internals, 'token').mockImplementation(async (...args: unknown[]) => {
+            issuing = true;
+            await gate;
+            return token(...args);
+        });
+        const start = vi.spyOn(runtime, 'start');
+        const tick = promotions.reconcile();
+        await vi.waitFor(() => expect(issuing).toBe(true));
+        // The owner unpublishes it meanwhile.
+        await promotions.unpublish(id, 'alice');
+        open();
+        await tick;
+        expect(start).not.toHaveBeenCalled();
+    });
+
     it('shows when the check of promoted apps fails (CB-291)', async () => {
         const { f, id } = await promotedFixture();
         const promotions = f.platform.apps.promotions;

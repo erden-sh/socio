@@ -100,11 +100,11 @@ it('reads the socios through the workspace slices', async () => {
     const dot = f.workspace.dots()[0];
     const added = f.workspace.createDot(dot.spaceId, 'Scout', 'Scouts.', false, false);
     // A socio the slices know gets a data token on its computer; an unknown one doesn't.
-    const env = data.computerEnv(added.id, 'alice', 'http://socio.test', 60_000);
+    const env = await data.computerEnv(added.id, 'alice', 'http://socio.test', 60_000);
     expect(env?.secrets).toHaveLength(1);
     expect(data.tokens.resolve(env!.secrets[0])?.dotId).toBe(added.id);
     env!.release?.();
-    expect(data.computerEnv('no-such-dot', 'alice', 'http://socio.test', 60_000)).toBeUndefined();
+    expect(await data.computerEnv('no-such-dot', 'alice', 'http://socio.test', 60_000)).toBeUndefined();
 });
 
 it('serves the same views as the plain data views (live/’s deleted copy) over the data space', async () => {

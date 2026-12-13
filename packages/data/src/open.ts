@@ -65,18 +65,33 @@ export function transactionSync<T>(db: DatabaseSync, label: string, work: () => 
 }
 
 /**
+ * How long a queued `writeSoon` waits for the database, its turn behind
+ * this process's other writes included, before it is given up (and
+ * logged): much longer than an awaited write (`WRITE_LOCK_WAIT_MS`), since
+ * its caller can't retry it. So `writeSoon` writes queued behind one that
+ * waits for another process's lock wait as long, in order, and land; an
+ * awaited write queued behind them still fails on the in-process lock's own
+ * timeout, with nothing written.
+ */
+export const WRITE_SOON_WAIT_MS = 120_000;
+
+/**
  * A record nothing reads back at once (an audit row, a usage stamp): at
- * once when no other chain's unit of work holds or waits for the
- * connection, else queued behind it, in order (CB-110); a queued one that
+ * once (in a transaction of its own) when no other chain's unit of work
+ * holds or waits for the connection and no other process holds the write
+ * lock, else queued behind them, in order (CB-110); a queued one that
  * fails is logged.
  */
 export function writeSoon(db: DatabaseSync, label: string, work: () => void): void {
     const { uow } = sqliteData(db);
-    if (uow.writable) {
-        work();
+    // At once, unless a unit of work is open or queued, or another process
+    // holds the write lock: then queued, waiting off the thread.
+    if (uow.writable && uow.transactNow(work, label)) {
         return;
     }
-    uow.transact(work, { label }).catch((error: unknown) =>
+    // Nobody awaits it, so nobody could try it again: it waits for another
+    // process's lock far longer than an awaited write does.
+    uow.transact(work, { label, waitMs: WRITE_SOON_WAIT_MS }).catch((error: unknown) =>
         console.error(`A queued write failed (${label}): ${error instanceof Error ? error.name : 'unknown'}`),
     );
 }

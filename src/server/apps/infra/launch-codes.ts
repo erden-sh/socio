@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 
-import { transactionSync, writeSoon } from '@socio/data/open';
+import { transaction, writeSoon } from '@socio/data/open';
 
 /** What a launch code opens: one app, for one person, at one path. */
 export interface LaunchCode {
@@ -19,12 +19,13 @@ export class SqliteLaunchCodes {
     constructor(private db: DatabaseSync) {}
 
     /**
-     * Keeps a new code, and forgets expired ones. At once when the
-     * connection is free, else queued behind the open unit of work: the
-     * browser follows the code's URL only after this request has answered.
+     * Keeps a new code, and forgets expired ones; resolves once it is
+     * stored, so a code is handed out only when every runtime can redeem
+     * it. Waits off the thread while another process holds the write lock,
+     * and fails (nothing kept) past the wait (`WriteLockBusyError`).
      */
-    add(hash: string, code: LaunchCode, now: number) {
-        writeSoon(this.db, 'app launch code', () => {
+    add(hash: string, code: LaunchCode, now: number): Promise<void> {
+        return transaction(this.db, 'app launch code', () => {
             this.db.prepare('DELETE FROM app_launch_codes WHERE expiresAt<=?').run(now);
             this.db
                 .prepare('INSERT INTO app_launch_codes VALUES (?, ?, ?, ?, ?)')
@@ -36,8 +37,9 @@ export class SqliteLaunchCodes {
      * Takes a code, expired or not: single use on every runtime, since one
      * statement both reads and deletes it.
      */
-    take(hash: string): LaunchCode | undefined {
-        const row = transactionSync(this.db, 'redeem app launch code', () =>
+    async take(hash: string): Promise<LaunchCode | undefined> {
+        // Awaited, off the thread while another process holds the write lock.
+        const row = await transaction(this.db, 'redeem app launch code', () =>
             this.db
                 .prepare('DELETE FROM app_launch_codes WHERE hash=? RETURNING appId, userId, next, expiresAt')
                 .get(hash),
