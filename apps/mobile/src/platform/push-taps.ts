@@ -29,7 +29,6 @@ import { ROOM_INVITES_SNAPSHOT } from '../sync/room-invites';
 
 import { activeScope, switchTo } from './active-scope';
 import { appState } from './app-state';
-import { createPlatformApprovalReconciler } from './approval-notifications';
 
 // Notification taps, the foreground and the inbox files on the phone
 // (src/push/taps.ts and inbox.ts):
@@ -168,13 +167,6 @@ export function startPushTaps(store: Store): void {
         onError: warn,
     });
 
-    // Each drain is followed by the clearing of settled approvals' notifications (iOS).
-    const reconciler = createPlatformApprovalReconciler(warn);
-    const drain = async () => {
-        await inbox.drain();
-        await reconciler?.run();
-    };
-
     if (Platform.OS === 'ios') {
         const respond = (response: NotificationResponse | null) => {
             if (response === null || response.actionIdentifier !== DEFAULT_ACTION_IDENTIFIER) {
@@ -190,7 +182,7 @@ export function startPushTaps(store: Store): void {
             respond(launch);
         }
         addNotificationResponseReceivedListener(respond);
-        addNotificationReceivedListener(() => void drain());
+        addNotificationReceivedListener(() => void inbox.drain());
     } else if (hasSocioPush()) {
         const tapped = (tap: PushTarget) => void taps.tap(tap);
         addTapListener(tapped);
@@ -214,7 +206,7 @@ export function startPushTaps(store: Store): void {
     let last = appState.current();
     appState.subscribe((next) => {
         if (next === 'active' && last !== 'active') {
-            void drain();
+            void inbox.drain();
         }
         last = next;
     });
@@ -222,9 +214,9 @@ export function startPushTaps(store: Store): void {
     activeScope.subscribe(() => {
         const id = openWorkspace();
         if (id !== null && id !== lastScope) {
-            void drain();
+            void inbox.drain();
         }
         lastScope = id;
     });
-    void drain();
+    void inbox.drain();
 }

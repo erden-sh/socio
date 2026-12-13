@@ -26,7 +26,7 @@ New issue and New room make room for the whole keyboard on Android, a menu for t
 Approval notifications (needs a server on 0.64.0 or later)
 
 - Ask a socio for something that needs your approval: a notification says the socio needs your approval, and the Approvals badge goes up. Tap it: the request opens.
-- Approve or deny it on another device or in the web app: the badge goes down. On iPhone the older "needs your approval" notification and the "You approved…" one leave the lock screen when the app next opens or comes forward (if you were offline, the next time you open it online). On Android the older one stays until you swipe it away.
+- Approve or deny it on another device or in the web app: the badge goes down. The notification you already received stays in your notification list; tap it and it shows the approval as settled.
 
 Chats
 

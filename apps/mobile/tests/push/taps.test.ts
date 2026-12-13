@@ -9,7 +9,6 @@ import {
     parsePushTarget,
     type PushTapDeps,
     type PushTarget,
-    staleApprovalNotifications,
     switchedText,
     UNKNOWN_WORKSPACE_TEXT,
 } from '../../src/push';
@@ -254,37 +253,5 @@ describe("Android's tap on the activity's intent", () => {
         expect(listeners.size).toBe(0);
         await move('active');
         expect(state.takes).toBe(1);
-    });
-});
-
-describe('stale approval notifications', () => {
-    const shown = (identifier: string, tag: string, date?: number) => ({
-        date,
-        request: {
-            identifier,
-            trigger: { type: 'push', payload: { socio: { workspaceId: ACME, link: `/${tag}`, tag } } },
-        },
-    });
-
-    it('lists every notification with the approval tag, whatever the order, and no other', () => {
-        const presented = [
-            shown('settled', 'approval:a1', 20),
-            shown('waiting', 'approval:a1', 10),
-            shown('other', 'approval:a2', 5),
-            shown('chat', 'room-1', 1),
-        ];
-        expect(staleApprovalNotifications(presented, 'a1')).toEqual(['settled', 'waiting']);
-        expect(staleApprovalNotifications(presented, 'a2')).toEqual(['other']);
-        expect(staleApprovalNotifications(presented, 'none')).toEqual([]);
-    });
-
-    it('clears a lone waiting notification left after the settled one was tapped away', () => {
-        expect(staleApprovalNotifications([shown('waiting', 'approval:a1', 10)], 'a1')).toEqual(['waiting']);
-    });
-
-    it('lists both when the settled push was delivered first', () => {
-        expect(
-            staleApprovalNotifications([shown('settled', 'approval:a1', 1), shown('waiting', 'approval:a1', 2)], 'a1'),
-        ).toEqual(['settled', 'waiting']);
     });
 });

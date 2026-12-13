@@ -11,10 +11,9 @@
 //   no tag); any other link pulls the shell;
 // - an `approval:<id>` tag (the waiting push and the settled push share it)
 //   pulls the shell, which carries the approvals list and the badge, and reads
-//   that request directly, once per id. The title is localized and never read.
-//   Clearing the notifications of a settled request is not the inbox's work
-//   (approval-reconcile.ts reads what is delivered, so no file or memory has
-//   to survive a failed read or a restart);
+//   that request directly, once per id (its row, so the list and the badge
+//   follow). The title is localized and never read. A delivered notification
+//   stays in the tray after its request is settled; a tap shows the request;
 // - another workspace's wait until it opens, only the newest per conversation
 //   (or per kind of link without one) and none older than `INBOX_MAX_AGE_MS`:
 //   the older ones pull nothing more, so a workspace that stays on the phone

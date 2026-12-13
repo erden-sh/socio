@@ -66,22 +66,14 @@ export {
     type NotificationRequestLike,
     notificationTarget,
     parsePushTarget,
-    type PresentedLike,
     type PushTapDeps,
     type PushTaps,
     type PushTarget,
-    staleApprovalNotifications,
     switchedText,
     type TapAppState,
     UNKNOWN_WORKSPACE_TEXT,
     USER_INFO_KEY,
 } from './taps';
-export {
-    type ApprovalReconcileDeps,
-    type ApprovalReconciler,
-    createApprovalReconciler,
-    deliveredApprovalIds,
-} from './approval-reconcile';
 export {
     createShowTextSetting,
     HAND_OVER_RETRIES_MS,
