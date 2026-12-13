@@ -48,6 +48,7 @@ import type { AppRecord } from './contract.js';
 import type { AppAttemptRepository, AppGrant, AppRepositories } from './domain/repositories.js';
 import { AppError, appLogFile, RepairSuperseded } from './errors.js';
 import type { AppHealthBook } from './health.js';
+import { issueForOwner } from './owner-token.js';
 import { RuntimeRefused, RuntimeUnavailable, type AppsRuntime } from './runtime-client.js';
 import type { AppsWorkspace } from './slices.js';
 
@@ -914,29 +915,33 @@ export class AppPromotions {
      * of the old owner's is never issued or reused after it.
      */
     private async token(app: AppRecord, fresh = false) {
-        const owner = this.apps.get(app.id)?.ownerUserId ?? app.ownerUserId;
+        const owner = () => this.apps.get(app.id)?.ownerUserId ?? app.ownerUserId;
         const current = this.tokens.get(app.id);
         if (
             !fresh &&
             current &&
-            current.userId === owner &&
+            current.userId === owner() &&
             current.expiresAt - Date.now() > DAY &&
             this.options.data.tokens.resolve(current.token)
         ) {
             return { token: current.token, renewed: false };
         }
         const ttl = this.options.tokenTtlMs;
-        const token = await this.options.data.tokens.issue(
-            {
-                userId: owner,
+        // Issuing waits for the database: the owner is checked again in its
+        // transaction and once it is stored (`issueForOwner`).
+        const { token, userId } = await issueForOwner(
+            this.options.data.tokens,
+            owner,
+            (userId) => ({
+                userId,
                 dotId: app.dotId,
                 purpose: 'app',
                 session: `app:${app.id}`,
                 appId: app.id,
-            },
+            }),
             ttl,
         );
-        this.tokens.set(app.id, { token, expiresAt: Date.now() + ttl, userId: owner });
+        this.tokens.set(app.id, { token, expiresAt: Date.now() + ttl, userId });
         void this.apps.health.rememberToken(app.id, token).catch(() => undefined);
         return { token, renewed: true };
     }

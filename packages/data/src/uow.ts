@@ -243,6 +243,14 @@ export class SqliteUnitOfWork<Handle> implements UnitOfWork {
         this.log(message);
     }
 
+    /**
+     * `work` outside this context's unit of work (and what it schedules):
+     * a write it starts is its own, queued behind the unit, not part of it.
+     */
+    outside<T>(work: () => T): T {
+        return this.storage.exit(work);
+    }
+
     /** Whether a unit of work is open in this async context. */
     get active() {
         const tx = this.storage.getStore();

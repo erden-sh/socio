@@ -406,9 +406,20 @@ export interface AppDataDelegation {
 
 // ── Tags ─────────────────────────────────────────────────────────────────
 
+/**
+ * What a token was being issued for changed before its row was written (an
+ * app moved to another owner, say): nothing was issued; ask again.
+ */
+export class DataTokenScopeChanged extends Error {
+    constructor() {
+        super('What the data token was for changed while it was issued.');
+        this.name = 'DataTokenScopeChanged';
+    }
+}
+
 /** The scoped data tokens' calls other features and the server make (`DataTokens`). */
 export interface DataTokensShape {
-    issue(scope: Omit<DataTokenScope, 'expiresAt'>, ttlMs?: number): Promise<string>;
+    issue(scope: Omit<DataTokenScope, 'expiresAt'>, ttlMs?: number, valid?: () => boolean): Promise<string>;
     /** The token's scope, if it is live. */
     resolve(token: string | undefined): DataTokenScope | undefined;
     /** Ends a session or run: every token issued for it, on every runtime. */

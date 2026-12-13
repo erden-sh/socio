@@ -3,6 +3,8 @@ import type { DatabaseSync } from 'node:sqlite';
 import { sqliteData, transaction, WRITE_SOON_WAIT_MS } from '@socio/data/open';
 import type { DataTokenScope } from '@socio/foundation/http/app-env';
 
+import { DataTokenScopeChanged } from '../../contract.js';
+
 /**
  * Data tokens every runtime on the database accepts (CB-108), in
  * `runtime_data_tokens` (runtime/ownership.ts makes it and prunes a dead
@@ -19,11 +21,24 @@ export class SqliteDataTokenStore {
      * Writes the token's row; resolves once it is stored (or not wanted:
      * `claim` says whether it still is, false when it was revoked while
      * queued), so the token is handed out only when every runtime accepts
-     * it. Waits off the thread while another process holds the write lock,
+     * it. `valid` says, inside the same transaction, whether what the token
+     * is for still holds (the app's owner, say); when it doesn't, nothing is
+     * written and it fails with `DataTokenScopeChanged`. Waits off the thread while another process holds the write lock,
      * and fails (nothing written) past the wait (`WriteLockBusyError`).
      */
-    insert(hash: string, issuer: string, scope: DataTokenScope, claim: () => boolean): Promise<void> {
+    insert(
+        hash: string,
+        issuer: string,
+        scope: DataTokenScope,
+        claim: () => boolean,
+        valid?: () => boolean,
+    ): Promise<void> {
         return transaction(this.db, 'issue data token', () => {
+            // Checked in the writer transaction: nothing another runtime
+            // commits can come between the check and the row.
+            if (valid && !valid()) {
+                throw new DataTokenScopeChanged();
+            }
             if (!claim()) {
                 return;
             }
@@ -88,10 +103,11 @@ export class SqliteDataTokenStore {
         };
         const { uow } = sqliteData(this.db);
         // `done` lifts this runtime's own refusal, so only once the delete
-        // has committed: a write that fails (the commit refused, another
-        // process holding the write lock past the wait) leaves the token
-        // refused here and is tried again, never given up while the process
-        // runs, since until the row is gone other runtimes accept the token.
+        // has committed in a transaction of its own: a write that fails (the
+        // commit refused, another process holding the write lock past the
+        // wait) leaves the token refused here and is tried again, never given
+        // up while the process runs, since until the row is gone other
+        // runtimes accept the token.
         const retry = (error: unknown) => {
             if (!this.db.isOpen) {
                 return done();
@@ -102,10 +118,14 @@ export class SqliteDataTokenStore {
             setTimeout(attempt, 1_000).unref();
         };
         const attempt = () => {
-            uow.transact(revoke, { label, waitMs: WRITE_SOON_WAIT_MS }).then(landed, retry);
+            uow.transact(revoke, { label, waitMs: WRITE_SOON_WAIT_MS }).then(done, retry);
         };
-        // Inside a unit of work the delete commits with it.
-        const landed = () => (uow.active ? uow.afterCommit(done) : done());
+        // Asked inside a unit of work or a transaction: never part of it, so
+        // its rollback can't undo the delete unseen. Its own transaction,
+        // once that one has ended, whichever way.
+        if (uow.active || this.db.isTransaction) {
+            return uow.outside(() => queueMicrotask(attempt));
+        }
         // At once when the connection is free, as `writeSoon` does; else queued.
         if (!uow.writable) {
             return attempt();
@@ -116,6 +136,6 @@ export class SqliteDataTokenStore {
         } catch (error) {
             return retry(error);
         }
-        return now ? landed() : attempt();
+        return now ? done() : attempt();
     }
 }

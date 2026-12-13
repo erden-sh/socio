@@ -14,6 +14,7 @@ import { stopLockWaits } from '@socio/data/sqlite-pragmas';
 import { SqliteUnitOfWork, WriteLockBusyError } from '@socio/data/uow';
 
 import { SqliteLaunchCodes } from '../src/server/apps/infra/launch-codes.js';
+import { issueForOwner } from '../src/server/apps/owner-token.js';
 import { DataTokens } from '../src/server/dataspace/tokens.js';
 import { LeaderLease } from '../src/server/runtime/background.js';
 
@@ -446,6 +447,79 @@ describe('writes while another process holds the write lock', () => {
             expect(onIssuer.resolve(token)).toBeUndefined();
         },
     );
+
+    it.each([
+        'a unit of work whose commit fails',
+        'a unit of work that rolls back',
+        'a transaction whose commit fails',
+    ] as const)('a revocation asked inside %s still lands, and stays refused here until it does', async (inside) => {
+        const { db, onIssuer, onPeer, token } = await tokenRuntimes();
+        vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        cleanup.push(() => vi.restoreAllMocks());
+        // The enclosing transaction's own commit is refused once.
+        const exec = db.exec.bind(db);
+        let refuseNext = false;
+        vi.spyOn(db, 'exec').mockImplementation((sql: string) => {
+            if (sql === 'COMMIT' && refuseNext) {
+                refuseNext = false;
+                throw new Error('The commit was refused.');
+            }
+            return exec(sql);
+        });
+        const enclosing = async () => {
+            if (inside === 'a transaction whose commit fails') {
+                return transactionSync(db, 'enclosing', () => {
+                    onIssuer.revokeSession('run:1');
+                    refuseNext = true;
+                });
+            }
+            return sqliteData(db).uow.run(async () => {
+                onIssuer.revokeSession('run:1');
+                if (inside === 'a unit of work that rolls back') {
+                    throw new Error('The unit failed.');
+                }
+                refuseNext = true;
+            });
+        };
+        await expect(enclosing()).rejects.toThrow();
+        expect(onIssuer.resolve(token)).toBeUndefined();
+        await vi.waitFor(() => expect(onPeer.resolve(token)).toBeUndefined());
+        expect(onIssuer.resolve(token)).toBeUndefined();
+    });
+
+    it('a token issued while the app changes owner on another runtime is the new owner’s', async () => {
+        const { path, db, onIssuer, onPeer } = await tokenRuntimes();
+        db.exec(
+            "CREATE TABLE probe_owners (appId TEXT PRIMARY KEY, userId TEXT); INSERT INTO probe_owners VALUES ('board', 'alice')",
+        );
+        const owner = () =>
+            (db.prepare("SELECT userId FROM probe_owners WHERE appId='board'").get() as { userId: string }).userId;
+        // The other runtime holds the write lock: it moves the app to bob and
+        // ends the app's tokens before it lets go.
+        const other = openDatabase(path, {});
+        cleanup.push(() => other.isOpen && other.close());
+        other.exec('BEGIN IMMEDIATE');
+        const issuing = issueForOwner(
+            onIssuer,
+            owner,
+            (userId) => ({ userId, dotId: 'dot-1', purpose: 'app', session: 'app:board', appId: 'board' }),
+            60_000,
+        );
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        other.exec("UPDATE probe_owners SET userId='bob' WHERE appId='board'");
+        other.exec("DELETE FROM runtime_data_tokens WHERE session='app:board'");
+        other.exec('COMMIT');
+        const { token, userId } = await issuing;
+        expect(userId).toBe('bob');
+        expect(onPeer.resolve(token)).toMatchObject({ userId: 'bob' });
+        expect(
+            db
+                .prepare(
+                    "SELECT COUNT(*) AS n FROM runtime_data_tokens WHERE session='app:board' AND scope LIKE '%alice%'",
+                )
+                .get(),
+        ).toEqual({ n: 0 });
+    });
 
     it('a synchronous transaction fails at once with WriteLockBusyError instead of waiting', async () => {
         const { path, db } = serving();

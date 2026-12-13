@@ -7,7 +7,7 @@ import { INTAKE_TOKEN_INFIX } from '@socio/shared/dataspace/intake-tokens';
 
 import type { RuntimeOwnershipShape } from '../runtime/contract.js';
 
-import type { DataTokensShape } from './contract.js';
+import { DataTokenScopeChanged, type DataTokensShape } from './contract.js';
 import { SqliteDataTokenStore } from './infra/sqlite/data-tokens.js';
 
 /**
@@ -93,20 +93,25 @@ export class DataTokens implements DataTokensShape {
      * A new token. Shared mode: resolves once its row is stored, so every
      * runtime accepts it when it is handed out; fails, with nothing issued,
      * if the database can't take it (another process held the write lock
-     * past the wait).
+     * past the wait). `valid`, checked in the transaction that writes the
+     * row: whether what the token is for still holds; else nothing is
+     * issued (`DataTokenScopeChanged`).
      */
-    async issue(scope: Omit<DataTokenScope, 'expiresAt'>, ttlMs = this.ttlMs): Promise<string> {
+    async issue(scope: Omit<DataTokenScope, 'expiresAt'>, ttlMs = this.ttlMs, valid?: () => boolean): Promise<string> {
         const token = `${DATA_TOKEN_PREFIX}${randomBytes(32).toString('base64url')}`;
         const hash = digest(token);
         const full = { ...scope, expiresAt: Date.now() + ttlMs };
         if (!this.shared || !this.store) {
+            if (valid && !valid()) {
+                throw new DataTokenScopeChanged();
+            }
             this.scopes.set(hash, full);
             return token;
         }
         const { ownership } = this.shared;
         this.pending.set(hash, full);
         try {
-            await this.store.insert(hash, ownership.session.id, full, () => this.pending.delete(hash));
+            await this.store.insert(hash, ownership.session.id, full, () => this.pending.delete(hash), valid);
         } finally {
             this.pending.delete(hash);
         }

@@ -36,6 +36,7 @@ import { AppError, appEnvFile, appLogFile, appPidFile, RepairSuperseded } from '
 import { AppHealthBook, type AppNotice } from './health.js';
 import { SqliteLaunchCodes } from './infra/launch-codes.js';
 import { sqliteAppRepositories } from './infra/sqlite/index.js';
+import { issueForOwner } from './owner-token.js';
 import { AppPromotions, bundlePath } from './promotion.js';
 import type { AppsRuntime } from './runtime-client.js';
 import type { AppsPlugins, AppsWorkspace } from './slices.js';
@@ -987,20 +988,24 @@ export class AppsService implements AppsShape {
      * every token). The old one stays valid until its own expiry.
      */
     private async token(app: AppRecord) {
+        // Its owner as of now: a transfer on another runtime meanwhile (CB-360).
+        const owner = () => this.get(app.id)?.ownerUserId ?? app.ownerUserId;
         const current = this.tokens.get(app.id);
         if (
             current &&
             // Never the old owner's after a transfer (CB-360).
-            current.userId === app.ownerUserId &&
+            current.userId === owner() &&
             current.expiresAt - Date.now() > DAY &&
             this.options.data.tokens.resolve(current.token)
         ) {
             return { token: current.token, fresh: false };
         }
         const ttl = this.requireEnabled().tokenTtlMs;
-        const token = await this.options.data.tokens.issue(
-            {
-                userId: app.ownerUserId,
+        const { token, userId } = await issueForOwner(
+            this.options.data.tokens,
+            owner,
+            (userId) => ({
+                userId,
                 dotId: app.dotId,
                 purpose: 'app',
                 // A development app shares the company's computer (CB-226).
@@ -1008,10 +1013,10 @@ export class AppsService implements AppsShape {
                 ...(this.options.workspace.dot(app.dotId)?.ownerId === null ? { reach: 'socio' as const } : {}),
                 session: `app:${app.id}`,
                 datasetIds: app.datasets,
-            },
+            }),
             ttl,
         );
-        this.tokens.set(app.id, { token, expiresAt: Date.now() + ttl, userId: app.ownerUserId });
+        this.tokens.set(app.id, { token, expiresAt: Date.now() + ttl, userId });
         void this.health.rememberToken(app.id, token).catch(() => undefined);
         return { token, fresh: true };
     }
