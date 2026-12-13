@@ -1,7 +1,7 @@
 /**
  * Iframe bridge client. The message schema lives in Socio's
  * `packages/shared/src/plugins/plugins.ts` (`parseHostToPlugin`, `bridgeOrigin`). This file
- * only mounts it: ready, theme, open, deep links (route, navigate and
+ * only mounts it: ready, theme and palette, open, deep links (route, navigate and
  * go-to, CB-446), and workspace data for the person (query, CB-452).
  */
 import {
@@ -16,6 +16,7 @@ import {
     pluginRouteString,
     type PluginRoute,
 } from '@socio/shared/plugins/plugins';
+import type { ThemeId } from '@socio/shared/settings/appearance';
 
 const PARENT_META = 'socio-parent';
 
@@ -29,6 +30,15 @@ export function pluginParentOrigin() {
 export function applyPluginTheme(theme: 'light' | 'dark') {
     document.documentElement.classList.toggle('dark', theme === 'dark');
     document.documentElement.style.colorScheme = theme;
+}
+
+/**
+ * The workspace's palette on `<html data-theme>`, as the workspace's own
+ * page carries it, so a plugin built on the client's `globals.css` takes
+ * the same colors. The `dark` class stays `applyPluginTheme`'s.
+ */
+export function applyPluginPalette(themeId: ThemeId) {
+    document.documentElement.dataset.theme = themeId;
 }
 
 /** Post `{ v: 1, source: 'socio-plugin', ... }` to the host. False when not embedded. */
@@ -130,7 +140,9 @@ function watchLocation(onChange: () => void) {
 
 /**
  * Apply the system theme, tell the host the page is ready, and follow
- * later `theme` messages. Deep links (CB-446): report this page's route
+ * later `theme` (light or dark: the `dark` class) and `palette` (the
+ * workspace's palette: `data-theme`) messages. The host sends both after
+ * every `ready` and whenever they change. Deep links (CB-446): report this page's route
  * (`{ path, query, hash }`, exactly its own location) to the host now and
  * after every location change, so the workspace address mirrors it; the
  * host ignores it unless the manifest has `bridge.routes`. A `go-to` from
@@ -176,6 +188,10 @@ export function installPluginBridge(options: { onGoTo?: (route: PluginRoute) => 
         if (data.type === 'go-to') {
             const { path, query, hash } = data;
             (options.onGoTo ?? goToPluginRoute)({ path, query, hash });
+            return;
+        }
+        if (data.type === 'palette') {
+            applyPluginPalette(data.themeId);
             return;
         }
         applyPluginTheme(data.theme);

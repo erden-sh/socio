@@ -27,6 +27,7 @@ export { PreviewCard } from './PreviewCard';
 export { WeekGrid } from './WeekGrid';
 export type { DropHint } from './WeekGrid';
 export {
+    applyPluginPalette,
     applyPluginTheme,
     currentPluginRoute,
     goToPluginRoute,

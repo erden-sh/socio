@@ -158,7 +158,10 @@ function ServicePlugin({ plugin }: { plugin: PluginLauncherEntry }) {
     const latestT = useRef(t);
     latestT.current = t;
     const errorText = useErrorText(['plugins']);
-    const { resolved } = useThemeChoice();
+    const { resolved, themeId } = useThemeChoice();
+    // The appearance to send, read when it is sent: a `ready` always gets the current one.
+    const appearance = useRef({ resolved, themeId });
+    appearance.current = { resolved, themeId };
     const pluginIdStable = plugin.id;
     const origin = plugin.origin;
     const routes = plugin.routes;
@@ -245,21 +248,34 @@ function ServicePlugin({ plugin }: { plugin: PluginLauncherEntry }) {
         return () => window.clearTimeout(timer);
     }, [src]);
 
-    const postTheme = useCallback(() => {
+    // The scheme, then the palette, as two messages: `theme` keeps exactly
+    // the keys every plugin's parser takes, and a plugin built before
+    // `palette` ignores that one. Sent on every `ready` (a reloaded frame
+    // starts over, CB-419) and whenever either changes.
+    const postAppearance = useCallback(() => {
         const win = frame.current?.contentWindow;
         const target = bridgeOrigin(origin);
         if (!win || !target || !pluginIdStable) {
             return;
         }
-        const message: HostToPluginMessage = {
+        const now = appearance.current;
+        const theme: HostToPluginMessage = {
             v: 1,
             source: 'socio-host',
             type: 'theme',
-            theme: resolved,
+            theme: now.resolved,
             pluginId: pluginIdStable,
         };
-        win.postMessage(message, target);
-    }, [origin, pluginIdStable, resolved]);
+        const palette: HostToPluginMessage = {
+            v: 1,
+            source: 'socio-host',
+            type: 'palette',
+            themeId: now.themeId,
+            pluginId: pluginIdStable,
+        };
+        win.postMessage(theme, target);
+        win.postMessage(palette, target);
+    }, [origin, pluginIdStable]);
 
     useEffect(() => {
         if (!origin) {
@@ -313,7 +329,7 @@ function ServicePlugin({ plugin }: { plugin: PluginLauncherEntry }) {
                 return;
             }
             if (data.type === 'ready') {
-                postTheme();
+                postAppearance();
                 setReady(true);
                 setWaiting(false);
             }
@@ -384,7 +400,7 @@ function ServicePlugin({ plugin }: { plugin: PluginLauncherEntry }) {
         };
         window.addEventListener('message', onMessage);
         return () => window.removeEventListener('message', onMessage);
-    }, [origin, openAllow, openAnyHttps, navigate, pluginIdStable, routes, query, postTheme, endQueries]);
+    }, [origin, openAllow, openAnyHttps, navigate, pluginIdStable, routes, query, postAppearance, endQueries]);
 
     // The address moved and the app didn't (a workspace link into the open
     // plugin, Back or Forward): tell it where to go. Not for our own mirror,
@@ -406,11 +422,12 @@ function ServicePlugin({ plugin }: { plugin: PluginLauncherEntry }) {
         // `addressKey` is `addressNow`'s value; `location.key` names each history entry.
     }, [origin, addressKey, ready, location.key, location.state, navigationType]);
 
+    // A live change (the person's palette or scheme, the workspace's palette) reaches the open frame.
     useEffect(() => {
         if (src) {
-            postTheme();
+            postAppearance();
         }
-    }, [postTheme, src]);
+    }, [postAppearance, src, resolved, themeId]);
 
     const openTab = useCallback(() => {
         const at = appRoute.current;

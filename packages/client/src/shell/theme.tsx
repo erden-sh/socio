@@ -1,7 +1,7 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
-import { DEFAULT_THEME_ID, resolveAppearance, type ColorMode } from '@socio/shared/settings/appearance';
+import { DEFAULT_THEME_ID, resolveAppearance, type ColorMode, type ThemeId } from '@socio/shared/settings/appearance';
 import type { State, WorkspaceState } from '@socio/shared/types';
 import type { DocumentAppearance } from '@socio/shared/web/web';
 
@@ -40,8 +40,10 @@ const AppearanceSync = createContext<(value: DocumentAppearance | undefined) => 
 const ThemeContext = createContext<{
     choice: ThemeChoice;
     resolved: Scheme;
+    /** The palette `<html data-theme>` carries: the person's, else the workspace's. */
+    themeId: ThemeId;
     setAnonymousChoice(next: ThemeChoice): void;
-}>({ choice: 'system', resolved: 'light', setAnonymousChoice: () => {} });
+}>({ choice: 'system', resolved: 'light', themeId: DEFAULT_THEME_ID, setAnonymousChoice: () => {} });
 
 function readAnonymousChoice(): ThemeChoice {
     try {
@@ -115,7 +117,9 @@ export function ThemeProvider({
     };
     return (
         <AppearanceSync.Provider value={setLive}>
-            <ThemeContext.Provider value={{ choice, resolved, setAnonymousChoice: setAnonymous }}>
+            <ThemeContext.Provider
+                value={{ choice, resolved, themeId: active.themeId, setAnonymousChoice: setAnonymous }}
+            >
                 <ClassicLook.Provider value={active.themeId === 'socio'}>{children}</ClassicLook.Provider>
             </ThemeContext.Provider>
         </AppearanceSync.Provider>
@@ -151,11 +155,12 @@ export function useWorkspaceTheme(state: State | undefined, workspace: Workspace
 }
 
 export function useThemeChoice() {
-    const { choice, resolved, setAnonymousChoice } = useContext(ThemeContext);
+    const { choice, resolved, themeId, setAnonymousChoice } = useContext(ThemeContext);
     const shell = useContext(ShellContext);
     return {
         choice,
         resolved,
+        themeId,
         setChoice(next: ThemeChoice) {
             if (shell) {
                 void shell.mutate('/preferences', 'PATCH', { colorMode: next });
