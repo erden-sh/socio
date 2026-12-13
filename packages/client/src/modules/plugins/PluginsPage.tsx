@@ -8,7 +8,7 @@ import { ChevronRight, Search } from 'lucide-react';
  * Empty states borrow the spacing and type of satnaing/shadcn-admin (MIT).
  * Copyright (c) Sat Naing.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 
 import { useTranslation } from '@socio/i18n/react';
@@ -124,13 +124,15 @@ export function PluginsPage() {
     };
     const detail = data?.catalog.find((row) => row.id === appId);
     const needle = query.trim().toLowerCase();
-    /** The catalog as Discover lists it: what the search matches, installed first, then by name. */
-    const visible = useMemo(() => {
-        const rows = (data?.catalog ?? []).filter(
-            (row) => !needle || `${row.name} ${row.description} ${row.author}`.toLowerCase().includes(needle),
-        );
-        return rows.sort((a, b) => Number(b.installed) - Number(a.installed) || compareText(a.name, b.name));
-    }, [data, needle]);
+    /**
+     * The catalog as Discover lists it: what the search matches, installed
+     * first, then by name in the reader's language. It is sorted at each
+     * render, not memoized: compareText reads the active locale, so a
+     * language change (which renders the page again) sorts it again.
+     */
+    const visible = (data?.catalog ?? [])
+        .filter((row) => !needle || `${row.name} ${row.description} ${row.author}`.toLowerCase().includes(needle))
+        .sort((a, b) => Number(b.installed) - Number(a.installed) || compareText(a.name, b.name));
 
     return (
         <WorkspacePage

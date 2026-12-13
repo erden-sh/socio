@@ -5,6 +5,7 @@ import { getI18n } from 'react-i18next';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import { activeLocale, setActiveLocale } from '@socio/shared/locale';
 import type { PluginUpdateReview } from '@socio/shared/plugins/plugin-update';
 import type { State, User, WorkspaceState } from '@socio/shared/types';
 
@@ -281,6 +282,42 @@ it('lists the catalog once on Discover, installed first and then by name, and na
     const alpha = [...document.querySelectorAll('[data-slot="plugin-catalog-card"]')][2]!;
     act(() => button('Details', alpha)!.click());
     await until(() => document.body.textContent!.includes('Alpha for the team.') && !slot('plugin-catalog'), 'details');
+});
+
+it('sorts Discover again in the new language when the language changes', async () => {
+    const entry = (id: string, name: string) => ({
+        id,
+        name,
+        version: '1.0.0',
+        author: 'Example Co',
+        description: `${name} for the team.`,
+        display: 'embed' as const,
+        mode: 'service' as const,
+        audience: 'admins' as const,
+        permissions: [],
+        icon: '',
+        installed: false,
+    });
+    list = { catalog: [entry('nano', 'nano'), entry('name', 'ñame')], installed: [] };
+    const i18n = getI18n();
+    const before = i18n.language;
+    const previousLocale = activeLocale();
+    open('/plugins');
+    await until(() => !!slot('plugin-catalog'), 'the catalog');
+    const names = () =>
+        [...document.querySelectorAll('[data-slot="plugin-catalog-card"] h3')].map((name) => name.textContent);
+    // English sorts ñ with n; Spanish after it.
+    expect(names()).toEqual(['ñame', 'nano']);
+    try {
+        // The browser's instance drives the active locale (drivesActiveLocale); this test's doesn't.
+        setActiveLocale('es-419');
+        await act(async () => void (await i18n.changeLanguage('es-419')));
+        await until(() => names()[0] === 'nano', 'the Spanish order');
+        expect(names()).toEqual(['nano', 'ñame']);
+    } finally {
+        setActiveLocale(previousLocale);
+        await act(async () => void (await i18n.changeLanguage(before)));
+    }
 });
 
 it('opens a plugin’s page from its path, with settings and no replica control (CB-393, CB-394, CB-396)', async () => {
