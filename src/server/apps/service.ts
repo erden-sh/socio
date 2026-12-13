@@ -986,7 +986,7 @@ export class AppsService implements AppsShape {
      * replaced once less than a day is left (or after a restart, which ends
      * every token). The old one stays valid until its own expiry.
      */
-    private token(app: AppRecord) {
+    private async token(app: AppRecord) {
         const current = this.tokens.get(app.id);
         if (
             current &&
@@ -998,7 +998,7 @@ export class AppsService implements AppsShape {
             return { token: current.token, fresh: false };
         }
         const ttl = this.requireEnabled().tokenTtlMs;
-        const token = this.options.data.tokens.issue(
+        const token = await this.options.data.tokens.issue(
             {
                 userId: app.ownerUserId,
                 dotId: app.dotId,
@@ -1068,7 +1068,7 @@ export class AppsService implements AppsShape {
             return false;
         }
         app = current;
-        const { token, fresh } = this.token(app);
+        const { token, fresh } = await this.token(app);
         if (!fresh && !force && this.provisioned.has(app.id)) {
             return false;
         }
@@ -1576,9 +1576,10 @@ export class AppsService implements AppsShape {
     // ---- launch codes and sessions -----------------------------------------
     /**
      * A one-time code for the app's origin (60 s, single use, bound to this
-     * app and user); returns the URL that redeems it.
+     * app and user); returns the URL that redeems it once the code is
+     * stored, so any runtime can redeem it.
      */
-    launch(id: string, userId: string, next = '/') {
+    async launch(id: string, userId: string, next = '/') {
         const settings = this.requireEnabled();
         const app = this.get(id);
         if (!app || !this.access(userId, app)) {
@@ -1593,7 +1594,7 @@ export class AppsService implements AppsShape {
         }
         const now = Date.now();
         const code = randomBytes(24).toString('base64url');
-        this.codes.add(
+        await this.codes.add(
             hash(code),
             {
                 appId: id,

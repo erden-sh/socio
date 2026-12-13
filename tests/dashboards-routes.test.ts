@@ -72,7 +72,7 @@ async function fixture(flags: Record<string, boolean> = { dashboards: true }) {
             });
     };
     const dot = workspace.dots()[0]!;
-    const token = platform.data.tokens.forCommand('alice', dot.id, 60_000, 'person').token;
+    const token = (await platform.data.tokens.forCommand('alice', dot.id, 60_000, 'person')).token;
     const made = await app.request('http://company-brain-app:4310/api/data/datasets/scratch/tables', {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },

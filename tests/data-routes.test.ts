@@ -143,7 +143,7 @@ it('serves each user their own data space and refuses other users’ data', asyn
 
 it('accepts a scoped token from a computer for its Dot’s data only', async () => {
     const f = await fixture();
-    const token = f.platform.data.tokens.forCommand('alice', f.dot.id, 60_000, 'person').token;
+    const token = (await f.platform.data.tokens.forCommand('alice', f.dot.id, 60_000, 'person')).token;
     const computer = f.withToken(token);
     const table = await computer('/data/datasets/scratch/tables', 'POST', {
         table: 'listings',
@@ -234,7 +234,7 @@ it('accepts a scoped token from a computer for its Dot’s data only', async () 
 
 it('declares and drops secondary indexes for a token and for the dataset’s owner (CB-355)', async () => {
     const f = await fixture();
-    const computer = f.withToken(f.platform.data.tokens.forCommand('alice', f.dot.id, 60_000, 'person').token);
+    const computer = f.withToken((await f.platform.data.tokens.forCommand('alice', f.dot.id, 60_000, 'person')).token);
     await computer('/data/datasets/scratch/tables', 'POST', {
         table: 'snapshots',
         columns: [{ name: 'listing_id' }, { name: 'rating', type: 'REAL' }],
@@ -292,7 +292,7 @@ it('declares and drops secondary indexes for a token and for the dataset’s own
 
 it('runs ANALYZE for a token and for the dataset’s owner, as a declared operation (CB-355)', async () => {
     const f = await fixture();
-    const computer = f.withToken(f.platform.data.tokens.forCommand('alice', f.dot.id, 60_000, 'person').token);
+    const computer = f.withToken((await f.platform.data.tokens.forCommand('alice', f.dot.id, 60_000, 'person')).token);
     await computer('/data/datasets/scratch/tables', 'POST', { table: 'snapshots', columns: [{ name: 'listing_id' }] });
     await computer('/data/datasets/scratch/tables', 'POST', { table: 'notes', columns: [{ name: 'text' }] });
     const one = await computer('/data/datasets/scratch/tables/snapshots/analyze', 'POST', {});
@@ -319,7 +319,7 @@ it('runs ANALYZE for a token and for the dataset’s owner, as a declared operat
 
 it('exports CSV and SQLite, and shows usage to its owner and to operators', async () => {
     const f = await fixture();
-    const computer = f.withToken(f.platform.data.tokens.forCommand('bob', f.dot.id, 60_000, 'person').token);
+    const computer = f.withToken((await f.platform.data.tokens.forCommand('bob', f.dot.id, 60_000, 'person')).token);
     await computer('/data/datasets/scratch/tables', 'POST', {
         table: 't',
         columns: [{ name: 'a' }, { name: 'b' }],
@@ -569,7 +569,7 @@ it('leaves the file list out of the data space when asked (?files=false)', async
 
 it('lets previous users manage company shared data without exposing personal data', async () => {
     const f = await fixture();
-    const token = f.platform.data.tokens.forCommand('alice', f.dot.id, 60_000, 'socio').token;
+    const token = (await f.platform.data.tokens.forCommand('alice', f.dot.id, 60_000, 'socio')).token;
     const computer = f.withToken(token);
     expect(
         (
@@ -638,12 +638,12 @@ it('lets previous users manage company shared data without exposing personal dat
 
 it('allows shared computer file cleanup but rejects personal and promoted-app tokens', async () => {
     const f = await fixture();
-    const shared = f.withToken(f.platform.data.tokens.forCommand('alice', f.dot.id, 60_000, 'socio').token);
+    const shared = f.withToken((await f.platform.data.tokens.forCommand('alice', f.dot.id, 60_000, 'socio')).token);
     await shared('/data/files', 'PUT', { path: 'obsolete.txt', content: 'Old' });
-    const personal = f.withToken(f.platform.data.tokens.forCommand('alice', f.dot.id, 60_000, 'person').token);
+    const personal = f.withToken((await f.platform.data.tokens.forCommand('alice', f.dot.id, 60_000, 'person')).token);
     expect((await personal('/data/files?path=obsolete.txt', 'DELETE')).status).toBe(403);
     const app = f.withToken(
-        f.platform.data.tokens.issue({
+        await f.platform.data.tokens.issue({
             userId: 'alice',
             dotId: f.dot.id,
             purpose: 'app',
@@ -654,7 +654,7 @@ it('allows shared computer file cleanup but rejects personal and promoted-app to
     );
     expect((await app('/data/files?path=obsolete.txt', 'DELETE')).status).toBe(403);
     const job = f.withToken(
-        f.platform.data.tokens.issue({
+        await f.platform.data.tokens.issue({
             userId: 'alice',
             dotId: f.dot.id,
             purpose: 'job',
@@ -670,7 +670,7 @@ it('allows shared computer file cleanup but rejects personal and promoted-app to
 
 it('retains shared data by default and only expires aged shared items when configured', async () => {
     const f = await fixture();
-    const computer = f.withToken(f.platform.data.tokens.forCommand('alice', f.dot.id, 60_000, 'socio').token);
+    const computer = f.withToken((await f.platform.data.tokens.forCommand('alice', f.dot.id, 60_000, 'socio')).token);
     await computer('/data/files', 'PUT', { path: 'old.txt', content: 'Old' });
     await computer('/data/files', 'PUT', { path: 'fresh.txt', content: 'Fresh' });
     await f.alice('/data/files', 'PUT', {
@@ -724,7 +724,7 @@ it('recognizes computer use and team topics without granting access to personal 
 
 it('answers a table’s changes since a sync token to its readers only, 304 when unchanged (CB-451)', async () => {
     const f = await fixture();
-    const token = f.platform.data.tokens.forCommand('alice', f.dot.id, 60_000, 'person').token;
+    const token = (await f.platform.data.tokens.forCommand('alice', f.dot.id, 60_000, 'person')).token;
     const computer = f.withToken(token);
     await computer('/data/datasets/scratch/tables', 'POST', {
         table: 'customers',

@@ -2,17 +2,19 @@ import { type ChildProcess, spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync } from 'node:sqlite';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { blockedDuring, resetBlocking } from '@socio/data/blocking';
+import { MutexTimeoutError } from '@socio/data/mutex';
 import { openDatabase, sqliteData, transaction, transactionSync, writeSoon } from '@socio/data/open';
 import { RuntimeSession } from '@socio/data/runtime-ownership';
 import { stopLockWaits } from '@socio/data/sqlite-pragmas';
 import { SqliteUnitOfWork, WriteLockBusyError } from '@socio/data/uow';
 
 import { SqliteLaunchCodes } from '../src/server/apps/infra/launch-codes.js';
+import { DataTokens } from '../src/server/dataspace/tokens.js';
 import { LeaderLease } from '../src/server/runtime/background.js';
 
 import { testDatabaseFile } from './helpers/test-database.js';
@@ -224,29 +226,142 @@ describe('writes while another process holds the write lock', () => {
 
     it('a unit whose loop resumed past its deadline fails, even if the lock is free by then', async () => {
         const { path, db } = serving();
+        const holder = new DatabaseSync(path);
+        cleanup.push(() => holder.isOpen && holder.close());
+        holder.exec('BEGIN IMMEDIATE');
         let calls = 0;
-        // The first reading starts the wait; every later one is long past it.
-        const uow = new SqliteUnitOfWork(db, undefined, { writeLockWaitMs: 100, now: () => (calls++ ? 1_000 : 0) });
-        await holdWriteLock(path, 50);
+        // The first reading starts the wait. The next one frees the lock and
+        // is long past the deadline, so the retry would find the lock free.
+        const now = () => {
+            if (calls++ === 0) {
+                return 0;
+            }
+            if (holder.isTransaction) {
+                holder.exec('COMMIT');
+            }
+            return 1_000;
+        };
+        const uow = new SqliteUnitOfWork(db, undefined, { writeLockWaitMs: 100, now });
+        let ran = false;
         await expect(
             uow.run(async () => {
+                ran = true;
                 db.prepare('INSERT INTO probe_writes VALUES (?, ?)').run('late', Date.now());
             }),
         ).rejects.toBeInstanceOf(WriteLockBusyError);
+        expect(holder.isTransaction).toBe(false);
+        expect(ran).toBe(false);
         expect(writes(db)).toEqual([]);
+        // The lock was free: the next unit takes it at once.
+        await uow.run(async () => {
+            db.prepare('INSERT INTO probe_writes VALUES (?, ?)').run('next', Date.now());
+        });
+        expect(writes(db).map((row) => row.label)).toEqual(['next']);
     });
 
-    it('a launch code issued while another process holds the lock is redeemable once the write lands', async () => {
+    it('writes given a long wait, queued behind one that waits for the lock, wait their turn and land', async () => {
+        const { path, db } = serving();
+        // The in-process lock's own timeout, far shorter than the hold.
+        const uow = new SqliteUnitOfWork(db, undefined, { acquireTimeoutMs: 200 });
+        const holder = await holdWriteLock(path, 700);
+        const write = (label: string) => () => {
+            db.prepare('INSERT INTO probe_writes VALUES (?, ?)').run(label, Date.now());
+        };
+        const { lag, value } = await worstLag(() =>
+            Promise.allSettled([
+                uow.transact(write('first'), { label: 'first', waitMs: 5_000 }),
+                uow.transact(write('second'), { label: 'second', waitMs: 5_000 }),
+                uow.transact(write('third'), { label: 'third', waitMs: 5_000 }),
+                // An awaited write with the usual wait: a clear error, nothing written.
+                uow.transact(write('awaited'), { label: 'awaited' }),
+            ]),
+        );
+        expect(lag).toBeLessThan(MAX_LAG_MS);
+        expect(value.slice(0, 3).map((result) => result.status)).toEqual(['fulfilled', 'fulfilled', 'fulfilled']);
+        expect(value[3]).toMatchObject({ status: 'rejected', reason: expect.any(MutexTimeoutError) });
+        expect(writes(db).map((row) => row.label)).toEqual(['first', 'second', 'third']);
+        const released = await holder.released;
+        expect(writes(db)[0]!.at).toBeGreaterThanOrEqual(released);
+    });
+
+    it('a launch code is handed out only once stored, and another runtime redeems it', async () => {
         const { path, db } = serving();
         db.exec(
             'CREATE TABLE IF NOT EXISTS app_launch_codes (hash TEXT PRIMARY KEY, appId TEXT, userId TEXT, next TEXT, expiresAt INTEGER)',
         );
-        const codes = new SqliteLaunchCodes(db);
-        await holdWriteLock(path, 300);
+        const other = openDatabase(path, {});
+        cleanup.push(() => other.isOpen && other.close());
+        const holder = await holdWriteLock(path, 300);
         const code = { appId: 'board', userId: 'alice', next: '/', expiresAt: Date.now() + 60_000 };
-        codes.add('h1', code, Date.now());
-        // Redeemed at once: it waits behind the queued add, not missing it.
-        expect(await codes.take('h1')).toEqual(code);
+        let stored = false;
+        const { lag } = await worstLag(async () => {
+            const adding = new SqliteLaunchCodes(db).add('h1', code, Date.now()).then(() => {
+                stored = true;
+            });
+            await new Promise((resolve) => setTimeout(resolve, 100));
+            // The other process still holds the lock: not handed out yet.
+            expect(stored).toBe(false);
+            await adding;
+        });
+        expect(lag).toBeLessThan(MAX_LAG_MS);
+        await holder.released;
+        // The issuer's queue has nothing left; the other runtime has the code.
+        expect(await new SqliteLaunchCodes(other).take('h1')).toEqual(code);
+    });
+
+    it('a launch code that could not be stored fails its launch', async () => {
+        const { db } = serving();
+        const busy = new WriteLockBusyError('app launch code', 10_000);
+        vi.spyOn(sqliteData(db).uow, 'transact').mockRejectedValueOnce(busy);
+        cleanup.push(() => vi.restoreAllMocks());
+        const code = { appId: 'board', userId: 'alice', next: '/', expiresAt: Date.now() + 60_000 };
+        await expect(new SqliteLaunchCodes(db).add('h1', code, Date.now())).rejects.toBe(busy);
+    });
+
+    it('a data token is handed out only once stored, and another runtime accepts it', async () => {
+        const { path, db } = serving();
+        const other = openDatabase(path, {});
+        cleanup.push(() => other.isOpen && other.close());
+        const issuer = new RuntimeSession({ heartbeat: false });
+        const peer = new RuntimeSession({ heartbeat: false });
+        const onIssuer = new DataTokens(60_000, { ownership: issuer.attach(db) });
+        const onPeer = new DataTokens(60_000, { ownership: peer.attach(other) });
+        cleanup.push(() => {
+            if (db.isOpen) {
+                issuer.detachSync(db);
+            }
+            if (other.isOpen) {
+                peer.detachSync(other);
+            }
+        });
+        const scope = { userId: 'u1', dotId: 'dot-1', purpose: 'job' as const, session: 'run:1' };
+        const holder = await holdWriteLock(path, 300);
+        let token: string | undefined;
+        const { lag } = await worstLag(async () => {
+            const issuing = onIssuer.issue(scope).then((value) => {
+                token = value;
+            });
+            await new Promise((resolve) => setTimeout(resolve, 100));
+            expect(token).toBeUndefined();
+            await issuing;
+        });
+        expect(lag).toBeLessThan(MAX_LAG_MS);
+        await holder.released;
+        expect(onPeer.resolve(token)).toMatchObject(scope);
+    });
+
+    it('a data token that could not be stored is not issued', async () => {
+        const { db } = serving();
+        const issuer = new RuntimeSession({ heartbeat: false });
+        const tokens = new DataTokens(60_000, { ownership: issuer.attach(db) });
+        cleanup.push(() => db.isOpen && issuer.detachSync(db));
+        const busy = new WriteLockBusyError('issue data token', 10_000);
+        vi.spyOn(sqliteData(db).uow, 'transact').mockRejectedValueOnce(busy);
+        cleanup.push(() => vi.restoreAllMocks());
+        await expect(tokens.issue({ userId: 'u1', dotId: 'dot-1', purpose: 'job', session: 'run:1' })).rejects.toBe(
+            busy,
+        );
+        expect(db.prepare('SELECT COUNT(*) AS n FROM runtime_data_tokens').get()).toEqual({ n: 0 });
     });
 
     it('a synchronous transaction fails at once with WriteLockBusyError instead of waiting', async () => {

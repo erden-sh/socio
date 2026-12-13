@@ -1082,11 +1082,11 @@ export class ComputerService implements ComputersShape {
                             ? options.env === null
                                 ? undefined
                                 : (options.env ??
-                                  this.hooks.execEnv?.(
+                                  (await this.hooks.execEnv?.(
                                       id,
                                       userId,
                                       (parsed as { timeoutMs: number }).timeoutMs + 30_000,
-                                  ))
+                                  )))
                             : undefined;
                     // Redacted from everything that comes back: the data token, a
                     // job's own secrets, and mini apps' tokens on this computer.

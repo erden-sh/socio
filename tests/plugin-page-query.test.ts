@@ -327,7 +327,7 @@ it('refuses a body out of shape, and anything but a session', async () => {
     // the edge, which opens only the data routes to tokens; the route's own
     // session check stands behind that.
     const dot = w.f.workspace.dots()[0]!;
-    const bearer = w.f.platform.data.tokens.forCommand('alice', dot.id, 60_000, 'person').token;
+    const bearer = (await w.f.platform.data.tokens.forCommand('alice', dot.id, 60_000, 'person')).token;
     const response = await w.f.http.request('/api/dashboards/plugins/charts/query', {
         method: 'POST',
         headers: { authorization: `Bearer ${bearer}`, 'content-type': 'application/json' },

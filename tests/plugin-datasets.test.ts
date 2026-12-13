@@ -178,7 +178,7 @@ describe('a plugin’s own datasets', () => {
         const mine = await alice('/data/datasets', 'POST', { name: 'stripe' });
         expect(mine.status).toBe(201);
         const dot = f.workspace.dots()[0]!;
-        const computer = f.withToken(f.platform.data.tokens.forCommand('alice', dot.id, 60_000, 'socio').token);
+        const computer = f.withToken((await f.platform.data.tokens.forCommand('alice', dot.id, 60_000, 'socio')).token);
         await computer('/data/datasets/scratch/tables', 'POST', {
             table: 't',
             columns: [{ name: 'a', type: 'INTEGER' }],
@@ -497,7 +497,9 @@ describe('batches', () => {
     it('offers batches to other tokens without DELETE, and never on a Space-shared dataset', async () => {
         const f = await world();
         const dot = f.workspace.dots()[0]!;
-        const computer = f.withToken(f.platform.data.tokens.forCommand('alice', dot.id, 60_000, 'person').token);
+        const computer = f.withToken(
+            (await f.platform.data.tokens.forCommand('alice', dot.id, 60_000, 'person')).token,
+        );
         await computer('/data/datasets/scratch/tables', 'POST', {
             table: 'items',
             columns: [
@@ -562,7 +564,9 @@ describe('batch review fixes', () => {
         ]);
         // A socio's computer, which may not DELETE, may still REPLACE, and keeps history too.
         const dot = f.workspace.dots()[0]!;
-        const computer = f.withToken(f.platform.data.tokens.forCommand('alice', dot.id, 60_000, 'person').token);
+        const computer = f.withToken(
+            (await f.platform.data.tokens.forCommand('alice', dot.id, 60_000, 'person')).token,
+        );
         await computer('/data/datasets/scratch/tables', 'POST', {
             table: 'kv',
             columns: [
@@ -601,7 +605,9 @@ describe('batch review fixes', () => {
         expect(
             (await alice('/data/grants', 'PUT', { dotId: dot.id, datasetId: other.body.id, access: 'write' })).status,
         ).toBe(200);
-        const computer = f.withToken(f.platform.data.tokens.forCommand('alice', dot.id, 60_000, 'person').token);
+        const computer = f.withToken(
+            (await f.platform.data.tokens.forCommand('alice', dot.id, 60_000, 'person')).token,
+        );
         for (const dataset of ['scratch', String(other.body.id)]) {
             await computer(`/data/datasets/${dataset}/tables`, 'POST', {
                 table: 'blob',
@@ -632,7 +638,9 @@ describe('batch review fixes, round 2', () => {
         const shared = await alice('/data/datasets', 'POST', { name: 'team' });
         const id = String(shared.body.id);
         await alice('/data/grants', 'PUT', { dotId: dot.id, datasetId: id, access: 'write' });
-        const computer = f.withToken(f.platform.data.tokens.forCommand('alice', dot.id, 60_000, 'person').token);
+        const computer = f.withToken(
+            (await f.platform.data.tokens.forCommand('alice', dot.id, 60_000, 'person')).token,
+        );
         await computer(`/data/datasets/${id}/tables`, 'POST', {
             table: 't',
             columns: [{ name: 'a', type: 'INTEGER' }],
@@ -745,7 +753,9 @@ describe('batch review fixes, round 3', () => {
     it('lets queued batches on one dataset count its size as it is when each runs', async () => {
         const f = await world({ userMaxBytes: 600 * 1024 });
         const dot = f.workspace.dots()[0]!;
-        const computer = f.withToken(f.platform.data.tokens.forCommand('alice', dot.id, 60_000, 'person').token);
+        const computer = f.withToken(
+            (await f.platform.data.tokens.forCommand('alice', dot.id, 60_000, 'person')).token,
+        );
         await computer('/data/datasets/scratch/tables', 'POST', {
             table: 'blob',
             columns: [{ name: 'v', type: 'TEXT' }],

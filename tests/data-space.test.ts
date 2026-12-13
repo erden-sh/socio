@@ -359,7 +359,7 @@ it('keeps a deleted Dot’s scratch datasets with each user and removes its gran
         datasetId: shared.id,
         access: 'read',
     });
-    const token = f.space.tokens.forCommand('alice', f.personal.id, 60_000, 'person').token;
+    const token = (await f.space.tokens.forCommand('alice', f.personal.id, 60_000, 'person')).token;
     f.workspace.db.prepare('DELETE FROM dot_spaces WHERE dotId=?').run(f.personal.id);
     f.workspace.db.prepare('DELETE FROM dots WHERE id=?').run(f.personal.id);
     expect(f.space.reconcileDots()).toBe(1);
@@ -538,8 +538,8 @@ it('issues scoped tokens that expire, narrow grants and end with their command',
     vi.useFakeTimers({ now: Date.now(), toFake: ['Date'] });
     const tokens = new DataTokens(1000);
     // Every command gets its own token (CB-224), for its run at most.
-    const first = tokens.forCommand('alice', 'dot-1', 60_000, 'person');
-    const again = tokens.forCommand('alice', 'dot-1', 500, 'person');
+    const first = await tokens.forCommand('alice', 'dot-1', 60_000, 'person');
+    const again = await tokens.forCommand('alice', 'dot-1', 500, 'person');
     expect(again.token).not.toBe(first.token);
     expect(again.session).not.toBe(first.session);
     expect(tokens.resolve(first.token)).toMatchObject({
@@ -553,11 +553,11 @@ it('issues scoped tokens that expire, narrow grants and end with their command',
     // `ttlMs` caps a long command's token.
     vi.setSystemTime(Date.now() + 900);
     expect(tokens.resolve(first.token)).toBeUndefined();
-    const second = tokens.forCommand('alice', 'dot-1', 60_000, 'person').token;
-    const third = tokens.forCommand('bob', 'dot-1', 60_000, 'person');
+    const second = (await tokens.forCommand('alice', 'dot-1', 60_000, 'person')).token;
+    const third = await tokens.forCommand('bob', 'dot-1', 60_000, 'person');
     expect(tokens.resolve(third.token)?.reach).toBeUndefined();
     // A company socio's command: the scope says so (CB-224).
-    const shared = tokens.forCommand('carol', 'dot-1', 60_000, 'socio');
+    const shared = await tokens.forCommand('carol', 'dot-1', 60_000, 'socio');
     expect(tokens.resolve(shared.token)?.reach).toBe('socio');
     // Live command tokens, by value, for redaction; a revoked one drops out.
     expect(tokens.commandTokens('dot-1').sort()).toEqual([second, third.token, shared.token].sort());
@@ -566,7 +566,7 @@ it('issues scoped tokens that expire, narrow grants and end with their command',
     expect(tokens.resolve(third.token)).toBeUndefined();
     expect(tokens.commandTokens('dot-1')).not.toContain(third.token);
     expect(tokens.resolve(second)).toBeDefined();
-    const job = tokens.issue({
+    const job = await tokens.issue({
         userId: 'alice',
         dotId: 'dot-1',
         purpose: 'job',

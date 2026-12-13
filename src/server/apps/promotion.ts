@@ -913,7 +913,7 @@ export class AppPromotions {
      * caller may hold a record read before a transfer (CB-360), and a token
      * of the old owner's is never issued or reused after it.
      */
-    private token(app: AppRecord, fresh = false) {
+    private async token(app: AppRecord, fresh = false) {
         const owner = this.apps.get(app.id)?.ownerUserId ?? app.ownerUserId;
         const current = this.tokens.get(app.id);
         if (
@@ -926,7 +926,7 @@ export class AppPromotions {
             return { token: current.token, renewed: false };
         }
         const ttl = this.options.tokenTtlMs;
-        const token = this.options.data.tokens.issue(
+        const token = await this.options.data.tokens.issue(
             {
                 userId: owner,
                 dotId: app.dotId,
@@ -999,7 +999,7 @@ export class AppPromotions {
                 await runtime.deploy(app.id, version, bundle, row.sha256);
             }
             guard?.();
-            const { token } = this.token(app);
+            const { token } = await this.token(app);
             const started = await runtime.start(app.id, this.startRequest(app, version, token));
             this.statuses.set(app.id, {
                 at: Date.now(),
@@ -1789,7 +1789,7 @@ export class AppPromotions {
                 if (status.state === 'running') {
                     await health.settle(app.id, status.startedAt);
                 }
-                const { token, renewed } = this.token(app);
+                const { token, renewed } = await this.token(app);
                 if (renewed || this.undelivered.has(app.id)) {
                     await this.options.runtime.setToken(app.id, token);
                     this.undelivered.delete(app.id);
@@ -1834,7 +1834,7 @@ export class AppPromotions {
      */
     async renewToken(app: AppRecord) {
         const runtime = this.requireRuntime();
-        const { token } = this.token(app);
+        const { token } = await this.token(app);
         // Until the runtime has it, the tick keeps delivering it.
         this.undelivered.add(app.id);
         await runtime.setToken(app.id, token);
@@ -1849,7 +1849,7 @@ export class AppPromotions {
         if (app.status !== 'promoted' || !app.liveVersion) {
             throw new AppError('This app is unpublished.', 409);
         }
-        const { token } = this.token(app, true);
+        const { token } = await this.token(app, true);
         await this.run(app, app.liveVersion, guard);
         await this.apps.health.forgetTokensExcept(app.id, token);
     }

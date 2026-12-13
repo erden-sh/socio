@@ -101,7 +101,7 @@ async function fixture(flags: Record<string, boolean> = { 'dataset-views': true 
         return Object.assign(call, { upload });
     };
     const dot = workspace.dots()[0]!;
-    const token = platform.data.tokens.forCommand('alice', dot.id, 60_000, 'person').token;
+    const token = (await platform.data.tokens.forCommand('alice', dot.id, 60_000, 'person')).token;
     const computer = (path: string, method = 'GET', body?: unknown) =>
         app.request(`http://company-brain-app:4310/api${path.replace(/^\/api/, '')}`, {
             method,

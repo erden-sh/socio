@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 
-import { sqliteData, WRITE_SOON_WAIT_MS, writeSoon } from '@socio/data/open';
+import { sqliteData, transaction, WRITE_SOON_WAIT_MS } from '@socio/data/open';
 import type { DataTokenScope } from '@socio/foundation/http/app-env';
 
 /**
@@ -8,19 +8,22 @@ import type { DataTokenScope } from '@socio/foundation/http/app-env';
  * `runtime_data_tokens` (runtime/ownership.ts makes it and prunes a dead
  * issuer's rows): by SHA-256 hash only, never the token itself. Writes run
  * at once when the connection is free, else queue behind the open unit of
- * work or wait for another process's write lock off the thread
- * (`writeSoon`), so the synchronous `DataTokens` calls never fail because
- * of either; a revocation keeps trying until its row is gone.
+ * work or wait for another process's write lock off the thread. Issuing is
+ * awaited (the token is handed out once stored); a revocation, which its
+ * synchronous callers can't await, keeps trying until its row is gone.
  */
 export class SqliteDataTokenStore {
     constructor(private db: DatabaseSync) {}
 
     /**
-     * Writes the token's row when the connection allows; `claim` says
-     * whether it is still wanted then (it was not revoked while queued).
+     * Writes the token's row; resolves once it is stored (or not wanted:
+     * `claim` says whether it still is, false when it was revoked while
+     * queued), so the token is handed out only when every runtime accepts
+     * it. Waits off the thread while another process holds the write lock,
+     * and fails (nothing written) past the wait (`WriteLockBusyError`).
      */
-    insert(hash: string, issuer: string, scope: DataTokenScope, claim: () => boolean) {
-        writeSoon(this.db, 'issue data token', () => {
+    insert(hash: string, issuer: string, scope: DataTokenScope, claim: () => boolean): Promise<void> {
+        return transaction(this.db, 'issue data token', () => {
             if (!claim()) {
                 return;
             }

@@ -2323,7 +2323,7 @@ export class DataSpace implements DataSpaceShape {
      * binding ends, as `visible` reads the bindings live. Undefined when no
      * need is bound (or none of `names`); `unbound` lists the needs that aren't.
      */
-    issuePluginToken(
+    async issuePluginToken(
         pluginId: string,
         identityVersion: number,
         names?: readonly string[],
@@ -2351,7 +2351,7 @@ export class DataSpace implements DataSpaceShape {
             return { unbound };
         }
         const ttl = Math.min(ttlMs, this.options.tokenTtlMs ?? ttlMs);
-        const token = this.tokens.issue(
+        const token = await this.tokens.issue(
             {
                 userId: pluginOwnerId(pluginId),
                 dotId: '',
@@ -7064,18 +7064,18 @@ export class DataSpace implements DataSpaceShape {
      * deletes `.socio/data.env`, where computers before CB-224 kept a token.
      * Nothing without DATA_API_URL.
      */
-    computerEnv(
+    async computerEnv(
         dotId: string,
         userId: string | undefined,
         apiUrl: string | undefined,
         runMs: number,
-    ): ComputerExecEnv | undefined {
+    ): Promise<ComputerExecEnv | undefined> {
         if (!apiUrl || !userId || !this.options.workspace.dot(dotId)) {
             return undefined;
         }
         // A company socio's computer is shared: its token reaches only what
         // the socio itself may, never the user's private data.
-        const { token, session } = this.tokens.forCommand(
+        const { token, session } = await this.tokens.forCommand(
             userId,
             dotId,
             runMs,

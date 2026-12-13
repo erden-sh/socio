@@ -65,11 +65,13 @@ export function transactionSync<T>(db: DatabaseSync, label: string, work: () => 
 }
 
 /**
- * How long a queued `writeSoon` waits, off the thread, for another process's
- * write lock before it is given up (and logged): much longer than an
- * awaited write (`WRITE_LOCK_WAIT_MS`), since its caller can't retry it.
- * The writes queued behind it in this process wait for it, and fail on the
- * in-process lock's own timeout if it is that long.
+ * How long a queued `writeSoon` waits for the database, its turn behind
+ * this process's other writes included, before it is given up (and
+ * logged): much longer than an awaited write (`WRITE_LOCK_WAIT_MS`), since
+ * its caller can't retry it. So `writeSoon` writes queued behind one that
+ * waits for another process's lock wait as long, in order, and land; an
+ * awaited write queued behind them still fails on the in-process lock's own
+ * timeout, with nothing written.
  */
 export const WRITE_SOON_WAIT_MS = 120_000;
 

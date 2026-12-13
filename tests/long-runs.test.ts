@@ -326,7 +326,7 @@ it('runs a job until done in batches: a batch the computer stopped resumes from 
     // The interrupted try didn't count against listing-5 or listing-6.
     expect(items(f, view.id)).toMatchObject({ 'listing-5': 1, 'listing-6': 1 });
     // listing-5 was written twice, once: the upsert left no duplicate.
-    const token = f.platform.data.tokens.issue({
+    const token = await f.platform.data.tokens.issue({
         userId: 'alice',
         dotId: f.dot.id,
         purpose: 'computer',

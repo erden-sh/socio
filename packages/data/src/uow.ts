@@ -14,7 +14,11 @@ export interface UnitOfWorkOptions {
     label?: string;
     /**
      * How long it waits, off the thread, for another process's write lock
-     * (`WRITE_LOCK_WAIT_MS` by default; `writeSoon` waits longer).
+     * (`WRITE_LOCK_WAIT_MS` by default). Given, it bounds the whole wait:
+     * its turn behind this process's other units (at least the in-process
+     * lock's own timeout), then the other process's lock with what is left,
+     * so a write queued behind one that waits as long is not dropped first
+     * (`writeSoon` waits longer).
      */
     waitMs?: number;
     /** Inside an open unit of work: a nested one that can roll back alone. */
@@ -154,6 +158,7 @@ const CONTROL = new Set<number>([constants.SQLITE_TRANSACTION, constants.SQLITE_
 export class SqliteUnitOfWork<Handle> implements UnitOfWork {
     private storage = new AsyncLocalStorage<Tx>();
     private lock: Mutex;
+    private acquireTimeoutMs: number;
     private reported = new Set<string>();
     /** The unit holding the connection's transaction, if any. */
     private current: Tx | undefined;
@@ -173,7 +178,8 @@ export class SqliteUnitOfWork<Handle> implements UnitOfWork {
             error?: (line: string) => void;
         } = {},
     ) {
-        this.lock = new Mutex(options.acquireTimeoutMs ?? ACQUIRE_TIMEOUT_MS);
+        this.acquireTimeoutMs = options.acquireTimeoutMs ?? ACQUIRE_TIMEOUT_MS;
+        this.lock = new Mutex(this.acquireTimeoutMs);
         db.setAuthorizer((action) => this.authorize(action));
     }
 
@@ -265,7 +271,11 @@ export class SqliteUnitOfWork<Handle> implements UnitOfWork {
             return savepoint ? this.nested(open, work) : work();
         }
         // A finished unit's context (a timer it started) begins a new one.
-        const release = await this.lock.acquire(label);
+        const now = this.options.now ?? Date.now;
+        const queued = waitMs === undefined ? 0 : now();
+        const release = await (waitMs === undefined
+            ? this.lock.acquire(label)
+            : this.lock.acquire(label, Math.max(this.acquireTimeoutMs, waitMs)));
         const tx: Tx = {
             label,
             closed: false,
@@ -282,7 +292,7 @@ export class SqliteUnitOfWork<Handle> implements UnitOfWork {
             // At once when the lock is free: no extra turn, so a unit opens
             // exactly when it did before (callers count on that ordering).
             if (!tryBeginImmediate(this.db)) {
-                await this.beginWhenFree(label, waitMs);
+                await this.beginWhenFree(label, waitMs === undefined ? undefined : waitMs - (now() - queued));
             }
             this.current = tx;
             const guard = setImmediate(() => {

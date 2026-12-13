@@ -61,9 +61,9 @@ export interface SharedDataTokensOptions {
 export class DataTokens implements DataTokensShape {
     private scopes = new Map<string, DataTokenScope>();
     /**
-     * Shared mode: tokens issued here whose row is queued behind an open
-     * unit of work, accepted here until it lands (a revocation meanwhile
-     * drops the row before it is written).
+     * Shared mode: tokens being issued here whose row is not stored yet (a
+     * revocation meanwhile drops the row before it is written). `issue`
+     * hands a token out only once its row is stored.
      */
     private pending = new Map<string, DataTokenScope>();
     /**
@@ -89,7 +89,13 @@ export class DataTokens implements DataTokensShape {
             this.store = new SqliteDataTokenStore(shared.ownership.db);
         }
     }
-    issue(scope: Omit<DataTokenScope, 'expiresAt'>, ttlMs = this.ttlMs) {
+    /**
+     * A new token. Shared mode: resolves once its row is stored, so every
+     * runtime accepts it when it is handed out; fails, with nothing issued,
+     * if the database can't take it (another process held the write lock
+     * past the wait).
+     */
+    async issue(scope: Omit<DataTokenScope, 'expiresAt'>, ttlMs = this.ttlMs): Promise<string> {
         const token = `${DATA_TOKEN_PREFIX}${randomBytes(32).toString('base64url')}`;
         const hash = digest(token);
         const full = { ...scope, expiresAt: Date.now() + ttlMs };
@@ -99,7 +105,11 @@ export class DataTokens implements DataTokensShape {
         }
         const { ownership } = this.shared;
         this.pending.set(hash, full);
-        this.store.insert(hash, ownership.session.id, full, () => this.pending.delete(hash));
+        try {
+            await this.store.insert(hash, ownership.session.id, full, () => this.pending.delete(hash));
+        } finally {
+            this.pending.delete(hash);
+        }
         // The issuer's heartbeat keeps its tokens alive.
         ownership.session.keepAlive();
         return token;
@@ -110,9 +120,9 @@ export class DataTokens implements DataTokensShape {
      * `person` on a person's own socio, `socio` on a company socio's shared
      * computer (`DataTokenScope.reach`).
      */
-    forCommand(userId: string, dotId: string, runMs: number, reach: 'person' | 'socio') {
+    async forCommand(userId: string, dotId: string, runMs: number, reach: 'person' | 'socio') {
         const session = `computer:${dotId}:${randomUUID()}`;
-        const token = this.issue(
+        const token = await this.issue(
             {
                 userId,
                 dotId,

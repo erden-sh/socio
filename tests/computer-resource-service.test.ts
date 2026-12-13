@@ -174,7 +174,7 @@ it('ignores a stopped stats response from before a fresh start without revoking 
         await new Promise((resolve) => setTimeout(resolve, 1));
     }
     await service.start(id);
-    const fresh = tokens.issue({
+    const fresh = await tokens.issue({
         userId: 'fixture-person',
         dotId: id,
         purpose: 'job',

@@ -116,14 +116,14 @@ async function fixture(flags: Record<string, boolean> = {}) {
         personMay: () => true,
     });
     const tokens = {
-        crm: platform.data.tokens.issue({
+        crm: await platform.data.tokens.issue({
             userId: 'alice',
             dotId: socio.id,
             purpose: 'app',
             session: 'app:crm',
             appId: 'crm',
         }),
-        other: platform.data.tokens.issue({
+        other: await platform.data.tokens.issue({
             userId: 'alice',
             dotId: socio.id,
             purpose: 'app',
@@ -131,14 +131,14 @@ async function fixture(flags: Record<string, boolean> = {}) {
             appId: 'other',
         }),
         // A development app's token: no `appId`, its session names it.
-        dev1: platform.data.tokens.issue({
+        dev1: await platform.data.tokens.issue({
             userId: 'alice',
             dotId: socio.id,
             purpose: 'app',
             session: 'app:dev1',
             datasetIds: [deals.id],
         }),
-        computer: platform.data.tokens.forCommand('alice', socio.id, 60_000, 'person').token,
+        computer: (await platform.data.tokens.forCommand('alice', socio.id, 60_000, 'person')).token,
     };
     // An app calling back to the data API, as the SDK's data client does.
     const call = (

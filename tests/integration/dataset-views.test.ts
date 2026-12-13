@@ -227,7 +227,7 @@ it('reads a view through the viewer: the owner, Space members once shared, nobod
             })
         ).status,
     ).toBe(401);
-    const token = f.platform.data.tokens.forCommand('alice', f.dot.id, 60_000, 'person').token;
+    const token = (await f.platform.data.tokens.forCommand('alice', f.dot.id, 60_000, 'person')).token;
     expect(
         (
             await f.app.request('http://company-brain-app:4310/api/data/views/query', {

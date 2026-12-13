@@ -260,7 +260,7 @@ export function mountPluginDataTokens(app: Hono<AppEnv>, edge: AppEdge | undefin
             return c.json({ error: 'The plugin identity was refused.', code: 'plugins.identity_refused' }, 401);
         }
         try {
-            const issued = data.issuePluginToken(id, plugin.identityVersion, names);
+            const issued = await data.issuePluginToken(id, plugin.identityVersion, names);
             if (!issued.token) {
                 return c.json(
                     {

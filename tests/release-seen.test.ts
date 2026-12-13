@@ -329,7 +329,7 @@ it('refuses service keys, data tokens and other sites', async () => {
         { name: 'k', scopes: ['issues:read'], days: 30 },
         'alice',
     );
-    const token = platform.data.tokens.issue({
+    const token = await platform.data.tokens.issue({
         userId: 'bob',
         dotId: workspace.dots()[0]!.id,
         purpose: 'computer',
