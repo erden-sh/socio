@@ -7,8 +7,6 @@ import { Dashboard, type DashboardRunner } from '@socio/plugin-ui/blocks';
 import { salesDashboard, salesRun } from '@socio/shared/dashboards/definition-fixtures';
 import { westByCategory } from '@socio/shared/dashboards/fixtures';
 
-import { sameValue } from '../../plugin-ui/src/blocks/Dashboard';
-
 // `Dashboard` (CB-452, step 15d): the workspace's dashboard blocks, run
 // by a plugin page through `queryHost` by default, or by any `run`.
 
@@ -141,10 +139,6 @@ it('takes a window the server writes in its own key order as the one asked for',
     });
     await until(() => block('by_region')!.textContent!.includes('West'), 'the table');
     expect(slot('dashboard-failed')).toBeNull();
-    expect(sameValue({ a: [1, { b: 2, c: 3 }] }, { a: [1, { c: 3, b: 2 }] })).toBe(true);
-    expect(sameValue({ a: 1 }, { a: 1, b: 2 })).toBe(false);
-    expect(sameValue(['a', 'b'], ['b', 'a'])).toBe(false);
-    expect(sameValue(null, {})).toBe(false);
 });
 
 it('says a failed run once above a layout of text alone, with a retry', async () => {

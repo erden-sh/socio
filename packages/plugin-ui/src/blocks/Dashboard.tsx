@@ -183,7 +183,7 @@ export function Dashboard({ definition, params, run, blockErrorText }: Dashboard
  * Whether two parameter values are the same, whatever their keys' order:
  * the server writes a window's object in its own order.
  */
-export function sameValue(a: unknown, b: unknown): boolean {
+function sameValue(a: unknown, b: unknown): boolean {
     if (a === b) {
         return true;
     }
