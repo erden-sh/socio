@@ -843,6 +843,31 @@ it('accepts only a versioned bridge message from an exact origin', () => {
             pluginId: '../x',
         }),
     ).toBeUndefined();
+    // The theme message keeps its exact five keys: one more and it is refused.
+    expect(
+        parseHostToPlugin({
+            v: 1,
+            source: 'socio-host',
+            type: 'theme',
+            theme: 'dark',
+            pluginId: 'social-strategy',
+            themeId: 'plum',
+        }),
+    ).toBeUndefined();
+    // The palette has its own message: a known palette id, a plugin id, nothing else.
+    const palette = {
+        v: 1,
+        source: 'socio-host',
+        type: 'palette',
+        themeId: 'erden-glass',
+        pluginId: 'social-strategy',
+    };
+    expect(parseHostToPlugin(palette)).toEqual(palette);
+    expect(parseHostToPlugin({ ...palette, themeId: 'neon' })).toBeUndefined();
+    expect(parseHostToPlugin({ ...palette, themeId: 'dark' })).toBeUndefined();
+    expect(parseHostToPlugin({ ...palette, pluginId: '../x' })).toBeUndefined();
+    expect(parseHostToPlugin({ ...palette, theme: 'dark' })).toBeUndefined();
+    expect(parseHostToPlugin({ ...palette, source: 'socio-plugin' })).toBeUndefined();
     expect(bridgeOrigin('*')).toBeUndefined();
     expect(bridgeOrigin('https://social-strategy.apps.example')).toBe('https://social-strategy.apps.example');
     const settings = appsSettingsFromEnv({ APPS_HOST: 'apps.example' }, 'https://brain.example')!;

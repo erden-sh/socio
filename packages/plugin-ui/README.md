@@ -46,8 +46,21 @@ import { installPluginBridge } from '@socio/plugin-ui';
 installPluginBridge();
 ```
 
-That posts `{ v: 1, source: 'socio-plugin', type: 'ready' }` and applies
-later `theme` messages by toggling the `dark` class on `<html>`. The
+That posts `{ v: 1, source: 'socio-plugin', type: 'ready' }` and follows
+what the host sends back, after every `ready` and on every change:
+
+- `theme` (`light` or `dark`) toggles the `dark` class and `color-scheme`
+  on `<html>`;
+- `palette` (`themeId`: `socio`, `erden`, `erden-glass`, `plum`, …, the
+  workspace's palette for the person) sets `data-theme` on `<html>`.
+
+With the client's `globals.css` imported (below), every palette is already
+in the bundle, so the page takes the workspace's colors, light or dark.
+`applyPluginTheme` and `applyPluginPalette` are exported for a page that
+wants to apply them itself. A plugin built against an older copy of this
+package ignores `palette` and keeps following `theme`; rebuild it to get
+palettes. `plugin.css` also gives the page a thin scrollbar, as the
+workspace's main content area has. The
 message schema stays in `packages/shared/src/plugins/plugins.ts`. This client imports those
 parsers so a plugin cannot drift from the host.
 

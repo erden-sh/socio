@@ -1,6 +1,7 @@
 import type { Audience } from '../actor-scopes.js';
 import type { FieldKind } from '../dataset-query/kinds.js';
 import type { PartitionGrain, TableKind } from '../dataspace/analytics.js';
+import { isThemeId, type ThemeId } from '../settings/appearance.js';
 import type { AppManifestSecret } from '../workspace-secrets.js';
 
 import type { PluginConfigField } from './plugin-config.js';
@@ -335,6 +336,14 @@ export type HostToPluginMessage =
           theme: 'light' | 'dark';
           pluginId: string;
       }
+    /**
+     * The workspace's palette for the person (`themeId`, as Settings →
+     * Appearance resolves it), sent with every `theme`: on each `ready` and
+     * whenever either changes. Its own type, so a plugin built before it
+     * (whose parser takes `theme` with exactly these five keys and nothing
+     * else) ignores it and keeps following `theme`.
+     */
+    | { v: 1; source: 'socio-host'; type: 'palette'; themeId: ThemeId; pluginId: string }
     | ({ v: 1; source: 'socio-host'; type: 'go-to' } & PluginRoute)
     /** A `query`'s answer: the route's body, as it answered. */
     | { v: 1; source: 'socio-host'; type: 'result'; id: string; result: unknown }
@@ -714,6 +723,15 @@ export function parseHostToPlugin(data: unknown): HostToPluginMessage | undefine
             ? pluginRoute(row.path, row.query, row.hash)
             : undefined;
         return route && { v: 1, source: 'socio-host', type: 'go-to', ...route };
+    }
+    if (row?.v === PLUGIN_BRIDGE_VERSION && row.source === 'socio-host' && row.type === 'palette') {
+        // A palette this build doesn't know is dropped: the plugin's CSS has no rules for it.
+        return exactKeys(row, ['v', 'source', 'type', 'themeId', 'pluginId']) &&
+            isThemeId(row.themeId) &&
+            typeof row.pluginId === 'string' &&
+            PLUGIN_ID.test(row.pluginId)
+            ? { v: 1, source: 'socio-host', type: 'palette', themeId: row.themeId, pluginId: row.pluginId }
+            : undefined;
     }
     if (
         !row ||

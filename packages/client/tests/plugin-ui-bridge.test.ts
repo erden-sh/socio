@@ -104,3 +104,35 @@ it('sends navigate only for a route the bridge takes', () => {
         { v: 1, source: 'socio-plugin', type: 'navigate', path: '/events/9?a=1#b', replace: true },
     ]);
 });
+
+it('applies the palette as data-theme and the scheme as the dark class, from the parent only', () => {
+    cleanup = installPluginBridge();
+    const root = document.documentElement;
+    const from = (data: unknown, origin = PARENT, source: unknown = parent) =>
+        window.dispatchEvent(new MessageEvent('message', { data, origin, source: source as never }));
+    const palette = (themeId: string) => ({ v: 1, source: 'socio-host', type: 'palette', themeId, pluginId: 'events' });
+    const theme = (value: string) => ({ v: 1, source: 'socio-host', type: 'theme', theme: value, pluginId: 'events' });
+    from(theme('dark'));
+    from(palette('erden-glass'));
+    expect(root.dataset.theme).toBe('erden-glass');
+    expect(root.classList.contains('dark')).toBe(true);
+    expect(root.style.colorScheme).toBe('dark');
+    // A palette leaves the scheme alone, and a scheme the palette.
+    from(palette('plum'));
+    expect(root.classList.contains('dark')).toBe(true);
+    from(theme('light'));
+    expect(root.dataset.theme).toBe('plum');
+    expect(root.classList.contains('dark')).toBe(false);
+    // Not from the parent, an unknown palette, or an extra key: nothing.
+    from(palette('clay'), 'https://evil.example');
+    from(palette('clay'), PARENT, window);
+    from(palette('no-such-palette'));
+    from({ ...palette('clay'), extra: true });
+    // The old message shape with a palette key added is refused whole, which
+    // is why the palette has a message of its own.
+    from({ ...theme('dark'), themeId: 'clay' });
+    expect(root.dataset.theme).toBe('plum');
+    expect(root.classList.contains('dark')).toBe(false);
+    root.removeAttribute('data-theme');
+    root.style.colorScheme = '';
+});

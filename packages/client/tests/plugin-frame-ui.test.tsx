@@ -14,6 +14,7 @@ import { PluginFrame } from '../src/modules/plugins/PluginFrame';
 import { handle, shouldRevalidate } from '../src/modules/plugins/PluginFrame.route';
 import { useHeaderMenuSection } from '../src/shell/header-menu';
 import { ShellContext, type Shell, type RouteHandle } from '../src/shell/shell-context';
+import { ThemeProvider, useWorkspaceTheme } from '../src/shell/theme';
 
 declare global {
     var IS_REACT_ACT_ENVIRONMENT: boolean;
@@ -124,10 +125,23 @@ function mount(
         lazy?: boolean;
         /** Discovery's own work for a path (the framework fetches `/__manifest`); synchronous when absent. */
         discover?: (path: string, signal: AbortSignal) => Promise<void>;
+        /**
+         * Under the app's ThemeProvider, with the shell publishing the
+         * workspace's palette and the person's preferences as the app does.
+         */
+        themed?: { defaultThemeId?: string; preferences?: Record<string, unknown> };
     } = {},
 ) {
-    const workspace = { plugins: [plugin], dots: [], spaces: [] } as unknown as WorkspaceState;
-    const shell = { state: { settings: {} } as unknown as State, workspace } as unknown as Shell;
+    const workspace = {
+        plugins: [plugin],
+        dots: [],
+        spaces: [],
+        preferences: options.themed?.preferences,
+    } as unknown as WorkspaceState;
+    const shell = {
+        state: { settings: { defaultThemeId: options.themed?.defaultThemeId } } as unknown as State,
+        workspace,
+    } as unknown as Shell;
     parentLoads = 0;
     frameLoads = 0;
     discovered = [];
@@ -179,13 +193,33 @@ function mount(
             },
         },
     );
-    act(() =>
-        root.render(
-            <ShellContext.Provider value={shell}>
-                <RouterProvider router={router} />
-            </ShellContext.Provider>,
-        ),
-    );
+    const render = (current: Shell) =>
+        act(() =>
+            root.render(
+                options.themed ? (
+                    <ThemeProvider>
+                        <ShellContext.Provider value={current}>
+                            <ThemePublisher shell={current} />
+                            <RouterProvider router={router} />
+                        </ShellContext.Provider>
+                    </ThemeProvider>
+                ) : (
+                    <ShellContext.Provider value={current}>
+                        <RouterProvider router={router} />
+                    </ShellContext.Provider>
+                ),
+            ),
+        );
+    render(shell);
+    /** The person saves new preferences (the shell's next state). */
+    return (preferences: Record<string, unknown>) =>
+        render({ ...shell, workspace: { ...workspace, preferences } as unknown as WorkspaceState });
+}
+
+/** What the shell does with each new state: publish the workspace's palette and the person's choices. */
+function ThemePublisher({ shell }: { shell: Shell }) {
+    useWorkspaceTheme(shell.state, shell.workspace, false);
+    return null;
 }
 
 const slot = (name: string) => document.querySelector<HTMLElement>(`[data-slot="${name}"]`);
@@ -624,19 +658,109 @@ it('opens nothing when the person cancels, or for a link that is not https', asy
     expect(opened).toEqual([]);
 });
 
-it('resends the current scheme after every authenticated ready message from the iframe', async () => {
+const themeMsg = (theme: 'light' | 'dark') => ({
+    v: 1,
+    source: 'socio-host',
+    type: 'theme',
+    theme,
+    pluginId: 'events',
+});
+const paletteMsg = (themeId: string) => ({ v: 1, source: 'socio-host', type: 'palette', themeId, pluginId: 'events' });
+/** The appearance messages the host posts to the frame, with their targets. */
+function appearanceSent() {
+    const send = vi.spyOn(iframe()!.contentWindow!, 'postMessage');
+    return () =>
+        send.mock.calls.filter(([message]) => message.type === 'theme' || message.type === 'palette') as [
+            Record<string, unknown>,
+            string,
+        ][];
+}
+
+it('resends the scheme and palette after every authenticated ready message from the iframe', async () => {
     mount(entry());
     await settled();
-    const send = vi.spyOn(iframe()!.contentWindow!, 'postMessage');
-    const ready = { v: 1, source: 'socio-plugin', type: 'ready' };
+    const sent = appearanceSent();
     fromFrame(ready, { origin: 'https://other.example' });
-    expect(send).not.toHaveBeenCalled();
+    expect(sent()).toEqual([]);
     fromFrame(ready);
     await settled();
     fromFrame(ready);
     await settled();
-    expect(send.mock.calls.filter(([message]) => message.type === 'theme')).toEqual([
-        [{ v: 1, source: 'socio-host', type: 'theme', theme: 'light', pluginId: 'events' }, ORIGIN],
-        [{ v: 1, source: 'socio-host', type: 'theme', theme: 'light', pluginId: 'events' }, ORIGIN],
+    expect(sent()).toEqual([
+        [themeMsg('light'), ORIGIN],
+        [paletteMsg('socio'), ORIGIN],
+        [themeMsg('light'), ORIGIN],
+        [paletteMsg('socio'), ORIGIN],
     ]);
+});
+
+it('keeps the theme message exactly as plugins built before palettes parse it', async () => {
+    mount(entry());
+    await settled();
+    const sent = appearanceSent();
+    fromFrame(ready);
+    await settled();
+    const [theme] = sent().find(([message]) => message.type === 'theme')!;
+    // The old parser takes these five keys and no other: one more and the
+    // plugin would drop it and lose dark mode.
+    expect(Object.keys(theme).sort()).toEqual(['pluginId', 'source', 'theme', 'type', 'v']);
+    expect(JSON.stringify(theme)).toBe(
+        '{"v":1,"source":"socio-host","type":"theme","theme":"light","pluginId":"events"}',
+    );
+    // The palette goes in a message of its own, after the theme.
+    expect(sent().map(([message]) => message.type)).toEqual(['theme', 'palette']);
+});
+
+it("sends the workspace palette, and the person's own palette and scheme live to the open frame", async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    const save = mount(entry(), undefined, { themed: { defaultThemeId: 'erden' } });
+    await settled();
+    const sent = appearanceSent();
+    fromFrame(ready);
+    await settled();
+    expect(sent()).toEqual([
+        [themeMsg('light'), ORIGIN],
+        [paletteMsg('erden'), ORIGIN],
+    ]);
+    // The person picks their own palette and dark: no ready needed.
+    save({ themeId: 'plum', colorMode: 'dark' });
+    await settled();
+    expect(sent().slice(2)).toEqual([
+        [themeMsg('dark'), ORIGIN],
+        [paletteMsg('plum'), ORIGIN],
+    ]);
+    // Back to the workspace's palette.
+    save({ colorMode: 'dark' });
+    await settled();
+    expect(sent().slice(4)).toEqual([
+        [themeMsg('dark'), ORIGIN],
+        [paletteMsg('erden'), ORIGIN],
+    ]);
+    document.documentElement.removeAttribute('data-theme');
+    document.documentElement.classList.remove('dark', 'light');
+});
+
+it('sends the current scheme and palette again when the frame reloads and says ready again (CB-419)', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    const save = mount(entry(), undefined, { themed: { preferences: { themeId: 'erden-glass', colorMode: 'dark' } } });
+    await settled();
+    fromFrame(ready);
+    await settled();
+    // Changed while the frame was up, then the frame reloads.
+    save({ themeId: 'clay', colorMode: 'dark' });
+    await settled();
+    const sent = appearanceSent();
+    fromFrame(ready);
+    await settled();
+    expect(sent()).toEqual([
+        [themeMsg('dark'), ORIGIN],
+        [paletteMsg('clay'), ORIGIN],
+    ]);
+    // And after every later reload, the same again.
+    fromFrame(ready);
+    await settled();
+    expect(sent()).toHaveLength(4);
+    expect(sent().slice(2)).toEqual(sent().slice(0, 2));
+    document.documentElement.removeAttribute('data-theme');
+    document.documentElement.classList.remove('dark', 'light');
 });

@@ -4,6 +4,15 @@ body,
     height: 100%;
 }
 
+/*
+ * The page's scrollbar as the workspace's main content area draws its own
+ * (AppShell's view canvas: thin, in the browser's colors for the scheme the
+ * bridge sets), not the browser's thick default beside the shell's thin ones.
+ */
+html {
+    scrollbar-width: thin;
+}
+
 body {
     margin: 0;
     background: var(--background);
