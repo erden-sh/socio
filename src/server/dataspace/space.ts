@@ -95,7 +95,7 @@ import type {
     PluginNeedPlan,
     PluginTokenNeed,
 } from '@socio/shared/plugins/bindings';
-import type { DatasetPluginSharing } from '@socio/shared/plugins/plugin-query';
+import type { DatasetPluginSharing, PluginShareableDatasets } from '@socio/shared/plugins/plugin-query';
 import {
     pluginNeedAccess,
     type PluginDatasetAccess,
@@ -4420,6 +4420,37 @@ export class DataSpace implements DataSpaceShape {
         }
         await this.grantPlugin(userId, pluginId, datasetId);
         return this.pluginSharing(userId, datasetId);
+    }
+    /**
+     * The datasets a person may share with a plugin's pages now (step 15f),
+     * for the picker a page's `request-dataset` opens: those
+     * `sharePluginPage` would share, the datasets they read, in their
+     * list's order. A plugin they can't share with answers
+     * `dataspace.plugin_unavailable`, as the share would.
+     */
+    pluginShareable(userId: string, pluginId: string): PluginShareableDatasets {
+        if (!this.pluginSource?.pageReaders?.(userId).some((plugin) => plugin.id === pluginId)) {
+            throw new DataError('That plugin isn’t available to you.', 404, 'dataspace.plugin_unavailable');
+        }
+        const seen = new Set<string>();
+        const datasets: PluginShareableDatasets['datasets'] = [];
+        for (const view of this.datasetsFor(userId)) {
+            if (seen.has(view.id) || !this.readsDataset(userId, view.id)) {
+                continue;
+            }
+            seen.add(view.id);
+            datasets.push({ id: view.id, name: view.name });
+        }
+        return { datasets };
+    }
+    /** Whether `readable` lets the person read a dataset. */
+    private readsDataset(userId: string, datasetId: string) {
+        try {
+            this.readable(userId, datasetId);
+            return true;
+        } catch {
+            return false;
+        }
     }
     /** Stops sharing a dataset with a plugin's pages (step 15b), whether or not it is installed now. */
     async unsharePluginPage(userId: string, datasetId: string, pluginId: string) {

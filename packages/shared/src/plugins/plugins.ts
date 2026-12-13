@@ -326,7 +326,16 @@ export type PluginToHostMessage =
      * /api/dashboards/plugins/:id/query`'s, which the host sends on the
      * person's session. `id` names it in the answer, a `result` or an `error`.
      */
-    | { v: 1; source: 'socio-plugin'; type: 'query'; id: string; body: Record<string, unknown> };
+    | { v: 1; source: 'socio-plugin'; type: 'query'; id: string; body: Record<string, unknown> }
+    /**
+     * Asks the person to share one of their datasets with the plugin's
+     * pages, read-only (CB-452, step 15f, owner decision 16), with the
+     * manifest's `bridge.query`. The workspace draws the picker, never the
+     * plugin; `need` is the plugin's own one-line reason, shown as plain
+     * text. `id` names the request in its answer: a `dataset` or a
+     * `dataset-refused`.
+     */
+    | { v: 1; source: 'socio-plugin'; type: 'request-dataset'; id: string; need?: string };
 
 export type HostToPluginMessage =
     | {
@@ -352,7 +361,77 @@ export type HostToPluginMessage =
      * English), or the bridge's own (`PLUGIN_QUERY_BRIDGE_CODES`, status 0
      * for one that never reached the server).
      */
-    | { v: 1; source: 'socio-host'; type: 'error'; id: string; status: number; code: string; error: string };
+    | { v: 1; source: 'socio-host'; type: 'error'; id: string; status: number; code: string; error: string }
+    /** A `request-dataset`'s answer: the dataset the person picked, now shared with the plugin read-only. */
+    | { v: 1; source: 'socio-host'; type: 'dataset'; id: string; dataset: PluginPickedDataset }
+    /**
+     * A `request-dataset` that shared nothing: the person canceled, or the
+     * bridge refused it (`PLUGIN_DATASET_BRIDGE_CODES`,
+     * `plugins.query_not_declared`), with its English.
+     */
+    | { v: 1; source: 'socio-host'; type: 'dataset-refused'; id: string; code: string; error: string };
+
+/** The dataset a person picked for a plugin's `request-dataset`: its id, for the plugin's queries, and its name. */
+export interface PluginPickedDataset {
+    id: string;
+    name: string;
+}
+
+/**
+ * The longest `need` a `request-dataset` carries, in characters: one or
+ * two sentences, shown as plain text in the workspace's picker.
+ */
+export const PLUGIN_DATASET_NEED_MAX = 200;
+/**
+ * How long, after the person cancels a frame's picker, the host refuses
+ * that frame's next `request-dataset` without drawing anything, so a
+ * plugin can't raise it again and again.
+ */
+export const PLUGIN_DATASET_COOLDOWN_MS = 15_000;
+/** The refusals of a `request-dataset` that the host's bridge answers. */
+export const PLUGIN_DATASET_BRIDGE_CODES = {
+    /** The person closed the picker without sharing anything. */
+    canceled: 'bridge.dataset_canceled',
+    /** The frame's picker, or a link confirmation, is already showing: one at a time. */
+    busy: 'bridge.dataset_busy',
+    /** The person canceled less than `PLUGIN_DATASET_COOLDOWN_MS` ago. */
+    cooldown: 'bridge.dataset_cooldown',
+    /** A `need` that isn't plain text up to `PLUGIN_DATASET_NEED_MAX`: `requestDataset` refuses it without sending; the host drops one. */
+    invalidNeed: 'bridge.dataset_need_invalid',
+    /** The page isn't embedded, or the plugin stopped waiting (its `AbortSignal`). */
+    failed: 'bridge.dataset_failed',
+} as const;
+
+/**
+ * Whether `need` is one a `request-dataset` may carry: 1 to
+ * `PLUGIN_DATASET_NEED_MAX` characters of plain text, with no control,
+ * line break, or bidirectional formatting character that could make it
+ * look like the workspace's own words.
+ */
+export function pluginDatasetNeedOk(need: unknown): need is string {
+    return (
+        typeof need === 'string' &&
+        need.trim().length > 0 &&
+        [...need].length <= PLUGIN_DATASET_NEED_MAX &&
+        ![...need].some(notShownAsIs)
+    );
+}
+
+/** A control, line-break or bidirectional formatting character: not shown as is in a line of plain text. */
+const notShownAsIs = (ch: string) => {
+    const code = ch.codePointAt(0)!;
+    return (
+        code <= 0x1f ||
+        (code >= 0x7f && code <= 0x9f) ||
+        code === 0x61c ||
+        code === 0x200e ||
+        code === 0x200f ||
+        (code >= 0x202a && code <= 0x202e) ||
+        code === 0x2028 ||
+        code === 0x2029 ||
+        (code >= 0x2066 && code <= 0x2069)
+    );
+};
 
 /**
  * A query's id: what the plugin names it by, unique among its own queries
@@ -387,6 +466,7 @@ const PLUGIN_TO_HOST_KEYS: Record<PluginToHostMessage['type'], readonly string[]
     route: ['v', 'source', 'type', 'path', 'query', 'hash'],
     navigate: ['v', 'source', 'type', 'path', 'replace'],
     query: ['v', 'source', 'type', 'id', 'body'],
+    'request-dataset': ['v', 'source', 'type', 'id', 'need'],
 };
 
 /** The longest app route (path, query and fragment together) the bridge carries (CB-446). */
@@ -631,8 +711,21 @@ export function parsePluginToHost(
         return undefined;
     }
     const allowed = PLUGIN_TO_HOST_KEYS[type as PluginToHostMessage['type']];
-    if (!exactKeys(row, allowed)) {
+    // `request-dataset`'s `need` is optional: without it, exactly the others.
+    const keys = type === 'request-dataset' && !('need' in row) ? allowed.filter((key) => key !== 'need') : allowed;
+    if (!exactKeys(row, keys)) {
         return undefined;
+    }
+    if (type === 'request-dataset') {
+        if (typeof row.id !== 'string' || !PLUGIN_QUERY_ID.test(row.id)) {
+            return undefined;
+        }
+        if (!('need' in row)) {
+            return { v: 1, source: 'socio-plugin', type: 'request-dataset', id: row.id };
+        }
+        return pluginDatasetNeedOk(row.need)
+            ? { v: 1, source: 'socio-plugin', type: 'request-dataset', id: row.id, need: row.need }
+            : undefined;
     }
     if (type === 'ready' || type === 'embed-refused') {
         return { v: 1, source: 'socio-plugin', type };
@@ -716,6 +809,34 @@ export function parseHostToPlugin(data: unknown): HostToPluginMessage | undefine
                   code: row.code,
                   error: row.error,
               }
+            : undefined;
+    }
+    if (row?.v === PLUGIN_BRIDGE_VERSION && row.source === 'socio-host' && row.type === 'dataset') {
+        const dataset = bridgeRecord(row.dataset);
+        return exactKeys(row, ['v', 'source', 'type', 'id', 'dataset']) &&
+            typeof row.id === 'string' &&
+            PLUGIN_QUERY_ID.test(row.id) &&
+            dataset &&
+            exactKeys(dataset, ['id', 'name']) &&
+            typeof dataset.id === 'string' &&
+            dataset.id !== '' &&
+            typeof dataset.name === 'string'
+            ? {
+                  v: 1,
+                  source: 'socio-host',
+                  type: 'dataset',
+                  id: row.id,
+                  dataset: { id: dataset.id, name: dataset.name },
+              }
+            : undefined;
+    }
+    if (row?.v === PLUGIN_BRIDGE_VERSION && row.source === 'socio-host' && row.type === 'dataset-refused') {
+        return exactKeys(row, ['v', 'source', 'type', 'id', 'code', 'error']) &&
+            typeof row.id === 'string' &&
+            PLUGIN_QUERY_ID.test(row.id) &&
+            typeof row.code === 'string' &&
+            typeof row.error === 'string'
+            ? { v: 1, source: 'socio-host', type: 'dataset-refused', id: row.id, code: row.code, error: row.error }
             : undefined;
     }
     if (row?.v === PLUGIN_BRIDGE_VERSION && row.source === 'socio-host' && row.type === 'go-to') {
