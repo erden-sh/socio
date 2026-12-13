@@ -124,6 +124,9 @@ import type { CellEdit, CellEditOutcome, RowCreate, RowCreateOutcome, RowRef, St
 import { identifier } from './sql.js';
 import { checkWriteCell, exportCell, sameCell, type WriteRefs } from './view-writes.js';
 
+/** A stored view's new id. */
+export const newViewId = () => `v_${randomBytes(12).toString('base64url')}`;
+
 /** The implicit view's id, in every route. */
 export const DEFAULT_VIEW_ID = 'default';
 const DEFAULT_VIEW_NAME = 'All rows';
@@ -1272,7 +1275,7 @@ export class TableViews {
             throw invalid(issues(parsed.error));
         }
         const t = this.tableFor(writerReader(writer), datasetId, table);
-        const id = `v_${randomBytes(12).toString('base64url')}`;
+        const id = newViewId();
         const definition = this.checked(t, { ...parsed.data.definition, id, version: 1 }, id);
         if (draftsOnly(writer) && (definition.visibility !== 'personal' || parsed.data.fromDraft)) {
             throw draftsOnlyRefusal();
@@ -1305,6 +1308,66 @@ export class TableViews {
             this.through(writer, definition.visibility),
         );
         return { schema: answerSchema(parsed.data.schema), view: definition };
+    }
+
+    /**
+     * A shared view a plugin's manifest declares (CB-451 follow-up), made
+     * by the data space at install, enable or update with no person
+     * present: checked against the table exactly as a person's save is,
+     * and stored shared with `writer` (the plugin's `plugin:<id>`) as its
+     * owner and saver. `fields` absent: every field the default view
+     * shows. A definition that no longer fits the table isn't stored: its
+     * first problem is the answer ("loading forgives"; the caller logs it).
+     * The caller audits and records it.
+     */
+    createDeclared(
+        t: ViewTable,
+        declared: Pick<ViewDefinition, 'name' | 'layout' | 'query' | 'options' | 'totals'> & {
+            fields?: ViewDefinition['fields'];
+        },
+        writer: string,
+        id = newViewId(),
+    ): { ok: true; view: ViewDefinition } | { ok: false; problem: string } {
+        let definition: ViewDefinition;
+        try {
+            definition = this.checked(
+                t,
+                {
+                    ...declared,
+                    schema: DATASET_VIEWS_SCHEMA,
+                    id,
+                    dataset: t.dataset.id,
+                    table: t.table.name,
+                    fields: declared.fields ?? this.defaultView(t).fields,
+                    visibility: 'dataset',
+                    version: 1,
+                },
+                id,
+            );
+        } catch (error) {
+            if (error instanceof ViewRefusal) {
+                const problem = (error.body as Partial<InvalidWrite>).problems?.[0];
+                return {
+                    ok: false,
+                    problem: problem ? `${problem.path}: ${problem.message}` : error.body.error,
+                };
+            }
+            throw error;
+        }
+        const at = this.now();
+        this.repo.insertNow({
+            id,
+            datasetId: t.dataset.id,
+            tableName: t.table.name,
+            ownerUserId: writer,
+            visibility: 'dataset',
+            definition,
+            version: 1,
+            updatedBy: writer,
+            createdAt: at,
+            updatedAt: at,
+        });
+        return { ok: true, view: definition };
     }
 
     /**

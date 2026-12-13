@@ -168,7 +168,7 @@ import { isJsonArray } from './query-spec/duckdb.js';
 import { SpecRunner } from './query-spec/run.js';
 import type { CellEditOutcome, RowCreateOutcome } from './row-edits.js';
 import { identifier } from './sql.js';
-import { TableViews, ViewRefusal, type TableViewSources, type ViewTable } from './table-views.js';
+import { newViewId, TableViews, ViewRefusal, type TableViewSources, type ViewTable } from './table-views.js';
 import { DataTokens } from './tokens.js';
 import { prepareDataTransfer } from './transfer.js';
 
@@ -1396,6 +1396,7 @@ export class DataSpace implements DataSpaceShape {
         const by = options.by ?? 'system';
         const actor = this.pluginActor(pluginId);
         const deferred: Array<() => void> = [];
+        const declaredViews: Array<{ row: string; tables: readonly PluginDatasetTable[] }> = [];
         const declaredNames = new Set(datasets.map((item) => item.name.toLowerCase()));
         for (const binding of options.staged ? [] : this.repos.bindings.liveForPlugin(pluginId)) {
             if (!declaredNames.has(binding.need.toLowerCase())) {
@@ -1439,6 +1440,10 @@ export class DataSpace implements DataSpaceShape {
             if (binding.access === 'write' && access === 'write' && declared.tables?.length) {
                 this.ensureDeclaredTables(actor, row, declared.tables, true, deferred);
                 this.ensureDeclaredFields(actor, this.row(row.id) ?? row, declared.tables);
+                if (!options.staged) {
+                    // An update's views wait for its adoption, which runs this again unstaged.
+                    declaredViews.push({ row: row.id, tables: declared.tables });
+                }
             }
             out.push({
                 name: declared.name,
@@ -1452,6 +1457,13 @@ export class DataSpace implements DataSpaceShape {
         // once every table and column is made (CB-387).
         for (const change of deferred) {
             change();
+        }
+        // Views last, on the tables and fields as they are now; never fatal.
+        for (const { row, tables } of declaredViews) {
+            const live = this.row(row);
+            if (live) {
+                this.ensureDeclaredViews(actor, live, tables);
+            }
         }
         return out;
     }
@@ -2001,6 +2013,67 @@ export class DataSpace implements DataSpaceShape {
                         target: `${row.name}.${table.name}.${column.name}`,
                         detail: `${check.kind}, as the manifest declares`,
                     });
+                }
+            }
+        }
+    }
+    /**
+     * The shared views a plugin's manifest declares on the tables of a
+     * dataset it writes (CB-451 follow-up), each created once: a view whose
+     * key the plugin has created on this dataset's table before is never
+     * written again, so an admin's edit or delete stays, and a key a later
+     * manifest drops leaves its view. Checked against the table as a save
+     * is; one that no longer fits is skipped and logged, never fatal, and
+     * tried again at the next install, enable or update. Audited per view
+     * created. Made whatever the `dataset-views` flag says.
+     */
+    private ensureDeclaredViews(actor: AgentActor, row: DatasetRow, tables: readonly PluginDatasetTable[]) {
+        const pluginId = pluginToken(actor) ? actor.pluginId : undefined;
+        if (!pluginId || !tables.some((table) => table.views?.length)) {
+            return;
+        }
+        const live = new Map(this.tablesOf(row).map((table) => [table.name.toLowerCase(), table]));
+        for (const declared of tables) {
+            const info = live.get(declared.table.toLowerCase());
+            if (!info || !declared.views?.length) {
+                continue;
+            }
+            const made = this.repos.views.declaredKeys(pluginId, row.id, info.name);
+            const fresh = declared.views.filter((view) => !made.has(view.key.toLowerCase()));
+            if (!fresh.length) {
+                continue;
+            }
+            const t = this.viewTableOf(row, info, true);
+            for (const { key, ...view } of fresh) {
+                const claim = { pluginId, datasetId: row.id, tableName: info.name, viewKey: key };
+                try {
+                    const viewId = newViewId();
+                    if (!this.repos.views.claimDeclaredNow({ ...claim, viewId, createdAt: Date.now() })) {
+                        continue;
+                    }
+                    const created = this.tableViews.createDeclared(t, view, pluginOwnerId(pluginId), viewId);
+                    if (!created.ok) {
+                        this.repos.views.releaseDeclaredNow(claim);
+                        console.log(
+                            `Data: plugin ${pluginId}'s view ${key} on ${row.id}.${info.name} doesn't fit the table, skipped (${created.problem.slice(0, 200)}).`,
+                        );
+                        continue;
+                    }
+                    this.audit(actor, 'view_create', 'ok', {
+                        area: row.ownerUserId,
+                        datasetId: row.id,
+                        target: `${row.name}.${info.name}: ${created.view.name}`,
+                        detail: `shared, as the manifest declares (${key})`,
+                    });
+                } catch (error) {
+                    try {
+                        this.repos.views.releaseDeclaredNow(claim);
+                    } catch {
+                        /* The claim stays; the view is then never made. */
+                    }
+                    console.log(
+                        `Data: making plugin ${pluginId}'s view ${key} on ${row.id}.${info.name} failed (${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}).`,
+                    );
                 }
             }
         }
@@ -3564,8 +3637,10 @@ export class DataSpace implements DataSpaceShape {
      */
     private viewTable(userId: string, id: string, table: string): ViewTable {
         const row = this.readable(userId, id);
-        const info = this.tableOf(row, table);
-        const manages = this.manages(userId, row);
+        return this.viewTableOf(row, this.tableOf(row, table), this.manages(userId, row));
+    }
+    /** A table as the dataset views read it, for someone who manages the dataset or not. */
+    private viewTableOf(row: DatasetRow, info: TableInfo, manages: boolean): ViewTable {
         const writer = this.liveWriter(row.id);
         const fields = this.fieldEntries(row, info, manages, manages).map(
             ({ type: _type, kinds: _kinds, version: _version, declaredBy: _declaredBy, ...display }) => display,

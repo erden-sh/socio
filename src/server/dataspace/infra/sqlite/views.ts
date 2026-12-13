@@ -1,14 +1,15 @@
 import { and, asc, eq, isNull } from 'drizzle-orm';
 
 import type { DeletedStamp } from '../../contract.js';
-import type { StoredDraft, StoredView, ViewRepository } from '../../domain/repositories.js';
+import type { DeclaredViewRecord, StoredDraft, StoredView, ViewRepository } from '../../domain/repositories.js';
 
 import { SqliteRepository } from './base.js';
-import { dataViewDrafts, dataViewRecent, dataViews } from './schema.js';
+import { dataPluginViews, dataViewDrafts, dataViewRecent, dataViews } from './schema.js';
 
 const v = dataViews;
 const d = dataViewDrafts;
 const r = dataViewRecent;
+const p = dataPluginViews;
 
 /** Table names compare as SQLite's do: without regard to case (the columns are NOCASE). */
 const liveOn = (datasetId: string, table: string) =>
@@ -111,5 +112,33 @@ export class SqliteViews extends SqliteRepository implements ViewRepository {
                 })
                 .run();
         });
+    }
+
+    declaredKeys(pluginId: string, datasetId: string, table: string) {
+        const rows = this.db
+            .select({ viewKey: p.viewKey })
+            .from(p)
+            .where(and(eq(p.pluginId, pluginId), eq(p.datasetId, datasetId), eq(p.tableName, table)))
+            .all();
+        return new Set(rows.map((row) => row.viewKey.toLowerCase()));
+    }
+
+    claimDeclaredNow(record: DeclaredViewRecord) {
+        const { changes } = this.db.insert(p).values(record).onConflictDoNothing().run();
+        return Number(changes) > 0;
+    }
+
+    releaseDeclaredNow(record: Omit<DeclaredViewRecord, 'viewId' | 'createdAt'>) {
+        this.db
+            .delete(p)
+            .where(
+                and(
+                    eq(p.pluginId, record.pluginId),
+                    eq(p.datasetId, record.datasetId),
+                    eq(p.tableName, record.tableName),
+                    eq(p.viewKey, record.viewKey),
+                ),
+            )
+            .run();
     }
 }

@@ -468,6 +468,25 @@ export interface ViewRepository {
     lastUsed(userId: string, datasetId: string, table: string): string | undefined;
     /** Records it, soon (never awaited). */
     usedSoon(userId: string, datasetId: string, table: string, viewId: string, at: number): void;
+    /** The keys of the views a plugin's manifest declared that were created on a table (CB-451 follow-up). */
+    declaredKeys(pluginId: string, datasetId: string, table: string): Set<string>;
+    /**
+     * Claims a declared view's key before its view is made: whether this
+     * claim is the first (another runtime's, or an earlier run's, wins).
+     */
+    claimDeclaredNow(record: DeclaredViewRecord): boolean;
+    /** Gives a claim back, when its view wasn't made after all. */
+    releaseDeclaredNow(record: Omit<DeclaredViewRecord, 'viewId' | 'createdAt'>): void;
+}
+
+/** A view a plugin's manifest declared, created once (`data_plugin_views`). */
+export interface DeclaredViewRecord {
+    pluginId: string;
+    datasetId: string;
+    tableName: string;
+    viewKey: string;
+    viewId: string;
+    createdAt: number;
 }
 
 /**

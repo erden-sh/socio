@@ -457,6 +457,50 @@ Install and enable make each one that is missing and add declared columns that a
 
 **Field settings (CB-451).** A column of a table the plugin writes may say what it means to a person, so install shows it and every view of the data starts right: `"field": { "kind": "select", "label": "Status", "options": [{ "id": "open", "label": "Open", "color": "blue" }] }`. `kind` is a field kind (`text`, `number`, `currency`, `select`, `person`, …), and the other keys are the settings of that kind: `options` (select, multi-select), `currency` (ISO 4217) and `minorUnits` (currency stored as integer cents), `decimals`, `unit`, `dateFormat`, `allowSocios`. The manifest is refused when a kind doesn't fit the declared type (a `currency` on `TEXT`, cents on `REAL`), and a `person` or `people` field needs the `person:read` permission. Install, enable and update add a column's setting when it has none and never overwrite one: once an admin changes a field in the dataset's Fields panel, it stays theirs. A `read` need's `field` is ignored: the writer's settings apply.
 
+**Default views.** A table of a `write` need may list shared views, so the people who open the plugin's data find it laid out: a board by status, the rows that need attention. Each is a view definition in the dataset views' shape (`packages/shared/src/dataset-views/definition.ts`) without `id`, `version`, `dataset` or `table`, plus a `key` of your own, unique within the table, that names the view for good:
+
+```json
+{
+    "table": "events",
+    "columns": [
+        { "name": "id", "type": "TEXT", "primaryKey": true },
+        { "name": "title", "type": "TEXT" },
+        {
+            "name": "status",
+            "type": "TEXT",
+            "field": {
+                "kind": "select",
+                "options": [
+                    { "id": "open", "label": "Open", "color": "blue" },
+                    { "id": "booked", "label": "Booked", "color": "green" }
+                ]
+            }
+        },
+        { "name": "total", "type": "INTEGER", "field": { "kind": "currency", "currency": "USD", "minorUnits": true } }
+    ],
+    "views": [
+        {
+            "key": "by-status",
+            "name": "By status",
+            "layout": "board",
+            "options": { "groupField": "status", "titleField": "title" }
+        },
+        {
+            "key": "open",
+            "name": "Open events",
+            "layout": "table",
+            "query": {
+                "filter": { "field": "status", "op": "is", "value": "open" },
+                "sort": [{ "field": "total", "dir": "desc" }]
+            },
+            "fields": [{ "field": "title" }, { "field": "total" }]
+        }
+    ]
+}
+```
+
+Views are always shared (`visibility` is `"dataset"` or left out); `query` and `options` may be left out, and without `fields` a view shows every field of the table. The manifest is refused when a view doesn't fit the view contract or names a column the table doesn't declare, when a board, calendar or gallery names a column whose declared `field` is the wrong kind, and when a `read` need declares views. Install, enable and update create each view the plugin hasn't created on that dataset's table before, as the plugin (the audit records `view_create` with its key), whether or not dataset views are turned on for people yet. Each is created once: after that it is the workspace's, so an admin's edit stays, a view an admin deleted isn't made again, and a key a later version drops leaves its view as it is. A view that doesn't fit the real table (an admin changed the field a board groups by) is skipped and logged, never failing the install or update, and is tried again at the next one. Views grant no access, so an update's review doesn't list a new one as an addition.
+
 **Analytical tables (CB-369).** The datasets a plugin writes may also hold append-only history as analytical tables: Parquet files queried with DuckDB, joined with the dataset's transactional tables in one query. Make one with `POST …/tables` and `"kind": "analytical"` plus `partitionBy`, append its daily batch in one call (`POST …/tables/:table/append`, NDJSON, with an `x-cb-append-id` so a retry adds nothing), move an existing SQLite table across with `append-from`, and read with `POST …/analytics/query`. See [SETUP.md, Analytical tables](SETUP.md#analytical-tables).
 
 A manifest may declare them too (CB-387), with `"kind": "analytical"`, the analytical column types, `partitionBy` and an optional `retainDays` (1 to 36,500):

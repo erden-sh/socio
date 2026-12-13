@@ -1,5 +1,6 @@
 import type { Audience } from '../actor-scopes.js';
 import type { FieldKind } from '../dataset-query/kinds.js';
+import type { ViewField, ViewLayout, ViewOptions, ViewQuery, ViewTotalOp } from '../dataset-views/definition.js';
 import type { PartitionGrain, TableKind } from '../dataspace/analytics.js';
 import type { AppManifestSecret } from '../workspace-secrets.js';
 
@@ -239,6 +240,30 @@ export interface PluginDatasetTable {
      * partition that ended longer ago. Absent: kept until someone drops it.
      */
     retainDays?: number;
+    /**
+     * Shared views of the table (CB-451): a `write` need's only. Each is a
+     * view definition in the view contract's shape without `id`, `version`,
+     * `dataset` or `table`, plus a stable `key` unique within the table.
+     * Install, enable and update create each one the plugin hasn't created
+     * before; after that it is the workspace's: an admin's change stays, a
+     * view an admin deleted isn't made again, and a key a later manifest
+     * drops leaves its view. Views grant no access, so an update's review
+     * doesn't list them. See `parsePluginTableViews`.
+     */
+    views?: PluginDatasetView[];
+}
+/**
+ * A declared shared view (`PluginDatasetTable.views`, CB-451). `fields`
+ * absent: every field of the table when the view is created.
+ */
+export interface PluginDatasetView {
+    key: string;
+    name: string;
+    layout: ViewLayout;
+    query: ViewQuery;
+    fields?: ViewField[];
+    options: ViewOptions;
+    totals?: Record<string, ViewTotalOp>;
 }
 /** A declared table's column, as `POST …/tables` takes it. */
 export interface PluginDatasetColumn {
