@@ -26,6 +26,7 @@ vi.mock('../../src/ui', () => ({
     usePullToRefresh: () => undefined,
 }));
 vi.mock('../../src/factory/phone-ui', () => ({
+    FactoryCard: (props: Record<string, unknown>) => h('factory-card', props),
     FactoryButton: (props: Record<string, unknown>) => h('factory-button', props),
     FactoryField: (props: Record<string, unknown>) => h('factory-field', props),
 }));

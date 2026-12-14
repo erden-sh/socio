@@ -5,7 +5,7 @@ import { type ApprovalDetail, type BrokerConnection, decideApproval, loadApprova
 import { Banner, Text } from '../ui';
 
 import { DecideButtons } from './decide-buttons';
-import { WideBox } from './phone-ui';
+import { FactoryCard, WideBox } from './phone-ui';
 
 // One pending approval with its whole request and folder, for the chat (the Waiting list has its own
 // card). Approve stays off until the full request has loaded, so nothing is approved half seen; if it
@@ -52,7 +52,7 @@ export function ApprovalPanel({
         await done();
     };
     return (
-        <View className="gap-2 rounded-2xl border border-border bg-card p-4" testID={`approval-${id}`}>
+        <FactoryCard className="gap-2 rounded-2xl p-4" testID={`approval-${id}`}>
             <Text variant="row-title">Approval needed</Text>
             {state.kind === 'ready' ? (
                 <>
@@ -78,6 +78,6 @@ export function ApprovalPanel({
                 onDecide={(decision, reason) => void decide(decision, reason)}
                 testID={`approval-${id}-decide`}
             />
-        </View>
+        </FactoryCard>
     );
 }

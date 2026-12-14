@@ -14,7 +14,7 @@ import { Banner, Screen, Text, usePullToRefresh } from '../ui';
 
 import { useConnection } from './connection';
 import { DecideButtons } from './decide-buttons';
-import { FactoryButton, FactoryField, WideBox } from './phone-ui';
+import { FactoryButton, FactoryCard, FactoryField, WideBox } from './phone-ui';
 import { useWaiting } from './use-waiting';
 import { groupWaiting, metaLine, NOTHING_WAITING, SIGN_IN_NEEDED } from './waiting-view';
 
@@ -106,10 +106,7 @@ function WaitingCard({
     };
     const detail = useApprovalDetail(connection, item);
     return (
-        <View
-            className="gap-2 rounded-2xl border border-border bg-card p-4"
-            testID={`waiting-${item.type}-${item.task}`}
-        >
+        <FactoryCard className="gap-2 rounded-2xl p-4" testID={`waiting-${item.type}-${item.task}`}>
             <Text variant="row-title">{item.goal}</Text>
             <Text variant="meta">{metaLine(item, now)}</Text>
             {item.type === 'result' && item.state === 'failed' ? (
@@ -172,7 +169,7 @@ function WaitingCard({
                     onPress={() => void run(() => acknowledgeResult(connection, item))}
                 />
             ) : null}
-        </View>
+        </FactoryCard>
     );
 }
 
