@@ -566,7 +566,7 @@ describe('the source', () => {
     });
 
     it('keeps no English in the view models’ lines, but the twins later waves drop', () => {
-        // The socio's page's and Search's English, each with its TODO, until their waves.
+        // The socio's page's English, with its TODO, until its wave (Search's twins are gone).
         // Route names ('Board', 'Spaces', 'Memories': where a tile goes) are names, not words.
         const allowed = new Set([
             "'Idle'",
@@ -595,16 +595,12 @@ describe('the source', () => {
                 ...(code.match(/`[^`]*[A-Za-z]{2} [^`]*\$\{[^`]*`/g) ?? []),
                 ...(code.match(/`\$\{[^`]*\}[ ,·][^`]*`/g) ?? []),
             ].filter((found) => !allowed.has(found));
-            if (file === 'shell/home.ts') {
-                // Search's twin: the row's English label, beside `label`.
-                expect(strings).toEqual(['`${dot.name}, ${SOCIO_STATE_LABEL[now]}`']);
-            } else {
-                expect(strings, file).toEqual([]);
-            }
+            expect(strings, file).toEqual([]);
         }
         const home = readFileSync(join(src, 'shell/home.ts'), 'utf8');
         expect(home).toContain('TODO(i18n wave socio page): drop SOCIO_STATE_LABEL and NO_INSTRUCTIONS');
-        expect(home).toContain('TODO(i18n wave Search): drop these English twins');
+        expect(home).not.toContain('TODO(i18n wave Search)');
+        expect(home).not.toMatch(/readonly (stateLabel|accessibilityLabel): string;/);
     });
 
     it('names only keys en-US has, the web’s included, and every key of app.home is named or said', () => {
@@ -689,7 +685,7 @@ describe('the source', () => {
                 /TODO\(i18n wave (Home|New chat|first run)\)/,
             );
         }
-        // Search's twin of a More row's label stays until Search says `line`; Home's tiles say it.
+        // A More row has only its `line` now (Search's English twin is gone); Home's tiles say it.
         expect(readFileSync(join(src, 'screens/home-parts.tsx'), 'utf8')).toContain(
             'more.find((row) => row.id === target.id)?.line',
         );

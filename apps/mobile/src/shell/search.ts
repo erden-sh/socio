@@ -1,19 +1,21 @@
 import { STATUS_LABEL } from '@socio/shared/issues/issue-board';
 import { issueKey as keyLabel, type IssueSummary } from '@socio/shared/issues/issue-types';
 import { MODULE_IDS } from '@socio/shared/modules';
-import { foldText, freshnessLabel, type PageHit } from '@socio/shared/pages/page-search';
+import { foldText, type PageHit } from '@socio/shared/pages/page-search';
 import { PALETTE_GROUP_LIMIT, type RankedEntry, searchCommands } from '@socio/shared/search/rank';
 import type { Role } from '@socio/shared/types';
 
+import { issueTerm, type Line, moduleDetails, search as line, webHome, webPalette, type Words } from '../i18n/words';
 import { type MoreItem, moreRows, type ShellPage } from '../navigation/tabs';
 import { issueKey } from '../sync/issues';
 import type { ServerSearchState } from '../sync/server-search';
 import type { ToneName } from '../theme/theme';
 
 import type { ChatRow } from './chat-list';
-import type { SocioRow } from './home';
+import { ALL_CHATS, type SocioRow } from './home';
 import type { MemoriesParams } from './memories';
-import { type ModuleIconName, moduleEntry } from './modules';
+import { type ModuleIconName, moduleEntry, moduleTitleLine } from './modules';
+import { freshWords, SEARCH_OFFLINE, SEARCH_WAITING, UNTITLED_PAGE_LINE } from './space-library';
 import type { SpaceRow } from './spaces';
 
 // The Search tab. With nothing typed, as the web's ⌘K palette opens: Actions
@@ -33,14 +35,80 @@ import type { SpaceRow } from './spaces';
 // adds pages by their text, each opening the page reader. Offline the local
 // rows show with "Searching page text needs a connection". No React Native, so
 // tests/shell runs it under Node.
+//
+// Its words are keys (words.ts), said with the screen's `say` (SearchInput's), and the view holds
+// what they said: the ranking reads a row's words as the person sees them, so a search finds a row
+// by what it says in the app's language (an untitled chat by its "New chat", an action by its
+// name). The web palette's words are its own keys (`shell.palette`: the headings, New chat;
+// `modules.details`: Add memory, File an issue and the words each is found by), so each is
+// translated once; a search word's English stays a word it is found by in every language, as on
+// the web (`searchWords`). Titles, names, keys and a page's text are data, as they are.
 
 /** The recent chats and rooms Search lists while nobody has typed. */
 export const RECENT_LIMIT = 8;
 
-/** The line under the results while the server can't be asked. */
-export const OFFLINE_LINE = 'Searching page text needs a connection';
-/** The line while the server's answer is on its way. */
-export const WAITING_LINE = 'Searching pages…';
+/** The line under the results while the server can't be asked: a Space's search's (`app.spaces`). */
+export const OFFLINE_LINE = SEARCH_OFFLINE;
+/** The line while the server's answer is on its way: a Space's search's. */
+export const WAITING_LINE = SEARCH_WAITING;
+
+/** The sections' headings: the web palette's groups (`shell.palette:groups.*`), and Chats of Search's own. */
+export const SECTION_TITLE: Readonly<Record<SearchSectionId, Words>> = {
+    actions: webPalette('groups.actions'),
+    socios: webPalette('groups.socios'),
+    recent: line('sections.chats'),
+    spaces: webPalette('groups.spaces'),
+    issues: webPalette('groups.issues'),
+    pages: webPalette('groups.pages'),
+    modules: webPalette('groups.go-to'),
+};
+
+/** The field's placeholder, the bar's on iOS and the drawn field's on Android. */
+export const SEARCH_PLACEHOLDER = line('placeholder');
+
+/** The drawn field's label (Android): the web palette's title, "Search Socio". */
+export const SEARCH_FIELD_LABEL = webPalette('title');
+
+/** The line under "No results for “…”" (CB-552), after the web library's "Try a different title or phrase.". */
+export const SEARCH_EMPTY_LINE = line('empty.line');
+
+/** The recent chats' heading while nobody has typed. */
+export const RECENT_TITLE = line('sections.recent');
+
+/** The actions, in the web palette's words: New chat (`shell.palette`), Add memory and File an issue (`modules.details`). */
+export const ACTION_LINE = {
+    'new-chat': webPalette('new-chat'),
+    'add-memory': moduleDetails('commands.add-memory'),
+    'file-issue': moduleDetails('commands.file-issue'),
+} as const satisfies Record<string, Words>;
+
+/** What New chat's row says to a screen reader: the web Home's "New chat with {{name}}". */
+export const newChatLabel = (name: string) => webHome('new-chat-with', { name });
+
+/** The Board's row under Go to. */
+export const BOARD_LINE = line('board');
+
+/** What All chats' row says to a screen reader: "All chats, 3 chats". */
+export const allChatsLabel = (count: number) => line('all-chats-label', { count });
+
+/**
+ * The words a row is found by besides its label, as the web palette's (`shell.palette:keywords.*`,
+ * `modules.details:keywords.*`): their English always (`english`), then the app's language's.
+ */
+export const SEARCH_WORDS = {
+    'new-chat': { line: webPalette('keywords.new-chat'), english: ['conversation', 'message'] },
+    'add-memory': { line: moduleDetails('keywords.add-memory'), english: ['new', 'memory', 'preference'] },
+    'file-issue': {
+        line: moduleDetails('keywords.file-issue'),
+        english: ['report', 'bug', 'new', 'issue', 'feedback'],
+    },
+    space: { line: moduleDetails('keywords.space'), english: ['space'] },
+    page: { line: moduleDetails('keywords.page'), english: ['page'] },
+} as const satisfies Record<string, { readonly line: Words; readonly english: readonly string[] }>;
+
+/** An issue's status in the tracker's words (`issues.terms:status.*`); one the app doesn't know, as it is. */
+export const statusLine = (status: string): Line =>
+    Object.hasOwn(STATUS_LABEL, status) ? issueTerm(`status.${status}`) : status;
 
 /** Where a search row goes. */
 export type SearchTarget =
@@ -136,13 +204,15 @@ export interface SearchInput {
     readonly role: Role | null | undefined;
     /** For the pages' freshness; the device's clock by default. */
     readonly now?: number;
+    /** Says a line in the app's language (`useSay`'s, a test's `t`): the rows are ranked by what it says. */
+    readonly say: (line: Line) => string;
 }
 
 export interface SearchView {
     readonly sections: readonly SearchSection[];
     /** A search that matched nothing, with nothing more on its way. */
     readonly noMatches: boolean;
-    /** `OFFLINE_LINE`, `WAITING_LINE` or none. */
+    /** `OFFLINE_LINE` or `WAITING_LINE`, said, or none. */
     readonly serverLine: string | null;
 }
 
@@ -151,17 +221,20 @@ const ISSUES = moduleEntry(MODULE_IDS.issues);
 const CHAT = moduleEntry(MODULE_IDS.chat);
 const MEMORIES = moduleEntry(MODULE_IDS.memories);
 
-const TITLES: Record<SearchSectionId, string> = {
-    actions: 'Actions',
-    socios: 'Socios',
-    recent: 'Chats',
-    spaces: SPACES.title,
-    issues: 'Issues',
-    pages: 'Pages',
-    modules: 'Go to',
-};
+type Say = SearchInput['say'];
 
-const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
+/** A row's search words (SEARCH_WORDS): the English ones, then the said ones split at spaces, each once. */
+function searchWords(say: Say, name: keyof typeof SEARCH_WORDS): string[] {
+    const { line: words, english } = SEARCH_WORDS[name];
+    return [
+        ...new Set([
+            ...english,
+            ...say(words)
+                .split(/\s+/)
+                .filter((word) => word !== ''),
+        ]),
+    ];
+}
 
 type LinkFields = Omit<SearchLink, 'kind' | 'accessibilityLabel' | 'subtitle' | 'subtitleLines'> &
     Partial<Pick<SearchLink, 'subtitle' | 'subtitleLines'>>;
@@ -182,26 +255,37 @@ interface Entry extends RankedEntry {
     readonly item: SearchItem;
 }
 
-function issueLink(issue: IssueSummary): SearchLink {
+function issueLink(say: Say, issue: IssueSummary): SearchLink {
     const key = keyLabel(issue.number);
-    const status = STATUS_LABEL[issue.status] ?? issue.status;
+    const status = statusLine(issue.status);
     return link(
         {
             key: `issue-${issue.number}`,
             label: issue.title,
-            subtitle: `${key} · ${status}`,
+            subtitle: say(line('issue.subtitle', { key, status })),
             icon: ISSUES.icon,
             tone: ISSUES.tone,
             target: { kind: 'issue', key: issueKey(issue.number) },
             testID: `search-issue-${issue.number}`,
         },
-        `${key}, ${issue.title}, ${status}`,
+        say(line('issue.label', { key, title: issue.title, status })),
     );
 }
 
-function pageLink(page: SearchPageTitle, space: SpaceRow, hit?: PageHit, now?: number, folder = false): SearchLink {
-    const title = page.title.trim() === '' ? 'Untitled page' : page.title;
-    const fresh = hit === undefined ? null : freshnessLabel(hit.freshness, now);
+/** A page's title as shown: its own, else "Untitled page" (a Space's `UNTITLED_PAGE_LINE`). */
+const pageTitle = (say: Say, page: SearchPageTitle) =>
+    page.title.trim() === '' ? say(UNTITLED_PAGE_LINE) : page.title;
+
+function pageLink(
+    say: Say,
+    page: SearchPageTitle,
+    space: SpaceRow,
+    hit?: PageHit,
+    now?: number,
+    folder = false,
+): SearchLink {
+    const title = pageTitle(say, page);
+    const fresh = hit === undefined ? null : freshWords(hit.freshness, now);
     // A folder's body is hidden (CB-426): no snippet of it, whatever the server sent.
     const snippet =
         hit === undefined || folder
@@ -211,8 +295,8 @@ function pageLink(page: SearchPageTitle, space: SpaceRow, hit?: PageHit, now?: n
                   .join('')
                   .replace(/\s+/g, ' ')
                   .trim();
-    const where = folder ? `${space.name} · Folder` : space.name;
-    const first = fresh === null ? where : `${where} · ${fresh}`;
+    const where = folder ? say(line('page.in-folder', { space: space.name })) : space.name;
+    const first = fresh === null ? where : say(line('page.fresh', { where, fresh }));
     return link(
         {
             key: `page-${page.id}`,
@@ -224,17 +308,21 @@ function pageLink(page: SearchPageTitle, space: SpaceRow, hit?: PageHit, now?: n
             target: { kind: 'space-page', spaceId: page.spaceId, pageId: page.id },
             testID: `search-page-${page.id}`,
         },
-        [`${title}, ${folder ? 'folder' : 'page'} in ${space.name}`, fresh, snippet]
+        [
+            say(line('page.label', { title, space: space.name, context: folder ? 'folder' : 'page' })),
+            fresh === null ? null : say(fresh),
+            snippet,
+        ]
             .filter((part) => part !== null && part !== '')
             .join(', '),
     );
 }
 
-function moduleLinks(role: Role | null | undefined): SearchLink[] {
+function moduleLinks(say: Say, role: Role | null | undefined): SearchLink[] {
     return [
         link({
             key: 'spaces',
-            label: SPACES.title,
+            label: say(moduleTitleLine(SPACES)),
             icon: SPACES.icon,
             tone: SPACES.tone,
             target: { kind: 'page', name: 'Spaces' },
@@ -242,22 +330,23 @@ function moduleLinks(role: Role | null | undefined): SearchLink[] {
         }),
         link({
             key: 'board',
-            label: 'Board',
+            label: say(BOARD_LINE),
             icon: ISSUES.icon,
             tone: ISSUES.tone,
             target: { kind: 'page', name: 'Board' },
             testID: 'search-board',
         }),
-        ...moreRows(role).map((row) =>
-            link({
+        ...moreRows(role).map((row) => {
+            const label = say(row.line);
+            return link({
                 key: row.id,
-                label: row.label,
+                label,
                 icon: row.icon,
                 tone: row.tone,
-                target: { kind: 'more', id: row.id, label: row.label },
+                target: { kind: 'more', id: row.id, label },
                 testID: `search-${row.id}`,
-            }),
-        ),
+            });
+        }),
     ];
 }
 
@@ -269,10 +358,11 @@ interface Action {
 
 /**
  * The web palette's Actions, in its order: New chat with the default socio
- * (`shell:new-chat`, its name as the hint), Add memory (`memories:add`) and
- * File an issue (`issues:new`), each on its module's tone.
+ * (`shell.palette:new-chat`, its name as the hint), Add memory and File an issue
+ * (`modules.details:commands.*`), each on its module's tone.
  */
 function actions(input: SearchInput): Action[] {
+    const { say } = input;
     const socio = input.newChatWith ?? null;
     return [
         ...(socio === null
@@ -282,44 +372,45 @@ function actions(input: SearchInput): Action[] {
                       item: link(
                           {
                               key: 'new-chat',
-                              label: 'New chat',
+                              label: say(ACTION_LINE['new-chat']),
                               subtitle: socio.name,
                               icon: 'Plus',
                               tone: CHAT.tone,
                               target: { kind: 'new-chat', socioId: socio.id },
                               testID: 'search-new-chat',
                           },
-                          `New chat with ${socio.name}`,
+                          say(newChatLabel(socio.name)),
                       ),
-                      keywords: ['conversation', 'message'],
+                      keywords: searchWords(say, 'new-chat'),
                   },
               ]),
         {
             item: link({
                 key: 'add-memory',
-                label: 'Add memory',
+                label: say(ACTION_LINE['add-memory']),
                 icon: 'Plus',
                 tone: MEMORIES.tone,
                 target: { kind: 'add-memory' },
                 testID: 'search-add-memory',
             }),
-            keywords: ['new', 'memory', 'preference'],
+            keywords: searchWords(say, 'add-memory'),
         },
         {
             item: link({
                 key: 'file-issue',
-                label: 'File an issue',
+                label: say(ACTION_LINE['file-issue']),
                 icon: 'Bug',
                 tone: ISSUES.tone,
                 target: { kind: 'file-issue' },
                 testID: 'search-file-issue',
             }),
-            keywords: ['report', 'bug', 'new', 'issue', 'feedback'],
+            keywords: searchWords(say, 'file-issue'),
         },
     ];
 }
 
 function idleView(input: SearchInput): SearchView {
+    const { say } = input;
     const recent: SearchItem[] = input.chats
         .slice(0, RECENT_LIMIT)
         .map((chat): SearchChat => ({ kind: 'chat', key: `chat-${chat.id}`, chat }));
@@ -328,25 +419,25 @@ function idleView(input: SearchInput): SearchView {
             link(
                 {
                     key: 'all-chats',
-                    label: 'All chats',
+                    label: say(ALL_CHATS),
                     icon: 'MessageCircle',
                     tone: null,
                     target: { kind: 'chats' },
                     testID: 'search-all-chats',
                 },
-                `All chats, ${plural(input.chats.length, 'chat')}`,
+                say(allChatsLabel(input.chats.length)),
             ),
         );
     }
     const sections: SearchSection[] = [
-        { id: 'actions', title: TITLES.actions, items: actions(input).map((action) => action.item) },
-        { id: 'modules', title: TITLES.modules, items: moduleLinks(input.role) },
+        { id: 'actions', title: say(SECTION_TITLE.actions), items: actions(input).map((action) => action.item) },
+        { id: 'modules', title: say(SECTION_TITLE.modules), items: moduleLinks(say, input.role) },
         {
             id: 'socios',
-            title: TITLES.socios,
+            title: say(SECTION_TITLE.socios),
             items: input.socios.map((socio): SearchSocio => ({ kind: 'socio', key: `socio-${socio.id}`, socio })),
         },
-        { id: 'recent', title: 'Recent', items: recent },
+        { id: 'recent', title: say(RECENT_TITLE), items: recent },
     ];
     return { sections: sections.filter((section) => section.items.length > 0), noMatches: false, serverLine: null };
 }
@@ -356,6 +447,7 @@ export function searchView(input: SearchInput): SearchView {
     if (folded === '') {
         return idleView(input);
     }
+    const { say } = input;
     const spaces = input.spaces ?? [];
     const spaceById = new Map(spaces.map((space) => [space.id, space]));
     const issues = input.issues ?? [];
@@ -374,14 +466,14 @@ export function searchView(input: SearchInput): SearchView {
             item: { kind: 'socio', key: `socio-${socio.id}`, socio },
         })),
         ...input.chats.map((chat): Entry => ({
-            label: chat.title,
+            label: say(chat.titleLine),
             hint: chat.socio ?? '',
             group: 'recent',
             item: { kind: 'chat', key: `chat-${chat.id}`, chat },
         })),
         ...spaces.map((space): Entry => ({
             label: space.name,
-            keywords: ['space', space.description ?? ''],
+            keywords: [...searchWords(say, 'space'), space.description ?? ''],
             group: 'spaces',
             item: link(
                 {
@@ -399,13 +491,16 @@ export function searchView(input: SearchInput): SearchView {
             .sort((a, b) => b.number - a.number)
             .map((issue): Entry => {
                 const key = keyLabel(issue.number);
+                // The status's code words ("in progress"), and the status as shown where it says otherwise.
+                const status = say(statusLine(issue.status));
+                const english = STATUS_LABEL[issue.status] ?? issue.status;
                 return {
                     label: issue.title,
                     hint: key,
-                    keywords: [key, issue.status.replace(/_/g, ' ')],
+                    keywords: [key, issue.status.replace(/_/g, ' '), ...(status === english ? [] : [status])],
                     group: 'issues',
                     searchOnly: true,
-                    item: issueLink(issue),
+                    item: issueLink(say, issue),
                 };
             }),
         ...(input.pages ?? []).flatMap((page): Entry[] => {
@@ -414,16 +509,16 @@ export function searchView(input: SearchInput): SearchView {
                 ? []
                 : [
                       {
-                          label: page.title.trim() === '' ? 'Untitled page' : page.title,
+                          label: pageTitle(say, page),
                           hint: space.name,
-                          keywords: ['page'],
+                          keywords: searchWords(say, 'page'),
                           group: 'pages',
                           searchOnly: true,
-                          item: pageLink(page, space),
+                          item: pageLink(say, page, space),
                       },
                   ];
         }),
-        ...moduleLinks(input.role).map((item): Entry => ({ label: item.label, group: 'modules', item })),
+        ...moduleLinks(say, input.role).map((item): Entry => ({ label: item.label, group: 'modules', item })),
     ];
 
     const groups = new Map<SearchSectionId, SearchItem[]>();
@@ -442,7 +537,7 @@ export function searchView(input: SearchInput): SearchView {
         const byNumber = new Map(issues.map((issue) => [issue.number, issue]));
         const added = (answer.issues ?? []).flatMap((number) => {
             const issue = byNumber.get(number);
-            return issue === undefined || listed.has(`issue-${number}`) ? [] : [issueLink(issue)];
+            return issue === undefined || listed.has(`issue-${number}`) ? [] : [issueLink(say, issue)];
         });
         if (added.length > 0) {
             groups.set('issues', [...(groups.get('issues') ?? []), ...added.slice(0, PALETTE_GROUP_LIMIT)]);
@@ -454,7 +549,7 @@ export function searchView(input: SearchInput): SearchView {
             if (space === undefined || (folder && !foldText(hit.title).includes(folded))) {
                 return [];
             }
-            return [pageLink(hit, space, hit, input.now, folder)];
+            return [pageLink(say, hit, space, hit, input.now, folder)];
         });
         const fromServer = new Map(hits.map((item) => [item.key, item]));
         const local = (groups.get('pages') ?? []).map((item) => fromServer.get(item.key) ?? item);
@@ -464,13 +559,13 @@ export function searchView(input: SearchInput): SearchView {
         }
     }
 
-    const sections = [...groups].map(([id, items]): SearchSection => ({ id, title: TITLES[id], items }));
+    const sections = [...groups].map(([id, items]): SearchSection => ({ id, title: say(SECTION_TITLE[id]), items }));
     const waiting = server.status === 'waiting' && server.query === folded;
     const offline = server.status === 'offline' && server.query === folded;
     return {
         sections,
         noMatches: sections.length === 0 && !waiting,
-        serverLine: offline ? OFFLINE_LINE : waiting ? WAITING_LINE : null,
+        serverLine: offline ? say(OFFLINE_LINE) : waiting ? say(WAITING_LINE) : null,
     };
 }
 

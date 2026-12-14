@@ -1518,6 +1518,34 @@ export interface EnglishResources {
             };
         };
     };
+    'app.search': {
+        placeholder: 'Chats, issues, pages and more';
+        sections: {
+            recent: 'Recent';
+            chats: 'Chats';
+        };
+        board: 'Board';
+        'all-chats-label_one': 'All chats, {{count, number}} chat';
+        'all-chats-label_other': 'All chats, {{count, number}} chats';
+        issue: {
+            subtitle: '{{key}} · {{status}}';
+            label: '{{key}}, {{title}}, {{status}}';
+        };
+        page: {
+            'in-folder': '{{space}} · Folder';
+            fresh: '{{where}} · {{fresh}}';
+            label_page: '{{title}}, page in {{space}}';
+            label_folder: '{{title}}, folder in {{space}}';
+        };
+        empty: {
+            line: 'Try a different word, name or issue key.';
+            'no-results': 'No results';
+            'no-results-for': 'No results for “{{query}}”';
+            label: '{{title}}. {{line}}';
+            'clear-search': 'Clear search';
+            'clear-filters': 'Clear filters';
+        };
+    };
     'app.settings': {
         title: 'Settings';
         description: 'How $t(common:product) looks and works on this phone. Everything else is in your workspace’s settings on the web.';

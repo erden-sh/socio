@@ -262,7 +262,7 @@ describe('a folder in the library', () => {
 });
 
 describe('the global search', () => {
-    const base = { chats: [], socios: [], role: 'member' as const, now: D };
+    const base = { chats: [], socios: [], role: 'member' as const, now: D, say: en };
     const spaces = [{ id: 'ops', name: 'Ops', description: null, private: false, accessibilityLabel: 'Ops' }];
     const isFolderHere = (spaceId: string, pageId: string) =>
         spaceId === 'ops' && (pageId === 'plans' || pageId === 'archive');

@@ -36,7 +36,7 @@ import type { PendingIssue } from '../../src/sync/issue-create';
 import { issueSearchPath, searchIssues, shownIssueMatches } from '../../src/sync/issue-search';
 import type { OverlayItem } from '../../src/sync/outbox-overlay';
 import { SCHEMES, theme } from '../../src/theme/theme';
-import { en } from '../helpers/words';
+import { en, enView } from '../helpers/words';
 
 // The Board's view model: shared's filters
 // and order over the collection's rows with this device's writes laid over,
@@ -279,7 +279,7 @@ describe('the board’s filters', () => {
 
     it('leave the shared empty state when a search or the filters match nothing, with what clears them (CB-552)', () => {
         expect(view(issues, open).noMatch).toBeNull();
-        expect(view(issues, { ...open, query: 'nothing like it' }).noMatch).toEqual({
+        expect(enView(view(issues, { ...open, query: 'nothing like it' }).noMatch)).toEqual({
             title: 'No results for “nothing like it”',
             line: 'Try other words or filters.',
             accessibilityLabel: 'No results for “nothing like it”. Try other words or filters.',

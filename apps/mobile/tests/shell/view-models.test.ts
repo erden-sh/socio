@@ -6,7 +6,7 @@ import { ROOM_UNREAD_CAP } from '@socio/shared/rooms/rooms';
 import type { Conversation, Dot } from '@socio/shared/types';
 
 import { accountView, signOutQuestion, switcherRows, workspaceSummary, workspaceUnread } from '../../src/shell/account';
-import { chatList, UNTITLED_CHAT } from '../../src/shell/chat-list';
+import { chatList, UNTITLED_CHAT_LINE } from '../../src/shell/chat-list';
 import { homeSocios, NO_INSTRUCTIONS, NO_INSTRUCTIONS_LINE, socioState } from '../../src/shell/home';
 import { attentionCount, inboxView, NOTICE_DAY_MS } from '../../src/shell/inbox';
 import { LAST_SCREEN_KEY, lastScreen, SHELL_SCREENS } from '../../src/shell/last-screen';
@@ -113,13 +113,13 @@ describe('the chat list', () => {
         const rows = chatList(chats, dots, shell.state);
         expect(rows.map((row) => row.id)).toEqual(['c2', 'r1', 'c3', 'c1', 'r2', 'r3', 'c4']);
         expect(rows.find((row) => row.id === 'c2')).toMatchObject({
-            title: 'Plan',
+            titleLine: 'Plan',
             socio: 'Manny',
             character: 'manny',
         });
         expect(rows.find((row) => row.id === 'c1')).toMatchObject({ socio: 'Sebas', character: 'sebas', room: false });
         // No title yet; a socio the scope doesn't hold keeps its id's character.
-        expect(rows.find((row) => row.id === 'c3')?.title).toBe(UNTITLED_CHAT);
+        expect(rows.find((row) => row.id === 'c3')?.titleLine).toBe(UNTITLED_CHAT_LINE);
         expect(rows.find((row) => row.id === 'c4')).toMatchObject({ socio: null });
         expect(rows.find((row) => row.id === 'c4')?.character).toMatch(/^[a-z]+$/);
     });
@@ -163,7 +163,7 @@ describe('the chat list', () => {
         });
         await s.workspace.pull('', s.workspace.cursor());
         const rows = chatList(c.conversations.toArray, c.dots.toArray, null);
-        expect(rows[0]).toMatchObject({ id: 'c9', title: 'Fresh' });
+        expect(rows[0]).toMatchObject({ id: 'c9', titleLine: 'Fresh' });
     });
 });
 
@@ -263,8 +263,6 @@ describe('Home’s socios', () => {
                 state: 'idle',
                 stateLine: 'Idle',
                 label: 'Sebas, Idle',
-                stateLabel: 'Idle',
-                accessibilityLabel: 'Sebas, Idle',
             },
             {
                 id: 'manny',
@@ -275,8 +273,6 @@ describe('Home’s socios', () => {
                 state: 'working',
                 stateLine: 'Working',
                 label: 'Manny, Working',
-                stateLabel: 'Working',
-                accessibilityLabel: 'Manny, Working',
             },
         ]);
         expect(homeSocios(dots, shell.state)[1]!.blurb).toEqual(NO_INSTRUCTIONS_LINE);

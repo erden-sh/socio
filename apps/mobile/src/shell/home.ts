@@ -52,9 +52,6 @@ export interface SocioRow {
     readonly stateLine: Words;
     /** "Sebas, Idle". */
     readonly label: Words;
-    // TODO(i18n wave Search): drop these English twins once Search says `stateLine` and `label`.
-    readonly stateLabel: string;
-    readonly accessibilityLabel: string;
 }
 
 export function socioState(dotId: string, state: Pick<State, 'settings' | 'tasks'> | null | undefined): SocioState {
@@ -93,8 +90,6 @@ export function homeSocios(
                 state: now,
                 stateLine: SOCIO_STATE_LINE[now],
                 label: home('socio.label', { name: dot.name, state: SOCIO_STATE_LINE[now] }),
-                stateLabel: SOCIO_STATE_LABEL[now],
-                accessibilityLabel: `${dot.name}, ${SOCIO_STATE_LABEL[now]}`,
             };
         });
 }

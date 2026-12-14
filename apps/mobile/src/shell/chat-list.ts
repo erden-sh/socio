@@ -20,12 +20,6 @@ import { chat as line, type Line, type Words } from '../i18n/words';
 
 export interface ChatRow {
     readonly id: string;
-    /**
-     * Its title, else "New chat" in English: Search matches and lists by it (shell/search.ts), and the
-     * long-press menu's title shows it. The Chats list and Home say `titleLine`.
-     */
-    // TODO(i18n wave Search): drop this English twin once Search says `titleLine`.
-    readonly title: string;
     /** Its title as the rows show it: its own, else "New chat" (`UNTITLED_CHAT_LINE`). */
     readonly titleLine: Line;
     /** The socio's name, or null when the scope doesn't hold it. */
@@ -47,10 +41,12 @@ export interface ChatRow {
 export const ROOM_ADMIN = line('list.room-admin');
 
 /**
- * A chat with no title yet, in English: Search's and a socio's page's (shell/socio.ts) until their
- * waves; the Chats list, Home and a chat's bar say `UNTITLED_CHAT_LINE`.
+ * A chat with no title yet, in English: a socio's page's (shell/socio.ts) and the Unsent list's
+ * (shell/unsent.ts) until their waves; the Chats list, Home, Search and a chat's bar say
+ * `UNTITLED_CHAT_LINE`.
  */
-// TODO(i18n wave Search): drop this English twin once Search and a socio's page say UNTITLED_CHAT_LINE.
+// TODO(i18n wave socio page): say UNTITLED_CHAT_LINE in socio.ts.
+// TODO(i18n wave Unsent list): say UNTITLED_CHAT_LINE in unsent.ts, then drop this English twin.
 export const UNTITLED_CHAT = 'New chat';
 export const UNTITLED_CHAT_LINE = line('list.untitled');
 
@@ -94,13 +90,11 @@ export function chatList(
             const count = room && typeof chat.unread === 'number' && chat.unread > 0 ? chat.unread : 0;
             const unread = count > 0 ? Math.min(count, ROOM_UNREAD_CAP) : null;
             const label = unread === null ? null : unreadLabel(unread);
-            const title = typeof chat.title === 'string' && chat.title.trim() !== '' ? chat.title : UNTITLED_CHAT;
             const titleLine = chatTitleLine(chat.title);
             const socio = dot?.name ?? null;
             const roomRole = room && chat.roomRole === 'admin' ? ROOM_ADMIN : null;
             return {
                 id: chat.id,
-                title,
                 titleLine,
                 socio,
                 character: dot === undefined ? characterFor(chat.dotId) : characterOf(dot),

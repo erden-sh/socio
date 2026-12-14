@@ -6,16 +6,34 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import type { SearchBarCommands } from 'react-native-screens';
 
 import { outboxStateStore } from '../chat/composer';
+import { useSay } from '../i18n/use-t';
 import { useCollections, useHasWorkspaceScope, useLiveQuery, useSyncStatus, useWorkspaceScope } from '../live';
 import { barSearch } from '../navigation/bar-items';
 import { useNativeBar } from '../navigation/native-bar';
-import { issueAction, moreItemAction, newChatAction, pageAction, spaceAction, tabAction } from '../navigation/tabs';
+import {
+    issueAction,
+    moreItemAction,
+    newChatAction,
+    pageAction,
+    spaceAction,
+    TABS,
+    tabAction,
+} from '../navigation/tabs';
 import { chatList } from '../shell/chat-list';
 import { chatListItem } from '../shell/chat-marks';
 import { defaultSocioId } from '../shell/first-run';
 import { homeSocios } from '../shell/home';
 import { issuesQuery, shellQuery, shellRows, sociosQuery, spacesQuery } from '../shell/queries';
-import { addMemoryAction, type SearchIconName, type SearchItem, type SearchTarget, searchView } from '../shell/search';
+import {
+    addMemoryAction,
+    SEARCH_EMPTY_LINE,
+    SEARCH_FIELD_LABEL,
+    SEARCH_PLACEHOLDER,
+    type SearchIconName,
+    type SearchItem,
+    type SearchTarget,
+    searchView,
+} from '../shell/search';
 import { spaceList } from '../shell/spaces';
 import { heldFolder, loadHeldFolders } from '../sync/page-manage';
 import { createServerSearch } from '../sync/server-search';
@@ -51,12 +69,9 @@ import { useTabWorkspaceBar } from './tab-workspace-bar';
 // Search shows puts the focus in its field, as iOS's own apps do (CB-418).
 // A search that finds nothing shows "No results for “…”" centered in what
 // shows of the screen, with Clear search (CB-552; ui/search-empty.ts).
-
-/** The field's placeholder, the bar's on iOS and the drawn field's on Android. */
-const SEARCH_PLACEHOLDER = 'Chats, issues, pages and more';
-
-/** The line under "No results for “…”" (CB-552), after the web library's "Try a different title or phrase.". */
-export const SEARCH_EMPTY_LINE = 'Try a different word, name or issue key.';
+// Its words are keys (`app.search`, the tab's own `app.shell` name and the
+// web palette's title; shell/search.ts), said at each render; searchView ranks
+// by what they say.
 
 export function SearchScreen() {
     return useHasWorkspaceScope() ? <ScopedSearch /> : null;
@@ -65,6 +80,7 @@ export function SearchScreen() {
 function ScopedSearch() {
     const navigation = useNavigation();
     const collections = useCollections();
+    const say = useSay();
     const [query, setQuery] = useState('');
     const field = useRef<TextInputInstance>(null);
     const barField = useRef<SearchBarCommands>(null);
@@ -74,9 +90,9 @@ function ScopedSearch() {
     // The workspace selector leads the bar, as Home's (tab-workspace.ts); the field isn't on its row.
     const left = useTabWorkspaceBar('Search', 0);
     useNativeBar({
-        title: 'Search',
+        title: say(TABS.Search.label),
         left,
-        search: { placeholder: SEARCH_PLACEHOLDER, onChange: setQuery, ref: barField },
+        search: { placeholder: say(SEARCH_PLACEHOLDER), onChange: setQuery, ref: barField },
     });
     // No results centers in what shows, between the bar and the bottom field or the keyboard (CB-552).
     const fill = useEmptyFill(true);
@@ -137,6 +153,7 @@ function ScopedSearch() {
         server: serverState,
         isFolder: (spaceId, pageId) => heldFolder(scope.cache, spaceId, pageId, scope.outbox),
         role: workspace?.user.role ?? null,
+        say,
     });
     const go = (target: SearchTarget) => {
         switch (target.kind) {
@@ -182,10 +199,10 @@ function ScopedSearch() {
                 {inBar ? null : (
                     <SearchField
                         ref={field}
-                        label="Search Socio"
+                        label={say(SEARCH_FIELD_LABEL)}
                         value={query}
                         onChangeText={setQuery}
-                        placeholder={SEARCH_PLACEHOLDER}
+                        placeholder={say(SEARCH_PLACEHOLDER)}
                         testID="search-field"
                     />
                 )}
@@ -250,6 +267,7 @@ const SEARCH_ICONS: Readonly<Record<SearchIconName, SymbolName>> = { ...MODULE_I
 function SearchRow(props: { item: SearchItem; first: boolean; onGo: (target: SearchTarget) => void }) {
     const { item, first } = props;
     const openChat = useOpenChat();
+    const say = useSay();
     switch (item.kind) {
         case 'socio':
             return (
@@ -258,8 +276,8 @@ function SearchRow(props: { item: SearchItem; first: boolean; onGo: (target: Sea
                     testID={`search-socio-${item.socio.id}`}
                     leading={<SocioAvatar character={item.socio.character} />}
                     title={item.socio.name}
-                    trailing={<SocioStateLabel state={item.socio.state} label={item.socio.stateLabel} />}
-                    accessibilityLabel={item.socio.accessibilityLabel}
+                    trailing={<SocioStateLabel state={item.socio.state} label={say(item.socio.stateLine)} />}
+                    accessibilityLabel={say(item.socio.label)}
                 />
             );
         case 'chat':

@@ -27,7 +27,6 @@ import { en } from '../helpers/words';
 
 const chat = (id: string, title: string, extra: Partial<ChatRow> = {}): ChatRow => ({
     id,
-    title,
     socio: 'Everyday',
     character: 'stoneCrab' as ChatRow['character'],
     room: false,
@@ -48,8 +47,6 @@ const socio = (id: string, name: string): SocioRow => ({
     state: 'idle',
     stateLine: SOCIO_STATE_LINE.idle,
     label: { key: 'app.home:socio.label', values: { name, state: SOCIO_STATE_LINE.idle } },
-    stateLabel: 'Idle',
-    accessibilityLabel: name,
 });
 
 const task = (status: string) => ({ status }) as State['tasks'][number];
@@ -169,7 +166,7 @@ describe('a collapsed Home section', () => {
 });
 
 describe('the Search tab’s view', () => {
-    const BASE = { query: '', chats: [], socios: [], role: 'admin' as const };
+    const BASE = { query: '', chats: [], socios: [], role: 'admin' as const, say: en };
     const keys = (view: SearchView, id: string) =>
         view.sections.find((section) => section.id === id)?.items.map((item) => item.key) ?? [];
     const links = (view: SearchView) =>
