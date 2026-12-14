@@ -44,7 +44,7 @@ import { overlaysOf } from '../../src/sync/outbox-overlay';
 import { SERVER_CLOCK_SLACK_MS } from '../../src/sync/server-clock';
 import { openViewState, type ViewState } from '../../src/sync/view-state';
 import { createNodeSqliteDriver } from '../helpers/node-sqlite-driver';
-import { enSaid } from '../helpers/words';
+import { en, enSaid } from '../helpers/words';
 
 import { CACHE_KEY } from './helpers';
 import { killAt, turns, userDb } from './outbox-fakes';
@@ -767,7 +767,7 @@ describe('on the board and re-keying', () => {
             scope: phone.outbox,
         });
         const rows = pendingIssueRows(overlays, filingCandidates(phone.outbox.holds()));
-        expect(rows.map((row) => [row.key, row.label, row.title, row.words])).toEqual([
+        expect(rows.map((row) => [row.key, row.label, row.title, en(row.words)])).toEqual([
             [second.localKey, PENDING_ISSUE_LABEL, 'Second', 'Waiting to send'],
             [first.localKey, PENDING_ISSUE_LABEL, 'First', 'Waiting to send'],
         ]);

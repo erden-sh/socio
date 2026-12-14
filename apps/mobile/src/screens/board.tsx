@@ -762,13 +762,14 @@ function BoardRowView({
     onOpen: (row: BoardRow) => void;
     onAction: (row: BoardPendingRow, action: PendingIssueAction) => void;
 }) {
+    const say = useSay();
     if (row.type === 'pending') {
         return (
             <View className="rounded-xl border border-dashed border-border bg-card" style={MIN_ROW}>
                 <Pressable
                     testID={row.testID}
                     accessibilityRole="button"
-                    accessibilityLabel={row.accessibilityLabel}
+                    accessibilityLabel={row.accessibilityLabel.map(say).join(', ')}
                     accessibilityHint="Opens the issue"
                     onPress={() => onOpen(row)}
                     className="gap-1 rounded-xl p-3 active:bg-accent"
@@ -782,7 +783,7 @@ function BoardRowView({
                     <View className="flex-row items-center gap-1">
                         <AppSymbol name="clock" size={12} color="muted-foreground" />
                         <Text variant="footnote" tone={row.state === 'unsent' ? 'destructive' : 'muted'}>
-                            {row.words}
+                            {say(row.words)}
                         </Text>
                     </View>
                 </Pressable>

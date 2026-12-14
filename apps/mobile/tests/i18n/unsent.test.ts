@@ -14,7 +14,12 @@ import {
     discardQuestion,
     ISSUE_BOARD,
     MEMORIES_WHERE,
+    NEW_ISSUE,
+    notSentWhy,
     OPEN_PAGE,
+    OUTBOX_NOT_SENT,
+    OUTBOX_UNCONFIRMED,
+    OUTBOX_WAITING,
     PROFILE_WHERE,
     SAVE_AS_NEW_FAILED,
     SAVE_AS_NEW_PAGE,
@@ -32,7 +37,6 @@ import {
     unsentListRows,
     type UnsentListRow,
     unsentWhy,
-    unsentWhyEnglish,
 } from '../../src/shell/unsent';
 import {
     CHAT_DELETE_KIND,
@@ -327,6 +331,19 @@ const SCREEN: readonly (readonly [Line, string])[] = [
     [SOME_SPACE, 'A Space'],
 ];
 
+/**
+ * The outbox's words where the Board's unnumbered filings and Schedules' pending lines say them, with
+ * the English they said before (OUTBOX_COPY's, and "Not sent: " and why).
+ */
+const OUTBOX: readonly (readonly [Line, string])[] = [
+    [OUTBOX_WAITING, 'Waiting to send'],
+    [OUTBOX_UNCONFIRMED, 'Couldn’t confirm this was sent'],
+    [OUTBOX_NOT_SENT, 'Not sent'],
+    [NEW_ISSUE, 'New issue'],
+    [notSentWhy(ISSUE_REFUSALS.runGone), 'Not sent: That run is no longer available'],
+    [notSentWhy('A sentence the server wrote'), 'Not sent: It wasn’t sent'],
+];
+
 /** A line and the lines inside its values ("Couldn’t save “{{title}}”" holds "Untitled page"). */
 const withNested = (line: Words): Words[] => [
     line,
@@ -341,6 +358,8 @@ const everyLine = (): Words[] =>
         ...ROWS.flatMap(([row]) => [row.what, row.where, row.why]),
         ...SCREEN.map(([line]) => line),
         ...Object.keys(REASONS_BEFORE).map(unsentWhy),
+        ...OUTBOX.map(([line]) => line),
+        ...Object.keys(REASONS_BEFORE).map(notSentWhy),
     ]
         .filter((line): line is Words => typeof line !== 'string')
         .flatMap(withNested);
@@ -378,6 +397,16 @@ const REUSED: Readonly<Record<string, string>> = {
     'modules:nav.schedules': 'Schedules',
 };
 
+/**
+ * The composer's outbox words the Board and Schedules say, with their en-US words (OUTBOX_COPY's):
+ * dropping one fails.
+ */
+const OUTBOX_REUSED: Readonly<Record<string, string>> = {
+    'app.chat:composer.waiting': 'Waiting to send',
+    'app.chat:composer.unconfirmed': 'Couldn’t confirm this was sent',
+    'app.chat:composer.not-sent': 'Not sent',
+};
+
 const OWN = `${UNSENT}:`;
 /** A leaf's key with its plural and context suffixes taken off, as a line names it. */
 const baseOf = (key: string) => key.replace(/_(zero|one|two|few|many|other)$/, '').replace(/_[a-z]+$/, '');
@@ -409,23 +438,30 @@ describe('the Unsent list in en-US', () => {
         );
     });
 
-    it('keeps the English for the screens that still say it, read from en-US, for every code', () => {
-        for (const code of [...Object.keys(REASONS_BEFORE), 'a-new-code', '']) {
-            expect(unsentWhyEnglish(code), code).toBe(sayEn(unsentWhy(code)));
+    it('says the Board’s unnumbered filings and Schedules’ pending lines exactly as before', () => {
+        expect(OUTBOX.map(([line]) => sayEn(line))).toEqual(OUTBOX.map(([, words]) => words));
+        for (const [code, words] of Object.entries(REASONS_BEFORE)) {
+            expect(sayEn(notSentWhy(code)), code).toBe(`Not sent: ${words}`);
         }
-        const [filing] = pendingIssueRows([
-            {
-                id: 'pending-issue-a',
-                collection: 'issues',
-                key: 'pending-issue-a',
-                mode: 'insert',
-                value: { title: 'Export fails', body: '' },
-                state: 'unsent',
-                reason: ISSUE_REFUSALS.runGone,
-                createdAt: 1,
-            },
+        const filing = (state: 'queued' | 'unconfirmed' | 'unsent') => ({
+            id: `pending-issue-${state}`,
+            collection: 'issues',
+            key: `pending-issue-${state}`,
+            mode: 'insert' as const,
+            value: { title: 'A<b & *c_d*', body: '' },
+            state,
+            reason: state === 'unsent' ? ISSUE_REFUSALS.runGone : null,
+            createdAt: state === 'queued' ? 3 : state === 'unconfirmed' ? 2 : 1,
+        });
+        const rows = pendingIssueRows([filing('unsent'), filing('unconfirmed'), filing('queued')]);
+        expect(rows.map((row) => [sayEn(row.words), row.accessibilityLabel.map(sayEn).join(', ')])).toEqual([
+            ['Waiting to send', 'New issue, A<b & *c_d*, Waiting to send'],
+            ['Couldn’t confirm this was sent', 'New issue, A<b & *c_d*, Couldn’t confirm this was sent'],
+            [
+                'Not sent: That run is no longer available',
+                'New issue, A<b & *c_d*, Not sent: That run is no longer available',
+            ],
         ]);
-        expect(filing!.words).toBe('Not sent: That run is no longer available');
     });
 
     it('keeps data as it is, never through a key', () => {
@@ -454,11 +490,13 @@ describe('the Unsent list’s keys', () => {
         const own = [...leaves(read('en-US', UNSENT)).keys()].map((key) => `${OWN}${baseOf(key)}`);
         expect([...said].filter((key) => key.startsWith(OWN)).sort()).toEqual([...new Set(own)].sort());
         // Everything else it says is one of the app's or the web's keys, pinned below.
-        expect([...said].filter((key) => !key.startsWith(OWN)).sort()).toEqual(Object.keys(REUSED).sort());
+        expect([...said].filter((key) => !key.startsWith(OWN)).sort()).toEqual(
+            [...Object.keys(REUSED), ...Object.keys(OUTBOX_REUSED)].sort(),
+        );
     });
 
     it('reuses keys only where the English is the list’s own, and fails if one goes', () => {
-        for (const [key, words] of Object.entries(REUSED)) {
+        for (const [key, words] of Object.entries({ ...REUSED, ...OUTBOX_REUSED })) {
             const [ns, path] = key.split(':') as [string, string];
             expect(leaves(read('en-US', ns)).get(path), key).toBe(words);
         }
@@ -475,6 +513,12 @@ describe('the Unsent list’s keys', () => {
             const [ns, path] = key.split(':') as [string, string];
             expect(notesOf(ns)[path], key).toMatch(/Unsent/);
         }
+        for (const key of Object.keys(OUTBOX_REUSED)) {
+            const [ns, path] = key.split(':') as [string, string];
+            expect(notesOf(ns)[path], key).toMatch(/Schedules/);
+        }
+        expect(notes['not-sent']).toMatch(/Board/);
+        expect(notes['what.new-issue']).toMatch(/Board/);
     });
 
     it('en-XA: every line is said, with no raw key and no English left', () => {
@@ -503,6 +547,26 @@ describe('the Unsent list’s keys', () => {
         expect(say(t, MEMORIES_WHERE)).toBe('Memories');
         expect(say(t, shownUnsent([1, 2, 3]).seeAll!)).toBe('See all 3 unsent');
         expect(say(t, ROWS[1]![0].what)).toBe('Message with 1 file');
+    });
+
+    it('falls back key by key for the Board’s and Schedules’ outbox words too', () => {
+        const SPANISH = {
+            [UNSENT]: { reason: { gone: 'Ya no tienes acceso' } },
+            'app.chat': { composer: { waiting: 'Esperando para enviar' } },
+        };
+        const t = translate('es-419', { ...BUNDLED, 'es-419': SPANISH as Record<string, Dictionary> });
+        expect(say(t, OUTBOX_WAITING)).toBe('Esperando para enviar');
+        // Missing in es-419: en-US's words, never `app.chat:…` or `app.unsent:…`.
+        expect(say(t, OUTBOX_UNCONFIRMED)).toBe('Couldn’t confirm this was sent');
+        expect(say(t, OUTBOX_NOT_SENT)).toBe('Not sent');
+        expect(say(t, NEW_ISSUE)).toBe('New issue');
+        // The line's own words and its reason each fall back on their own.
+        expect(say(t, notSentWhy(UNSENT_GONE))).toBe('Not sent: Ya no tienes acceso');
+        const withLine = translate('es-419', {
+            ...BUNDLED,
+            'es-419': { [UNSENT]: { 'not-sent': 'No enviado: {{why}}' } } as Record<string, Dictionary>,
+        });
+        expect(say(withLine, notSentWhy(ISSUE_REFUSALS.runGone))).toBe('No enviado: That run is no longer available');
     });
 });
 
@@ -547,6 +611,31 @@ describe('the Unsent list’s source', () => {
         walk(src);
         for (const file of files) {
             expect(readFileSync(file, 'utf8'), file).not.toContain('TODO(i18n wave Unsent list)');
+        }
+    });
+
+    it('drops the English twin for the Board and Schedules, and their TODOs', () => {
+        expect(readFileSync(join(src, 'shell/unsent.ts'), 'utf8')).not.toContain('unsentWhyEnglish');
+        for (const file of ['shell/issue-filing.ts', 'shell/schedules.ts']) {
+            const code = withoutComments(readFileSync(join(src, file), 'utf8'));
+            expect(code, file).not.toMatch(/unsentWhyEnglish|OUTBOX_COPY|'Not sent|'New issue/);
+        }
+        expect(readFileSync(join(src, 'shell/issue-filing.ts'), 'utf8')).not.toContain('TODO(i18n wave Board)');
+        expect(readFileSync(join(src, 'shell/schedules.ts'), 'utf8')).not.toContain('TODO(i18n wave Schedules)');
+    });
+
+    it('says the Board’s filings and Schedules’ pending lines through useSay', () => {
+        const board = readFileSync(join(src, 'screens/board.tsx'), 'utf8');
+        expect(board).toContain('{say(row.words)}');
+        expect(board).toContain("accessibilityLabel={row.accessibilityLabel.map(say).join(', ')}");
+        const schedules = readFileSync(join(src, 'screens/schedules.tsx'), 'utf8');
+        for (const said of [
+            '{say(row.pending)}',
+            '{say(comment.pending)}',
+            '{say(view.pending)}',
+            "accessibilityLabel={row.accessibilityLabel.map(say).join(', ')}",
+        ]) {
+            expect(schedules).toContain(said);
         }
     });
 

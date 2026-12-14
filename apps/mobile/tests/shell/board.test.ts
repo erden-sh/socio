@@ -36,7 +36,7 @@ import type { PendingIssue } from '../../src/sync/issue-create';
 import { issueSearchPath, searchIssues, shownIssueMatches } from '../../src/sync/issue-search';
 import type { OverlayItem } from '../../src/sync/outbox-overlay';
 import { SCHEMES, theme } from '../../src/theme/theme';
-import { en, enView } from '../helpers/words';
+import { en, enView, says } from '../helpers/words';
 
 // The Board's view model: shared's filters
 // and order over the collection's rows with this device's writes laid over,
@@ -383,7 +383,7 @@ describe('this device’s writes on the board', () => {
         });
         expect(v.column).toBe('triage');
         expect(numbers(v)).toEqual(['pending-issue-b', 'pending-issue-a', t.number]);
-        expect(v.rows[0]).toMatchObject({ type: 'pending', label: 'CB-?', words: 'Waiting to send' });
+        expect(v.rows[0]).toMatchObject({ type: 'pending', label: 'CB-?', words: says('Waiting to send') });
         expect(v.columns[0]!.count).toBe(3);
         expect(pendingAnnouncement(v.pendingCount)).toBe('2 changes on the board waiting to send');
         expect(pendingAnnouncement(view([t]).pendingCount)).toBeUndefined();

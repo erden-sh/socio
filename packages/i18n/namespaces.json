@@ -13,7 +13,7 @@
     },
     "app.chat": {
         "label": "Mobile app · Chats",
-        "where": "The phone app's Chats tab and a chat: chats and rooms with menus and swipes, the conversation with its message box, attachments (also a dataset field's Add file), a message's long-press menu, its rows in Search and Unsent, the cards socios (AI agents) post, a reply's steps and why it failed."
+        "where": "The phone app's Chats tab and a chat: chats and rooms with menus and swipes, the message box, attachments (also a dataset field's Add file), a message's menu, its rows in Search and Unsent, cards socios (AI agents) post, a reply's steps and why it failed. The Board and Schedules say its send states."
     },
     "app.dashboards": {
         "label": "Mobile app · Dashboards",
@@ -65,7 +65,7 @@
     },
     "app.unsent": {
         "label": "Mobile app · Unsent list",
-        "where": "The phone app's Unsent list, in the Account sheet and on its own page: each change the workspace refused (a message, a page edit, an issue comment…), what it was, where it was going, why it wasn't sent, what waits behind it, Edit, and Discard's question."
+        "where": "The phone app's Unsent list, in the Account sheet and on its own page: each change the workspace refused (a message, a page edit, an issue comment…), what it was, where it was going, why it wasn't sent, what waits behind it, Edit, and Discard's question. The Board and Schedules say why too."
     },
     "approvals": {
         "label": "Approvals · Approvals page",

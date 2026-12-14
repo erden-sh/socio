@@ -1,16 +1,18 @@
+import type { Line, Words } from '../i18n/words';
 import { ISSUE_CREATE_KIND, type PendingIssue } from '../sync/issue-create';
-import { type HoldGroup, OUTBOX_COPY } from '../sync/outbox';
+import type { HoldGroup } from '../sync/outbox';
 import type { OverlayItem, OverlayState } from '../sync/outbox-overlay';
 
-import { unsentWhyEnglish } from './unsent';
+import { NEW_ISSUE, notSentWhy, OUTBOX_UNCONFIRMED, OUTBOX_WAITING } from './unsent';
 
 // Filings not yet numbered on the board: the `issue-create` kind's overlays,
 // as rows at the top of Triage, newest first, each keyed by its local key
 // (`pending-issue-…`, the row's view-model key and its route param) and
 // labelled `CB-?`, since a local row has no number. Their words are the
-// outbox's: "Waiting to send" while it waits or goes, "Couldn't confirm this
-// was sent" with View (each candidate issue in turn) and Send again, "Not
-// sent" with why, Edit, Copy and Discard. The Board draws them.
+// outbox's, as lines the Board says: "Waiting to send" while it waits or goes,
+// "Couldn't confirm this was sent" with View (each candidate issue in turn)
+// and Send again, "Not sent: " and why (by its code) with Edit, Copy and
+// Discard. The Board draws them.
 // No React Native: tests/shell runs it under Node.
 
 /** What a filing shows in place of its number until the server gives one. */
@@ -30,25 +32,23 @@ export interface PendingIssueRow {
     readonly text: string;
     readonly state: OverlayState;
     /** The outbox's words for where it stands. */
-    readonly words: string;
+    readonly words: Words;
     /** With `unconfirmed`: the numbers (as keys) of the issues that may be it, oldest first, for View. */
     readonly candidates: readonly string[];
     readonly actions: readonly PendingIssueAction[];
     readonly createdAt: number;
-    readonly accessibilityLabel: string;
+    /** "New issue", its title and its words, which the Board says and joins with ", ". */
+    readonly accessibilityLabel: readonly Line[];
 }
 
-const NOT_SENT = 'Not sent';
-
-function wordsOf(item: OverlayItem): string {
+function wordsOf(item: OverlayItem): Words {
     switch (item.state) {
         case 'unconfirmed':
-            return OUTBOX_COPY.unconfirmed;
+            return OUTBOX_UNCONFIRMED;
         case 'unsent':
-            // TODO(i18n wave Board): say `unsentWhy` here, as the Unsent list does.
-            return `${NOT_SENT}: ${unsentWhyEnglish(item.reason ?? '')}`;
+            return notSentWhy(item.reason ?? '');
         default:
-            return OUTBOX_COPY.waitingToSend;
+            return OUTBOX_WAITING;
     }
 }
 
@@ -95,7 +95,7 @@ export function pendingIssueRows(
                 candidates: viewable,
                 actions: actionsOf(item.state, viewable),
                 createdAt: item.createdAt,
-                accessibilityLabel: `New issue, ${value.title}, ${words}`,
+                accessibilityLabel: [NEW_ISSUE, value.title, words],
             };
         })
         .sort((a, b) => b.createdAt - a.createdAt || (a.key < b.key ? 1 : a.key > b.key ? -1 : 0));

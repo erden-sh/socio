@@ -1,8 +1,6 @@
-import type { Dictionary } from '@socio/i18n/keys';
 import { PROFILE_FIELDS, PROFILE_LABELS } from '@socio/shared/memory';
 import { pageTitle } from '@socio/shared/pages/page-draft';
 
-import { type AppNamespace, BUNDLED } from '../i18n/bundled';
 import { chat, inbox, type Line, moduleName, PAGES, pages, unsent, UNSENT, type Words } from '../i18n/words';
 import {
     CHAT_DELETE_KIND,
@@ -181,6 +179,8 @@ const ISSUE_KINDS = new Set([
 const PENDING_ISSUE_REF = 'CB-?';
 /** Why, for a code with no words of its own. */
 export const UNSENT_FALLBACK = line('reason.other');
+/** What a filing is: a new issue, here and in the label of the Board's unnumbered (`CB-?`) row. */
+export const NEW_ISSUE = line('what.new-issue');
 /** Where a filing went: the board. */
 export const ISSUE_BOARD = line('where.board');
 /** A chat the workspace no longer lists. */
@@ -214,6 +214,15 @@ export const discardQuestion = (written: boolean) => ({
 });
 /** The alert when Save as a new page didn't work (the page conflict's title). */
 export const SAVE_AS_NEW_FAILED = { title: pages('failed'), message: line('not-saved-as-new') } as const;
+
+// The outbox's words for a write still on the phone (`OUTBOX_COPY`'s), as the composer says them under
+// a message: the Board's unnumbered filings and Schedules' pending lines say them too.
+/** A write the outbox holds or is sending. */
+export const OUTBOX_WAITING = chat('composer.waiting');
+/** A write the phone sent but can't tell arrived. */
+export const OUTBOX_UNCONFIRMED = chat('composer.unconfirmed');
+/** A refused write, where why is said elsewhere or not at all (a goal's comment). */
+export const OUTBOX_NOT_SENT = chat('composer.not-sent');
 
 /** The page writes, which say their Space where they went and the page's title in what. */
 const PAGE_KINDS: readonly string[] = [
@@ -293,18 +302,10 @@ export function unsentWhy(code: string): Words {
 }
 
 /**
- * `unsentWhy` in en-US's words, read from the en-US dictionary the app ships, so the two can't
- * drift: for the screens that still say the outbox's words in English (Schedules' pending line,
- * the Board's unnumbered filings). Drop it once neither calls it.
+ * A refused write's line where its row has no other room for why, as the Board's unnumbered filings
+ * say it: "Not sent: That run is no longer available".
  */
-export function unsentWhyEnglish(code: string): string {
-    const [ns, path] = unsentWhy(code).key.split(':') as [AppNamespace, string];
-    let found: string | Dictionary | undefined = BUNDLED['en-US']?.[ns];
-    for (const part of path.split('.')) {
-        found = typeof found === 'object' ? found[part] : undefined;
-    }
-    return typeof found === 'string' ? found : '';
-}
+export const notSentWhy = (code: string): Words => line('not-sent', { why: unsentWhy(code) });
 
 function parse(write: UnsentWrite): Record<string, unknown> | null {
     try {
@@ -425,7 +426,7 @@ function describe(
             const title = text(filing?.title);
             const body = text(filing?.body);
             return {
-                what: line('what.new-issue'),
+                what: NEW_ISSUE,
                 text: title !== null && body !== null ? `${title}\n\n${body}` : (title ?? body),
             };
         }
