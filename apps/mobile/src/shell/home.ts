@@ -19,26 +19,15 @@ import { type ModuleIconName, moduleEntry, moduleTitleLine } from './modules';
 
 export type SocioState = 'idle' | 'working' | 'paused';
 
-/** A socio's state, in the web's words (`shell.dot-state`), on Home and in New chat's picker. */
+/** A socio's state, in the web's words (`shell.dot-state`), on Home, in New chat's picker and on a socio's page. */
 export const SOCIO_STATE_LINE: Readonly<Record<SocioState, Words>> = {
     idle: socioStateWord('idle'),
     working: socioStateWord('working'),
     paused: socioStateWord('paused'),
 };
 
-/** The web's line for a socio with no instructions (`shell.home:ready`). */
+/** The web's line for a socio with no instructions (`shell.home:ready`), on Home and a socio's page. */
 export const NO_INSTRUCTIONS_LINE = webHome('ready');
-
-/** The socio's page's English, until its wave. */
-// TODO(i18n wave socio page): drop SOCIO_STATE_LABEL and NO_INSTRUCTIONS once socio.ts says SOCIO_STATE_LINE and NO_INSTRUCTIONS_LINE.
-export const SOCIO_STATE_LABEL: Readonly<Record<SocioState, string>> = {
-    idle: 'Idle',
-    working: 'Working',
-    paused: 'Paused',
-};
-
-/** The web's line for a socio with no instructions, in English, for the socio's page until its wave. */
-export const NO_INSTRUCTIONS = 'Ready when you are.';
 
 export interface SocioRow {
     readonly id: string;

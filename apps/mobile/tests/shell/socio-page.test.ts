@@ -11,7 +11,7 @@ import { ROUTES } from '../../src/navigation/routes';
 import { socioAction } from '../../src/navigation/tabs';
 import type { AuthedFetch } from '../../src/net/authed-fetch';
 import { NetworkError } from '../../src/net/errors';
-import { NO_INSTRUCTIONS } from '../../src/shell/home';
+import { NO_INSTRUCTIONS_LINE } from '../../src/shell/home';
 import {
     SOCIO_CHATS_SHOWN,
     SOCIO_RUNS_OFFLINE,
@@ -21,6 +21,7 @@ import {
 } from '../../src/shell/socio';
 import { readSocioRuns, socioRunsPath } from '../../src/sync/socio-runs';
 import { SYMBOLS } from '../../src/ui/symbols';
+import { en } from '../helpers/words';
 
 // CB-431: a socio's page (the web's DotHome, `/dots/:dotId`), Home's socio rows
 // that open it with their own compose button beside them, and Home's native
@@ -74,8 +75,8 @@ describe("a socio's page", () => {
     it('heads with its name, character, description and state, Idle with nothing running', () => {
         const view = page();
         expect(view).toMatchObject({ id: 'd1', name: 'Sebas', description: 'Be helpful.', state: 'idle', doing: null });
-        expect(socioStatusLine(view)).toBe('Idle');
-        expect(page({ dots: [dot('d1', { instructions: '  ' })] }).description).toBe(NO_INSTRUCTIONS);
+        expect(en(socioStatusLine(view))).toBe('Idle');
+        expect(page({ dots: [dot('d1', { instructions: '  ' })] }).description).toBe(NO_INSTRUCTIONS_LINE);
         expect(
             socioPage({
                 socioId: 'gone',
@@ -95,20 +96,20 @@ describe("a socio's page", () => {
             runs: { kind: 'ok', runs: [run('r1', { status: 'running', title: 'Plan the week' })] },
         });
         expect(working.state).toBe('working');
-        expect(socioStatusLine(working)).toBe('Working on “Plan the week”');
+        expect(en(socioStatusLine(working))).toBe('Working on “Plan the week”');
         const task = page({
             state: {
                 settings: { paused: false },
                 tasks: [{ id: 't1', dotId: 'd1', status: 'running', title: 'Morning brief', prompt: 'x' }],
             } as never,
         });
-        expect(socioStatusLine(task)).toBe('Working on “Morning brief”');
+        expect(en(socioStatusLine(task))).toBe('Working on “Morning brief”');
         expect(section(task, 'now').rows.map((row) => [row.title, row.target])).toEqual([
             ['Morning brief', { kind: 'task', id: 't1' }],
         ]);
         const paused = page({ state: { settings: { paused: true }, tasks: [] } as never });
         expect(paused.state).toBe('paused');
-        expect(socioStatusLine(paused)).toBe('Paused');
+        expect(en(socioStatusLine(paused))).toBe('Paused');
     });
 
     it('lists its own active chats newest first, three until Show all, and its archived ones apart', () => {
@@ -129,9 +130,9 @@ describe("a socio's page", () => {
         ]);
         expect(active.rows).toHaveLength(SOCIO_CHATS_SHOWN);
         expect(active.more).toBe(1);
-        expect(active.rows[0]?.detail).toBe('20m ago');
+        expect(en(active.rows[0]?.detail)).toBe('20m ago');
         expect(section(page({ chats, expanded: new Set(['chats']) }), 'chats').rows).toHaveLength(4);
-        expect(section(view, 'archived').rows.map((row) => row.title)).toEqual(['Chat old']);
+        expect(section(view, 'archived').rows.map((row) => en(row.title))).toEqual(['Chat old']);
     });
 
     it('shows its goals and schedules that will run again, soonest first, with the next run', () => {
@@ -166,9 +167,9 @@ describe("a socio's page", () => {
         const rows = section(view, 'scheduled').rows;
         expect(rows.map((row) => row.key)).toEqual(['goal-G-1', 'schedule-soon', 'schedule-late']);
         expect(rows[0]?.target).toEqual({ kind: 'schedule', id: 'goal-s' });
-        expect(rows[1]?.detail).toMatch(/^Every day at 09:00 · Next run /);
+        expect(en(rows[1]?.detail)).toMatch(/^Every day at 09:00 · Next run /);
         expect(section(view, 'scheduled').footer?.target).toEqual({ kind: 'schedules' });
-        expect(section(page(), 'scheduled').empty).toBe('Nothing scheduled');
+        expect(en(section(page(), 'scheduled').empty)).toBe('Nothing scheduled');
         // Its scheduled tasks from the shell too, unless a schedule row names them.
         const tasks = page({
             schedules: [schedule('soon', { nextRunAt: NOW + 30 * MIN })],
@@ -201,13 +202,13 @@ describe("a socio's page", () => {
             ['schedule-soon', { kind: 'schedule', id: 'soon' }],
             ['task-t1', { kind: 'task', id: 't1' }],
         ]);
-        expect(section(tasks, 'scheduled').rows[1]?.detail).toMatch(/^Every week · Next run /);
+        expect(en(section(tasks, 'scheduled').rows[1]?.detail)).toMatch(/^Every week · Next run /);
     });
 
     it('lists its recent turns from the web’s read, and says so offline', () => {
         const view = page({ runs: { kind: 'ok', runs: [run('r1'), run('r2', { status: 'failed', threadId: 'c2' })] } });
         const recent = section(view, 'recent');
-        expect(recent.rows.map((row) => [row.detail, row.target])).toEqual([
+        expect(recent.rows.map((row) => [en(row.detail), row.target])).toEqual([
             ['5m ago', { kind: 'chat', id: 'c1', room: false }],
             ['Failed · 5m ago', { kind: 'chat', id: 'c2', room: false }],
         ]);

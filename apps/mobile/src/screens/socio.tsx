@@ -13,11 +13,17 @@ import { NEW_CHAT_LINE } from '../shell/first-run';
 import { goalsQuery, schedulesQuery, shellQuery, shellRows, sociosQuery } from '../shell/queries';
 import {
     SOCIO_ARCHIVED,
+    SOCIO_MISSING,
+    SOCIO_RUNS_NAV,
+    SOCIO_SCHEDULES_NAV,
     SOCIO_START_CHAT,
     type SocioPageRow,
     type SocioPageSection,
     type SocioRuns,
     socioPage,
+    socioShowAll,
+    socioShowAllLabel,
+    socioStartChatLabel,
     socioStatusLine,
 } from '../shell/socio';
 import { SCHEDULES_KIND } from '../sync/kinds';
@@ -38,7 +44,8 @@ import { useShownChats } from './shown-chats';
 // and tasks running), Chats and Archived chats, Scheduled (goals and schedules
 // with their next runs) and Recent turns, each row with its disclosure chevron
 // to the chat, schedule or task it names (src/shell/socio.ts). The name comes
-// into the inline bar as it scrolls under it (Contacts').
+// into the inline bar as it scrolls under it (Contacts'). Every word is a line
+// the view model gives, said here with `useSay` (a name or title as it is).
 
 const SYNCED = ['shell', 'conversations', 'dots', ...SCHEDULES_KIND.collections] as const;
 
@@ -139,10 +146,10 @@ function SocioPage({ socioId }: { socioId: string }) {
                 navigation.dispatch(taskAction(target.id));
                 return;
             case 'schedules':
-                navigation.dispatch(moreItemAction(MODULE_IDS.schedules, 'Schedules'));
+                navigation.dispatch(moreItemAction(MODULE_IDS.schedules, say(SOCIO_SCHEDULES_NAV)));
                 return;
             case 'runs':
-                navigation.dispatch(moreItemAction(MODULE_IDS.runs, 'Runs'));
+                navigation.dispatch(moreItemAction(MODULE_IDS.runs, say(SOCIO_RUNS_NAV)));
                 return;
             default:
                 return;
@@ -153,7 +160,7 @@ function SocioPage({ socioId }: { socioId: string }) {
             <View testID="socio-screen" className="flex-1 bg-screen" collapsable={false}>
                 <Screen edges={['right', 'bottom', 'left']}>
                     <Text variant="subheadline" tone="muted" testID="socio-missing">
-                        This socio isn’t here. It may have been archived for you, or it isn’t yours.
+                        {say(SOCIO_MISSING)}
                     </Text>
                 </Screen>
             </View>
@@ -166,7 +173,7 @@ function SocioPage({ socioId }: { socioId: string }) {
                 <View
                     className="items-center gap-2"
                     accessible
-                    accessibilityLabel={view.accessibilityLabel}
+                    accessibilityLabel={say(view.accessibilityLabel)}
                     testID="socio-head"
                 >
                     <SocioAvatar character={view.character} size={HEAD_AVATAR} />
@@ -174,7 +181,7 @@ function SocioPage({ socioId }: { socioId: string }) {
                         {view.name}
                     </Text>
                     <View testID="socio-status">
-                        <SocioStateLabel state={view.state} label={socioStatusLine(view)} />
+                        <SocioStateLabel state={view.state} label={say(socioStatusLine(view))} />
                     </View>
                     <Text
                         variant="subheadline"
@@ -183,26 +190,26 @@ function SocioPage({ socioId }: { socioId: string }) {
                         numberOfLines={4}
                         testID="socio-description"
                     >
-                        {view.description}
+                        {say(view.description)}
                     </Text>
                 </View>
                 {view.archived ? (
                     <Banner tone="warning" testID="socio-archived">
-                        {SOCIO_ARCHIVED}
+                        {say(SOCIO_ARCHIVED)}
                     </Banner>
                 ) : (
                     <Group>
                         <Pressable
                             testID="socio-start-chat"
                             accessibilityRole="button"
-                            accessibilityLabel={`${SOCIO_START_CHAT} with ${view.name}`}
+                            accessibilityLabel={say(socioStartChatLabel(view.name))}
                             onPress={startChat}
                             className="flex-row items-center gap-3 px-4 active:bg-accent"
                             style={rowMinHeight(44)}
                         >
                             <AppSymbol name="square-pen" size={20} color="primary" />
                             <Text tone="primary" className="min-w-0 flex-1">
-                                {SOCIO_START_CHAT}
+                                {say(SOCIO_START_CHAT)}
                             </Text>
                         </Pressable>
                     </Group>
@@ -236,10 +243,11 @@ function SectionGroup(props: {
 }) {
     const { section } = props;
     const rows = section.rows;
+    const say = useSay();
     return (
         <View className="gap-1.5" testID={`socio-${section.id}`}>
             <Text accessibilityRole="header" variant="section" className="px-4">
-                {section.title}
+                {say(section.title)}
             </Text>
             <Group>
                 {rows.length === 0 ? (
@@ -250,7 +258,7 @@ function SectionGroup(props: {
                         testID={`socio-${section.id}-empty`}
                     >
                         <Text variant="subheadline" tone="muted">
-                            {section.empty}
+                            {say(section.empty)}
                         </Text>
                     </View>
                 ) : null}
@@ -261,13 +269,13 @@ function SectionGroup(props: {
                     <Pressable
                         testID={`socio-${section.id}-all`}
                         accessibilityRole="button"
-                        accessibilityLabel={`Show all ${section.title.toLowerCase()}, ${section.more} more`}
+                        accessibilityLabel={say(socioShowAllLabel(section))}
                         onPress={props.onShowAll}
                         className="justify-center px-4 active:bg-accent"
                         style={rowMinHeight(44)}
                     >
                         <RowSeparator inset={16} />
-                        <Text tone="primary">{`Show all (${section.more} more)`}</Text>
+                        <Text tone="primary">{say(socioShowAll(section))}</Text>
                     </Pressable>
                 ) : null}
                 {section.footer === null ? null : (
@@ -284,21 +292,22 @@ function SectionGroup(props: {
 
 /** A row: its title and detail, then the disclosure chevron. */
 function Row({ row, first, onPress }: { row: SocioPageRow; first: boolean; onPress: () => void }) {
+    const say = useSay();
     return (
         <Pressable
             testID={`socio-row-${row.key}`}
             accessibilityRole="button"
-            accessibilityLabel={row.accessibilityLabel}
+            accessibilityLabel={row.accessibilityLabel.map(say).join(', ')}
             onPress={onPress}
             className="flex-row items-center gap-3 px-4 py-2.5 active:bg-accent"
             style={rowMinHeight(44)}
         >
             {first ? null : <RowSeparator inset={16} />}
             <View className="min-w-0 flex-1 gap-0.5">
-                <Text numberOfLines={1}>{row.title}</Text>
+                <Text numberOfLines={1}>{say(row.title)}</Text>
                 {row.detail === null ? null : (
                     <Text variant="footnote" tone="muted" numberOfLines={1}>
-                        {row.detail}
+                        {say(row.detail)}
                     </Text>
                 )}
             </View>

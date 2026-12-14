@@ -1,0 +1,55 @@
+{
+    "missing": "This socio isn’t here. It may have been archived for you, or it isn’t yours.",
+    "head": "{{name}}, {{state}}",
+    "head_doing": "{{name}}, {{state}}: {{doing}}",
+    "working-on": "Working on “{{doing}}”",
+    "start-chat": "Start a chat",
+    "start-chat-with": "Start a chat with {{name}}",
+    "turns": {
+        "loading": "Loading its turns…",
+        "offline": "Its turns show once you’re online.",
+        "failed": "Couldn’t load its turns."
+    },
+    "ago": {
+        "now": "Just now",
+        "minutes": "{{count, number}}m ago",
+        "hours": "{{count, number}}h ago",
+        "date": "{{date, datetime}}"
+    },
+    "now": {
+        "empty": "Nothing running",
+        "task": "Scheduled task",
+        "task-detail": "Scheduled task · Running",
+        "task-spoken": "scheduled task, running",
+        "started-now": "Running · started just now",
+        "started-minutes": "Running · started {{count, number}}m ago",
+        "started-hours": "Running · started {{count, number}}h ago",
+        "started-date": "Running · started {{date, datetime}}"
+    },
+    "chats": {
+        "empty": "Your chats with {{name}} will live here",
+        "empty_archived": "No active chats",
+        "show-all_one": "Show all chats, {{count, number}} more",
+        "show-all_other": "Show all chats, {{count, number}} more"
+    },
+    "archived": {
+        "empty": "Chats you archive wait here",
+        "show-all_one": "Show all archived chats, {{count, number}} more",
+        "show-all_other": "Show all archived chats, {{count, number}} more"
+    },
+    "more_one": "Show all ({{count, number}} more)",
+    "more_other": "Show all ({{count, number}} more)",
+    "scheduled": {
+        "empty": "Nothing scheduled",
+        "all": "All schedules",
+        "none": "Not scheduled",
+        "next": "Next run {{date, datetime(dateStyle: medium; timeStyle: short)}}",
+        "goal": "Goal · {{next}}",
+        "repeats": "{{cadence}} · {{next}}"
+    },
+    "recent": {
+        "empty": "No turns yet",
+        "all": "All runs",
+        "detail": "{{status}} · {{time}}"
+    }
+}

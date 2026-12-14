@@ -2069,6 +2069,8 @@ Account sheet is a root stack route over them:
   chats (three, then Show all), Scheduled (its goals and schedules with their next runs, All schedules)
   and Recent turns (All runs). The turns are the web's own `GET /api/dots/:id/runs`, read online as the
   page comes into view and never kept (`src/sync/socio-runs.ts`); the rest is what the phone holds.
+  Its words are lines: `app.socio` keys, and the web's DotHome's where they say the same
+  (`chat.dot-home`, `schedules.plans`, `shell.dot-state`, `shell.home`; `tests/i18n/socio.test.ts`).
 - **Starter prompts** (CB-359): the web's three new-chat starters (`STARTERS`, the `starters` of
   packages/client's ChatViews.tsx, which tests/shell/first-run.test.ts reads) in a short list of outlined
   cards (the web's outline buttons: a border, no fill, small muted words) just above the composer, as the

@@ -9,7 +9,7 @@
     "new-chat-with": "Screen-reader label of a socio card's new-chat button; {{name}} is the socio's name.",
     "socios": "Section heading over the person's socios (AI agents).",
     "open-socio": "Screen-reader label of a socio's card: {{name}} is its name, {{state}} Idle, Working or Paused.",
-    "ready": "A socio card's line when the socio has no instructions yet.",
+    "ready": "A socio card's line when the socio has no instructions yet. The phone app's Home and socio page show it under the socio's name too.",
     "apps": "Section heading over the modules the person can open.",
     "glance": "Section heading over small status widgets.",
     "recent": "Section heading on the home page over the person's latest conversations.",
