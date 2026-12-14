@@ -344,7 +344,10 @@ file system, secure storage, SHA-256 and random bytes:
   again, in case that run registered anew; a failure there fails the wipe, still marked. Launch's
   whole-store cleanup and reconcile never delete a push revocation record, and turn every relay
   registration they can still read into one first. Stop the workspace's scope and its cookie jar first,
-  so nothing writes during the wipe. `resumeWipes` finishes only rows marked 'wiping'; a
+  so nothing writes during the wipe. Every wipe also forgets the language a workspace's preference
+  chose (`store.wiped`, app-locale.ts' `forget`: the registry's `shownLocale` goes null), which the
+  lock and Add workspace otherwise show; they follow the device until a workspace's preference is
+  read again. `resumeWipes` finishes only rows marked 'wiping'; a
   pending row is a sign-in being committed, and only launch wipes one. A new per-workspace secret a
   wipe must delete joins `WORKSPACE_KEYS`; one that must outlive it takes another name. Clear cache is
   `clearCache()`: cache.db, `images/` and `files/` only. Settings runs it on the open workspace through

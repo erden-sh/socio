@@ -71,8 +71,9 @@ export interface Store {
     /**
      * Called once a wipe has deleted the workspace's files (step 3), so the
      * platform deletes iOS's app-switcher snapshots too (CB-356,
-     * src/platform/app-snapshots.ts). Best effort: it never throws, and nothing
-     * waits for it.
+     * src/platform/app-snapshots.ts) and forgets the language a workspace's
+     * preference chose (src/i18n/app-locale.ts). Best effort: it never throws,
+     * and nothing waits for it.
      */
     readonly wiped?: () => void;
 }

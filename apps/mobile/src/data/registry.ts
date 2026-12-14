@@ -205,9 +205,10 @@ export const NO_PUSH: PushRow = { registrationId: null, pushKey: null, nativeTok
 /**
  * The phone's language (migration 12; src/i18n/app-locale.ts): what the app
  * resolved from the device's own languages alone, and the one it last showed
- * (a workspace's saved preference, or the device's). Read before the first
- * frame; null until the app has resolved one. Any tag may be stored: the app
- * checks it against the locales it has as it reads it.
+ * (a workspace's saved preference, or the device's), which the lock and Add
+ * workspace show when a preference chose it. Read before the first frame; null
+ * until the app has resolved one, and `shown` null again after a wipe. Any tag
+ * may be stored: the app checks it against the locales it has as it reads it.
  */
 export interface StoredLocales {
     readonly device: string | null;
