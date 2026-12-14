@@ -1,6 +1,13 @@
 import type { AppAccessLevel } from '@socio/shared/actor-scopes';
 import { APPROVAL_STATUSES, type ApprovalStatus, type ApprovalView, autoReasonLine } from '@socio/shared/approvals';
-import { approvalAsk, decidedOnCard, mustOpenFirst } from '@socio/shared/approvals-view';
+import {
+    CAPABILITY_WORDS,
+    capabilityKey,
+    capabilityWordsKey,
+    decidedOnCard,
+    lowerStart,
+    mustOpenFirst,
+} from '@socio/shared/approvals-view';
 import type { CodingRuntimeCard, CodingSessionCard } from '@socio/shared/coding/coding-sessions';
 import { lowerText } from '@socio/shared/locale';
 import {
@@ -12,6 +19,7 @@ import {
 } from '@socio/shared/socio-access';
 import { inertText } from '@socio/shared/text/inert-text';
 
+import { BUNDLED } from '../i18n/bundled';
 import { approvalCard, approvals, codingCard, type Line, socioAccess, type Words } from '../i18n/words';
 import {
     type ApprovalBlock,
@@ -115,10 +123,20 @@ export function statusBadge(view: Pick<ApprovalView, 'status' | 'decidedVia' | '
     return { text: statusLine(view.status, view.decidedVia ?? 'none'), tone };
 }
 
-/** "Ada asks to create datasets" (the web's `asksTo`): the socio and the capability's label are data. */
-export function asksTo(view: Pick<ApprovalView, 'dotName' | 'capabilityLabel'>): Words {
-    const { socio, capability } = approvalAsk(view);
-    return approvalCard('bar.asks', { socio, capability });
+/**
+ * What a capability lets a socio do ("create datasets", the web's `useCapabilityWords`): its words by
+ * id (`approvals.capabilities`), which a locale that lacks one takes from en-US, when the app has
+ * them; else (a plugin's capability, or a newer server's) the server's label, lowered at its start.
+ */
+export function capabilityWords(view: Pick<ApprovalView, 'capability' | 'capabilityLabel'>): Line {
+    return BUNDLED['en-US']?.[CAPABILITY_WORDS]?.[capabilityKey(view.capability)] === undefined
+        ? lowerStart(view.capabilityLabel)
+        : { key: capabilityWordsKey(view.capability) };
+}
+
+/** "Ada asks to create datasets" (the web's `asksTo`): the socio's name is data, the capability words by id. */
+export function asksTo(view: Pick<ApprovalView, 'dotName' | 'capability' | 'capabilityLabel'>): Words {
+    return approvalCard('bar.asks', { socio: view.dotName, capability: capabilityWords(view) });
 }
 
 /** What Approve says: "Allow" on a structured card, "Allow for this task" for access beyond read, else "Approve". */

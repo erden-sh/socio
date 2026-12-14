@@ -69,7 +69,7 @@ describe('the Inbox’s approvals', () => {
             accessibilityLabel: expect.objectContaining({ key: 'app.approvals:inbox.label' }),
         });
         expect(en(inbox.rows[0]!.accessibilityLabel)).toBe(
-            'Sebas asks to create dataset. Needs your approval. Create dataset “w4”',
+            'Sebas asks to create datasets. Needs your approval. Create dataset “w4”',
         );
         expect(en(inbox.seeAllLabel)).toBe(`${en(SEE_ALL)}, 5 waiting`);
         expect(en(inboxApprovals([views[4] as ApprovalView]).seeAllLabel)).toBe('See all approvals, 1 waiting');

@@ -52,7 +52,7 @@ const view = (id: string, fields: Partial<ApprovalView> = {}): ApprovalView => (
     dotId: 'sebas',
     dotName: 'Sebas',
     capability: 'data.create_dataset',
-    capabilityLabel: 'Create dataset',
+    capabilityLabel: 'Create datasets',
     summary: `Create dataset “${id}”`,
     details: ['Columns: name, price'],
     status: 'pending',
@@ -140,10 +140,10 @@ describe('the copy table', () => {
     });
 
     it('says what is asked and how the socio carries on, with "socio" and never the server’s text', () => {
-        expect(en(asksTo(view('a')))).toBe('Sebas asks to create dataset');
+        expect(en(asksTo(view('a')))).toBe('Sebas asks to create datasets');
         expect(asksTo(view('a'))).toEqual({
             key: 'approvals.card:bar.asks',
-            values: { socio: 'Sebas', capability: 'create dataset' },
+            values: { socio: 'Sebas', capability: { key: 'approvals.capabilities:data-create-dataset' } },
         });
         expect(en(decidedLine(view('a', { status: 'approved', decidedVia: 'user' })))).toBe('Approved.');
         expect(
@@ -192,7 +192,7 @@ describe('the copy table', () => {
 describe('the card', () => {
     it('offers Deny and Approve while it waits, with the expiry, labelled for a screen reader', () => {
         const card = approvalCardView(view('a'), idle, null);
-        expect(en(card.title)).toBe('Sebas asks to create dataset');
+        expect(en(card.title)).toBe('Sebas asks to create datasets');
         expect(card.badge.text).toEqual(NEEDS_YOUR_APPROVAL);
         // The date through Intl, in the phone's own time zone.
         const expires = new Intl.DateTimeFormat('en-US', {
@@ -203,7 +203,7 @@ describe('the card', () => {
         }).format(view('a').expiresAt);
         expect(en(card.line)).toBe(`Nothing happens until you decide. Expires ${expires}.`);
         expect(en(card.accessibilityLabel)).toBe(
-            `Approval request: Sebas asks to create dataset. ${en(NEEDS_YOUR_APPROVAL)}`,
+            `Approval request: Sebas asks to create datasets. ${en(NEEDS_YOUR_APPROVAL)}`,
         );
         expect(card.actions).toEqual([
             { key: 'deny', label: DENY, variant: 'secondary', disabled: false, busy: false, hint: null },
@@ -340,9 +340,9 @@ describe('the bar', () => {
         const bar = approvalBarView([view('old'), view('new')], idle)!;
         expect(enView(bar)).toMatchObject({
             id: 'old',
-            title: 'Sebas asks to create dataset',
+            title: 'Sebas asks to create datasets',
             count: '1 of 2',
-            accessibilityLabel: 'Pending approval: Sebas asks to create dataset, 1 of 2',
+            accessibilityLabel: 'Pending approval: Sebas asks to create datasets, 1 of 2',
             note: null,
         });
         expect(bar.actions.map((b) => [b.key, b.label, b.variant])).toEqual([

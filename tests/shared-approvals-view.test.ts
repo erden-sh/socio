@@ -1,7 +1,17 @@
 import { expect, it } from 'vitest';
 
 import type { ApprovalContinuationView } from '@socio/shared/approvals';
-import { approvalAsk, carryingOn, decidedOnCard, mustOpenFirst } from '@socio/shared/approvals-view';
+import {
+    approvalAsk,
+    CAPABILITY_WORDS,
+    capabilityKey,
+    capabilityWordsKey,
+    carryingOn,
+    decidedOnCard,
+    lowerStart,
+    mustOpenFirst,
+    upperStart,
+} from '@socio/shared/approvals-view';
 import type { SocioAccessCard } from '@socio/shared/socio-access';
 
 // The rules of an approval's card and bar, shared by the web and the app.
@@ -41,14 +51,40 @@ it('says the socio carries on while its continuation waits or runs', () => {
     expect(carryingOn(continuation('skipped'))).toBe(false);
 });
 
-it('gives what is asked as data, the label lowered at its start only', () => {
-    expect(approvalAsk({ dotName: 'Ada', capabilityLabel: 'Create datasets' })).toEqual({
+it('gives what is asked as data: the label lowered at its start only, and the key of its words', () => {
+    expect(
+        approvalAsk({ dotName: 'Ada', capability: 'data.create_dataset', capabilityLabel: 'Create datasets' }),
+    ).toEqual({
         socio: 'Ada',
         capability: 'create datasets',
+        key: 'approvals.capabilities:data-create-dataset',
     });
-    expect(approvalAsk({ dotName: 'Ada', capabilityLabel: 'Use GitHub' })).toEqual({
+    expect(approvalAsk({ dotName: 'Ada', capability: 'plugin.use_github', capabilityLabel: 'Use GitHub' })).toEqual({
         socio: 'Ada',
         capability: 'use GitHub',
+        key: 'approvals.capabilities:plugin-use-github',
     });
-    expect(approvalAsk({ dotName: 'Ada', capabilityLabel: '' })).toEqual({ socio: 'Ada', capability: '' });
+    expect(approvalAsk({ dotName: 'Ada', capability: '', capabilityLabel: '' })).toEqual({
+        socio: 'Ada',
+        capability: '',
+        key: 'approvals.capabilities:',
+    });
+});
+
+it('keys a capability by its id, with no character that nests a key, names a namespace or reads as a plural', () => {
+    expect(CAPABILITY_WORDS).toBe('approvals.capabilities');
+    expect(capabilityKey('data.create_dataset')).toBe('data-create-dataset');
+    expect(capabilityKey('coding_runtime_file_read')).toBe('coding-runtime-file-read');
+    expect(capabilityKey('repo_extract')).toBe('repo-extract');
+    expect(capabilityKey('external.mcp')).toBe('external-mcp');
+    // Any run of other characters is one '-': no '.', ':' or '_' is left.
+    expect(capabilityKey('a:b..c__d e')).toBe('a-b-c-d-e');
+    expect(capabilityWordsKey('grant.change')).toBe('approvals.capabilities:grant-change');
+});
+
+it('lowers or capitalizes only the first character', () => {
+    expect(lowerStart('External MCP tools')).toBe('external MCP tools');
+    expect(upperStart('create a Space')).toBe('Create a Space');
+    expect(upperStart('')).toBe('');
+    expect(upperStart(lowerStart('Let a socio read an app for you'))).toBe('Let a socio read an app for you');
 });

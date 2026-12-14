@@ -132,7 +132,7 @@ const respond = (url: URL, init?: RequestInit): [number, unknown] => {
                     },
                     {
                         id: 'app.register',
-                        label: 'Publish apps',
+                        label: 'Publish mini apps',
                         description: 'Mini apps.',
                         auto: { allowed: false, maxRisk: 'low', rules: [], undo: false },
                     },
@@ -293,7 +293,7 @@ it('offers Auto per capability, shows its limits and a banner, and turns it off'
         ['bypass', false],
     ]);
     // A capability that is never decided automatically can't be set to Auto.
-    expect(options('Publish apps')[1]).toEqual(['auto', true]);
+    expect(options('Publish mini apps')[1]).toEqual(['auto', true]);
     choose('Approval policy for Change grants', 'auto');
     await until(() => !!host.querySelector('[data-slot="auto-banner"]'), 'the banner');
     expect(policyCall()[0].body).toEqual({

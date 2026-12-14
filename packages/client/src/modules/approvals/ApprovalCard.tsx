@@ -17,6 +17,7 @@ import { openAppPath } from '../pages/page-navigation';
 import { SocioAccessCardBody, useAllowLabel } from '../settings/SocioAccessCard';
 
 import { useReportApproval, type ApprovalRegistry } from './ApprovalBar';
+import { useCapabilityWords } from './capability-words';
 import { APPROVAL_CARD_NAMESPACES } from './card-namespaces';
 
 import { Badge } from '@/components/ui/badge';
@@ -229,6 +230,7 @@ function WordedApprovalCard({
     const allowLabel = useAllowLabel();
     const decidedLine = useDecidedLine();
     const statusLabel = useStatusLabel();
+    const capabilityWords = useCapabilityWords();
     const { view, error, busy, decide, undo, reload } = useApproval(id, initial);
     const waitHint = useId();
     // A coding card's body loads its words on demand: no Allow before it
@@ -271,7 +273,10 @@ function WordedApprovalCard({
                 <ShieldCheck className="size-4 text-amber-600 dark:text-amber-400" />
                 <strong className="text-sm">
                     {view
-                        ? t('approvals.card:card.asks', { socio: view.dotName, capability: view.capabilityLabel })
+                        ? t('approvals.card:card.asks', {
+                              socio: view.dotName,
+                              capability: capabilityWords.title(view.capability, view.capabilityLabel),
+                          })
                         : t('approvals.card:card.label')}
                 </strong>
                 {view && (

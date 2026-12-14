@@ -75,6 +75,10 @@
         "label": "Approvals · Request card",
         "where": "The card for one request a socio asks permission for, with Approve and Deny buttons. It shows in the chat, in the bar above the message box, on a request's own page, and in the Waiting for you panel on a socio's page. The phone app's cards and bar use some too."
     },
+    "approvals.capabilities": {
+        "label": "Approvals · What a socio asks to do",
+        "where": "The words for each kind of action a socio asks permission for: in a request's heading and the bar above the message box (\"Ada asks to create datasets\"), on the Approvals page's policies, and on the phone app's cards, bar and lists."
+    },
     "apps": {
         "label": "Apps · Apps page",
         "where": "The Apps page, listing the small web apps socios build for you: each app's badges, details, health and setup lines, its buttons to open, share, promote, roll back, publish or delete it, its versions, and the apps an admin can see but not open."
