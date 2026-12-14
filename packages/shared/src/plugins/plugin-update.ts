@@ -204,7 +204,8 @@ export function pluginUpdateDiff(
         }
     }
 
-    // Datasets: a new need, or a read need that now writes.
+    // Datasets: a new need, or a read need that now writes. Their tables'
+    // declared views (`views`) grant no access, so a new one is no addition.
     const needs = new Map((installed.datasets ?? []).map((need) => [need.name, pluginNeedAccess(need)]));
     for (const need of next.datasets ?? []) {
         const access = pluginNeedAccess(need);

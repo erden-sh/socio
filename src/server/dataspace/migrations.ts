@@ -278,5 +278,16 @@ export const dataSchema: SchemaSet = {
       CREATE UNIQUE INDEX data_plugin_grants_live ON data_plugin_grants(userId, pluginId, datasetId) WHERE revokedAt IS NULL;
       CREATE INDEX data_plugin_grants_plugin ON data_plugin_grants(pluginId) WHERE revokedAt IS NULL;`,
         },
+        {
+            // CB-451 follow-up: the shared views a plugin's manifest declared
+            // and install, enable or update created, one row per plugin,
+            // dataset, table and view key, so each is created once: an
+            // admin's edit, an admin's delete and a key a later manifest
+            // drops all stay as they are. Kept when the plugin is
+            // uninstalled. Expand only: a new table no older build reads.
+            version: 23,
+            name: 'plugin views',
+            up: `CREATE TABLE data_plugin_views(pluginId TEXT NOT NULL, datasetId TEXT NOT NULL, tableName TEXT NOT NULL COLLATE NOCASE, viewKey TEXT NOT NULL COLLATE NOCASE, viewId TEXT NOT NULL, createdAt INTEGER NOT NULL, PRIMARY KEY(pluginId, datasetId, tableName, viewKey));`,
+        },
     ],
 };

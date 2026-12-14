@@ -181,6 +181,7 @@
     "manifest_table_analytical": "A plugin’s update declares as regular a table that is analytical. Seen on a plugin’s page when installing or updating it. {{dataset}}, {{table}}: names.",
     "manifest_table_transactional": "A plugin’s update declares as analytical a table that is regular. Seen on a plugin’s page when installing or updating it. {{dataset}}, {{table}}: names.",
     "manifest_too_many_columns": "A plugin’s update adds too many columns to an analytical table. Seen on a plugin’s page when installing or updating it. {{dataset}}, {{table}}: names; {{max}}: the most columns a table holds.",
+    "manifest_view_invalid": "A plugin's manifest declares a shared view that doesn't fit the table it declares. Seen on a plugin's page when installing or updating it. {{need}}, {{table}}, {{view}}: names; {{problem}}: the check's own words, in English, kept as they are.",
     "move_socio_space_full": "Data moved to a socio would go past its space’s quota. Seen in Data when moving a dataset. “socio” is the product’s word for an AI agent.",
     "move_space_full": "Data moved to the person would go past their space’s quota. Seen in Data when moving a dataset.",
     "need_bound": "A plugin’s data need is already bound to a dataset. Seen on a plugin’s page when binding its data. {{need}}: the need’s name, from the plugin’s manifest.",

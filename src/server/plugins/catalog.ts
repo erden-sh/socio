@@ -17,6 +17,7 @@ import {
     statefulVolumes,
     type PluginServiceSpec,
 } from '@socio/shared/plugins/plugin-service';
+import { parsePluginTableViews } from '@socio/shared/plugins/plugin-views';
 import {
     PLUGIN_AUDIENCES,
     PLUGIN_DATASET_MAX_TABLES,
@@ -392,7 +393,14 @@ export function parseManifestDatasets(
             ...(access ? { access } : {}),
             ...(item.tables === undefined
                 ? {}
-                : { tables: parseDatasetTables(item.tables, `${from} dataset ${name}`, permissions) }),
+                : {
+                      tables: parseDatasetTables(
+                          item.tables,
+                          `${from} dataset ${name}`,
+                          permissions,
+                          access ?? 'write',
+                      ),
+                  }),
         };
     });
 }
@@ -446,7 +454,12 @@ const DATASET_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]{0,62}$/;
  * (CB-387) declares `kind`, `partitionBy` and optionally `retainDays`, with
  * analytical column types and no keys, uniques, defaults or `history`.
  */
-function parseDatasetTables(value: unknown, from: string, permissions: readonly string[]): PluginDatasetTable[] {
+function parseDatasetTables(
+    value: unknown,
+    from: string,
+    permissions: readonly string[],
+    access: 'read' | 'write',
+): PluginDatasetTable[] {
     if (!Array.isArray(value) || value.length > PLUGIN_DATASET_MAX_TABLES) {
         throw new Error(`${from} tables must be a list of at most ${PLUGIN_DATASET_MAX_TABLES}.`);
     }
@@ -466,8 +479,8 @@ function parseDatasetTables(value: unknown, from: string, permissions: readonly 
         rejectUnknown(
             item,
             analytical
-                ? ['table', 'kind', 'columns', 'partitionBy', 'retainDays']
-                : ['table', 'kind', 'columns', 'history'],
+                ? ['table', 'kind', 'columns', 'partitionBy', 'retainDays', 'views']
+                : ['table', 'kind', 'columns', 'history', 'views'],
             `${from} table`,
         );
         if (seen.has(table.toLowerCase())) {
@@ -549,12 +562,19 @@ function parseDatasetTables(value: unknown, from: string, permissions: readonly 
             }
             return column as unknown as PluginDatasetColumn;
         });
+        // Shared views (CB-451): only on a table the plugin writes.
+        if (item.views !== undefined && access === 'read') {
+            throw new Error(`${from} table ${table}: a read need declares no views; the dataset's writer does.`);
+        }
+        const views =
+            item.views === undefined ? {} : { views: parsePluginTableViews(item.views, { table, columns }, from) };
         if (!analytical) {
             return {
                 table,
                 ...(item.kind === undefined ? {} : { kind: 'transactional' as const }),
                 columns,
                 ...(item.history === undefined ? {} : { history: item.history }),
+                ...views,
             };
         }
         const partitionBy = item.partitionBy;
@@ -593,6 +613,7 @@ function parseDatasetTables(value: unknown, from: string, permissions: readonly 
             columns,
             partitionBy: { column: partition.name, grain: partitionBy.grain },
             ...(retainDays === undefined ? {} : { retainDays: retainDays as number }),
+            ...views,
         };
     });
 }

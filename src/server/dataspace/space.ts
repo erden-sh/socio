@@ -67,6 +67,7 @@ import {
 } from '@socio/shared/dataset-views/contract';
 import {
     checkFieldSetting,
+    fieldDisplayFor,
     fieldSettingEntry,
     missingFieldEntry,
     specFieldSetting,
@@ -103,6 +104,7 @@ import {
     type PluginDatasetAccess,
     type PluginDatasetColumn,
     type PluginDatasetTable,
+    type PluginDatasetView,
 } from '@socio/shared/plugins/plugins';
 import { isAdmin } from '@socio/shared/roles';
 import {
@@ -170,7 +172,7 @@ import { isJsonArray } from './query-spec/duckdb.js';
 import { SpecRunner } from './query-spec/run.js';
 import type { CellEditOutcome, RowCreateOutcome } from './row-edits.js';
 import { identifier } from './sql.js';
-import { TableViews, ViewRefusal, type TableViewSources, type ViewTable } from './table-views.js';
+import { newViewId, TableViews, ViewRefusal, type TableViewSources, type ViewTable } from './table-views.js';
 import { DataTokens } from './tokens.js';
 import { prepareDataTransfer } from './transfer.js';
 
@@ -1411,6 +1413,7 @@ export class DataSpace implements DataSpaceShape {
         const by = options.by ?? 'system';
         const actor = this.pluginActor(pluginId);
         const deferred: Array<() => void> = [];
+        const declaredViews: Array<{ row: string; tables: readonly PluginDatasetTable[] }> = [];
         const declaredNames = new Set(datasets.map((item) => item.name.toLowerCase()));
         for (const binding of options.staged ? [] : this.repos.bindings.liveForPlugin(pluginId)) {
             if (!declaredNames.has(binding.need.toLowerCase())) {
@@ -1454,6 +1457,10 @@ export class DataSpace implements DataSpaceShape {
             if (binding.access === 'write' && access === 'write' && declared.tables?.length) {
                 this.ensureDeclaredTables(actor, row, declared.tables, true, deferred);
                 this.ensureDeclaredFields(actor, this.row(row.id) ?? row, declared.tables);
+                if (!options.staged) {
+                    // An update's views wait for its adoption, which runs this again unstaged.
+                    declaredViews.push({ row: row.id, tables: declared.tables });
+                }
             }
             out.push({
                 name: declared.name,
@@ -1467,6 +1474,13 @@ export class DataSpace implements DataSpaceShape {
         // once every table and column is made (CB-387).
         for (const change of deferred) {
             change();
+        }
+        // Views last, on the tables and fields as they are now; never fatal.
+        for (const { row, tables } of declaredViews) {
+            const live = this.row(row);
+            if (live && tables.some((table) => table.views?.length)) {
+                this.ensureDeclaredViews(actor, live, tables);
+            }
         }
         return out;
     }
@@ -1490,6 +1504,9 @@ export class DataSpace implements DataSpaceShape {
         const writing = new Set<string>();
         for (const declared of datasets) {
             const access = pluginNeedAccess(declared);
+            if (access === 'write') {
+                this.checkDeclaredViews(declared);
+            }
             const current = live.get(declared.name.toLowerCase());
             const choice = choices && Object.hasOwn(choices, declared.name) ? choices[declared.name] : undefined;
             const named = `The need “${declared.name}”`;
@@ -2019,6 +2036,175 @@ export class DataSpace implements DataSpaceShape {
                 }
             }
         }
+    }
+    /**
+     * Refuses a manifest view that a save would refuse against the table
+     * the manifest itself declares (CB-451 follow-up): its columns and
+     * their declared field settings, checked exactly as a person's save
+     * is. A declaration error, so install and update refuse it before
+     * anything changes; a view that only the live table rejects (an
+     * admin's change since) is skipped when it is made instead.
+     */
+    private checkDeclaredViews(declared: DeclaredPluginDataset) {
+        for (const table of declared.tables ?? []) {
+            if (!table.views?.length) {
+                continue;
+            }
+            const analytical = table.kind === 'analytical';
+            const columns = table.columns.map((column) => ({
+                name: column.name,
+                type: (column.type ?? 'TEXT').trim().toUpperCase(),
+                notNull: !!column.notNull,
+                primaryKey: !!column.primaryKey,
+                defaultValue: null,
+            }));
+            const stored = new Map(
+                table.columns.flatMap((column) => {
+                    if (!column.field) {
+                        return [];
+                    }
+                    const { kind, label, ...settings } = column.field;
+                    const setting: StoredFieldSetting = {
+                        column: column.name,
+                        kind,
+                        label: label ?? null,
+                        settings,
+                        version: 1,
+                        declaredBy: null,
+                    };
+                    return [[column.name, setting] as const];
+                }),
+            );
+            const info: TableInfo = {
+                name: table.table,
+                columns,
+                rowCount: 0,
+                ...(analytical ? { kind: 'analytical' as const } : {}),
+            };
+            const t: ViewTable = {
+                dataset: { id: 'declared', name: declared.name, spaceId: null, version: 0 },
+                table: info,
+                fields: columns.map((column) =>
+                    fieldDisplayFor(column, stored.get(column.name), {
+                        write: false,
+                        analytical,
+                    }),
+                ),
+                settings: [...stored.values()]
+                    .map((setting) => specFieldSetting(setting))
+                    .filter((setting): setting is FieldSetting => !!setting),
+                rights: { read: true, write: false, saveShared: true },
+            };
+            for (const { key, ...view } of table.views) {
+                const checked = this.tableViews.declaredDefinition(t, view, 'v_declared');
+                if (!checked.ok) {
+                    throw new DataError(
+                        `Dataset need "${declared.name}", table "${table.table}": the manifest's view "${key}" doesn't fit the table it declares (${checked.problem.slice(0, 300)}).`,
+                        409,
+                        'dataspace.manifest_view_invalid',
+                        { need: declared.name, table: table.table, view: key, problem: checked.problem.slice(0, 300) },
+                    );
+                }
+            }
+        }
+    }
+    /**
+     * The shared views a plugin's manifest declares on the tables of a
+     * dataset it writes (CB-451 follow-up), each created once: a view whose
+     * key the plugin has created on this dataset's table before is never
+     * written again, so an admin's edit or delete stays, and a key a later
+     * manifest drops leaves its view. Checked against the table as a save
+     * is; one that no longer fits is skipped and logged, never fatal, and
+     * tried again at the next install, enable or update. Audited per view
+     * created. Made whatever the `dataset-views` flag says.
+     */
+    private ensureDeclaredViews(actor: AgentActor, row: DatasetRow, tables: readonly PluginDatasetTable[]) {
+        const pluginId = pluginToken(actor) ? actor.pluginId : undefined;
+        if (!pluginId) {
+            return;
+        }
+        for (const declared of tables) {
+            for (const { key, ...view } of declared.views ?? []) {
+                const where = `plugin ${pluginId}'s view ${key} on ${row.id}.${declared.table}`;
+                // One serialized transaction per view: the claim, the view and
+                // its audit line commit together or not at all, queued behind
+                // another unit of work if one is open.
+                transaction(this.db, 'plugin view', () =>
+                    this.createDeclaredView(actor, pluginId, row.id, declared.table, key, view),
+                )
+                    .then((outcome) => {
+                        if (outcome?.skipped) {
+                            console.log(
+                                `Data: ${where} doesn't fit the table, skipped (${outcome.skipped.slice(0, 200)}).`,
+                            );
+                        }
+                    })
+                    .catch((error: unknown) => {
+                        console.log(
+                            `Data: making ${where} failed (${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}).`,
+                        );
+                    });
+            }
+        }
+    }
+    /**
+     * One declared view, inside its transaction: nothing when the plugin
+     * made it on this table before; else checked against the table as it
+     * is now and, if it fits, claimed, stored shared as the plugin's and
+     * audited. `skipped`: the problem that kept it out (not recorded, so
+     * it is tried again).
+     */
+    private createDeclaredView(
+        actor: AgentActor,
+        pluginId: string,
+        datasetId: string,
+        tableName: string,
+        key: string,
+        view: Omit<PluginDatasetView, 'key'>,
+    ): { skipped?: string } | undefined {
+        const row = this.row(datasetId);
+        const info = row && this.tablesOf(row).find((table) => table.name.toLowerCase() === tableName.toLowerCase());
+        if (!row || !info || this.repos.views.declaredKeys(pluginId, row.id, info.name).has(key.toLowerCase())) {
+            return undefined;
+        }
+        const viewId = newViewId();
+        const checked = this.tableViews.declaredDefinition(this.viewTableOf(row, info, true), view, viewId);
+        if (!checked.ok) {
+            return { skipped: checked.problem };
+        }
+        const at = Date.now();
+        if (
+            !this.repos.views.claimDeclaredNow({
+                pluginId,
+                datasetId: row.id,
+                tableName: info.name,
+                viewKey: key,
+                viewId,
+                createdAt: at,
+            })
+        ) {
+            return undefined;
+        }
+        const writer = pluginOwnerId(pluginId);
+        this.repos.views.insertNow({
+            id: viewId,
+            datasetId: row.id,
+            tableName: info.name,
+            ownerUserId: writer,
+            visibility: 'dataset',
+            definition: checked.view,
+            version: 1,
+            updatedBy: writer,
+            createdAt: at,
+            updatedAt: at,
+        });
+        this.audit(actor, 'view_create', 'ok', {
+            area: row.ownerUserId,
+            datasetId: row.id,
+            target: `${row.name}.${info.name}: ${checked.view.name}`,
+            detail: `shared, as the manifest declares (${key})`,
+        });
+        return {};
     }
     /**
      * One declared analytical table (CB-387), additively: made when
@@ -3579,8 +3765,10 @@ export class DataSpace implements DataSpaceShape {
      */
     private viewTable(userId: string, id: string, table: string): ViewTable {
         const row = this.readable(userId, id);
-        const info = this.tableOf(row, table);
-        const manages = this.manages(userId, row);
+        return this.viewTableOf(row, this.tableOf(row, table), this.manages(userId, row));
+    }
+    /** A table as the dataset views read it, for someone who manages the dataset or not. */
+    private viewTableOf(row: DatasetRow, info: TableInfo, manages: boolean): ViewTable {
         const writer = this.liveWriter(row.id);
         const fields = this.fieldEntries(row, info, manages, manages).map(
             ({ type: _type, kinds: _kinds, version: _version, declaredBy: _declaredBy, ...display }) => display,

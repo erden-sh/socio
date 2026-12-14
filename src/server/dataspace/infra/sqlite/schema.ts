@@ -280,6 +280,20 @@ export const dataViewRecent = sqliteTable(
     (table) => [primaryKey({ columns: [table.userId, table.datasetId, table.tableName] })],
 );
 
+/** The views a plugin's manifest declared and Socio created, once each (CB-451 follow-up). */
+export const dataPluginViews = sqliteTable(
+    'data_plugin_views',
+    {
+        pluginId: str().notNull(),
+        datasetId: id().notNull(),
+        tableName: str().notNull(),
+        viewKey: str().notNull(),
+        viewId: str().notNull(),
+        createdAt: ms().notNull(),
+    },
+    (table) => [primaryKey({ columns: [table.pluginId, table.datasetId, table.tableName, table.viewKey] })],
+);
+
 /** A dataset's attachment namespace (CB-451): the files uploaded to it. */
 export const dataDatasetFiles = sqliteTable(
     'data_dataset_files',
@@ -311,4 +325,5 @@ export const dataTables = [
     dataViewDrafts,
     dataViewRecent,
     dataDatasetFiles,
+    dataPluginViews,
 ] as const;

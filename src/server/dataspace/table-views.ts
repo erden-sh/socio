@@ -124,6 +124,9 @@ import type { CellEdit, CellEditOutcome, RowCreate, RowCreateOutcome, RowRef, St
 import { identifier } from './sql.js';
 import { checkWriteCell, exportCell, sameCell, type WriteRefs } from './view-writes.js';
 
+/** A stored view's new id. */
+export const newViewId = () => `v_${randomBytes(12).toString('base64url')}`;
+
 /** The implicit view's id, in every route. */
 export const DEFAULT_VIEW_ID = 'default';
 const DEFAULT_VIEW_NAME = 'All rows';
@@ -1272,7 +1275,7 @@ export class TableViews {
             throw invalid(issues(parsed.error));
         }
         const t = this.tableFor(writerReader(writer), datasetId, table);
-        const id = `v_${randomBytes(12).toString('base64url')}`;
+        const id = newViewId();
         const definition = this.checked(t, { ...parsed.data.definition, id, version: 1 }, id);
         if (draftsOnly(writer) && (definition.visibility !== 'personal' || parsed.data.fromDraft)) {
             throw draftsOnlyRefusal();
@@ -1305,6 +1308,47 @@ export class TableViews {
             this.through(writer, definition.visibility),
         );
         return { schema: answerSchema(parsed.data.schema), view: definition };
+    }
+
+    /**
+     * A shared view a plugin's manifest declares (CB-451 follow-up), as the
+     * data space stores it at install, enable or update with no person
+     * present: checked against the table exactly as a person's save is,
+     * with `id` and version 1. `fields` absent: every field the default
+     * view shows. One that no longer fits the table answers its first
+     * problem ("loading forgives"; the caller logs it). The caller stores,
+     * records and audits it.
+     */
+    declaredDefinition(
+        t: ViewTable,
+        declared: Pick<ViewDefinition, 'name' | 'layout' | 'query' | 'options' | 'totals'> & {
+            fields?: ViewDefinition['fields'];
+        },
+        id: string,
+    ): { ok: true; view: ViewDefinition } | { ok: false; problem: string } {
+        try {
+            const view = this.checked(
+                t,
+                {
+                    ...declared,
+                    schema: DATASET_VIEWS_SCHEMA,
+                    id,
+                    dataset: t.dataset.id,
+                    table: t.table.name,
+                    fields: declared.fields ?? this.defaultView(t).fields,
+                    visibility: 'dataset',
+                    version: 1,
+                },
+                id,
+            );
+            return { ok: true, view };
+        } catch (error) {
+            if (error instanceof ViewRefusal) {
+                const problem = (error.body as Partial<InvalidWrite>).problems?.[0];
+                return { ok: false, problem: problem ? `${problem.path}: ${problem.message}` : error.body.error };
+            }
+            throw error;
+        }
     }
 
     /**
