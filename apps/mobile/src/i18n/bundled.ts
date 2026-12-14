@@ -37,6 +37,10 @@ import { LOCALE_FILES } from './locale-files';
  * starters). `app.pages` the page reader, a Space's page menus, a page's conflict and the page review;
  * `pages`, `pages.dialogs`, `pages.review`, `pages.editor` and `chat` the web's words those say as the
  * web does (folder contents, Delete's and Move's questions, a review's titles, "Working on …").
+ * `app.search` the Search tab and the empty state of a search that matched nothing;
+ * `shell.palette`, `modules.details` and `issues.terms` the web's palette words Search says as the
+ * web's ⌘K palette does (its groups, New chat, Add memory, File an issue and their search words, an
+ * issue's status).
  */
 export const APP_NAMESPACES = [
     'common',
@@ -70,6 +74,10 @@ export const APP_NAMESPACES = [
     'pages.review',
     'pages.editor',
     'chat',
+    'app.search',
+    'shell.palette',
+    'modules.details',
+    'issues.terms',
 ] as const;
 
 export type AppNamespace = (typeof APP_NAMESPACES)[number];

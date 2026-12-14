@@ -326,6 +326,48 @@ export function webChat(key: string, values?: Words['values']): Words {
     return values === undefined ? { key: `${WEB_CHAT}:${key}` } : { key: `${WEB_CHAT}:${key}`, values };
 }
 
+/**
+ * The app's Search namespace: the Search tab's own words (its field, its Recent and Chats sections,
+ * the Board, All chats, an issue's and a page's lines) and the empty state of any search that matched
+ * nothing (Search, the Board, Schedules, a Space's search): "No results for “…”", Clear search.
+ */
+export const SEARCH = 'app.search';
+
+/** A Search line: `key` in SEARCH. */
+export function search(key: string, values?: Words['values']): Words {
+    return values === undefined ? { key: `${SEARCH}:${key}` } : { key: `${SEARCH}:${key}`, values };
+}
+
+/**
+ * The web's search palette's namespace (`shell.palette`): its title, its groups' headings, New chat
+ * and New chat's search words, which the phone's Search says as the web's ⌘K palette does.
+ */
+export const WEB_PALETTE = 'shell.palette';
+
+/** A web palette line: `key` in WEB_PALETTE (`title`, `groups.go-to`, `keywords.new-chat`). */
+export function webPalette(key: string): Words {
+    return { key: `${WEB_PALETTE}:${key}` };
+}
+
+/**
+ * The web's features' commands and search words (`modules.details`): Add memory and File an issue
+ * and the words each is found by, which the phone's Search says and matches as the web's palette does.
+ */
+export const MODULE_DETAILS = 'modules.details';
+
+/** A web feature command line: `key` in MODULE_DETAILS (`commands.file-issue`, `keywords.add-memory`). */
+export function moduleDetails(key: string): Words {
+    return { key: `${MODULE_DETAILS}:${key}` };
+}
+
+/** The issue tracker's fixed words (`issues.terms`): an issue's status, as the web's badges say it. */
+export const ISSUE_TERMS = 'issues.terms';
+
+/** An issue tracker word: `key` in ISSUE_TERMS (`status.in_progress`). */
+export function issueTerm(key: string): Words {
+    return { key: `${ISSUE_TERMS}:${key}` };
+}
+
 /** A `t`, as the hook gives it (or an instance's, in tests). */
 export type Translate = (key: string, options?: Record<string, unknown>) => string;
 

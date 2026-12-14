@@ -173,7 +173,7 @@ describe('More', () => {
             MODULE_IDS.runs,
             MODULE_IDS.settings,
         ]);
-        expect(moreRows('admin').map((row) => row.label)).toEqual([
+        expect(moreRows('admin').map((row) => en(row.line))).toEqual([
             'Approvals',
             'Scheduled & activity',
             'Schedules',
@@ -190,7 +190,8 @@ describe('More', () => {
         const rows = moreRows('member', { dashboards: true });
         expect(rows.map((row) => row.id)).toContain(MODULE_IDS.dashboards);
         const row = rows.find((entry) => entry.id === MODULE_IDS.dashboards)!;
-        expect(row).toMatchObject({ label: 'Dashboards', icon: 'LayoutDashboard', tone: 'sky' });
+        expect(row).toMatchObject({ icon: 'LayoutDashboard', tone: 'sky' });
+        expect(en(row.line)).toBe('Dashboards');
         expect(row.line.key).toBe('modules:title.dashboards');
         expect(moreItemAction(MODULE_IDS.dashboards, 'Dashboards')).toEqual({
             type: 'NAVIGATE',
@@ -200,7 +201,7 @@ describe('More', () => {
 
     it('reads Learning as Skills for members, and for a role not known yet', () => {
         const learning = (role: Parameters<typeof moreRows>[0]) =>
-            moreRows(role).find((row) => row.id === MODULE_IDS.learning)?.label;
+            en(moreRows(role).find((row) => row.id === MODULE_IDS.learning)?.line);
         // An older server's retired `operator` role reads as an admin (CB-390).
         expect(learning('operator' as never)).toBe('Learning');
         expect(learning('admin')).toBe('Learning');

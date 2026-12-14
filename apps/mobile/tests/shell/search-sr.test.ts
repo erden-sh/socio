@@ -5,16 +5,10 @@ import type { PageHit } from '@socio/shared/pages/page-search';
 import { searchCommands } from '@socio/shared/search/rank';
 
 import type { ChatRow } from '../../src/shell/chat-list';
-import {
-    OFFLINE_LINE,
-    type SearchInput,
-    type SearchLink,
-    type SearchView,
-    searchView,
-    WAITING_LINE,
-} from '../../src/shell/search';
+import { type SearchInput, type SearchLink, type SearchView, searchView } from '../../src/shell/search';
 import type { SpaceRow } from '../../src/shell/spaces';
 import type { ServerSearchState } from '../../src/sync/server-search';
+import { en } from '../helpers/words';
 
 // Search over issues and pages, ranked by the web palette's ranking
 // (shared's searchCommands), with the server's matches after the local rows.
@@ -42,7 +36,6 @@ const space = (id: string, name: string): SpaceRow => ({
 
 const chat = (id: string, title: string): ChatRow => ({
     id,
-    title,
     socio: 'Everyday',
     character: 'stoneCrab' as ChatRow['character'],
     room: false,
@@ -78,6 +71,7 @@ const BASE: SearchInput = {
     issues: ISSUES,
     role: 'member',
     now: NOW,
+    say: en,
 };
 
 const keys = (view: SearchView, id?: string) =>
@@ -196,9 +190,9 @@ describe('Search over issues and pages', () => {
     it('shows the local rows offline with the connection line, and waits before saying nothing matches', () => {
         const offline = searchView({ ...BASE, query: 'login', server: { status: 'offline', query: 'login' } });
         expect(keys(offline)).toEqual(['chat-c1', 'issue-12']);
-        expect(offline.serverLine).toBe(OFFLINE_LINE);
+        expect(offline.serverLine).toBe('Searching page text needs a connection');
         const waiting = searchView({ ...BASE, query: 'zzz', server: { status: 'waiting', query: 'zzz' } });
-        expect(waiting).toMatchObject({ sections: [], noMatches: false, serverLine: WAITING_LINE });
+        expect(waiting).toMatchObject({ sections: [], noMatches: false, serverLine: 'Searching pages…' });
         expect(searchView({ ...BASE, query: 'zzz', server: done('zzz', { pages: [], issues: [] }) })).toMatchObject({
             noMatches: true,
             serverLine: null,

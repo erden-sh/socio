@@ -29,7 +29,7 @@ describe('Search tapped again (CB-418)', () => {
     it('hands the hook the field Search draws', () => {
         expect(search).toContain('const field = useRef<TextInputInstance>(null);');
         expect(search).toContain('useRetapFocus(field);');
-        expect(search).toMatch(/<SearchField\s+ref=\{field\}\s+label="Search Socio"/);
+        expect(search).toMatch(/<SearchField\s+ref=\{field\}\s+label=\{say\(SEARCH_FIELD_LABEL\)\}/);
     });
 
     it('has a SearchField that passes its ref to the input', () => {

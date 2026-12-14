@@ -21,6 +21,7 @@ import {
     quotedQuery,
     searchEmpty,
 } from '../../src/ui/search-empty';
+import { en, enView } from '../helpers/words';
 
 // CB-552 (TestFlight): a search that matched nothing showed a blank screen on
 // iOS, its one line "Nothing matches …" under the status bar. Now it is an
@@ -42,11 +43,11 @@ function body(source: string, start: string): string {
 
 describe('the empty state for a search (CB-552)', () => {
     it('names the query, says one line and offers Clear search', () => {
-        expect(searchEmpty({ query: '  blue  whale ', line: 'Try again.' })).toEqual({
+        expect(enView(searchEmpty({ query: '  blue  whale ', line: 'Try again.' }))).toEqual({
             title: 'No results for “blue whale”',
             line: 'Try again.',
             accessibilityLabel: 'No results for “blue whale”. Try again.',
-            announcement: NO_RESULTS,
+            announcement: 'No results',
             clearSearch: true,
             clearFilters: false,
         });
@@ -79,7 +80,7 @@ describe('the empty state for a search (CB-552)', () => {
             clearSearch: false,
             clearFilters: true,
         });
-        expect(schedulesEmpty({ ...ANY_SCHEDULE, query: 'nightly' })).toMatchObject({
+        expect(enView(schedulesEmpty({ ...ANY_SCHEDULE, query: 'nightly' }))).toMatchObject({
             title: 'No results for “nightly”',
             clearSearch: true,
             clearFilters: false,
@@ -88,17 +89,21 @@ describe('the empty state for a search (CB-552)', () => {
 
     it('is one element for screen readers, announced as it appears, with real buttons', () => {
         const state = body(read('ui/empty-state.tsx'), 'export function SearchEmptyState');
-        expect(state).toContain('useAnnouncement(view.announcement, { onAppear: true, shown: false });');
+        expect(state).toContain('useAnnouncement(say(view.announcement), { onAppear: true, shown: false });');
         expect(state).toMatch(
-            /accessible\s+accessibilityRole="summary"\s+accessibilityLabel=\{view\.accessibilityLabel\}/,
+            /accessible\s+accessibilityRole="summary"\s+accessibilityLabel=\{say\(view\.accessibilityLabel\)\}/,
         );
         expect(state).toContain('<AppSymbol name={SEARCH_EMPTY_SYMBOL}');
-        expect(state).toMatch(/<Button\s+label=\{CLEAR_SEARCH\}\s+variant="tinted"\s+onPress=\{onClearSearch\}/);
-        expect(state).toMatch(/<Button\s+label=\{CLEAR_FILTERS\}\s+variant="tinted"\s+onPress=\{onClearFilters\}/);
+        expect(state).toMatch(/<Button\s+label=\{say\(CLEAR_SEARCH\)\}\s+variant="tinted"\s+onPress=\{onClearSearch\}/);
+        expect(state).toMatch(
+            /<Button\s+label=\{say\(CLEAR_FILTERS\)\}\s+variant="tinted"\s+onPress=\{onClearFilters\}/,
+        );
+        expect(state).toContain('{say(view.title)}');
+        expect(state).toContain('{say(view.line)}');
         // Its words scale with Dynamic Type: the type scale's roles, no fixed font sizes.
         expect(state).toContain('<Text variant="title2" weight="bold"');
         expect(state).not.toMatch(/fontSize/);
-        expect([CLEAR_SEARCH, CLEAR_FILTERS]).toEqual(['Clear search', 'Clear filters']);
+        expect([en(CLEAR_SEARCH), en(CLEAR_FILTERS)]).toEqual(['Clear search', 'Clear filters']);
     });
 });
 

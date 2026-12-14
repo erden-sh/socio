@@ -13,7 +13,7 @@
     },
     "app.chat": {
         "label": "Mobile app · Chats",
-        "where": "The phone app's Chats tab and a chat: the list of chats and rooms with its menus and swipes, the conversation with its message box, attachments, the long-press menu of a message (Copy, Select text, Share), the cards socios (AI agents) post, the steps of a reply and why a reply failed."
+        "where": "The phone app's Chats tab and a chat: the list of chats and rooms with its menus and swipes, the conversation with its message box, attachments, a message's long-press menu (Copy, Select text, Share), its rows in Search, the cards socios (AI agents) post, the steps of a reply and why a reply failed."
     },
     "app.dashboards": {
         "label": "Mobile app · Dashboards",
@@ -43,6 +43,10 @@
         "label": "Mobile app · Rooms",
         "where": "The phone app's rooms (group chats of people and socios): a room's bar and who is in it, its message box and @ list, its menu, the Members sheet, an invitation's Join and Decline, and the New room form."
     },
+    "app.search": {
+        "label": "Mobile app · Search and no results",
+        "where": "The phone app's Search tab: its search box, the Recent and Chats sections, the Board, All chats and the lines under an issue or a page; and what any search on the phone shows when nothing matched (No results for …, Clear search, Clear filters)."
+    },
     "app.settings": {
         "label": "Mobile app · Settings",
         "where": "The phone app's Settings and its pages: appearance, your name, the language, sign-in methods, notifications and the question that asks to turn them on, the local cache, spaces kept offline, Advanced mode, removing the workspace from the phone, the legal links and the version footer."
@@ -53,7 +57,7 @@
     },
     "app.spaces": {
         "label": "Mobile app · Spaces",
-        "where": "The phone app's Spaces tab: the list of Spaces and your private datasets, a Space's pages (Recent, All pages, search), its Memory and Radar, and the New Space form, and the sheet that moves a dataset."
+        "where": "The phone app's Spaces tab: the list of Spaces and your private datasets, a Space's pages (Recent, All pages, search), its Memory and Radar, the New Space form, and the sheet that moves a dataset. The phone app's Search says its page lines too (Untitled page, Folder, Edited…)."
     },
     "approvals": {
         "label": "Approvals · Approvals page",
@@ -465,7 +469,7 @@
     },
     "issues.terms": {
         "label": "Issues · Statuses, priorities and labels",
-        "where": "The fixed words of the issue tracker, used on badges, board columns, filters and menus everywhere issues appear: each status, priority, kind, product area and label, and the names of extension and app components."
+        "where": "The fixed words of the issue tracker, used on badges, board columns, filters and menus everywhere issues appear: each status, priority, kind, product area and label, and the names of extension and app components. The phone app's Search says the statuses too."
     },
     "learning": {
         "label": "Learning · Learning page",
@@ -509,11 +513,11 @@
     },
     "modules": {
         "label": "Navigation · Feature names",
-        "where": "The names of the app's features (Chat, Spaces, Issues, Settings…) in the sidebar, the page header and the browser tab, on every page, and in the phone app's More tab; and the Telegram item's status in the sidebar."
+        "where": "The names of the app's features (Chat, Spaces, Issues, Settings…) in the sidebar, the page header and the browser tab, on every page, and in the phone app's More and Search tabs; and the Telegram item's status in the sidebar."
     },
     "modules.details": {
         "label": "Navigation · Feature descriptions and search commands",
-        "where": "The one-line description of each feature on the Home page's list of features and in search (Ctrl K or ⌘K), with search's Go to and Open rows and the commands features add there, such as File an issue."
+        "where": "The one-line description of each feature on the Home page's list of features and in search (Ctrl K or ⌘K), with search's Go to and Open rows and the commands features add there, such as File an issue. The phone app's Search says Add memory and File an issue too."
     },
     "notifications": {
         "label": "Notifications · Push, Telegram and in-app notices",
@@ -921,11 +925,11 @@
     },
     "shell.home": {
         "label": "App · Home page",
-        "where": "The home page you see after signing in: its heading with counts of your socios, Spaces and chats, your socios, the apps you can open, small status widgets, recent conversations and what's new. The phone app's Home says some too."
+        "where": "The home page you see after signing in: its heading with counts of your socios, Spaces and chats, your socios, the apps you can open, small status widgets, recent conversations and what's new. The phone app's Home and Search say some too."
     },
     "shell.palette": {
         "label": "App · Search palette",
-        "where": "The search and command palette, opened with a keyboard shortcut (Ctrl K) or the header's search, that finds socios, chats, pages, issues and commands as you type, grouped under headings."
+        "where": "The search and command palette, opened with a keyboard shortcut (Ctrl K) or the header's search, that finds socios, chats, pages, issues and commands as you type, grouped under headings. The phone app's Search tab says its title, headings and New chat too."
     },
     "shell.sidebar": {
         "label": "Navigation · Sidebar",

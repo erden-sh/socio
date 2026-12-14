@@ -9,7 +9,7 @@ import type { Role } from '@socio/shared/types';
 import { shell, type Words } from '../i18n/words';
 import { issueParam, type ShellScreen } from '../shell/last-screen';
 import type { MediaFileParams } from '../shell/media';
-import { moduleEntry, moduleNavLabel, moduleNavLine } from '../shell/modules';
+import { moduleEntry, moduleNavLine } from '../shell/modules';
 
 // The tab table (the owner's 2026-11-08 choice, modelled on Slack's
 // iOS app): the system's own tab bar, React Navigation's native bottom tabs
@@ -181,8 +181,6 @@ export function moreRows(role: Role | null | undefined, options: { readonly dash
         const entry = moduleEntry(id);
         return {
             id,
-            // TODO(i18n wave Search): drop this English twin once Search and Home's tiles say `line`.
-            label: moduleNavLabel(entry, admin),
             line: moduleNavLine(entry, admin),
             icon: entry.icon,
             tone: entry.tone,

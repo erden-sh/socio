@@ -1,0 +1,18 @@
+{
+    "placeholder": "Placeholder of the search box on the phone app's Search tab: what the box finds (chats, issues, pages, socios, features).",
+    "sections.recent": "Heading of the phone app's Search tab, before anything is typed, over the latest chats and rooms.",
+    "sections.chats": "Heading of the phone app's Search tab, once something is typed, over the chats and rooms that match.",
+    "board": "A row in the phone app's Search (under Go to) that opens the Board, the team's issue tracker shown as columns.",
+    "all-chats-label": "What a screen reader says for the All chats row at the end of the phone app's Search tab, which opens the Chats tab; {{count}} is how many chats and rooms there are.",
+    "issue.subtitle": "Line under an issue's title in the phone app's Search: {{key}} is the issue's key (CB-12), {{status}} its status (Open, In progress…).",
+    "issue.label": "What a screen reader says for an issue in the phone app's Search: {{key}} is its key (CB-12), {{title}} its title, {{status}} its status (Open, In progress…).",
+    "page.in-folder": "Line under a page found in the phone app's Search when it is a folder (a page that holds other pages): {{space}} is the Space's name (Space is a product noun).",
+    "page.fresh": "The same line with how recent the page is: {{where}} is the Space's name (or the folder line), {{fresh}} a phrase such as Edited 3 days ago or Used this week.",
+    "page.label": "What a screen reader says first for a page or, with the folder context, a folder found in the phone app's Search: {{title}} is its title, {{space}} the Space's name. Its freshness and text follow, after commas.",
+    "empty.line": "Muted line under No results on the phone app's Search tab: what to try instead. An issue key looks like CB-12.",
+    "empty.no-results": "Title, and what a screen reader announces, when a search on the phone (Search, the Board, Schedules) matched nothing and nothing is typed, or as the state first shows.",
+    "empty.no-results-for": "Title when a search on the phone matched nothing: {{query}} is what the person typed, cut short with … when long. Keep the quotation marks your language uses.",
+    "empty.label": "What a screen reader says for that empty state: {{title}} is its title (No results for …), {{line}} the line under it. Keep the period between them, or your language's sentence break.",
+    "empty.clear-search": "Button under No results that empties the search box and keeps the cursor in it.",
+    "empty.clear-filters": "Button under No results that turns off the filters that narrowed the list (status, socio, priority…)."
+}

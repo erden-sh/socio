@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { characterFor, type LocalId } from '@socio/shared/mascot';
 
+import { useSay } from '../i18n/use-t';
 import { useRootGate } from '../navigation/root-gate';
 import { wayOut } from '../navigation/routes';
 import { type ToneName } from '../theme/theme';
@@ -124,8 +125,9 @@ export interface SearchEmptyStateProps {
  * type, Material's empty state on Android.
  */
 export function SearchEmptyState({ view, onClearSearch, onClearFilters, fill, testID }: SearchEmptyStateProps) {
+    const say = useSay();
     // Said once as it shows: the announcement stays the same while more is typed (search-empty.ts).
-    useAnnouncement(view.announcement, { onAppear: true, shown: false });
+    useAnnouncement(say(view.announcement), { onAppear: true, shown: false });
     const box = useRef<ViewInstance>(null);
     const [top, setTop] = useState<number | null>(null);
     const insets = useSafeAreaInsets();
@@ -160,23 +162,23 @@ export function SearchEmptyState({ view, onClearSearch, onClearFilters, fill, te
             <View
                 accessible
                 accessibilityRole="summary"
-                accessibilityLabel={view.accessibilityLabel}
+                accessibilityLabel={say(view.accessibilityLabel)}
                 className="items-center gap-2"
                 testID={`${testID}-text`}
             >
                 <AppSymbol name={SEARCH_EMPTY_SYMBOL} size={44} color="muted-foreground" />
                 <Text variant="title2" weight="bold" className="text-center">
-                    {view.title}
+                    {say(view.title)}
                 </Text>
                 <Text variant="subheadline" tone="muted" className="text-center">
-                    {view.line}
+                    {say(view.line)}
                 </Text>
             </View>
             {view.clearSearch || (view.clearFilters && onClearFilters !== undefined) ? (
                 <View className="flex-row flex-wrap justify-center gap-2">
                     {view.clearSearch ? (
                         <Button
-                            label={CLEAR_SEARCH}
+                            label={say(CLEAR_SEARCH)}
                             variant="tinted"
                             onPress={onClearSearch}
                             testID={`${testID}-clear`}
@@ -184,7 +186,7 @@ export function SearchEmptyState({ view, onClearSearch, onClearFilters, fill, te
                     ) : null}
                     {view.clearFilters && onClearFilters !== undefined ? (
                         <Button
-                            label={CLEAR_FILTERS}
+                            label={say(CLEAR_FILTERS)}
                             variant="tinted"
                             onPress={onClearFilters}
                             testID={`${testID}-clear-filters`}

@@ -331,7 +331,7 @@ function AttentionRoomRow({
                     first={first}
                     testID={`attention-room-${room.id}`}
                     leading={<SocioAvatar character={room.character} />}
-                    title={room.title}
+                    title={say(room.titleLine)}
                     subtitle={room.socio}
                     trailing={room.unreadLabel === null ? null : <CountBadge label={room.unreadLabel} />}
                     accessibilityLabel={room.label.map(say).join(', ')}

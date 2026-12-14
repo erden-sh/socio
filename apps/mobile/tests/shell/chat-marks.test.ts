@@ -26,7 +26,6 @@ const approval = (dotId: string, createdAt: number, status = 'pending') => ({
 });
 const row = (id: string, extra: Partial<ChatRow> = {}): ChatRow => ({
     id,
-    title: 'A: new datasets',
     socio: 'Sebas',
     character: 'stoneCrab' as ChatRow['character'],
     room: false,
@@ -172,7 +171,7 @@ describe('a chat list row', () => {
     });
 
     it('draws a room as a room: “Room”, with the reader’s role where the web shows it, not the socio', () => {
-        const admin = row('r1', { room: true, roomRole: ROOM_ADMIN, title: 'A: launch room' });
+        const admin = row('r1', { room: true, roomRole: ROOM_ADMIN, titleLine: 'A: launch room' });
         expect(enLabel(chatListItem(admin, undefined, now).subtitle!, ' · ')).toBe('Room · Admin');
         expect(chatListItem(row('r2', { room: true }), undefined, now).subtitle).toEqual([ROOM_LINE]);
     });
