@@ -49,6 +49,7 @@ import { overlaysOf } from '../../src/sync/outbox-overlay';
 import { createNodeFileSystem } from '../helpers/node-fs';
 import { createNodeSqliteDriver } from '../helpers/node-sqlite-driver';
 import { addWorkspace, launch, phone as testPhone } from '../helpers/store';
+import { enSaid } from '../helpers/words';
 
 import { turns, USER_KEY } from './outbox-fakes';
 
@@ -651,10 +652,12 @@ describe('filing with files', () => {
         await phone.until(() => phone.outbox.unsent().length === 1);
         const [write] = phone.outbox.unsent();
         expect(write!.reason).toBe(ISSUE_ATTACHMENT_REFUSALS.tooLarge);
-        const [listed] = unsentListRows(phone.outbox.unsent(), [], {
-            chatTitle: () => null,
-            resolve: () => null,
-        });
+        const [listed] = enSaid(
+            unsentListRows(phone.outbox.unsent(), [], {
+                chatTitle: () => null,
+                resolve: () => null,
+            }),
+        );
         expect(listed).toMatchObject({
             what: 'File “big.png”',
             where: 'CB-41',

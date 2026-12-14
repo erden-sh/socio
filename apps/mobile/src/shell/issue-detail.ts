@@ -28,6 +28,7 @@ import {
 } from '@socio/shared/issues/issue-types';
 import type { User } from '@socio/shared/types';
 
+import type { Line, Words } from '../i18n/words';
 import { ISSUE_ATTACHMENT_VIEWS, ISSUE_ATTACHMENTS } from '../sync/issue-attachments';
 import { ISSUE_COMMENT_VIEWS, ISSUE_COMMENTS } from '../sync/issue-comments';
 import type { PendingIssue } from '../sync/issue-create';
@@ -140,11 +141,13 @@ export type ProblemAction = 'keep-mine' | 'keep-theirs' | 'retry' | 'edit' | 'co
 /** A write on this issue the server refused: what it was, why, and what the person can do. */
 export interface DetailProblem {
     readonly id: string;
-    readonly what: string;
-    readonly why: string;
+    /** What it was and why it didn't go: the Unsent list's lines (unsent.ts). */
+    readonly what: Words;
+    readonly why: Words;
     readonly text: string | null;
     readonly actions: readonly ProblemAction[];
-    readonly accessibilityLabel: string;
+    /** What a screen reader says for it, its parts joined by ", ". */
+    readonly accessibilityLabel: readonly Line[];
 }
 
 /** The fields an admin edits on the detail (the web's AdminFields). */
@@ -409,7 +412,9 @@ function problemsOf(input: IssueDetailInput): DetailProblem[] {
             why: row.why,
             text: row.text,
             actions,
-            accessibilityLabel: [row.what, row.text, row.why].filter(Boolean).join(', '),
+            accessibilityLabel: [row.what, row.text, row.why].filter(
+                (part): part is Line => part !== null && part !== '',
+            ),
         };
     });
 }

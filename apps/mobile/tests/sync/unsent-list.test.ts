@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Store, UserDb } from '../../src/data';
 import { ROUTES } from '../../src/navigation/routes';
 import type { FetchFunction } from '../../src/net/fetch-function';
-import { UNTITLED_CHAT } from '../../src/shell/chat-list';
+import { UNTITLED_CHAT_LINE } from '../../src/shell/chat-list';
 import {
     UNKNOWN_CHAT,
     shownUnsent,
@@ -32,6 +32,7 @@ import {
 import { COALESCE_MS } from '../../src/sync/scheduler';
 import { openWorkspaceScope, type WorkspaceScope } from '../../src/sync/scope';
 import { launch, phone, type Phone } from '../helpers/store';
+import { en, enLabel } from '../helpers/words';
 import { clocks, ORIGIN, T0 } from '../net/helpers';
 
 import { fakeAppState, fakeNetwork, WIFI } from './fakes';
@@ -148,7 +149,7 @@ describe('a chat deleted with a queued message (the scope)', () => {
                 chatTitle: () => null,
                 resolve: () => null,
             });
-            expect(rows.map((row) => [row.what, row.where, row.text, row.why])).toEqual([
+            expect(rows.map((row) => [en(row.what), row.where, row.text, en(row.why)])).toEqual([
                 ['Message', UNKNOWN_CHAT, 'first, held', 'You no longer have access'],
                 ['Message', UNKNOWN_CHAT, 'second, behind it', 'You no longer have access'],
             ]);
@@ -320,14 +321,18 @@ describe('the Unsent list rows (src/shell/unsent.ts)', () => {
                 resolve: (id) => (id === 'local-1' ? 'c1' : null),
             },
         );
-        expect(rows.map((row) => [row.id, row.what, row.where, row.text, row.why, row.holding])).toEqual([
+        expect(
+            rows.map((row) => [row.id, en(row.what), en(row.where), row.text, en(row.why), en(row.holding)]),
+        ).toEqual([
             ['m', 'Message with 2 files', 'Budget', 'hi', 'Too long to send', '2 more wait behind it'],
             ['n', 'New chat', 'Plans for Friday', 'Plans for Friday', 'That socio is no longer here', null],
             ['r', 'Reaction', 'Budget', null, 'You no longer have access', null],
-            ['u', 'Rename', UNTITLED_CHAT, 'New name', UNSENT_FALLBACK, null],
+            ['u', 'Rename', 'New chat', 'New name', 'It wasn’t sent', null],
             ['b', 'Message', 'A chat', null, 'You no longer have access', null],
         ]);
-        expect(rows[0]?.accessibilityLabel).toBe(
+        expect(rows.find((row) => row.id === 'u')?.where).toEqual(UNTITLED_CHAT_LINE);
+        expect(rows.find((row) => row.id === 'b')?.where).toEqual(UNKNOWN_CHAT);
+        expect(enLabel(rows[0]!.accessibilityLabel)).toBe(
             'Message with 2 files, Budget, hi, Too long to send, 2 more wait behind it',
         );
         expect(unsentWhy('anything new')).toBe(UNSENT_FALLBACK);
@@ -342,8 +347,9 @@ describe('the sheet’s Unsent rows', () => {
     it('shows the oldest two, then a button to the Unsent page with every row, never scrolling inside the sheet', () => {
         const rows = Array.from({ length: 7 }, (_, index) => index);
         expect(UNSENT_SHOWN).toBe(2);
-        expect(shownUnsent(rows)).toEqual({ shown: rows.slice(0, 2), seeAll: 'See all 7 unsent' });
-        expect(shownUnsent(rows.slice(0, 3))).toEqual({ shown: rows.slice(0, 2), seeAll: 'See all 3 unsent' });
+        expect(shownUnsent(rows).shown).toEqual(rows.slice(0, 2));
+        expect(en(shownUnsent(rows).seeAll)).toBe('See all 7 unsent');
+        expect(en(shownUnsent(rows.slice(0, 3)).seeAll)).toBe('See all 3 unsent');
         expect(shownUnsent(rows.slice(0, 2))).toEqual({ shown: rows.slice(0, 2), seeAll: null });
         expect(shownUnsent([])).toEqual({ shown: [], seeAll: null });
     });

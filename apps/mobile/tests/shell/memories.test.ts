@@ -31,6 +31,7 @@ import {
 } from '../../src/sync/memory-writes';
 import { OUTBOX_COPY } from '../../src/sync/outbox';
 import { overlaysOf } from '../../src/sync/outbox-overlay';
+import { enSaid } from '../helpers/words';
 import { closePhones, open, type Phone, server, type Server } from '../sync/memory-fakes';
 
 // Memories' view model over the fake server's state (tests/sync/memory-fakes.ts),
@@ -228,7 +229,7 @@ describe('a conflicting edit', () => {
         const shown = view(srv, phone);
         expect(shown.memories[0]).toMatchObject({ text: 'Meetings on Tuesdays', pending: 'Couldn’t save' });
         const [problem] = shown.problems;
-        expect(problem).toMatchObject({
+        expect(enSaid(problem)).toMatchObject({
             what: 'Edited memory',
             where: 'Memories',
             text: 'Meetings on Fridays',

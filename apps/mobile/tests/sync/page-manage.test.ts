@@ -32,6 +32,7 @@ import { createPageSaves, PAGE_IDS, PAGE_SAVE_KIND, PAGE_SAVE_REFUSALS, pageSave
 import type { PageMove } from '../../src/sync/page-store';
 import { pageBodyKey } from '../../src/sync/pages';
 import type { ConfirmedChange } from '../../src/sync/snapshot-cache';
+import { en } from '../helpers/words';
 
 import { userDb } from './outbox-fakes';
 
@@ -492,7 +493,7 @@ describe('creating pages', () => {
             known: [],
         });
         await vi.waitFor(() => expect(p.outbox.unsent()).toHaveLength(1), { timeout: 5_000 });
-        expect(unsentWhy(p.outbox.unsent()[0]!.reason)).toBe('Its parent page was deleted');
+        expect(en(unsentWhy(p.outbox.unsent()[0]!.reason))).toBe('Its parent page was deleted');
     });
 
     it('re-keys the editor draft and the last screen once the create resolves, also after a kill', async () => {
@@ -748,7 +749,7 @@ describe('moving and deleting pages', () => {
         await deletePage({ ...p.write, uploads: p.uploads, drafts: p.drafts, spaceId: 's1', pageId: 'p1' });
         await vi.waitFor(() => expect(p.outbox.unsent()).toHaveLength(1), { timeout: 5_000 });
         expect(p.outbox.unsent()[0]!.reason).toBe(PAGE_MANAGE_REFUSALS.newSubpages);
-        expect(unsentWhy(p.outbox.unsent()[0]!.reason)).toBe('This page has new subpages');
+        expect(en(unsentWhy(p.outbox.unsent()[0]!.reason))).toBe('This page has new subpages');
         expect(requests(server, 'DELETE')).toEqual([]);
         await p.outbox.discardUnsent(p.outbox.unsent()[0]!.id);
 
@@ -768,7 +769,7 @@ describe('moving and deleting pages', () => {
             });
             await vi.waitFor(() => expect(p.outbox.unsent()).toHaveLength(1), { timeout: 5_000 });
             expect(p.outbox.unsent()[0]!.reason).toBe(reason);
-            expect(unsentWhy(reason)).not.toBe(unsentWhy('some-unknown-code'));
+            expect(en(unsentWhy(reason))).not.toBe(en(unsentWhy('some-unknown-code')));
             await p.outbox.discardUnsent(p.outbox.unsent()[0]!.id);
         }
 
@@ -989,7 +990,7 @@ describe('folders (CB-426)', () => {
         q.outbox.start();
         await vi.waitFor(() => expect(q.outbox.unsent()).toHaveLength(1), { timeout: 5_000 });
         expect(q.outbox.unsent()[0]!.reason).toBe(PAGE_SAVE_REFUSALS.invalid);
-        expect(unsentWhy(q.outbox.unsent()[0]!.reason)).not.toBe('');
+        expect(en(unsentWhy(q.outbox.unsent()[0]!.reason))).not.toBe('');
         expect(old.pages.get('p1')).toMatchObject({ revision: 3, content: 'Hello' });
     });
 

@@ -44,6 +44,7 @@ import { overlaysOf } from '../../src/sync/outbox-overlay';
 import { SERVER_CLOCK_SLACK_MS } from '../../src/sync/server-clock';
 import { openViewState, type ViewState } from '../../src/sync/view-state';
 import { createNodeSqliteDriver } from '../helpers/node-sqlite-driver';
+import { enSaid } from '../helpers/words';
 
 import { CACHE_KEY } from './helpers';
 import { killAt, turns, userDb } from './outbox-fakes';
@@ -711,10 +712,12 @@ describe('refusals and Edit', () => {
             'issue-invalid',
             'issue-refused',
         ]);
-        const rows = unsentListRows(phone.outbox.unsent(), phone.outbox.holds(), {
-            chatTitle: () => null,
-            resolve: () => null,
-        });
+        const rows = enSaid(
+            unsentListRows(phone.outbox.unsent(), phone.outbox.holds(), {
+                chatTitle: () => null,
+                resolve: () => null,
+            }),
+        );
         expect(rows.map((row) => [row.what, row.where, row.why, row.editable])).toEqual([
             ['New issue', 'Board', 'That run is no longer available', true],
             ['New issue', 'Board', 'It couldn’t be filed as written', true],

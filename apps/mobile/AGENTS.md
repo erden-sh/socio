@@ -1506,17 +1506,21 @@ ported (no Effect), its test's cases as specs:
   flight settles by its own answer, which finds the chat gone too.
 - **The Unsent list** is the account sheet's (`screens/unsent-list.tsx`, rows from
   `src/shell/unsent.ts`): every write in `unsent`, oldest first, with what it was, its chat, why in fixed
-  words (`UNSENT_REASON_COPY`, never the server's text; "You no longer have access" for `gone`) and how
-  many rows it holds back (`holds()`), then Copy (what the person wrote, expo-clipboard) and Discard (asks
-  first, `discardUnsent`), and Edit for a refused filing (FileIssue on it). A row's screen-reader label
-  says its text as one line of at most 200 characters (`labelExcerpt`), never a page's whole body. Page
+  words (`UNSENT_REASON_KEYS`, a key by code, never the server's text; "You no longer have access" for
+  `gone`) and how many rows it holds back (`holds()`), then Copy (what the person wrote, expo-clipboard)
+  and Discard (asks first, `discardUnsent`), and Edit for a refused filing (FileIssue on it). A row's
+  screen-reader label says its text as one line of at most 200 characters (`labelExcerpt`), never a
+  page's whole body. Page
   writes say the page and its Space ("Couldn’t save “Roadmap”" on Engineering, "New page “Plans”", "Move
   “Roadmap”", ...); a save whose page is gone (410, never created, lost access) offers Save as a new page
   (`saveMineAsNewPage` through `useSaveAsNewPage`, the conflict banner's Space picker), and a conflict
   Open page, where its banner settles it. The Account sheet shows the oldest `UNSENT_SHOWN` (2: five
   pushed See all and Sign out off the screen), since it can't scroll inside (above), then "See all N
   unsent", which closes the sheet and opens the `Unsent` page (a page, its root the Screen's ScrollView)
-  with every row. `useUnsent()` (`src/live`, over `src/sync/unsent-store.ts`) reads it; its count badges
+  with every row. Its words are `app.unsent` and the app's or the web's keys where the words and
+  their sense are the same (the page menus' reasons, the frame's buttons; `tests/i18n/unsent.test.ts`);
+  Schedules and the Board still say a reason in English through `unsentWhyEnglish` until their waves.
+  `useUnsent()` (`src/live`, over `src/sync/unsent-store.ts`) reads it; its count badges
   the list, Home's account button and More's Account row (`unsentBadge`). Its store, like the chat's
   `outboxStateStore`, hears nothing while no screen subscribes, so each subscription compares the
   snapshot it handed out with the outbox and tells its listener when they differ.

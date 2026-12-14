@@ -20,7 +20,7 @@ import type { ToneName } from '../theme/theme';
 import { searchEmpty, type SearchEmptyView } from '../ui/search-empty';
 
 import { moduleEntry, moduleNavLine, moduleTitleLine } from './modules';
-import { UNSENT_FALLBACK, UNSENT_REASON_COPY } from './unsent';
+import { unsentWhyEnglish } from './unsent';
 
 // Scheduled & activity and Schedules, the web's ActivityPage, SchedulesPage
 // and SchedulePage on a phone, with no React Native: tests/shell runs them under
@@ -116,7 +116,8 @@ function pendingWords(state: OverlayItem['state'] | null, reason: string | null)
         case 'unconfirmed':
             return OUTBOX_COPY.unconfirmed;
         case 'unsent':
-            return reason === null ? UNSENT_FALLBACK : (UNSENT_REASON_COPY[reason] ?? UNSENT_FALLBACK);
+            // TODO(i18n wave Schedules): say `unsentWhy` here, as the Unsent list does.
+            return unsentWhyEnglish(reason ?? '');
         default:
             return OUTBOX_COPY.waitingToSend;
     }

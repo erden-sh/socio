@@ -23,6 +23,7 @@ import {
 import { ISSUE_IDS } from '../../src/sync/local-ids';
 import { type Outbox, type OutboxKind, openOutbox, UNSENT_GONE } from '../../src/sync/outbox';
 import { overlaysOf } from '../../src/sync/outbox-overlay';
+import { enSaid } from '../helpers/words';
 
 import { turns, userDb } from './outbox-fakes';
 
@@ -384,10 +385,12 @@ describe('editing an issue’s fields', () => {
         expect(second!.reason).toBe(ISSUE_EDIT_REFUSALS.conflict);
         // The screen shows theirs beside the two buttons.
         expect(phone.held.get('41')!.issue.priority).toBe('low');
-        const rows = unsentListRows(phone.outbox.unsent(), phone.outbox.holds(), {
-            chatTitle: () => null,
-            resolve: () => null,
-        });
+        const rows = enSaid(
+            unsentListRows(phone.outbox.unsent(), phone.outbox.holds(), {
+                chatTitle: () => null,
+                resolve: () => null,
+            }),
+        );
         expect(rows.map((row) => [row.what, row.where, row.why, row.text])).toEqual([
             ['Issue edit', 'CB-41', 'Couldn’t save: someone changed it first', null],
             ['Issue edit', 'CB-42', 'Couldn’t save: someone changed it first', 'Mine'],
@@ -429,10 +432,12 @@ describe('editing an issue’s fields', () => {
         await phone.until(() => true);
         const [refused] = phone.outbox.unsent();
         expect(refused!.reason).toBe(ISSUE_EDIT_REFUSALS.forbidden);
-        const [row] = unsentListRows(phone.outbox.unsent(), phone.outbox.holds(), {
-            chatTitle: () => null,
-            resolve: () => null,
-        });
+        const [row] = enSaid(
+            unsentListRows(phone.outbox.unsent(), phone.outbox.holds(), {
+                chatTitle: () => null,
+                resolve: () => null,
+            }),
+        );
         expect([row!.why, row!.holding]).toEqual(['You can’t change this', '1 more waits behind it']);
         expect(await phone.outbox.discardUnsent(refused!.id)).not.toBeNull();
         await phone.until(idle(phone));

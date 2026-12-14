@@ -13,7 +13,7 @@
     "invites.label": "What a screen reader says for an invitation's row: {{title}} is the room's name, {{line}} who invited you and how many are in it.",
     "invites.opens": "What a screen reader adds after an invitation's row: tapping it shows the invitation, with Join and Decline.",
     "pages.title": "Heading at the top of the Spaces tab over pages someone else changed while your own edits to them were waiting to be sent.",
-    "pages.some-space": "Stands in for the name of a Space (a shared folder of pages) that this phone doesn't list.",
+    "pages.some-space": "Stands in for the name of a Space (a shared folder of pages) that this phone doesn't list. The Unsent list says it too, where a refused page change was going.",
     "pages.line": "Under a changed page's title, when several of your versions of it wait: {{space}} is the Space's name and {{count}} how many of your versions wait (always 2 or more). \"·\" separates the two parts.",
     "pages.label": "What a screen reader says for a page someone else changed while your edits waited: {{title}} is the page's title and {{space}} its Space's name. The \"versions\" form adds how many of your versions wait ({{count}}, always 2 or more). Lowercase after the commas.",
     "pages.opens": "What a screen reader adds after a changed page's row: tapping it opens the page, where you choose which version to keep."

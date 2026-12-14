@@ -23,6 +23,7 @@ import {
     shownMemories,
 } from '../../src/sync/memory-writes';
 import { overlaysOf } from '../../src/sync/outbox-overlay';
+import { enSaid } from '../helpers/words';
 
 import { closePhones, open, type Phone, type Server, server } from './memory-fakes';
 import { turns } from './outbox-fakes';
@@ -144,10 +145,12 @@ describe('adding a memory', () => {
         srv.script('POST memories', { status: 400 });
         await add(phone, srv, 'Refused');
         await phone.until(() => phone.outbox.unsent().length === 1);
-        const [row] = unsentListRows(phone.outbox.unsent(), phone.outbox.holds(), {
-            chatTitle: () => null,
-            resolve: () => null,
-        });
+        const [row] = enSaid(
+            unsentListRows(phone.outbox.unsent(), phone.outbox.holds(), {
+                chatTitle: () => null,
+                resolve: () => null,
+            }),
+        );
         expect(row).toMatchObject({
             what: 'New memory',
             where: 'Memories',
@@ -271,7 +274,7 @@ describe('editing a memory', () => {
             shareable: true,
             base: { text: 'Before', shareable: false },
         });
-        const [row] = unsentListRows(phone.outbox.unsent(), [], { chatTitle: () => null, resolve: () => null });
+        const [row] = enSaid(unsentListRows(phone.outbox.unsent(), [], { chatTitle: () => null, resolve: () => null }));
         expect(row!.text).toContain('Mine');
         await keepMine(phone.outbox, { id: refused!.id, current: srv.items.get(item.id)!, newId });
         await phone.until(() => empty(phone) && phone.outbox.unsent().length === 0);
@@ -427,7 +430,7 @@ describe('the profile', () => {
         await saveProfile(phone.outbox, { fields: { name: 'Sammy' }, base: shown, newId });
         await phone.until(() => phone.outbox.unsent().length === 1);
         expect(phone.outbox.unsent()[0]!.reason).toBe(MEMORY_REASON.conflict);
-        const [row] = unsentListRows(phone.outbox.unsent(), [], { chatTitle: () => null, resolve: () => null });
+        const [row] = enSaid(unsentListRows(phone.outbox.unsent(), [], { chatTitle: () => null, resolve: () => null }));
         expect(row).toMatchObject({ what: 'Profile', where: 'Your profile', text: 'Preferred name: Sammy' });
         await keepMine(phone.outbox, { id: phone.outbox.unsent()[0]!.id, current: srv.profile, newId });
         await phone.until(() => empty(phone) && phone.outbox.unsent().length === 0);

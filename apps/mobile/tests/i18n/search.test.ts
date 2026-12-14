@@ -712,9 +712,10 @@ describe('the source', () => {
         }
         const chatList = readFileSync(join(src, 'shell/chat-list.ts'), 'utf8');
         expect(chatList).not.toMatch(/readonly title: string;/);
-        // The Unsent list still says the English "New chat" until its wave; a socio's page says the line.
+        // A socio's page and the Unsent list say the line: the English twin is gone.
         expect(chatList).not.toContain('TODO(i18n wave socio page)');
-        expect(chatList).toContain('TODO(i18n wave Unsent list): say UNTITLED_CHAT_LINE in unsent.ts');
+        expect(chatList).not.toContain('TODO(i18n wave Unsent list)');
+        expect(chatList).not.toMatch(/export const UNTITLED_CHAT = /);
         expect(readFileSync(join(src, 'navigation/tabs.ts'), 'utf8')).not.toContain('moduleNavLabel');
         const screen = readFileSync(join(src, 'screens/search.tsx'), 'utf8');
         expect(screen).toContain('label={say(item.socio.stateLine)}');

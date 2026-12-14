@@ -94,7 +94,7 @@ const VERSION = 1;
 /** The `ids` map's kind for an added memory's server id. */
 export const MEMORY_IDS = 'memory';
 
-/** The reasons these rows carry after a refusal (`UNSENT_REASON_COPY` words them). */
+/** The reasons these rows carry after a refusal (`UNSENT_REASON_KEYS` words them). */
 export const MEMORY_REASON = {
     /** The memory was deleted (or isn't the person's). */
     gone: 'memory-gone',

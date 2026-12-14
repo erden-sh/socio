@@ -2,7 +2,7 @@ import { ISSUE_CREATE_KIND, type PendingIssue } from '../sync/issue-create';
 import { type HoldGroup, OUTBOX_COPY } from '../sync/outbox';
 import type { OverlayItem, OverlayState } from '../sync/outbox-overlay';
 
-import { unsentWhy } from './unsent';
+import { unsentWhyEnglish } from './unsent';
 
 // Filings not yet numbered on the board: the `issue-create` kind's overlays,
 // as rows at the top of Triage, newest first, each keyed by its local key
@@ -45,7 +45,8 @@ function wordsOf(item: OverlayItem): string {
         case 'unconfirmed':
             return OUTBOX_COPY.unconfirmed;
         case 'unsent':
-            return `${NOT_SENT}: ${unsentWhy(item.reason ?? '')}`;
+            // TODO(i18n wave Board): say `unsentWhy` here, as the Unsent list does.
+            return `${NOT_SENT}: ${unsentWhyEnglish(item.reason ?? '')}`;
         default:
             return OUTBOX_COPY.waitingToSend;
     }

@@ -527,6 +527,7 @@ const PROBLEM_LABELS: Readonly<Record<ProblemAction, string>> = {
 /** What the server refused on Memories or the profile, in place: why, and what the person can do. */
 function Problems({ problems }: { problems: readonly MemoryProblem[] }) {
     const { outbox } = useWorkspaceScope();
+    const say = useSay();
     if (problems.length === 0) {
         return null;
     }
@@ -562,13 +563,17 @@ function Problems({ problems }: { problems: readonly MemoryProblem[] }) {
         <View className="gap-2" testID="memory-problems">
             {problems.map((problem) => (
                 <View key={problem.id} className="gap-2 rounded-xl border border-destructive/40 bg-card p-4">
-                    <View accessible accessibilityLabel={problem.accessibilityLabel} className="gap-1">
+                    <View
+                        accessible
+                        accessibilityLabel={problem.accessibilityLabel.map(say).join(', ')}
+                        className="gap-1"
+                    >
                         <Text variant="footnote" tone="muted">
-                            {`${problem.what} · ${problem.where}`}
+                            {`${say(problem.what)} · ${say(problem.where)}`}
                         </Text>
                         {problem.text === null ? null : <Text numberOfLines={4}>{problem.text}</Text>}
                         <Text variant="footnote" tone="destructive">
-                            {problem.why}
+                            {say(problem.why)}
                         </Text>
                     </View>
                     <View className="flex-row flex-wrap justify-end gap-2">
