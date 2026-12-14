@@ -8,6 +8,7 @@ import { embedCardMarkdown } from '@socio/shared/embed-card';
 import type { Page, PageSummary } from '@socio/shared/pages/page-library';
 
 import { IMAGE_LABEL } from '../../src/chat/markdown';
+import type { Words } from '../../src/i18n/words';
 import {
     cellText,
     pageLink,
@@ -20,6 +21,7 @@ import {
     VIEW_ROWS_SHOWN,
 } from '../../src/shell/page-reader';
 import { UNTITLED_PAGE } from '../../src/shell/space-library';
+import { en, enView } from '../helpers/words';
 
 // Reading a page: its body cut into safe Markdown and the blocks the
 // web draws from fences, links to pages opening in the app, and what the
@@ -203,14 +205,16 @@ describe('what the reader shows', () => {
 
     it('has the parents, the subpages and the body', () => {
         const view = pageView(list, 's1', 'mid', body(mid, '# People'));
-        expect(view).toMatchObject({
+        expect(enView(view)).toMatchObject({
             title: 'People',
             content: '# People',
             ancestors: [{ id: 'root', title: 'Handbook' }],
             children: [{ id: 'leaf', title: UNTITLED_PAGE }],
             coverId: null,
         });
-        expect(view?.edited).toMatch(/^Edited Nov 8$/);
+        // Noon on Nov 8 in UTC; the day is the phone's zone's (Nov 9 in Kiritimati).
+        const day = new Date(Date.UTC(2026, 10, 8, 12)).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+        expect(en(view?.edited ?? null)).toBe(`Edited ${day}`);
     });
 
     it("shows a save still waiting on the phone over the server's body", () => {
@@ -256,23 +260,25 @@ describe('a dataset view’s result', () => {
 
     it('says how many rows show', () => {
         expect(viewRowsNote({ ...result, rows: result.rows.slice(0, 3) })).toBeNull();
-        expect(viewRowsNote(result)).toBe(`Showing ${VIEW_ROWS_SHOWN} of 30 rows.`);
-        expect(viewRowsNote({ ...result, truncated: true })).toContain('views stop at 1000 rows');
+        expect(en(viewRowsNote(result))).toBe(`Showing ${VIEW_ROWS_SHOWN} of 30 rows.`);
+        expect(en(viewRowsNote({ ...result, truncated: true }))).toBe(
+            `Showing ${VIEW_ROWS_SHOWN} of the first 30 rows: views stop at 1,000 rows (or 256 KB).`,
+        );
         expect(cellText(null)).toBe('null');
-        expect(cellText({ $blob: 'x' })).toBe('Binary data');
+        expect(en(cellText({ $blob: 'x' }))).toBe('Binary data');
     });
 
     it('charts as a reply’s chart, or says why it can’t', () => {
         const chart = viewChart(result, { display: 'line', title: 'Totals' }, 'Sales');
-        expect(typeof chart === 'object' && chart).toMatchObject({
+        expect('key' in chart || enView(chart)).toMatchObject({
             kind: 'line',
             title: 'Totals',
             xLabel: 'month',
             yLabel: 'total',
         });
-        expect(typeof chart === 'object' && chart.points).toHaveLength(30);
-        expect(viewChart(result, { display: 'bar', x: 'week' }, 'Sales')).toContain('no column “week”');
-        expect(viewChart({ columns: ['a'], rows: [['x']] }, { display: 'bar' }, 'Sales')).toBe(
+        expect('key' in chart || chart.points).toHaveLength(30);
+        expect(en(viewChart(result, { display: 'bar', x: 'week' }, 'Sales') as Words)).toContain('no column “week”');
+        expect(en(viewChart({ columns: ['a'], rows: [['x']] }, { display: 'bar' }, 'Sales') as Words)).toBe(
             'The query has no column of numbers to chart.',
         );
     });

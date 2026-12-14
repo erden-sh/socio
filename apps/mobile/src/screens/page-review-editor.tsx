@@ -4,6 +4,8 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { parsePageReviewArgs } from '@socio/shared/pages/page-review';
 
 import { chatSource } from '../chat/chat-source';
+import { REVIEW_GONE } from '../chat/page-review';
+import { useSay } from '../i18n/use-t';
 import { useHasWorkspaceScope, useWorkspaceScope } from '../live';
 import { reviewDraft } from '../sync/chat-drafts';
 import { callArgs } from '../sync/page-review';
@@ -27,6 +29,7 @@ export function PageReviewEditorScreen({ route }: StaticScreenProps<{ chat: stri
 
 function ReviewEditor({ chat, call, dot }: { chat: string; call: string; dot: string }) {
     const scope = useWorkspaceScope();
+    const say = useSay();
     const [source] = useState(() => chatSource(scope.histories.history(chat), scope.follows.follow(chat)));
     useEffect(() => source.history.use(), [source]);
     const snapshot = useSyncExternalStore(source.subscribe, source.get);
@@ -38,7 +41,8 @@ function ReviewEditor({ chat, call, dot }: { chat: string; call: string; dot: st
     const draft = toolCall === undefined ? null : parsePageReviewArgs(callArgs(toolCall));
     if (draft === null || !draft.success) {
         // Edit is offered only for a draft that reads, so this is a chat that changed meanwhile.
-        return <Waiting title={EDIT_REVIEW_DRAFT} line="This review isn’t in the chat any more." />;
+        // The editor's title stays its own (the page editor's wave); the line is the review's.
+        return <Waiting title={EDIT_REVIEW_DRAFT} line={say(REVIEW_GONE)} />;
     }
     const start = reviewEditStart(scope.reviewDrafts.stored(key), draft.data);
     return <Editor target={{ kind: 'review', chat, call, dot }} open={() => scope.reviewDrafts.open(key, start)} />;

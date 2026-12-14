@@ -4,12 +4,12 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { chatMenu } from '../../src/chat/chat-header';
-import { ARCHIVE, COPY, DELETE, messageMenu, RENAME, saidMenu, SHARE } from '../../src/chat/long-press';
+import { ARCHIVE, COPY, messageMenu, RENAME, saidMenu, SHARE } from '../../src/chat/long-press';
 import { REACTION_WORDS } from '../../src/chat/reactions';
 import { DISCARD_DRAFT, KEEP_DRAFT } from '../../src/shell/file-issue';
 import { chosenAction, MENU_SYMBOLS, nativeMenuItems } from '../../src/shell/native-menu';
 import { DISCARD_SPACE, newSpaceAsks } from '../../src/shell/new-space';
-import { CHANGE_COVER, MOVE, REMOVE_COVER, SET_COVER } from '../../src/shell/page-menus';
+import { CHANGE_COVER, DELETE, MOVE, REMOVE_COVER, SET_COVER } from '../../src/shell/page-menus';
 import { en } from '../helpers/words';
 
 // CB-421 (the owner's 2026-11-18 rule: each platform's own components): every
@@ -22,7 +22,7 @@ const read = (file: string) => readFileSync(join(SRC, file), 'utf8');
 
 describe('the native menu items', () => {
     it('carry SF Symbols on iOS and none on Android, red when destructive, dimmed when disabled', () => {
-        const items = [...saidMenu([COPY, { ...SHARE, disabled: true }], en), DELETE];
+        const items = saidMenu([COPY, { ...SHARE, disabled: true }, DELETE], en);
         // Each symbol has its color: MenuView tints one without a color clear on the new architecture.
         const colors = { icon: '#111111', destructive: '#dd0000' };
         expect(nativeMenuItems(items, 'ios', colors)).toEqual([

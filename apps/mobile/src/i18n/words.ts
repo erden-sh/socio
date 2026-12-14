@@ -271,6 +271,61 @@ export function webComposer(key: string): Words {
     return { key: `${WEB_COMPOSER}:${key}` };
 }
 
+/**
+ * The app's Pages namespace: a page as the reader shows it (its bar, its blocks, its subpages), a
+ * Space's page menus (New page, Move, the cover's, Delete) and what the workspace refused of them, a
+ * page's conflict banner and its diff sheet, and a page review's card and sheet.
+ */
+export const PAGES = 'app.pages';
+
+/** A Pages line: `key` in PAGES. */
+export function pages(key: string, values?: Words['values']): Words {
+    return values === undefined ? { key: `${PAGES}:${key}` } : { key: `${PAGES}:${key}`, values };
+}
+
+/**
+ * The web's page view namespace (`pages`): its folder contents, parent and child pages, the missing
+ * page's words, Turn into folder, the cover's and the page chat's, which the phone's reader says too.
+ */
+export const WEB_PAGES = 'pages';
+
+/** A web page view line: `key` in WEB_PAGES (`folder.contents`, `hierarchy.children`). */
+export function webPages(key: string, values?: Words['values']): Words {
+    return values === undefined ? { key: `${WEB_PAGES}:${key}` } : { key: `${WEB_PAGES}:${key}`, values };
+}
+
+/** The web's page dialogs' namespace (`pages.dialogs`): Delete's, Move's and New folder's words. */
+export const PAGE_DIALOGS = 'pages.dialogs';
+
+/** A web page dialog line: `key` in PAGE_DIALOGS (`delete.title`, `move.none`). */
+export function pageDialogs(key: string, values?: Words['values']): Words {
+    return values === undefined ? { key: `${PAGE_DIALOGS}:${key}` } : { key: `${PAGE_DIALOGS}:${key}`, values };
+}
+
+/** The web's page review card's namespace (`pages.review`): where a review stands, as the web says it. */
+export const PAGE_REVIEW = 'pages.review';
+
+/** A web page review line: `key` in PAGE_REVIEW (`phase.ready.title`, `hint.checking`). */
+export function pageReview(key: string, values?: Words['values']): Words {
+    return values === undefined ? { key: `${PAGE_REVIEW}:${key}` } : { key: `${PAGE_REVIEW}:${key}`, values };
+}
+
+/** The web's page editor's namespace (`pages.editor`): a dataset view block's title. */
+export const PAGE_EDITOR = 'pages.editor';
+
+/** A web page editor line: `key` in PAGE_EDITOR (`view.title`). */
+export function pageEditor(key: string): Words {
+    return { key: `${PAGE_EDITOR}:${key}` };
+}
+
+/** The web's conversation namespace (`chat`): the strip naming a page chat's page ("Working on …"). */
+export const WEB_CHAT = 'chat';
+
+/** A web conversation line: `key` in WEB_CHAT (`page-context`). */
+export function webChat(key: string, values?: Words['values']): Words {
+    return values === undefined ? { key: `${WEB_CHAT}:${key}` } : { key: `${WEB_CHAT}:${key}`, values };
+}
+
 /** A `t`, as the hook gives it (or an instance's, in tests). */
 export type Translate = (key: string, options?: Record<string, unknown>) => string;
 

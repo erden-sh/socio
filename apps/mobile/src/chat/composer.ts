@@ -78,9 +78,7 @@ export function composerInputHeight(platform: string, text: string): number | un
 }
 export const NOT_SENT = line('composer.not-sent');
 export const UNCONFIRMED = line('composer.unconfirmed');
-/** A page review's note in English until the page review's wave; a bubble says `NO_ACCESS_LINE`. */
-// TODO(i18n wave page review): drop this English twin once page-review.ts says NO_ACCESS_LINE.
-export const NO_ACCESS = 'You no longer have access';
+/** Under a message, and a page review's refusal, when the person lost access. */
 export const NO_ACCESS_LINE = line('composer.no-access');
 export const STOP_FAILED = line('composer.stop-failed');
 export const SEND_FAILED = line('composer.send-failed');

@@ -35,6 +35,7 @@ import {
     pendingPageText,
 } from '../../src/sync/page-save';
 import { pageBodyKey } from '../../src/sync/pages';
+import { en } from '../helpers/words';
 
 import { userDb } from './outbox-fakes';
 
@@ -296,7 +297,7 @@ describe('page merges and conflicts', () => {
                 after: { title: 'Roadmap', content: merged },
             });
             const shown = mergeChangeLines(change!).filter((row) => row.kind !== 'same');
-            expect(shown.map((row) => [row.kind, row.text, row.label])).toEqual([
+            expect(shown.map((row) => [row.kind, en(row.text), en(row.label)])).toEqual([
                 ['removed', LINES[2], 'Before'],
                 ['added', `${LINES[2]} in May`, 'Changed elsewhere'],
             ]);

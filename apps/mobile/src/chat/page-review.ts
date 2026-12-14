@@ -1,3 +1,4 @@
+import { PAGE_CONTENT_MAX, PAGE_TITLE_MAX, pageDraftError } from '@socio/shared/pages/page-draft';
 import type { ReviewedPage } from '@socio/shared/pages/page-library';
 import {
     draftProblem,
@@ -8,15 +9,16 @@ import {
 } from '@socio/shared/pages/page-review';
 import { simpleHtmlToMarkdown } from '@socio/shared/text/simple-html';
 
+import { type Line, pageReview, pages, webPages, type Words } from '../i18n/words';
 import type { AuthedFetch } from '../net/authed-fetch';
 import { readJson } from '../net/read-body';
 import type { OverlayItem } from '../sync/outbox-overlay';
 import type { EditorText } from '../sync/page-drafts';
 import { type PageReviewOverlay, reviewedPagePath } from '../sync/page-review';
-import { reviewEditsError } from '../sync/review-edits';
 
 import type { Card } from './cards';
-import { NO_ACCESS } from './composer';
+import { NO_ACCESS_LINE } from './composer';
+import { ACTIONS } from './long-press';
 
 // The page review's words: its card in the transcript and its sheet, the
 // web's PageReviewCard's states with Save and Skip, and Edit.
@@ -39,37 +41,52 @@ import { NO_ACCESS } from './composer';
 //   draft, keeps the edits with Copy and "Save as a new page"; so does one
 //   saved elsewhere from the socio's draft, whose Continue answers with that
 //   page and doesn't send the edits.
+// Every line is a key (words.ts): the web's review card's (`pages.review`) where the phone says what
+// the web says (a phase's title, its hints, Untitled draft, Saving…), the phone's own of `app.pages`
+// (`review.*`), and the shared buttons. The draft's title and text are data.
 // No React Native here: tests/chat runs it under Node.
 
 export type PageReviewCard = Extract<Card, { kind: 'page-review' }>;
 
-export const REVIEW_READY = 'Ready for your review';
-export const REVIEW_SAVED = 'Saved to your Space';
-export const REVIEW_ENDED = 'Review ended';
-export const REVIEW_NOT_SAVED = 'No page was saved.';
-export const REVIEW_NOTHING_YET = 'Nothing is saved until you choose Save.';
-export const REVIEW_ON_ITS_WAY = 'Draft on its way';
-export const REVIEW_CHECKING = 'Checking whether this draft was already saved.';
-export const REVIEW_CONFLICT = 'This review was saved with a different draft. Skip it, and ask for a new review.';
-export const REVIEW_DELETED = 'The page saved from this review was deleted.';
-export const REVIEW_EDITED = 'You edited this draft. Save keeps your version.';
-export const REVIEW_EDITS_KEPT =
-    'This review was decided elsewhere. Your edits are still on this phone: copy them, or save them as a new page.';
-export const EDIT_DRAFT = 'Edit';
-export const DISCARD_EDITS = 'Discard edits';
+const line = (key: string, values?: Words['values']): Words => pages(`review.${key}`, values);
+
+export const REVIEW_READY = pageReview('phase.ready.title');
+export const REVIEW_SAVED = pageReview('phase.saved.title');
+export const REVIEW_ENDED = pageReview('phase.ended.title');
+export const REVIEW_NOT_SAVED = pageReview('hint.not-saved');
+export const REVIEW_NOTHING_YET = line('nothing-yet');
+export const REVIEW_ON_ITS_WAY = pageReview('phase.waiting.title');
+export const REVIEW_CHECKING = pageReview('hint.checking');
+export const REVIEW_CONFLICT = line('conflict');
+export const REVIEW_DELETED = pageReview('hint.deleted');
+export const REVIEW_EDITED = line('edited');
+export const REVIEW_EDITS_KEPT = line('edits-kept');
+export const REVIEW_CHANGED = pageReview('phase.conflict.title');
+export const REVIEW_SAVED_DELETED = pageReview('phase.deleted.title');
+export const REVIEW_INVALID = pageReview('phase.invalid.title');
+export const UNTITLED_DRAFT = pageReview('untitled');
+export const EDIT_DRAFT = line('edit');
+export const SKIP = line('skip');
+export const CONTINUE = line('continue');
+export const DISCARD_EDITS = line('discard-edits');
+/** Edits decided elsewhere: saved as a new page (the conflict banner's Space picker), or copied. */
+export const SAVE_EDITS_AS_NEW = line('save-as-new');
+/** The sheet's lines when its review left the chat, and when saving the edits as a new page failed. */
+export const REVIEW_GONE = line('gone');
+export const EDITS_FAILED = { title: pages('failed'), message: line('edits-failed') } as const;
 
 /** A confirm before the person's edits go: the title, the line and the destructive button. */
 export interface EditsConfirm {
-    readonly title: string;
-    readonly message: string;
-    readonly action: string;
+    readonly title: Words;
+    readonly message: Words;
+    readonly action: Words;
 }
 
 /** Discard edits asks first. */
 export const DISCARD_EDITS_CONFIRM: EditsConfirm = {
-    title: 'Discard your edits?',
-    message: 'The review goes back to the socio’s draft.',
-    action: 'Discard',
+    title: line('discard-confirm.title'),
+    message: line('discard-confirm.message'),
+    action: ACTIONS.discard,
 };
 
 /**
@@ -79,7 +96,7 @@ export const DISCARD_EDITS_CONFIRM: EditsConfirm = {
  */
 export const SKIP_EDITS_CONFIRM: EditsConfirm = {
     title: DISCARD_EDITS_CONFIRM.title,
-    message: 'The review is skipped: no page is saved, and your version of this draft is removed from this phone.',
+    message: line('skip-confirm'),
     action: DISCARD_EDITS_CONFIRM.action,
 };
 
@@ -93,34 +110,45 @@ export function skipConfirm(edits: EditorText | null): EditsConfirm | null {
 }
 
 /** What a refused decision says, by its reason (never the server's text). */
-export function refusalLine(reason: string | null): string {
+export function refusalLine(reason: string | null): Words {
     switch (reason) {
         case 'conflict':
             return REVIEW_CONFLICT;
         case 'deleted':
             return REVIEW_DELETED;
         case 'invalid-draft':
-            return 'This draft can’t be saved as sent.';
+            return line('invalid-short');
         case 'gone':
-            return NO_ACCESS;
+            return NO_ACCESS_LINE;
         default:
-            return 'Not sent. Try again, or skip it.';
+            return line('not-sent');
     }
+}
+
+/**
+ * Why the edits can't be saved from this review (sync/review-edits.ts's `reviewEditsError`, said as
+ * a key): over the web's limits in the web's words, or no text left; undefined when they can.
+ */
+export function reviewEditsLine(edits: EditorText): Words | undefined {
+    if (pageDraftError({ title: edits.title, content: edits.content, parentId: null }) !== undefined) {
+        return webPages('document.save-errors.invalid', { title: PAGE_TITLE_MAX, content: PAGE_CONTENT_MAX });
+    }
+    return edits.content.trim() === '' ? line('empty') : undefined;
 }
 
 /** The draft's title and Markdown as shown: the person's edits when there are some, else the socio's draft. */
 export function reviewDraftShown(
     args: unknown,
     edits: EditorText | null = null,
-): { readonly title: string; readonly content: string } {
+): { readonly title: Line; readonly content: string } {
     if (edits !== null) {
-        return { title: edits.title.trim() || 'Untitled draft', content: edits.content };
+        return { title: edits.title.trim() || UNTITLED_DRAFT, content: edits.content };
     }
     const draft = parsePageReviewArgs(args);
     const value = (draft.success ? draft.data : (args ?? {})) as Record<string, unknown>;
     const title = typeof value.title === 'string' ? value.title.trim() : '';
     const content = typeof value.content === 'string' ? value.content : '';
-    return { title: title || 'Untitled draft', content: simpleHtmlToMarkdown(content) };
+    return { title: title || UNTITLED_DRAFT, content: simpleHtmlToMarkdown(content) };
 }
 
 /** The decision row laid over a review (the outbox's overlay of `PAGE_REVIEW_VIEW`), if any. */
@@ -129,8 +157,8 @@ export function reviewDecision(overlays: readonly OverlayItem[], toolCallId: str
 }
 
 export interface ReviewCardView {
-    readonly heading: string;
-    readonly note: string | null;
+    readonly heading: Words;
+    readonly note: Words | null;
     /** `review` opens the sheet; `open-page` the saved page on the web. */
     readonly action: { readonly kind: 'review' } | { readonly kind: 'open-page'; readonly href: string } | null;
     /** The person decides now: the card is drawn in the primary tone. */
@@ -147,7 +175,7 @@ export function reviewCardView(
     card: PageReviewCard,
     { open, stored, decision }: { open: boolean; stored: boolean; decision: OverlayItem | undefined },
 ): ReviewCardView {
-    const view = (heading: string, note: string | null, action: ReviewCardView['action'] = null) => ({
+    const view = (heading: Words, note: Words | null, action: ReviewCardView['action'] = null) => ({
         heading,
         note,
         action,
@@ -170,7 +198,7 @@ export function reviewCardView(
         switch (decision.state) {
             case 'unsent':
                 return {
-                    heading: approved ? 'Couldn’t save this page' : 'Couldn’t skip this review',
+                    heading: approved ? line('save-failed') : line('skip-failed'),
                     note: refusalLine(decision.reason),
                     action: { kind: 'review' },
                     waiting: false,
@@ -179,7 +207,7 @@ export function reviewCardView(
             case 'sent':
                 return approved ? view(REVIEW_SAVED, null) : view(REVIEW_ENDED, REVIEW_NOT_SAVED);
             default:
-                return view(approved ? 'Saving…' : 'Skipping…', null);
+                return view(approved ? pageReview('saving') : line('skipping'), null);
         }
     }
     if (open) {
@@ -205,11 +233,11 @@ export type ReviewReceipt =
     | { readonly kind: 'deleted' };
 
 export interface ReviewSheetView {
-    readonly heading: string;
+    readonly heading: Words;
     /** Lines under the draft: why Save isn't offered, a refusal, the receipt check. */
-    readonly lines: readonly { readonly text: string; readonly problem: boolean }[];
+    readonly lines: readonly { readonly text: Words; readonly problem: boolean }[];
     /** Save's label ("Save", or "Continue" for a review already saved), or null when not offered. */
-    readonly save: string | null;
+    readonly save: Words | null;
     readonly skip: boolean;
     /** The saved page's path, for "Open page". */
     readonly page: string | null;
@@ -268,7 +296,7 @@ export function reviewSheetView(
             ...(keep ? kept : none),
         };
     }
-    const lines: { text: string; problem: boolean }[] = [];
+    const lines: { text: Words; problem: boolean }[] = [];
     if (refused) {
         lines.push({ text: refusalLine(decision.reason), problem: true });
     }
@@ -276,7 +304,7 @@ export function reviewSheetView(
     if (receipt.kind === 'saved') {
         if (!matchesReviewedDraft(receipt.page, card.args) && !holdsEdits(receipt.page, edits)) {
             lines.push({ text: REVIEW_CONFLICT, problem: true });
-            return { heading: 'Review changed', lines, save: null, skip: true, page: null, ...kept };
+            return { heading: REVIEW_CHANGED, lines, save: null, skip: true, page: null, ...kept };
         }
         // Saved with these edits: Continue sends them (edited: true) and they go.
         // Saved elsewhere from the socio's draft (or an older receipt with no
@@ -288,7 +316,7 @@ export function reviewSheetView(
         return {
             heading: REVIEW_SAVED,
             lines,
-            save: 'Continue',
+            save: CONTINUE,
             skip: false,
             page: reviewedPagePath(receipt.page.spaceId, receipt.page.id),
             ...(holds ? { ...none, sendEdits: true } : kept),
@@ -296,20 +324,18 @@ export function reviewSheetView(
     }
     if (receipt.kind === 'deleted') {
         lines.push({ text: REVIEW_DELETED, problem: true });
-        return { heading: 'Saved, then deleted', lines, save: null, skip: true, page: null, ...kept };
+        return { heading: REVIEW_SAVED_DELETED, lines, save: null, skip: true, page: null, ...kept };
     }
     if (!draft.success) {
-        lines.push({
-            text: `This draft can’t be saved as sent (${draftProblem(draft.error)}). Skip sends it back to be fixed.`,
-            problem: true,
-        });
-        return { heading: 'Draft needs fixing', lines, save: null, skip: true, page: null, ...none };
+        // The problem is shared's technical description (a field and its rule), as the web's card says it.
+        lines.push({ text: line('invalid', { problem: draftProblem(draft.error) }), problem: true });
+        return { heading: REVIEW_INVALID, lines, save: null, skip: true, page: null, ...none };
     }
     if (refused && decision.reason === 'conflict' && edited) {
         // Saved elsewhere from another draft: these edits can't go to this review.
         return { heading: cardView.heading, lines, save: null, skip: true, page: null, ...kept };
     }
-    const problem = edits === null ? undefined : reviewEditsError(edits);
+    const problem = edits === null ? undefined : reviewEditsLine(edits);
     if (problem !== undefined) {
         lines.push({ text: problem, problem: true });
     } else if (receipt.kind === 'checking') {
@@ -322,7 +348,7 @@ export function reviewSheetView(
     return {
         heading: refused ? cardView.heading : REVIEW_READY,
         lines,
-        save: problem === undefined ? 'Save' : null,
+        save: problem === undefined ? ACTIONS.save : null,
         skip: true,
         page: null,
         edit: true,

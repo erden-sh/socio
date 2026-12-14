@@ -56,20 +56,12 @@ export const RENAME: LineAction = { name: 'rename', label: line('manage.rename')
 export const ARCHIVE: LineAction = { name: 'archive', label: line('manage.archive') };
 export const CHAT_DELETE: LineAction = { name: 'delete', label: line('manage.delete'), destructive: true };
 
-/**
- * The page menus' Delete, Cancel and Undo in English (screens/page-menus.tsx, shell/page-menus.ts,
- * page-conflict.tsx, dataset-move.tsx) until their waves; the chat's say `CHAT_DELETE` and `ACTIONS`.
- */
-// TODO(i18n wave page menus): drop DELETE, CANCEL and UNDO once the page menus, a page's conflict and a dataset's Move say ACTIONS.
-export const DELETE: MenuAction = { name: 'delete', label: 'Delete', destructive: true };
-export const CANCEL = 'Cancel';
-export const UNDO = 'Undo';
-
 /** The shared buttons of the menus, prompts, toasts and notices (action-menu.tsx), as `app.shell` keys. */
 export const ACTIONS = {
     cancel: shell('actions.cancel'),
     save: shell('actions.save'),
     undo: shell('actions.undo'),
+    delete: shell('actions.delete'),
     retry: shell('actions.retry'),
     discard: shell('actions.discard'),
     copy: shell('actions.copy'),
@@ -220,7 +212,7 @@ export const REACTION_NOT_SAVED = line('manage.not-saved.reaction');
 export interface NotSaved {
     /** The unsent write's id. */
     readonly id: string;
-    /** What it says: a chat's a line of `app.chat`; a page's English until the page menus' wave. */
+    /** What it says: a chat's a line of `app.chat`, a page's of `app.pages`. */
     readonly text: Line;
 }
 

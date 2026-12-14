@@ -31,6 +31,7 @@ import {
 import type { AuthedFetch } from '../../src/net/authed-fetch';
 import { NetworkError } from '../../src/net/errors';
 import type { OverlayItem } from '../../src/sync/outbox-overlay';
+import { en, enView } from '../helpers/words';
 
 // The page review's card and sheet (Save and Skip, no editing): what each says
 // and offers, under Node.
@@ -61,6 +62,12 @@ const page = (draft = DRAFT) =>
         reviewDraft: draft,
     }) as never;
 
+/** The views in en-US words, as the screens say them. */
+type SaidSheet = { readonly lines: readonly { readonly text: string; readonly problem: boolean }[] };
+const cardView = (...args: Parameters<typeof reviewCardView>) => enView(reviewCardView(...args));
+const sheetView = (...args: Parameters<typeof reviewSheetView>) => enView(reviewSheetView(...args)) as SaidSheet;
+const draftShown = (...args: Parameters<typeof reviewDraftShown>) => enView(reviewDraftShown(...args));
+
 describe('the page review card', () => {
     it('is a card of its call, never a trace step', () => {
         const message: Message = { id: 'a-1', role: 'assistant', content: '', toolCalls: [call()] };
@@ -80,45 +87,45 @@ describe('the page review card', () => {
 
     it('says where the review stands', () => {
         const none = { open: false, stored: true, decision: undefined };
-        expect(reviewCardView(card(), { ...none, open: true })).toMatchObject({
-            heading: REVIEW_READY,
-            note: REVIEW_NOTHING_YET,
+        expect(cardView(card(), { ...none, open: true })).toMatchObject({
+            heading: en(REVIEW_READY),
+            note: en(REVIEW_NOTHING_YET),
             action: { kind: 'review' },
             waiting: true,
         });
-        expect(reviewCardView(card(), { ...none, stored: false })).toMatchObject({
+        expect(cardView(card(), { ...none, stored: false })).toMatchObject({
             heading: 'Draft on its way',
             action: null,
         });
-        expect(reviewCardView(card(), none)).toMatchObject({ heading: REVIEW_ENDED, note: REVIEW_NOT_SAVED });
-        expect(reviewCardView(card(), { ...none, open: true, decision: decision('sending', true) })).toMatchObject({
+        expect(cardView(card(), none)).toMatchObject({ heading: en(REVIEW_ENDED), note: en(REVIEW_NOT_SAVED) });
+        expect(cardView(card(), { ...none, open: true, decision: decision('sending', true) })).toMatchObject({
             heading: 'Saving…',
             action: null,
         });
-        expect(reviewCardView(card(), { ...none, open: true, decision: decision('queued', false) })).toMatchObject({
+        expect(cardView(card(), { ...none, open: true, decision: decision('queued', false) })).toMatchObject({
             heading: 'Skipping…',
         });
-        expect(reviewCardView(card(), { ...none, open: true, decision: decision('sent', true) })).toMatchObject({
-            heading: REVIEW_SAVED,
+        expect(cardView(card(), { ...none, open: true, decision: decision('sent', true) })).toMatchObject({
+            heading: en(REVIEW_SAVED),
         });
-        expect(
-            reviewCardView(card(), { ...none, open: true, decision: decision('unsent', true, 'conflict') }),
-        ).toMatchObject({
-            heading: 'Couldn’t save this page',
-            note: REVIEW_CONFLICT,
-            action: { kind: 'review' },
-            problem: true,
-        });
-        expect(reviewCardView(card({ approved: true, pageId: 'p-1', spaceId: 's-1' }), none)).toMatchObject({
-            heading: REVIEW_SAVED,
+        expect(cardView(card(), { ...none, open: true, decision: decision('unsent', true, 'conflict') })).toMatchObject(
+            {
+                heading: 'Couldn’t save this page',
+                note: en(REVIEW_CONFLICT),
+                action: { kind: 'review' },
+                problem: true,
+            },
+        );
+        expect(cardView(card({ approved: true, pageId: 'p-1', spaceId: 's-1' }), none)).toMatchObject({
+            heading: en(REVIEW_SAVED),
             action: { kind: 'open-page', href: '/spaces/s-1/pages/p-1' },
         });
     });
 
     it('shows the draft’s title and Markdown, a title missing as Untitled draft', () => {
         // Simple HTML becomes Markdown first, as on the web (a <br> is a hard break).
-        expect(reviewDraftShown(DRAFT)).toEqual({ title: 'Launch notes', content: '# Launch\n\n\\\nWhat shipped.' });
-        expect(reviewDraftShown({ content: 'Body' })).toEqual({ title: 'Untitled draft', content: 'Body' });
+        expect(draftShown(DRAFT)).toEqual({ title: 'Launch notes', content: '# Launch\n\n\\\nWhat shipped.' });
+        expect(draftShown({ content: 'Body' })).toEqual({ title: 'Untitled draft', content: 'Body' });
     });
 });
 
@@ -126,9 +133,9 @@ describe('the page review sheet: Save and Skip only', () => {
     const open = { open: true, decision: undefined };
 
     it('offers Save and Skip while the receipt is checked, and with none', () => {
-        expect(reviewSheetView(card(), { ...open, receipt: { kind: 'checking' } })).toEqual({
-            heading: REVIEW_READY,
-            lines: [{ text: REVIEW_CHECKING, problem: false }],
+        expect(sheetView(card(), { ...open, receipt: { kind: 'checking' } })).toEqual({
+            heading: en(REVIEW_READY),
+            lines: [{ text: en(REVIEW_CHECKING), problem: false }],
             save: 'Save',
             skip: true,
             page: null,
@@ -138,18 +145,18 @@ describe('the page review sheet: Save and Skip only', () => {
             sendEdits: false,
         });
         // Offline: the decision asks for the receipt itself.
-        expect(reviewSheetView(card(), { ...open, receipt: { kind: 'unknown' } })).toMatchObject({
+        expect(sheetView(card(), { ...open, receipt: { kind: 'unknown' } })).toMatchObject({
             save: 'Save',
             skip: true,
         });
-        expect(reviewSheetView(card(), { ...open, receipt: { kind: 'none' } })).toMatchObject({
-            lines: [{ text: REVIEW_NOTHING_YET, problem: false }],
+        expect(sheetView(card(), { ...open, receipt: { kind: 'none' } })).toMatchObject({
+            lines: [{ text: en(REVIEW_NOTHING_YET), problem: false }],
         });
     });
 
     it('restores a decision already saved from its receipt: Continue answers with that page', () => {
-        expect(reviewSheetView(card(), { ...open, receipt: { kind: 'saved', page: page() } })).toMatchObject({
-            heading: REVIEW_SAVED,
+        expect(sheetView(card(), { ...open, receipt: { kind: 'saved', page: page() } })).toMatchObject({
+            heading: en(REVIEW_SAVED),
             save: 'Continue',
             skip: false,
             page: '/spaces/space-1/pages/page-1',
@@ -158,18 +165,18 @@ describe('the page review sheet: Save and Skip only', () => {
 
     it('offers only Skip for a receipt of another draft, a deleted page, or a draft that doesn’t read', () => {
         const other = page({ ...DRAFT, content: 'Another text' });
-        expect(reviewSheetView(card(), { ...open, receipt: { kind: 'saved', page: other } })).toMatchObject({
+        expect(sheetView(card(), { ...open, receipt: { kind: 'saved', page: other } })).toMatchObject({
             heading: 'Review changed',
-            lines: [{ text: REVIEW_CONFLICT, problem: true }],
+            lines: [{ text: en(REVIEW_CONFLICT), problem: true }],
             save: null,
             skip: true,
         });
-        expect(reviewSheetView(card(), { ...open, receipt: { kind: 'deleted' } })).toMatchObject({
-            lines: [{ text: REVIEW_DELETED, problem: true }],
+        expect(sheetView(card(), { ...open, receipt: { kind: 'deleted' } })).toMatchObject({
+            lines: [{ text: en(REVIEW_DELETED), problem: true }],
             save: null,
             skip: true,
         });
-        const invalid = reviewSheetView(card(undefined, { title: '', content: 'x' }), {
+        const invalid = sheetView(card(undefined, { title: '', content: 'x' }), {
             ...open,
             receipt: { kind: 'none' },
         });
@@ -179,15 +186,15 @@ describe('the page review sheet: Save and Skip only', () => {
 
     it('offers nothing once decided, and Retry (Save) or Skip after a refusal', () => {
         expect(
-            reviewSheetView(card(), { ...open, receipt: { kind: 'none' }, decision: decision('queued', true) }),
+            sheetView(card(), { ...open, receipt: { kind: 'none' }, decision: decision('queued', true) }),
         ).toMatchObject({ heading: 'Saving…', save: null, skip: false });
-        expect(reviewSheetView(card({ approved: false }), { ...open, receipt: { kind: 'none' } })).toMatchObject({
-            heading: REVIEW_ENDED,
+        expect(sheetView(card({ approved: false }), { ...open, receipt: { kind: 'none' } })).toMatchObject({
+            heading: en(REVIEW_ENDED),
             save: null,
             skip: false,
         });
         expect(
-            reviewSheetView(card(), {
+            sheetView(card(), {
                 ...open,
                 receipt: { kind: 'none' },
                 decision: decision('unsent', true, 'http-403'),
@@ -203,14 +210,14 @@ describe('a review saved with edits, seen from a second device', () => {
             edited: true,
         });
         const stored = card(result);
-        expect(reviewCardView(stored, { open: false, stored: true, decision: undefined })).toMatchObject({
-            heading: REVIEW_SAVED,
+        expect(cardView(stored, { open: false, stored: true, decision: undefined })).toMatchObject({
+            heading: en(REVIEW_SAVED),
             action: { kind: 'open-page', href: '/spaces/space-1/pages/page-1' },
         });
         expect(
-            reviewSheetView(stored, { open: true, receipt: { kind: 'saved', page: edited }, decision: undefined }),
+            sheetView(stored, { open: true, receipt: { kind: 'saved', page: edited }, decision: undefined }),
         ).toEqual({
-            heading: REVIEW_SAVED,
+            heading: en(REVIEW_SAVED),
             lines: [],
             save: null,
             skip: false,
@@ -262,22 +269,22 @@ describe('editing the draft before saving it', () => {
     const EDITS = { title: 'Launch notes v2', content: '# Launch\n\nRewritten.' };
 
     it('offers Edit wherever Save is, and none for a draft that doesn’t read or a saved one', () => {
-        expect(reviewSheetView(card(), open)).toMatchObject({ save: 'Save', edit: true, discard: false });
-        expect(reviewSheetView(card(undefined, { title: '', content: 'x' }), open)).toMatchObject({
+        expect(sheetView(card(), open)).toMatchObject({ save: 'Save', edit: true, discard: false });
+        expect(sheetView(card(undefined, { title: '', content: 'x' }), open)).toMatchObject({
             save: null,
             edit: false,
         });
-        expect(reviewSheetView(card(), { ...open, receipt: { kind: 'saved', page: page() } })).toMatchObject({
+        expect(sheetView(card(), { ...open, receipt: { kind: 'saved', page: page() } })).toMatchObject({
             save: 'Continue',
             edit: false,
         });
     });
 
     it('shows the person’s version with Save and Discard edits', () => {
-        expect(reviewDraftShown(DRAFT, EDITS)).toEqual(EDITS);
-        expect(reviewSheetView(card(), { ...open, edits: EDITS })).toMatchObject({
-            heading: REVIEW_READY,
-            lines: [{ text: REVIEW_EDITED, problem: false }],
+        expect(draftShown(DRAFT, EDITS)).toEqual(EDITS);
+        expect(sheetView(card(), { ...open, edits: EDITS })).toMatchObject({
+            heading: en(REVIEW_READY),
+            lines: [{ text: en(REVIEW_EDITED), problem: false }],
             save: 'Save',
             skip: true,
             edit: true,
@@ -287,18 +294,18 @@ describe('editing the draft before saving it', () => {
     });
 
     it('checks the edits on the device: no Save over the limits or with no text, with the words why', () => {
-        const empty = reviewSheetView(card(), { ...open, edits: { title: 'Notes', content: '' } });
+        const empty = sheetView(card(), { ...open, edits: { title: 'Notes', content: '' } });
         expect(empty).toMatchObject({ save: null, skip: true, edit: true, discard: true });
         expect(empty.lines[0]).toMatchObject({ problem: true });
-        const long = reviewSheetView(card(), { ...open, edits: { title: 'x'.repeat(161), content: 'Text' } });
+        const long = sheetView(card(), { ...open, edits: { title: 'x'.repeat(161), content: 'Text' } });
         expect(long).toMatchObject({ save: null });
         expect(long.lines[0]!.text).toContain('160');
     });
 
     it('decided elsewhere: the edits stay with Copy and Save as a new page', () => {
         const skipped = card({ approved: false, message: 'Skipped' });
-        expect(reviewSheetView(skipped, { ...open, open: false, edits: EDITS })).toMatchObject({
-            lines: [{ text: REVIEW_EDITS_KEPT, problem: false }],
+        expect(sheetView(skipped, { ...open, open: false, edits: EDITS })).toMatchObject({
+            lines: [{ text: en(REVIEW_EDITS_KEPT), problem: false }],
             save: null,
             skip: false,
             edit: false,
@@ -306,28 +313,26 @@ describe('editing the draft before saving it', () => {
             keep: true,
         });
         // This phone's own decision on its way: nothing to keep.
-        expect(reviewSheetView(card(), { ...open, decision: decision('queued', true), edits: EDITS })).toMatchObject({
+        expect(sheetView(card(), { ...open, decision: decision('queued', true), edits: EDITS })).toMatchObject({
             keep: false,
             discard: false,
         });
         // Saved from another draft: only Skip for the review, the edits kept.
         expect(
-            reviewSheetView(card(), {
+            sheetView(card(), {
                 ...open,
                 receipt: { kind: 'saved', page: page({ ...DRAFT, content: 'Other' }) },
                 edits: EDITS,
             }),
         ).toMatchObject({ save: null, skip: true, keep: true, discard: true });
         expect(
-            reviewSheetView(card(), { ...open, decision: decision('unsent', true, 'conflict'), edits: EDITS }),
+            sheetView(card(), { ...open, decision: decision('unsent', true, 'conflict'), edits: EDITS }),
         ).toMatchObject({ save: null, skip: true, keep: true });
     });
 
     it('a receipt holding these edits (a lost answer) is this review’s: Continue', () => {
         const saved = page({ ...DRAFT, title: EDITS.title, content: EDITS.content });
-        expect(
-            reviewSheetView(card(), { ...open, receipt: { kind: 'saved', page: saved }, edits: EDITS }),
-        ).toMatchObject({
+        expect(sheetView(card(), { ...open, receipt: { kind: 'saved', page: saved }, edits: EDITS })).toMatchObject({
             save: 'Continue',
             keep: false,
             sendEdits: true,
@@ -337,27 +342,27 @@ describe('editing the draft before saving it', () => {
     it('a receipt saved elsewhere from the socio’s draft (or with no draft): Continue without the edits, kept', () => {
         const legacy = { id: 'page-1', spaceId: 'space-1', title: DRAFT.title } as never;
         for (const saved of [page(), legacy]) {
-            expect(
-                reviewSheetView(card(), { ...open, receipt: { kind: 'saved', page: saved }, edits: EDITS }),
-            ).toMatchObject({
-                heading: REVIEW_SAVED,
-                lines: [{ text: REVIEW_EDITS_KEPT, problem: false }],
-                save: 'Continue',
-                skip: false,
-                edit: false,
-                discard: true,
-                keep: true,
-                sendEdits: false,
-            });
+            expect(sheetView(card(), { ...open, receipt: { kind: 'saved', page: saved }, edits: EDITS })).toMatchObject(
+                {
+                    heading: en(REVIEW_SAVED),
+                    lines: [{ text: en(REVIEW_EDITS_KEPT), problem: false }],
+                    save: 'Continue',
+                    skip: false,
+                    edit: false,
+                    discard: true,
+                    keep: true,
+                    sendEdits: false,
+                },
+            );
         }
         // Without edits, nothing to keep or send.
-        expect(reviewSheetView(card(), { ...open, receipt: { kind: 'saved', page: page() } })).toMatchObject({
+        expect(sheetView(card(), { ...open, receipt: { kind: 'saved', page: page() } })).toMatchObject({
             save: 'Continue',
             keep: false,
             sendEdits: false,
         });
         // A new Save sends the edits.
-        expect(reviewSheetView(card(), { ...open, edits: EDITS })).toMatchObject({ save: 'Save', sendEdits: true });
+        expect(sheetView(card(), { ...open, edits: EDITS })).toMatchObject({ save: 'Save', sendEdits: true });
     });
 });
 
@@ -367,14 +372,14 @@ describe('Skip with edits', () => {
     it('asks first when there are edits, as Discard edits does, and not without', () => {
         expect(skipConfirm(null)).toBeNull();
         expect(skipConfirm({ title: 'Launch notes', content: 'Mine' })).toEqual(SKIP_EDITS_CONFIRM);
-        expect(DISCARD_EDITS_CONFIRM.title).toBe('Discard your edits?');
+        expect(en(DISCARD_EDITS_CONFIRM.title)).toBe('Discard your edits?');
     });
 
     it('asks in Discard edits’ words: the same title and destructive button', () => {
         expect(SKIP_EDITS_CONFIRM.title).toBe(DISCARD_EDITS_CONFIRM.title);
         expect(SKIP_EDITS_CONFIRM.action).toBe(DISCARD_EDITS_CONFIRM.action);
         // Only the line differs: it says what Skip does besides.
-        expect(SKIP_EDITS_CONFIRM.message).toMatch(/skipped/);
+        expect(en(SKIP_EDITS_CONFIRM.message)).toMatch(/skipped/);
     });
 
     it('wires the sheet’s Skip through the confirm, never straight to the decision', () => {
@@ -383,6 +388,6 @@ describe('Skip with edits', () => {
         const skipButton = screen.slice(screen.lastIndexOf('<Button', button!.index), button!.index);
         expect(skipButton).toContain('onPress={skip}');
         expect(screen).toMatch(/const skip = \(\) => \{\s*const confirm = skipConfirm\(edits\);/);
-        expect(screen).toMatch(/Alert\.alert\(confirm\.title, confirm\.message/);
+        expect(screen).toMatch(/Alert\.alert\(say\(confirm\.title\), say\(confirm\.message\)/);
     });
 });

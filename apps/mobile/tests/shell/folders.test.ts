@@ -329,7 +329,7 @@ describe('the folder view (the page reader)', () => {
             ['archive', true],
         ]);
         expect(json(view)).not.toContain(SECRET);
-        expect([IN_THIS_FOLDER, FOLDER_EMPTY, FOLDER_KEPT_TEXT]).toEqual([
+        expect([IN_THIS_FOLDER, FOLDER_EMPTY, FOLDER_KEPT_TEXT].map(en)).toEqual([
             'In this folder',
             'This folder is empty.',
             'This folder keeps its page text. Turn it back into a page to see it.',
@@ -386,8 +386,8 @@ describe('the folder view (the page reader)', () => {
             add: [],
             more: [TURN_INTO_FOLDER],
         });
-        expect(TURN_INTO_FOLDER.label).toBe('Turn into folder');
-        expect(TURN_INTO_PAGE.label).toBe('Turn into page');
+        expect(en(TURN_INTO_FOLDER.label)).toBe('Turn into folder');
+        expect(en(TURN_INTO_PAGE.label)).toBe('Turn into page');
     });
 
     it('a conflict on a folder has no Compare: theirs is the hidden body', () => {
