@@ -19,7 +19,7 @@ Factory app icon
 
 ## 0.2.14 (build pending)
 
-New issue and New room make room for the whole keyboard on Android, a menu for the socio at the top of a chat, and approval requests that reach you as notifications.
+Approval requests that reach you as notifications, a menu for the socio at the top of a chat, Plugins now called Extensions, New issue and New room that make room for the whole keyboard on Android, and more screens reading their words from translation files.
 
 **What to test**
 
@@ -36,6 +36,16 @@ New issue and New room (Android)
 
 - Open the Board, tap New issue, cancel, and tap New issue again. Tap Title, then Description, and type a few lines: what you type stays above the keyboard. In 0.2.13 the form made room for less than the keyboard's height when it opened this way.
 - Do the same in New room (Home, Rooms) with Name: it stays above the keyboard.
+
+Extensions
+
+- Open More: the page that was called Plugins is now Extensions, with the same page behind it.
+- Open an issue, or start a new one, and tap its Components row: the list is titled "Extensions and apps" and groups its choices under All, Extensions and Apps.
+
+Language
+
+- Nothing should change in English. More screens now read their words from translation files: a page and its menus, the banner when a page changed elsewhere, a socio's page draft you review, a socio's own page, the page editor, Search and its "No results" message, the names of More's pages, the Unsent list, a dataset's screen and its pickers, and file uploads on a page. Look for blank words or odd text like "app.search.title" on those screens. Approval requests still read like "asks to create datasets".
+- If Settings offers a Language choice, pick a language other than English: the screen that asks you to unlock, and Add a workspace, speak it. Then remove your only workspace from this phone (Remove from this device): Add a workspace goes back to your phone's language.
 
 ## 0.2.13 (build 4634, 2026-12-06)
 
