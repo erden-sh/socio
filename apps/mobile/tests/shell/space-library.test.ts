@@ -54,6 +54,7 @@ describe('a Space’s library, Recent', () => {
                 summary('x', 'Elsewhere', { spaceId: 'other', updatedAt: D + 9 }),
             ],
             'ops',
+            en,
         );
         expect(rows.map((row) => row.id)).toEqual(['b', 'c', 'a']);
     });
@@ -70,6 +71,7 @@ describe('a Space’s library, Recent', () => {
                 }),
             ],
             'ops',
+            en,
         );
         expect(enView(rows[0])).toMatchObject({
             id: 'kid',
@@ -97,7 +99,7 @@ describe('a Space’s library, the tree', () => {
     ];
 
     it('shows the top level by title, a page whose parent the phone lacks among it, and every page of a cycle', () => {
-        const rows = pageTree(pages, 'ops', new Set());
+        const rows = pageTree(pages, 'ops', new Set(), en);
         expect(rows.map((row) => [row.id, row.depth])).toEqual([
             ['a', 0],
             ['h', 0],
@@ -115,23 +117,23 @@ describe('a Space’s library, the tree', () => {
 
     it('opens and closes a parent, its subpages one level in, and says each one’s state', () => {
         let expanded = toggleExpanded(new Set(), 'h');
-        let rows = pageTree(pages, 'ops', expanded);
+        let rows = pageTree(pages, 'ops', expanded, en);
         expect(rows.map((row) => row.id).slice(0, 4)).toEqual(['a', 'h', 'o', 'c1']);
         expect(rows.find((row) => row.id === 'h')?.expanded).toBe(true);
         expect(rows.find((row) => row.id === 'o')).toMatchObject({ depth: 1, expanded: false, children: 1 });
         expanded = toggleExpanded(expanded, 'o');
-        rows = pageTree(pages, 'ops', expanded);
+        rows = pageTree(pages, 'ops', expanded, en);
         expect(rows.find((row) => row.id === 'f')).toMatchObject({ depth: 2, children: 0, expanded: false });
         // Closing the top hides the whole branch; its children keep their own state for next time.
         expanded = toggleExpanded(expanded, 'h');
-        expect(pageTree(pages, 'ops', expanded).map((row) => row.id)).not.toContain('o');
+        expect(pageTree(pages, 'ops', expanded, en).map((row) => row.id)).not.toContain('o');
         expect(expanded.has('o')).toBe(true);
         // A page with no subpages never reads as expanded.
-        expect(pageTree(pages, 'ops', new Set(['a']))[0]).toMatchObject({ id: 'a', expanded: false });
+        expect(pageTree(pages, 'ops', new Set(['a']), en)[0]).toMatchObject({ id: 'a', expanded: false });
     });
 
     it('leaves out another Space’s pages', () => {
-        expect(pageTree([summary('x', 'X', { spaceId: 'other' })], 'ops', new Set())).toEqual([]);
+        expect(pageTree([summary('x', 'X', { spaceId: 'other' })], 'ops', new Set(), en)).toEqual([]);
     });
 });
 
@@ -176,7 +178,7 @@ describe('a Space’s page search', () => {
         summary('c', 'Roadmap', { excerpt: 'Q4 plans', updatedAt: D }),
         summary('x', 'Cafe elsewhere', { spaceId: 'other' }),
     ];
-    const rows = recentPages(pages, 'ops');
+    const rows = recentPages(pages, 'ops', en);
     const idle: ServerSearchState = { status: 'idle' };
     const hit = (id: string, spaceId = 'ops') => ({
         id,

@@ -4,7 +4,7 @@ import type { PageSummary } from '@socio/shared/pages/page-library';
 import { foldText, type Freshness } from '@socio/shared/pages/page-search';
 import type { Space } from '@socio/shared/types';
 
-import { type Line, spaces as line, type Words } from '../i18n/words';
+import { type Line, type Say, spaces as line, type Words } from '../i18n/words';
 import { isFolder } from '../sync/page-manage';
 import type { ServerSearchState } from '../sync/server-search';
 
@@ -23,12 +23,9 @@ import type { ServerSearchState } from '../sync/server-search';
 /** The web's line for a page with no text yet. */
 export const EMPTY_PAGE = line('library.empty-page');
 /**
- * The web's title for a page whose title is blank, in English for a Space's tree: its sort, and a tree
- * row's plain `title` tests read. A Space's rows, the page reader, the page menus and the Unsent list
- * say `UNTITLED_PAGE_LINE`.
+ * The web's title for a page whose title is blank. A Space's rows, the page reader, the page menus and
+ * the Unsent list say it, and a Space's tree sorts by it as said, in the person's language.
  */
-// TODO(i18n wave Space tree): sort the tree by its said titles and drop TreeRow.title, then this English twin.
-export const UNTITLED_PAGE = 'Untitled page';
 export const UNTITLED_PAGE_LINE = line('library.untitled-page');
 
 /** A folder's word (CB-426), said with its title. */
@@ -107,9 +104,10 @@ export const spaceUnavailable = (spaces: readonly Space[], spaceId: string, list
 /** What the library and the page reader say of a Space the person lost. */
 export const SPACE_GONE = line('library.unavailable');
 
-const titleOf = (page: Pick<PageSummary, 'title'>) => page.title.trim() || UNTITLED_PAGE;
 /** A page's title as a Space's row shows it: its own, else "Untitled page". */
 const titleLine = (page: Pick<PageSummary, 'title'>): Line => page.title.trim() || UNTITLED_PAGE_LINE;
+/** A page's title in words, as `say` puts it: its own, else "Untitled page" in the person's language. */
+const saidTitle = (page: Pick<PageSummary, 'title'>, say: Say): string => say(titleLine(page));
 
 /** A page row's badge, said after its title, while a save of it waits as a conflict. */
 export const CHANGED_ELSEWHERE = line('library.changed-elsewhere');
@@ -154,19 +152,21 @@ const byRecent = (a: PageSummary, b: PageSummary) => b.updatedAt - a.updatedAt |
 
 /**
  * The Space's pages by most recent change. `pages` may hold another Space's
- * rows: they are left out. `conflicted` holds the pages with a conflict.
+ * rows: they are left out. `say` puts a blank parent's title in the trail into
+ * words ("Untitled page"). `conflicted` holds the pages with a conflict.
  */
 export function recentPages(
     pages: readonly LibraryPage[],
     spaceId: string,
+    say: Say,
     conflicted: ReadonlySet<string> = NO_CONFLICTS,
 ): RecentPageRow[] {
     const own = pages.filter((page) => page.spaceId === spaceId);
     const hierarchy = pageHierarchy(own, spaceId);
     return own.sort(byRecent).map((page) => {
         const title = titleLine(page);
-        // The parents' titles are data; a blank one says the web's English until the trail is a line of its own.
-        const parents = hierarchy.ancestors(page).map(titleOf);
+        // The parents' titles are data; a blank one is "Untitled page", said.
+        const parents = hierarchy.ancestors(page).map((parent) => saidTitle(parent, say));
         const trail = parents.length > 0 ? parents.join(' › ') : null;
         const edited = line('library.edited', { date: page.updatedAt });
         const folder = isFolder(page);
@@ -203,8 +203,6 @@ export function recentPages(
 /** One visible row of the tree: a page at its depth, with whether it has subpages and shows them. */
 export interface TreeRow {
     readonly id: string;
-    /** Its title, else "Untitled page" in English, as tests read it; screens say `titleLine`. */
-    readonly title: string;
     /** Its title as a Space's tree shows it: its own, else `UNTITLED_PAGE_LINE`. */
     readonly titleLine: Line;
     /** 0 for a top-level page. */
@@ -221,21 +219,25 @@ export interface TreeRow {
     readonly label: readonly Line[];
 }
 
-const byTitle = (a: PageSummary, b: PageSummary) => compareText(titleOf(a), titleOf(b)) || (a.id < b.id ? -1 : 1);
-
 /**
  * The Space's pages as a tree, flattened to the rows that show: top-level
  * pages by title, each expanded one followed by its subpages, by title. A page
  * whose parent the phone doesn't hold (not listed, another Space's) shows at
  * the top, and so does any page a broken trail (a cycle) would hide: every
- * page of the Space shows somewhere once its parents are expanded.
+ * page of the Space shows somewhere once its parents are expanded. The titles
+ * sort as `say` puts them (a blank one as "Untitled page" in the person's
+ * language), with the app's locale (`compareText`), then by id.
  */
 export function pageTree(
     pages: readonly PageSummary[],
     spaceId: string,
     expanded: ReadonlySet<string>,
+    say: Say,
     conflicted: ReadonlySet<string> = NO_CONFLICTS,
 ): TreeRow[] {
+    const said = new Map(pages.map((page) => [page.id, saidTitle(page, say)]));
+    const byTitle = (a: PageSummary, b: PageSummary) =>
+        compareText(said.get(a.id)!, said.get(b.id)!) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
     const own = pages.filter((page) => page.spaceId === spaceId).sort(byTitle);
     const hierarchy = pageHierarchy(own, spaceId);
     const ids = new Set(own.map((page) => page.id));
@@ -268,13 +270,11 @@ export function pageTree(
         shown.add(page.id);
         const children = (hierarchy.children(page) as PageSummary[]).filter((child) => !roots.includes(child));
         const open = children.length > 0 && expanded.has(page.id);
-        const title = titleOf(page);
         const folder = isFolder(page);
         const count = folder ? folderLine(children.length) : line('library.subpages', { count: children.length });
         const conflict = conflicted.has(page.id);
         rows.push({
             id: page.id,
-            title,
             titleLine: titleLine(page),
             depth,
             children: children.length,

@@ -171,7 +171,7 @@ describe('the mark', () => {
 
 describe('a folder in the library', () => {
     it('Recent says what it holds where a page shows its excerpt, never the excerpt', () => {
-        const rows = recentPages(pages, 'ops');
+        const rows = recentPages(pages, 'ops', en);
         const plans = rows.find((row) => row.id === 'plans')!;
         expect(enView(plans)).toMatchObject({ folder: true, excerpt: 'Folder · 3 inside' });
         expect(enView(rows.find((row) => row.id === 'archive'))).toMatchObject({
@@ -188,7 +188,7 @@ describe('a folder in the library', () => {
     });
 
     it('the tree marks folders and counts what they hold in the web’s words', () => {
-        const rows = pageTree(pages, 'ops', new Set(['plans']));
+        const rows = pageTree(pages, 'ops', new Set(['plans']), en);
         expect(rows.map((row) => [row.id, row.folder, row.depth])).toEqual([
             ['handbook', false, 0],
             ['plans', true, 0],
@@ -197,7 +197,7 @@ describe('a folder in the library', () => {
             ['q2', false, 1],
         ]);
         expect(enLabel(rows[1]!.label)).toBe('Plans, Folder · 3 inside');
-        const withItems = libraryTree(pages, [], 'ops', new Set(['plans']));
+        const withItems = libraryTree(pages, [], 'ops', new Set(['plans']), en);
         expect(withItems.find((row) => row.kind === 'page' && row.row.id === 'archive')).toMatchObject({
             row: { folder: true },
         });
@@ -206,7 +206,7 @@ describe('a folder in the library', () => {
     it('its title alone matches the phone’s search; the server’s body-only match and its snippet never show', () => {
         expect([...pageMatches(pages, SECRET)]).toEqual([]);
         expect([...pageMatches(pages, 'plans')]).toEqual(['plans']);
-        const rows = recentPages(pages, 'ops');
+        const rows = recentPages(pages, 'ops', en);
         const byBody = librarySearch({
             query: SECRET,
             spaceId: 'ops',

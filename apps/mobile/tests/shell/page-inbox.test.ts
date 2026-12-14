@@ -139,7 +139,7 @@ describe('the library’s conflict badge', () => {
     const pages = [page('p1', 'Roadmap'), page('p2', 'Notes', 'p1')];
 
     it('marks the pages with a conflict, and says so after the title', () => {
-        const recent = recentPages(pages, 's1', new Set(['p1']));
+        const recent = recentPages(pages, 's1', en, new Set(['p1']));
         expect(recent.map((row) => [row.id, row.conflict])).toEqual([
             ['p2', false],
             ['p1', true],
@@ -147,18 +147,18 @@ describe('the library’s conflict badge', () => {
         expect(enLabel(recent.find((row) => row.id === 'p1')!.label)).toMatch(
             new RegExp(`^Roadmap, ${en(CHANGED_ELSEWHERE)}, Edited`),
         );
-        const tree = pageTree(pages, 's1', new Set(['p1']), new Set(['p2']));
+        const tree = pageTree(pages, 's1', new Set(['p1']), en, new Set(['p2']));
         expect(tree.map((row) => [row.id, row.conflict, enLabel(row.label)])).toEqual([
             ['p1', false, 'Roadmap, 1 subpage'],
             ['p2', true, `Notes, ${en(CHANGED_ELSEWHERE)}`],
         ]);
         // None by default.
-        expect(recentPages(pages, 's1').some((row) => row.conflict)).toBe(false);
+        expect(recentPages(pages, 's1', en).some((row) => row.conflict)).toBe(false);
     });
 
     it('keeps the page menus’ waiting and cover upload beside the badge, in one label', () => {
         const waiting: LibraryPage[] = [{ ...page('p1', 'Roadmap'), waiting: true, coverUpload: 'u1' }];
-        const [row] = recentPages(waiting, 's1', new Set(['p1']));
+        const [row] = recentPages(waiting, 's1', en, new Set(['p1']));
         expect(row).toMatchObject({
             conflict: true,
             waiting: true,

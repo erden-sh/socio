@@ -78,7 +78,7 @@ describe('a Space’s tree with its datasets', () => {
     ];
 
     it('puts a page’s datasets after its subpages, in their order, and the root’s last', () => {
-        const rows = libraryTree(pages, items, 'sp', new Set(['p1', 'p2']));
+        const rows = libraryTree(pages, items, 'sp', new Set(['p1', 'p2']), en);
         expect(
             rows.map((row) => (row.kind === 'page' ? `page:${row.row.id}` : `item:${row.item.id}@${row.depth}`)),
         ).toEqual([
@@ -94,7 +94,7 @@ describe('a Space’s tree with its datasets', () => {
     });
 
     it('gives a page with only datasets under it a toggle, collapsed until opened', () => {
-        const collapsed = libraryTree(pages, items, 'sp', new Set());
+        const collapsed = libraryTree(pages, items, 'sp', new Set(), en);
         const alpha = collapsed.find((row) => row.kind === 'page' && row.row.id === 'p2');
         expect(alpha).toMatchObject({ row: { children: 1, expanded: false } });
         expect(alpha?.kind === 'page' && enLabel(alpha.row.label)).toBe('Alpha, 1 item');

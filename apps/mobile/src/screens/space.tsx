@@ -223,7 +223,7 @@ function Library(props: { spaceId: string; spaces: readonly Space[]; initialTab:
     // A page whose save waits as a conflict gets a badge.
     const conflicts = useAllPageConflicts();
     const conflicted = new Set(conflicts.map((conflict) => conflict.pageId));
-    const recent = recentPages(pages, spaceId, conflicted);
+    const recent = recentPages(pages, spaceId, say, conflicted);
     const folders = new Set(pages.filter(isFolder).map((page) => page.id));
     useFirstFrameWithData('Space', recent.length > 0);
     const found = librarySearch({ query, spaceId, rows: recent, pages, server: search });
@@ -370,28 +370,29 @@ function Library(props: { spaceId: string; spaces: readonly Space[]; initialTab:
                                                   menu={rowMenu(page.id, page.title)}
                                               />
                                           ))
-                                        : libraryTree(pages, items, spaceId, expanded, conflicted).map((entry, index) =>
-                                              entry.kind === 'page' ? (
-                                                  <TreeRowView
-                                                      key={entry.row.id}
-                                                      row={entry.row}
-                                                      first={index === 0}
-                                                      onOpen={open}
-                                                      menu={rowMenu(entry.row.id, entry.row.titleLine)}
-                                                      onToggle={() =>
-                                                          setExpanded(toggleExpanded(expanded, entry.row.id))
-                                                      }
-                                                  />
-                                              ) : (
-                                                  <TreeItemView
-                                                      key={entry.item.id}
-                                                      item={entry.item}
-                                                      depth={entry.depth}
-                                                      first={index === 0}
-                                                      onOpen={openItem}
-                                                      menu={itemMenu(entry.item)}
-                                                  />
-                                              ),
+                                        : libraryTree(pages, items, spaceId, expanded, say, conflicted).map(
+                                              (entry, index) =>
+                                                  entry.kind === 'page' ? (
+                                                      <TreeRowView
+                                                          key={entry.row.id}
+                                                          row={entry.row}
+                                                          first={index === 0}
+                                                          onOpen={open}
+                                                          menu={rowMenu(entry.row.id, entry.row.titleLine)}
+                                                          onToggle={() =>
+                                                              setExpanded(toggleExpanded(expanded, entry.row.id))
+                                                          }
+                                                      />
+                                                  ) : (
+                                                      <TreeItemView
+                                                          key={entry.item.id}
+                                                          item={entry.item}
+                                                          depth={entry.depth}
+                                                          first={index === 0}
+                                                          onOpen={openItem}
+                                                          menu={itemMenu(entry.item)}
+                                                      />
+                                                  ),
                                           )}
                                 </Section>
                                 {view === 'recent' && datasetRows.length > 0 ? (

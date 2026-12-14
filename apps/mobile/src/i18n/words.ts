@@ -39,6 +39,12 @@ export function settings(key: string, values?: Words['values']): Words {
  */
 export type Line = string | Words;
 
+/**
+ * A line put into words, as `useSay` gives it (en-US's in tests): for a view model that sorts or joins
+ * what a screen will say, such as a Space's tree by its titles.
+ */
+export type Say = (line: Line) => string;
+
 /** The app's Spaces surface's namespace (the Spaces list, a Space's library, Memory and Radar, New Space). */
 export const SPACES = 'app.spaces';
 

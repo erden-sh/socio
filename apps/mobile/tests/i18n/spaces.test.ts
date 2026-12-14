@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import type { Dictionary } from '@socio/i18n/keys';
+import { compareText } from '@socio/shared/locale';
 import type { SpaceRadar } from '@socio/shared/pages/page-radar';
 import { freshnessLabel } from '@socio/shared/pages/page-search';
 import type { SpaceMemoryState, SpaceMemoryView } from '@socio/shared/space-memory';
@@ -100,6 +101,7 @@ import {
     WORKSPACE_SETTINGS,
 } from '../../src/shell/workspaces';
 import type { HeldItem } from '../../src/sync/space-items';
+import { en as inEnglish } from '../helpers/words';
 
 // Mobile i18n wave 4: the Spaces list, a Space (its pages, search, datasets, Memory and Radar), New
 // Space, the bottom tab bar and the workspaces drawer say every line through `app.spaces` and
@@ -322,12 +324,12 @@ const SURFACES: readonly Words[] = [
     WAITING,
     pageCount(1),
     pageCount(5),
-    ...recentPages(PAGES, 'ops', new Set(['q1'])).flatMap((row) => [
+    ...recentPages(PAGES, 'ops', inEnglish, new Set(['q1'])).flatMap((row) => [
         ...parts([row.title, row.excerpt]),
         row.edited,
         ...parts(row.label),
     ]),
-    ...pageTree(PAGES, 'ops', new Set(['plans'])).flatMap((row) => parts([row.titleLine, ...row.label])),
+    ...pageTree(PAGES, 'ops', new Set(['plans']), inEnglish).flatMap((row) => parts([row.titleLine, ...row.label])),
     // Its search.
     PAGE_SEARCH_LABEL,
     NO_MATCHING_PAGES,
@@ -507,7 +509,7 @@ describe('Intl in the Spaces’ words', () => {
         expect(say(en, tablesWords({ tables: [{ name: 'a', title: 'A', rows: 12_000, analytical: false }] }))).toBe(
             '12,000 rows',
         );
-        const [recent] = recentPages([page('a', 'Roadmap', { updatedAt: NOV_8 })], 'ops');
+        const [recent] = recentPages([page('a', 'Roadmap', { updatedAt: NOV_8 })], 'ops', inEnglish);
         expect(say(en, recent!.edited)).toBe('Edited Nov 8');
         expect(say(en, staleAge(45))).toBe('45 days since the last edit');
         expect(say(en, radarView(RADAR).scope)).toBe(
@@ -541,6 +543,83 @@ describe('a key a language lacks', () => {
         expect(say(t, NO_PAGES)).toBe('No pages yet');
         expect(say(t, REMOVE_WORKSPACE.label)).toBe('Remove from this device');
         expect(say(t, pageCount(3))).toBe('3 pages');
+    });
+});
+
+describe('a Space’s tree, sorted by its titles as said', () => {
+    // A blank title sorts as "Untitled page" in the person's language, never as the English.
+    // Shuffled on purpose, at the root and among the subpages, with equal titles whose ids arrive in
+    // reverse order, so the sort (not the input's order) and the id tie-breaker are what's tested.
+    const TREE = [
+        page('z', 'Zebra'),
+        page('twin-b', 'Twin'),
+        page('blank', '  '),
+        page('later', '', { updatedAt: NOV_8 + 1, parentId: 'blank' }),
+        page('kid-b', 'Kid', { parentId: 'blank' }),
+        page('apple', 'Apple'),
+        page('twin-a', 'Twin'),
+        page('kid-a', 'Kid', { parentId: 'blank' }),
+        page('umbrella', 'Umbrella'),
+    ];
+    const saying =
+        (t: Translate) =>
+        (line: Line): string =>
+            typeof line === 'string' ? line : say(t, line);
+    const order = (t: Translate) =>
+        pageTree(TREE, 'ops', new Set(['blank']), saying(t)).map((row) => [row.id, saying(t)(row.titleLine)]);
+
+    it('keeps en-US’s order: “Untitled page” among the U’s, its subpages by title, then by id', () => {
+        expect(pageTree(TREE, 'ops', new Set(['blank']), saying(en)).map((row) => row.id)).toEqual([
+            'apple',
+            'twin-a',
+            'twin-b',
+            'umbrella',
+            'blank',
+            'kid-a',
+            'kid-b',
+            'later',
+            'z',
+        ]);
+    });
+
+    it('sorts an untitled page by its title in the person’s language, and says it in the trail', () => {
+        const spanish = translate('es-419', {
+            ...BUNDLED,
+            'es-419': { [SPACES]: { library: { 'untitled-page': 'Sin título' } } } as Record<string, Dictionary>,
+        });
+        expect(order(spanish).map(([id]) => id)).toEqual([
+            'apple',
+            'blank',
+            'kid-a',
+            'kid-b',
+            'later',
+            'twin-a',
+            'twin-b',
+            'umbrella',
+            'z',
+        ]);
+        expect(order(spanish)[1]).toEqual(['blank', 'Sin título']);
+        const trails = recentPages(TREE, 'ops', saying(spanish)).map((row) => row.trail);
+        expect(trails).toContain('Sin título');
+        expect(trails).not.toContain('Untitled page');
+        // en-XA: the untitled page's place follows its pseudo title, which the trail says too.
+        const pseudo = translate('en-XA');
+        const untitled = say(pseudo, UNTITLED_PAGE_LINE);
+        expect(untitled).not.toBe('Untitled page');
+        const rows = pageTree(TREE, 'ops', new Set(), saying(pseudo));
+        const byPseudo = [...TREE.filter((item) => (item as { parentId: string | null }).parentId === null)]
+            .map((item) => item as { id: string; title: string })
+            .map((item) => ({ id: item.id, said: item.title.trim() || untitled }))
+            .sort((a, b) => compareText(a.said, b.said) || (a.id < b.id ? -1 : 1))
+            .map((item) => item.id);
+        expect(rows.map((row) => row.id)).toEqual(byPseudo);
+        expect(recentPages(TREE, 'ops', saying(pseudo)).map((row) => row.trail)).toContain(untitled);
+    });
+
+    it('falls back to en-US’s “Untitled page” in a locale that lacks it, and sorts as en-US does', () => {
+        const sparse = translate('es-419', { ...BUNDLED, 'es-419': SPARSE_SPANISH as Record<string, Dictionary> });
+        expect(order(sparse)).toEqual(order(en));
+        expect(order(sparse)[4]).toEqual(['blank', 'Untitled page']);
     });
 });
 

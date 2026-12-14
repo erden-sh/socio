@@ -593,9 +593,10 @@ describe('the Unsent list’s source', () => {
     it('drops the chats’ English twin, narrows the pages’ one, and leaves no TODO of this wave', () => {
         const chatList = readFileSync(join(src, 'shell/chat-list.ts'), 'utf8');
         expect(chatList).not.toMatch(/export const UNTITLED_CHAT = /);
-        // A Space's tree still sorts by the English title; its TODO names that wave now.
+        // A Space's tree sorts by its said titles (i18n/spaces.test.ts): the English twin and its TODO are gone.
         const library = readFileSync(join(src, 'shell/space-library.ts'), 'utf8');
-        expect(library).toContain('TODO(i18n wave Space tree)');
+        expect(library).not.toContain('TODO(i18n wave Space tree)');
+        expect(library).not.toMatch(/\bUNTITLED_PAGE\b(?!_LINE)/);
         expect(readFileSync(join(src, 'shell/unsent.ts'), 'utf8')).not.toMatch(/\bUNTITLED_(PAGE|CHAT)\b(?!_LINE)/);
         const files: string[] = [];
         const walk = (dir: string) => {
