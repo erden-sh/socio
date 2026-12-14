@@ -8,6 +8,21 @@ export { BlockCard, BlockState, Mark, BLOCK_NAMESPACES, type BlockStatus, type M
 export { BarChart, LineChart, type ChartBlockProps } from './ChartBlock';
 export { ChecksCard, StatusPill } from './Checks';
 export { DataTable, type DataTableProps, type TableColumn } from './DataTable';
+export {
+    Dashboard,
+    queryHostRunner,
+    type DashboardDetailRequest,
+    type DashboardProps,
+    type DashboardRunner,
+} from './Dashboard';
+export {
+    DashboardBlocks,
+    useVersusWords,
+    xOf,
+    type BlockErrorText,
+    type DashboardAnswer,
+    type DashboardBlocksProps,
+} from './DashboardBlocks';
 export { tableRowKey } from '@socio/shared/dashboards/blocks';
 export { DatasetViewChart, chartNumber } from './DatasetViewChart';
 export { SeriesSwatch } from './patterns';

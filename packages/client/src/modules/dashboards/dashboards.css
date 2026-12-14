@@ -1,23 +1,4 @@
-/* A dashboard's rows: each row's blocks side by side at the widths its layout gives; one column on a phone. */
-.dashboard-rows {
-    display: grid;
-    gap: 16px;
-}
-.dashboard-row {
-    display: grid;
-    gap: 16px;
-    align-items: stretch;
-}
-.dashboard-row:empty {
-    display: none;
-}
-.dashboard-block {
-    display: grid;
-    min-width: 0;
-}
-.dashboard-block > * {
-    min-width: 0;
-}
+/* The page's settings above the blocks (the blocks' own layout is @socio/plugin-ui/blocks' dashboard.css). */
 .dashboard-params {
     display: flex;
     flex-wrap: wrap;
@@ -29,18 +10,4 @@
     display: grid;
     gap: 4px;
     min-width: 0;
-}
-@media (max-width: 760px) {
-    .dashboard-row {
-        grid-template-columns: minmax(0, 1fr) !important;
-    }
-}
-/* A notes block on its own: a card around the folded notes. */
-.dashboard-notes {
-    border: 1px solid var(--border);
-    border-radius: calc(var(--radius) + 4px);
-    background: var(--card);
-    color: var(--card-foreground);
-    padding: 14px 20px;
-    font-size: 13px;
 }
