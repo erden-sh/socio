@@ -1837,16 +1837,16 @@ export interface EnglishResources {
         chats: {
             empty: 'Your chats with {{name}} will live here';
             empty_archived: 'No active chats';
-            'show-all_one': 'Show all chats, {{count, number}} more';
-            'show-all_other': 'Show all chats, {{count, number}} more';
+            'show-all_one': 'Show all chats, {{count, number(useGrouping: false)}} more';
+            'show-all_other': 'Show all chats, {{count, number(useGrouping: false)}} more';
         };
         archived: {
             empty: 'Chats you archive wait here';
-            'show-all_one': 'Show all archived chats, {{count, number}} more';
-            'show-all_other': 'Show all archived chats, {{count, number}} more';
+            'show-all_one': 'Show all archived chats, {{count, number(useGrouping: false)}} more';
+            'show-all_other': 'Show all archived chats, {{count, number(useGrouping: false)}} more';
         };
-        more_one: 'Show all ({{count, number}} more)';
-        more_other: 'Show all ({{count, number}} more)';
+        more_one: 'Show all ({{count, number(useGrouping: false)}} more)';
+        more_other: 'Show all ({{count, number(useGrouping: false)}} more)';
         scheduled: {
             empty: 'Nothing scheduled';
             all: 'All schedules';

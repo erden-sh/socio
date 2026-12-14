@@ -323,6 +323,10 @@ describe('a socio’s page in en-US', () => {
         expect(say(en, socioShowAllLabel(archived))).toBe('Show all archived chats, 1 more');
         expect(say(en, socioShowAll({ more: 7 }))).toBe('Show all (7 more)');
         expect(say(en, socioShowAllLabel({ id: 'archived', more: 7 }))).toBe('Show all archived chats, 7 more');
+        // No grouping separator, as the template literal said it: "1000", not "1,000".
+        expect(say(en, socioShowAll({ more: 1000 }))).toBe('Show all (1000 more)');
+        expect(say(en, socioShowAllLabel({ id: 'chats', more: 1000 }))).toBe('Show all chats, 1000 more');
+        expect(say(en, socioShowAllLabel({ id: 'archived', more: 12345 }))).toBe('Show all archived chats, 12345 more');
         expect(rowsIn(view, 'scheduled')).toEqual([
             ['Ship the app', 'Goal · Paused', 'Ship the app, Goal · Paused'],
             [

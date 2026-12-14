@@ -23,7 +23,7 @@
     "chats.show-all": "What a screen reader says for the Show all row under the socio's chats on the phone app's socio page; {{count}} is how many more chats it shows.",
     "archived.empty": "Empty Archived chats section of the phone app's socio page.",
     "archived.show-all": "What a screen reader says for the Show all row under the socio's archived chats on the phone app's socio page; {{count}} is how many more chats it shows.",
-    "more": "Row under the first chats of a section on the phone app's socio page that shows the rest; {{count}} is how many more there are.",
+    "more": "Row under the first chats of a section on the phone app's socio page that shows the rest; {{count}} is how many more there are, written without a thousands separator.",
     "scheduled.empty": "Empty Scheduled section of the phone app's socio page: nothing of this socio's is scheduled.",
     "scheduled.all": "Last row of the Scheduled section of the phone app's socio page: opens the Schedules page.",
     "scheduled.none": "Line under a schedule or goal on the phone app's socio page that has no next run.",
