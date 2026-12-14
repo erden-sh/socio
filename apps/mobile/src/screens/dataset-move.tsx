@@ -185,7 +185,7 @@ function Parents(props: { spaceId: string; chosen: string | null; onChoose: (id:
     const { data: pages } = useLiveQuery({ query: pagesQuery(space.collection) });
     const choices = [
         { id: '', label: say(AT_TOP), depth: 0 },
-        ...parentChoices(pages, props.spaceId).map((row) => ({
+        ...parentChoices(pages, props.spaceId, say).map((row) => ({
             id: row.id,
             label: say(row.titleLine),
             depth: row.depth,

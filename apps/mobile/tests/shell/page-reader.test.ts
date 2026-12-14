@@ -20,7 +20,6 @@ import {
     viewRowsNote,
     VIEW_ROWS_SHOWN,
 } from '../../src/shell/page-reader';
-import { UNTITLED_PAGE } from '../../src/shell/space-library';
 import { en, enView } from '../helpers/words';
 
 // Reading a page: its body cut into safe Markdown and the blocks the
@@ -209,7 +208,7 @@ describe('what the reader shows', () => {
             title: 'People',
             content: '# People',
             ancestors: [{ id: 'root', title: 'Handbook' }],
-            children: [{ id: 'leaf', title: UNTITLED_PAGE }],
+            children: [{ id: 'leaf', title: 'Untitled page' }],
             coverId: null,
         });
         // Noon on Nov 8 in UTC; the day is the phone's zone's (Nov 9 in Kiritimati).

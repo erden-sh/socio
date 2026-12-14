@@ -4,7 +4,7 @@ import { isAdmin } from '@socio/shared/roles';
 import type { Space, User } from '@socio/shared/types';
 
 import { ACTIONS, effectiveOverlays, type LineAction, type NotSaved } from '../chat/long-press';
-import { type Line, pageDialogs, pages as line, webPages, type Words } from '../i18n/words';
+import { type Line, pageDialogs, pages as line, type Say, webPages, type Words } from '../i18n/words';
 import { UNSENT_GONE, type UnsentWrite } from '../sync/outbox';
 import type { OverlayItem } from '../sync/outbox-overlay';
 import {
@@ -339,9 +339,9 @@ export const moveTargets = (spaces: readonly Space[], spaceId: string): Space[] 
     spaces.filter((space) => space.id !== spaceId);
 
 /** Where in the chosen Space: the top, then each of its pages as the tree shows them all. */
-export function parentChoices(pages: readonly PageSummary[], spaceId: string): TreeRow[] {
+export function parentChoices(pages: readonly PageSummary[], spaceId: string, say: Say): TreeRow[] {
     const all = new Set(pages.filter((page) => page.spaceId === spaceId).map((page) => page.id));
-    return pageTree(pages, spaceId, all);
+    return pageTree(pages, spaceId, all, say);
 }
 
 // ---- What the server refused ------------------------------------------------------

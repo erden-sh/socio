@@ -3,7 +3,7 @@ import type { PageSummary } from '@socio/shared/pages/page-library';
 import type { SpaceDatasetItem } from '@socio/shared/spaces/space-items';
 import type { Space } from '@socio/shared/types';
 
-import { datasets, type Line, spaces as line, type Words } from '../i18n/words';
+import { datasets, type Line, type Say, spaces as line, type Words } from '../i18n/words';
 import type { ShellWorkspace } from '../sync/shell';
 import type { HeldItem } from '../sync/space-items';
 import { DATASETS_IN_SPACES } from '../sync/space-items';
@@ -116,6 +116,7 @@ export function libraryTree(
     items: readonly HeldItem[],
     spaceId: string,
     expanded: ReadonlySet<string>,
+    say: Say,
     conflicted?: ReadonlySet<string>,
 ): LibraryTreeRow[] {
     const own = pages.filter((page) => page.spaceId === spaceId);
@@ -132,7 +133,7 @@ export function libraryTree(
         list.sort(byPosition);
     }
     // A page whose only children are datasets expands like one with subpages.
-    const rows = walk(pageTree(own, spaceId, expanded, conflicted), under, expanded);
+    const rows = walk(pageTree(own, spaceId, expanded, say, conflicted), under, expanded);
     for (const item of under.get(null) ?? []) {
         rows.push({ kind: 'item', depth: 0, item: itemRow(item) });
     }

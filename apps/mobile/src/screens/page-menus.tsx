@@ -422,7 +422,11 @@ function Parents({
     const { data: pages } = useLiveQuery({ query: pagesQuery(space.collection) });
     const choices = [
         { id: '', label: say(AT_TOP), depth: 0 },
-        ...parentChoices(pages, spaceId).map((row) => ({ id: row.id, label: say(row.titleLine), depth: row.depth })),
+        ...parentChoices(pages, spaceId, say).map((row) => ({
+            id: row.id,
+            label: say(row.titleLine),
+            depth: row.depth,
+        })),
     ];
     return (
         <Choices

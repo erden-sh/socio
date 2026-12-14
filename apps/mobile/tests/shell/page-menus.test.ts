@@ -147,7 +147,7 @@ describe('the move’s choices', () => {
             { id: 'eng', name: 'Eng', description: '', createdAt: 1 },
         ];
         expect(moveTargets(spaces, 'ops').map((space) => space.id)).toEqual(['eng']);
-        const rows = parentChoices(tree, 'ops');
+        const rows = parentChoices(tree, 'ops', en);
         expect(rows.map((row) => [row.id, row.depth])).toEqual([
             ['notes', 0],
             ['roadmap', 0],
@@ -181,7 +181,7 @@ describe('pending writes over the library', () => {
             ['notes', 'ops', true, 'up-1'],
             ['local-page-1', 'ops', true, null],
         ]);
-        const recent = recentPages(rows, 'ops');
+        const recent = recentPages(rows, 'ops', en);
         expect(recent.map((row) => [row.id, row.waiting, row.coverUpload])).toEqual([
             ['local-page-1', true, null],
             ['notes', true, 'up-1'],
@@ -230,7 +230,7 @@ describe('pending writes over the library', () => {
             ['notes', 'ops', null],
         ]);
         // The old Space's library no longer lists them as top-level rows.
-        expect(recentPages(rows, 'ops').map((row) => row.id)).toEqual(['notes']);
+        expect(recentPages(rows, 'ops', en).map((row) => row.id)).toEqual(['notes']);
     });
 
     it('gives New page every synced page of the Space as known, one with a pending write too', () => {
