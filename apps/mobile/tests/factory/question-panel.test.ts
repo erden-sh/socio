@@ -14,6 +14,7 @@ vi.mock('../../src/ui', () => ({
     Text: ({ children, testID }: { children: ReactNode; testID?: string }) => h('text', { testID }, children),
 }));
 vi.mock('../../src/factory/phone-ui', () => ({
+    FactoryCard: (props: Record<string, unknown>) => h('factory-card', props),
     FactoryButton: ({ label }: { label: string }) => h('button', { label }),
     FactoryField: ({ label }: { label: string }) => h('field', { label }),
 }));

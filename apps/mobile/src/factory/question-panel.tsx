@@ -4,7 +4,7 @@ import { View } from 'react-native';
 import { answerQuestion, type BrokerConnection, type WaitingList } from '../net/factory/waiting';
 import { Banner, Text } from '../ui';
 
-import { FactoryButton, FactoryField } from './phone-ui';
+import { FactoryButton, FactoryCard, FactoryField } from './phone-ui';
 import { ENDED_NOT_ANSWERED } from './sessions-view';
 import { ago } from './waiting-view';
 
@@ -54,7 +54,7 @@ export function QuestionPanel({
         await done();
     };
     return (
-        <View className="gap-2 rounded-2xl border border-border bg-card p-4" testID={`question-${id}`}>
+        <FactoryCard className="gap-2 rounded-2xl p-4" testID={`question-${id}`}>
             <View className="flex-row items-baseline justify-between gap-2">
                 <Text variant="row-title">Question</Text>
                 {asked === null ? null : (
@@ -80,6 +80,6 @@ export function QuestionPanel({
                     />
                 </>
             )}
-        </View>
+        </FactoryCard>
     );
 }

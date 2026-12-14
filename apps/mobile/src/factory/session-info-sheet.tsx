@@ -11,7 +11,7 @@ import { Banner, GroupedCard, RowSeparator, ROW_INSET, Text } from '../ui';
 import type { FactoryStack } from './chat-screen';
 import { useConnection } from './connection';
 import { submitThenClose } from './inbox-view';
-import { FactoryButton } from './phone-ui';
+import { FactoryButton, FactoryCard } from './phone-ui';
 import { SESSION_GONE, sessionInfo, STOP_SESSION, STOP_SESSION_QUESTION } from './session-info-view';
 import { SheetBody, SheetHead } from './sheet-parts';
 import { useAccounts } from './use-accounts';
@@ -94,14 +94,14 @@ function ConnectedInfo({ connection, task }: { readonly connection: BrokerConnec
                 ))}
             </GroupedCard>
             {info.usageTitle === null ? null : (
-                <View className="gap-1 rounded-3xl border border-border bg-card p-4" accessible>
+                <FactoryCard className="gap-1 rounded-3xl p-4" accessible>
                     <Text weight="semibold">{info.usageTitle}</Text>
                     {info.usage.map((line) => (
                         <Text key={line} variant="meta">
                             {line}
                         </Text>
                     ))}
-                </View>
+                </FactoryCard>
             )}
             {problem === null ? null : <Banner tone="error">{problem}</Banner>}
             {info.canStop ? (

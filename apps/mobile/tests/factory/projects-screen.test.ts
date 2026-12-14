@@ -27,6 +27,7 @@ vi.mock('../../src/ui', () => ({
     usePullToRefresh: () => null,
 }));
 vi.mock('../../src/factory/phone-ui', () => ({
+    FactoryCard: (props: Record<string, unknown>) => h('factory-card', props),
     TapRow: ({ children, label, testID }: { children: ReactNode; label: string; testID: string }) =>
         h('tap-row', { label, testID }, children),
 }));

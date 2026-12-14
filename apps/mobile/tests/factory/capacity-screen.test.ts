@@ -69,6 +69,7 @@ vi.mock('../../src/ui', () => ({
 }));
 vi.mock('../../src/ui/cx', () => ({ cx: (...names: string[]) => names.filter(Boolean).join(' ') }));
 vi.mock('../../src/factory/phone-ui', () => ({
+    FactoryCard: (props: Record<string, unknown>) => h('factory-card', props),
     TapRow: ({ children }: { children: ReactNode }) => h('tap-row', null, children),
     TapCard: ({ children }: { children: ReactNode }) => h('tap-card', null, children),
 }));
@@ -87,8 +88,8 @@ const render = (element: ReturnType<typeof h>): ReactTestRenderer => {
 const texts = (tree: ReactTestRenderer, type: string) =>
     tree.root.findAll((node) => (node.type as unknown) === type).map((node) => String(node.props.children));
 const stat = (tree: ReactTestRenderer, testID: string) =>
-    tree.root.find((node) => (node.type as unknown) === 'view' && node.props.testID === testID).props
-        .accessibilityLabel as string;
+    tree.root.find((node) => ['view', 'factory-card'].includes(node.type as never) && node.props.testID === testID)
+        .props.accessibilityLabel as string;
 
 describe('Capacity when a read fails', () => {
     beforeEach(() => {

@@ -13,7 +13,7 @@ import type { FactoryStack } from './chat-screen';
 import { useConnection } from './connection';
 import { FailureBanners } from './failure-banners';
 import { Meter } from './meter';
-import { TapRow } from './phone-ui';
+import { FactoryCard, TapRow } from './phone-ui';
 import type { ProjectsStack } from './projects-screen';
 import {
     findGoal,
@@ -52,7 +52,7 @@ type TaskProps = Pick<NativeStackScreenProps<ProjectsStack, 'ProjectsTask'>, 'ro
 
 function SignIn({ testID }: { readonly testID: string }) {
     return (
-        <Screen testID={testID} edges={EDGES} centered>
+        <Screen testID={testID} edges={EDGES} grouped centered>
             <Banner tone="info">Sign in to the factory to see its projects.</Banner>
         </Screen>
     );
@@ -130,7 +130,7 @@ function ConnectedProject({ connection, id }: { readonly connection: BrokerConne
     const state = project === null ? null : projectStateWord(project.state);
     const open = project === null ? [] : projectTasks(project, reads.workList).filter((task) => task.open);
     return (
-        <Screen testID="projects-project" edges={EDGES} refreshControl={reads.refreshControl}>
+        <Screen testID="projects-project" edges={EDGES} grouped refreshControl={reads.refreshControl}>
             <FailureBanners states={[reads.projects.state, reads.work.state, reads.waiting.state]} />
             {reads.attention === null ? null : <Banner tone="warning">{reads.attention}</Banner>}
             {reads.answer !== null && project === null ? <Text tone="muted">{PROJECT_GONE}</Text> : null}
@@ -232,7 +232,7 @@ function ConnectedGoal({
             : () => navigation.navigate('ProjectsTask', { project: projectId, goal: goalId, task });
     };
     return (
-        <Screen testID="projects-goal" edges={EDGES} refreshControl={reads.refreshControl}>
+        <Screen testID="projects-goal" edges={EDGES} grouped refreshControl={reads.refreshControl}>
             <FailureBanners states={[reads.projects.state, reads.work.state, reads.waiting.state]} />
             {reads.attention === null ? null : <Banner tone="warning">{reads.attention}</Banner>}
             {reads.answer !== null && goal === null ? <Text tone="muted">{GOAL_GONE}</Text> : null}
@@ -270,7 +270,7 @@ function GoalBody({
     const unseen = unseenLine(goalUnseen(goal, work));
     return (
         <>
-            <View className="gap-3 rounded-3xl border border-border bg-card p-4">
+            <FactoryCard className="gap-3 rounded-3xl p-4">
                 <View accessible className="gap-0.5">
                     <Text variant="title">{goal.title}</Text>
                     <Text tone="muted">{`${goalStateWord(goal.state)} · ${project.name}`}</Text>
@@ -289,7 +289,7 @@ function GoalBody({
                         testID="goal-progress"
                     />
                 )}
-            </View>
+            </FactoryCard>
             {toDo.length === 0 ? null : (
                 <>
                     <Text variant="section">To do</Text>
@@ -340,7 +340,7 @@ function ConnectedTask({
     const row = task === null ? null : (sessionRows([task], [], reads.waitingList)[0] ?? null);
     const target = row?.target ?? null;
     return (
-        <Screen testID="projects-task" edges={EDGES} refreshControl={reads.refreshControl}>
+        <Screen testID="projects-task" edges={EDGES} grouped refreshControl={reads.refreshControl}>
             <FailureBanners states={[reads.projects.state, reads.work.state, reads.waiting.state]} />
             {reads.attention === null ? null : <Banner tone="warning">{reads.attention}</Banner>}
             {reads.workList !== null && task === null ? <Text tone="muted">{SESSION_GONE}</Text> : null}
