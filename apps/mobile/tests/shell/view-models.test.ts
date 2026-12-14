@@ -7,7 +7,7 @@ import type { Conversation, Dot } from '@socio/shared/types';
 
 import { accountView, signOutQuestion, switcherRows, workspaceSummary, workspaceUnread } from '../../src/shell/account';
 import { chatList, UNTITLED_CHAT_LINE } from '../../src/shell/chat-list';
-import { homeSocios, NO_INSTRUCTIONS, NO_INSTRUCTIONS_LINE, socioState } from '../../src/shell/home';
+import { homeSocios, NO_INSTRUCTIONS_LINE, socioState } from '../../src/shell/home';
 import { attentionCount, inboxView, NOTICE_DAY_MS } from '../../src/shell/inbox';
 import { LAST_SCREEN_KEY, lastScreen, SHELL_SCREENS } from '../../src/shell/last-screen';
 import { chatsQuery, noticesQuery, shellQuery, shellRows, sociosQuery, spacesQuery } from '../../src/shell/queries';
@@ -269,7 +269,7 @@ describe('Home’s socios', () => {
                 name: 'Manny',
                 character: 'manny',
                 characterKind: 'manatee',
-                blurb: NO_INSTRUCTIONS,
+                blurb: 'Ready when you are.',
                 state: 'working',
                 stateLine: 'Working',
                 label: 'Manny, Working',

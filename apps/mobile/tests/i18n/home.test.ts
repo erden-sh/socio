@@ -598,7 +598,9 @@ describe('the source', () => {
             expect(strings, file).toEqual([]);
         }
         const home = readFileSync(join(src, 'shell/home.ts'), 'utf8');
-        expect(home).toContain('TODO(i18n wave socio page): drop SOCIO_STATE_LABEL and NO_INSTRUCTIONS');
+        // The socio page's wave said SOCIO_STATE_LINE and NO_INSTRUCTIONS_LINE and dropped their English twins.
+        expect(home).not.toContain('TODO(i18n wave socio page)');
+        expect(home).not.toMatch(/SOCIO_STATE_LABEL|NO_INSTRUCTIONS\b/);
         expect(home).not.toContain('TODO(i18n wave Search)');
         expect(home).not.toMatch(/readonly (stateLabel|accessibilityLabel): string;/);
     });

@@ -55,6 +55,10 @@
         "label": "Mobile app · Tab bar, workspaces panel, More and banners",
         "where": "The phone app's frame: the bottom tab bar, the side panel that lists the workspaces on the phone, the More tab's own rows, the banners at the top of a screen (sign-in ran out, reconnecting, an update) and the lock screen of a workspace locked until you sign in."
     },
+    "app.socio": {
+        "label": "Mobile app · A socio's page",
+        "where": "The phone app's page of one socio (an AI agent), opened from Home: its status line, Start a chat, and its Now, Chats, Archived chats, Scheduled and Recent turns sections with their empty lines, Show all, when each started or runs next, All schedules and All runs."
+    },
     "app.spaces": {
         "label": "Mobile app · Spaces",
         "where": "The phone app's Spaces tab: the list of Spaces and your private datasets, a Space's pages (Recent, All pages, search), its Memory and Radar, the New Space form, and the sheet that moves a dataset. The phone app's Search says its page lines too (Untitled page, Folder, Edited…)."
@@ -109,7 +113,7 @@
     },
     "chat.dot-home": {
         "label": "Chat · Socio home page",
-        "where": "A socio's own home page, opened from the sidebar: its name and buttons (Soul, Settings, New chat) and three columns of what is happening now, what happened earlier and what is planned next, plus the list of its chats."
+        "where": "A socio's own home page, opened from the sidebar: its name and buttons (Soul, Settings, New chat) and three columns of what is happening now, what happened earlier and what is planned next, plus the list of its chats. The phone app's socio page says some too."
     },
     "chat.drafts": {
         "label": "Chat · Unsent drafts warning",
@@ -773,7 +777,7 @@
     },
     "schedules.plans": {
         "label": "Schedules · Goals and Scheduled panels on a socio's home",
-        "where": "The Goals and Scheduled panels in the planned-next column of a socio's home page: the goals the socio works toward for you and its schedules that will run again."
+        "where": "The Goals and Scheduled panels in the planned-next column of a socio's home page: the goals the socio works toward for you and its schedules that will run again. The phone app's socio page says Scheduled and Paused too."
     },
     "schedules.purpose": {
         "label": "Schedules · Show all and Show less for long prompts",
@@ -917,7 +921,7 @@
     },
     "shell.dot-state": {
         "label": "App · Socio status",
-        "where": "The short status word beside a socio (Idle, Working, Paused) on the home page and on the socio's own home page. The phone app's Home and New chat say them too."
+        "where": "The short status word beside a socio (Idle, Working, Paused) on the home page and on the socio's own home page. The phone app's Home, New chat and socio page say them too."
     },
     "shell.help": {
         "label": "App · Help and account menus",
@@ -925,7 +929,7 @@
     },
     "shell.home": {
         "label": "App · Home page",
-        "where": "The home page you see after signing in: its heading with counts of your socios, Spaces and chats, your socios, the apps you can open, small status widgets, recent conversations and what's new. The phone app's Home and Search say some too."
+        "where": "The home page you see after signing in: its heading with counts of your socios, Spaces and chats, your socios, the apps you can open, small status widgets, recent conversations and what's new. The phone app's Home, Search and socio page say some too."
     },
     "shell.palette": {
         "label": "App · Search palette",

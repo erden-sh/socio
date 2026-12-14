@@ -41,11 +41,9 @@ export interface ChatRow {
 export const ROOM_ADMIN = line('list.room-admin');
 
 /**
- * A chat with no title yet, in English: a socio's page's (shell/socio.ts) and the Unsent list's
- * (shell/unsent.ts) until their waves; the Chats list, Home, Search and a chat's bar say
- * `UNTITLED_CHAT_LINE`.
+ * A chat with no title yet, in English: the Unsent list's (shell/unsent.ts) until its wave; the Chats
+ * list, Home, Search, a socio's page and a chat's bar say `UNTITLED_CHAT_LINE`.
  */
-// TODO(i18n wave socio page): say UNTITLED_CHAT_LINE in socio.ts.
 // TODO(i18n wave Unsent list): say UNTITLED_CHAT_LINE in unsent.ts, then drop this English twin.
 export const UNTITLED_CHAT = 'New chat';
 export const UNTITLED_CHAT_LINE = line('list.untitled');

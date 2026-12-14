@@ -368,6 +368,37 @@ export function issueTerm(key: string): Words {
     return { key: `${ISSUE_TERMS}:${key}` };
 }
 
+/**
+ * The app's socio page namespace: a socio's own page (its status line, Start a chat, its Now, Chats,
+ * Archived chats, Scheduled and Recent turns sections, their empty lines and rows' times, Show all).
+ */
+export const SOCIO = 'app.socio';
+
+/** A socio page line: `key` in SOCIO. */
+export function socio(key: string, values?: Words['values']): Words {
+    return values === undefined ? { key: `${SOCIO}:${key}` } : { key: `${SOCIO}:${key}`, values };
+}
+
+/**
+ * The web's socio home page's namespace (`chat.dot-home`): its section titles (Now, Chats, Archived
+ * chats, Recent turns), Team and Room, a turn's status and the archived banner, which the phone's
+ * socio page says as the web's does.
+ */
+export const WEB_SOCIO_HOME = 'chat.dot-home';
+
+/** A web socio home line: `key` in WEB_SOCIO_HOME (`columns.now`, `run.failed`, `archived.banner`). */
+export function webSocioHome(key: string): Words {
+    return { key: `${WEB_SOCIO_HOME}:${key}` };
+}
+
+/** The web's socio home Goals and Scheduled panels' namespace (`schedules.plans`): Scheduled and Paused. */
+export const SOCIO_PLANS = 'schedules.plans';
+
+/** A web Scheduled panel line: `key` in SOCIO_PLANS (`scheduled.title`, `scheduled.paused`). */
+export function socioPlans(key: string): Words {
+    return { key: `${SOCIO_PLANS}:${key}` };
+}
+
 /** A `t`, as the hook gives it (or an instance's, in tests). */
 export type Translate = (key: string, options?: Record<string, unknown>) => string;
 

@@ -41,7 +41,9 @@ import { LOCALE_FILES } from './locale-files';
  * `app.search` the Search tab and the empty state of a search that matched nothing;
  * `shell.palette`, `modules.details` and `issues.terms` the web's palette words Search says as the
  * web's ⌘K palette does (its groups, New chat, Add memory, File an issue and their search words, an
- * issue's status).
+ * issue's status). `app.socio` a socio's page; `chat.dot-home` and `schedules.plans` the web's
+ * socio home words it says as the web does (its sections' titles, Team, Room, a turn's status, the
+ * archived banner, Scheduled and Paused).
  */
 export const APP_NAMESPACES = [
     'common',
@@ -79,6 +81,9 @@ export const APP_NAMESPACES = [
     'shell.palette',
     'modules.details',
     'issues.terms',
+    'app.socio',
+    'chat.dot-home',
+    'schedules.plans',
 ] as const;
 
 export type AppNamespace = (typeof APP_NAMESPACES)[number];
