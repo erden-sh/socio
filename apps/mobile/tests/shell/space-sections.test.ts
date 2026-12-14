@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 import type { RadarEntry, SpaceRadar } from '@socio/shared/pages/page-radar';
 import type { SpaceMemoryState, SpaceMemoryView } from '@socio/shared/space-memory';
 
-import { OPEN_ONLINE } from '../../src/shell/page-reader';
 import {
     memoryView,
     provenance,
@@ -113,7 +112,7 @@ describe('the Space’s tabs', () => {
         expect(sectionStatus(state({ refreshing: true }))).toEqual({ kind: 'loading' });
         expect(enView(sectionStatus(state({ settled: true, failed: true })))).toEqual({
             kind: 'offline',
-            line: OPEN_ONLINE,
+            line: 'Open it once you’re online',
         });
         const value: SpaceSection = { section: 'radar', radar: RADAR };
         expect(sectionStatus(state({ value, fetchedAt: NOV_8, settled: true }))).toEqual({ kind: 'shown', note: null });

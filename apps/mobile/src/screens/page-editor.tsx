@@ -7,15 +7,32 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PAGE_CONTENT_MAX, PAGE_TITLE_MAX } from '@socio/shared/pages/page-draft';
 
 import { outboxStateStore } from '../chat/composer';
+import { ACTIONS } from '../chat/long-press';
 import { editorAppearance } from '../editor/appearance';
-import { advancedLine, editorStart, reviewEditLine, saveLine } from '../editor/page-editor';
+import {
+    advancedLine,
+    draftProblem,
+    EDIT_PAGE,
+    EDIT_REVIEW_DRAFT,
+    editorStart,
+    reviewEditLine,
+    saveLine,
+    SHOW_RICH,
+    SHOW_SOURCE,
+    SOURCE_HEADING,
+    SOURCE_LABEL,
+    TITLE_FIELD_LABEL,
+} from '../editor/page-editor';
 import { createEditorSession, type EditorSession } from '../editor/session';
+import { useSay } from '../i18n/use-t';
+import type { Line, Words } from '../i18n/words';
 import { useHasWorkspaceScope, usePageBody, useSyncStatus, useWorkspaceScope, useWriteHold } from '../live';
 import { appState } from '../platform/app-state';
 import { holdEditorGrace } from '../platform/background-grace';
 import { useAdvanced } from '../platform/device-settings';
 import { editorPictureSource } from '../platform/editor-pictures';
-import { FOLDER_NO_EDITOR, OPEN_ONLINE } from '../shell/page-reader';
+import { FOLDER_NO_EDITOR, LOADING_PAGE, OPEN_ONLINE_LINE } from '../shell/page-reader';
+import { UNTITLED_PAGE_LINE } from '../shell/space-library';
 import type { EditorDraft, PageEditorDraft } from '../sync/page-drafts';
 import { heldFolder, isFolder, pendingFolder } from '../sync/page-manage';
 import { useColors, useScheme } from '../theme/scheme';
@@ -50,6 +67,10 @@ import type { EditorWebView as EditorWebViewType } from './page-editor-webview';
 // body and rides on the keyboard; the body's KeyboardAvoidingScreen adds the
 // bar's height to the keyboard's, so the caret never hides behind it. It reads
 // its place under the header again as each keyboard comes (ui/keyboard-avoiding.tsx).
+//
+// Every word is a line (src/editor/page-editor.ts, toolbar.ts, session.ts), said
+// here with `useSay`; a page's title and text, and the WebView's own words (its
+// refused paste, the web's reason for source mode), are as they come.
 
 let webViewModule: typeof import('./page-editor-webview') | null = null;
 /** tentap, react-native-webview and the editor's document, loaded on the first open. */
@@ -94,7 +115,7 @@ function EditorRoute({ spaceId, pageId }: { spaceId: string; pageId: string }) {
         return <Waiting line={FOLDER_NO_EDITOR} />;
     }
     if (start === null) {
-        return <Waiting line={found === null && body.settled ? OPEN_ONLINE : 'Loading page…'} />;
+        return <Waiting line={found === null && body.settled ? OPEN_ONLINE_LINE : LOADING_PAGE} />;
     }
     return <Editor target={{ kind: 'page', spaceId, pageId }} open={() => scope.pageDrafts.open(pageId, start)} />;
 }
@@ -108,12 +129,11 @@ export type EditorTarget =
     | { readonly kind: 'page'; readonly spaceId: string; readonly pageId: string }
     | { readonly kind: 'review'; readonly chat: string; readonly call: string; readonly dot: string };
 
-export const EDIT_PAGE = 'Edit page';
-export const EDIT_REVIEW_DRAFT = 'Edit draft';
-
-export function Waiting({ line, title = EDIT_PAGE }: { line: string; title?: string }) {
+export function Waiting({ line, title: titleLine = EDIT_PAGE }: { line: Line; title?: Words }) {
     const navigation = useNavigation();
     const inset = useBarInset();
+    const say = useSay();
+    const title = say(titleLine);
     useLayoutEffect(() => {
         navigation.setOptions({ title, headerTitle: title });
     }, [navigation, title]);
@@ -121,7 +141,7 @@ export function Waiting({ line, title = EDIT_PAGE }: { line: string; title?: str
         <View testID="page-editor" className="flex-1 bg-screen" collapsable={false}>
             <View className="p-4" style={{ paddingTop: inset + 16 }}>
                 <Text variant="subheadline" tone="muted" testID="page-editor-waiting">
-                    {line}
+                    {say(line)}
                 </Text>
             </View>
         </View>
@@ -130,6 +150,7 @@ export function Waiting({ line, title = EDIT_PAGE }: { line: string; title?: str
 
 export function Editor({ target, open }: { target: EditorTarget; open: () => PageEditorDraft }) {
     const navigation = useNavigation();
+    const say = useSay();
     const pageId = target.kind === 'page' ? target.pageId : null;
     const spaceId = target.kind === 'page' ? target.spaceId : null;
     // The review's ids as plain strings, so leaving's listener isn't added again on every render.
@@ -212,9 +233,11 @@ export function Editor({ target, open }: { target: EditorTarget; open: () => Pag
     }, [view.editing]);
     useEffect(() => () => holdEditorGrace(false), []);
 
+    // The draft's problem (shared's English) as the line says it: the review's, or a page's limits.
+    const problem = draftProblem(draft.error(), draft.read(), pageId === null ? 'review' : 'page');
     const line =
         pageId === null
-            ? reviewEditLine(draft.error())
+            ? reviewEditLine(problem)
             : saveLine({
                   outbox: {
                       rows: () => [...writes.rows],
@@ -222,7 +245,7 @@ export function Editor({ target, open }: { target: EditorTarget; open: () => Pag
                       resolve: scope.outbox.resolve,
                   },
                   pageId,
-                  draftError: draft.error(),
+                  draftError: problem,
                   editing: view.editing,
                   connected: !reconnecting,
                   held: writes.heldForSignIn || hold !== null,
@@ -231,14 +254,16 @@ export function Editor({ target, open }: { target: EditorTarget; open: () => Pag
     const EditorWebView = editorWebView();
     const source = view.mode === 'source';
     const monospace = Platform.OS === 'ios' ? 'Menlo' : 'monospace';
-    const advancedText = advanced && pageId !== null ? advancedLine(scope.outbox, pageId, draft.read().revision) : null;
-    const screenTitle = pageId === null ? EDIT_REVIEW_DRAFT : EDIT_PAGE;
+    const advancedText =
+        advanced && pageId !== null ? say(advancedLine(scope.outbox, pageId, draft.read().revision)) : null;
+    const screenTitle = say(pageId === null ? EDIT_REVIEW_DRAFT : EDIT_PAGE);
     // In source mode the title is the native field's, on screen: the bar keeps to the status.
     const titleShown = source || view.mode === 'loading' || view.titleShown;
     const destructive = line.tone === 'destructive';
-    const lineText = line.text;
+    const lineText = say(line.text);
     const pageTitle = view.text.title;
     const modeDisabled = view.mode === 'loading';
+    const modeLabel = say(source ? SHOW_RICH : SHOW_SOURCE);
 
     // The system's bar (CB-417): the save line as its status, the title once it scrolled away, and the mode's button.
     useLayoutEffect(() => {
@@ -250,7 +275,7 @@ export function Editor({ target, open }: { target: EditorTarget; open: () => Pag
             headerRight: () => (
                 <BarButton
                     icon={source ? 'type' : 'file-code-2'}
-                    label={source ? 'Visual editor' : 'Markdown source'}
+                    label={modeLabel}
                     disabled={modeDisabled}
                     onPress={() => (source ? session.showRich() : session.showSource())}
                     testID="page-editor-mode"
@@ -262,7 +287,19 @@ export function Editor({ target, open }: { target: EditorTarget; open: () => Pag
                 ? { headerStyle: { backgroundColor: titleShown ? colors.header : colors.muted } }
                 : {}),
         });
-    }, [navigation, screenTitle, pageTitle, titleShown, lineText, destructive, source, modeDisabled, session, colors]);
+    }, [
+        navigation,
+        screenTitle,
+        pageTitle,
+        titleShown,
+        lineText,
+        destructive,
+        source,
+        modeLabel,
+        modeDisabled,
+        session,
+        colors,
+    ]);
 
     return (
         <View testID="page-editor" className="flex-1 bg-screen" collapsable={false}>
@@ -273,7 +310,7 @@ export function Editor({ target, open }: { target: EditorTarget; open: () => Pag
                             <View className="gap-1 rounded-lg border border-border bg-card px-3 py-2">
                                 {line.detail === null ? null : (
                                     <Text variant="footnote" tone="destructive">
-                                        {line.detail}
+                                        {say(line.detail)}
                                     </Text>
                                 )}
                                 {advancedText === null ? null : (
@@ -286,10 +323,10 @@ export function Editor({ target, open }: { target: EditorTarget; open: () => Pag
                         {view.notice === null ? null : (
                             <Banner
                                 tone="warning"
-                                action={{ label: 'OK', onPress: session.dismissNotice }}
+                                action={{ label: say(ACTIONS.ok), onPress: session.dismissNotice }}
                                 testID="page-editor-notice"
                             >
-                                {view.notice}
+                                {say(view.notice)}
                             </Banner>
                         )}
                     </UnderBar>
@@ -301,9 +338,9 @@ export function Editor({ target, open }: { target: EditorTarget; open: () => Pag
                                 value={view.text.title}
                                 onChangeText={session.setTitle}
                                 maxLength={PAGE_TITLE_MAX}
-                                placeholder="Untitled page"
+                                placeholder={say(UNTITLED_PAGE_LINE)}
                                 placeholderTextColor={colors['muted-foreground']}
-                                accessibilityLabel="Page title"
+                                accessibilityLabel={say(TITLE_FIELD_LABEL)}
                                 multiline
                                 submitBehavior="blurAndSubmit"
                                 className="text-3xl font-semibold tracking-tight text-foreground"
@@ -313,7 +350,7 @@ export function Editor({ target, open }: { target: EditorTarget; open: () => Pag
                             />
                             <View className="flex-1 gap-2" testID="page-editor-source">
                                 <Text variant="footnote" weight="medium" tone="muted">
-                                    Markdown source
+                                    {say(SOURCE_HEADING)}
                                 </Text>
                                 {view.sourceReason === null ? null : (
                                     <Text variant="footnote" tone="muted" testID="page-editor-source-reason">
@@ -329,7 +366,7 @@ export function Editor({ target, open }: { target: EditorTarget; open: () => Pag
                                     autoCapitalize="none"
                                     spellCheck={false}
                                     textAlignVertical="top"
-                                    accessibilityLabel="Page Markdown"
+                                    accessibilityLabel={say(SOURCE_LABEL)}
                                     className="flex-1 rounded-lg border border-border bg-muted/30 p-4 text-base text-foreground"
                                     style={{ fontFamily: monospace }}
                                     testID="page-editor-markdown"

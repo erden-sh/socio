@@ -1,3 +1,4 @@
+import { pageEditor, pages, type Words } from '../i18n/words';
 import { pageLink } from '../shell/page-reader';
 
 import { type EditorCommand, type EditorState, LINK_HREF } from './bridge';
@@ -17,30 +18,34 @@ import { type EditorCommand, type EditorState, LINK_HREF } from './bridge';
 // or Spaces, in any form the reader opens (`pageLink`: the path, the old hash
 // route, or the full address on the workspace's origin), is written as
 // `/#/spaces/…`, the web's form for page links. Empty unlinks, as on the web.
+//
+// Its words are the web toolbar's keys (`pages.editor`: its buttons, the slash
+// menu's headings, the link prompt and its notice), and `app.pages`' for what
+// the web's toolbar doesn't have (Task list, Paste image, Edit link, Remove link).
 
 export type ToolbarAction = EditorCommand | 'link' | 'pasteImage';
 
 export interface ToolbarButton {
     readonly action: ToolbarAction;
     /** What a screen reader says, and the long-press hint. */
-    readonly label: string;
+    readonly label: Words;
     /** A toggle (a mark or block that is on or off under the selection). */
     readonly toggle: boolean;
 }
 
 /** The scrolling row, in order. */
 export const FORMAT_BUTTONS: readonly ToolbarButton[] = [
-    { action: 'bold', label: 'Bold', toggle: true },
-    { action: 'italic', label: 'Italic', toggle: true },
-    { action: 'heading1', label: 'Heading 1', toggle: true },
-    { action: 'heading2', label: 'Heading 2', toggle: true },
-    { action: 'heading3', label: 'Heading 3', toggle: true },
-    { action: 'bulletList', label: 'Bullet list', toggle: true },
-    { action: 'orderedList', label: 'Numbered list', toggle: true },
-    { action: 'taskList', label: 'Task list', toggle: true },
-    { action: 'blockquote', label: 'Quote', toggle: true },
-    { action: 'codeBlock', label: 'Code block', toggle: true },
-    { action: 'link', label: 'Add link', toggle: true },
+    { action: 'bold', label: pageEditor('toolbar.bold'), toggle: true },
+    { action: 'italic', label: pageEditor('toolbar.italic'), toggle: true },
+    { action: 'heading1', label: pageEditor('blocks.heading-1.title'), toggle: true },
+    { action: 'heading2', label: pageEditor('blocks.heading-2.title'), toggle: true },
+    { action: 'heading3', label: pageEditor('blocks.heading-3.title'), toggle: true },
+    { action: 'bulletList', label: pageEditor('toolbar.bullet-list'), toggle: true },
+    { action: 'orderedList', label: pageEditor('toolbar.numbered-list'), toggle: true },
+    { action: 'taskList', label: pages('editor.task-list'), toggle: true },
+    { action: 'blockquote', label: pageEditor('toolbar.quote'), toggle: true },
+    { action: 'codeBlock', label: pageEditor('toolbar.code-block'), toggle: true },
+    { action: 'link', label: pageEditor('toolbar.link'), toggle: true },
 ];
 
 /**
@@ -50,12 +55,16 @@ export const FORMAT_BUTTONS: readonly ToolbarButton[] = [
  * clipboard's change, never on a timer) and no paste is going. The clipboard
  * is read (`getImageAsync`) only on the tap.
  */
-export const PASTE_IMAGE_BUTTON: ToolbarButton = { action: 'pasteImage', label: 'Paste image', toggle: false };
+export const PASTE_IMAGE_BUTTON: ToolbarButton = {
+    action: 'pasteImage',
+    label: pages('editor.paste-image'),
+    toggle: false,
+};
 
 /** At the row's end, always in view. */
 export const HISTORY_BUTTONS: readonly ToolbarButton[] = [
-    { action: 'undo', label: 'Undo', toggle: false },
-    { action: 'redo', label: 'Redo', toggle: false },
+    { action: 'undo', label: pageEditor('toolbar.undo'), toggle: false },
+    { action: 'redo', label: pageEditor('toolbar.redo'), toggle: false },
 ];
 
 export interface ToolbarButtonView extends ToolbarButton {
@@ -109,18 +118,21 @@ export function toolbarButtons(
     });
 }
 
-/** The link prompt's words (the web's `window.prompt` and its notice). */
-export const LINK_PROMPT_TITLE = 'Add link';
-export const LINK_PROMPT_EDIT_TITLE = 'Edit link';
-export const LINK_PROMPT_LABEL = 'Link URL (https:// or an internal page link)';
-export const LINK_INVALID = 'Use a public http(s) URL or an internal page link.';
-export const LINK_REMOVE = 'Remove link';
+/** The toolbar's name for screen readers (the web's). */
+export const TOOLBAR_LABEL = pageEditor('toolbar.label');
+
+/** The link prompt's words (the web's Add link, `window.prompt` and its notice). */
+export const LINK_PROMPT_TITLE = pageEditor('toolbar.link');
+export const LINK_PROMPT_EDIT_TITLE = pages('editor.edit-link');
+export const LINK_PROMPT_LABEL = pageEditor('link-prompt');
+export const LINK_INVALID = pageEditor('link-invalid');
+export const LINK_REMOVE = pages('editor.remove-link');
 
 /** What the link prompt's text does: link to `href`, unlink, or nothing with the web's words. */
 export type LinkInput =
     | { readonly kind: 'link'; readonly href: string }
     | { readonly kind: 'unlink' }
-    | { readonly kind: 'invalid'; readonly error: string };
+    | { readonly kind: 'invalid'; readonly error: Words };
 
 /**
  * Whether the link prompt's Save takes `text`: anything but blank, and blank

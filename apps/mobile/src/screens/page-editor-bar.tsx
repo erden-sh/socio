@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { Animated, Platform, Pressable, useWindowDimensions, View } from 'react-native';
 import { useReducedMotion } from 'react-native-reanimated';
 
+import { useSay } from '../i18n/use-t';
+import { UNTITLED_PAGE_LINE } from '../shell/space-library';
 import { AppSymbol, Text } from '../ui';
 import { systemSpring } from '../ui/motion';
 import type { SymbolName } from '../ui/symbols';
@@ -27,13 +29,15 @@ export { useBarInset } from '../navigation/bar-inset';
 const TITLE_SPRING = systemSpring(Platform.OS, 'effects');
 
 export function EditorBarTitle(props: {
-    /** The page's title; '' shows "Untitled page" once it has scrolled away. */
+    /** The page's title; '' shows "Untitled page" (`UNTITLED_PAGE_LINE`) once it has scrolled away. */
     title: string;
     /** The document's title is still in view: the bar shows only the status. */
     titleShown: boolean;
+    /** The save line, said. */
     status: string;
     destructive: boolean;
 }) {
+    const say = useSay();
     const { width } = useWindowDimensions();
     // The title's line, measured: the status shifts up by half of it while the title isn't there, so it sits in the bar's middle.
     const [line, setLine] = useState(20);
@@ -74,7 +78,7 @@ export function EditorBarTitle(props: {
                     tone={props.title === '' ? 'muted' : 'default'}
                     testID="page-editor-bar-title"
                 >
-                    {props.title === '' ? 'Untitled page' : props.title}
+                    {props.title === '' ? say(UNTITLED_PAGE_LINE) : props.title}
                 </Text>
             </Animated.View>
             <Text
@@ -92,6 +96,7 @@ export function EditorBarTitle(props: {
 
 export function BarButton(props: {
     icon: SymbolName;
+    /** What a screen reader says, said. */
     label: string;
     disabled: boolean;
     onPress: () => void;

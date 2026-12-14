@@ -12,6 +12,8 @@ import {
     PASTE_IMAGE_BUTTON,
     toolbarButtons,
 } from '../../src/editor/toolbar';
+import { createAppI18n } from '../../src/i18n/instance';
+import { say, type Translate, type Words } from '../../src/i18n/words';
 
 // The page editor's toolbar (src/editor/toolbar.ts): its buttons, each
 // one's state from the WebView's `socio-state`, and the link prompt's rule,
@@ -19,6 +21,9 @@ import {
 // the `/#/spaces/…` form.
 
 const ORIGIN = 'https://brain.example.test';
+
+const t: Translate = (key, options) => createAppI18n('en-US').i18n.t(key, options as never) as unknown as string;
+const en = (line: Words) => say(t, line);
 
 const state = (patch: Partial<EditorState> = {}): EditorState => ({
     unsent: false,
@@ -32,7 +37,7 @@ const state = (patch: Partial<EditorState> = {}): EditorState => ({
 
 describe('the buttons', () => {
     it('are the web toolbar’s, with headings 1 to 3 and the task list, Undo and Redo last', () => {
-        expect(FORMAT_BUTTONS.map((button) => button.label)).toEqual([
+        expect(FORMAT_BUTTONS.map((button) => en(button.label))).toEqual([
             'Bold',
             'Italic',
             'Heading 1',
@@ -45,7 +50,7 @@ describe('the buttons', () => {
             'Code block',
             'Add link',
         ]);
-        expect(HISTORY_BUTTONS.map((button) => button.label)).toEqual(['Undo', 'Redo']);
+        expect(HISTORY_BUTTONS.map((button) => en(button.label))).toEqual(['Undo', 'Redo']);
         for (const button of [...FORMAT_BUTTONS, ...HISTORY_BUTTONS]) {
             expect(button.action === 'link' || (EDITOR_COMMANDS as readonly string[]).includes(button.action)).toBe(
                 true,
@@ -75,6 +80,9 @@ describe('the buttons', () => {
         ]) {
             expect(web).toContain(`label={t('pages.editor:toolbar.${key}')}`);
             expect(toolbar[key!]).toBe(label);
+            // The phone's button says the web's key, not a copy of its words.
+            const button = [...FORMAT_BUTTONS, ...HISTORY_BUTTONS].find((one) => en(one.label) === label);
+            expect(button?.label, key).toEqual({ key: `pages.editor:toolbar.${key}` });
         }
     });
 
@@ -103,7 +111,8 @@ describe('the buttons', () => {
     });
 
     it('turn Paste image on only while the clipboard holds an image and the editor takes it', () => {
-        expect(PASTE_IMAGE_BUTTON).toEqual({ action: 'pasteImage', label: 'Paste image', toggle: false });
+        expect(PASTE_IMAGE_BUTTON).toMatchObject({ action: 'pasteImage', toggle: false });
+        expect(en(PASTE_IMAGE_BUTTON.label)).toBe('Paste image');
         const of = (ready: boolean, canPaste: boolean, current: EditorState | null = state()) =>
             toolbarButtons([PASTE_IMAGE_BUTTON], current, ready, canPaste)[0]!.disabled;
         expect(of(true, true)).toBe(false);
@@ -181,6 +190,7 @@ describe('the link prompt', () => {
         const words = JSON.parse(
             readFileSync(new URL('../../../../packages/i18n/locales/en-US/pages.editor.json', import.meta.url), 'utf8'),
         ) as { 'link-invalid': string };
-        expect(words['link-invalid']).toBe(LINK_INVALID);
+        expect(LINK_INVALID).toEqual({ key: 'pages.editor:link-invalid' });
+        expect(en(LINK_INVALID)).toBe(words['link-invalid']);
     });
 });

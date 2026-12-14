@@ -1388,6 +1388,29 @@ export interface EnglishResources {
             'edits-failed': 'Your edits are still here. Try again.';
             gone: 'This review isn’t in the chat any more.';
         };
+        editor: {
+            title: 'Edit page';
+            'title-review': 'Edit draft';
+            folder: 'This is a folder: it has no text to edit. Turn it back into a page to edit it.';
+            saved: 'Saved';
+            'not-saved': 'Couldn’t save';
+            'review-line': 'Your edits stay on this phone until you save the review.';
+            'review-cant-save': 'Can’t save yet';
+            advanced: 'Revision {{revision}} · base {{base}} · lane {{lane}}';
+            'merge-clashed': 'A change made elsewhere touched the lines you were typing in, so your last few words were replaced. The page shows both changes up to then.';
+            'task-list': 'Task list';
+            'paste-image': 'Paste image';
+            'edit-link': 'Edit link';
+            'remove-link': 'Remove link';
+            paste: {
+                'needs-connection': 'Pasting images needs a connection';
+                adding: 'Adding the image…';
+                failed: 'The image couldn’t be added. Try again.';
+                nothing: 'There’s no image to paste.';
+                'cant-edit': 'You can’t edit pages in that Space.';
+                later: 'Pasting images into a page isn’t available on the phone yet.';
+            };
+        };
     };
     'app.rooms': {
         header: {

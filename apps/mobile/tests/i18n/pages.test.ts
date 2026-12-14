@@ -241,6 +241,10 @@ const VALUES: Record<string, string | number> = {
     text: 'Line 2',
     subpages: 'Its 2 subpages will be deleted with it.',
     description: 'It’s removed for everyone in this Space.',
+    // The page editor's Advanced mode line.
+    revision: '7',
+    base: '–',
+    lane: 'page:p1',
 };
 
 const OWN_KEYS: readonly Words[] = keysOf(read('en-US', PAGES)).map((key) => ({
@@ -693,11 +697,8 @@ const ENGLISH_PATTERNS = [
     /Alert\.alert\(\s*'/g,
 ];
 
-/**
- * What the scan may meet: the page editor's English twins, left for its own wave; a type's
- * `=> Promise<…>`; and an error only the log sees (the person sees RESOLVE_FAILED).
- */
-const KEPT = [/OPEN_ONLINE = '[^']*'/g, /FOLDER_NO_EDITOR = '[^']*'/g, /=> Promise</g, /new Error\('[^']*'\)/g];
+/** What the scan may meet: a type's `=> Promise<…>`, and an error only the log sees (the person sees RESOLVE_FAILED). */
+const KEPT = [/=> Promise</g, /new Error\('[^']*'\)/g];
 
 describe('the source', () => {
     const FILES = [
