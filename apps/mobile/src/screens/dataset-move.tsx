@@ -15,6 +15,7 @@ import {
     MOVE_NOWHERE,
     moveDatasetLine,
     moveDatasetTitle,
+    moveRefusalLine,
     moveSpaceChoices,
     type MoveSpaceChoice,
 } from '../shell/space-items';
@@ -28,11 +29,11 @@ import { useRouteSheet } from './route-sheet';
 // Moving a dataset (CB-469, CB-451, who may place): a native sheet (CB-421) with the Spaces the
 // person edits, then where in the chosen one (its top, or under one of its pages, from the phone's
 // copy, pulled while the sheet shows), and Private for one in a Space. Only a Space's editors see
-// Move (`canPlaceIn`); the server checks every placement again, and its 403 explains itself in an
-// alert ("Only this Space's editors can add to it."). Online only: a placement changes who can read
+// Move (`canPlaceIn`); the server checks every placement again, and an alert says its refusal by
+// its code ("Only this Space's editors can add to it.": `moveRefusalLine`). Online only: a placement changes who can read
 // the dataset, so it never waits in the outbox. Afterwards the Spaces it left and joined and the
 // Private group are pulled. Its words are `app.spaces` keys (`move.*`) and the page Move's (Move to,
-// Put it, At the top), said here; a refusal's alert says the server's own reason under its title.
+// Put it, At the top), said here; a refusal's reason is `app.datasets`' `move.refused.*`.
 
 /** The row's menu item, also its accessibility action; a screen says it (`saidMenu`). */
 export const MOVE_ACTION: LineAction = { name: 'move', label: MOVE_DATASET };
@@ -62,9 +63,8 @@ export function useDatasetMove(spaces: readonly Space[]) {
             items.private().pull(),
         ]);
         if (result.outcome === 'refused') {
-            // TODO(i18n wave datasets): say the refusal by its code once placements carry one; the
-            // server's 403 explains itself today (sync/space-items.ts's `placeRefusal`).
-            Alert.alert(say(MOVE_FAILED), result.message);
+            const why = moveRefusalLine(result);
+            Alert.alert(say(MOVE_FAILED), why === null ? undefined : say(why));
         }
     };
     const [target, setTarget] = useState<MoveTarget | null>(null);

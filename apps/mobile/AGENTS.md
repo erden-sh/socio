@@ -1013,7 +1013,11 @@ fake server and a real `cache.db` (`node:sqlite`):
   dataspace.view_layout_unsupported`, open with their definition and "Open this view on the web" (the
   dataset's web page through `useOpenLink`; only ⋯ in the bar), never an error; the dataset's list says
   "Opens on the web" on their rows (`viewRowSubtitle`). The list, the board, the calendar, the gallery,
-  Move to and the open-on-web screen say their words through `app.datasets` (`tests/i18n/datasets.test.ts`). The first page's `total` shows in
+  Move to and the open-on-web screen say their words through `app.datasets` (`tests/i18n/datasets.test.ts`),
+  as do a dataset's screen (`datasetScreen`: its title, the line under it, its tables), a refused Move
+  (`moveRefusalLine`, by the refusal's `code`) and a row's person and file pickers
+  (`shell/dataset-pickers.ts`), with a Space's, the attach menu's and a room's words where they are
+  the same (`tests/i18n/dataset-screens.test.ts`). The first page's `total` shows in
   the footer ("100 of 240 rows"); a reconcile that didn't read to the end leaves it out (`withTotal`).
   The dev preview's fixtures read every layout and store nothing. Codes are the shared contract's
   (`VIEW_READ_CODES`, `VIEW_WRITE_CODES`), never written by hand: `READ_CODE_KINDS` (view-source.ts)
@@ -3399,8 +3403,9 @@ The `PageEditor` route, no path, pushed from a page's Edit (`pageEditorAction`):
   (`pages`: Saving…, Visual editor, Markdown source, a draft over the limits; `pages.editor`: the
   toolbar, its headings and the link prompt; `app.spaces`: Untitled page, Waiting to send, Open it once
   you're online; `tests/i18n/page-editor.test.ts`). The WebView's own words (the title's placeholder
-  and name, "Page content", its refused paste, the web's reason for source mode) and the uploads'
-  refusals (`FILE_UPLOAD_COPY`, "Saved to your Files") are still English.
+  and name, "Page content", its refused paste, the web's reason for source mode) are still English.
+  The uploads' refusals (`FILE_UPLOAD_COPY`) and "Saved to your Files" are `app.pages`' `uploads.*`
+  (`tests/i18n/dataset-screens.test.ts`).
 - Maestro's `page-edit.yaml` (after `space-open.yaml`), `page-edit-offline.yaml` (with the server out of
   reach) and `page-edit-sign-out.yaml` (`--no-workspace-left`, after editing).
 - **The reader shows a waiting save** (the page save's overlay): `pageView`'s `pending`, from

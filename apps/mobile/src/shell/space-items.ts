@@ -3,7 +3,7 @@ import type { PageSummary } from '@socio/shared/pages/page-library';
 import type { SpaceDatasetItem } from '@socio/shared/spaces/space-items';
 import type { Space } from '@socio/shared/types';
 
-import { type Line, spaces as line, type Words } from '../i18n/words';
+import { datasets, type Line, spaces as line, type Words } from '../i18n/words';
 import type { ShellWorkspace } from '../sync/shell';
 import type { HeldItem } from '../sync/space-items';
 import { DATASETS_IN_SPACES } from '../sync/space-items';
@@ -17,9 +17,10 @@ import { pageTree, type TreeRow } from './space-library';
 // library reads it; the server checks every placement again), the Move sheet's
 // choices, and a dataset's own screen (its tables). All of it only with the
 // workspace's `datasets-in-spaces` flag, read as the app reads its other flags
-// (`workspace.flags.on`). The rows on the Spaces list and a Space say keys of `app.spaces`
-// (words.ts); the Move sheet's and the dataset's screen's words stay English until the dataset
-// screens' wave. No React Native, so tests/shell runs it under Node.
+// (`workspace.flags.on`). The rows on the Spaces list and a Space, and the Move sheet, say keys of
+// `app.spaces` (words.ts); a refused placement and the dataset's screen say `app.datasets`' (`move.refused.*`,
+// `screen.*`), with a Space's lines where they are the same. No React Native, so tests/shell runs it
+// under Node.
 
 /** Whether the person has datasets in Spaces: the web's flag, as the server evaluated it for them. */
 export const datasetsInSpaces = (workspace: Pick<ShellWorkspace, 'flags'> | null): boolean =>
@@ -28,14 +29,13 @@ export const datasetsInSpaces = (workspace: Pick<ShellWorkspace, 'flags'> | null
 /** Whether the person may place datasets in the Space, or move them within it: its editors only. */
 export const canPlaceIn = (space: Pick<Space, 'access'> | undefined): boolean => space?.access === 'editor';
 
-/** The group's name in the Move sheet and on a dataset's screen (English until their wave). */
-export const PRIVATE_GROUP = 'Private';
-/** The Private group on the Spaces list: its title, and its row and line with nothing in it. */
+/** The Private group on the Spaces list (and where a dataset's screen says it is): its title, and its row and line with nothing in it. */
 export const PRIVATE_TITLE = line('private.title');
 export const PRIVATE_EMPTY = line('private.empty');
 export const PRIVATE_EMPTY_LINE = line('private.empty-line');
 export const NOT_SUPPORTED = line('items.not-supported');
-export const UNTITLED_DATASET = 'Untitled dataset';
+/** A dataset whose title is blank. */
+export const UNTITLED_DATASET_LINE = line('items.untitled-dataset');
 /** A dataset row's hint. */
 export const OPENS_DATASET = line('items.opens');
 
@@ -44,19 +44,7 @@ const isDataset = (item: HeldItem): item is SpaceDatasetItem => item.kind === 'd
 const byPosition = (a: HeldItem, b: HeldItem) =>
     a.position < b.position ? -1 : a.position > b.position ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 
-/** "3 tables", or a one-table dataset's rows ("120 rows"): the dataset's screen's, English until its wave. */
-export function tablesLine(item: Pick<SpaceDatasetItem, 'tables'>): string {
-    const tables = item.tables ?? [];
-    if (tables.length === 1) {
-        const rows = tables[0]?.rows;
-        return rows === null || rows === undefined
-            ? '1 table'
-            : `${rows.toLocaleString('en-US')} ${rows === 1 ? 'row' : 'rows'}`;
-    }
-    return `${tables.length} ${tables.length === 1 ? 'table' : 'tables'}`;
-}
-
-/** "3 tables", or a one-table dataset's rows ("120 rows"), as a Space's rows say it. */
+/** "3 tables", or a one-table dataset's rows ("120 rows"), as a Space's rows and a dataset's screen say it. */
 export function tablesWords(item: Pick<SpaceDatasetItem, 'tables'>): Words {
     const tables = item.tables ?? [];
     const rows = tables.length === 1 ? tables[0]?.rows : null;
@@ -82,8 +70,7 @@ export interface ItemRow {
 }
 
 export function itemRow(item: HeldItem): ItemRow {
-    const title: Line =
-        item.title.trim() || (isDataset(item) ? line('items.untitled-dataset') : line('items.untitled'));
+    const title: Line = item.title.trim() || (isDataset(item) ? UNTITLED_DATASET_LINE : line('items.untitled'));
     if (!isDataset(item)) {
         return {
             id: item.id,
@@ -233,59 +220,106 @@ export const MOVE_FAILED = line('move.failed');
 
 /** The Move sheet's title: the dataset's title (said already), else "Untitled dataset". */
 export const moveDatasetTitle = (title: string): Words =>
-    line('move.title', { title: title.trim() || line('items.untitled-dataset') });
+    line('move.title', { title: title.trim() || UNTITLED_DATASET_LINE });
+
+/** The codes a placement's refusal carries (the server's `DataError`s), each with its words. */
+const PLACE_REFUSALS: Readonly<Record<string, Words>> = {
+    'dataspace.space_place_refused': datasets('move.refused.editors'),
+    'dataspace.space_not_found': datasets('move.refused.space'),
+    'dataspace.page_not_in_space': datasets('move.refused.page'),
+    'dataspace.dataset_not_found': datasets('move.refused.dataset'),
+};
+
+/**
+ * Why a placement was refused, under the alert's title: by its code, never the server's text. A 403
+ * with no code is the editors' rule (an older server), any other 404 says it is gone, and no answer
+ * says so; any other refusal has only the title.
+ */
+export function moveRefusalLine(refused: {
+    readonly status: number | null;
+    readonly code: string | null;
+}): Words | null {
+    if (refused.code !== null && Object.hasOwn(PLACE_REFUSALS, refused.code)) {
+        return PLACE_REFUSALS[refused.code]!;
+    }
+    switch (refused.status) {
+        case null:
+            return datasets('move.refused.offline');
+        case 403:
+            return refused.code === null ? PLACE_REFUSALS['dataspace.space_place_refused']! : null;
+        case 404:
+            return datasets('move.refused.gone');
+        default:
+            return null;
+    }
+}
 
 // ----- The dataset's screen -----
 
 export interface DatasetTableRow {
     readonly name: string;
+    /** Its title, else its name: data. */
     readonly title: string;
     /** "120 rows", "Analytical", or null when the count is unknown. */
-    readonly line: string | null;
+    readonly line: Words | null;
     readonly analytical: boolean;
-    readonly accessibilityLabel: string;
+    /** What a screen reader says for it, its parts joined by ", ". */
+    readonly accessibilityLabel: readonly Line[];
 }
 
 export interface DatasetScreenView {
-    readonly title: string;
+    readonly title: Line;
     /** The first line under the bar: where it lives and who writes it. */
-    readonly intro: string;
+    readonly intro: Words;
     readonly tables: readonly DatasetTableRow[];
     /** "Written by Events: read-only to people while it writes it." */
-    readonly note: string | null;
+    readonly note: Words | null;
 }
 
-export const DATASET_MISSING = 'This dataset isn’t here';
-export const DATASET_MISSING_LINE = 'Open it from its Space, or from Private on the Spaces.';
+export const DATASET_MISSING = datasets('screen.missing');
+export const DATASET_MISSING_LINE = datasets('screen.missing-line');
+/** A table's hint: it opens on its last view. */
+export const OPENS_TABLE = datasets('screen.opens-table');
+/** A view's hint. */
+export const OPENS_VIEW = datasets('screen.opens-view');
+
+/** A table's line: "120 rows", "120 rows · Analytical", "Analytical", or null. */
+function tableLine(table: { readonly rows: number | null; readonly analytical: boolean }): Words | null {
+    if (table.rows === null) {
+        return table.analytical ? datasets('screen.analytical') : null;
+    }
+    const rows = line('items.rows', { count: table.rows });
+    return table.analytical ? datasets('screen.analytical-rows', { rows }) : rows;
+}
 
 /** A dataset's screen (its tables, then each table's views), from the item the phone holds. */
 export function datasetScreen(item: SpaceDatasetItem, spaceName: string | null): DatasetScreenView {
-    const title = item.title.trim() || UNTITLED_DATASET;
-    const where = spaceName === null ? PRIVATE_GROUP : `In ${spaceName}`;
-    const owner = item.socio !== undefined ? `${item.socio.name ?? 'A socio'}’s` : null;
+    const title: Line = item.title.trim() || UNTITLED_DATASET_LINE;
+    const where = spaceName === null ? PRIVATE_TITLE : datasets('screen.in-space', { space: spaceName });
+    const owner =
+        item.socio === undefined
+            ? null
+            : item.socio.name === null
+              ? line('items.socio')
+              : datasets('screen.owner', { name: item.socio.name });
     const tables = (item.tables ?? []).map((table): DatasetTableRow => {
-        const line =
-            table.rows === null
-                ? table.analytical
-                    ? 'Analytical'
-                    : null
-                : `${table.rows.toLocaleString('en-US')} ${table.rows === 1 ? 'row' : 'rows'}${table.analytical ? ' · Analytical' : ''}`;
+        const said = tableLine(table);
         const label = table.title.trim() || table.name;
         return {
             name: table.name,
             title: label,
-            line,
+            line: said,
             analytical: table.analytical,
-            accessibilityLabel: [label, line].filter(Boolean).join(', '),
+            accessibilityLabel: said === null ? [label] : [label, said],
         };
     });
     return {
         title,
-        intro: [where, owner, tablesLine(item)].filter(Boolean).join(' · '),
+        intro:
+            owner === null
+                ? datasets('screen.intro', { where, tables: tablesWords(item) })
+                : datasets('screen.intro', { context: 'owner', where, owner, tables: tablesWords(item) }),
         tables,
-        note:
-            item.plugin === undefined
-                ? null
-                : `Written by ${item.plugin.name}: read-only to people while it writes it.`,
+        note: item.plugin === undefined ? null : datasets('screen.written-by', { name: item.plugin.name }),
     };
 }

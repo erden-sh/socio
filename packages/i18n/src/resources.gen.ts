@@ -839,6 +839,41 @@ export interface EnglishResources {
             unread: 'Couldn’t read these days. Pull to try again.';
             reading: 'Reading these days…';
         };
+        screen: {
+            'in-space': 'In {{space}}';
+            owner: '{{name}}’s';
+            intro: '{{where}} · {{tables}}';
+            intro_owner: '{{where}} · {{owner}} · {{tables}}';
+            analytical: 'Analytical';
+            'analytical-rows': '{{rows}} · Analytical';
+            'written-by': 'Written by {{name}}: read-only to people while it writes it.';
+            missing: 'This dataset isn’t here';
+            'missing-line': 'Open it from its Space, or from Private on the Spaces.';
+            'opens-table': 'Opens its last view';
+            'opens-view': 'Opens the view';
+        };
+        move: {
+            refused: {
+                editors: 'Only this Space’s editors can add to it.';
+                space: 'Space not found.';
+                page: 'That page isn’t in this Space.';
+                dataset: 'Dataset not found.';
+                gone: 'That dataset or page isn’t there any more.';
+                offline: 'Couldn’t reach the server. Try again when you’re online.';
+            };
+        };
+        pickers: {
+            'search-people': 'Search people for {{field}}';
+            'no-one-yet': 'No one to choose yet.';
+            'no-one-matches': 'No one matches “{{query}}”.';
+            'removes-them': 'Removes them';
+            'no-files': 'No files';
+            'file-not-available': 'File not available';
+            'add-file-label': 'Add a file to {{field}}';
+            'add-file-title': 'Add a file';
+            'add-file': 'Add file';
+            uploading: 'Uploading…';
+        };
     };
     'app.getting-in': {
         actions: {
@@ -1410,6 +1445,16 @@ export interface EnglishResources {
                 'cant-edit': 'You can’t edit pages in that Space.';
                 later: 'Pasting images into a page isn’t available on the phone yet.';
             };
+        };
+        uploads: {
+            'too-large': 'Images can be at most {{max, number}} MB.';
+            type: 'Use a PNG, JPEG or WebP image.';
+            refused: 'The image couldn’t be uploaded.';
+            missing: 'The image is no longer on this phone.';
+            empty: 'The image is empty.';
+            'copy-failed': 'The image couldn’t be saved on this phone.';
+            'read-only': 'Update Socio to add images here.';
+            'saved-to-files': 'Saved to your Files';
         };
     };
     'app.rooms': {

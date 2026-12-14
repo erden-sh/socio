@@ -1,9 +1,11 @@
 import type { MediaItem, MediaListing, UploadResult } from '@socio/shared/media-types';
+import { COVER_MAX_BYTES } from '@socio/shared/pages/page-library';
 
 import { joinPath, type SqlConnection, type UserDbState } from '../data';
 import type { WorkspaceLayout } from '../data/layout';
 import type { WorkspaceFilesDeps } from '../data/workspace-files';
 import { prepareAttachmentsFolder } from '../data/workspace-files';
+import { pages, type Words } from '../i18n/words';
 import { type AuthedFetch, UPLOAD_PATH } from '../net/authed-fetch';
 import { AbortedError } from '../net/errors';
 import { readJson } from '../net/read-body';
@@ -42,6 +44,7 @@ import type { ViewState } from './view-state';
 //   and the copy once the write settled.
 // - **"Saved to your Files"** once per workspace (`takeSavedNote`), kept in
 //   cache.db's view state: every cover and pasted image lands there.
+// - **Words** are `app.pages` keys (`uploads.*`), said by the screen that shows them.
 
 /** What an upload is for: it names the file. */
 export type FileUploadPurpose = 'cover' | 'image';
@@ -55,18 +58,18 @@ export type FileUploadFailure = 'too-large' | 'type' | 'refused' | 'bad-answer' 
 export type FileUploadProblem = 'empty' | 'too-large' | 'type' | 'copy-failed' | 'read-only';
 
 /** The words for each failure and problem. */
-export const FILE_UPLOAD_COPY: Readonly<Record<FileUploadFailure | FileUploadProblem, string>> = {
-    'too-large': 'Images can be at most 5 MB.',
-    type: 'Use a PNG, JPEG or WebP image.',
-    refused: 'The image couldn’t be uploaded.',
-    'bad-answer': 'The image couldn’t be uploaded.',
-    missing: 'The image is no longer on this phone.',
-    empty: 'The image is empty.',
-    'copy-failed': 'The image couldn’t be saved on this phone.',
-    'read-only': 'Update Socio to add images here.',
+export const FILE_UPLOAD_COPY: Readonly<Record<FileUploadFailure | FileUploadProblem, Words>> = {
+    'too-large': pages('uploads.too-large', { max: COVER_MAX_BYTES / 1048576 }),
+    type: pages('uploads.type'),
+    refused: pages('uploads.refused'),
+    'bad-answer': pages('uploads.refused'),
+    missing: pages('uploads.missing'),
+    empty: pages('uploads.empty'),
+    'copy-failed': pages('uploads.copy-failed'),
+    'read-only': pages('uploads.read-only'),
 };
 
-export const SAVED_TO_FILES_NOTE = 'Saved to your Files';
+export const SAVED_TO_FILES_NOTE = pages('uploads.saved-to-files');
 /** The view state key that says the note was shown in this workspace. */
 export const SAVED_TO_FILES_KEY = 'note:saved-to-files';
 

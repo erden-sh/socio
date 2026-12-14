@@ -180,7 +180,7 @@ describe('placing a dataset (CB-469, editors only)', () => {
         expect(placeBody({ spaceId: null, parentId: 'p1' })).toEqual({ sharedSpaceId: null });
     });
 
-    it('PATCHes the dataset and words each refusal', async () => {
+    it('PATCHes the dataset and gives each refusal’s status and code, never its text', async () => {
         const sent: Array<{ input: string; init?: AuthedRequestInit }> = [];
         let answer: () => Response | Promise<Response> = () => json({ id: 'ds1' });
         const fetch = async (input: string, init?: AuthedRequestInit) => {
@@ -193,23 +193,32 @@ describe('placing a dataset (CB-469, editors only)', () => {
             input: '/api/data/datasets/ds%201',
             init: { method: 'PATCH', json: { sharedSpaceId: 'sp', spaceParentId: 'p1' } },
         });
+        answer = () => json({ error: SPACE_PLACE_REFUSED, code: 'dataspace.space_place_refused' }, 403);
+        expect(await placeDataset({ fetch, datasetId: 'ds1', place })).toEqual({
+            outcome: 'refused',
+            status: 403,
+            code: 'dataspace.space_place_refused',
+        });
+        answer = () => json({ error: 'That page isn’t in this Space.', code: 'dataspace.page_not_in_space' }, 404);
+        expect(await placeDataset({ fetch, datasetId: 'ds1', place })).toEqual({
+            outcome: 'refused',
+            status: 404,
+            code: 'dataspace.page_not_in_space',
+        });
+        // An older server's refusal with no code.
         answer = () => json({ error: SPACE_PLACE_REFUSED }, 403);
         expect(await placeDataset({ fetch, datasetId: 'ds1', place })).toEqual({
             outcome: 'refused',
             status: 403,
-            message: SPACE_PLACE_REFUSED,
-        });
-        answer = () => json({ error: 'That page isn’t in this Space.' }, 404);
-        expect(await placeDataset({ fetch, datasetId: 'ds1', place })).toMatchObject({
-            status: 404,
-            message: 'That page isn’t in this Space.',
+            code: null,
         });
         answer = () => {
             throw new NetworkError('offline');
         };
-        expect(await placeDataset({ fetch, datasetId: 'ds1', place })).toMatchObject({
+        expect(await placeDataset({ fetch, datasetId: 'ds1', place })).toEqual({
             outcome: 'refused',
             status: null,
+            code: null,
         });
     });
 });

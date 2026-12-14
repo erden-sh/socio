@@ -15,7 +15,14 @@ import { tableNote, viewRowSubtitle } from '../shell/dataset-reads';
 import { layoutIcon } from '../shell/dataset-view';
 import { moduleEntry, moduleTitleLine } from '../shell/modules';
 import { itemsQuery, spacesQuery } from '../shell/queries';
-import { DATASET_MISSING, DATASET_MISSING_LINE, datasetScreen, type DatasetTableRow } from '../shell/space-items';
+import {
+    DATASET_MISSING,
+    DATASET_MISSING_LINE,
+    datasetScreen,
+    type DatasetTableRow,
+    OPENS_TABLE,
+    OPENS_VIEW,
+} from '../shell/space-items';
 import { readViewList } from '../sync/view-reader';
 import { createLiveViewSource, type ViewSource } from '../sync/view-source';
 import { AppSymbol, Screen, Text, ToneTile, usePullToRefresh } from '../ui';
@@ -60,29 +67,29 @@ function Dataset({ datasetId, spaceId }: { datasetId: string; spaceId: string | 
     });
     const back = useWayBack('Dataset');
     const say = useSay();
-    useNativeBar({ title: view?.title ?? say(moduleTitleLine(DATA)), tone: DATA.tone });
+    useNativeBar({ title: say(view?.title ?? moduleTitleLine(DATA)), tone: DATA.tone });
     return (
         <View testID="dataset-screen" className="flex-1 bg-screen" collapsable={false}>
             <Screen edges={['right', 'bottom', 'left']} grouped refreshControl={refreshControl}>
                 <StatusBanners />
                 {view === null ? (
                     <EmptyState
-                        headline={DATASET_MISSING}
-                        line={DATASET_MISSING_LINE}
+                        headline={say(DATASET_MISSING)}
+                        line={say(DATASET_MISSING_LINE)}
                         action={back}
                         testID="dataset-missing"
                     />
                 ) : (
                     <>
                         <PageIntro
-                            subtitle={view.intro}
+                            subtitle={say(view.intro)}
                             subtitleLines={2}
                             tile={{ tone: DATA.tone, icon: MODULE_ICONS[DATA.icon] }}
                             testID="dataset-heading"
                         />
                         {view.note === null ? null : (
                             <Text variant="footnote" tone="muted" testID="dataset-note">
-                                {view.note}
+                                {say(view.note)}
                             </Text>
                         )}
                         {view.tables.map((table) => (
@@ -120,6 +127,7 @@ function TableSection(props: {
     const { table, datasetId, spaceId, source } = props;
     const navigation = useNavigation();
     const scope = useWorkspaceScope();
+    const say = useSay();
     const [views, setViews] = useState<ViewListResponse | null>(null);
     const [note, setNote] = useState<string | null>(null);
     useEffect(() => {
@@ -158,13 +166,13 @@ function TableSection(props: {
                 leadingSize={44}
                 leading={<ToneTile tone={DATA.tone} icon="table" surface="card" />}
                 title={table.title}
-                subtitle={note ?? table.line}
+                subtitle={note ?? (table.line === null ? null : say(table.line))}
                 subtitleLines={2}
                 trailing={table.analytical ? <AppSymbol name="chart-column" color="muted-foreground" /> : null}
-                accessibilityLabel={table.accessibilityLabel}
+                accessibilityLabel={table.accessibilityLabel.map(say).join(', ')}
                 {...(views === null
                     ? {}
-                    : { onPress: () => open(views.lastUsedViewId), accessibilityHint: 'Opens its last view' })}
+                    : { onPress: () => open(views.lastUsedViewId), accessibilityHint: say(OPENS_TABLE) })}
             />
             {(views?.views ?? []).map((item) => (
                 <ListRow
@@ -175,7 +183,7 @@ function TableSection(props: {
                     title={item.name}
                     subtitle={viewRowSubtitle(item, views?.layouts)}
                     accessibilityLabel={item.name}
-                    accessibilityHint="Opens the view"
+                    accessibilityHint={say(OPENS_VIEW)}
                     onPress={() => open(item.id)}
                 />
             ))}

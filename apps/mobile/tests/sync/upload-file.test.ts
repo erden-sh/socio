@@ -20,6 +20,7 @@ import {
 } from '../../src/sync/upload-file';
 import { createNodeFileSystem } from '../helpers/node-fs';
 import { createNodeSqliteDriver } from '../helpers/node-sqlite-driver';
+import { en } from '../helpers/words';
 
 import { USER_KEY } from './outbox-fakes';
 
@@ -250,8 +251,8 @@ describe('uploads to the person’s Files', () => {
         expect(await s.uploads.add(s.pick('IMG.HEIC', 10, 'image/heic'), 'cover')).toEqual({ problem: 'type' });
         expect(await s.uploads.add(s.pick('big.png', 5 * MB + 1), 'image')).toEqual({ problem: 'too-large' });
         expect(await s.uploads.add(s.pick('empty.png', 0), 'cover')).toEqual({ problem: 'empty' });
-        expect(FILE_UPLOAD_COPY.type).toBe('Use a PNG, JPEG or WebP image.');
-        expect(FILE_UPLOAD_COPY['too-large']).toBe('Images can be at most 5 MB.');
+        expect(en(FILE_UPLOAD_COPY.type)).toBe('Use a PNG, JPEG or WebP image.');
+        expect(en(FILE_UPLOAD_COPY['too-large'])).toBe('Images can be at most 5 MB.');
         expect(await s.rows()).toEqual([]);
         expect(s.media.requests).toEqual([]);
         expect(readdirSync(s.pickerDir)).toEqual([]);
@@ -399,7 +400,7 @@ describe('uploads to the person’s Files', () => {
     it('says “Saved to your Files” once per workspace', async () => {
         const s = await setup();
         expect(s.uploads.takeSavedNote()).toBe(SAVED_TO_FILES_NOTE);
-        expect(SAVED_TO_FILES_NOTE).toBe('Saved to your Files');
+        expect(en(SAVED_TO_FILES_NOTE)).toBe('Saved to your Files');
         expect(s.uploads.takeSavedNote()).toBeNull();
         expect(s.kv.get(SAVED_TO_FILES_KEY)).toBe('1');
         const again = await s.reopen();

@@ -33,18 +33,13 @@ export const PICTURE_TYPES: ReadonlySet<string> = new Set(['image/png', 'image/j
 export const TRAY_TILE = 72;
 
 export const ATTACH_LABEL = line('attach.add');
-/** The pickers' names in English for a dataset's import (dataset-pickers.tsx) until its wave; the attach menu says `PICK_LINES`. */
-// TODO(i18n wave datasets): drop PICK_PHOTOS, PICK_CAMERA and PICK_FILES once dataset-pickers.tsx says PICK_LINES.
-export const PICK_PHOTOS = 'Photos';
-export const PICK_CAMERA = 'Camera';
-export const PICK_FILES = 'Files';
 export const CAMERA_DENIED = line('attach.camera-denied');
 export const OPEN_SETTINGS = line('attach.open-settings');
 export const PICK_FAILED = line('attach.pick-failed');
 
 export type PickSource = 'photos' | 'camera' | 'files';
 
-/** The attach menu's choices. */
+/** The attach menu's choices, and a dataset file cell's Add file (dataset-pickers.tsx). */
 export const PICK_LINES: Readonly<Record<PickSource, Words>> = {
     photos: line('attach.photos'),
     camera: line('attach.camera'),

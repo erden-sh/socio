@@ -5,9 +5,29 @@ import { Pressable, View } from 'react-native';
 import type { DirectoryPerson, ViewFile, ViewUser, WriteCell } from '@socio/shared/dataset-views/contract';
 import { cellItems } from '@socio/shared/dataset-views/format';
 
-import { fileUrl, PICK_CAMERA, PICK_FILES, PICK_PHOTOS, type PickSource } from '../chat/attachment-tray';
+import { fileUrl, type PickSource } from '../chat/attachment-tray';
+import { useSay } from '../i18n/use-t';
+import type { Words } from '../i18n/words';
 import { processPageImage } from '../platform/image-processor';
 import { clearPickerCache, pick } from '../platform/pickers';
+import {
+    ADD_FILE,
+    ADD_FILE_TITLE,
+    addFileLabel,
+    FILE_NOT_AVAILABLE,
+    LOADING_PEOPLE,
+    NO_FILES,
+    NO_ONE_YET,
+    noOneMatches,
+    PICK_CHOICES,
+    PICKER_DONE,
+    REMOVES_THEM,
+    removeFileLabel,
+    SEARCH_PEOPLE,
+    searchPeopleLabel,
+    UPLOAD_COPY,
+    UPLOADING,
+} from '../shell/dataset-pickers';
 import {
     datasetTakes,
     offersFileAdd,
@@ -37,6 +57,8 @@ import { ActionMenu } from './action-menu';
 //   the bytes to the dataset's files; the caller writes the id with a cell
 //   edit or a new row. Add file shows only while `DATASET_FILE_UPLOADS` is on
 //   (off until CB-532).
+// Their words are lines (shell/dataset-pickers.ts) said here; a refusal's words are still
+// dataset-writes.ts's English (`REFUSAL_COPY`), as the dataset view's writes say them.
 
 /** The directory, read the first time a picker needs it. */
 export function usePeople(source: ViewSource, wanted: boolean) {
@@ -94,14 +116,15 @@ export function PersonPicker(props: {
     onDone: () => void;
     testID: string;
 }) {
+    const say = useSay();
     const [query, setQuery] = useState('');
     const held = cellItems(props.raw);
     const rows = personRows(props.directory ?? [], held, props.known, query);
     return (
         <View className="gap-2" testID={props.testID}>
             <SearchField
-                label={`Search people for ${props.label}`}
-                placeholder="Search people"
+                label={say(searchPeopleLabel(props.label))}
+                placeholder={say(SEARCH_PEOPLE)}
                 value={query}
                 onChangeText={setQuery}
                 autoCorrect={false}
@@ -109,11 +132,11 @@ export function PersonPicker(props: {
             />
             {props.directory === null ? (
                 <Text variant="subheadline" tone={props.directoryError === null ? 'muted' : 'destructive'}>
-                    {props.directoryError ?? 'Loading people…'}
+                    {props.directoryError ?? say(LOADING_PEOPLE)}
                 </Text>
             ) : rows.length === 0 ? (
                 <Text variant="subheadline" tone="muted">
-                    {query.trim() === '' ? 'No one to choose yet.' : `No one matches “${query.trim()}”.`}
+                    {say(query.trim() === '' ? NO_ONE_YET : noOneMatches(query.trim()))}
                 </Text>
             ) : (
                 <View className="overflow-hidden rounded-xl border border-border">
@@ -128,7 +151,7 @@ export function PersonPicker(props: {
                             accessibilityRole={props.many ? 'checkbox' : 'radio'}
                             accessibilityState={{ checked: row.chosen }}
                             accessibilityLabel={row.note === undefined ? row.name : `${row.name}, ${row.note}`}
-                            accessibilityHint={row.muted && row.chosen ? 'Removes them' : undefined}
+                            accessibilityHint={row.muted && row.chosen ? say(REMOVES_THEM) : undefined}
                             className={cx(
                                 'min-h-11 flex-row items-center gap-3 px-3 py-2 active:bg-accent',
                                 index > 0 && 'border-t border-border',
@@ -160,7 +183,7 @@ export function PersonPicker(props: {
                     ))}
                 </View>
             )}
-            <Button label="Done" variant="ghost" onPress={props.onDone} testID={`${props.testID}-done`} />
+            <Button label={say(PICKER_DONE)} variant="ghost" onPress={props.onDone} testID={`${props.testID}-done`} />
         </View>
     );
 }
@@ -170,21 +193,17 @@ export type DatasetUploadResult =
     | { readonly ok: true; readonly id: string; readonly file: ViewFile }
     | { readonly ok: false; readonly message: string };
 
-export const UPLOAD_COPY = {
-    denied: 'Socio can’t use the camera. Allow it in Settings to take a photo.',
-    failed: 'That didn’t open. Try again.',
-} as const;
-
 /** Picks one file with the attach picker and uploads it to the dataset; null when nothing was picked. */
 async function pickAndUpload(
     source: ViewSource,
     datasetId: string,
     from: PickSource,
+    say: (line: Words) => string,
 ): Promise<DatasetUploadResult | null> {
     try {
         const picked = await pick(from, 1);
         if (picked.kind === 'denied') {
-            return { ok: false, message: UPLOAD_COPY.denied };
+            return { ok: false, message: say(UPLOAD_COPY.denied) };
         }
         const first = picked.kind === 'picked' ? picked.files[0] : undefined;
         if (first === undefined) {
@@ -208,7 +227,7 @@ async function pickAndUpload(
         return { ok: true, id, file: entry };
     } catch (error) {
         console.warn('[datasets] a file was not uploaded', error);
-        return { ok: false, message: UPLOAD_COPY.failed };
+        return { ok: false, message: say(UPLOAD_COPY.failed) };
     } finally {
         clearPickerCache();
     }
@@ -216,19 +235,14 @@ async function pickAndUpload(
 
 /** `upload(from)`: the attach picker, then the dataset's files; `busy` while it goes. */
 export function useDatasetUpload(source: ViewSource, datasetId: string) {
+    const say = useSay();
     const [busy, setBusy] = useState(false);
     const upload = (from: PickSource): Promise<DatasetUploadResult | null> => {
         setBusy(true);
-        return pickAndUpload(source, datasetId, from).finally(() => setBusy(false));
+        return pickAndUpload(source, datasetId, from, say).finally(() => setBusy(false));
     };
     return { upload, busy };
 }
-
-const PICK_CHOICES: readonly { name: PickSource; label: string; icon: string }[] = [
-    { name: 'photos', label: PICK_PHOTOS, icon: 'photo.on.rectangle' },
-    { name: 'camera', label: PICK_CAMERA, icon: 'camera' },
-    { name: 'files', label: PICK_FILES, icon: 'folder' },
-];
 
 export function FileCell(props: {
     label: string;
@@ -240,18 +254,19 @@ export function FileCell(props: {
     onRemove: (id: string) => void;
     testID: string;
 }) {
+    const say = useSay();
     const ids = cellItems(props.raw).map(String);
     return (
         <View className="gap-2" testID={props.testID}>
             {ids.length === 0 ? (
                 <Text variant="subheadline" tone="muted">
-                    No files
+                    {say(NO_FILES)}
                 </Text>
             ) : (
                 <View className="gap-1.5">
                     {ids.map((id) => {
                         const file = props.files[id];
-                        const name = file?.name ?? 'File not available';
+                        const name = file?.name ?? say(FILE_NOT_AVAILABLE);
                         return (
                             <View
                                 key={id}
@@ -272,7 +287,7 @@ export function FileCell(props: {
                                 </Text>
                                 {props.editable ? (
                                     <Button
-                                        label={`Remove ${name}`}
+                                        label={say(removeFileLabel(name))}
                                         icon="x"
                                         iconOnly
                                         variant="ghost"
@@ -289,19 +304,19 @@ export function FileCell(props: {
             {offersFileAdd(props.editable) ? (
                 <ActionMenu
                     trigger="press"
-                    label={`Add a file to ${props.label}`}
+                    label={say(addFileLabel(props.label))}
                     testID={`${props.testID}-add`}
                     disabled={props.busy}
                     request={{
-                        title: 'Add a file',
-                        actions: PICK_CHOICES.map((c) => ({ name: c.name, label: c.label, icon: c.icon })),
+                        title: say(ADD_FILE_TITLE),
+                        actions: PICK_CHOICES.map((c) => ({ name: c.name, label: say(c.label), icon: c.icon })),
                         onAction: (name) => props.onAdd(name as PickSource),
                     }}
                 >
                     <View className="min-h-11 flex-row items-center gap-2 self-start px-1">
                         <AppSymbol name={props.busy ? 'loader-circle' : 'paperclip'} size={16} color="primary" />
                         <Text tone="primary" weight="medium">
-                            {props.busy ? 'Uploading…' : 'Add file'}
+                            {say(props.busy ? UPLOADING : ADD_FILE)}
                         </Text>
                     </View>
                 </ActionMenu>

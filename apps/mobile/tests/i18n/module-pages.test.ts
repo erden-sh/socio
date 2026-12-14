@@ -211,7 +211,7 @@ describe('the source', () => {
         expect(screen('page.tsx')).toContain('?? say(moduleTitleLine(SPACES))');
         expect(screen('page.tsx')).toContain('useNativeBar({ title: say(props.title) })');
         expect(screen('board.tsx')).toContain('title: say(moduleTitleLine(ISSUES_MODULE))');
-        expect(screen('dataset.tsx')).toContain('view?.title ?? say(moduleTitleLine(DATA))');
+        expect(screen('dataset.tsx')).toContain('say(view?.title ?? moduleTitleLine(DATA))');
         expect(screen('dataset-view.tsx')).toContain('?? say(moduleTitleLine(DATA))');
         expect(screen('media-file.tsx')).toContain('title: say(moduleTitleLine(MODULE))');
         expect(screen('media.tsx')).toContain("folder === '' ? say(MEDIA_TITLE)");

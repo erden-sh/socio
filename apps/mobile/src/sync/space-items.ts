@@ -1,6 +1,6 @@
 import type { Collection } from '@tanstack/db';
 
-import { SPACE_PLACE_REFUSED, type SpaceItem } from '@socio/shared/spaces/space-items';
+import type { SpaceItem } from '@socio/shared/spaces/space-items';
 
 import type { AuthedFetch } from '../net/authed-fetch';
 import { readJson } from '../net/read-body';
@@ -29,7 +29,8 @@ import { createSnapshotSource, type SyncSource } from './snapshot-source';
 // kept as it came: the screens show it by title, "Not supported in this version".
 // - `placeDataset` places or moves one (`PATCH /api/data/datasets/:id` with
 //   `sharedSpaceId` and `spaceParentId`); only a Space's editors may, and the
-//   server checks: its 403 says why (`SPACE_PLACE_REFUSED`).
+//   server checks: a refusal comes back with its status and the API's `code`
+//   (`dataspace.space_place_refused`…), which shell/space-items.ts words.
 // No React Native: tests/sync runs it under Node.
 
 export const SPACE_ITEMS = 'space-items';
@@ -273,31 +274,21 @@ export function placeBody(place: DatasetPlace): { sharedSpaceId: string | null; 
 
 export const datasetPath = (datasetId: string) => `/api/data/datasets/${encodeURIComponent(datasetId)}`;
 
-/** What a placement did: placed, or refused with the words to say. */
+/** What a placement did: placed, or refused with its status (null for no answer) and the API's code. */
 export type PlaceResult =
     | { readonly outcome: 'placed' }
-    | { readonly outcome: 'refused'; readonly status: number | null; readonly message: string };
+    | { readonly outcome: 'refused'; readonly status: number | null; readonly code: string | null };
 
-/** The words for a refused placement: the server's 403 explains itself; a 404 says what it means here. */
-export function placeRefusal(error: unknown): { status: number | null; message: string } {
-    if (error instanceof HttpError) {
-        if (error.status === 403) {
-            return { status: 403, message: error.message.trim() === '' ? SPACE_PLACE_REFUSED : error.message };
-        }
-        if (error.status === 404) {
-            return {
-                status: 404,
-                message: error.message.trim() === '' ? 'That dataset or page isn’t there any more.' : error.message,
-            };
-        }
-        return { status: error.status, message: error.message };
-    }
-    return { status: null, message: 'Couldn’t reach the server. Try again when you’re online.' };
+/** A refused placement's status and code, never the server's text: the screen words the code. */
+export function placeRefusal(error: unknown): { status: number | null; code: string | null } {
+    return error instanceof HttpError
+        ? { status: error.status, code: error.code ?? null }
+        : { status: null, code: null };
 }
 
 /**
  * Places or moves dataset `datasetId` (online only: a placement changes who can read it, so it
- * never waits in the outbox). Refusals come back with the server's words.
+ * never waits in the outbox). Refusals come back with their code.
  */
 export async function placeDataset(input: {
     readonly fetch: AuthedFetch;

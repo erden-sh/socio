@@ -48,6 +48,14 @@ const VALUES: Record<string, string | number> = {
     day: 'Wednesday, Nov 25',
     shown: 50,
     count: 2,
+    space: 'Roadmap',
+    name: 'Ada',
+    where: 'In Roadmap',
+    owner: 'Ada’s',
+    tables: '3 tables',
+    rows: '120 rows',
+    field: 'Owner',
+    query: 'ad',
 };
 
 /** A leaf key as a line: its base, and a count when it is a plural form. */
@@ -227,7 +235,8 @@ describe('the dataset views’ source', () => {
         );
         expect(missing).toEqual([]);
         // And every key en-US has is named somewhere: none left over.
-        const unused = [...ENGLISH.keys()].filter((leaf) => !named.has(leaf.replace(/_(?:one|other)$/, '')));
+        // A plural's forms, and the intro's `_owner` context, are named by their base.
+        const unused = [...ENGLISH.keys()].filter((leaf) => !named.has(leaf.replace(/_(?:one|other|owner)$/, '')));
         expect(unused).toEqual([]);
     });
 });
