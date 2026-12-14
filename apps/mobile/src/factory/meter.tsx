@@ -1,4 +1,4 @@
-import { View } from 'react-native';
+import { Platform, PlatformColor, View } from 'react-native';
 
 import { Text } from '../ui';
 import { cx } from '../ui/cx';
@@ -8,6 +8,11 @@ import type { MeterTone } from './capacity-view';
 // A usage meter (board C1–C3): a label and a value over a bar. Its color is never the only signal:
 // `words` says the percent and whether it is near or at its limit, and screen readers hear it as a
 // progress bar with its value.
+
+// The track: iOS's own fill for a bar's empty part (UIProgressView's), which reads on a white cell in
+// Light and a dark one in Dark; Socio's muted gray elsewhere. Socio's muted on a white cell was all
+// but invisible (L4).
+const TRACK = Platform.OS === 'ios' ? { backgroundColor: PlatformColor('systemFill') } : undefined;
 
 const FILL: Readonly<Record<MeterTone, string>> = {
     normal: 'bg-primary',
@@ -58,7 +63,7 @@ export function Meter({
                     {right}
                 </Text>
             </View>
-            <View className="h-1.5 overflow-hidden rounded-full bg-muted">
+            <View className={cx('h-1.5 overflow-hidden rounded-full', TRACK === undefined && 'bg-muted')} style={TRACK}>
                 <View className={cx('h-full rounded-full', FILL[tone])} style={{ width: `${shown}%` }} />
             </View>
             {note === null ? null : (
