@@ -107,9 +107,9 @@ const LIVE_CHAT = ['chat', 'chat.composer', 'chat.model', 'chat.trace', 'voice']
 // errors.common; every errors.<feature> loads on demand).
 const SHARED = ['roles'];
 const loadsOnDemand = (ns: string) => SHARED.includes(ns) || ns.startsWith('errors.');
-// Another module's words a chat loads on demand: the approval cards' and a
-// socio access request's (the Approvals pages inline them).
-const CHAT_ELSEWHERE = ['approvals.card', 'settings.shared'];
+// Another module's words a chat loads on demand: the approval cards', their
+// capabilities' and a socio access request's (the Approvals pages inline them).
+const CHAT_ELSEWHERE = ['approvals.card', 'approvals.capabilities', 'settings.shared'];
 // The modules' descriptions and palette commands: Home inlines them, the
 // palette loads them on demand elsewhere.
 const MODULES_ELSEWHERE = ['modules.details'];
@@ -532,6 +532,7 @@ it('loads a chat’s namespaces together with its data when navigating to it, ne
     const answered = events.indexOf('data3 answered');
     const namespaces = events.filter((event) => event.startsWith('namespace'));
     expect(namespaces.sort()).toEqual([
+        'namespace approvals.capabilities',
         'namespace approvals.card',
         'namespace chat.composer',
         'namespace chat.model',

@@ -30,7 +30,7 @@
             "outputs": []
         },
         "test": {
-            "description": "The app's Vitest projects. They may import packages/shared source. Its checks also read what the app takes from the web client: its theme (Erden UI, globals.css and shell/tones.ts) and its modules (modules/*/module.ts*, modules/types.ts). Those are listed in one go, before the checks land, since each change to this file reruns every task. The editor tests build the page editor's bundle from the web's page editor (modules/pages/editor) and check it against the web's. The type tests read the web's type roles (Home, dot-state, WorkspacePage, ChatTranscript, editor.css, PageDocument, IssueMarkdown, IssueBoard, SpaceLibrary). The i18n tests read the web's cards and room presence for the keys they share (SocioAccessCard, CodingSessionCard, ApprovalBar, RoomPresence).",
+            "description": "The app's Vitest projects. They may import packages/shared source. Its checks also read what the app takes from the web client: its theme (Erden UI, globals.css and shell/tones.ts) and its modules (modules/*/module.ts*, modules/types.ts). Those are listed in one go, before the checks land, since each change to this file reruns every task. The editor tests build the page editor's bundle from the web's page editor (modules/pages/editor) and check it against the web's. The type tests read the web's type roles (Home, dot-state, WorkspacePage, ChatTranscript, editor.css, PageDocument, IssueMarkdown, IssueBoard, SpaceLibrary). The i18n tests read the web's cards and room presence for the keys they share (SocioAccessCard, CodingSessionCard, ApprovalBar, capability-words, RoomPresence), and the capabilities' words the app bundles (approvals.capabilities, every locale).",
             "inputs": [
                 "$TURBO_DEFAULT$",
                 "$TURBO_ROOT$/packages/shared/src/**",
@@ -70,6 +70,8 @@
                 "$TURBO_ROOT$/packages/client/src/modules/settings/SocioAccessCard.tsx",
                 "$TURBO_ROOT$/packages/client/src/modules/coding/CodingSessionCard.tsx",
                 "$TURBO_ROOT$/packages/client/src/modules/approvals/ApprovalBar.tsx",
+                "$TURBO_ROOT$/packages/client/src/modules/approvals/capability-words.ts",
+                "$TURBO_ROOT$/packages/i18n/locales/*/approvals.capabilities.json",
                 "$TURBO_ROOT$/packages/client/src/modules/rooms/RoomPresence.tsx",
                 "!dist/**",
                 "!android/**",
@@ -81,10 +83,11 @@
             "outputs": []
         },
         "build": {
-            "description": "expo export, offline: the Android and iOS JavaScript bundles, which Metro builds from packages/shared source too. app.config.ts reads APP_VARIANT, so the root's strict env mode must pass it and each variant hashes apart.",
+            "description": "expo export, offline: the Android and iOS JavaScript bundles, which Metro builds from packages/shared source too, with the capabilities' words it bundles (approvals.capabilities, every locale). app.config.ts reads APP_VARIANT, so the root's strict env mode must pass it and each variant hashes apart.",
             "inputs": [
                 "$TURBO_DEFAULT$",
                 "$TURBO_ROOT$/packages/shared/src/**",
+                "$TURBO_ROOT$/packages/i18n/locales/*/approvals.capabilities.json",
                 "!dist/**",
                 "!android/**",
                 "!ios/**",

@@ -22,6 +22,7 @@ import { useShell } from '../../shell/shell-context';
 import { WorkspacePage } from '../../views/WorkspacePage';
 
 import { ApprovalCard, AutoReview, useStatusLabel } from './ApprovalCard';
+import { useCapabilityWords } from './capability-words';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -81,6 +82,7 @@ export function ApprovalsPage({
     const { t } = useTranslation(['approvals', 'approvals.card']);
     const errorText = useErrorText(['approvals', 'actors']);
     const statusLabel = useStatusLabel();
+    const capabilityWords = useCapabilityWords();
     const shell = useShell();
     const [params, setParams] = useSearchParams();
     const [state, setState] = useState<ApprovalsState | undefined>(initial);
@@ -108,6 +110,11 @@ export function ApprovalsPage({
     const dots = shell.workspace.dots;
     const dotId = params.get('dot') ?? dots[0]?.id ?? '';
     const dotName = (id: string) => dots.find((dot) => dot.id === id)?.name ?? t('approvals:deleted-socio');
+    /** An audit row's capability: its words, or its id when no capability has it any more. */
+    const auditCapability = (id: string) => {
+        const capability = state?.capabilities.find((item) => item.id === id);
+        return capability ? capabilityWords.title(capability.id, capability.label) : id || '—';
+    };
     const policyOf = (capability: string): ApprovalPolicy =>
         state?.policies.find((entry) => entry.dotId === dotId && entry.capability === capability)?.policy ?? 'manual';
     const setPolicy = async (capability: string, policy: ApprovalPolicy) => {
@@ -229,7 +236,9 @@ export function ApprovalsPage({
                                         <span>
                                             {t('approvals:policies.auto-on', {
                                                 socio: dotName(dotId),
-                                                capabilities: autoOn.map((capability) => capability.label),
+                                                capabilities: autoOn.map((capability) =>
+                                                    capabilityWords.title(capability.id, capability.label),
+                                                ),
                                             })}
                                         </span>
                                     </span>
@@ -251,7 +260,7 @@ export function ApprovalsPage({
                                         >
                                             <div className="grid min-w-0 grid-cols-1 gap-1">
                                                 <span className="font-medium">
-                                                    {capability.label}{' '}
+                                                    {capabilityWords.title(capability.id, capability.label)}{' '}
                                                     <Badge
                                                         variant={
                                                             policy === 'bypass'
@@ -285,7 +294,7 @@ export function ApprovalsPage({
                                             <select
                                                 data-slot="approval-policy"
                                                 aria-label={t('approvals:policies.select', {
-                                                    capability: capability.label,
+                                                    capability: capabilityWords.title(capability.id, capability.label),
                                                 })}
                                                 className={SELECT}
                                                 value={policy}
@@ -428,12 +437,7 @@ export function ApprovalsPage({
                                                 <LocalTime value={entry.createdAt} format={dateTime} />
                                             </TableCell>
                                             <TableCell>{entry.dotId ? dotName(entry.dotId) : '—'}</TableCell>
-                                            <TableCell>
-                                                {state.capabilities.find(
-                                                    (capability) => capability.id === entry.capability,
-                                                )?.label ??
-                                                    (entry.capability || '—')}
-                                            </TableCell>
+                                            <TableCell>{auditCapability(entry.capability)}</TableCell>
                                             <TableCell>
                                                 {isEvent(entry.event)
                                                     ? t(`approvals:audit.events.${entry.event}`)

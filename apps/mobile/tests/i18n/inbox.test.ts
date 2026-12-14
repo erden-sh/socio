@@ -125,7 +125,8 @@ const approval = (id: string): ApprovalView =>
         id,
         status: 'pending',
         dotName: 'Sebas',
-        capabilityLabel: 'create dataset',
+        capability: 'data.create_dataset',
+        capabilityLabel: 'Create datasets',
         summary: '',
         createdAt: NOW,
     }) as unknown as ApprovalView;

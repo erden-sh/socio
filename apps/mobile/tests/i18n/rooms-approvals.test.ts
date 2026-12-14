@@ -409,7 +409,7 @@ const approval = (id: string, fields: Partial<ApprovalView> = {}): ApprovalView 
         dotId: SEBAS,
         dotName: 'Sebas',
         capability: 'data.create_dataset',
-        capabilityLabel: 'Create dataset',
+        capabilityLabel: 'Create datasets',
         summary: 'Create dataset “Leads”',
         details: ['Columns: name'],
         status: 'pending',
@@ -804,7 +804,7 @@ describe('the English the screens said before', () => {
 
     it('says the approval card as before, in en-US', () => {
         const card = approvalCardView(REQUESTS[3]!, idle);
-        expect(say(en, card.title)).toBe('Sebas asks to create dataset');
+        expect(say(en, card.title)).toBe('Sebas asks to create datasets');
         expect(say(en, card.body.lead as Words)).toBe('Sebas wants to read and change Ledger for you for 1 hour.');
         const coding = approvalCardView(REQUESTS[9]!, idle);
         expect(say(en, coding.body.lead as Words)).toBe('Sebas wants to work on socio for you for 90 minutes.');
@@ -816,7 +816,7 @@ describe('the English the screens said before', () => {
         expect(say(en, sizeText(512))).toBe('512 bytes');
         expect(say(en, sizeText(2_048))).toBe('2.0 KB');
         expect(say(en, approvalBarView([approval('a'), approval('b')], idle)!.accessibilityLabel)).toBe(
-            'Pending approval: Sebas asks to create dataset, 1 of 2',
+            'Pending approval: Sebas asks to create datasets, 1 of 2',
         );
     });
 });
@@ -917,7 +917,7 @@ describe('the words shared gives the web in English', () => {
     it('says "asks to" and who is here through the web’s own keys', () => {
         expect(asksTo(approval('a'))).toEqual({
             key: `${APPROVAL_CARD}:bar.asks`,
-            values: { socio: 'Sebas', capability: 'create dataset' },
+            values: { socio: 'Sebas', capability: { key: 'approvals.capabilities:data-create-dataset' } },
         });
         expect(presenceSaid(['Ben'])!.key).toBe(`${WEB_ROOMS}:presence.here`);
         expect(presenceSaid(['Ben', 'Cy', 'Di'])!.key).toBe(`${WEB_ROOMS}:presence.more`);
@@ -998,7 +998,7 @@ describe('a key a language lacks', () => {
         expect(say(t, approvalCardView(approval('a'), idle).badge.text)).toBe('Necesita tu aprobación');
         expect(say(t, DENY)).toBe('Rechazar');
         expect(say(t, APPROVE)).toBe('Approve');
-        expect(say(t, asksTo(approval('a')))).toBe('Sebas asks to create dataset');
+        expect(say(t, asksTo(approval('a')))).toBe('Sebas asks to create datasets');
         expect(say(t, presenceSaid(['Ben'])!)).toBe('Ben is here');
         expect(say(t, durationLine(90))).toBe('90 minutes');
     });

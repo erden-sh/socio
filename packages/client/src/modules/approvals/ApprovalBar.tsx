@@ -8,6 +8,7 @@ import { approvalAsk, decidedOnCard, mustOpenFirst } from '@socio/shared/approva
 import { inlinedOrOnDemand } from '../../i18n/on-demand';
 import { useAllowLabel } from '../settings/SocioAccessCard';
 
+import { useCapabilityWords } from './capability-words';
 import { APPROVAL_CARD_NAMESPACES } from './card-namespaces';
 
 import { Button } from '@/components/ui/button';
@@ -88,11 +89,13 @@ export function usePendingApprovals(registry: ApprovalRegistry) {
     return useSyncExternalStore(registry.subscribe, registry.pending, () => NONE);
 }
 
-/** "Ada asks to create datasets", from the capability's label. */
+/** "Ada asks to create datasets": the capability's words by its id, else its label. */
 export function useAsksTo() {
     const { t } = useTranslation(['approvals.card']);
-    return (view: Pick<ApprovalView, 'dotName' | 'capabilityLabel'>) => {
-        const { socio, capability } = approvalAsk(view);
+    const words = useCapabilityWords();
+    return (view: Pick<ApprovalView, 'dotName' | 'capability' | 'capabilityLabel'>) => {
+        const { socio } = approvalAsk(view);
+        const capability = words.phrase(view.capability, view.capabilityLabel);
         return t('approvals.card:bar.asks', { socio, capability });
     };
 }

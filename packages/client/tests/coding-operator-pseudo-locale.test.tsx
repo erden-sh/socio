@@ -96,8 +96,9 @@ const SERVED = [
     'issues.form',
     'issues.terms',
     'approvals.card',
-    // The approval card's socio-access words, which it loads with approvals.card.
+    // The approval card's socio-access words and its capabilities' words, which it loads with approvals.card.
     'settings.shared',
+    'approvals.capabilities',
     'settings.backups',
 ];
 const manifest = {

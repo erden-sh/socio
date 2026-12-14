@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { approvalAsk, carryingOn, decidedOnCard, mustOpenFirst } from '@socio/shared/approvals-view';
+import { approvalAsk, carryingOn, decidedOnCard, mustOpenFirst, upperStart } from '@socio/shared/approvals-view';
 import { compareBoardOrder, filterIssues, NO_FILTERS } from '@socio/shared/issues/issue-board';
 import type { IssueSummary } from '@socio/shared/issues/issue-types';
 import { personTones } from '@socio/shared/rooms/room-speakers';
@@ -85,10 +85,14 @@ describe('the board’s filter and sort without Array#toSorted, toReversed or to
 // app's locale, which Hermes has; nothing else beyond plain JavaScript.
 describe('shared’s approval rules, as the app runs them', () => {
     it('import into the app and give what is asked as data', () => {
-        expect(approvalAsk({ dotName: 'Ada', capabilityLabel: 'Create a schedule' })).toEqual({
+        expect(
+            approvalAsk({ dotName: 'Ada', capability: 'schedule.create', capabilityLabel: 'Create a schedule' }),
+        ).toEqual({
             socio: 'Ada',
             capability: 'create a schedule',
+            key: 'approvals.capabilities:schedule-create',
         });
+        expect(upperStart('create a Space')).toBe('Create a Space');
         expect(mustOpenFirst({ review: { mustOpen: true, opened: false } })).toBe(true);
         expect(decidedOnCard(null)).toBe(false);
         expect(carryingOn({ continuation: { status: 'running', id: null, detail: null, waitingFor: 0 } })).toBe(true);
