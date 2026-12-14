@@ -29,7 +29,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
-### Summary
+## v0.64.0 (2026-12-14)
 
 Plugins are now called Extensions, Discover shows one simple list, and the server no longer freezes for a few seconds during backups, upgrades and health checks. Approval requests now reach your phone, and the old calendar extension is gone: use a dataset's calendar view instead.
 
