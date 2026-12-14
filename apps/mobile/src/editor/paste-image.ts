@@ -1,6 +1,7 @@
 import { EMBED_MEDIA_ID } from '@socio/shared/embed-card';
 import { type PageImage, pageImage } from '@socio/shared/page-image';
 
+import { type Line, pages } from '../i18n/words';
 import type { AuthedFetch } from '../net/authed-fetch';
 import { readJson } from '../net/read-body';
 import type { PickedFile } from '../sync/attachments';
@@ -28,17 +29,19 @@ import { FILE_UPLOAD_COPY, type FileUploads } from '../sync/upload-file';
 //   the WebView (`socio-insert-image`) at the cursor.
 // - The upload's row and copy go once it settled either way (`forget`); the
 //   file stays in the person's Files.
+// - Its words are `app.pages` keys (`editor.paste.*`); the uploads' refusals
+//   (`FILE_UPLOAD_COPY`) stay their English until the attachments' wave.
 
 /** Offline (v1). */
-export const PASTE_NEEDS_CONNECTION = 'Pasting images needs a connection';
+export const PASTE_NEEDS_CONNECTION = pages('editor.paste.needs-connection');
 /** While a pasted picture uploads. */
-export const PASTE_ADDING = 'Adding the image…';
+export const PASTE_ADDING = pages('editor.paste.adding');
 /** Anything else that stopped it: no answer, a refusal with no words of its own, a bad answer. */
-export const PASTE_FAILED = 'The image couldn’t be added. Try again.';
+export const PASTE_FAILED = pages('editor.paste.failed');
 /** The toolbar's Paste image found nothing it could read. */
-export const PASTE_NOTHING = 'There’s no image to paste.';
+export const PASTE_NOTHING = pages('editor.paste.nothing');
 /** The images endpoint's 403, in its words. */
-export const PASTE_CANT_EDIT = 'You can’t edit pages in that Space.';
+export const PASTE_CANT_EDIT = pages('editor.paste.cant-edit');
 
 /** A picture as the paste gave it. */
 export interface PastedImage {
@@ -65,7 +68,7 @@ export interface PasteImageOptions {
 
 export type PasteImageResult =
     | { readonly kind: 'added'; readonly image: PageImage }
-    | { readonly kind: 'refused'; readonly text: string };
+    | { readonly kind: 'refused'; readonly text: Line };
 
 /** The space's images path. */
 export const spaceImagesPath = (spaceId: string) => `/api/spaces/${encodeURIComponent(spaceId)}/images`;

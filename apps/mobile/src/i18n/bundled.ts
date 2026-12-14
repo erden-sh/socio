@@ -35,9 +35,10 @@ import { LOCALE_FILES } from './locale-files';
  * and ⋯ menu and New chat (the first run); `shell.dot-state`, `shell.home`, `shell`, `issues.slots`
  * and `chat.composer` the web's words Home and New chat say as the web does (a socio's status, its
  * new-chat button, the tasks' count, Pause all socios, Report issue, the Issues card's count, the
- * starters). `app.pages` the page reader, a Space's page menus, a page's conflict and the page review;
- * `pages`, `pages.dialogs`, `pages.review`, `pages.editor` and `chat` the web's words those say as the
- * web does (folder contents, Delete's and Move's questions, a review's titles, "Working on …").
+ * starters). `app.pages` the page reader, a Space's page menus, a page's conflict, the page review
+ * and the page editor; `pages`, `pages.dialogs`, `pages.review`, `pages.editor` and `chat` the web's
+ * words those say as the web does (folder contents, Delete's and Move's questions, a review's titles,
+ * "Working on …", Saving…, the editor's toolbar).
  * `app.search` the Search tab and the empty state of a search that matched nothing;
  * `shell.palette`, `modules.details` and `issues.terms` the web's palette words Search says as the
  * web's ⌘K palette does (its groups, New chat, Add memory, File an issue and their search words, an

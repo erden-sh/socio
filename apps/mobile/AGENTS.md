@@ -3391,6 +3391,12 @@ The `PageEditor` route, no path, pushed from a page's Edit (`pageEditorAction`):
   `linkSaveEnabled`; else the web's "Use a public http(s) URL
   or an internal page link."), and writes a link to one of the workspace's pages or Spaces, in any form
   the reader opens (`pageLink`), as `/#/spaces/…`. An image button is still to come.
+- **Its words** are lines: `app.pages`' `editor.*` keys, and the web's where they say the same
+  (`pages`: Saving…, Visual editor, Markdown source, a draft over the limits; `pages.editor`: the
+  toolbar, its headings and the link prompt; `app.spaces`: Untitled page, Waiting to send, Open it once
+  you're online; `tests/i18n/page-editor.test.ts`). The WebView's own words (the title's placeholder
+  and name, "Page content", its refused paste, the web's reason for source mode) and the uploads'
+  refusals (`FILE_UPLOAD_COPY`, "Saved to your Files") are still English.
 - Maestro's `page-edit.yaml` (after `space-open.yaml`), `page-edit-offline.yaml` (with the server out of
   reach) and `page-edit-sign-out.yaml` (`--no-workspace-left`, after editing).
 - **The reader shows a waiting save** (the page save's overlay): `pageView`'s `pending`, from

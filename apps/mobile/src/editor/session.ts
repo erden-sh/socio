@@ -1,6 +1,7 @@
 import type { PageImage } from '@socio/shared/page-image';
 import { AUTOSAVE_DEBOUNCE_MS } from '@socio/shared/pages/page-draft';
 
+import { type Line, pages } from '../i18n/words';
 import type { EditorText, PageEditorDraft } from '../sync/page-drafts';
 import { mergePageText } from '../sync/page-merge';
 
@@ -70,10 +71,9 @@ const EDITING_SLACK_MS = 200;
 export const FLUSH_WAIT_MS = 400;
 
 /** The words when a merge and the person's last words couldn't both stay. */
-export const MERGE_CLASHED =
-    'A change made elsewhere touched the lines you were typing in, so your last few words were replaced. The page shows both changes up to then.';
+export const MERGE_CLASHED = pages('editor.merge-clashed');
 /** A pasted picture where the editor takes none (a page review's draft: no Space to make it an image of). */
-export const PASTE_IMAGE_LATER = 'Pasting images into a page isn’t available on the phone yet.';
+export const PASTE_IMAGE_LATER = pages('editor.paste.later');
 
 export type EditorMode =
     /** The WebView hasn't read the page back yet. */
@@ -87,8 +87,11 @@ export interface EditorView {
     readonly mode: EditorMode;
     /** Why source mode is required for this page (the web's words), or null when it was asked for. */
     readonly sourceReason: string | null;
-    /** Words for the person (a refused paste, a clashing merge), until dismissed. */
-    readonly notice: string | null;
+    /**
+     * Words for the person (a refused paste, a clashing merge), until dismissed: a line of the app's,
+     * or the WebView's own words (its refused paste, the web's reason for source mode), as it sent them.
+     */
+    readonly notice: Line | null;
     /** The toolbar's state, or null before the first. */
     readonly state: EditorState | null;
     /** The page's text as the draft holds it: the title field's, and source mode's. */
@@ -150,7 +153,7 @@ export interface EditorSession {
     link(href: string | null): boolean;
     dismissNotice(): void;
     /** Words for the person from the screen (a paste's progress or refusal), until dismissed. */
-    showNotice(text: string): void;
+    showNotice(text: Line): void;
     /**
      * A pasted picture, uploaded: its picture (`dataUri`) to the
      * WebView's images, then its block at the cursor, as the person's own

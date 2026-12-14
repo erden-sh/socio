@@ -27,10 +27,8 @@ import { UNTITLED_PAGE_LINE } from './space-library';
 // Edited, Updated, Open it once you're online) where the phone says what they say. A page's
 // title, its text and a view's cells and columns are data, as they are.
 
-/** What the reader says of a page the phone has no body of, offline (a Space's section's words). */
+/** What the reader and the editor say of a page the phone has no body of, offline (a Space's section's words). */
 export const OPEN_ONLINE_LINE = spaces('section.offline');
-// TODO(i18n wave page editor): drop this English twin once page-editor.tsx says OPEN_ONLINE_LINE.
-export const OPEN_ONLINE = 'Open it once you’re online';
 /** While the page's first copy is read (the web's words). */
 export const LOADING_PAGE = webPages('missing.loading');
 /** The web's words for a page that isn't there (MissingPage.tsx). */
@@ -333,8 +331,7 @@ export const FOLDER_KEPT_TEXT = webPages('folder.kept');
 export const FOLDER_NEW_PAGE = webPages('folder.new-page');
 export const FOLDER_NEW_FOLDER = webPages('folder.new-folder');
 /** The editor's line for a folder: it has no editor, its text is kept as it was. */
-// TODO(i18n wave page editor): make this a key once page-editor.tsx says lines.
-export const FOLDER_NO_EDITOR = 'This is a folder: it has no text to edit. Turn it back into a page to edit it.';
+export const FOLDER_NO_EDITOR = line('editor.folder');
 
 /** What the reader shows of a page. */
 export interface PageView {

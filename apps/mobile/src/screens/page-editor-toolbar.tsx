@@ -14,10 +14,12 @@ import {
     linkInput,
     PASTE_IMAGE_BUTTON,
     linkSaveEnabled,
+    TOOLBAR_LABEL,
     type ToolbarAction,
     toolbarButtons,
     type ToolbarButtonView,
 } from '../editor/toolbar';
+import { useSay } from '../i18n/use-t';
 import { AppSymbol } from '../ui';
 import { cx } from '../ui/cx';
 import type { SymbolName } from '../ui/symbols';
@@ -41,6 +43,7 @@ import { useTapHaptic } from './chat-composer';
 //
 // The screen gives the editor's body room above it: `onHeight` reports the
 // bar's height, which the screen's KeyboardAvoidingView adds to the keyboard's.
+// Every word is a line from src/editor/toolbar.ts, said here with `useSay`.
 
 /** Every command's icon, the toolbar's and the rest of the bridge's (a new command needs one). */
 const ICONS: Record<ToolbarAction, SymbolName> = {
@@ -75,6 +78,7 @@ export function EditorToolbar(props: {
     const { session, view, onHeight, pasteImage, onLink } = props;
     const insets = useSafeAreaInsets();
     const tick = useTapHaptic();
+    const say = useSay();
     // Off while the session would drop a command (a load out, a dead WebView): nothing tapped is lost.
     const ready = view.editable;
     const format = toolbarButtons(
@@ -106,7 +110,7 @@ export function EditorToolbar(props: {
                 onLayout={(event) => onHeight(event.nativeEvent.layout.height)}
                 testID="page-editor-toolbar"
             >
-                <View accessibilityRole="toolbar" accessibilityLabel="Text formatting" className="flex-1">
+                <View accessibilityRole="toolbar" accessibilityLabel={say(TOOLBAR_LABEL)} className="flex-1">
                     <ScrollView
                         horizontal
                         showsHorizontalScrollIndicator={false}
@@ -136,6 +140,7 @@ export function useLinkPrompt(
     session: EditorSession,
     origin: string,
 ): { open: (existing: string | null) => void; element: ReactNode } {
+    const say = useSay();
     const [linking, setLinking] = useState<{ initial: string; existing: string | null } | null>(null);
     const existing = linking?.existing ?? null;
     const saveLink = (text: string) => {
@@ -152,8 +157,8 @@ export function useLinkPrompt(
         <>
             {linking === null ? null : (
                 <TextPrompt
-                    title={existing === null ? LINK_PROMPT_TITLE : LINK_PROMPT_EDIT_TITLE}
-                    label={LINK_PROMPT_LABEL}
+                    title={say(existing === null ? LINK_PROMPT_TITLE : LINK_PROMPT_EDIT_TITLE)}
+                    label={say(LINK_PROMPT_LABEL)}
                     initial={linking.initial}
                     maxLength={2048}
                     url
@@ -162,7 +167,7 @@ export function useLinkPrompt(
                         ? {}
                         : {
                               extra: {
-                                  label: LINK_REMOVE,
+                                  label: say(LINK_REMOVE),
                                   onPress: () => {
                                       session.link(null);
                                       setLinking(null);
@@ -181,11 +186,12 @@ export function useLinkPrompt(
 }
 
 function ToolbarButton({ button, onPress }: { button: ToolbarButtonView; onPress: (action: ToolbarAction) => void }) {
+    const say = useSay();
     return (
         <Pressable
             testID={`page-editor-tool-${button.action}`}
             accessibilityRole={button.toggle ? 'togglebutton' : 'button'}
-            accessibilityLabel={button.label}
+            accessibilityLabel={say(button.label)}
             accessibilityState={
                 button.toggle ? { checked: button.active, disabled: button.disabled } : { disabled: button.disabled }
             }

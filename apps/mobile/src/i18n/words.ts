@@ -274,7 +274,8 @@ export function webComposer(key: string): Words {
 /**
  * The app's Pages namespace: a page as the reader shows it (its bar, its blocks, its subpages), a
  * Space's page menus (New page, Move, the cover's, Delete) and what the workspace refused of them, a
- * page's conflict banner and its diff sheet, and a page review's card and sheet.
+ * page's conflict banner and its diff sheet, a page review's card and sheet, and the page editor's
+ * own words (its titles, save line, toolbar buttons the web's has not, its paste's and merge's notices).
  */
 export const PAGES = 'app.pages';
 
@@ -310,10 +311,13 @@ export function pageReview(key: string, values?: Words['values']): Words {
     return values === undefined ? { key: `${PAGE_REVIEW}:${key}` } : { key: `${PAGE_REVIEW}:${key}`, values };
 }
 
-/** The web's page editor's namespace (`pages.editor`): a dataset view block's title. */
+/**
+ * The web's page editor's namespace (`pages.editor`): a dataset view block's title, and the page
+ * editor's toolbar buttons, the slash menu's headings and the link prompt's words.
+ */
 export const PAGE_EDITOR = 'pages.editor';
 
-/** A web page editor line: `key` in PAGE_EDITOR (`view.title`). */
+/** A web page editor line: `key` in PAGE_EDITOR (`view.title`, `toolbar.bold`). */
 export function pageEditor(key: string): Words {
     return { key: `${PAGE_EDITOR}:${key}` };
 }

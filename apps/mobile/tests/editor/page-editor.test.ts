@@ -7,16 +7,21 @@ import {
     COULDNT_SAVE,
     type EditorOutbox,
     editorStart,
+    PAGE_LIMITS,
     SAVED,
     SAVING,
     saveLine,
     WAITING_TO_SEND,
 } from '../../src/editor/page-editor';
+import { createAppI18n } from '../../src/i18n/instance';
+import { say, type Translate } from '../../src/i18n/words';
 import type { OutboxRow, UnsentWrite } from '../../src/sync/outbox';
 import { PAGE_CREATE_KIND, PAGE_SAVE_KIND } from '../../src/sync/page-save';
 
 // The page editor's view models (src/editor/page-editor.ts): where
 // the editor starts, the save line read from the outbox, Advanced mode's line.
+
+const en: Translate = (key, options) => createAppI18n('en-US').i18n.t(key, options as never) as unknown as string;
 
 const BODY: Page = {
     id: 'p1',
@@ -152,17 +157,19 @@ describe('the save line', () => {
             tone: 'destructive',
         });
         expect(line({ outbox: outboxOf([], [refused('page-conflict:p1')]) }).text).toBe(COULDNT_SAVE);
-        expect(line({ draftError: 'Title must be 160 characters or fewer.' })).toEqual({
+        expect(line({ draftError: PAGE_LIMITS })).toEqual({
             text: COULDNT_SAVE,
             tone: 'destructive',
-            detail: 'Title must be 160 characters or fewer.',
+            detail: PAGE_LIMITS,
         });
     });
 });
 
 describe("Advanced mode's line", () => {
     it('says the revision, the queued save’s base and its lane', () => {
-        expect(advancedLine(outboxOf([save('x')]), 'p1', 4)).toBe('Revision 4 · base 4 · lane page:p1');
-        expect(advancedLine(outboxOf(), 'p1', 7)).toBe('Revision 7 · base – · lane page:p1');
+        expect(say(en, advancedLine(outboxOf([save('x')]), 'p1', 4))).toBe('Revision 4 · base 4 · lane page:p1');
+        expect(say(en, advancedLine(outboxOf(), 'p1', 7))).toBe('Revision 7 · base – · lane page:p1');
+        // No thousands separator: the revision is a version number, as it was.
+        expect(say(en, advancedLine(outboxOf(), 'p1', 12345))).toBe('Revision 12345 · base – · lane page:p1');
     });
 });
