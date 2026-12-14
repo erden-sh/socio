@@ -345,9 +345,9 @@ file system, secure storage, SHA-256 and random bytes:
   whole-store cleanup and reconcile never delete a push revocation record, and turn every relay
   registration they can still read into one first. Stop the workspace's scope and its cookie jar first,
   so nothing writes during the wipe. Every wipe also forgets the language a workspace's preference
-  chose (`store.wiped`, app-locale.ts' `forget`: the registry's `shownLocale` goes null), which the
-  lock and Add workspace otherwise show; they follow the device until a workspace's preference is
-  read again. `resumeWipes` finishes only rows marked 'wiping'; a
+  chose, which the lock and Add workspace otherwise show: the registry's `shownLocale` goes null
+  before the row does, and `store.wiped` has app-locale.ts `forget` it in memory; they follow the
+  device until a workspace's preference is read again. `resumeWipes` finishes only rows marked 'wiping'; a
   pending row is a sign-in being committed, and only launch wipes one. A new per-workspace secret a
   wipe must delete joins `WORKSPACE_KEYS`; one that must outlive it takes another name. Clear cache is
   `clearCache()`: cache.db, `images/` and `files/` only. Settings runs it on the open workspace through

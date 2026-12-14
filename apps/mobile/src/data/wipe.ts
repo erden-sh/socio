@@ -71,9 +71,10 @@ export interface Store {
     /**
      * Called once a wipe has deleted the workspace's files (step 3), so the
      * platform deletes iOS's app-switcher snapshots too (CB-356,
-     * src/platform/app-snapshots.ts) and forgets the language a workspace's
-     * preference chose (src/i18n/app-locale.ts). Best effort: it never throws,
-     * and nothing waits for it.
+     * src/platform/app-snapshots.ts) and the app's language in memory forgets
+     * the one a workspace's preference chose (src/i18n/app-locale.ts; the wipe
+     * itself clears the registry's before the row goes). Best effort: it never
+     * throws, and nothing waits for it.
      */
     readonly wiped?: () => void;
 }
@@ -207,6 +208,9 @@ export async function wipe(store: Store, id: string, reason: WipeReason, options
         throw new WipeIncompleteError(id, back);
     }
 
+    // The language a workspace's preference chose goes while the row is still marked, so a
+    // kill once the row is gone can't bring it back at the next launch (src/i18n/app-locale.ts).
+    await registry.setLocales({ shown: null });
     await registry.remove(id);
     await keys.unindex(names);
     await after('row-deleted');
