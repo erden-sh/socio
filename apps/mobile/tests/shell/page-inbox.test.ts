@@ -21,7 +21,7 @@ import {
     pageConflictLane,
     pageLane,
 } from '../../src/sync/page-save';
-import { en, enLabel, enView } from '../helpers/words';
+import { en, enLabel, enSaid, enView } from '../helpers/words';
 
 // Page conflicts in the Inbox, the library's badges and the Unsent list's
 // words for page writes, under Node.
@@ -200,19 +200,21 @@ describe('the Unsent list’s page writes', () => {
     };
 
     it('a save refused because its page is a folder now (CB-426) offers Retry, Copy and Discard', () => {
-        const [folder, gone] = unsentListRows(
-            [
-                write({ id: 'w1', kind: PAGE_SAVE_KIND, payload: save('p1'), reason: PAGE_SAVE_REFUSALS.folder }),
-                write({
-                    id: 'w2',
-                    kind: PAGE_SAVE_KIND,
-                    payload: save('p1'),
-                    reason: PAGE_SAVE_REFUSALS.deleted,
-                    createdAt: 2,
-                }),
-            ],
-            [],
-            context,
+        const [folder, gone] = enSaid(
+            unsentListRows(
+                [
+                    write({ id: 'w1', kind: PAGE_SAVE_KIND, payload: save('p1'), reason: PAGE_SAVE_REFUSALS.folder }),
+                    write({
+                        id: 'w2',
+                        kind: PAGE_SAVE_KIND,
+                        payload: save('p1'),
+                        reason: PAGE_SAVE_REFUSALS.deleted,
+                        createdAt: 2,
+                    }),
+                ],
+                [],
+                context,
+            ),
         );
         expect(folder).toMatchObject({
             why: 'This page is now a folder, so this change wasn’t saved. Turn it back into a page to save it',
@@ -225,99 +227,103 @@ describe('the Unsent list’s page writes', () => {
     });
 
     it('says the page and its Space, and Copy takes the title and text', () => {
-        const rows = unsentListRows(
-            [
-                write({
-                    id: 'w1',
-                    kind: PAGE_SAVE_KIND,
-                    payload: save('p1'),
-                    reason: PAGE_SAVE_REFUSALS.deleted,
-                }),
-                write({
-                    id: 'w2',
-                    kind: PAGE_CREATE_KIND,
-                    payload: JSON.stringify({
-                        spaceId: 's2',
-                        pageId: 'local-page-b',
-                        title: 'Plans',
-                        content: '',
+        const rows = enSaid(
+            unsentListRows(
+                [
+                    write({
+                        id: 'w1',
+                        kind: PAGE_SAVE_KIND,
+                        payload: save('p1'),
+                        reason: PAGE_SAVE_REFUSALS.deleted,
                     }),
-                    reason: PAGE_MANAGE_REFUSALS.parentDeleted,
-                    createdAt: 2,
-                }),
-                write({
-                    id: 'w3',
-                    kind: PAGE_MOVE_KIND,
-                    payload: JSON.stringify({
-                        spaceId: 's1',
-                        pageId: 'p1',
-                        to: 's2',
-                        parentId: null,
+                    write({
+                        id: 'w2',
+                        kind: PAGE_CREATE_KIND,
+                        payload: JSON.stringify({
+                            spaceId: 's2',
+                            pageId: 'local-page-b',
+                            title: 'Plans',
+                            content: '',
+                        }),
+                        reason: PAGE_MANAGE_REFUSALS.parentDeleted,
+                        createdAt: 2,
                     }),
-                    reason: PAGE_MANAGE_REFUSALS.moveTarget,
-                    createdAt: 3,
-                }),
-                write({
-                    id: 'w4',
-                    kind: PAGE_DELETE_KIND,
-                    payload: JSON.stringify({
-                        spaceId: 's1',
-                        pageId: 'p-unknown',
-                        subpages: [],
+                    write({
+                        id: 'w3',
+                        kind: PAGE_MOVE_KIND,
+                        payload: JSON.stringify({
+                            spaceId: 's1',
+                            pageId: 'p1',
+                            to: 's2',
+                            parentId: null,
+                        }),
+                        reason: PAGE_MANAGE_REFUSALS.moveTarget,
+                        createdAt: 3,
                     }),
-                    reason: PAGE_MANAGE_REFUSALS.deleteRefused,
-                    createdAt: 4,
-                }),
-                write({
-                    id: 'w5',
-                    kind: PAGE_COVER_KIND,
-                    payload: JSON.stringify({
-                        spaceId: 's1',
-                        pageId: 'p1',
-                        change: { kind: 'remove' },
-                        previous: null,
+                    write({
+                        id: 'w4',
+                        kind: PAGE_DELETE_KIND,
+                        payload: JSON.stringify({
+                            spaceId: 's1',
+                            pageId: 'p-unknown',
+                            subpages: [],
+                        }),
+                        reason: PAGE_MANAGE_REFUSALS.deleteRefused,
+                        createdAt: 4,
                     }),
-                    reason: PAGE_MANAGE_REFUSALS.coverGone,
-                    createdAt: 5,
-                }),
-            ],
-            [],
-            context,
+                    write({
+                        id: 'w5',
+                        kind: PAGE_COVER_KIND,
+                        payload: JSON.stringify({
+                            spaceId: 's1',
+                            pageId: 'p1',
+                            change: { kind: 'remove' },
+                            previous: null,
+                        }),
+                        reason: PAGE_MANAGE_REFUSALS.coverGone,
+                        createdAt: 5,
+                    }),
+                ],
+                [],
+                context,
+            ),
         );
         expect(rows.map((row) => [row.what, row.where, row.text, row.why])).toEqual([
             ['Couldn’t save “Roadmap”', 'Engineering', 'Roadmap\n\nShip it\n', 'This page was deleted'],
-            ['New page “Plans”', SOME_SPACE, 'Plans', 'Its parent page was deleted'],
+            ['New page “Plans”', 'A Space', 'Plans', 'Its parent page was deleted'],
             ['Move “Roadmap”', 'Engineering', null, 'That Space or parent page is no longer there'],
             ['Delete a page', 'Engineering', null, 'Only an admin or the person who created a page can delete it'],
             ['Remove the cover of “Roadmap”', 'Engineering', null, 'That image is no longer there'],
         ]);
-        expect(rows[0]?.accessibilityLabel).toBe(
+        expect(rows[0]?.accessibilityLabel.join(', ')).toBe(
             'Couldn’t save “Roadmap”, Engineering, Roadmap Ship it, This page was deleted',
         );
     });
 
     it('says a long page in its label as a short excerpt, never the whole body; Copy still takes it all', () => {
         const body = `${'A long paragraph of the page. '.repeat(400)}The end.`;
-        const [row] = unsentListRows(
-            [
-                write({
-                    id: 'w1',
-                    kind: PAGE_SAVE_KIND,
-                    payload: JSON.stringify({
-                        spaceId: 's1',
-                        pageId: 'p1',
-                        base: { title: 'Roadmap', content: '', revision: 1 },
-                        draft: { title: 'Roadmap', content: body },
-                        ownRevisions: [],
+        const [row] = enSaid(
+            unsentListRows(
+                [
+                    write({
+                        id: 'w1',
+                        kind: PAGE_SAVE_KIND,
+                        payload: JSON.stringify({
+                            spaceId: 's1',
+                            pageId: 'p1',
+                            base: { title: 'Roadmap', content: '', revision: 1 },
+                            draft: { title: 'Roadmap', content: body },
+                            ownRevisions: [],
+                        }),
+                        reason: PAGE_SAVE_REFUSALS.deleted,
                     }),
-                    reason: PAGE_SAVE_REFUSALS.deleted,
-                }),
-            ],
-            [],
-            context,
+                ],
+                [],
+                context,
+            ),
         );
         expect(row?.text).toBe(`Roadmap\n\n${body}`);
-        const label = row?.accessibilityLabel ?? '';
+        const label = row?.accessibilityLabel.join(', ') ?? '';
         expect(label).not.toContain('The end.');
         expect(label).toMatch(
             /^Couldn’t save “Roadmap”, Engineering, Roadmap A long paragraph of the page\. .*…, This page was deleted$/,
@@ -328,65 +334,67 @@ describe('the Unsent list’s page writes', () => {
     });
 
     it('offers Save as a new page for a save whose page is gone, and Open page for a conflict', () => {
-        const rows = unsentListRows(
-            [
-                write({
-                    id: 'gone',
-                    kind: PAGE_SAVE_KIND,
-                    payload: save('p1'),
-                    reason: PAGE_SAVE_REFUSALS.deleted,
-                }),
-                write({
-                    id: 'lost',
-                    kind: PAGE_SAVE_KIND,
-                    payload: save('p1'),
-                    reason: UNSENT_GONE,
-                    createdAt: 2,
-                }),
-                write({
-                    id: 'never',
-                    kind: PAGE_SAVE_KIND,
-                    payload: save('local-page-x'),
-                    reason: PAGE_SAVE_REFUSALS.noPage,
-                    createdAt: 3,
-                }),
-                write({
-                    id: 'refused',
-                    kind: PAGE_SAVE_KIND,
-                    payload: save('p1'),
-                    reason: PAGE_SAVE_REFUSALS.refused,
-                    createdAt: 4,
-                }),
-                write({
-                    id: 'conflict',
-                    kind: PAGE_SAVE_KIND,
-                    lane: pageConflictLane('local-page-a'),
-                    payload: save('local-page-a', {
-                        theirs: {
-                            spaceId: 's3',
-                            title: 'Roadmap',
-                            content: 'Theirs\n',
-                            revision: 4,
-                        },
+        const rows = enSaid(
+            unsentListRows(
+                [
+                    write({
+                        id: 'gone',
+                        kind: PAGE_SAVE_KIND,
+                        payload: save('p1'),
+                        reason: PAGE_SAVE_REFUSALS.deleted,
                     }),
-                    reason: PAGE_SAVE_REFUSALS.conflict,
-                    createdAt: 5,
-                }),
-                write({
-                    id: 'move',
-                    kind: PAGE_MOVE_KIND,
-                    payload: JSON.stringify({
-                        spaceId: 's1',
-                        pageId: 'p1',
-                        to: 's2',
-                        parentId: null,
+                    write({
+                        id: 'lost',
+                        kind: PAGE_SAVE_KIND,
+                        payload: save('p1'),
+                        reason: UNSENT_GONE,
+                        createdAt: 2,
                     }),
-                    reason: UNSENT_GONE,
-                    createdAt: 6,
-                }),
-            ],
-            [],
-            context,
+                    write({
+                        id: 'never',
+                        kind: PAGE_SAVE_KIND,
+                        payload: save('local-page-x'),
+                        reason: PAGE_SAVE_REFUSALS.noPage,
+                        createdAt: 3,
+                    }),
+                    write({
+                        id: 'refused',
+                        kind: PAGE_SAVE_KIND,
+                        payload: save('p1'),
+                        reason: PAGE_SAVE_REFUSALS.refused,
+                        createdAt: 4,
+                    }),
+                    write({
+                        id: 'conflict',
+                        kind: PAGE_SAVE_KIND,
+                        lane: pageConflictLane('local-page-a'),
+                        payload: save('local-page-a', {
+                            theirs: {
+                                spaceId: 's3',
+                                title: 'Roadmap',
+                                content: 'Theirs\n',
+                                revision: 4,
+                            },
+                        }),
+                        reason: PAGE_SAVE_REFUSALS.conflict,
+                        createdAt: 5,
+                    }),
+                    write({
+                        id: 'move',
+                        kind: PAGE_MOVE_KIND,
+                        payload: JSON.stringify({
+                            spaceId: 's1',
+                            pageId: 'p1',
+                            to: 's2',
+                            parentId: null,
+                        }),
+                        reason: UNSENT_GONE,
+                        createdAt: 6,
+                    }),
+                ],
+                [],
+                context,
+            ),
         );
         const mine = { title: 'Roadmap', content: 'Ship it\n' };
         expect(rows.map((row) => [row.id, row.saveAsNew, row.opens])).toEqual([
@@ -398,7 +406,11 @@ describe('the Unsent list’s page writes', () => {
             ['conflict', null, { spaceId: 's3', pageId: 'p9' }],
             ['move', null, null],
         ]);
-        expect([SAVE_AS_NEW_PAGE, OPEN_PAGE]).toEqual(['Save as a new page', 'Open page']);
+        expect([SAVE_AS_NEW_PAGE, OPEN_PAGE, SOME_SPACE].map(en)).toEqual([
+            'Save as a new page',
+            'Open page',
+            'A Space',
+        ]);
     });
 
     it('saves a refused save as a new page once, then lets it go', async () => {

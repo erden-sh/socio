@@ -13,7 +13,7 @@
     },
     "app.chat": {
         "label": "Mobile app · Chats",
-        "where": "The phone app's Chats tab and a chat: the list of chats and rooms with its menus and swipes, the conversation with its message box, attachments, a message's long-press menu (Copy, Select text, Share), its rows in Search, the cards socios (AI agents) post, the steps of a reply and why a reply failed."
+        "where": "The phone app's Chats tab and a chat: the list of chats and rooms with menus and swipes, the conversation with its message box, attachments, a message's long-press menu (Copy, Select text, Share), its rows in Search and Unsent, the cards socios (AI agents) post, a reply's steps and why it failed."
     },
     "app.dashboards": {
         "label": "Mobile app · Dashboards",
@@ -33,11 +33,11 @@
     },
     "app.inbox": {
         "label": "Mobile app · What needs you (Chats, Spaces, Home)",
-        "where": "The phone app's lists of what needs you: at the top of the Chats tab (notices, room invitations, rooms with unread messages, notifications off, See all approvals), at the top of the Spaces tab (pages changed elsewhere) and the invitations on Home."
+        "where": "The phone app's lists of what needs you: at the top of the Chats tab (notices, room invitations, rooms with unread messages, notifications off, See all approvals), at the top of the Spaces tab (pages changed elsewhere) and the invitations on Home. The Unsent list says its A Space."
     },
     "app.pages": {
         "label": "Mobile app · Pages",
-        "where": "The phone app's pages: a page as you read it (its bar, blocks and subpages), a Space's page menus (New page, Move, covers, Delete), a page's conflict warning and Compare sheet, the page review card and sheet in a chat, and the page editor (its save status, toolbar and notices)."
+        "where": "The phone app's pages: a page as you read it (its bar, blocks and subpages), a Space's page menus (New page, Move, covers, Delete), a page's conflict warning and Compare sheet, the page review card and sheet in a chat, the page editor (save status, toolbar, notices) and Unsent's page lines."
     },
     "app.rooms": {
         "label": "Mobile app · Rooms",
@@ -53,7 +53,7 @@
     },
     "app.shell": {
         "label": "Mobile app · Tab bar, workspaces panel, More and banners",
-        "where": "The phone app's frame: the bottom tab bar, the side panel that lists the workspaces on the phone, the More tab's own rows, the banners at the top of a screen (sign-in ran out, reconnecting, an update) and the lock screen of a workspace locked until you sign in."
+        "where": "The phone app's frame: the bottom tab bar, the side panel that lists the workspaces on the phone, the More tab's own rows, the banners at the top of a screen (sign-in ran out, reconnecting, an update), the lock screen of a workspace locked until you sign in, and the Unsent list's buttons."
     },
     "app.socio": {
         "label": "Mobile app · A socio's page",
@@ -61,7 +61,11 @@
     },
     "app.spaces": {
         "label": "Mobile app · Spaces",
-        "where": "The phone app's Spaces tab: the list of Spaces and your private datasets, a Space's pages (Recent, All pages, search), its Memory and Radar, the New Space form and the sheet that moves a dataset. The phone's Search and page editor say its page lines (Untitled page, Folder, Edited, Waiting to send…)."
+        "where": "The phone app's Spaces tab: the list of Spaces and your private datasets, a Space's pages (Recent, All pages, search), its Memory and Radar, the New Space form and the dataset Move sheet. The phone's Search, page editor and Unsent list say its page lines (Untitled page, Folder, Waiting to send…)."
+    },
+    "app.unsent": {
+        "label": "Mobile app · Unsent list",
+        "where": "The phone app's Unsent list, in the Account sheet and on its own page: each change the workspace refused (a message, a page edit, an issue comment…), what it was, where it was going, why it wasn't sent, what waits behind it, Edit, and Discard's question."
     },
     "approvals": {
         "label": "Approvals · Approvals page",
@@ -517,7 +521,7 @@
     },
     "modules": {
         "label": "Navigation · Feature names",
-        "where": "The names of the app's features (Chat, Spaces, Issues, Settings…) in the sidebar, the page header and the browser tab, on every page; in the phone app's More and Search tabs and each feature page's title bar; and the Telegram item's status in the sidebar."
+        "where": "The names of the app's features (Chat, Spaces, Issues, Settings…) in the sidebar, the page header and the browser tab, on every page; in the phone app's More and Search tabs, each feature page's title bar and the Unsent list; and the Telegram item's status in the sidebar."
     },
     "modules.details": {
         "label": "Navigation · Feature descriptions and search commands",

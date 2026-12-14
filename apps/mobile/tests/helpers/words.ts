@@ -64,3 +64,20 @@ export function enView<T>(view: T): unknown {
     }
     return view;
 }
+
+/** A view model's type with every line said (a `Line` or `Words` as its en-US string), as `enSaid` gives it. */
+export type Said<T> = T extends Words
+    ? string
+    : T extends string | number | boolean | null | undefined
+      ? T
+      : T extends readonly (infer Item)[]
+        ? Said<Item>[]
+        : { [Key in keyof T]: Said<T[Key]> };
+
+/**
+ * `enView`, typed: a view model's rows with every line said in en-US, so a test reads `row.what` as
+ * the English it shows. A `label` of parts is joined (enView), so use it only on rows without one.
+ */
+export function enSaid<T>(view: T): Said<T> {
+    return enView(view) as Said<T>;
+}

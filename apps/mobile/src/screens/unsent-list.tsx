@@ -3,17 +3,24 @@ import * as Clipboard from 'expo-clipboard';
 import type { ReactNode } from 'react';
 import { AccessibilityInfo, Alert, View } from 'react-native';
 
+import { ACTIONS } from '../chat/long-press';
 import { useSay } from '../i18n/use-t';
 import { useCollections, useHasWorkspaceScope, useLiveQuery, useUnsent, useWorkspaceScope } from '../live';
+import { useNativeBar } from '../navigation/native-bar';
 import { pageAction } from '../navigation/tabs';
 import { randomId } from '../platform/crypto';
 import { SAVED_AS_NEW } from '../shell/page-conflict';
 import { chatsQuery, spacesQuery } from '../shell/queries';
 import {
+    discardQuestion,
     OPEN_PAGE,
+    SAVE_AS_NEW_FAILED,
     SAVE_AS_NEW_PAGE,
     shownUnsent,
     unsentBadge,
+    UNSENT_EDIT,
+    UNSENT_EMPTY,
+    UNSENT_TITLE,
     type UnsentListRow,
     unsentListRows,
 } from '../shell/unsent';
@@ -33,7 +40,7 @@ import { CountBadge } from './shell-parts';
 // opens the Unsent page, which lists every row. A page's writes say
 // the page and its Space; a save whose page is gone offers Save as a new page
 // (the Space picked as the conflict banner's is), and a conflict Open page,
-// where its banner settles it.
+// where its banner settles it. Its words are lines (shell/unsent.ts), said here with `useSay`.
 
 interface UnsentRows {
     readonly rows: UnsentListRow[];
@@ -78,20 +85,19 @@ function useUnsentRows(): UnsentRows {
                 })
                 .catch((error: unknown) => {
                     console.warn('[unsent] not saved as a new page', error);
-                    Alert.alert('That didn’t work', 'What you wrote is still here. Try again.');
+                    Alert.alert(say(SAVE_AS_NEW_FAILED.title), say(SAVE_AS_NEW_FAILED.message));
                 });
         });
     };
     const discard = (row: UnsentListRow) => {
+        const question = discardQuestion(row.text !== null);
         Alert.alert(
-            'Discard this?',
-            row.text === null
-                ? 'It won’t be sent.'
-                : 'It won’t be sent, and what you wrote is gone. Copy it first to keep it.',
+            say(question.title),
+            say(question.message),
             [
-                { text: 'Cancel', style: 'cancel' },
+                { text: say(ACTIONS.cancel), style: 'cancel' },
                 {
-                    text: 'Discard',
+                    text: say(ACTIONS.discard),
                     style: 'destructive',
                     onPress: () => {
                         scope.outbox
@@ -114,6 +120,7 @@ function useUnsentRows(): UnsentRows {
 /** The Account sheet's: the oldest `UNSENT_SHOWN`, then "See all N unsent" to the Unsent page. */
 export function UnsentList() {
     const navigation = useNavigation();
+    const say = useSay();
     const { rows, discard, saveAsNew, retry, picker } = useUnsentRows();
     if (rows.length === 0) {
         return null;
@@ -124,7 +131,7 @@ export function UnsentList() {
         <View className="gap-2" testID="unsent-list">
             <View className="flex-row items-center gap-2">
                 <Text accessibilityRole="header" variant="footnote" weight="medium" tone="muted">
-                    Unsent
+                    {say(UNSENT_TITLE)}
                 </Text>
                 {label === null ? null : <CountBadge label={label} />}
             </View>
@@ -148,7 +155,7 @@ export function UnsentList() {
             {list.seeAll === null ? null : (
                 <Button
                     variant="secondary"
-                    label={list.seeAll}
+                    label={say(list.seeAll)}
                     icon="chevron-right"
                     onPress={() => {
                         // The sheet closes first: the page opens in the tab under it (shell-actions.ts).
@@ -165,6 +172,8 @@ export function UnsentList() {
 
 /** The Unsent page: every row, each with Copy and Discard; the Screen's ScrollView is its root. */
 export function UnsentScreen() {
+    const say = useSay();
+    useNativeBar({ title: say(UNSENT_TITLE) });
     return (
         <Screen testID="unsent-screen" edges={['right', 'bottom', 'left']}>
             {useHasWorkspaceScope() ? <AllUnsent /> : null}
@@ -174,10 +183,11 @@ export function UnsentScreen() {
 
 function AllUnsent() {
     const navigation = useNavigation();
+    const say = useSay();
     const { rows, discard, saveAsNew, retry, picker } = useUnsentRows();
     return rows.length === 0 ? (
         <Text variant="subheadline" tone="muted">
-            Nothing is waiting: every change was sent or discarded.
+            {say(UNSENT_EMPTY)}
         </Text>
     ) : (
         <>
@@ -229,23 +239,24 @@ function UnsentItem({
     onOpen,
     onEdit,
 }: RowActions & { row: UnsentListRow; first: boolean }) {
+    const say = useSay();
     const { text } = row;
     return (
         <View testID={`unsent-${row.id}`} className={cx('gap-2 p-3', !first && 'border-t border-border')}>
-            <View accessible accessibilityLabel={row.accessibilityLabel} className="gap-1">
+            <View accessible accessibilityLabel={row.accessibilityLabel.map(say).join(', ')} className="gap-1">
                 <Text variant="footnote" tone="muted" numberOfLines={1}>
-                    {`${row.what} · ${row.where}`}
+                    {`${say(row.what)} · ${say(row.where)}`}
                 </Text>
                 {text === null ? null : <Text numberOfLines={4}>{text}</Text>}
                 <Text variant="footnote" tone="destructive">
-                    {row.holding === null ? row.why : `${row.why} · ${row.holding}`}
+                    {row.holding === null ? say(row.why) : `${say(row.why)} · ${say(row.holding)}`}
                 </Text>
             </View>
             <View className="-mr-4 -mb-3 flex-row flex-wrap justify-end">
                 {row.opens === null ? null : (
                     <Button
                         variant="ghost"
-                        label={OPEN_PAGE}
+                        label={say(OPEN_PAGE)}
                         icon="file-text"
                         onPress={() => onOpen(row)}
                         testID={`unsent-open-${row.id}`}
@@ -254,7 +265,7 @@ function UnsentItem({
                 {row.editable ? (
                     <Button
                         variant="ghost"
-                        label="Edit"
+                        label={say(UNSENT_EDIT)}
                         icon="pencil"
                         onPress={() => onEdit(row)}
                         testID={`unsent-edit-${row.id}`}
@@ -263,7 +274,7 @@ function UnsentItem({
                 {row.retry ? (
                     <Button
                         variant="ghost"
-                        label="Retry"
+                        label={say(ACTIONS.retry)}
                         icon="refresh-cw"
                         onPress={() => onRetry(row)}
                         testID={`unsent-retry-${row.id}`}
@@ -272,7 +283,7 @@ function UnsentItem({
                 {row.saveAsNew === null ? null : (
                     <Button
                         variant="ghost"
-                        label={SAVE_AS_NEW_PAGE}
+                        label={say(SAVE_AS_NEW_PAGE)}
                         icon="file-plus"
                         onPress={() => onSaveAsNew(row)}
                         testID={`unsent-save-new-${row.id}`}
@@ -281,7 +292,7 @@ function UnsentItem({
                 {text === null ? null : (
                     <Button
                         variant="ghost"
-                        label="Copy"
+                        label={say(ACTIONS.copy)}
                         icon="copy"
                         onPress={() => {
                             Clipboard.setStringAsync(text).catch((error: unknown) =>
@@ -293,7 +304,7 @@ function UnsentItem({
                 )}
                 <Button
                     variant="ghost"
-                    label="Discard"
+                    label={say(ACTIONS.discard)}
                     icon="trash-2"
                     onPress={() => onDiscard(row)}
                     testID={`unsent-discard-${row.id}`}

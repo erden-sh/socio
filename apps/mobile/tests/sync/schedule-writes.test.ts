@@ -29,6 +29,7 @@ import {
 } from '../../src/sync/schedule-writes';
 import { GOALS, SCHEDULES } from '../../src/sync/schedules';
 import type { ConfirmedChange } from '../../src/sync/snapshot-cache';
+import { enSaid } from '../helpers/words';
 
 import { turns, userDb } from './outbox-fakes';
 
@@ -343,7 +344,7 @@ async function open(
 
 const empty = (phone: Phone) => phone.outbox.rows().length === 0;
 const unsentRows = (phone: Phone) =>
-    unsentListRows(phone.outbox.unsent(), phone.outbox.holds(), { chatTitle: () => null, resolve: () => null });
+    enSaid(unsentListRows(phone.outbox.unsent(), phone.outbox.holds(), { chatTitle: () => null, resolve: () => null }));
 
 describe('pausing, resuming and cancelling a schedule', () => {
     it('pause, resume and pause written offline make one request, the newest intent', async () => {

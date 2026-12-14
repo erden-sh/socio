@@ -11,6 +11,7 @@ import {
 } from '@socio/shared/memory';
 import { ianaTimeZone, movedTimeZoneText } from '@socio/shared/time-zone';
 
+import type { Line, Words } from '../i18n/words';
 import type { MemoryProfileRow } from '../sync/memories';
 import {
     MEMORY_ADD_KIND,
@@ -28,7 +29,7 @@ import {
 import { OUTBOX_COPY, type HoldGroup, type UnsentWrite } from '../sync/outbox';
 import type { OverlayItem } from '../sync/outbox-overlay';
 
-import { unsentListRows } from './unsent';
+import { unsentListRows, UNSENT_SAVE_CONFLICT } from './unsent';
 
 // Memories (the web's MemoriesPage, EpisodesSection and MemoryDialogs):
 // what the person's socios know about them. The view model of
@@ -153,14 +154,16 @@ export type ProblemAction = 'keep-mine' | 'keep-theirs' | 'retry' | 'copy' | 'di
 /** A write the server refused on Memories: what it was, why, and what the person can do. */
 export interface MemoryProblem {
     readonly id: string;
-    readonly what: string;
-    readonly where: string;
-    readonly why: string;
+    /** What it was, where it went and why it didn't go: the Unsent list's lines (unsent.ts). */
+    readonly what: Words;
+    readonly where: Line;
+    readonly why: Words;
     readonly text: string | null;
     readonly actions: readonly ProblemAction[];
     /** Keep mine's `current`: what the server holds now (a memory, or the profile); null when gone. */
     readonly current: Pick<MemoryItem, 'text' | 'shareable'> | Pick<UserProfile, 'fields' | 'shareable'> | null;
-    readonly accessibilityLabel: string;
+    /** What a screen reader says for it, its parts joined by ", ". */
+    readonly accessibilityLabel: readonly Line[];
 }
 
 export interface MemoriesView {
@@ -270,11 +273,13 @@ function problemsOf(input: MemoriesInput): MemoryProblem[] {
             id: row.id,
             what: row.what,
             where: row.where,
-            why: conflict ? `Couldn’t save: ${row.why.charAt(0).toLowerCase()}${row.why.slice(1)}` : row.why,
+            why: conflict ? UNSENT_SAVE_CONFLICT : row.why,
             text: row.text,
             actions,
             current,
-            accessibilityLabel: [row.what, row.where, row.text, row.why].filter(Boolean).join(', '),
+            accessibilityLabel: [row.what, row.where, row.text, row.why].filter(
+                (part): part is Line => part !== null && part !== '',
+            ),
         };
     });
 }

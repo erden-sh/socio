@@ -32,6 +32,7 @@ import {
 import { ISSUE_IDS } from '../../src/sync/local-ids';
 import { type Outbox, type OutboxKind, openOutbox } from '../../src/sync/outbox';
 import { overlaysOf } from '../../src/sync/outbox-overlay';
+import { enSaid } from '../helpers/words';
 
 import { turns, userDb } from './outbox-fakes';
 
@@ -543,10 +544,12 @@ describe('adding a comment', () => {
         await comment(phone, srv, '41', 'Too long');
         await comment(phone, srv, '99', 'On a gone issue');
         await phone.settle();
-        const rows = unsentListRows(phone.outbox.unsent(), phone.outbox.holds(), {
-            chatTitle: () => null,
-            resolve: () => null,
-        });
+        const rows = enSaid(
+            unsentListRows(phone.outbox.unsent(), phone.outbox.holds(), {
+                chatTitle: () => null,
+                resolve: () => null,
+            }),
+        );
         expect(rows.map((row) => [row.what, row.where, row.why, row.text])).toEqual([
             ['Comment', 'CB-41', 'It couldn’t be sent as written', 'Too long'],
             ['Comment', 'CB-99', 'You no longer have access', 'On a gone issue'],
@@ -635,10 +638,12 @@ describe('editing and deleting comments', () => {
         await editComment(phone.outbox, { issue: '41', commentId: theirs.id, text: 'Hijack', newId });
         await phone.until(() => phone.outbox.rows().length === 0);
         expect(srv.comments(41).map((item) => item.id)).toEqual([theirs.id]);
-        const rows = unsentListRows(phone.outbox.unsent(), phone.outbox.holds(), {
-            chatTitle: () => null,
-            resolve: () => null,
-        });
+        const rows = enSaid(
+            unsentListRows(phone.outbox.unsent(), phone.outbox.holds(), {
+                chatTitle: () => null,
+                resolve: () => null,
+            }),
+        );
         expect(rows.map((row) => [row.what, row.why, row.text])).toEqual([
             ['Edited comment', 'You can change only your own comments', 'Hijack'],
         ]);

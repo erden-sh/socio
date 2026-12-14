@@ -33,6 +33,7 @@ import { ISSUE_CREATE_KIND, ISSUE_REFUSALS } from '../../src/sync/issue-create';
 import { ISSUE_EDIT_REFUSALS, ISSUE_UPDATE_KIND, toggleLabel } from '../../src/sync/issue-edit';
 import type { UnsentWrite } from '../../src/sync/outbox';
 import type { OverlayItem } from '../../src/sync/outbox-overlay';
+import { en } from '../helpers/words';
 
 // An issue's screen: the held detail with this device's writes laid
 // over, for a member, an issue filed offline and one that is gone; the route
@@ -368,7 +369,7 @@ describe('the issue’s screen', () => {
                 ],
             }),
         );
-        expect(view.problems.map((p) => [p.id, p.why, p.actions])).toEqual([
+        expect(view.problems.map((p) => [p.id, en(p.why), p.actions])).toEqual([
             ['u1', 'Couldn’t save: someone changed it first', ['keep-mine', 'keep-theirs']],
             ['pending-comment-2', 'It couldn’t be sent as written', ['retry', 'copy', 'discard']],
         ]);

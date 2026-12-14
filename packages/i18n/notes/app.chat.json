@@ -1,7 +1,7 @@
 {
     "list.all-chats": "Heading over the list of your chats and rooms on the phone app's Chats tab, under what needs you.",
     "list.empty": "Shown on the Chats tab when you have no chat or room yet.",
-    "list.untitled": "Title of a chat that has no title yet, in the chat list and over the chat. Same words as the web's.",
+    "list.untitled": "Title of a chat that has no title yet, in the chat list and over the chat. Same words as the web's. The Unsent list says it too, where a refused change was going.",
     "list.room": "Word under a room's name in the chat list, before its role: a room is a chat shared by several people and socios.",
     "list.room-admin": "Your role in a room, after \"Room ·\" under its name in the chat list: you administer that room.",
     "list.room-label": "Word a screen reader says after a room's name in the chat list, so it isn't taken for a private chat. Lowercase: it follows the name after a comma.",
@@ -241,7 +241,7 @@
     "cards.call.in-progress": "Line in a chat for a voice call that is going on.",
     "cards.call.ended": "Line in a chat for a voice call that ended; {{seconds}} is how long it lasted.",
     "cards.review.open": "Button on the card of a page a socio (AI agent) wrote: opens it to review.",
-    "cards.review.open-page": "Button on that card once the page is saved: opens it.",
+    "cards.review.open-page": "Button on that card once the page is saved: opens it. Also on a row of the Unsent list for a page edit that met someone else's: opens the page.",
     "trace.steps": "How many steps a reply's work took (tool calls and thinking).",
     "trace.thought": "Row over a reply when the socio (AI agent) only thought before answering. Same words as the web's.",
     "trace.thought-for": "Same, with how long; {{time}} is a duration (\"12s\").",

@@ -28,7 +28,7 @@ import type { PageConflict } from '../../src/sync/page-conflicts';
 import { heldFolder, isFolder, knowsFolders, loadHeldFolders, PAGE_FOLDER_KIND } from '../../src/sync/page-manage';
 import { PAGES, PAGES_SNAPSHOT } from '../../src/sync/pages';
 import type { ServerSearchState } from '../../src/sync/server-search';
-import { en, enLabel, enView } from '../helpers/words';
+import { en, enLabel, enSaid, enView } from '../helpers/words';
 
 // Folders in Spaces (CB-426): a folder is a page marked as one, its body kept
 // but hidden. The release owner's rule: nothing derived from a folder's body
@@ -467,12 +467,14 @@ describe('the page menus', () => {
             'Couldn’t turn “Handbook” into a folder',
             'Couldn’t create the folder “Later”',
         ]);
-        const list = unsentListRows(unsent, [], {
-            chatTitle: () => null,
-            resolve: () => null,
-            spaceName: () => 'Ops',
-            pageTitle: (_space, id) => pages.find((page) => page.id === id)?.title ?? null,
-        });
+        const list = enSaid(
+            unsentListRows(unsent, [], {
+                chatTitle: () => null,
+                resolve: () => null,
+                spaceName: () => 'Ops',
+                pageTitle: (_space, id) => pages.find((page) => page.id === id)?.title ?? null,
+            }),
+        );
         expect(list.map((row) => row.what)).toEqual(['Turn “Handbook” into a folder', 'New folder “Later”']);
     });
 });

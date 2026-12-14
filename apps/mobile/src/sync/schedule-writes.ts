@@ -67,7 +67,7 @@ const VERSION = 1;
 /** The `ids` map's kind for a goal comment's server id. */
 export const GOAL_COMMENT_IDS = 'goal-comment';
 
-/** The reasons these rows carry after a refusal (`UNSENT_REASON_COPY` words them). */
+/** The reasons these rows carry after a refusal (`UNSENT_REASON_KEYS` words them). */
 export const SCHEDULE_REASON = {
     /** 409: the schedule was cancelled, or its socio is archived. */
     closed: 'schedule-closed',

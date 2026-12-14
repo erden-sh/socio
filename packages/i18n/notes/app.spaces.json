@@ -22,7 +22,7 @@
     "library.new-page": "Button in a Space's top bar (an icon; screen readers say this) and in an empty Space: creates a new page. Also the title of the prompt that asks the new page's title.",
     "library.new-folder": "Button in a Space's top bar (an icon; screen readers say this): creates a new folder of pages.",
     "library.empty-page": "Shown in place of a page's text in a Space's list when the page has no text yet.",
-    "library.untitled-page": "Title shown for a page whose title is blank. The page editor shows it too, in its bar and as its title field's placeholder.",
+    "library.untitled-page": "Title shown for a page whose title is blank. The page editor shows it too, in its bar and as its title field's placeholder. So does the Unsent list, inside a refused page change's line (New page “Untitled page”).",
     "library.folder": "Word for a folder of pages, said by screen readers after the folder's name in search results. Also after a folder's name in a page's list of subpages.",
     "library.folder-line": "Shown in place of a folder's text in a Space's list: {{count}} is how many pages it holds.",
     "library.folder-empty": "Shown in place of a folder's text in a Space's list when the folder holds nothing.",

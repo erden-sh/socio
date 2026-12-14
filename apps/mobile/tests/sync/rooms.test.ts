@@ -27,6 +27,7 @@ import { createRunFailures, RUN_FAILURES_KEPT } from '../../src/sync/run-failure
 import { CONVERSATIONS } from '../../src/sync/shell';
 import type { AppStateSource } from '../../src/sync/triggers';
 import { createNodeSqliteDriver } from '../helpers/node-sqlite-driver';
+import { en } from '../helpers/words';
 
 import { CACHE_KEY } from './helpers';
 import { turns } from './outbox-fakes';
@@ -98,8 +99,8 @@ describe('a message in a room', () => {
         await settleRoom(s);
         const reasons = s.outbox.unsent().map((write) => write.reason);
         expect(reasons).toEqual(['telegram']);
-        expect(unsentWhy('rooms_off')).toBe('Rooms are turned off');
-        expect(unsentWhy('telegram')).toBe('Send this one in Telegram');
+        expect(en(unsentWhy('rooms_off'))).toBe('Rooms are turned off');
+        expect(en(unsentWhy('telegram'))).toBe('Send this one in Telegram');
     });
 
     it('Rooms off or the room archived make it read-only', () => {
@@ -124,7 +125,7 @@ describe('a message in a room', () => {
         await settleRoom(s);
         expect(s.histories.history(ROOM).state.gone).toBe(true);
         expect(s.outbox.unsent().map((write) => write.reason)).toEqual(['gone']);
-        expect(unsentWhy('gone')).toBe('You no longer have access');
+        expect(en(unsentWhy('gone'))).toBe('You no longer have access');
         expect(server.count('anyone?')).toBe(0);
     });
 

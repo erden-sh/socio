@@ -23,10 +23,11 @@ import type { ServerSearchState } from '../sync/server-search';
 /** The web's line for a page with no text yet. */
 export const EMPTY_PAGE = line('library.empty-page');
 /**
- * The web's title for a page whose title is blank, in English for the Unsent list until its wave
- * (and the tree's sort); a Space's rows, the page reader and the page menus say `UNTITLED_PAGE_LINE`.
+ * The web's title for a page whose title is blank, in English for a Space's tree: its sort, and a tree
+ * row's plain `title` tests read. A Space's rows, the page reader, the page menus and the Unsent list
+ * say `UNTITLED_PAGE_LINE`.
  */
-// TODO(i18n wave Unsent list): drop this English twin once unsent.ts says UNTITLED_PAGE_LINE.
+// TODO(i18n wave Space tree): sort the tree by its said titles and drop TreeRow.title, then this English twin.
 export const UNTITLED_PAGE = 'Untitled page';
 export const UNTITLED_PAGE_LINE = line('library.untitled-page');
 

@@ -27,6 +27,7 @@ import {
 } from '../../src/sync/page-save';
 import { pageBodyKey } from '../../src/sync/pages';
 import { endFakeTime, fakeTime } from '../helpers/fake-time';
+import { en } from '../helpers/words';
 
 import { killAt, outboxUntil, userDb } from './outbox-fakes';
 
@@ -489,9 +490,9 @@ describe('page saves', () => {
         q.outbox.start();
         await outboxUntil(q.outbox, () => q.outbox.unsent().length === 1);
         expect(q.outbox.unsent()[0]?.reason).toBe(PAGE_SAVE_REFUSALS.deleted);
-        expect(unsentWhy(PAGE_SAVE_REFUSALS.deleted)).toBe('This page was deleted');
-        expect(unsentWhy(PAGE_SAVE_REFUSALS.refused)).toBe('You can’t edit this page');
-        expect(unsentWhy(PAGE_SAVE_REFUSALS.invalid)).toBe('It couldn’t be saved as written');
+        expect(en(unsentWhy(PAGE_SAVE_REFUSALS.deleted))).toBe('This page was deleted');
+        expect(en(unsentWhy(PAGE_SAVE_REFUSALS.refused))).toBe('You can’t edit this page');
+        expect(en(unsentWhy(PAGE_SAVE_REFUSALS.invalid))).toBe('It couldn’t be saved as written');
     });
 
     it('an edit while the create is queued folds into it; in flight, it waits for it at revision 1', async () => {
@@ -592,7 +593,7 @@ describe('page saves', () => {
                 await vi.waitFor(() => expect(p.outbox.unsent()).toHaveLength(1), { timeout: 5_000 });
                 const [row] = p.outbox.unsent();
                 expect(row!.reason).toBe(PAGE_SAVE_REFUSALS.folder);
-                expect(unsentWhy(row!.reason)).toBe(
+                expect(en(unsentWhy(row!.reason))).toBe(
                     'This page is now a folder, so this change wasn’t saved. Turn it back into a page to save it',
                 );
                 // Moved as it is: its text and base unchanged.

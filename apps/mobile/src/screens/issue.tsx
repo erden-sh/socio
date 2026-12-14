@@ -437,6 +437,7 @@ function SectionTitle({ children }: { children: string }) {
 function Problems({ problems, detail }: { problems: readonly DetailProblem[]; detail: IssueDetail | null }) {
     const navigation = useNavigation();
     const { outbox } = useWorkspaceScope();
+    const say = useSay();
     if (problems.length === 0) {
         return null;
     }
@@ -477,13 +478,17 @@ function Problems({ problems, detail }: { problems: readonly DetailProblem[]; de
         <View className="gap-2" testID="issue-problems">
             {problems.map((problem) => (
                 <View key={problem.id} className="gap-2 rounded-xl border border-destructive/40 bg-card p-3">
-                    <View accessible accessibilityLabel={problem.accessibilityLabel} className="gap-1">
+                    <View
+                        accessible
+                        accessibilityLabel={problem.accessibilityLabel.map(say).join(', ')}
+                        className="gap-1"
+                    >
                         <Text variant="footnote" tone="muted">
-                            {problem.what}
+                            {say(problem.what)}
                         </Text>
                         {problem.text === null ? null : <Text numberOfLines={4}>{problem.text}</Text>}
                         <Text variant="footnote" tone="destructive">
-                            {problem.why}
+                            {say(problem.why)}
                         </Text>
                     </View>
                     <View className="flex-row flex-wrap justify-end gap-2">

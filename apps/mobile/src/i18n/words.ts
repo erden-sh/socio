@@ -403,6 +403,18 @@ export function socioPlans(key: string): Words {
     return { key: `${SOCIO_PLANS}:${key}` };
 }
 
+/**
+ * The app's Unsent namespace: the Account sheet's Unsent list and the Unsent page (what each write the
+ * workspace refused was, where it went, why it didn't go, what it holds back, Edit and Discard's
+ * question).
+ */
+export const UNSENT = 'app.unsent';
+
+/** An Unsent line: `key` in UNSENT. */
+export function unsent(key: string, values?: Words['values']): Words {
+    return values === undefined ? { key: `${UNSENT}:${key}` } : { key: `${UNSENT}:${key}`, values };
+}
+
 /** A `t`, as the hook gives it (or an instance's, in tests). */
 export type Translate = (key: string, options?: Record<string, unknown>) => string;
 
