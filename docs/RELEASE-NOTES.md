@@ -29,6 +29,15 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### Summary
+
+Plugins are now called Extensions, Discover shows one simple list, and the server no longer freezes for a few seconds during backups, upgrades and health checks. Approval requests now reach your phone, and the old calendar extension is gone: use a dataset's calendar view instead.
+
+- Plugins are now called Extensions, and Discover is one list
+- Approval requests reach your phone when you're not in the chat (CB-114)
+- No more short freezes during backups, upgrades and health checks
+- The calendar extension is removed: use a dataset's calendar view (CB-254)
+
 ### Breaking
 
 - **The calendar extension is removed (CB-254).** Dataset views' calendar layout replaces it: keep events in a dataset and add a calendar view. Its page, tools (`list_events`, `create_event`, `update_event`, `delete_event`), subscription links and its `plugins:calendar:*` connected-agent scopes are gone. An instance that still has it installed lists it under **Extensions → Installed** with nothing to open; an admin uninstalls it there.
