@@ -396,12 +396,13 @@ function FilterButton(props: { label: string; name: string; menu: MenuRequest; t
 /** A schedule's card: what it is, when it runs, where a write over it stands, and its buttons. */
 function ScheduleCard(props: { row: ScheduleRow; busy: string | null; onOpen: () => void; onRunNow: () => void }) {
     const { outbox } = useWorkspaceScope();
+    const say = useSay();
     const { row } = props;
     return (
         <Card testID={row.testID}>
             <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={row.accessibilityLabel}
+                accessibilityLabel={row.accessibilityLabel.map(say).join(', ')}
                 accessibilityHint="Opens the schedule"
                 onPress={props.onOpen}
                 className="gap-1"
@@ -421,7 +422,7 @@ function ScheduleCard(props: { row: ScheduleRow; busy: string | null; onOpen: ()
             </Pressable>
             {row.pending === null ? null : (
                 <Text variant="footnote" tone="muted" testID={`${row.testID}-pending`}>
-                    {row.pending}
+                    {say(row.pending)}
                 </Text>
             )}
             <ScheduleButtons
@@ -498,6 +499,7 @@ function GoalCard(props: { row: GoalRow; stored: GoalView | null; onOpen?: () =>
 
 function GoalComments({ row, stored }: { row: GoalRow; stored: GoalView | null }) {
     const scope = useWorkspaceScope();
+    const say = useSay();
     const draftScope = goalDraft(row.id);
     const draft = useDraft(draftScope);
     const [error, setError] = useState<string | null>(null);
@@ -538,7 +540,7 @@ function GoalComments({ row, stored }: { row: GoalRow; stored: GoalView | null }
                         <Text>{comment.body}</Text>
                         {comment.pending === null ? null : (
                             <Text variant="footnote" tone="muted">
-                                {comment.pending}
+                                {say(comment.pending)}
                             </Text>
                         )}
                     </View>
@@ -622,6 +624,7 @@ function useOlderRuns<T extends { id: string }>(
 
 function Schedule({ id }: { id: string }) {
     const navigation = useNavigation();
+    const say = useSay();
     const scope = useWorkspaceScope();
     const { outbox, scheduleDetails } = scope;
     useSyncOnFocus(SCHEDULES_KIND.collections);
@@ -683,7 +686,7 @@ function Schedule({ id }: { id: string }) {
                             )}
                             {view.pending === null ? null : (
                                 <Text variant="footnote" tone="muted" testID="schedule-pending">
-                                    {view.pending}
+                                    {say(view.pending)}
                                 </Text>
                             )}
                             <ScheduleButtons

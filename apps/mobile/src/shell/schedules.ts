@@ -11,16 +11,15 @@ import type {
 } from '@socio/shared/schedule-types';
 import type { Detail, Settings, Status, Task } from '@socio/shared/types';
 
-import type { Words } from '../i18n/words';
+import type { Line, Words } from '../i18n/words';
 import type { BoundedItemState } from '../sync/bounded-kind';
-import { OUTBOX_COPY } from '../sync/outbox';
 import type { OverlayItem } from '../sync/outbox-overlay';
 import { runNowBlocked, type ShownGoal, type ShownSchedule, type TaskAction } from '../sync/schedule-writes';
 import type { ToneName } from '../theme/theme';
 import { searchEmpty, type SearchEmptyView } from '../ui/search-empty';
 
 import { moduleEntry, moduleNavLine, moduleTitleLine } from './modules';
-import { unsentWhyEnglish } from './unsent';
+import { OUTBOX_NOT_SENT, OUTBOX_UNCONFIRMED, OUTBOX_WAITING, unsentWhy } from './unsent';
 
 // Scheduled & activity and Schedules, the web's ActivityPage, SchedulesPage
 // and SchedulePage on a phone, with no React Native: tests/shell runs them under
@@ -107,19 +106,18 @@ const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 /** A status's word: a run's `timed_out` reads "timed out". */
 export const statusWord = (status: string): string => capital(status.replace('_', ' '));
 
-/** The outbox's words for a write over a row, or null when none waits. */
-function pendingWords(state: OverlayItem['state'] | null, reason: string | null): string | null {
+/** The outbox's words for a write over a row (why, by its code, when it wasn't sent), or null when none waits. */
+function pendingWords(state: OverlayItem['state'] | null, reason: string | null): Words | null {
     switch (state) {
         case null:
         case 'sent':
             return null;
         case 'unconfirmed':
-            return OUTBOX_COPY.unconfirmed;
+            return OUTBOX_UNCONFIRMED;
         case 'unsent':
-            // TODO(i18n wave Schedules): say `unsentWhy` here, as the Unsent list does.
-            return unsentWhyEnglish(reason ?? '');
+            return unsentWhy(reason ?? '');
         default:
-            return OUTBOX_COPY.waitingToSend;
+            return OUTBOX_WAITING;
     }
 }
 
@@ -333,10 +331,12 @@ export interface ScheduleRow {
     readonly runs: string | null;
     readonly next: string | null;
     readonly last: string | null;
-    readonly pending: string | null;
+    /** The outbox's words for a Pause, Resume or Cancel not sent yet, which the screen says. */
+    readonly pending: Words | null;
     readonly buttons: readonly ScheduleButton[];
     readonly testID: string;
-    readonly accessibilityLabel: string;
+    /** Its parts, which the screen says and joins with ", ". */
+    readonly accessibilityLabel: readonly Line[];
 }
 
 const byNewest = <T extends { createdAt: number; id: string }>(a: T, b: T) =>
@@ -363,9 +363,9 @@ export function scheduleRows(schedules: readonly ShownSchedule[], timeZone?: str
             pending,
             buttons: scheduleButtons(schedule),
             testID: `schedule-${schedule.id}`,
-            accessibilityLabel: [schedule.title, statusWord(schedule.status), what, runs, next, last, pending]
-                .filter(Boolean)
-                .join(', '),
+            accessibilityLabel: [schedule.title, statusWord(schedule.status), what, runs, next, last, pending].filter(
+                (part): part is Line => part !== null && part !== '',
+            ),
         };
     });
 }
@@ -490,7 +490,8 @@ export interface GoalCommentRow {
     readonly id: string;
     readonly who: string;
     readonly body: string;
-    readonly pending: string | null;
+    /** The outbox's words for a comment not sent yet, which the screen says. */
+    readonly pending: Words | null;
 }
 
 export interface GoalRow {
@@ -523,7 +524,7 @@ export function goalRows(
                 id: comment.id,
                 who: `${comment.author === 'person' ? 'You' : socio} · ${scheduleTime(comment.createdAt, timeZone)}`,
                 body: comment.body,
-                pending: comment.pending === 'unsent' ? 'Not sent' : pendingWords(comment.pending, comment.reason),
+                pending: comment.pending === 'unsent' ? OUTBOX_NOT_SENT : pendingWords(comment.pending, comment.reason),
             })),
             commentsLabel: goal.comments.length === 1 ? '1 comment' : `${goal.comments.length} comments`,
             open: goal.status === 'active' || goal.status === 'paused',
@@ -654,7 +655,8 @@ export interface ScheduleDetailView {
     readonly purpose: string | null;
     readonly facts: readonly { readonly label: string; readonly value: string }[];
     readonly buttons: readonly ScheduleButton[];
-    readonly pending: string | null;
+    /** The outbox's words for a Pause, Resume or Cancel not sent yet, which the screen says. */
+    readonly pending: Words | null;
     readonly goal: ShownGoal | null;
     readonly runs: readonly RunRow[];
     readonly age: string | null;

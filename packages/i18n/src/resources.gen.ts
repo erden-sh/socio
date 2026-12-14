@@ -2109,6 +2109,7 @@ export interface EnglishResources {
         holding_other: '{{count, number(useGrouping: false)}} more wait behind it';
         edit: 'Edit';
         'not-saved-as-new': 'What you wrote is still here. Try again.';
+        'not-sent': 'Not sent: {{why}}';
         discard: {
             title: 'Discard this?';
             message: 'It won’t be sent.';

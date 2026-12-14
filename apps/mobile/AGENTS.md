@@ -1526,7 +1526,8 @@ ported (no Effect), its test's cases as specs:
   unsent", which closes the sheet and opens the `Unsent` page (a page, its root the Screen's ScrollView)
   with every row. Its words are `app.unsent` and the app's or the web's keys where the words and
   their sense are the same (the page menus' reasons, the frame's buttons; `tests/i18n/unsent.test.ts`);
-  Schedules and the Board still say a reason in English through `unsentWhyEnglish` until their waves.
+  Schedules' pending lines and the Board's unnumbered filings say the same reasons as lines, with the
+  composer's Waiting to send, Couldn’t confirm and Not sent (`OUTBOX_WAITING`, `notSentWhy`).
   `useUnsent()` (`src/live`, over `src/sync/unsent-store.ts`) reads it; its count badges
   the list, Home's account button and More's Account row (`unsentBadge`). Its store, like the chat's
   `outboxStateStore`, hears nothing while no screen subscribes, so each subscription compares the

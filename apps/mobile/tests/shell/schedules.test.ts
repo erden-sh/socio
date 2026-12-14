@@ -35,6 +35,7 @@ import {
     stopJob,
 } from '../../src/sync/schedule-writes';
 import { GOALS, SCHEDULES } from '../../src/sync/schedules';
+import { en, enLabel } from '../helpers/words';
 
 // Scheduled & activity and Schedules' view models under Node: the web's rows,
 // buttons and words; this device's schedule writes laid over; Run now, a
@@ -181,7 +182,7 @@ describe('Schedules', () => {
             ],
         );
         const rows = scheduleRows(shown.schedules, 'UTC');
-        expect(rows.map((row) => [row.id, row.statusWord, row.pending, row.buttons])).toEqual([
+        expect(rows.map((row) => [row.id, row.statusWord, en(row.pending), row.buttons])).toEqual([
             ['s2', 'Paused', 'That schedule was cancelled, or its socio is archived', ['run', 'resume', 'cancel']],
             ['s1', 'Paused', 'Waiting to send', ['run', 'resume', 'cancel']],
             ['s3', 'Cancelled', null, []],
@@ -192,6 +193,9 @@ describe('Schedules', () => {
             next: 'Next Nov 10, 2026, 8:00 AM',
             last: 'Not run yet',
         });
+        expect(enLabel(rows[1]!.accessibilityLabel)).toBe(
+            'Morning digest, Paused, Ada · Socio turn · made by you, every day at 09:00 (Europe/Madrid), Next Nov 10, 2026, 8:00 AM, Not run yet, Waiting to send',
+        );
         expect(scheduleButtons({ status: 'running' })).toEqual(['pause', 'cancel']);
     });
 
@@ -213,7 +217,7 @@ describe('Schedules', () => {
             ['G-00000001', 'Active', true],
         ]);
         expect(rows[1]!.line).toBe('Ada · every day at 09:00 · no progress yet');
-        expect(rows[1]!.comments.map((c) => [c.who.split(' · ')[0], c.body, c.pending])).toEqual([
+        expect(rows[1]!.comments.map((c) => [c.who.split(' · ')[0], c.body, en(c.pending)])).toEqual([
             ['Ada', 'Started', null],
             ['You', 'Add charts', 'Waiting to send'],
         ]);
@@ -271,10 +275,10 @@ describe('Schedules', () => {
             state: 'ready',
             title: 'Morning digest',
             purpose: 'Ship the report\n\nBy Friday',
-            pending: 'Waiting to send',
             buttons: [],
             standing: { label: 'Canceled', note: 'It won’t run again.' },
         });
+        expect(en(view.pending)).toBe('Waiting to send');
         expect(view.facts.map((fact) => [fact.label, fact.value])).toEqual([
             ['Socio', 'Ada'],
             ['Runs', 'Every hour, after each successful run'],
