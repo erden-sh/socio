@@ -167,7 +167,7 @@ export function usePageManage(
             return;
         }
         if ('problem' in added) {
-            Alert.alert(FILE_UPLOAD_COPY[added.problem]);
+            Alert.alert(say(FILE_UPLOAD_COPY[added.problem]));
             return;
         }
         await setPageCover({ ...write, spaceId, pageId: page.id, current: page.cover, uploadId: added.upload.id });

@@ -29,8 +29,8 @@ import { FILE_UPLOAD_COPY, type FileUploads } from '../sync/upload-file';
 //   the WebView (`socio-insert-image`) at the cursor.
 // - The upload's row and copy go once it settled either way (`forget`); the
 //   file stays in the person's Files.
-// - Its words are `app.pages` keys (`editor.paste.*`); the uploads' refusals
-//   (`FILE_UPLOAD_COPY`) stay their English until the attachments' wave.
+// - Its words are `app.pages` keys (`editor.paste.*`, and the uploads' refusals
+//   `uploads.*` through `FILE_UPLOAD_COPY`).
 
 /** Offline (v1). */
 export const PASTE_NEEDS_CONNECTION = pages('editor.paste.needs-connection');

@@ -13,15 +13,15 @@
     },
     "app.chat": {
         "label": "Mobile app · Chats",
-        "where": "The phone app's Chats tab and a chat: the list of chats and rooms with menus and swipes, the conversation with its message box, attachments, a message's long-press menu (Copy, Select text, Share), its rows in Search and Unsent, the cards socios (AI agents) post, a reply's steps and why it failed."
+        "where": "The phone app's Chats tab and a chat: chats and rooms with menus and swipes, the conversation with its message box, attachments (also a dataset field's Add file), a message's long-press menu, its rows in Search and Unsent, the cards socios (AI agents) post, a reply's steps and why it failed."
     },
     "app.dashboards": {
         "label": "Mobile app · Dashboards",
         "where": "The phone app's Dashboards, from the More tab: the list of dashboards by Space, a dashboard's figures, charts, tables and checks, its settings sheet (period and filters), and why a part couldn't show."
     },
     "app.datasets": {
-        "label": "Mobile app · Dataset views",
-        "where": "The phone app's view of a dataset's table, opened from a Space: the list, board, calendar and gallery layouts, a board's columns, Load more and Move to sheet, a calendar's ranges, arrows and days, and the screen for a view that opens on the web."
+        "label": "Mobile app · Datasets",
+        "where": "The phone app's datasets, opened from a Space or Private: a dataset's screen (its tables and views), why a Move was refused, a row's person and file pickers, and a table's views: list, board, calendar and gallery layouts, Move to, ranges and days, and a view that opens on the web."
     },
     "app.getting-in": {
         "label": "Mobile app · Getting in",
@@ -37,11 +37,11 @@
     },
     "app.pages": {
         "label": "Mobile app · Pages",
-        "where": "The phone app's pages: a page as you read it (its bar, blocks and subpages), a Space's page menus (New page, Move, covers, Delete), a page's conflict warning and Compare sheet, the page review card and sheet in a chat, the page editor (save status, toolbar, notices) and Unsent's page lines."
+        "where": "The phone app's pages: a page as you read it (bar, blocks, subpages), a Space's page menus (New page, Move, covers, Delete), the conflict warning and Compare sheet, the page review card and sheet, the page editor (save status, toolbar, notices), cover and image upload errors, Unsent's page lines."
     },
     "app.rooms": {
         "label": "Mobile app · Rooms",
-        "where": "The phone app's rooms (group chats of people and socios): a room's bar and who is in it, its message box and @ list, its menu, the Members sheet, an invitation's Join and Decline, and the New room form."
+        "where": "The phone app's rooms (group chats of people and socios): a room's bar and who is in it, its message box and @ list, its menu, the Members sheet, an invitation's Join and Decline, and the New room form, whose people search a dataset's person field says too."
     },
     "app.search": {
         "label": "Mobile app · Search and no results",
@@ -53,7 +53,7 @@
     },
     "app.shell": {
         "label": "Mobile app · Tab bar, workspaces panel, More and banners",
-        "where": "The phone app's frame: the bottom tab bar, the side panel that lists the workspaces on the phone, the More tab's own rows, the banners at the top of a screen (sign-in ran out, reconnecting, an update), the lock screen of a workspace locked until you sign in, and the Unsent list's buttons."
+        "where": "The phone app's frame: the bottom tab bar, the side panel that lists the workspaces on the phone, the More tab's own rows, the banners at the top of a screen (sign-in ran out, reconnecting, an update), the lock screen of a locked workspace, and buttons Unsent and dataset pickers say."
     },
     "app.socio": {
         "label": "Mobile app · A socio's page",
@@ -61,7 +61,7 @@
     },
     "app.spaces": {
         "label": "Mobile app · Spaces",
-        "where": "The phone app's Spaces tab: the list of Spaces and your private datasets, a Space's pages (Recent, All pages, search), its Memory and Radar, the New Space form and the dataset Move sheet. The phone's Search, page editor and Unsent list say its page lines (Untitled page, Folder, Waiting to send…)."
+        "where": "The phone app's Spaces tab: the list of Spaces and your private datasets, a Space's pages (Recent, All pages, search), Memory and Radar, New Space and the dataset Move sheet. Search, the page editor, Unsent and a dataset's screen say its lines (Untitled page, Private, 3 tables…)."
     },
     "app.unsent": {
         "label": "Mobile app · Unsent list",

@@ -142,5 +142,13 @@
     "editor.paste.failed": "Notice in the page editor when a pasted picture couldn't be uploaded or added.",
     "editor.paste.nothing": "Notice in the page editor when Paste image found no picture on the clipboard.",
     "editor.paste.cant-edit": "Notice in the page editor when the workspace refused a pasted picture: you may read this Space but not edit its pages.",
-    "editor.paste.later": "Notice when a picture is pasted into a page review's draft, which takes no pictures on the phone."
+    "editor.paste.later": "Notice when a picture is pasted into a page review's draft, which takes no pictures on the phone.",
+    "uploads.too-large": "Shown when a picture chosen as a page's cover, or pasted into a page, is too large; {{max}} is the most it may weigh in megabytes.",
+    "uploads.type": "Shown when a picture chosen as a page's cover, or pasted into a page, is of a kind pages don't take.",
+    "uploads.refused": "Shown when a page's cover or a picture pasted into a page failed to upload to the workspace.",
+    "uploads.missing": "Shown when a page's cover or pasted picture can't upload because its copy on the phone was deleted.",
+    "uploads.empty": "Shown when a picture chosen as a page's cover, or pasted into a page, is an empty file.",
+    "uploads.copy-failed": "Shown when the phone couldn't keep a copy of a page's cover or pasted picture to upload it.",
+    "uploads.read-only": "Shown when this version of the app can't add pictures to pages in this workspace: an update is needed.",
+    "uploads.saved-to-files": "Short notice the first time a page's cover or pasted picture is uploaded: it was also kept in your Files (the workspace's list of your uploaded files)."
 }

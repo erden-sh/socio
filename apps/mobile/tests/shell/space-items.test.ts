@@ -13,7 +13,7 @@ import {
     NOT_SUPPORTED,
     privateRows,
     spaceItemRows,
-    tablesLine,
+    tablesWords,
 } from '../../src/shell/space-items';
 import type { HeldItem } from '../../src/sync/space-items';
 import { en, enLabel } from '../helpers/words';
@@ -131,15 +131,18 @@ describe('the Private group and the dataset rows', () => {
             ['b', 'Scout'],
         ]);
         expect(enLabel(rows[0]!.label)).toBe('Dataset, A, 3 rows, Written by Events');
-        expect(tablesLine({ tables: [] })).toBe('0 tables');
-        expect(tablesLine({ tables: [{ name: 'a', title: 'A', rows: 1, analytical: false }] })).toBe('1 row');
+        expect(en(tablesWords({ tables: [] }))).toBe('0 tables');
+        expect(en(tablesWords({ tables: [{ name: 'a', title: 'A', rows: 1, analytical: false }] }))).toBe('1 row');
+        expect(en(tablesWords({ tables: [{ name: 'a', title: 'A', rows: null, analytical: false }] }))).toBe('1 table');
         expect(
-            tablesLine({
-                tables: [
-                    { name: 'a', title: 'A', rows: 1, analytical: false },
-                    { name: 'b', title: 'B', rows: null, analytical: true },
-                ],
-            }),
+            en(
+                tablesWords({
+                    tables: [
+                        { name: 'a', title: 'A', rows: 1, analytical: false },
+                        { name: 'b', title: 'B', rows: null, analytical: true },
+                    ],
+                }),
+            ),
         ).toBe('2 tables');
     });
 
@@ -162,13 +165,14 @@ describe('the Private group and the dataset rows', () => {
             },
             'Ops',
         );
-        expect(view.intro).toBe('In Ops · 2 tables');
-        expect(view.tables.map((t) => [t.title, t.line])).toEqual([
-            ['Bookings', '1,200 rows'],
-            ['facts', 'Analytical'],
+        expect(en(view.title)).toBe('Events');
+        expect(en(view.intro)).toBe('In Ops · 2 tables');
+        expect(view.tables.map((t) => [t.title, en(t.line), enLabel(t.accessibilityLabel)])).toEqual([
+            ['Bookings', '1,200 rows', 'Bookings, 1,200 rows'],
+            ['facts', 'Analytical', 'facts, Analytical'],
         ]);
-        expect(view.note).toMatch(/^Written by Events/);
-        expect(datasetScreen(ds('y', null, '1') as Extract<HeldItem, { kind: 'dataset' }>, null).intro).toBe(
+        expect(en(view.note)).toBe('Written by Events: read-only to people while it writes it.');
+        expect(en(datasetScreen(ds('y', null, '1') as Extract<HeldItem, { kind: 'dataset' }>, null).intro)).toBe(
             'Private · 3 rows',
         );
     });

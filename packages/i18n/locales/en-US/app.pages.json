@@ -191,5 +191,15 @@
             "cant-edit": "You can’t edit pages in that Space.",
             "later": "Pasting images into a page isn’t available on the phone yet."
         }
+    },
+    "uploads": {
+        "too-large": "Images can be at most {{max, number}} MB.",
+        "type": "Use a PNG, JPEG or WebP image.",
+        "refused": "The image couldn’t be uploaded.",
+        "missing": "The image is no longer on this phone.",
+        "empty": "The image is empty.",
+        "copy-failed": "The image couldn’t be saved on this phone.",
+        "read-only": "Update Socio to add images here.",
+        "saved-to-files": "Saved to your Files"
     }
 }
