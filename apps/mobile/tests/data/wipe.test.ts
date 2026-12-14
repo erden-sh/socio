@@ -28,6 +28,7 @@ import {
     workspaceKeyNames,
     workspaceLayout,
 } from '../../src/data';
+import { createAppLocale } from '../../src/i18n/app-locale';
 import type { AuthedFetch } from '../../src/net/authed-fetch';
 import { createRelayFetch } from '../../src/net/relay-fetch';
 import { createRelayClient, type RelayWriteOutcome, retryPushRevocations } from '../../src/push';
@@ -439,6 +440,42 @@ describe('wipe', () => {
         await gone(relaunched.store, ada);
         await relaunched.store.registry.close();
     });
+});
+
+describe('the language a workspace chose', () => {
+    const LOCALES = { eligible: ['en-US', 'es-419'], explicit: ['en-US', 'es-419', 'en-XA'] };
+
+    // The lock and Add workspace show the language a preference last chose (src/i18n/app-locale.ts);
+    // a wipe clears it while the row is still marked, so no kill brings it back.
+    it.each(['files-deleted', 'keys-deleted', 'row-deleted'] as const)(
+        'is gone after a wipe killed after %s, before the next launch loads the language',
+        async (killAfter) => {
+            const { store } = await launch(device);
+            const ada = await addWorkspace(store, 'https://acme.example.test', 'u-ada', { plant: true });
+            await store.registry.setLocales({ device: 'en-US', shown: 'en-XA' });
+
+            await expect(
+                wipe(store, ada.id, 'sign-out', {
+                    afterStep: (step) => {
+                        if (step === killAfter) {
+                            throw new Error('killed');
+                        }
+                    },
+                }),
+            ).rejects.toThrow('killed');
+            await kill(store);
+            await store.registry.close();
+
+            const relaunched = await launch(device);
+            expect(await relaunched.store.registry.list()).toEqual([]);
+            expect(await relaunched.store.registry.locales()).toEqual({ device: 'en-US', shown: null });
+            const locale = createAppLocale(LOCALES);
+            await locale.load(relaunched.store.registry, ['en-US']);
+            locale.setNoWorkspace();
+            expect(locale.get()).toBe('en-US');
+            await relaunched.store.registry.close();
+        },
+    );
 });
 
 describe('a kill between any two steps', () => {

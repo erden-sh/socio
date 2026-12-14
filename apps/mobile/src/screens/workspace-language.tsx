@@ -7,7 +7,8 @@ import { shellQuery, shellRows } from '../shell/queries';
 // The open workspace's saved language (`preferences.locale` in its shell
 // row, the web's Settings › Language) handed to the app's language
 // (src/i18n/app-locale.ts): it wins over the device's. With no workspace open
-// (Add workspace, the lock) there is none, and the device's shows. Draws nothing.
+// (Add workspace, the lock) there is none: the language a preference last
+// chose on this device shows, else the device's. Draws nothing.
 
 export function WorkspaceLanguage() {
     return useHasWorkspaceScope() ? <Preference /> : <NoPreference />;
@@ -29,7 +30,7 @@ function Preference() {
 
 function NoPreference() {
     useEffect(() => {
-        appLocale.setPreference(null);
+        appLocale.setNoWorkspace();
     }, []);
     return null;
 }

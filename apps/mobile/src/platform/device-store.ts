@@ -13,7 +13,7 @@ import { randomBytes } from './crypto';
 import { deviceSettings } from './device-settings';
 import { createExpoFileSystem } from './file-system';
 import { type Launched, type LaunchDeps, openDeviceStore } from './launch';
-import { loadAppLocale } from './locale';
+import { appLocale, loadAppLocale } from './locale';
 import { startNotificationAsk } from './notification-ask';
 import { startPush, storePush } from './push';
 import { startPushTaps } from './push-taps';
@@ -47,8 +47,12 @@ function deviceDeps(): LaunchDeps {
         whenProtectedDataAvailable: Platform.OS === 'ios' ? whenProtectedDataAvailable : null,
         clock: () => performance.now(),
         push: storePush,
-        // Every wipe (sign-out, the lease, another person, ...): iOS's app-switcher snapshots go too (CB-356).
-        wiped: () => void forgetAppSnapshots('wipe'),
+        // Every wipe (sign-out, the lease, another person, ...): iOS's app-switcher snapshots go too (CB-356),
+        // and the language a workspace's preference chose, so the lock and Add workspace follow the device.
+        wiped: () => {
+            void forgetAppSnapshots('wipe');
+            appLocale.forget();
+        },
     };
 }
 
