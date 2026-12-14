@@ -16,7 +16,7 @@ import { useHasWorkspaceScope, useWorkspaceScope } from '../live';
 import type { MoreItem } from '../navigation/tabs';
 import { listWorkspaces, reorderWorkspaces, startAdding, storeRoot, switchTo } from '../platform/active-scope';
 import { useHaptics } from '../platform/device-settings';
-import { moduleEntry } from '../shell/modules';
+import { moduleEntry, moduleTitleLine } from '../shell/modules';
 import { LONG_PRESS_TO_MENU } from '../shell/native-menu';
 import {
     CLOSE_DRAWER,
@@ -148,7 +148,7 @@ function PanelBody(props: DrawerPanelProps & { openId: string | null; onWeb: ((h
                 startAdding();
                 return;
             case 'settings':
-                props.onSettings(row.action.id, moduleEntry(row.action.id).title);
+                props.onSettings(row.action.id, say(moduleTitleLine(moduleEntry(row.action.id))));
                 return;
             case 'web':
                 props.onClose();

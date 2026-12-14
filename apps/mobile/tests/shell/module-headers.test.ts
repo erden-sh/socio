@@ -31,11 +31,11 @@ const read = (file: string) => readFileSync(new URL(`../../src/screens/${file}`,
 describe('the module pages’ headers (CB-420)', () => {
     const HEADINGS: readonly (readonly [string, string, string])[] = [
         ['approvals.tsx', 'approvals-heading', 'say(moduleTitleLine(MODULE))'],
-        ['memories.tsx', 'memories-heading', 'MODULE.title'],
-        ['learning.tsx', 'learning-heading', 'moduleTitle(MODULE, admin)'],
-        ['activity.tsx', 'activity-heading', 'ACTIVITY_TITLE'],
-        ['schedules.tsx', 'schedules-heading', 'SCHEDULES_TITLE'],
-        ['runs.tsx', 'runs-heading', 'RUNS_TITLE'],
+        ['memories.tsx', 'memories-heading', 'say(moduleTitleLine(MODULE))'],
+        ['learning.tsx', 'learning-heading', 'say(moduleLine(MODULE, admin))'],
+        ['activity.tsx', 'activity-heading', 'say(ACTIVITY_TITLE)'],
+        ['schedules.tsx', 'schedules-heading', 'say(SCHEDULES_TITLE)'],
+        ['runs.tsx', 'runs-heading', 'say(RUNS_TITLE)'],
         ['spaces.tsx', 'spaces-heading', 'say(TABS.Spaces.label)'],
     ];
 

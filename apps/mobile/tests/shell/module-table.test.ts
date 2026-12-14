@@ -5,15 +5,17 @@ import { describe, expect, it } from 'vitest';
 
 import { MODULE_IDS } from '@socio/shared/modules';
 
-import { MODULES } from '../../src/shell/modules';
+import { MODULES, moduleLine, moduleNavLine } from '../../src/shell/modules';
 import { theme } from '../../src/theme/theme';
 import { SYMBOLS } from '../../src/ui/symbols';
+import { en } from '../helpers/words';
 
 // The module table (src/shell/modules.ts) against the web's modules: each
 // client module file (packages/client/src/modules/*/module.ts*, an input of
 // the app's test task) read as text, its ClientModule's
-// own id, title, memberTitle, navLabel, icon and tone. Its words are keys of
-// the web's `modules` namespace, read in en-US. Every icon must exist in
+// own id, title, memberTitle, navLabel, icon and tone. Its names are keys of
+// the web's `modules` namespace: the table holds the same keys as lines, and
+// says them, through the app's own i18next, in the web's en-US words. Every icon must exist in
 // lucide-react-native 1.80.0, the app's, and src/screens/module-icons.ts must
 // map it to the app's name for it (src/ui/symbols.ts), lucide's file name.
 
@@ -29,6 +31,7 @@ const english = (key: string) => {
     return moduleWords[group]?.[id];
 };
 
+/** A module file's fields; its names are the keys it gives (`modules:title.chat`). */
 interface WebModule {
     file: string;
     id: string;
@@ -62,9 +65,9 @@ function readModule(file: string): WebModule {
     return {
         file,
         id: MODULE_IDS[id as keyof typeof MODULE_IDS],
-        title: english(string('title')!)!,
-        memberTitle: string('memberTitle') && english(string('memberTitle')!),
-        navLabel: string('navLabel') && english(string('navLabel')!),
+        title: string('title')!,
+        memberTitle: string('memberTitle'),
+        navLabel: string('navLabel'),
         icon: icon!,
         tone: string('tone')!,
     };
@@ -92,18 +95,41 @@ const AHEAD_OF_WEB = new Set(
 );
 
 describe('the module table', () => {
-    it('has every web module and no other, with its title, member title, nav label, icon and tone', () => {
+    it('has every web module and no other, with its title, member title and nav label keys, icon and tone', () => {
         expect(web.length).toBeGreaterThan(10);
         const fromWeb = web.map(({ file: _, ...entry }) => entry).sort((a, b) => a.id.localeCompare(b.id));
         const ours = MODULES.filter((entry) => !AHEAD_OF_WEB.has(entry.id))
-            .map((entry) => ({ memberTitle: undefined, navLabel: undefined, ...entry }))
+            .map(({ titleLine, memberTitleLine, navLine, ...entry }) => ({
+                ...entry,
+                title: titleLine.key,
+                memberTitle: memberTitleLine?.key,
+                navLabel: navLine?.key,
+            }))
             .sort((a, b) => a.id.localeCompare(b.id));
         expect(ours).toEqual(fromWeb);
         for (const id of AHEAD_OF_WEB) {
             const entry = MODULES.find((module) => module.id === id)!;
-            expect(english(`modules:title.${id}`), id).toBe(entry.title);
+            expect(entry.titleLine.key, id).toBe(`modules:title.${id}`);
+            expect(entry.memberTitleLine ?? entry.navLine, id).toBeUndefined();
         }
         expect(new Set(MODULES.map((entry) => entry.id)).size).toBe(MODULES.length);
+    });
+
+    it('says each name in the web’s en-US words, for admins and members', () => {
+        const byId = new Map(web.map((module) => [module.id, module]));
+        for (const entry of MODULES) {
+            const module = byId.get(entry.id);
+            const title = english(module?.title ?? `modules:title.${entry.id}`);
+            const member = module?.memberTitle === undefined ? title : english(module.memberTitle);
+            const nav = (admin: boolean) =>
+                module?.navLabel === undefined ? (admin ? title : member) : english(module.navLabel);
+            expect(title, entry.id).toBeTruthy();
+            expect(en(entry.titleLine), entry.id).toBe(title);
+            expect(en(moduleLine(entry, true)), entry.id).toBe(title);
+            expect(en(moduleLine(entry, false)), entry.id).toBe(member);
+            expect(en(moduleNavLine(entry, true)), entry.id).toBe(nav(true));
+            expect(en(moduleNavLine(entry, false)), entry.id).toBe(nav(false));
+        }
     });
 
     it('uses only tones the theme carries', () => {

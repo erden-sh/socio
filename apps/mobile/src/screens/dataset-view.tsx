@@ -68,7 +68,7 @@ import {
     unresolvedPeople,
     withFile,
 } from '../shell/dataset-writes';
-import { moduleEntry } from '../shell/modules';
+import { moduleEntry, moduleTitleLine } from '../shell/modules';
 import type { ViewReadState } from '../sync/view-reader';
 import { type Refused, type TableRef, type ViewSource, ViewSourceError } from '../sync/view-source';
 import { AppSymbol, Banner, Button, Screen, Text, usePullToRefresh } from '../ui';
@@ -526,7 +526,7 @@ function DatasetView({ params }: { params: Params }) {
     );
 
     useNativeBar({
-        title: view?.name ?? list?.table.title ?? DATA.title,
+        title: view?.name ?? list?.table.title ?? say(moduleTitleLine(DATA)),
         tone: DATA.tone,
         right:
             list === null

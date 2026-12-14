@@ -24,6 +24,7 @@ import { MODULE_IDS } from '@socio/shared/modules';
 import { foldText } from '@socio/shared/pages/page-search';
 
 import { outboxStateStore } from '../chat/composer';
+import { useSay } from '../i18n/use-t';
 import {
     useCollections,
     useHasWorkspaceScope,
@@ -77,7 +78,7 @@ import {
 import { ACTIVE_OFFSET, backSwipeDistance, FAIL_OFFSET, landingScroll, pageShift, peekTop } from '../shell/board-swipe';
 import { PENDING_ACTION_LABELS } from '../shell/file-issue';
 import { filingCandidates, nextIssueCandidate, type PendingIssueAction } from '../shell/issue-filing';
-import { moduleEntry } from '../shell/modules';
+import { moduleEntry, moduleTitleLine } from '../shell/modules';
 import { issueComponentsQuery, issueUsersQuery, issuesQuery, shellQuery, shellRows } from '../shell/queries';
 import { editIssue } from '../sync/issue-edit';
 import { ISSUE_SEARCH_DELAY_MS, type KeptIssueMatches, searchIssues, shownIssueMatches } from '../sync/issue-search';
@@ -146,7 +147,8 @@ export function BoardScreen() {
 }
 
 function Unscoped() {
-    useNativeBar({ title: ISSUES_MODULE.title, tone: ISSUES_MODULE.tone });
+    const say = useSay();
+    useNativeBar({ title: say(moduleTitleLine(ISSUES_MODULE)), tone: ISSUES_MODULE.tone });
     return <View testID="board-screen" className="flex-1 bg-screen" />;
 }
 
@@ -269,6 +271,7 @@ function Board() {
     // No view shows this line (the rows carry the marks), so Android is told it too.
     useAnnouncement(pendingAnnouncement(view.pendingCount), { onAppear: false, shown: false });
     const insets = useSafeAreaInsets();
+    const say = useSay();
     // The system's bar (CB-420): "Issues" as a large title in the module's tone, New issue and
     // Select at its end and iOS's search field under the title; while selecting, Mail's: the count
     // as the title, Done and Select all, no Back.
@@ -290,7 +293,7 @@ function Board() {
                   ],
               }
             : {
-                  title: ISSUES_MODULE.title,
+                  title: say(moduleTitleLine(ISSUES_MODULE)),
                   tone: ISSUES_MODULE.tone,
                   right: [
                       {

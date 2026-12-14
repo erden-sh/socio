@@ -12,11 +12,10 @@ import type { ToneName } from '../theme/theme';
 // doesn't have. The icons' components are in src/screens/module-icons.ts; no
 // React Native here.
 //
-// The table's English is the web's own words, which the screens still say where no wave has moved
-// them to keys yet. TODO(i18n wave module pages): drop `title`, `memberTitle` and `navLabel` as
-// words once every screen says `moduleLine` (the activity, approvals, memories, media, learning,
-// runs and schedules pages still say `title`). The keys are the web's `modules` namespace, so a
-// feature is called the same on the web and on the phone.
+// The names are lines, never words: the keys of the web's `modules` namespace that each module
+// file names (`modules:title.<id>`, `modules:member-title.<id>`, `modules:nav.<id>`), so a feature
+// is called the same on the web and on the phone. A screen says them (`moduleLine`, `moduleNavLine`),
+// and a plain string (a route's param, a bar's title) is the said words.
 
 /** A lucide icon, by its export's name (`ListTodo`). */
 export type ModuleIconName =
@@ -44,45 +43,66 @@ export type ModuleIconName =
 
 export interface ModuleEntry {
     readonly id: ModuleId;
-    readonly title: string;
-    /** Its title for members, where it differs (Learning is Skills). */
-    readonly memberTitle?: string;
-    /** Its label in the navigation, where it differs from the title. */
-    readonly navLabel?: string;
+    /** Its title: `modules:title.<id>`, the module file's `title`. */
+    readonly titleLine: Words;
+    /** Its title for members, where it differs (Learning is Skills): the module file's `memberTitle`. */
+    readonly memberTitleLine?: Words;
+    /** Its label in the navigation, where it differs from the title: the module file's `navLabel`. */
+    readonly navLine?: Words;
     readonly icon: ModuleIconName;
     /** One of the web's tones (shell/tones.ts), which theme.json carries. */
     readonly tone: ToneName;
 }
 
+const title = (id: string) => moduleName(`title.${id}`);
+
 export const MODULES: readonly ModuleEntry[] = [
-    { id: MODULE_IDS.chat, title: 'Chat', icon: 'MessageCircle', tone: 'mint' },
-    { id: MODULE_IDS.spaces, title: 'Spaces', icon: 'Folder', tone: 'sky' },
-    { id: MODULE_IDS.activity, title: 'Activity', navLabel: 'Scheduled & activity', icon: 'Clock3', tone: 'amber' },
-    { id: MODULE_IDS.memories, title: 'Memories', icon: 'BookOpen', tone: 'violet' },
-    { id: MODULE_IDS.data, title: 'Data', icon: 'Database', tone: 'emerald' },
-    { id: MODULE_IDS.dashboards, title: 'Dashboards', icon: 'LayoutDashboard', tone: 'sky' },
-    { id: MODULE_IDS.approvals, title: 'Approvals', icon: 'ShieldCheck', tone: 'amber' },
-    { id: MODULE_IDS.media, title: 'Media', icon: 'Images', tone: 'sky' },
-    { id: MODULE_IDS.apps, title: 'Apps', icon: 'AppWindow', tone: 'violet' },
+    { id: MODULE_IDS.chat, titleLine: title('chat'), icon: 'MessageCircle', tone: 'mint' },
+    { id: MODULE_IDS.spaces, titleLine: title('spaces'), icon: 'Folder', tone: 'sky' },
+    {
+        id: MODULE_IDS.activity,
+        titleLine: title('activity'),
+        navLine: moduleName('nav.activity'),
+        icon: 'Clock3',
+        tone: 'amber',
+    },
+    { id: MODULE_IDS.memories, titleLine: title('memories'), icon: 'BookOpen', tone: 'violet' },
+    { id: MODULE_IDS.data, titleLine: title('data'), icon: 'Database', tone: 'emerald' },
+    { id: MODULE_IDS.dashboards, titleLine: title('dashboards'), icon: 'LayoutDashboard', tone: 'sky' },
+    { id: MODULE_IDS.approvals, titleLine: title('approvals'), icon: 'ShieldCheck', tone: 'amber' },
+    { id: MODULE_IDS.media, titleLine: title('media'), icon: 'Images', tone: 'sky' },
+    { id: MODULE_IDS.apps, titleLine: title('apps'), icon: 'AppWindow', tone: 'violet' },
     {
         id: MODULE_IDS.schedules,
-        title: 'Schedules & jobs',
-        navLabel: 'Schedules',
+        titleLine: title('schedules'),
+        navLine: moduleName('nav.schedules'),
         icon: 'CalendarClock',
         tone: 'violet',
     },
-    { id: MODULE_IDS.plugins, title: 'Extensions', icon: 'Puzzle', tone: 'violet' },
-    { id: MODULE_IDS.learning, title: 'Learning', memberTitle: 'Skills', icon: 'GraduationCap', tone: 'emerald' },
-    { id: MODULE_IDS.issues, title: 'Issues', icon: 'ListTodo', tone: 'orange' },
-    { id: MODULE_IDS.runs, title: 'Runs', icon: 'History', tone: 'slate' },
-    { id: MODULE_IDS.dots, title: 'Socios', icon: 'Bot', tone: 'indigo' },
-    { id: MODULE_IDS.connectedAgents, title: 'Connected agents', icon: 'PlugZap', tone: 'slate' },
-    { id: MODULE_IDS.telegram, title: 'Telegram', icon: 'Send', tone: 'sky' },
-    { id: MODULE_IDS.settings, title: 'Settings', navLabel: 'Settings & setup', icon: 'Settings2', tone: 'slate' },
-    { id: MODULE_IDS.operations, title: 'Operations', icon: 'Gauge', tone: 'sky' },
-    { id: MODULE_IDS.operator, title: 'Platform', icon: 'ServerCog', tone: 'indigo' },
-    { id: MODULE_IDS.ask, title: 'Ask a socio', icon: 'MessageCircleQuestion', tone: 'mint' },
-    { id: MODULE_IDS.help, title: 'Help', icon: 'BookOpen', tone: 'sky' },
+    { id: MODULE_IDS.plugins, titleLine: title('plugins'), icon: 'Puzzle', tone: 'violet' },
+    {
+        id: MODULE_IDS.learning,
+        titleLine: title('learning'),
+        memberTitleLine: moduleName('member-title.learning'),
+        icon: 'GraduationCap',
+        tone: 'emerald',
+    },
+    { id: MODULE_IDS.issues, titleLine: title('issues'), icon: 'ListTodo', tone: 'orange' },
+    { id: MODULE_IDS.runs, titleLine: title('runs'), icon: 'History', tone: 'slate' },
+    { id: MODULE_IDS.dots, titleLine: title('dots'), icon: 'Bot', tone: 'indigo' },
+    { id: MODULE_IDS.connectedAgents, titleLine: title('connected-agents'), icon: 'PlugZap', tone: 'slate' },
+    { id: MODULE_IDS.telegram, titleLine: title('telegram'), icon: 'Send', tone: 'sky' },
+    {
+        id: MODULE_IDS.settings,
+        titleLine: title('settings'),
+        navLine: moduleName('nav.settings'),
+        icon: 'Settings2',
+        tone: 'slate',
+    },
+    { id: MODULE_IDS.operations, titleLine: title('operations'), icon: 'Gauge', tone: 'sky' },
+    { id: MODULE_IDS.operator, titleLine: title('operator'), icon: 'ServerCog', tone: 'indigo' },
+    { id: MODULE_IDS.ask, titleLine: title('ask'), icon: 'MessageCircleQuestion', tone: 'mint' },
+    { id: MODULE_IDS.help, titleLine: title('help'), icon: 'BookOpen', tone: 'sky' },
 ];
 
 /** A module's entry. Throws for an id the table doesn't have. */
@@ -94,20 +114,12 @@ export function moduleEntry(id: ModuleId): ModuleEntry {
     return entry;
 }
 
-/** What a person sees a module called: its member title for members, else its title. */
-export const moduleTitle = (entry: ModuleEntry, admin: boolean) =>
-    admin ? entry.title : (entry.memberTitle ?? entry.title);
-
-/** Its label in the navigation. */
-export const moduleNavLabel = (entry: ModuleEntry, admin: boolean) => entry.navLabel ?? moduleTitle(entry, admin);
-
-/** Its title, as a line: the web's `modules` namespace keys a module by its id (`modules:title.<id>`). */
-export const moduleTitleLine = (entry: ModuleEntry): Words => moduleName(`title.${entry.id}`);
+/** Its title, as a line (`modules:title.<id>`). */
+export const moduleTitleLine = (entry: ModuleEntry): Words => entry.titleLine;
 
 /** What a person sees it called, as a line: its member title for members (`modules:member-title.<id>`), else its title. */
 export const moduleLine = (entry: ModuleEntry, admin: boolean): Words =>
-    !admin && entry.memberTitle !== undefined ? moduleName(`member-title.${entry.id}`) : moduleTitleLine(entry);
+    admin ? entry.titleLine : (entry.memberTitleLine ?? entry.titleLine);
 
-/** Its label in the navigation, as a line (`modules:nav.<id>` where it has one). */
-export const moduleNavLine = (entry: ModuleEntry, admin: boolean): Words =>
-    entry.navLabel === undefined ? moduleLine(entry, admin) : moduleName(`nav.${entry.id}`);
+/** Its label in the navigation, as a line (`modules:nav.<id>` where it has one), else what a person sees it called. */
+export const moduleNavLine = (entry: ModuleEntry, admin: boolean): Words => entry.navLine ?? moduleLine(entry, admin);

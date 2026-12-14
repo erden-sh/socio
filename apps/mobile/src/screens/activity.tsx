@@ -4,6 +4,8 @@ import { Platform, ScrollView, View } from 'react-native';
 
 import { MODULE_IDS } from '@socio/shared/modules';
 
+import { useSay } from '../i18n/use-t';
+import type { Line } from '../i18n/words';
 import {
     useCollections,
     useHasWorkspaceScope,
@@ -60,8 +62,9 @@ export function ActivityScreen() {
     return useHasWorkspaceScope() ? <Activity /> : <Unscoped title={ACTIVITY_TITLE} testID="activity-screen" />;
 }
 
-function Unscoped({ title, testID }: { title: string; testID: string }) {
-    useNativeBar({ title });
+function Unscoped({ title, testID }: { title: Line; testID: string }) {
+    const say = useSay();
+    useNativeBar({ title: say(title) });
     return <View testID={testID} className="flex-1 bg-screen" collapsable={false}></View>;
 }
 
@@ -86,7 +89,8 @@ function Activity() {
             .catch((error: unknown) => console.warn('[activity] not read from disk', error));
         navigation.dispatch(taskAction(id));
     };
-    useNativeBar({ title: ACTIVITY_TITLE, tone: MODULE.tone });
+    const say = useSay();
+    useNativeBar({ title: say(ACTIVITY_TITLE), tone: MODULE.tone });
     // The tasks are the shell's `state.tasks`: a pull pulls /api/state now.
     const refreshControl = usePullToRefresh(useSyncRefresh(SHELL_KINDS));
     return (

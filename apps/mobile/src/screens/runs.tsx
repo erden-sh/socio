@@ -95,7 +95,8 @@ function useRunsData() {
 }
 
 function Unscoped({ testID }: { testID: string }) {
-    useNativeBar({ title: RUNS_TITLE, tone: MODULE.tone });
+    const say = useSay();
+    useNativeBar({ title: say(RUNS_TITLE), tone: MODULE.tone });
     return <View testID={testID} className="flex-1 bg-screen" collapsable={false}></View>;
 }
 
@@ -119,7 +120,8 @@ function Runs() {
         runTraces.preload(id).catch((error: unknown) => console.warn('[runs] not read', error));
         navigation.dispatch(runAction(id));
     };
-    useNativeBar({ title: RUNS_TITLE, tone: MODULE.tone });
+    const say = useSay();
+    useNativeBar({ title: say(RUNS_TITLE), tone: MODULE.tone });
     return (
         <View testID="runs-screen" className="flex-1 bg-screen" collapsable={false}>
             <ScrollView
@@ -251,7 +253,8 @@ function Run({ runId }: { runId: string }) {
     useSyncOnFocus(RUNS_KIND.collections);
     const run: AgentRunSummary | undefined = runs.find((item) => item.runId === runId);
     const row = run === undefined ? null : runRow(run, admin, Date.now());
-    useNativeBar({ title: row?.title ?? RUNS_TITLE });
+    const say = useSay();
+    useNativeBar({ title: row?.title ?? say(RUNS_TITLE) });
     return (
         <View testID="run-screen" className="flex-1 bg-screen" collapsable={false}>
             <ScrollView

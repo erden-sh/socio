@@ -20,7 +20,7 @@
     "title.operations": "Name of the Operations feature, for admins: how the workspace is used, what fails and what it costs, over time. Sidebar item, page header, Home and search.",
     "title.operator": "Name of the Platform feature, for the server's operators: inference backends, subscriptions and domains. Sidebar item, page header, Home and search.",
     "title.ask": "Name of the Ask a socio feature: a panel on every screen for asking one of Socio's AI agents (a socio, lowercase) about what's on the screen. Shown in search.",
-    "nav.activity": "Sidebar item that opens the Activity page: the tasks people scheduled and what they did. Keep it short: the sidebar is narrow.",
+    "nav.activity": "Sidebar item that opens the Activity page: the tasks people scheduled and what they did. The phone app also shows it as that page's title. Keep it short: the sidebar is narrow.",
     "nav.schedules": "Sidebar item that opens the Schedules & jobs page: recurring work socios do. Keep it short: the sidebar is narrow.",
     "nav.settings": "Sidebar item that opens Settings, which also shows what the server still needs set up. Keep it short: the sidebar is narrow.",
     "member-title.learning": "What members (people who aren't admins) see as the Learning feature's name, in the sidebar, header, Home and search: the procedures socios have learned. A noun, plural.",

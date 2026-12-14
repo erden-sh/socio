@@ -1,6 +1,7 @@
 import { REACTIONS, REACTION_EMOJI, REACTION_LABELS } from '@socio/shared/chat/reactions';
 import { dateTimeFormat, formatNumber } from '@socio/shared/locale';
 import type { LoopEndReason } from '@socio/shared/loop-end';
+import { MODULE_IDS } from '@socio/shared/modules';
 import {
     cachedPercent,
     LOOP_END_LABELS,
@@ -16,8 +17,10 @@ import { formatTokens } from '@socio/shared/token-count';
 import type { AgentRunStatus, AgentRunSummary } from '@socio/shared/types';
 
 import { runSection, type RunSection, type TraceIcon } from '../chat/turn-trace';
+import type { Words } from '../i18n/words';
 import type { BoundedItemState } from '../sync/bounded-kind';
 
+import { moduleEntry, moduleTitleLine } from './modules';
 import { detailAge } from './schedules';
 
 // Runs, the web's RunsView
@@ -36,7 +39,8 @@ import { detailAge } from './schedules';
 //   answer.
 // Never "Dot" in copy: the person's agents are socios.
 
-export const RUNS_TITLE = 'Runs';
+/** Runs' bar title (`modules:title.runs`). */
+export const RUNS_TITLE: Words = moduleTitleLine(moduleEntry(MODULE_IDS.runs));
 export const RUNS_INTRO_ADMIN =
     'Recent turns across the team, newest first. Failed turns show their error; open one to see its trace.';
 export const RUNS_INTRO_MEMBER =

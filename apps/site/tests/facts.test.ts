@@ -75,9 +75,9 @@ describe('the menu paths the pages give', () => {
             // The web's user menu (its en-US words).
             ['packages/i18n/locales/en-US/shell.help.json', '"sign-out": "Sign out",'],
         ],
-        // The app's More row: the web's feature name (`modules:nav.settings`), which the module table holds too.
+        // The app's More row: the web's feature name (`modules:nav.settings`), the key the module table holds.
         'Settings & setup': [
-            ['apps/mobile/src/shell/modules.ts', "navLabel: 'Settings & setup'"],
+            ['apps/mobile/src/shell/modules.ts', "navLine: moduleName('nav.settings')"],
             ['packages/i18n/locales/en-US/modules.json', '"settings": "Settings & setup"'],
         ],
         // The app's Settings section (its en-US words, `notifications.title`).
