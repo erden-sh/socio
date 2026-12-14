@@ -56,6 +56,8 @@ vi.mock('@react-navigation/native', () => ({ useNavigation: () => ({ navigate: v
 vi.mock('../../src/navigation/native-bar', () => ({ useNativeBar: () => {} }));
 const pull = { refresh: null as null | (() => Promise<void>) };
 vi.mock('react-native', () => ({
+    Platform: { OS: 'ios' },
+    PlatformColor: (name: string) => name,
     View: (props: Record<string, unknown>) => h('view', props),
 }));
 vi.mock('../../src/ui', () => ({
