@@ -7,9 +7,13 @@ import {
     type MediaListing,
     mediaContentUrl,
 } from '@socio/shared/media-types';
+import { MODULE_IDS } from '@socio/shared/modules';
 import { formatSize } from '@socio/shared/text/format-size';
 
+import type { Words } from '../i18n/words';
 import type { SymbolName } from '../ui/symbols';
+
+import { moduleEntry, moduleTitleLine } from './modules';
 
 // Media (CB-558), the web's MediaPage, MediaGrid, MediaList and MediaPreview on
 // a phone, with no React Native: tests/shell runs them under Node.
@@ -26,7 +30,8 @@ import type { SymbolName } from '../ui/symbols';
 //   for now (a follow-up brings them).
 // Never "Dot" in copy: the person's agents are socios.
 
-export const MEDIA_TITLE = 'Media';
+/** Media's bar title at its root (`modules:title.media`). */
+export const MEDIA_TITLE: Words = moduleTitleLine(moduleEntry(MODULE_IDS.media));
 /** The web's page description, without the drop and drag lines a phone has no use for. */
 export const MEDIA_INTRO = 'Files you and your socios keep, and what you attached in chats.';
 export const MEDIA_LOAD_FAILED = 'Could not load your files.';

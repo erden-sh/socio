@@ -1,4 +1,5 @@
 import { compareText, lowerText } from '@socio/shared/locale';
+import { MODULE_IDS } from '@socio/shared/modules';
 import type {
     JobDetail,
     JobRunView,
@@ -10,6 +11,7 @@ import type {
 } from '@socio/shared/schedule-types';
 import type { Detail, Settings, Status, Task } from '@socio/shared/types';
 
+import type { Words } from '../i18n/words';
 import type { BoundedItemState } from '../sync/bounded-kind';
 import { OUTBOX_COPY } from '../sync/outbox';
 import type { OverlayItem } from '../sync/outbox-overlay';
@@ -17,6 +19,7 @@ import { runNowBlocked, type ShownGoal, type ShownSchedule, type TaskAction } fr
 import type { ToneName } from '../theme/theme';
 import { searchEmpty, type SearchEmptyView } from '../ui/search-empty';
 
+import { moduleEntry, moduleNavLine, moduleTitleLine } from './modules';
 import { UNSENT_FALLBACK, UNSENT_REASON_COPY } from './unsent';
 
 // Scheduled & activity and Schedules, the web's ActivityPage, SchedulesPage
@@ -37,13 +40,15 @@ import { UNSENT_FALLBACK, UNSENT_REASON_COPY } from './unsent';
 //   and a task's repeat interval, open the web. Nothing is created or edited.
 // Never "Dot" in copy: the person's agents are socios.
 
-export const ACTIVITY_TITLE = 'Scheduled & activity';
+/** Scheduled & activity's bar title: its name in the web's sidebar (`modules:nav.activity`), as More's row says it. Activity has no member title. */
+export const ACTIVITY_TITLE: Words = moduleNavLine(moduleEntry(MODULE_IDS.activity), true);
 /** Scheduled & activity's big title, the web ActivityPage's. */
 export const ACTIVITY_HEADING = 'A little follow-through.';
 export const ACTIVITY_INTRO = 'Scheduled turns run on the server in their original conversation.';
 export const ACTIVITY_EMPTY_TITLE = 'Let a thought come back around.';
 export const ACTIVITY_EMPTY_LINE = 'Open a conversation and use the clock button to schedule a server-side task.';
-export const SCHEDULES_TITLE = 'Schedules & jobs';
+/** Schedules' bar title: the web's page header, its full name (`modules:title.schedules`). */
+export const SCHEDULES_TITLE: Words = moduleTitleLine(moduleEntry(MODULE_IDS.schedules));
 export const SCHEDULES_INTRO =
     'Recurring work your socios do for you. A schedule runs a socio turn or a job: code a socio saved, run in its computer without the model. You can pause or cancel any of them here.';
 export const NO_SCHEDULES =

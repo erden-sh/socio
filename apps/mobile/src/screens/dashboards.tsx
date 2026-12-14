@@ -10,7 +10,7 @@ import { useCollections, useHasWorkspaceScope, useLiveQuery, useWorkspaceScope }
 import { useNativeBar } from '../navigation/native-bar';
 import { dashboardAction } from '../navigation/tabs';
 import { dashboardGroups, listOfflineLine, sourceErrorLine } from '../shell/dashboards';
-import { moduleEntry, moduleTitle } from '../shell/modules';
+import { moduleEntry, moduleTitleLine } from '../shell/modules';
 import { spacesQuery } from '../shell/queries';
 import { spaceList } from '../shell/spaces';
 import { type DashboardListState, NO_DASHBOARD_LIST, readDashboardList } from '../sync/dashboard-reader';
@@ -38,7 +38,7 @@ function Dashboards() {
     const navigation = useNavigation();
     const say = useSay();
     useRememberScreen('Dashboards');
-    useNativeBar({ title: moduleTitle(MODULE, false), tone: MODULE.tone });
+    useNativeBar({ title: say(moduleTitleLine(MODULE)), tone: MODULE.tone });
     const { data: spaces } = useLiveQuery({ query: spacesQuery(collections) });
     const [source] = useState(() => createLiveDashboardSource({ fetch: scope.fetch, signal: scope.signal }));
     const [state, setState] = useState<DashboardListState>(NO_DASHBOARD_LIST);

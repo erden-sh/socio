@@ -314,12 +314,16 @@ describe('what needs the person, More and the banners in another language', () =
         expect(moreRows('member').every((row) => say(t, row.line).startsWith('['))).toBe(true);
     });
 
-    it('keeps every module’s line the same English as the module table, for each role', () => {
+    it('keeps every module’s line a key of the web’s `modules` namespace, for each role', () => {
+        // Their en-US words are held to the web's in tests/shell/module-table.test.ts and to the
+        // English the phone said before in tests/i18n/module-pages.test.ts.
         for (const entry of MODULES) {
             for (const admin of [true, false]) {
-                const title = admin ? entry.title : (entry.memberTitle ?? entry.title);
-                expect(say(en, moduleLine(entry, admin)), entry.id).toBe(title);
-                expect(say(en, moduleNavLine(entry, admin)), entry.id).toBe(entry.navLabel ?? title);
+                expect(moduleLine(entry, admin).key, entry.id).toMatch(/^modules:(title|member-title)\.[a-z-]+$/);
+                expect(moduleNavLine(entry, admin).key, entry.id).toMatch(
+                    /^modules:(title|member-title|nav)\.[a-z-]+$/,
+                );
+                expect(say(en, moduleNavLine(entry, admin)), entry.id).not.toContain('modules:');
             }
         }
         expect(MORE_ITEMS.length).toBe(9);

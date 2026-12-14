@@ -513,7 +513,7 @@
     },
     "modules": {
         "label": "Navigation · Feature names",
-        "where": "The names of the app's features (Chat, Spaces, Issues, Settings…) in the sidebar, the page header and the browser tab, on every page, and in the phone app's More and Search tabs; and the Telegram item's status in the sidebar."
+        "where": "The names of the app's features (Chat, Spaces, Issues, Settings…) in the sidebar, the page header and the browser tab, on every page; in the phone app's More and Search tabs and each feature page's title bar; and the Telegram item's status in the sidebar."
     },
     "modules.details": {
         "label": "Navigation · Feature descriptions and search commands",

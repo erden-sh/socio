@@ -6,6 +6,7 @@ import { ActivityIndicator, Platform, Pressable, useWindowDimensions, View } fro
 import type { MediaItem, MediaKind, MediaListing } from '@socio/shared/media-types';
 import { MODULE_IDS } from '@socio/shared/modules';
 
+import { useSay } from '../i18n/use-t';
 import {
     useCollections,
     useHasWorkspaceScope,
@@ -78,7 +79,8 @@ export function MediaScreen({ route }: StaticScreenProps<{ folder?: string } | u
 }
 
 function Unscoped() {
-    useNativeBar({ title: MEDIA_TITLE, tone: MODULE.tone });
+    const say = useSay();
+    useNativeBar({ title: say(MEDIA_TITLE), tone: MODULE.tone });
     return <View testID="media-screen" className="flex-1 bg-screen" collapsable={false}></View>;
 }
 
@@ -215,8 +217,9 @@ function Media({ folder }: { folder: string }) {
         );
 
     const label = searchLabel(folder);
+    const say = useSay();
     useNativeBar({
-        title: folder === '' ? MEDIA_TITLE : folderLabel(folder, socioName),
+        title: folder === '' ? say(MEDIA_TITLE) : folderLabel(folder, socioName),
         tone: MODULE.tone,
         search: { placeholder: label, onChange: setTyped },
     });

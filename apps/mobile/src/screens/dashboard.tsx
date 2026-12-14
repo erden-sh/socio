@@ -9,7 +9,7 @@ import { dashboards } from '../i18n/words';
 import { useHasWorkspaceScope, useWorkspaceScope } from '../live';
 import { useNativeBar } from '../navigation/native-bar';
 import { dashboardBlocks, type ParamRow, paramRows, runLine, sourceErrorLine } from '../shell/dashboards';
-import { moduleEntry } from '../shell/modules';
+import { moduleEntry, moduleTitleLine } from '../shell/modules';
 import { createDashboardReader, type DashboardReader, type DashboardReadState } from '../sync/dashboard-reader';
 import { createLiveDashboardSource } from '../sync/dashboard-source';
 import { AppSymbol, Banner, Button, Screen, Text, usePullToRefresh } from '../ui';
@@ -86,7 +86,7 @@ function Dashboard({ id, spaceId }: { id: string; spaceId: string | null | undef
     const [settings, setSettings] = useState(false);
     const definition = state.definition;
     const parameters = definition?.parameters ?? [];
-    const title = state.dashboard?.dashboard.title ?? say(MODULE.title);
+    const title = state.dashboard?.dashboard.title ?? say(moduleTitleLine(MODULE));
     const webPath = `/dashboards/${encodeURIComponent(id)}`;
     const openWeb = () => openLink(webPath, { web: true });
     useNativeBar({

@@ -6,6 +6,7 @@ import { ActivityIndicator, Platform, Pressable, View } from 'react-native';
 import type { AttachmentView, MediaItem } from '@socio/shared/media-types';
 import { MODULE_IDS } from '@socio/shared/modules';
 
+import { useSay } from '../i18n/use-t';
 import { useCollections, useHasWorkspaceScope, useLiveQuery, useWorkspaceScope } from '../live';
 import { useNativeBar } from '../navigation/native-bar';
 import { mediaFolderAction } from '../navigation/tabs';
@@ -42,7 +43,7 @@ import {
     TEXT_PREVIEW_MORE,
     TRY_AGAIN,
 } from '../shell/media';
-import { moduleEntry } from '../shell/modules';
+import { moduleEntry, moduleTitleLine } from '../shell/modules';
 import { chatsQuery, sociosQuery } from '../shell/queries';
 import { findAttachmentItem, readAttachment, readMediaItem } from '../sync/media-library';
 import { AppSymbol, Button, GroupedCard, RowSeparator, Screen, separatorInset, Text, ToneTile } from '../ui';
@@ -85,7 +86,8 @@ export function MediaFileScreen({ route }: StaticScreenProps<MediaFileParams>) {
 }
 
 function Gone() {
-    useNativeBar({ title: MODULE.title });
+    const say = useSay();
+    useNativeBar({ title: say(moduleTitleLine(MODULE)) });
     return <GoneBody />;
 }
 

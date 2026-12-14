@@ -29,7 +29,7 @@ import { pageAction, pageEditorAction, spaceAction } from '../navigation/tabs';
 import { useFirstFrameWithData } from '../platform/cold-start';
 import { useEmbedPicture } from '../platform/image-cache';
 import { pageScreen } from '../shell/last-screen';
-import { moduleEntry } from '../shell/modules';
+import { moduleEntry, moduleTitleLine } from '../shell/modules';
 import {
     PAGE_CHAT_FAILED,
     PAGE_CHAT_HINT,
@@ -108,25 +108,26 @@ function PageRoute({ spaceId, pageId }: { spaceId: string; pageId: string }) {
     const collections = useCollections();
     const listed = useWorkspaceListed();
     const { data: spaces } = useLiveQuery({ query: spacesQuery(collections) });
+    const say = useSay();
     if (spaceUnavailable(spaces, spaceId, listed)) {
-        return <Missing title={SPACES.title} headline={SPACE_GONE} line={NOT_SHARED_LINE} />;
+        return <Missing title={moduleTitleLine(SPACES)} headline={SPACE_GONE} line={NOT_SHARED_LINE} />;
     }
     return (
         <Reader
             spaceId={spaceId}
             pageId={pageId}
             spaces={spaces}
-            spaceName={spaceHeading(spaces, spaceId)?.name ?? SPACES.title}
+            spaceName={spaceHeading(spaces, spaceId)?.name ?? say(moduleTitleLine(SPACES))}
         />
     );
 }
 
 /** A page or Space the person can't open here: said plainly (the shared empty state), nothing pulled. */
-function Missing(props: { title: string; headline: Words; line: Line | null }) {
+function Missing(props: { title: Line; headline: Words; line: Line | null }) {
     const say = useSay();
     const back = useWayBack('Page');
     useFirstFrameWithData('Page', true);
-    useNativeBar({ title: props.title });
+    useNativeBar({ title: say(props.title) });
     return (
         <View testID="page-screen" className="flex-1 bg-screen" collapsable={false}>
             <Screen edges={['right', 'bottom', 'left']}>

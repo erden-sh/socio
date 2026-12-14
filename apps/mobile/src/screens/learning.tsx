@@ -3,6 +3,7 @@ import { ScrollView, View } from 'react-native';
 import { MODULE_IDS } from '@socio/shared/modules';
 import { normalizeRole } from '@socio/shared/roles';
 
+import { useSay } from '../i18n/use-t';
 import { useCollections, useHasWorkspaceScope, useKindAnswered, useLiveQuery, useSyncOnFocus } from '../live';
 import { useNativeBar } from '../navigation/native-bar';
 import { useFirstFrameWithData } from '../platform/cold-start';
@@ -15,7 +16,7 @@ import {
     skillRows,
     skillsEmpty,
 } from '../shell/learning';
-import { moduleEntry, moduleTitle } from '../shell/modules';
+import { moduleEntry, moduleLine, moduleTitleLine } from '../shell/modules';
 import { shellQuery, shellRows, skillsQuery } from '../shell/queries';
 import { SKILLS_KIND } from '../sync/kinds';
 import { skillsRow } from '../sync/skills';
@@ -42,7 +43,8 @@ export function LearningScreen() {
 }
 
 function Unscoped() {
-    useNativeBar({ title: MODULE.title, tone: MODULE.tone });
+    const say = useSay();
+    useNativeBar({ title: say(moduleTitleLine(MODULE)), tone: MODULE.tone });
     return <View testID="learning-screen" className="flex-1 bg-screen" collapsable={false}></View>;
 }
 
@@ -58,7 +60,8 @@ function Learning() {
     const answered = useKindAnswered(SKILLS_KIND.definition);
     const rows = skillRows(data.map((row) => skillsRow(row.containerId, row)));
     useFirstFrameWithData('Learning', answered || rows.length > 0);
-    useNativeBar({ title: moduleTitle(MODULE, admin), tone: MODULE.tone });
+    const say = useSay();
+    useNativeBar({ title: say(moduleLine(MODULE, admin)), tone: MODULE.tone });
     return (
         <View testID="learning-screen" className="flex-1 bg-screen" collapsable={false}>
             <ScrollView

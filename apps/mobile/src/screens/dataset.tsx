@@ -6,13 +6,14 @@ import type { ViewListResponse } from '@socio/shared/dataset-views/contract';
 import { MODULE_IDS } from '@socio/shared/modules';
 import type { SpaceDatasetItem } from '@socio/shared/spaces/space-items';
 
+import { useSay } from '../i18n/use-t';
 import { useCollections, useHasWorkspaceScope, useLiveQuery, useWorkspaceScope } from '../live';
 import { useNativeBar } from '../navigation/native-bar';
 import { datasetViewAction } from '../navigation/tabs';
 import { useFirstFrameWithData } from '../platform/cold-start';
 import { tableNote, viewRowSubtitle } from '../shell/dataset-reads';
 import { layoutIcon } from '../shell/dataset-view';
-import { moduleEntry } from '../shell/modules';
+import { moduleEntry, moduleTitleLine } from '../shell/modules';
 import { itemsQuery, spacesQuery } from '../shell/queries';
 import { DATASET_MISSING, DATASET_MISSING_LINE, datasetScreen, type DatasetTableRow } from '../shell/space-items';
 import { readViewList } from '../sync/view-reader';
@@ -58,7 +59,8 @@ function Dataset({ datasetId, spaceId }: { datasetId: string; spaceId: string | 
         return list.pull();
     });
     const back = useWayBack('Dataset');
-    useNativeBar({ title: view?.title ?? DATA.title, tone: DATA.tone });
+    const say = useSay();
+    useNativeBar({ title: view?.title ?? say(moduleTitleLine(DATA)), tone: DATA.tone });
     return (
         <View testID="dataset-screen" className="flex-1 bg-screen" collapsable={false}>
             <Screen edges={['right', 'bottom', 'left']} grouped refreshControl={refreshControl}>

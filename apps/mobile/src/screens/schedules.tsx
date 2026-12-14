@@ -6,6 +6,8 @@ import { MODULE_IDS } from '@socio/shared/modules';
 import { GOAL_COMMENT_MAX, type GoalView, type JobRunView } from '@socio/shared/schedule-types';
 
 import { outboxStateStore } from '../chat/composer';
+import { useSay } from '../i18n/use-t';
+import type { Line } from '../i18n/words';
 import {
     useCollections,
     useHasWorkspaceScope,
@@ -120,8 +122,9 @@ const TABS: readonly { readonly id: Tab; readonly label: string }[] = [
     { id: 'jobs', label: 'Jobs' },
 ];
 
-function Unscoped({ title, testID }: { title: string; testID: string }) {
-    useNativeBar({ title });
+function Unscoped({ title, testID }: { title: Line; testID: string }) {
+    const say = useSay();
+    useNativeBar({ title: say(title) });
     return <View testID={testID} className="flex-1 bg-screen" collapsable={false}></View>;
 }
 
@@ -197,7 +200,8 @@ function Schedules() {
         scheduleDetails.jobs.preload(id).catch((error: unknown) => console.warn('[schedules] not read', error));
         navigation.dispatch(jobAction(id));
     };
-    useNativeBar({ title: SCHEDULES_TITLE, tone: MODULE.tone });
+    const say = useSay();
+    useNativeBar({ title: say(SCHEDULES_TITLE), tone: MODULE.tone });
     return (
         <View testID="schedules-screen" className="flex-1 bg-screen" collapsable={false}>
             <ScrollView

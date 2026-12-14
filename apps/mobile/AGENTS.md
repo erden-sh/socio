@@ -2033,8 +2033,10 @@ Account sheet is a root stack route over them:
   was going when it was asked, and one asked outside the latest 200 runs marks none. A room is drawn as a room: the web's speech bubbles on the Chat tone and "Room", with
   "Admin" where the web shows the role. Every mark and the time are in the row's label.
 - **The module table** (`src/shell/modules.ts`) is the web's modules' title, member title, nav label,
-  icon and tone; `tests/shell/module-table.test.ts` reads each `packages/client/src/modules/*/module.ts*`
-  as text and fails on any drift, or on an icon lucide-react-native lacks. A module's icon is mapped to
+  icon and tone; its names are the web's `modules` keys as lines, never English, and a screen says them
+  (`moduleLine`, `moduleNavLine`; `tests/i18n/module-pages.test.ts`). `tests/shell/module-table.test.ts`
+  reads each `packages/client/src/modules/*/module.ts*` as text and fails on any drift (its keys, their
+  en-US words), or on an icon lucide-react-native lacks. A module's icon is mapped to
   the app's symbol of that name in `src/screens/module-icons.ts` (its SF Symbol on iOS).
 - **Each screen keeps itself as the workspace's last screen** (`useRememberScreen`, the scope's `kv`; a
   private chat too; a page as `Page/<spaceId>/<pageId>`, `pageScreen`; a Space's library as

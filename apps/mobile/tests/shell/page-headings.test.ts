@@ -86,7 +86,7 @@ describe('the big titles (CB-420: the bar’s large title, the web’s words)', 
 
     it('give the Board "Issues" as the web’s, in its tone, with the counts under it', () => {
         const board = src('screens/board.tsx');
-        expect(board).toMatch(/title: ISSUES_MODULE\.title,\s+tone: ISSUES_MODULE\.tone,/);
+        expect(board).toMatch(/title: say\(moduleTitleLine\(ISSUES_MODULE\)\),\s+tone: ISSUES_MODULE\.tone,/);
         expect(board).toMatch(/<PageIntro\s+subtitle=\{view\.subtitle\}/);
         expect(board).toContain('tile={{ tone: ISSUES_MODULE.tone, icon: MODULE_ICONS[ISSUES_MODULE.icon] }}');
     });

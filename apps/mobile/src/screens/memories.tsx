@@ -17,6 +17,7 @@ import { MEMORY_TEXT_MAX } from '@socio/shared/memory';
 import { MODULE_IDS } from '@socio/shared/modules';
 
 import { outboxStateStore } from '../chat/composer';
+import { useSay } from '../i18n/use-t';
 import {
     useCollections,
     useHasWorkspaceScope,
@@ -57,7 +58,7 @@ import {
     timeZoneHint,
     type MemoriesParams,
 } from '../shell/memories';
-import { moduleEntry } from '../shell/modules';
+import { moduleEntry, moduleTitleLine } from '../shell/modules';
 import { chatsQuery, memoriesQuery, memoryProfileQuery, shellQuery, shellRows, sociosQuery } from '../shell/queries';
 import { NEW_MEMORY_DRAFT } from '../sync/chat-drafts';
 import { MEMORIES_KIND } from '../sync/kinds';
@@ -117,7 +118,8 @@ export function MemoriesScreen({ route }: StaticScreenProps<MemoriesParams | und
 }
 
 function Unscoped() {
-    useNativeBar({ title: MODULE.title, tone: MODULE.tone });
+    const say = useSay();
+    useNativeBar({ title: say(moduleTitleLine(MODULE)), tone: MODULE.tone });
     return <View testID="memories-screen" className="flex-1 bg-screen" />;
 }
 
@@ -165,9 +167,10 @@ function Memories({ add }: { add: boolean }) {
         }
     }, [add, navigation]);
     const moved = useMovedNote(profileRows[0]?.timeZoneMoved ?? null, view.moved);
+    const say = useSay();
     // The system's bar (CB-420): the large title in the module's tone, Add memory at its end.
     useNativeBar({
-        title: MODULE.title,
+        title: say(moduleTitleLine(MODULE)),
         tone: MODULE.tone,
         right: [
             {
