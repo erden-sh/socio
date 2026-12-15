@@ -55,10 +55,17 @@ export interface StartPayload {
      */
     harness?: string;
     harnessLabel?: string;
+    /**
+     * Claude Code on the person's own Claude subscription (dark,
+     * `subscription.ts`); `model` is then a Claude Code model alias.
+     */
+    subscription?: true;
 }
 
 const NEVER =
     'It can’t change the base or any other branch, change .github/ or CODEOWNERS, merge, or reach the internet beyond package registries.';
+const NEVER_SUBSCRIPTION =
+    'It can’t change the base or any other branch, change .github/ or CODEOWNERS, merge, or reach the internet beyond package registries, Anthropic and the hosts an admin allowed for you.';
 
 /** The start card: platform facts first, the socio's words last. */
 export function sessionCard(payload: StartPayload): CodingSessionCard {
@@ -87,17 +94,18 @@ export function sessionCard(payload: StartPayload): CodingSessionCard {
         harness: {
             id: payload.harness ?? 'opencode',
             label: inertText(payload.harnessLabel ?? 'OpenCode', { max: 80, lines: false }),
-            // Phase 2's harnesses all reach models through Socio's gateway.
-            route: 'gateway',
+            // A subscription session reaches Anthropic on the person's own
+            // sign-in; every other one goes through Socio's gateway.
+            route: payload.subscription ? 'subscription' : 'gateway',
         },
         allows: [
             SCOPE_WORDS['git:read'],
             ...(payload.push
                 ? [`push to its own branch under ${payload.branchPrefix}/${payload.socioSlug}/…`, SCOPE_WORDS['git:pr']]
                 : []),
-            SCOPE_WORDS['model:invoke'],
+            ...(payload.subscription ? [] : [SCOPE_WORDS['model:invoke']]),
         ],
-        never: NEVER,
+        never: payload.subscription ? NEVER_SUBSCRIPTION : NEVER,
         visibleTo: payload.visibleTo,
         task: inertText(payload.task, { max: 500 }),
     };

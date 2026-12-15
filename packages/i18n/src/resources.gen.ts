@@ -5180,6 +5180,9 @@ export interface EnglishResources {
         fork_turn_missing: 'Fork needs a turn to fork from.';
         session_ended: 'This session has ended ({{reason}}).';
         control_refused: 'The session refused this control.';
+        network_over_limit: 'List at most {{max, number}} hosts.';
+        network_pattern_invalid: 'Not a host name, *.domain or *: {{pattern}}.';
+        network_invalid: 'Give the hosts as names, *.domain or *, one space apart.';
     };
     'errors.common': {
         already_left: 'You have already left this workspace.';

@@ -56,12 +56,21 @@ export interface SessionRecord {
      * prompt clears it (resume) and refreshes the pin window.
      */
     hostIdleSince?: number | null;
+    /**
+     * A subscription session: Claude Code on the person's own Claude
+     * subscription, signed in inside their profile volume, never through the
+     * model gateway (`subscription.ts`).
+     */
+    subscription?: boolean;
+    /** A subscription session's signed network patterns (JSON), once started. */
+    proxyTunnels?: string | null;
 }
 
-type SessionRow = Omit<SessionRecord, 'push'> & { push: number };
+type SessionRow = Omit<SessionRecord, 'push' | 'subscription'> & { push: number; subscription?: number | null };
 const sessionOf = (row: SessionRow): SessionRecord => ({
     ...row,
     push: row.push === 1,
+    subscription: row.subscription === 1,
 });
 
 export interface RunRecord {
@@ -105,8 +114,8 @@ export class SessionRows {
     insert(record: SessionRecord) {
         this.db
             .prepare(
-                `INSERT INTO coding_sessions(id, personId, socioId, threadId, conversationKind, repository, repositoryKey, base, branch, shortId, model, push, volumeKey, grantId, approvalId, opencodeSession, state, createdAt, endsAt, lastPromptAt, plan, harness)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                `INSERT INTO coding_sessions(id, personId, socioId, threadId, conversationKind, repository, repositoryKey, base, branch, shortId, model, push, volumeKey, grantId, approvalId, opencodeSession, state, createdAt, endsAt, lastPromptAt, plan, harness, subscription)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             )
             .run(
                 record.id,
@@ -131,6 +140,7 @@ export class SessionRows {
                 record.lastPromptAt,
                 record.plan ?? null,
                 record.harness ?? 'opencode',
+                record.subscription ? 1 : 0,
             );
     }
     get(id: string): SessionRecord | undefined {
@@ -274,10 +284,10 @@ export class SessionRows {
         this.db.prepare('UPDATE coding_sessions SET opencodeSession=? WHERE id=?').run(value, id);
     }
     /** What the sandbox's proxy credential is signed for. */
-    setProxy(id: string, subnet: string, allow: readonly string[]) {
+    setProxy(id: string, subnet: string, allow: readonly string[], tunnels?: readonly string[]) {
         this.db
-            .prepare('UPDATE coding_sessions SET proxySubnet=?, proxyAllow=? WHERE id=?')
-            .run(subnet, JSON.stringify(allow), id);
+            .prepare('UPDATE coding_sessions SET proxySubnet=?, proxyAllow=?, proxyTunnels=? WHERE id=?')
+            .run(subnet, JSON.stringify(allow), tunnels ? JSON.stringify(tunnels) : null, id);
     }
     setPullRequest(id: string, number: number, url: string) {
         this.db.prepare('UPDATE coding_sessions SET prNumber=?, prUrl=? WHERE id=?').run(number, url, id);
@@ -536,6 +546,34 @@ export class SandboxSettingRows {
            ON CONFLICT(key) DO UPDATE SET value=excluded.value, updatedAt=excluded.updatedAt, updatedBy=excluded.updatedBy`,
                 )
                 .run(key, value, at, by);
+        }
+    }
+}
+
+/**
+ * Each person's network for their subscription sandboxes
+ * (`coding_subscription_network`, `subscription.ts`): the patterns as
+ * kept, one space apart; no row is the closed default.
+ */
+export class SubscriptionNetworkRows {
+    constructor(private db: DatabaseSync) {}
+    get(personId: string): string | undefined {
+        const row = this.db
+            .prepare('SELECT tunnels FROM coding_subscription_network WHERE personId=?')
+            .get(personId) as { tunnels: string } | undefined;
+        return row?.tunnels;
+    }
+    /** Saves a value, or removes it (`null`: back to closed). */
+    set(personId: string, tunnels: string | null, by: string, at: number) {
+        if (tunnels === null) {
+            this.db.prepare('DELETE FROM coding_subscription_network WHERE personId=?').run(personId);
+        } else {
+            this.db
+                .prepare(
+                    `INSERT INTO coding_subscription_network(personId, tunnels, updatedAt, updatedBy) VALUES (?, ?, ?, ?)
+           ON CONFLICT(personId) DO UPDATE SET tunnels=excluded.tunnels, updatedAt=excluded.updatedAt, updatedBy=excluded.updatedBy`,
+                )
+                .run(personId, tunnels, at, by);
         }
     }
 }

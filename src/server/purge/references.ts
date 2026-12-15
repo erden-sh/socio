@@ -310,6 +310,8 @@ export const REFERENCES: Reference[] = [
     history('classify_evals', 'startedBy', 'users'),
     history('classify_labels', 'actorId', 'users'),
     history('coding_settings', 'updatedBy', 'users'),
+    owns('coding_subscription_network', 'personId', 'users'),
+    history('coding_subscription_network', 'updatedBy', 'users'),
     history('flag_rules', 'updatedBy', 'users'),
     history('flag_tiers', 'updatedBy', 'users'),
     history('flag_tenant_tiers', 'updatedBy', 'users'),

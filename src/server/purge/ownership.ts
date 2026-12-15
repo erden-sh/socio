@@ -106,6 +106,7 @@ export const OWNERSHIP: Record<string, Ownership> = {
     'gateway_reservations.personId': personal('their budget held for a call in flight'),
     'coding_sessions.personId': personal('a coding sandbox in their name: end it in the app'),
     'coding_thread_events.personId': personal('their coding requests'),
+    'coding_subscription_network.personId': personal('the network of their own subscription sandboxes'),
     'coding_thread_events.requesterId': personal('their coding requests'),
     'gateway_extractions.personId': personal('a file made for them; it expires'),
     'room_members.userId': personal('rooms are nobody’s: their place in one is theirs'),

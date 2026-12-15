@@ -294,6 +294,33 @@ export const gatewayExchangesMigration: readonly Migration[] = [
     },
 ];
 
+/**
+ * Subscription sandboxes (dark; `subscription.ts`): version 10 of the
+ * gateway module's schema, expand only.
+ *
+ * - `coding_sessions.subscription`: 1 for a session on the person's own
+ *   Claude subscription (Claude Code only, no model gateway).
+ * - `coding_sessions.proxyTunnels`: the network patterns signed into its
+ *   proxy credential (JSON), so the password can be signed again to be
+ *   redacted, as `proxyAllow` is.
+ * - `coding_subscription_network`: each person's network for those
+ *   sandboxes, set by an admin; no row is closed (Anthropic only).
+ */
+export const codingSubscriptionMigration: readonly Migration[] = [
+    {
+        version: 10,
+        name: 'coding subscription sessions and their network',
+        phase: 'expand',
+        up: `ALTER TABLE coding_sessions ADD COLUMN subscription INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE coding_sessions ADD COLUMN proxyTunnels TEXT;
+      CREATE TABLE coding_subscription_network(
+        personId TEXT PRIMARY KEY CHECK(length(personId) > 0),
+        tunnels TEXT NOT NULL CHECK(length(tunnels) <= 8000),
+        updatedAt INTEGER NOT NULL,
+        updatedBy TEXT NOT NULL);`,
+    },
+];
+
 // ── Types ────────────────────────────────────────────────────────────────
 
 /**
@@ -366,6 +393,12 @@ export interface CodingSessionsConfig {
      * until CB-326 step 8 retires it. Dark behind the `coding-sessions` flag.
      */
     hostMode?: boolean;
+    /**
+     * `CODING_CLAUDE_SUBSCRIPTION=on` (default off): sessions may run Claude
+     * Code on the person's own Claude subscription (`subscription.ts`). The
+     * supervisor and the egress proxy have their own settings as well.
+     */
+    subscription?: boolean;
 }
 
 // ── The coding gateways, as coding sessions call them ───────────────────

@@ -524,6 +524,8 @@ it('gives a fresh database and a release-1 database the same schema, keeping its
         ['coding_runs', 0],
         ['coding_sessions', 0],
         ['coding_settings', 0],
+        // Subscription sandboxes: each person's network (gateway 10).
+        ['coding_subscription_network', 0],
         // CB-326 step 3: the session host's thread events.
         ['coding_thread_events', 0],
         ['context_threads', 0],

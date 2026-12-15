@@ -52,6 +52,7 @@ import type { CodingParts } from './parts.js';
 import { CodingReports } from './report.js';
 import { registerCodingRuntimeApprovals } from './runtimeApprovals.js';
 import { normalRegistries, SandboxSettings } from './settings.js';
+import { profileKeyOf, SubscriptionNetwork, subscriptionModel } from './subscription.js';
 import { SandboxSupervisor, SupervisorError, type ExecRequest, type ExecView } from './supervisor.js';
 
 /**
@@ -122,6 +123,7 @@ export function codingConfigFromEnv(
         pollSeconds: 10,
         retryMs: 2_000,
         hostMode: env.CODING_HOST_MODE?.trim() === '1',
+        subscription: env.CODING_CLAUDE_SUBSCRIPTION?.trim() === 'on',
     };
 }
 
@@ -235,6 +237,8 @@ export class CodingSessions implements SessionsShape {
     readonly reports: CodingReports;
     /** Settings → Coding → Sandboxes, over the environment's values. */
     readonly settings: SandboxSettings;
+    /** Each person's network for their subscription sandboxes (dark). */
+    readonly subscriptionNetwork: SubscriptionNetwork;
     private config: CodingConfig;
     private ownership: RuntimeOwnershipShape;
     private followers = new Map<string, Promise<RunRecord | undefined>>();
@@ -274,6 +278,7 @@ export class CodingSessions implements SessionsShape {
             }),
             now: this.now,
         });
+        this.subscriptionNetwork = new SubscriptionNetwork(db, { audit: parts.actors.audit, now: this.now });
         registerCodingApprovals(parts, (request) => this.startFromApproval(request));
         registerCodingRuntimeApprovals(parts);
         // A prompt run's `cbgw_` lives only while its run is running and its
@@ -349,7 +354,9 @@ export class CodingSessions implements SessionsShape {
      * wires the runtime-request approval loop into the driver's drain.
      */
     private async startHostDriver(session: SessionRecord): Promise<HostDriver | undefined> {
-        if (!this.configured || !this.config.hostMode || !this.db.isOpen) {
+        // A subscription session runs one exec per prompt: the session host
+        // reaches models only through the gateway.
+        if (!this.configured || !this.config.hostMode || !this.db.isOpen || session.subscription) {
             return undefined;
         }
         const existing = this.hosts.get(session.id);
@@ -523,7 +530,14 @@ export class CodingSessions implements SessionsShape {
         if (!this.configured) {
             throw new CodingRefusal('audience_unavailable', 'Coding sessions aren’t set up on this server.');
         }
-        const harness = this.harnessToStart(input.harness || undefined);
+        // A subscription session (dark): Claude Code on the person's own
+        // Claude subscription, never through the model gateway.
+        const subscriptionAlias = subscriptionModel(input.model);
+        const subscription = subscriptionAlias !== undefined;
+        if (subscription) {
+            this.checkSubscription(subscriptionAlias, input.harness || 'claude-code');
+        }
+        const harness = this.harnessToStart(input.harness || (subscription ? 'claude-code' : undefined));
         if (!workspace.canUseDot(personId, socioId)) {
             throw new CodingRefusal('socio_unavailable', GRANT_WORDS.socio_unavailable!);
         }
@@ -547,7 +561,9 @@ export class CodingSessions implements SessionsShape {
                 `Pushing isn’t allowed on ${listed.repository}; start a read-only session (push: false).`,
             );
         }
-        const model = await this.resolveModel(personId, conversationKind, listed.repository, input.model, harness);
+        const model = subscription
+            ? this.subscriptionChoice(subscriptionAlias)
+            : await this.resolveModel(personId, conversationKind, listed.repository, input.model, harness);
         const minutes = Math.min(
             CODING_SESSION_MINUTES.max,
             Math.max(CODING_SESSION_MINUTES.min, Math.round(input.minutes ?? CODING_SESSION_MINUTES.default)),
@@ -568,12 +584,12 @@ export class CodingSessions implements SessionsShape {
             id: 'provisional',
             personId,
             socioId,
-            audiences: ['gateway:model', 'gateway:git'],
-            scopes: this.scopes(push),
+            audiences: this.audiences(subscription),
+            scopes: this.scopes(push, subscription),
             resources: {
                 session: 'provisional',
                 repository: listed.repository,
-                model: model.id,
+                ...(subscription ? {} : { model: model.id }),
                 ...(model.plan ? { plan: model.plan } : {}),
             },
             conversationId: turn.threadId,
@@ -602,7 +618,8 @@ export class CodingSessions implements SessionsShape {
             (payload) =>
                 payload.repository === listed.repository &&
                 payload.conversationId === turn.threadId &&
-                (payload.harness ?? DEFAULT_HARNESS) === harness.id,
+                (payload.harness ?? DEFAULT_HARNESS) === harness.id &&
+                !!payload.subscription === subscription,
         );
         if (waiting) {
             return waiting as unknown as Record<string, unknown>;
@@ -630,6 +647,7 @@ export class CodingSessions implements SessionsShape {
                 conversationKind === 'room' ? inertText(thread?.title || 'this room', { max: 80, lines: false }) : null,
             correlationId,
             ...(model.plan ? { plan: model.plan, planLabel: model.planLabel } : {}),
+            ...(subscription ? { subscription: true as const } : {}),
             harness: harness.id,
             harnessLabel: harness.label,
         };
@@ -642,10 +660,14 @@ export class CodingSessions implements SessionsShape {
             details: [
                 // Which coding agent, and that it reaches models only through
                 // Socio's gateway (CB-326).
-                `Coding agent: ${harness.label}, on Socio’s model gateway.`,
-                payload.plan
-                    ? `Runs on your own ${inertText(payload.planLabel ?? 'plan', { max: 80, lines: false })} (${inertText(payload.modelLabel, { max: 80, lines: false })}): the repository’s code it works on goes to your provider through your plan or key, and uses its limits.`
-                    : `Model: ${inertText(payload.modelLabel, { max: 80, lines: false })}${payload.outsideProvider ? `, at an outside provider (${payload.modelHost ?? 'not the operator’s servers'}): the repository’s code it works on is sent there` : ', on the operator’s own servers'}.`,
+                subscription
+                    ? `Coding agent: ${harness.label}, on your own Claude subscription, signed in once inside your own sandbox. Socio never sees or keeps that sign-in.`
+                    : `Coding agent: ${harness.label}, on Socio’s model gateway.`,
+                payload.subscription
+                    ? `Model: ${inertText(payload.modelLabel, { max: 80, lines: false })}: the repository’s code it works on goes to Anthropic through your subscription, and uses its limits.`
+                    : payload.plan
+                      ? `Runs on your own ${inertText(payload.planLabel ?? 'plan', { max: 80, lines: false })} (${inertText(payload.modelLabel, { max: 80, lines: false })}): the repository’s code it works on goes to your provider through your plan or key, and uses its limits.`
+                      : `Model: ${inertText(payload.modelLabel, { max: 80, lines: false })}${payload.outsideProvider ? `, at an outside provider (${payload.modelHost ?? 'not the operator’s servers'}): the repository’s code it works on is sent there` : ', on the operator’s own servers'}.`,
                 `Budget: ${limits.sessionTokens.toLocaleString('en-US')} tokens.`,
                 ...(payload.visibleTo
                     ? [
@@ -852,8 +874,49 @@ export class CodingSessions implements SessionsShape {
         };
     }
 
-    private scopes(push: boolean): ActorScope[] {
-        return push ? ['model:invoke', 'git:read', 'git:push', 'git:pr'] : ['model:invoke', 'git:read'];
+    private scopes(push: boolean, subscription = false): ActorScope[] {
+        const git: ActorScope[] = push ? ['git:read', 'git:push', 'git:pr'] : ['git:read'];
+        // A subscription session's models are the person's own: its `cbgw_`
+        // reaches the Git gateway only.
+        return subscription ? git : ['model:invoke', ...git];
+    }
+
+    private audiences(subscription: boolean): Audience[] {
+        return subscription ? ['gateway:git'] : ['gateway:model', 'gateway:git'];
+    }
+
+    /**
+     * Whether a subscription session may start: the server's setting on,
+     * Claude Code its harness and a known model alias. The supervisor and the
+     * proxy check their own settings again.
+     */
+    private checkSubscription(alias: string | undefined, harnessId: string) {
+        if (!this.config.subscription) {
+            throw new CodingRefusal(
+                'feature_off',
+                'Coding on a person’s own Claude subscription isn’t turned on here (CODING_CLAUDE_SUBSCRIPTION).',
+            );
+        }
+        if (harnessId.trim().toLowerCase() !== 'claude-code') {
+            throw new CodingRefusal('resource_denied', 'Only Claude Code runs on a person’s own Claude subscription.');
+        }
+        if (!alias) {
+            throw new CodingRefusal(
+                'resource_denied',
+                'Name the subscription’s model as subscription:claude, or subscription:claude:opus, :sonnet or :haiku.',
+            );
+        }
+    }
+
+    private subscriptionChoice(alias: string | undefined) {
+        return {
+            id: alias!,
+            label: alias === 'default' ? 'Claude (your subscription’s default)' : `Claude ${alias}`,
+            outsideProvider: true,
+            backendHost: null as string | null,
+            plan: undefined as string | undefined,
+            planLabel: undefined as string | undefined,
+        };
     }
 
     /** The three session caps (`limits()`), counted from rows. */
@@ -919,6 +982,9 @@ export class CodingSessions implements SessionsShape {
         let harnessId: string;
         try {
             const harness = this.harnessToStart(payload.harness ?? DEFAULT_HARNESS);
+            if (payload.subscription) {
+                this.checkSubscription(subscriptionModel(`subscription:claude:${payload.model}`), harness.id);
+            }
             if (payload.plan && !harness.personalPlans) {
                 throw new Error(`${harness.label} can’t run on a person’s own plan.`);
             }
@@ -941,7 +1007,10 @@ export class CodingSessions implements SessionsShape {
         // person's own plan, still allowed and still theirs.
         let modelHost: string | null = null;
         let modelLabel: string;
-        if (payload.plan) {
+        if (payload.subscription) {
+            // The person's own subscription: no gateway model to check.
+            modelLabel = payload.modelLabel;
+        } else if (payload.plan) {
             if (!this.parts.gateway.model.options.personalPlans()) {
                 throw new Error('Personal plans aren’t allowed for coding any more.');
             }
@@ -1009,6 +1078,7 @@ export class CodingSessions implements SessionsShape {
                 push: payload.push,
                 plan: payload.plan ?? null,
                 harness: harnessId,
+                subscription: !!payload.subscription,
                 volumeKey: volumeKeyOf(secret, personSeedOf(this.db, personId), socioId, repositoryKey),
                 grantId: null,
                 approvalId: request.id,
@@ -1070,18 +1140,20 @@ export class CodingSessions implements SessionsShape {
             grant = await actors.grants.create({
                 personId,
                 socioId,
-                audiences: ['gateway:model', 'gateway:git'],
-                scopes: this.scopes(payload.push),
+                audiences: this.audiences(!!payload.subscription),
+                scopes: this.scopes(payload.push, !!payload.subscription),
                 // What the model and Git gateways read (CB-239):
                 // the session, its repository and the card's model; its branch
                 // and base.
                 resources: {
                     session: session.id,
                     repository: listed.repository,
-                    model: payload.model,
                     // The model gateway compares it on every request; a plan
-                    // session names its plan instead.
-                    ...(payload.plan ? { plan: payload.plan } : { modelHost }),
+                    // session names its plan instead. A subscription session
+                    // has no model gateway access at all.
+                    ...(payload.subscription
+                        ? {}
+                        : { model: payload.model, ...(payload.plan ? { plan: payload.plan } : { modelHost }) }),
                     branch: session.branch,
                     base: session.base,
                 },
@@ -1110,15 +1182,31 @@ export class CodingSessions implements SessionsShape {
                 { cause: error },
             );
         }
-        return `Coding session ${session.id} started on ${listed.repository}, branch ${session.branch}, model ${modelLabel}${payload.plan ? ' on the person’s own plan' : ''}; its workspace is being set up.`;
+        return `Coding session ${session.id} started on ${listed.repository}, branch ${session.branch}, model ${modelLabel}${payload.subscription ? ' on the person’s own Claude subscription' : payload.plan ? ' on the person’s own plan' : ''}; its workspace is being set up.`;
+    }
+
+    /** A subscription session's profile key and network. */
+    private subscriptionOf(session: SessionRecord) {
+        const secret = this.parts.config.sessionSecret;
+        if (!secret) {
+            throw new Error('Coding sessions need SESSION_SECRET on this server.');
+        }
+        return {
+            profileKey: profileKeyOf(secret, personSeedOf(this.db, session.personId)),
+            tunnels: this.subscriptionNetwork.tunnelsFor(session.personId),
+        };
     }
 
     /** The sandbox and its setup run. */
     private async provision(session: SessionRecord, identity: { name: string; email: string }) {
         const supervisor = this.supervisor();
+        // A subscription sandbox names its person's profile volume by an
+        // opaque key and carries their network, closed by default.
+        const subscription = session.subscription ? this.subscriptionOf(session) : undefined;
         const created = await supervisor.create({
             sessionId: session.id,
             volumeKey: session.volumeKey,
+            ...(subscription ? { profileKey: subscription.profileKey } : {}),
         });
         // The proxy credential names the session as the sandbox, its subnet
         // and its end: a copy is useless from any other network, and after
@@ -1129,11 +1217,12 @@ export class CodingSessions implements SessionsShape {
             subnet: created.subnet,
             allow,
             expiresAt: session.endsAt,
+            ...(subscription ? { tunnels: subscription.tunnels } : {}),
         });
         // Kept before the sandbox has it, so its password can be found again
         // in whatever the agent prints.
         await transaction(this.db, 'coding sandbox proxy', () =>
-            this.sessions.setProxy(session.id, created.subnet, allow),
+            this.sessions.setProxy(session.id, created.subnet, allow, subscription?.tunnels),
         );
         await supervisor.start(session.id, credential);
         await this.startRun(session, {
@@ -1737,6 +1826,7 @@ export class CodingSessions implements SessionsShape {
                 subnet: row.proxySubnet,
                 allow: JSON.parse(row.proxyAllow) as string[],
                 expiresAt: row.endsAt,
+                ...(row.proxyTunnels ? { tunnels: JSON.parse(row.proxyTunnels) as string[] } : {}),
             }).password;
         } catch {
             return undefined;

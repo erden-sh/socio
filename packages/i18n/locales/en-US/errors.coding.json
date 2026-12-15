@@ -14,5 +14,8 @@
     "rollback_turn_missing": "Rollback needs a turn to roll back to.",
     "fork_turn_missing": "Fork needs a turn to fork from.",
     "session_ended": "This session has ended ({{reason}}).",
-    "control_refused": "The session refused this control."
+    "control_refused": "The session refused this control.",
+    "network_over_limit": "List at most {{max, number}} hosts.",
+    "network_pattern_invalid": "Not a host name, *.domain or *: {{pattern}}.",
+    "network_invalid": "Give the hosts as names, *.domain or *, one space apart."
 }

@@ -19,6 +19,11 @@ export function sandboxProxyCredential(
         subnet: string;
         allow: string[];
         expiresAt: number;
+        /**
+         * A subscription sandbox's network patterns (`subscription.ts`); left
+         * out for every other sandbox, which then gets no CONNECT at all.
+         */
+        tunnels?: string[];
     },
 ) {
     return signEgressCredential(egressCredentialKey(egressSecret), {
@@ -26,6 +31,7 @@ export function sandboxProxyCredential(
         allow: claims.allow,
         subnet: claims.subnet,
         expiresAt: claims.expiresAt,
+        ...(claims.tunnels ? { tunnels: claims.tunnels } : {}),
     });
 }
 

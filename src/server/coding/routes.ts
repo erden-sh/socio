@@ -10,6 +10,7 @@ import { isAdmin } from '@socio/shared/roles';
 import type { CodingParts } from './parts.js';
 import { CodingRefusal, type CodingSessions } from './sessions.js';
 import { SandboxSettingsError } from './settings.js';
+import { SubscriptionNetworkError } from './subscription.js';
 
 /** What the routes read: the service (reached on each request), the flags and the audit. */
 export interface SessionRoutesParts {
@@ -41,6 +42,10 @@ export interface SessionRoutesParts {
  * the harnesses this build has, each with its route, whether
  * `CODING_HARNESSES_DISABLED` turned it off, and its terms record. Read
  * only, for admins, behind the same flag.
+ *
+ * A person's network for their subscription sandboxes (dark;
+ * `GET`/`PUT /api/gateway/subscription-network/:personId`): closed by
+ * default, for admins only, behind the same flag.
  */
 export function sessionRoutes(parts: SessionRoutesParts) {
     const app = new Hono<AppEnv>();
@@ -51,6 +56,24 @@ export function sessionRoutes(parts: SessionRoutesParts) {
     app.use('/sandboxes/*', gate);
     app.use('/sandbox', gate);
     app.use('/sandbox', requireAdmin);
+    app.use('/subscription-network/*', gate);
+    app.use('/subscription-network/*', requireAdmin);
+    app.get('/subscription-network/:personId', (c) =>
+        c.json(parts.sessions().subscriptionNetwork.view(c.req.param('personId'))),
+    );
+    app.put('/subscription-network/:personId', async (c) => {
+        const body: unknown = await c.req.json().catch(() => null);
+        try {
+            return c.json(
+                await parts.sessions().subscriptionNetwork.save(c.req.param('personId'), body, c.get('user').id),
+            );
+        } catch (error) {
+            if (error instanceof SubscriptionNetworkError) {
+                return c.json(errorBody(error.message, error.code, errorParamsOf(error)), 400);
+            }
+            throw error;
+        }
+    });
     app.use('/harnesses', gate);
     app.use('/harnesses', requireAdmin);
     app.get('/harnesses', (c) =>
