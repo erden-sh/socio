@@ -137,7 +137,11 @@ export const CodingStartBody = withCardWords(function CodingStartBody({ card }: 
                     })}
                 </dd>
                 <dt className="text-muted-foreground">{t('coding.card:budget')}</dt>
-                <dd className="m-0">{t('coding.card:budget-tokens', { n: card.budgetTokens })}</dd>
+                <dd className="m-0">
+                    {card.budgetTokens === null
+                        ? t('coding.card:budget-not-tracked')
+                        : t('coding.card:budget-tokens', { n: card.budgetTokens })}
+                </dd>
             </dl>
             {card.plan ? (
                 <p className="m-0 font-medium text-amber-700 dark:text-amber-400" data-slot="coding-session-plan">
@@ -284,7 +288,9 @@ export function CodingSessionPanel({ id }: { id: string }) {
                 )}
                 <dt className="text-muted-foreground">{t('coding.session:tokens')}</dt>
                 <dd className="m-0">
-                    {t('coding.session:tokens-used', { used: view.tokens.used, budget: view.tokens.budget })}
+                    {view.tokens
+                        ? t('coding.session:tokens-used', { used: view.tokens.used, budget: view.tokens.budget })
+                        : t('coding.session:tokens-not-tracked')}
                 </dd>
                 {/* Only a GitHub pull request is a link. */}
                 {view.pullRequest && GITHUB_URL.test(view.pullRequest.url) && (

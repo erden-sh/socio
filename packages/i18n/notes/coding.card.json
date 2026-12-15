@@ -15,5 +15,6 @@
     "can": "Heading of the list of what the session may do (the server's own lines follow, in English).",
     "visible": "Warning in a room (a group chat): what the socio writes is seen by everyone in it. {{socio}} is the socio's name, {{room}} the room's name.",
     "says": "Caption above the socio's own words about the task, quoted. {{socio}} is its name.",
-    "runtime": "An approval card's line when a coding agent asks to run a command or make a change. {{socio}} is the socio's name, {{kind}} the kind of request (from the server, in English), {{repository}} as owner/name."
+    "runtime": "An approval card's line when a coding agent asks to run a command or make a change. {{socio}} is the socio's name, {{kind}} the kind of request (from the server, in English), {{repository}} as owner/name.",
+    "budget-not-tracked": "A coding session that runs on the person's own Claude subscription: Socio doesn't measure its tokens, so there is no token budget to show. Keep \"Claude\" as it is."
 }

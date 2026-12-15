@@ -11,6 +11,13 @@ import { deriveKey, egressCredentialKey, signEgressCredential } from '@socio/fou
  * diagnostics listener.
  */
 
+/**
+ * The longest proxy user name (the credential's encoded claims) the
+ * supervisor (`parseStartRequest`) and the proxy (`verifyEgressCredential`)
+ * take.
+ */
+export const MAX_PROXY_USER = 4096;
+
 /** The proxy credential for one sandbox (`POST /sandboxes/:id/start`). */
 export function sandboxProxyCredential(
     egressSecret: string,
@@ -19,6 +26,11 @@ export function sandboxProxyCredential(
         subnet: string;
         allow: string[];
         expiresAt: number;
+        /**
+         * A subscription sandbox's network patterns (`subscription.ts`); left
+         * out for every other sandbox, which then gets no CONNECT at all.
+         */
+        tunnels?: string[];
     },
 ) {
     return signEgressCredential(egressCredentialKey(egressSecret), {
@@ -26,6 +38,7 @@ export function sandboxProxyCredential(
         allow: claims.allow,
         subnet: claims.subnet,
         expiresAt: claims.expiresAt,
+        ...(claims.tunnels ? { tunnels: claims.tunnels } : {}),
     });
 }
 

@@ -387,7 +387,10 @@ function codingBody(card: CodingSessionCard): ApprovalBody {
             { label: codingCard('model'), value: model, mono: false },
             {
                 label: codingCard('budget'),
-                value: approvals('body.coding.budget', { tokens: tokensText(card.budgetTokens) }),
+                value:
+                    card.budgetTokens === null
+                        ? approvals('body.coding.budget-not-tracked')
+                        : approvals('body.coding.budget', { tokens: tokensText(card.budgetTokens) }),
                 mono: false,
             },
         ],

@@ -5,6 +5,7 @@ import {
     codingHarnessMigrations,
     codingHostMarkerMigration,
     codingSessionMigrations,
+    codingSubscriptionMigration,
     codingThreadEventsMigration,
     gatewayExchangesMigration,
 } from '../coding/contract.js';
@@ -21,7 +22,8 @@ import { gatewayModelMigrations } from './infra/sqlite/tables.js';
  * the session's harness version 6 (CB-326), the session host's thread
  * events version 7 (CB-326 step 3), the session host marker and idle
  * clock version 8 (CB-326 step 3), and the coding session gateway
- * exchange log version 9 (CB-326 step 6). The module carries it, so boot,
+ * exchange log version 9 (CB-326 step 6), and subscription sessions and
+ * their network version 10. The module carries it, so boot,
  * the auth CLI and the migration checks know it. Later tables come as the
  * next versions here.
  */
@@ -36,5 +38,6 @@ export const gatewaySchema: SchemaSet = {
         ...codingThreadEventsMigration,
         ...codingHostMarkerMigration,
         ...gatewayExchangesMigration,
+        ...codingSubscriptionMigration,
     ],
 };

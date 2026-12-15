@@ -125,7 +125,7 @@ export function sessionTools(
                         .max(120)
                         .optional()
                         .describe(
-                            'A model for the session, by its picker key: `shared:<id>` for a listed model, or `byo:<kind>` for the person’s own connected plan (only where the operator allows personal plans). Leave it out for the person’s default.',
+                            'A model for the session, by its picker key: `shared:<id>` for a listed model, or `byo:<kind>` for the person’s own connected plan (only where the operator allows personal plans), or `subscription:claude[:opus|sonnet|haiku]` for Claude Code on the person’s own Claude subscription (only where the operator turned it on). Leave it out for the person’s default.',
                         ),
                     harness: z
                         .string()

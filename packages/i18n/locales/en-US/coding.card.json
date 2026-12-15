@@ -22,5 +22,6 @@
     "can": "It can",
     "visible": "{{socio}}’s answers here are visible to everyone in {{room}}.",
     "says": "{{socio}} says:",
-    "runtime": "{{socio}} asks: {{kind}} on {{repository}}"
+    "runtime": "{{socio}} asks: {{kind}} on {{repository}}",
+    "budget-not-tracked": "Not tracked: runs on your own Claude plan"
 }

@@ -67,5 +67,6 @@
     "exchanges.more": "Button that loads older entries.",
     "exchanges.bytes": "A request's and its response's sizes. {{request}} and {{response}} are numbers of bytes.",
     "exchanges.request-hash": "The request's content hash; \"req\" is short for request. {{hash}} is data.",
-    "exchanges.response-hash": "The response's content hash; \"res\" is short for response. {{hash}} is data."
+    "exchanges.response-hash": "The response's content hash; \"res\" is short for response. {{hash}} is data.",
+    "tokens-not-tracked": "A coding session that runs on the person's own Claude subscription: Socio doesn't measure its tokens, so there is no token budget to show. Keep \"Claude\" as it is."
 }

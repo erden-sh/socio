@@ -179,8 +179,19 @@ export class SandboxSupervisor {
         throw new SupervisorError(status, `${what}: ${reason}`);
     }
 
-    /** `POST /sandboxes`: the network and volume, and the proxy's address. */
-    async create(input: { sessionId: string; volumeKey: string; cpus?: number; memoryBytes?: number; pids?: number }) {
+    /**
+     * `POST /sandboxes`: the network and volume, and the proxy's address.
+     * `profileKey` makes it a subscription sandbox (the person's opaque key;
+     * the supervisor refuses it unless its own setting is on).
+     */
+    async create(input: {
+        sessionId: string;
+        volumeKey: string;
+        profileKey?: string;
+        cpus?: number;
+        memoryBytes?: number;
+        pids?: number;
+    }) {
         const { status, body } = await this.call('POST', '/sandboxes', input);
         if (status !== 200 && status !== 201) {
             this.refused(status, body, 'The sandbox could not be created');

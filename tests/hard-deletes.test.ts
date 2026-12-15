@@ -48,6 +48,9 @@ const TABLES: Record<string, string> = {
     // CB-239: Settings → Coding → Sandboxes back to their env default;
     // every change is a `setting` row in actor_audit.
     coding_settings: 'settings back to their default; every change is a setting row in actor_audit (CB-239)',
+    // A person's subscription sandbox network closed again; every change
+    // is a `setting` row in actor_audit.
+    coding_subscription_network: 'a network setting back to closed; every change is a setting row in actor_audit',
     // Plugin sign-in is a row so any replica can redeem it. A used or expired
     // code is gone; uninstall drops the install, its codes and its sessions.
     // The plugin's own rows (posts, replies) stay.

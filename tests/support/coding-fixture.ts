@@ -50,6 +50,16 @@ export const SUPERVISOR_TOKEN = 'coding-test-supervisor-token-0123456789';
 export const REPO = 'erden-sh/socio';
 const IMAGE = `socio-coding@sha256:${'a'.repeat(64)}`;
 const config = sandboxConfig({ CODING_SANDBOX_IMAGE: IMAGE }, 'company-brain');
+/** The same supervisor with subscription sandboxes on (`behavior.subscription`). */
+const subscriptionSandboxConfig = sandboxConfig(
+    {
+        CODING_SANDBOX_IMAGE: IMAGE,
+        COMPUTER_RUNTIME: 'runsc',
+        CODING_CLAUDE_SUBSCRIPTION: 'on',
+        CODING_CLAUDE_MANAGED_SETTINGS: '/etc/socio/claude-managed-settings.json',
+    },
+    'company-brain',
+);
 
 export interface FakeExec {
     sessionId: string;
@@ -104,6 +114,8 @@ export async function fakeSupervisor() {
             volumeKey: string;
             state: string;
             proxy?: EgressCredentialClaims;
+            /** A subscription sandbox's profile key. */
+            profileKey?: string;
             /** The supervisor's listing of a container whose network is gone. */
             networkMissing?: boolean;
         }
@@ -131,6 +143,8 @@ export async function fakeSupervisor() {
         down: boolean;
         /** CB-326 step 4: the host emits a runtime_request.updated on turn_start. */
         runtimeRequest?: boolean;
+        /** The supervisor's subscription sandboxes are on (off by default, as there). */
+        subscription?: boolean;
     } = { setup: 'ok', down: false };
     const json = (res: import('node:http').ServerResponse, status: number, body: unknown) => {
         res.writeHead(status, { 'content-type': 'application/json' });
@@ -174,7 +188,7 @@ export async function fakeSupervisor() {
             });
         }
         if (parts.length === 1 && req.method === 'POST') {
-            const parsed = parseCreateRequest(body, config);
+            const parsed = parseCreateRequest(body, behavior.subscription ? subscriptionSandboxConfig : config);
             if (!parsed.ok) {
                 refusals.push(`create: ${parsed.reason}`);
                 return json(res, 400, { error: parsed.reason });
@@ -184,6 +198,7 @@ export async function fakeSupervisor() {
                 sandboxes.set(parsed.value.sessionId, {
                     volumeKey: parsed.value.volumeKey,
                     state: 'network-ready',
+                    ...(parsed.value.profileKey ? { profileKey: parsed.value.profileKey } : {}),
                 });
             }
             return json(res, existing ? 200 : 201, {
@@ -236,7 +251,7 @@ export async function fakeSupervisor() {
                 kind?: string;
                 params?: Record<string, unknown>;
             };
-            const plan = execPlan(input.kind, input.params, config);
+            const plan = execPlan(input.kind, input.params, config, !!sandbox.profileKey);
             if (!plan.ok) {
                 refusals.push(`exec ${input.kind}: ${plan.reason}`);
                 return json(res, 400, { error: plan.reason });
@@ -499,6 +514,8 @@ export interface CodingWorldOptions {
     waitMs?: number;
     /** CB-326 step 3: run new sessions on the session host (CODING_HOST_MODE). */
     hostMode?: boolean;
+    /** Subscription sandboxes on, here and at the fake supervisor (CODING_CLAUDE_SUBSCRIPTION). */
+    subscription?: boolean;
 }
 
 /**
@@ -611,8 +628,10 @@ export async function codingWorld(options: CodingWorldOptions = {}) {
             retryMs: 10,
             waitMs: options.waitMs ?? 2_000,
             ...(options.hostMode ? { hostMode: true } : {}),
+            ...(options.subscription ? { subscription: true } : {}),
         });
     }
+    supervisor.behavior.subscription = !!options.subscription;
     const chats = new Map<string, string>();
     const chatOf = (personId: string, title = 'Coding') => {
         const key = `${personId}:${title}`;

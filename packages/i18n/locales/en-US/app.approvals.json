@@ -68,7 +68,8 @@
         "coding": {
             "lead": "{{socio}} wants to work on {{repository}} for you for {{duration}}.",
             "budget": "{{tokens}} tokens",
-            "plan": "This session runs on your own {{plan}} plan, and uses your plan’s limits."
+            "plan": "This session runs on your own {{plan}} plan, and uses your plan’s limits.",
+            "budget-not-tracked": "Not tracked: runs on your own Claude plan"
         },
         "runtime": {
             "lead": "{{socio}} asks for a {{kind}} in {{repository}}."

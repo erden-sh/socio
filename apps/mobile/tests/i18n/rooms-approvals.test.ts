@@ -482,6 +482,8 @@ const REQUESTS: readonly ApprovalView[] = [
     ),
     approval('decided', { status: 'approved', decidedVia: 'user' }),
     approval('denied', { status: 'denied', decidedVia: 'user' }),
+    // A session on the person's own Claude plan: no token budget to show.
+    approval('subscription', { card: coding({ budgetTokens: null }) }),
 ];
 
 const OUTCOMES = [

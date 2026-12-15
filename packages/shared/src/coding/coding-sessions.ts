@@ -159,8 +159,11 @@ export interface CodingSessionCard {
         /** Where it runs, as a host name; null when unknown. */
         host: string | null;
     };
-    /** The session's token budget (Settings → Coding). */
-    budgetTokens: number;
+    /**
+     * The session's token budget (Settings → Coding); null when it isn't
+     * tracked (a session on the person's own Claude subscription).
+     */
+    budgetTokens: number | null;
     /**
      * The session runs on the person's own plan, not an
      * operator's model: its name ("ChatGPT"). Absent on older cards.
@@ -310,7 +313,8 @@ export interface CodingSessionView {
     /** When it ends at the latest. */
     endsAt: number;
     endedAt: number | null;
-    tokens: { used: number; left: number; budget: number };
+    /** Null when not tracked (a session on the person's own Claude subscription). */
+    tokens: { used: number; left: number; budget: number } | null;
     run: CodingRunView | null;
     pullRequest: { number: number; url: string } | null;
     /** Requests the sandbox's network refused, by host. */

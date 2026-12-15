@@ -14,5 +14,10 @@
     "rollback_turn_missing": "Rollback needs a turn to roll back to.",
     "fork_turn_missing": "Fork needs a turn to fork from.",
     "session_ended": "This session has ended ({{reason}}).",
-    "control_refused": "The session refused this control."
+    "control_refused": "The session refused this control.",
+    "network_over_limit": "List at most {{max, number}} hosts.",
+    "network_pattern_invalid": "Not a host name, *.domain or *: {{pattern}}.",
+    "network_invalid": "Give the hosts as names, *.domain or *, one space apart.",
+    "network_too_long": "These hosts don’t fit in a sandbox’s credential: list fewer, or use *.domain patterns.",
+    "subscription_off": "Coding on a person’s own Claude subscription isn’t turned on here."
 }
