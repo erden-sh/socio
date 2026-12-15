@@ -14,6 +14,7 @@ import {
     containerSpec,
     createSandboxApi,
     CredentialRedactor,
+    Tail,
     demuxLogs,
     EGRESS_LABEL,
     execPlan,
@@ -2109,6 +2110,28 @@ describe('subscription sandboxes (dark)', () => {
         // Collected again later: the same.
         const again = await api.handle('GET', '/sandboxes/sess-1/exec/run-1');
         expect(JSON.stringify(again.body)).not.toContain('Canary');
+    });
+
+    it('keeps output bounded while a long credential is redacted', () => {
+        // A credential prefix, then a sustained stream of its characters, one
+        // write at a time: every write cleans to nothing and nothing is kept.
+        const tail = new Tail(64);
+        tail.write('start sk-ant-oat01-');
+        for (let index = 0; index < 100_000; index++) {
+            tail.write('Canary_-');
+        }
+        expect(tail.chunks.length).toBeLessThanOrEqual(2);
+        expect(tail.size).toBeLessThanOrEqual(64);
+        tail.write(' end');
+        expect(tail.text()).toBe('start sk-ant-[redacted] end');
+        expect(tail.chunks.every((chunk) => chunk.length > 0)).toBe(true);
+        // Sustained plain output is still capped as before.
+        const plain = new Tail(64);
+        for (let index = 0; index < 10_000; index++) {
+            plain.write('plain output ');
+        }
+        expect(plain.size).toBe(64);
+        expect(plain.truncated).toBe(true);
     });
 
     it('redacts a credential split across chunks, a byte at a time', () => {

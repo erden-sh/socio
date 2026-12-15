@@ -264,6 +264,16 @@ export function demuxLogs(buffer: Buffer): string;
 export const CREDENTIAL_PREFIX: 'sk-ant-';
 export const REDACTED: string;
 /** Removes Anthropic credentials from an output stream, across chunks. */
+/** An exec's output tail: credentials removed, at most `cap` bytes kept. */
+export class Tail {
+    constructor(cap: number);
+    chunks: Buffer[];
+    size: number;
+    truncated: boolean;
+    clean(chunk: Buffer | string): Buffer;
+    write(chunk: Buffer | string): boolean;
+    text(): string;
+}
 export class CredentialRedactor {
     clean(chunk: Buffer | string): Buffer;
     rest(): Buffer;

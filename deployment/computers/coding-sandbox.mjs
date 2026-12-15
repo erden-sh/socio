@@ -1135,7 +1135,7 @@ export class CredentialRedactor {
     }
 }
 
-class Tail {
+export class Tail {
     constructor(cap) {
         this.cap = cap;
         this.chunks = [];
@@ -1149,6 +1149,9 @@ class Tail {
     }
     write(chunk) {
         const buffer = this.clean(chunk);
+        // A credential's continuation cleans to nothing: keeping those empty
+        // buffers would grow memory past the cap, which counts only bytes.
+        if (buffer.length === 0) return true;
         this.chunks.push(buffer);
         this.size += buffer.length;
         while (this.size > this.cap && this.chunks.length) {
@@ -1967,6 +1970,8 @@ export function createSandboxApi({ docker, config, log = console.log, now = Date
                 // Hook the Tail so new bytes flow straight into the stream.
                 host.stdout.write = (chunk) => {
                     const buffer = host.stdout.clean(chunk);
+                    // Nothing left after redaction: nothing to keep or send.
+                    if (buffer.length === 0) return true;
                     host.stdout.chunks.push(buffer);
                     host.stdout.size += buffer.length;
                     try {
