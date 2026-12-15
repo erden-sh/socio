@@ -261,6 +261,15 @@ export function execPlan(
       }
     | { ok: false; reason: string };
 export function demuxLogs(buffer: Buffer): string;
+export const EXEC_START_MS: number;
+export function withStdinOfLength(argv: string[], bytes: number): string[];
+export function attachExec(options: {
+    socketPath: string;
+    execId: string;
+    version?: string;
+    timeoutMs?: number;
+    connect?: (options: { path: string }) => import('node:net').Socket;
+}): Promise<import('node:net').Socket>;
 export const CREDENTIAL_PREFIX: 'sk-ant-';
 export const REDACTED: string;
 /** Removes Anthropic credentials from an output stream, across chunks. */
@@ -284,6 +293,8 @@ export function createSandboxApi(options: {
     config: SandboxConfig;
     log?: (line: string) => void;
     now?: () => number;
+    /** How long an exec may take to start; EXEC_START_MS by default. */
+    execStartMs?: number;
 }): {
     handle(method: string, path: string, body?: unknown, query?: URLSearchParams): Promise<ApiAnswer>;
     runSelfTest(): Promise<SelfTestState>;

@@ -1,8 +1,10 @@
 import { execFileSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, type Server, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
 
 import { Hono } from 'hono';
 import { describe, expect, it } from 'vitest';
@@ -10,6 +12,7 @@ import { describe, expect, it } from 'vitest';
 import { runProbe } from '../deployment/coding/egress-probe.mjs';
 import {
     allocateSubnet,
+    attachExec,
     CODEX_OVERRIDES,
     containerSpec,
     createSandboxApi,
@@ -24,6 +27,7 @@ import {
     HARNESSES,
     LABELS,
     mountCodingSandboxes,
+    networkMismatches,
     networkSpec,
     parseCreateRequest,
     probeVerdict,
@@ -32,6 +36,7 @@ import {
     sandboxNames,
     specMismatches,
     type SandboxConfig,
+    withStdinOfLength,
 } from '../deployment/computers/coding-sandbox.mjs';
 import { hardenSupervisorSandboxes } from '../deployment/computers/harden-supervisor.mjs';
 
@@ -328,7 +333,15 @@ class FakeDocker {
                 const stream: DockerJson = new EventEmitter();
                 let stdin = '';
                 let result: ExecResult = { exitCode: -1 };
+                // A command behind withStdinOfLength sees the end of its stdin
+                // after that many bytes; the stream itself is never ended.
+                const length = options.Cmd[2] === 'head -c "$0" | "$@"' ? Number(options.Cmd[3]) : undefined;
+                let ran = false;
                 const run = async () => {
+                    if (ran) {
+                        return;
+                    }
+                    ran = true;
                     this.execs.push({ options, stdin });
                     result = await this.onExec(options, stdin);
                     if (result.stdout) {
@@ -341,6 +354,9 @@ class FakeDocker {
                 };
                 stream.write = (chunk: string) => {
                     stdin += chunk;
+                    if (length !== undefined && Buffer.byteLength(stdin) >= length) {
+                        void run();
+                    }
                     return true;
                 };
                 stream.end = () => void run();
@@ -2154,5 +2170,331 @@ describe('subscription sandboxes (dark)', () => {
         expect(
             Buffer.concat([redactor.clean(utf8.subarray(0, 2)), redactor.clean(utf8.subarray(2)), redactor.rest()]),
         ).toEqual(utf8);
+    });
+});
+
+describe('Docker 29', () => {
+    const PROFILE = 'c'.repeat(64);
+    const SETTINGS = '/srv/socio/claude/managed-settings.json';
+    const on = {
+        COMPUTER_RUNTIME: 'runsc',
+        CODING_CLAUDE_SUBSCRIPTION: 'on',
+        CODING_CLAUDE_MANAGED_SETTINGS: SETTINGS,
+    };
+
+    it('accepts mounts inspected without ReadOnly: false, and still refuses any other difference', () => {
+        const spec = containerSpec(
+            config(on),
+            sandboxNames(NS, 'sess-1', KEY, PROFILE),
+            { cpus: 1, memoryBytes: 2 * 1024 ** 3, pids: 256 },
+            { address: '10.213.0.2', user: PROXY_USER, password: PROXY_PASSWORD },
+        );
+        // What Docker 29 reports: `"ReadOnly": false` left out, `true` kept.
+        const reported = () =>
+            spec.HostConfig.Mounts.map(({ ReadOnly, ...mount }: DockerJson) =>
+                ReadOnly ? { ...mount, ReadOnly } : mount,
+            );
+        const inspected = (change: (mounts: DockerJson[]) => void = () => {}) => {
+            const mounts = reported();
+            change(mounts);
+            return {
+                Image: IMAGE_ID,
+                Config: { ...spec, Env: spec.Env, ExposedPorts: null },
+                HostConfig: {
+                    ...structuredClone(spec.HostConfig),
+                    Mounts: mounts,
+                    MaskedPaths: [...DOCKER_MASKED_PATHS],
+                    ReadonlyPaths: [...DOCKER_READONLY_PATHS],
+                },
+                Mounts: spec.HostConfig.Mounts.map((mount: DockerJson) => ({
+                    Type: mount.Type,
+                    ...(mount.Type === 'bind' ? { Source: mount.Source } : { Name: mount.Source }),
+                    Destination: mount.Target,
+                    RW: !mount.ReadOnly,
+                })),
+                NetworkSettings: { Networks: {} },
+            };
+        };
+        expect(reported().filter((mount: DockerJson) => 'ReadOnly' in mount)).toHaveLength(1);
+        expect(specMismatches(inspected(), spec, IMAGE_ID)).toEqual([]);
+        for (const change of [
+            // The settings file, writable.
+            (mounts: DockerJson[]) => delete mounts.at(-1).ReadOnly,
+            (mounts: DockerJson[]) => (mounts.at(-1).ReadOnly = false),
+            // The workspace, read-only, or another value for the flag.
+            (mounts: DockerJson[]) => (mounts[0].ReadOnly = true),
+            (mounts: DockerJson[]) => (mounts[0].ReadOnly = 'false'),
+            // Another source, target or mount.
+            (mounts: DockerJson[]) => (mounts[0].Source = 'other-volume'),
+            (mounts: DockerJson[]) => (mounts[0].Target = '/'),
+            (mounts: DockerJson[]) => mounts.push({ Type: 'bind', Source: '/', Target: '/host' }),
+            (mounts: DockerJson[]) => mounts.pop(),
+        ]) {
+            expect(specMismatches(inspected(change), spec, IMAGE_ID), String(change)).toContain('HostConfig.Mounts');
+        }
+    });
+
+    it('reserves the gateway address, so the proxy never takes it', () => {
+        const names = sandboxNames(NS, 'sess-1', KEY);
+        const spec = networkSpec(config(), names, '10.213.0.16/28', { cpus: 1, memoryBytes: 1, pids: 64 });
+        expect(spec.IPAM.Config).toEqual([{ Subnet: '10.213.0.16/28', Gateway: '10.213.0.17' }]);
+        expect(
+            networkSpec(config(), names, '10.219.0.240/28', { cpus: 1, memoryBytes: 1, pids: 64 }).IPAM.Config,
+        ).toEqual([{ Subnet: '10.219.0.240/28', Gateway: '10.219.0.241' }]);
+        const inspected = (gateway?: string) => ({
+            Name: spec.Name,
+            Driver: 'bridge',
+            Internal: true,
+            EnableIPv6: false,
+            Attachable: false,
+            IPAM: { Config: [{ Subnet: '10.213.0.16/28', ...(gateway ? { Gateway: gateway } : {}) }] },
+            Labels: spec.Labels,
+            Options: spec.Options,
+            Containers: { proxy: { IPv4Address: '10.213.0.18/28' } },
+        });
+        expect(networkMismatches(inspected('10.213.0.17'), spec, ['proxy'])).toEqual([]);
+        expect(networkMismatches(inspected(), spec, ['proxy'])).toContain('IPAM.Gateway');
+        expect(networkMismatches(inspected('10.213.0.18'), spec, ['proxy'])).toContain('IPAM.Gateway');
+    });
+
+    it('runs subscription Claude Code without web tools, as the gateway route does', () => {
+        const plan = execPlan(
+            'prompt',
+            { harness: 'claude-code', model: 'claude-sonnet-4-5', prompt: 'Hi', identity: IDENTITY },
+            config(on),
+            true,
+        );
+        expect(plan.ok).toBe(true);
+        const argv = plan.ok ? plan.value.argv : [];
+        const at = argv.indexOf('--disallowedTools');
+        expect(at).toBeGreaterThan(0);
+        expect(argv.slice(at + 1, at + 3)).toEqual(['WebFetch', 'WebSearch']);
+    });
+
+    it('hands a command exactly its stdin bytes, then the end of file, through a fixed script', () => {
+        expect(withStdinOfLength(['timeout', '60s', 'claude', '-p'], 12)).toEqual([
+            'sh',
+            '-c',
+            'head -c "$0" | "$@"',
+            '12',
+            'timeout',
+            '60s',
+            'claude',
+            '-p',
+        ]);
+        // The script itself, under a real shell: the bytes, EOF, the command's exit status.
+        const script = withStdinOfLength(['sh', '-c', 'cat; echo; exit 7'], 5);
+        let status = 0;
+        let output = '';
+        try {
+            output = execFileSync(script[0], script.slice(1), { input: 'helloEXTRA' }).toString();
+        } catch (error) {
+            status = (error as { status: number }).status;
+            output = String((error as { stdout: Buffer }).stdout);
+        }
+        expect({ status, output }).toEqual({ status: 7, output: 'hello\n' });
+    });
+
+    it('sends prompts on stdin without ending the stream', async () => {
+        const { docker, api } = await started();
+        const answer = await api.handle('POST', '/sandboxes/sess-1/exec', {
+            runId: 'run-1',
+            kind: 'prompt',
+            params: promptParams({ prompt: 'Añade los tests.' }),
+            wait: 5,
+        });
+        expect(answer.body.state).toBe('exited');
+        const [{ options, stdin }] = docker.execs;
+        expect(options.Cmd.slice(0, 4)).toEqual(['sh', '-c', 'head -c "$0" | "$@"', String(Buffer.byteLength(stdin))]);
+        expect(stdin).toBe('Añade los tests.');
+    });
+
+    describe('exec start over the socket', () => {
+        let dir: string;
+        let server: Server;
+        const listen = async (onRequest: (socket: Socket, request: string) => void) => {
+            dir = mkdtempSync(join(tmpdir(), 'socio-exec-'));
+            const path = join(dir, 'docker.sock');
+            server = createServer((socket) => {
+                let request = '';
+                socket.on('data', (chunk) => {
+                    request += chunk.toString('latin1');
+                    if (request.includes('\r\n\r\n{') && request.endsWith('}')) {
+                        onRequest(socket, request);
+                    }
+                });
+            });
+            await new Promise<void>((resolve) => server.listen(path, resolve));
+            return path;
+        };
+        const close = async () => {
+            await new Promise((resolve) => server.close(resolve));
+            rmSync(dir, { recursive: true, force: true });
+        };
+        const frame = (type: number, text: string) => {
+            const body = Buffer.from(text);
+            const header = Buffer.alloc(8);
+            header[0] = type;
+            header.writeUInt32BE(body.length, 4);
+            return Buffer.concat([header, body]);
+        };
+        const demux = (stream: DockerJson, out: PassThrough, err: PassThrough) => {
+            // docker-modem's demuxStream, reduced to whole frames.
+            let buffer = Buffer.alloc(0);
+            stream.on('data', (chunk: Buffer) => {
+                buffer = Buffer.concat([buffer, chunk]);
+                while (buffer.length >= 8 && buffer.length >= 8 + buffer.readUInt32BE(4)) {
+                    const size = buffer.readUInt32BE(4);
+                    (buffer[0] === 2 ? err : out).write(buffer.subarray(8, 8 + size));
+                    buffer = buffer.subarray(8 + size);
+                }
+            });
+        };
+
+        it('upgrades by hand and keeps output that arrives with the headers', async () => {
+            let seen = '';
+            const path = await listen((socket, request) => {
+                seen = request;
+                socket.write(
+                    Buffer.concat([
+                        Buffer.from(
+                            'HTTP/1.1 101 UPGRADED\r\nContent-Type: application/vnd.docker.multiplexed-stream\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n',
+                        ),
+                        frame(1, 'out\n'),
+                    ]),
+                );
+                socket.once('data', (chunk) => {
+                    socket.write(frame(2, `got ${chunk.toString()}`));
+                    socket.end();
+                });
+            });
+            try {
+                const stream = await attachExec({ socketPath: path, execId: 'exec-1', version: '1.47' });
+                const out = new PassThrough();
+                const err = new PassThrough();
+                let stdout = '';
+                let stderr = '';
+                out.on('data', (chunk) => (stdout += chunk));
+                err.on('data', (chunk) => (stderr += chunk));
+                demux(stream, out, err);
+                const ended = new Promise((resolve) => stream.on('end', resolve));
+                stream.resume();
+                stream.write('stdin');
+                await ended;
+                expect(seen).toMatch(/^POST \/v1\.47\/exec\/exec-1\/start HTTP\/1\.1\r\n/);
+                expect(seen).toMatch(/\r\nUpgrade: tcp\r\n/);
+                expect(seen.endsWith('{"Detach":false,"Tty":false}')).toBe(true);
+                expect({ stdout, stderr }).toEqual({ stdout: 'out\n', stderr: 'got stdin' });
+            } finally {
+                await close();
+            }
+        });
+
+        it("starts the API's execs this way when the client names its socket, as dockerode does", async () => {
+            const path = await listen((socket, request) => {
+                expect(request).toMatch(/^POST \/exec\/exec-1\/start /);
+                socket.write('HTTP/1.1 101 UPGRADED\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n');
+                socket.write(frame(1, '## main\n'));
+                socket.end();
+            });
+            try {
+                const { docker, api } = await started();
+                // dockerode's default: a function that finds the socket.
+                Object.assign(docker.modem, {
+                    getSocketPath: async () => path,
+                    demuxStream: (stream: DockerJson, out: DockerJson, err: DockerJson) => demux(stream, out, err),
+                });
+                const container = docker.getContainer.bind(docker);
+                docker.getContainer = (name: string) => {
+                    const found = container(name);
+                    return {
+                        ...found,
+                        exec: async () => ({
+                            id: 'exec-1',
+                            start: () => Promise.reject(new Error('(HTTP code 101) unexpected')),
+                            inspect: async () => ({ Running: false, ExitCode: 0 }),
+                        }),
+                    };
+                };
+                const answer = await api.handle('POST', '/sandboxes/sess-1/exec', {
+                    runId: 'run-1',
+                    kind: 'status',
+                    wait: 5,
+                });
+                expect(answer).toMatchObject({
+                    status: 200,
+                    body: { state: 'exited', exitCode: 0, stdout: '## main\n' },
+                });
+            } finally {
+                await close();
+            }
+        });
+
+        it("rejects Docker's error answers with their status", async () => {
+            const path = await listen((socket) => {
+                const body = '{"message":"No such exec instance: exec-1"}';
+                socket.write(
+                    `HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: ${body.length}\r\n\r\n${body}`,
+                );
+            });
+            try {
+                await expect(attachExec({ socketPath: path, execId: 'exec-1' })).rejects.toMatchObject({
+                    statusCode: 404,
+                    message: '(HTTP code 404) No such exec instance: exec-1',
+                });
+            } finally {
+                await close();
+            }
+        });
+
+        it('gives up on a start that never answers', async () => {
+            const sockets: Socket[] = [];
+            const path = await listen((socket) => sockets.push(socket));
+            try {
+                await expect(attachExec({ socketPath: path, execId: 'exec-1', timeoutMs: 50 })).rejects.toMatchObject({
+                    timedOut: true,
+                });
+            } finally {
+                for (const socket of sockets) {
+                    socket.destroy();
+                }
+                await close();
+            }
+        });
+    });
+
+    it("fails an exec, and frees the session's lock, when its start never answers", async () => {
+        const docker = new FakeDocker();
+        const api = createSandboxApi({ docker, config: config(), log: () => {}, execStartMs: 50 });
+        expect((await api.handle('POST', '/sandboxes', { sessionId: 'sess-1', volumeKey: KEY })).status).toBe(201);
+        expect(
+            (
+                await api.handle('POST', '/sandboxes/sess-1/start', {
+                    proxyUser: PROXY_USER,
+                    proxyPassword: PROXY_PASSWORD,
+                })
+            ).status,
+        ).toBe(200);
+        const container = docker.getContainer.bind(docker);
+        docker.getContainer = (name: string) => {
+            const found = container(name);
+            return {
+                ...found,
+                exec: async (options: DockerJson) => ({
+                    ...(await found.exec(options)),
+                    start: () => new Promise(() => {}),
+                }),
+            };
+        };
+        const prompt = await api.handle('POST', '/sandboxes/sess-1/exec', {
+            runId: 'run-1',
+            kind: 'prompt',
+            params: promptParams(),
+        });
+        expect(prompt.status).toBe(504);
+        expect((await api.handle('GET', '/sandboxes/sess-1/exec/run-1')).body.state).toBe('failed');
+        expect((await api.handle('POST', '/sandboxes/sess-1/host', { kind: 'codex' })).status).toBe(504);
+        // Neither holds the session: it is deleted at once.
+        expect((await api.handle('DELETE', '/sandboxes/sess-1')).status).toBe(200);
     });
 });

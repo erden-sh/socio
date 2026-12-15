@@ -8,8 +8,9 @@
 // supervisor's own ceilings; the image (a pinned digest), user,
 // capabilities, mounts, read-only root, network shape and DNS are fixed
 // here. Every created container is inspected and removed unless it matches
-// the fixed spec. Execs take argv from a fixed set, never a shell string, and
-// a prompt arrives on stdin; they run detached, keyed by the prompt run's
+// the fixed spec. Execs take argv from a fixed set, never a shell string built
+// from a request (one fixed script ends their stdin), and a prompt arrives on
+// stdin; they run detached, keyed by the prompt run's
 // id, so another Socio runtime can collect them after a deploy. A start-up
 // self-test runs a canary sandbox and refuses to create sandboxes if any
 // outside name resolves or any outside address answers.
@@ -321,7 +322,10 @@ export function networkSpec(config, names, subnet, resources) {
         EnableIPv6: false,
         Attachable: false,
         CheckDuplicate: true,
-        IPAM: { Driver: 'default', Config: [{ Subnet: subnet }] },
+        // The gateway address named, so Docker reserves it: with inhibit_ipv4,
+        // Docker 29 no longer does on its own and hands it to the first
+        // member (the egress proxy). Nothing on the host holds it either way.
+        IPAM: { Driver: 'default', Config: [{ Subnet: subnet, Gateway: ipOf(parseCidr(subnet).base + 1) }] },
         Options: {
             'com.docker.network.bridge.enable_icc': 'true',
             'com.docker.network.bridge.enable_ip_masquerade': 'false',
@@ -427,6 +431,16 @@ function subscriptionMounts(config, names) {
 }
 
 const same = (left, right) => JSON.stringify(left ?? null) === JSON.stringify(right ?? null);
+/**
+ * `HostConfig.Mounts` as compared: Docker 29 leaves `"ReadOnly": false` out
+ * of an inspected container's mounts, so it is dropped on both sides. Any
+ * other value stays, so a read-only mount that came back writable, or any
+ * other difference, still fails.
+ */
+const comparableMounts = (mounts) =>
+    Array.isArray(mounts)
+        ? mounts.map(({ ReadOnly, ...rest }) => (ReadOnly === false ? rest : { ...rest, ReadOnly }))
+        : mounts;
 const empty = (value) =>
     value === undefined ||
     value === null ||
@@ -506,7 +520,7 @@ export function specMismatches(info, expected, imageId, imageEnv = []) {
         'HostConfig.SecurityOpt',
     );
     check(empty(host.Binds), 'HostConfig.Binds');
-    check(same(host.Mounts, want.Mounts), 'HostConfig.Mounts');
+    check(same(comparableMounts(host.Mounts), comparableMounts(want.Mounts)), 'HostConfig.Mounts');
     // Options too, not only the mount points: noexec, size, owner, mode.
     check(same(sortedEntries(host.Tmpfs), sortedEntries(want.Tmpfs)), 'HostConfig.Tmpfs');
     check(empty(host.Sysctls), 'HostConfig.Sysctls');
@@ -580,6 +594,7 @@ export function networkMismatches(info, expected, allowedMembers) {
     check(info?.Attachable !== true, 'Attachable');
     const subnets = (info?.IPAM?.Config ?? []).map((entry) => entry.Subnet);
     check(same(subnets, [expected.IPAM.Config[0].Subnet]), 'IPAM.Config');
+    check(info?.IPAM?.Config?.[0]?.Gateway === expected.IPAM.Config[0].Gateway, 'IPAM.Gateway');
     check(info?.Labels?.[LABELS.owner] === 'true', 'Labels');
     for (const [key, value] of Object.entries(expected.Options))
         check(info?.Options?.[key] === value, `Options.${key}`);
@@ -789,6 +804,11 @@ function subscriptionClaudeRun(p) {
             '--permission-mode',
             'bypassPermissions',
             '--strict-mcp-config',
+            // As on the gateway route: no web tools. WebSearch runs on
+            // Anthropic's side, past the egress allowlist.
+            '--disallowedTools',
+            'WebFetch',
+            'WebSearch',
             ...(p.session ? ['--resume', p.session] : []),
         ],
         env: [],
@@ -1186,6 +1206,112 @@ export function demuxLogs(buffer) {
     return Buffer.concat(out).toString('utf8');
 }
 
+/** How long an exec may take to start before the supervisor gives up on it. */
+export const EXEC_START_MS = 30_000;
+
+/**
+ * An exec's argv, reading exactly `bytes` of stdin and then end of file.
+ * The supervisor runs on Bun, whose sockets can't half-close: ending the
+ * write side closes the whole connection, and the command's output with
+ * it. So the stream is never ended; `head -c` ends the command's stdin
+ * instead. The script is fixed; the count and argv are its arguments.
+ */
+export function withStdinOfLength(argv, bytes) {
+    return ['sh', '-c', 'head -c "$0" | "$@"', String(bytes), ...argv];
+}
+
+/**
+ * Starts a created exec and returns its attached stream: Docker's exec
+ * start over a raw connection to its socket, upgraded by hand. dockerode's
+ * `start({ hijack: true })` relies on Node's HTTP client emitting `upgrade`;
+ * Bun's emits a 101 `response` instead, so dockerode fails a started
+ * command with "HTTP code 101 unexpected", and with stdin attached never
+ * sends the request at all. The stream comes back paused, holding any
+ * bytes that arrived with the headers; it rejects with a `statusCode` on
+ * any other answer, and after `timeoutMs` without one.
+ */
+export function attachExec({ socketPath, execId, version, timeoutMs = EXEC_START_MS, connect }) {
+    const open = connect ?? globalThis.process.getBuiltinModule('node:net').connect;
+    const body = JSON.stringify({ Detach: false, Tty: false });
+    const path = `${version ? `/v${String(version).replace(/^v/, '')}` : ''}/exec/${encodeURIComponent(execId)}/start`;
+    return new Promise((resolve, reject) => {
+        const socket = open({ path: socketPath });
+        let received = Buffer.alloc(0);
+        let status;
+        let bodyStart = 0;
+        let bodyLength = Infinity;
+        let done = false;
+        const fail = (error) => {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            socket.destroy();
+            reject(error);
+        };
+        const timer = setTimeout(
+            () => fail(Object.assign(new Error(`The exec did not start within ${timeoutMs} ms.`), { timedOut: true })),
+            timeoutMs,
+        );
+        timer.unref?.();
+        const answered = () => {
+            const text = received.subarray(bodyStart, bodyStart + bodyLength).toString('utf8');
+            let message = text.trim();
+            try {
+                message = JSON.parse(text).message ?? message;
+            } catch {
+                /* not JSON */
+            }
+            fail(
+                Object.assign(new Error(`(HTTP code ${status}) ${String(message).slice(0, 300)}`), {
+                    statusCode: status,
+                }),
+            );
+        };
+        const onData = (chunk) => {
+            received = Buffer.concat([received, chunk]);
+            if (status === undefined) {
+                const end = received.indexOf('\r\n\r\n');
+                if (end < 0) {
+                    if (received.length > 64 * 1024)
+                        fail(new Error('Docker sent no complete answer to the exec start.'));
+                    return;
+                }
+                const lines = received.subarray(0, end).toString('latin1').split('\r\n');
+                status = Number(/^HTTP\/1\.[01] (\d{3})/.exec(lines[0])?.[1]);
+                bodyStart = end + 4;
+                if (status === 101 || status === 200) {
+                    // The rest is the command's multiplexed output.
+                    done = true;
+                    clearTimeout(timer);
+                    socket.pause();
+                    socket.off('data', onData);
+                    socket.off('end', onEnd);
+                    socket.off('error', fail);
+                    const rest = received.subarray(bodyStart);
+                    if (rest.length) socket.unshift(rest);
+                    resolve(socket);
+                    return;
+                }
+                const length = lines
+                    .map((line) => /^content-length:\s*(\d+)\s*$/i.exec(line)?.[1])
+                    .find((value) => value !== undefined);
+                if (length !== undefined) bodyLength = Number(length);
+            }
+            if (received.length - bodyStart >= bodyLength || received.length > 64 * 1024) answered();
+        };
+        const onEnd = () => (status === undefined ? fail(new Error('Docker closed the exec start.')) : answered());
+        socket.on('data', onData);
+        socket.on('end', onEnd);
+        socket.on('error', fail);
+        socket.on('connect', () =>
+            socket.write(
+                `POST ${path} HTTP/1.1\r\nHost: docker\r\nContent-Type: application/json\r\n` +
+                    `Connection: Upgrade\r\nUpgrade: tcp\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`,
+            ),
+        );
+    });
+}
+
 /** The egress probe's report (deployment/coding/egress-probe.mjs) → a verdict. */
 export function probeVerdict(exitCode, output) {
     const line = String(output ?? '')
@@ -1225,7 +1351,7 @@ class ApiError extends Error {
  * in the tests). `handle(method, path, body, query)` answers
  * `{ status, body }`.
  */
-export function createSandboxApi({ docker, config, log = console.log, now = Date.now }) {
+export function createSandboxApi({ docker, config, log = console.log, now = Date.now, execStartMs = EXEC_START_MS }) {
     const runs = new Map();
     const hosts = new Map();
     const locks = new Map();
@@ -1238,6 +1364,56 @@ export function createSandboxApi({ docker, config, log = console.log, now = Date
     let selfTestRunning;
 
     const owned = (labels) => labels?.[LABELS.owner] === 'true' && labels?.[LABELS.namespace] === config.namespace;
+
+    /**
+     * Starts a created exec; its attached stream, paused. Over Docker's
+     * socket by hand (attachExec) where the client has one, else through the
+     * client; either way within EXEC_START_MS, so a start that never
+     * answers can't hold a run or a session's lock (EXEC_START_MS unless
+     * `execStartMs` says otherwise).
+     */
+    async function startExec(handle, attachStdin) {
+        try {
+            // dockerode's own default is a function that finds the socket.
+            const socketPath =
+                typeof docker.modem?.getSocketPath === 'function'
+                    ? await docker.modem.getSocketPath()
+                    : docker.modem?.socketPath;
+            if (typeof socketPath === 'string' && handle.id)
+                return await attachExec({
+                    socketPath,
+                    execId: handle.id,
+                    version: docker.modem.version,
+                    timeoutMs: execStartMs,
+                });
+            let timer;
+            const started = handle.start({ hijack: true, stdin: attachStdin });
+            return await Promise.race([
+                started,
+                new Promise((_, reject) => {
+                    timer = setTimeout(() => {
+                        // A stream that turns up late is closed, not leaked.
+                        started.then((stream) => stream?.destroy?.()).catch(() => {});
+                        reject(Object.assign(new Error('timed out'), { timedOut: true }));
+                    }, execStartMs);
+                    timer.unref?.();
+                }),
+            ]).finally(() => clearTimeout(timer));
+        } catch (error) {
+            if (error?.timedOut) throw new ApiError(504, 'The sandbox did not start the command in time.');
+            throw error;
+        }
+    }
+
+    /** An ended exec's inspect, once Docker has its exit code (it can trail the stream's end). */
+    async function endedExec(handle) {
+        let result = await handle.inspect();
+        for (let attempt = 0; result?.Running === true && attempt < 20; attempt++) {
+            await new Promise((resolve) => setTimeout(resolve, 100));
+            result = await handle.inspect();
+        }
+        return result;
+    }
 
     /** Serializes work on one session (create, start, delete). */
     const locked = async (key, fn) => {
@@ -1750,7 +1926,7 @@ export function createSandboxApi({ docker, config, log = console.log, now = Date
         let stream;
         try {
             handle = await container.exec({
-                Cmd: argv,
+                Cmd: stdin === undefined ? argv : withStdinOfLength(argv, Buffer.byteLength(stdin)),
                 Env: env,
                 User: SANDBOX_USER,
                 WorkingDir: workdir ?? WORK_DIR,
@@ -1760,10 +1936,7 @@ export function createSandboxApi({ docker, config, log = console.log, now = Date
                 Tty: false,
                 Privileged: false,
             });
-            stream = await handle.start({
-                hijack: true,
-                stdin: stdin !== undefined,
-            });
+            stream = await startExec(handle, stdin !== undefined);
         } catch (error) {
             // Never left "running": the run ends as failed, and the caller learns why.
             run.state = 'failed';
@@ -1772,12 +1945,13 @@ export function createSandboxApi({ docker, config, log = console.log, now = Date
             throw error;
         }
         docker.modem.demuxStream(stream, run.stdout, run.stderr);
+        stream.resume?.();
         let settled = false;
         const settle = async () => {
             if (settled) return;
             settled = true;
             try {
-                const result = await handle.inspect();
+                const result = await endedExec(handle);
                 run.exitCode = result?.ExitCode ?? undefined;
             } catch {
                 run.exitCode = undefined;
@@ -1789,10 +1963,9 @@ export function createSandboxApi({ docker, config, log = console.log, now = Date
         stream.on('end', settle);
         stream.on('close', settle);
         stream.on('error', settle);
-        if (stdin !== undefined) {
-            stream.write(stdin);
-            stream.end();
-        }
+        // Never ended: the command's stdin ends after exactly these bytes
+        // (withStdinOfLength), and the stream when the command exits.
+        if (stdin !== undefined) stream.write(stdin);
         await waitFor(run, wait);
         return { status: run.state === 'running' ? 202 : 200, body: view(run) };
     }
@@ -1878,11 +2051,9 @@ export function createSandboxApi({ docker, config, log = console.log, now = Date
                     Tty: false,
                     Privileged: false,
                 });
-                stream = await handle.start({
-                    hijack: true,
-                    stdin: true,
-                });
+                stream = await startExec(handle, true);
             } catch (error) {
+                if (error instanceof ApiError) throw error;
                 throw new ApiError(
                     503,
                     `Could not start the session host: ${String(error?.message ?? error).slice(0, 200)}`,
@@ -1893,6 +2064,7 @@ export function createSandboxApi({ docker, config, log = console.log, now = Date
             const stdout = new Tail(8 * 1024 * 1024);
             const stderr = new Tail(64 * 1024);
             docker.modem.demuxStream(stream, stdout, stderr);
+            stream.resume?.();
             let hostPid;
             try {
                 const result = await handle.inspect();
