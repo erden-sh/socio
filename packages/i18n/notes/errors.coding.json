@@ -17,5 +17,7 @@
     "control_refused": "A coding session’s transcript controls (interrupt, steer, roll back, fork): one was refused for a reason with no words of its own; the server's English names it, and this is the generic text other languages show.",
     "network_over_limit": "Admin setting for one person's coding sandboxes on their own Claude subscription: the admin listed more internet hosts than allowed. {{max}}: the most hosts allowed.",
     "network_pattern_invalid": "Admin setting for one person's coding sandboxes on their own Claude subscription: one entry isn't a host name (example.com), a domain wildcard (*.example.com) or * (everything). Keep \"*.domain\" and \"*\" as they are. {{pattern}}: the entry as typed; don't translate it.",
-    "network_invalid": "Admin setting for one person's coding sandboxes on their own Claude subscription: the app sent the host list in a form the server couldn't read. Keep \"*.domain\" and \"*\" as they are."
+    "network_invalid": "Admin setting for one person's coding sandboxes on their own Claude subscription: the app sent the host list in a form the server couldn't read. Keep \"*.domain\" and \"*\" as they are.",
+    "network_too_long": "Admin setting for one person's coding sandboxes on their own Claude subscription: the host list is too long to fit in the sandbox's signed network pass. Keep \"*.domain\" as it is.",
+    "subscription_off": "An admin opened a setting for coding on a person's own Claude subscription, but the server has that feature turned off. Keep \"Claude\" as it is."
 }

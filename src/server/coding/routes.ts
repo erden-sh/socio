@@ -58,10 +58,19 @@ export function sessionRoutes(parts: SessionRoutesParts) {
     app.use('/sandbox', requireAdmin);
     app.use('/subscription-network/*', gate);
     app.use('/subscription-network/*', requireAdmin);
+    // Dark like the sessions themselves: nothing answers while
+    // CODING_CLAUDE_SUBSCRIPTION is off.
+    const subscriptionOff = () =>
+        errorBody('Coding on a person’s own Claude subscription isn’t turned on here.', 'coding.subscription_off');
     app.get('/subscription-network/:personId', (c) =>
-        c.json(parts.sessions().subscriptionNetwork.view(c.req.param('personId'))),
+        parts.sessions().subscriptionOn
+            ? c.json(parts.sessions().subscriptionNetwork.view(c.req.param('personId')))
+            : c.json(subscriptionOff(), 404),
     );
     app.put('/subscription-network/:personId', async (c) => {
+        if (!parts.sessions().subscriptionOn) {
+            return c.json(subscriptionOff(), 404);
+        }
         const body: unknown = await c.req.json().catch(() => null);
         try {
             return c.json(

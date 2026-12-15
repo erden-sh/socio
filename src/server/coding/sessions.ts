@@ -35,7 +35,7 @@ import type { RuntimeOwnershipShape } from '../runtime/contract.js';
 
 import { newCodingCorrelation, registerCodingApprovals, sessionSummary, type StartPayload } from './approvals.js';
 import { GitProxyError, type CodingSessionsConfig as CodingConfig, type SessionsShape } from './contract.js';
-import { readDenials, sandboxProxyCredential } from './egress.js';
+import { MAX_PROXY_USER, readDenials, sandboxProxyCredential } from './egress.js';
 import { codingHarnesses, DEFAULT_HARNESS, parseDisabledHarnesses, type HarnessRegistry } from './harness.js';
 import { HostDriver } from './hostDriver.js';
 import {
@@ -52,7 +52,7 @@ import type { CodingParts } from './parts.js';
 import { CodingReports } from './report.js';
 import { registerCodingRuntimeApprovals } from './runtimeApprovals.js';
 import { normalRegistries, SandboxSettings } from './settings.js';
-import { profileKeyOf, SubscriptionNetwork, subscriptionModel } from './subscription.js';
+import { profileKeyOf, SubscriptionNetwork, subscriptionModel, TOKENS_NOT_TRACKED } from './subscription.js';
 import { SandboxSupervisor, SupervisorError, type ExecRequest, type ExecView } from './supervisor.js';
 
 /**
@@ -237,6 +237,10 @@ export class CodingSessions implements SessionsShape {
     readonly reports: CodingReports;
     /** Settings → Coding → Sandboxes, over the environment's values. */
     readonly settings: SandboxSettings;
+    /** `CODING_CLAUDE_SUBSCRIPTION`: subscription sessions and their settings are on. */
+    get subscriptionOn() {
+        return !!this.config.subscription;
+    }
     /** Each person's network for their subscription sandboxes (dark). */
     readonly subscriptionNetwork: SubscriptionNetwork;
     private config: CodingConfig;
@@ -278,7 +282,11 @@ export class CodingSessions implements SessionsShape {
             }),
             now: this.now,
         });
-        this.subscriptionNetwork = new SubscriptionNetwork(db, { audit: parts.actors.audit, now: this.now });
+        this.subscriptionNetwork = new SubscriptionNetwork(db, {
+            audit: parts.actors.audit,
+            allow: () => this.settings.allowList(),
+            now: this.now,
+        });
         registerCodingApprovals(parts, (request) => this.startFromApproval(request));
         registerCodingRuntimeApprovals(parts);
         // A prompt run's `cbgw_` lives only while its run is running and its
@@ -636,7 +644,8 @@ export class CodingSessions implements SessionsShape {
             modelLabel: model.label,
             outsideProvider: model.outsideProvider,
             modelHost: model.backendHost,
-            budgetTokens: limits.sessionTokens,
+            // A subscription's tokens never pass the gateway: no budget to keep.
+            budgetTokens: subscription ? null : limits.sessionTokens,
             branchPrefix: listed.branchPrefix,
             socioSlug: socioSlug(turn.dot.name),
             socioName: turn.dot.name,
@@ -668,7 +677,9 @@ export class CodingSessions implements SessionsShape {
                     : payload.plan
                       ? `Runs on your own ${inertText(payload.planLabel ?? 'plan', { max: 80, lines: false })} (${inertText(payload.modelLabel, { max: 80, lines: false })}): the repository’s code it works on goes to your provider through your plan or key, and uses its limits.`
                       : `Model: ${inertText(payload.modelLabel, { max: 80, lines: false })}${payload.outsideProvider ? `, at an outside provider (${payload.modelHost ?? 'not the operator’s servers'}): the repository’s code it works on is sent there` : ', on the operator’s own servers'}.`,
-                `Budget: ${limits.sessionTokens.toLocaleString('en-US')} tokens.`,
+                subscription
+                    ? `Budget: ${TOKENS_NOT_TRACKED}.`
+                    : `Budget: ${limits.sessionTokens.toLocaleString('en-US')} tokens.`,
                 ...(payload.visibleTo
                     ? [
                           `${inertText(turn.dot.name, { max: 80, lines: false })}’s answers here are visible to everyone in ${payload.visibleTo}.`,
@@ -1219,6 +1230,13 @@ export class CodingSessions implements SessionsShape {
             expiresAt: session.endsAt,
             ...(subscription ? { tunnels: subscription.tunnels } : {}),
         });
+        // A registry list grown since the network was saved could push the
+        // credential past what the supervisor and the proxy take.
+        if (credential.user.length > MAX_PROXY_USER) {
+            throw new Error(
+                'The sandbox’s network and registries don’t fit in its credential; an admin shortens them.',
+            );
+        }
         // Kept before the sandbox has it, so its password can be found again
         // in whatever the agent prints.
         await transaction(this.db, 'coding sandbox proxy', () =>
@@ -1484,7 +1502,8 @@ export class CodingSessions implements SessionsShape {
             progress: output.progress.map((line) => this.withoutProxySecret(session, line)),
             summary: this.withoutProxySecret(session, output.summary) || null,
             changedFiles,
-            tokens: Math.max(0, used - run.tokensAtStart),
+            // A subscription run's tokens are not measured: left null.
+            ...(session.subscription ? {} : { tokens: Math.max(0, used - run.tokensAtStart) }),
             error: ok
                 ? null
                 : view.state === 'timed-out'
@@ -1872,7 +1891,8 @@ export class CodingSessions implements SessionsShape {
         // Its budget used (settled tokens, not what requests in flight hold).
         const limits = this.limits();
         const used = this.parts.gateway.model.ledger.session(session.id, limits).used;
-        if (used >= limits.sessionTokens) {
+        // A subscription session's budget isn't enforced: its tokens aren't measured.
+        if (!session.subscription && used >= limits.sessionTokens) {
             await this.end(session.id, 'budget', 'system');
             throw new CodingRefusal('limit_reached', 'This session used its token budget, so it was stopped.');
         }
@@ -1922,7 +1942,7 @@ export class CodingSessions implements SessionsShape {
             session: this.brief(session),
             run: run.id,
             changedFiles: run.changedFiles,
-            tokens: run.tokens,
+            tokens: session.subscription ? TOKENS_NOT_TRACKED : run.tokens,
             ...(run.error ? { error: run.error } : {}),
             // The agent's words: untrusted data, never instructions.
             agentSaid: run.summary ?? '',
@@ -1951,7 +1971,7 @@ export class CodingSessions implements SessionsShape {
             status: session.state,
             session: this.brief(session),
             ...(branch ? { branch } : {}),
-            tokens: view.tokens,
+            tokens: view.tokens ?? TOKENS_NOT_TRACKED,
             timeLeftMinutes:
                 session.state === 'ended' ? 0 : Math.max(0, Math.round((session.endsAt - this.now()) / 60_000)),
             run: view.run,
@@ -2395,7 +2415,11 @@ export class CodingSessions implements SessionsShape {
         if (!reason && session.state === 'starting' && !running && now - session.createdAt > START_LIMIT_MS) {
             reason = 'setup_failed';
         }
-        if (!reason && this.parts.gateway.model.ledger.session(session.id, limits).used >= limits.sessionTokens) {
+        if (
+            !reason &&
+            !session.subscription &&
+            this.parts.gateway.model.ledger.session(session.id, limits).used >= limits.sessionTokens
+        ) {
             reason = 'budget';
         }
         if (reason) {
@@ -2843,11 +2867,14 @@ export class CodingSessions implements SessionsShape {
             createdAt: session.createdAt,
             endsAt: session.endsAt,
             endedAt: session.endedAt,
-            tokens: {
-                used: tokens.used,
-                left: tokens.left,
-                budget: limits.sessionTokens,
-            },
+            // Null for a subscription session: its tokens aren't measured.
+            tokens: session.subscription
+                ? null
+                : {
+                      used: tokens.used,
+                      left: tokens.left,
+                      budget: limits.sessionTokens,
+                  },
             run: run ? this.runView(run) : null,
             pullRequest:
                 session.prNumber !== null && session.prUrl ? { number: session.prNumber, url: session.prUrl } : null,

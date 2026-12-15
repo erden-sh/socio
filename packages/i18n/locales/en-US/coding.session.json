@@ -76,5 +76,6 @@
         "bytes": "{{request, number}}→{{response, number}} bytes",
         "request-hash": "req {{hash}}",
         "response-hash": "res {{hash}}"
-    }
+    },
+    "tokens-not-tracked": "Not tracked: runs on your own Claude plan"
 }

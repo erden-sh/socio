@@ -170,6 +170,14 @@ it('shows the session card: repository, branch, model, state, tokens, progress a
     expect(section.querySelector('[aria-live="polite"]')).not.toBeNull();
 });
 
+it('shows tokens and budget as not tracked for a session on the person’s own Claude plan', async () => {
+    act(() => root.render(<CodingStartBody card={{ ...card, budgetTokens: null }} />));
+    expect(host.textContent).toContain('Not tracked: runs on your own Claude plan');
+    vi.mocked(api).mockResolvedValue(view({ tokens: null }));
+    await act(async () => root.render(<CodingSessionPanel id="sess-1" />));
+    expect(host.querySelector('section')!.textContent).toContain('Not tracked: runs on your own Claude plan');
+});
+
 it('shows the agent’s final message as plain text, and why a session ended', async () => {
     vi.mocked(api).mockResolvedValue(
         view({

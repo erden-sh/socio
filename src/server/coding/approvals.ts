@@ -34,7 +34,8 @@ export interface StartPayload {
     modelLabel: string;
     outsideProvider: boolean;
     modelHost: string | null;
-    budgetTokens: number;
+    /** Null for a subscription session: its tokens aren't measured. */
+    budgetTokens: number | null;
     branchPrefix: string;
     socioSlug: string;
     socioName: string;

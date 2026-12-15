@@ -11,6 +11,13 @@ import { deriveKey, egressCredentialKey, signEgressCredential } from '@socio/fou
  * diagnostics listener.
  */
 
+/**
+ * The longest proxy user name (the credential's encoded claims) the
+ * supervisor (`parseStartRequest`) and the proxy (`verifyEgressCredential`)
+ * take.
+ */
+export const MAX_PROXY_USER = 4096;
+
 /** The proxy credential for one sandbox (`POST /sandboxes/:id/start`). */
 export function sandboxProxyCredential(
     egressSecret: string,

@@ -146,6 +146,7 @@ export interface EnglishResources {
                 lead: '{{socio}} wants to work on {{repository}} for you for {{duration}}.';
                 budget: '{{tokens}} tokens';
                 plan: 'This session runs on your own {{plan}} plan, and uses your plan’s limits.';
+                'budget-not-tracked': 'Not tracked: runs on your own Claude plan';
             };
             runtime: {
                 lead: '{{socio}} asks for a {{kind}} in {{repository}}.';
@@ -3443,6 +3444,7 @@ export interface EnglishResources {
         visible: '{{socio}}’s answers here are visible to everyone in {{room}}.';
         says: '{{socio}} says:';
         runtime: '{{socio}} asks: {{kind}} on {{repository}}';
+        'budget-not-tracked': 'Not tracked: runs on your own Claude plan';
     };
     'coding.computer': {
         'load-failed': 'The coding sessions couldn’t be loaded.';
@@ -3607,6 +3609,7 @@ export interface EnglishResources {
             'request-hash': 'req {{hash}}';
             'response-hash': 'res {{hash}}';
         };
+        'tokens-not-tracked': 'Not tracked: runs on your own Claude plan';
     };
     'coding.settings': {
         loading: 'Loading…';
@@ -5183,6 +5186,8 @@ export interface EnglishResources {
         network_over_limit: 'List at most {{max, number}} hosts.';
         network_pattern_invalid: 'Not a host name, *.domain or *: {{pattern}}.';
         network_invalid: 'Give the hosts as names, *.domain or *, one space apart.';
+        network_too_long: 'These hosts don’t fit in a sandbox’s credential: list fewer, or use *.domain patterns.';
+        subscription_off: 'Coding on a person’s own Claude subscription isn’t turned on here.';
     };
     'errors.common': {
         already_left: 'You have already left this workspace.';

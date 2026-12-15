@@ -1,4 +1,4 @@
-import { createHmac } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 
 import { transaction } from '@socio/data/open';
@@ -8,6 +8,7 @@ import type { ErrorParams } from '@socio/shared/api-error';
 import { isTunnelPattern } from '../../coding-egress/tunnels.js';
 import type { ActorAuditShape } from '../actors/contract.js';
 
+import { MAX_PROXY_USER, sandboxProxyCredential } from './egress.js';
 import { SubscriptionNetworkRows } from './infra/rows.js';
 
 /**
@@ -51,6 +52,13 @@ export function subscriptionModel(key: string | undefined): string | undefined {
     return (SUBSCRIPTION_MODELS as readonly string[]).includes(alias) ? alias : '';
 }
 
+/**
+ * What a subscription session shows for its tokens and budget: the model
+ * gateway's ledger never sees its traffic, so neither is measured nor
+ * enforced (usage from Claude Code's export comes later).
+ */
+export const TOKENS_NOT_TRACKED = 'not tracked: runs on the person’s own Claude plan';
+
 /** At most this many patterns in one person's network setting. */
 export const MAX_TUNNELS = 50;
 
@@ -87,6 +95,23 @@ export function normalTunnels(raw: string): string {
     return patterns.includes('*') ? '*' : patterns.join(' ');
 }
 
+/**
+ * Whether a credential carrying these tunnels, with the registries'
+ * `allow` entries and the longest session id, subnet and end a session can
+ * have, still fits the supervisor's and the proxy's limit. The key doesn't
+ * change the length, so any key does.
+ */
+export function tunnelsFit(tunnels: string[], allow: string[]) {
+    const { user } = sandboxProxyCredential('size-check', {
+        sessionId: randomUUID(),
+        subnet: '255.255.255.255/32',
+        allow,
+        expiresAt: 9_999_999_999_999,
+        tunnels,
+    });
+    return user.length <= MAX_PROXY_USER;
+}
+
 /** A refused change to a person's network setting (`coding.<reason>`). */
 export class SubscriptionNetworkError extends Error {
     constructor(
@@ -118,7 +143,12 @@ export class SubscriptionNetwork {
     private rows: SubscriptionNetworkRows;
     constructor(
         private db: DatabaseSync,
-        private options: { audit: ActorAuditShape; now?: () => number },
+        private options: {
+            audit: ActorAuditShape;
+            /** The registries' `allow` entries a new sandbox's credential carries. */
+            allow: () => string[];
+            now?: () => number;
+        },
     ) {
         this.rows = new SubscriptionNetworkRows(db);
     }
@@ -158,6 +188,14 @@ export class SubscriptionNetwork {
             value = null;
         } else if (typeof body.tunnels === 'string' && body.tunnels.length <= 8000) {
             value = normalTunnels(body.tunnels);
+            // Every pattern goes into the sandbox's proxy credential, which has
+            // a size limit: a list that can't fit would stop every session.
+            if (!tunnelsFit(value.split(' ').filter(Boolean), this.options.allow())) {
+                throw new SubscriptionNetworkError(
+                    'These hosts don’t fit in a sandbox’s credential: list fewer, or use *.domain patterns.',
+                    'coding.network_too_long',
+                );
+            }
         } else {
             throw new SubscriptionNetworkError(
                 'Give the hosts as names, *.domain or *, one space apart.',
