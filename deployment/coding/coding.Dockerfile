@@ -138,7 +138,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 # dependencies — the app image ships compiled JS and does not need it.
 # BuildKit cache mounts (CB-330) persist the pnpm store + corepack + tsc's
 # buildInfo across builds. Requires the BuildKit builder.
-FROM node:26.13.0-bookworm-slim@sha256:bc0a2afd3b74ce12222fc8bab99271e66257f021078f5f4a5d687a77d280c1d9 AS host-build
+FROM node:26.13.1-bookworm-slim@sha256:0042e17d232a87a2cd485be1da7900fca4d10a4ad11b29e9285da1d2e54798c9 AS host-build
 ENV DO_NOT_TRACK=1 SCARF_ANALYTICS=false COREPACK_HOME=/opt/corepack COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
@@ -176,7 +176,7 @@ RUN --mount=type=cache,target=/app/.tsbuildinfo \
 # sibling, which avoids touching pnpm's symlinked node_modules structure
 # (merging into it with `cp` fails: pnpm may already symlink node_modules/tsx,
 # and `cp -a src dst` then copies *into* the symlink rather than replacing it).
-FROM node:26.13.0-bookworm-slim@sha256:bc0a2afd3b74ce12222fc8bab99271e66257f021078f5f4a5d687a77d280c1d9 AS host-deps
+FROM node:26.13.1-bookworm-slim@sha256:0042e17d232a87a2cd485be1da7900fca4d10a4ad11b29e9285da1d2e54798c9 AS host-deps
 ENV DO_NOT_TRACK=1 SCARF_ANALYTICS=false COREPACK_HOME=/opt/corepack COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
@@ -201,13 +201,13 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
 # ESM import; it does NOT use NODE_PATH). The build and run platforms match
 # (each architecture builds natively, on the same Debian base), so
 # @esbuild's platform binary is correct.
-FROM node:26.13.0-bookworm-slim@sha256:bc0a2afd3b74ce12222fc8bab99271e66257f021078f5f4a5d687a77d280c1d9 AS tsx-deps
+FROM node:26.13.1-bookworm-slim@sha256:0042e17d232a87a2cd485be1da7900fca4d10a4ad11b29e9285da1d2e54798c9 AS tsx-deps
 RUN mkdir -p /opt/tsx && printf '{"name":"tsx","private":true}\n' > /opt/tsx/package.json \
  && cd /opt/tsx && npm install --no-save tsx@4.23.15 \
  && test -f /opt/tsx/node_modules/tsx/dist/loader.mjs
 
 # Node is the project's pinned LTS, by digest (tests/ci-workflow.test.ts).
-FROM node:26.13.0-bookworm-slim@sha256:bc0a2afd3b74ce12222fc8bab99271e66257f021078f5f4a5d687a77d280c1d9
+FROM node:26.13.1-bookworm-slim@sha256:0042e17d232a87a2cd485be1da7900fca4d10a4ad11b29e9285da1d2e54798c9
 ARG OPENCODE_VERSION=2.2.0
 ARG OPENCODE_SHA256=
 ARG OPENCODE_URL=https://github.com/anomalyco/opencode/releases/download/v${OPENCODE_VERSION}/opencode-linux-x64.tar.gz

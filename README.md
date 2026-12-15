@@ -34,7 +34,7 @@ Socio, Socio.sh, Erden, and Erden.sh are trademarks of Ingenio Ventures Inc. The
 
 ## Development
 
-You need Node 26.13.0 (in `.nvmrc`) and pnpm 10.15.0 (`corepack enable pnpm`), and an OpenAI-compatible model server.
+You need Node 26.13.1 (in `.nvmrc`) and pnpm 10.15.0 (`corepack enable pnpm`), and an OpenAI-compatible model server.
 
 ```sh
 pnpm install --frozen-lockfile

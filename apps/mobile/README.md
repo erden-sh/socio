@@ -85,7 +85,7 @@ iPhone on Wi-Fi reaches Metro at the LAN or tailnet address; preview and product
 
 ### On a Mac
 
-iOS builds need Node 26.13.0, pnpm 10.15, a current Ruby with CocoaPods, Xcode and a simulator runtime.
+iOS builds need Node 26.13.1, pnpm 10.15, a current Ruby with CocoaPods, Xcode and a simulator runtime.
 Export `COCOAPODS_DISABLE_STATS=true` too, so `pod install` (which prebuild runs) sends CocoaPods no
 statistics. A simulator build needs no signing; `modules/socio-device/README.md` has the commands for a
 headless one. A phone needs Ingenio Ventures' signing or a Personal Team.
