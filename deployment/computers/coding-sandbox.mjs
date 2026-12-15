@@ -28,6 +28,16 @@ export const PROXY_PORT = 3128;
 /** No resolver answers here: outside names can't resolve. */
 export const SANDBOX_DNS = ['127.0.0.1'];
 export const SANDBOX_TOOLS = '/usr/local/lib/socio';
+/**
+ * Subscription sandboxes (Claude Code on its user's own Claude
+ * subscription): the user's Claude Code profile volume, which holds the
+ * sign-in Anthropic's flow writes and which nothing of Socio's reads; the
+ * user's raw-body export volume; and the managed settings, a root-owned host
+ * file mounted read-only.
+ */
+export const CLAUDE_PROFILE_DIR = '/var/lib/claude/profile';
+export const CLAUDE_CAPTURE_DIR = '/var/lib/claude/capture';
+export const CLAUDE_MANAGED_SETTINGS = '/etc/claude-code/managed-settings.json';
 
 /** Labels on everything this creates; not OpenBot's, so no computer listing shows it. */
 export const LABELS = {
@@ -38,12 +48,17 @@ export const LABELS = {
     cpus: 'socio.coding.cpus',
     memory: 'socio.coding.memory',
     pids: 'socio.coding.pids',
+    profile: 'socio.coding.profile',
 };
 /** The coding egress proxy's container carries `socio.coding-egress=<namespace>`. */
 export const EGRESS_LABEL = 'socio.coding-egress';
 
 const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const VOLUME_KEY = /^[a-f0-9]{64}$/;
+/** A user's opaque profile key (Socio derives it; never a user id or name). */
+const PROFILE_KEY = /^[a-f0-9]{64}$/;
+/** An absolute host path to a `.json` file, no `..` segments. */
+const HOST_JSON_PATH = /^\/(?:[A-Za-z0-9._-]+\/)*[A-Za-z0-9._-]+\.json$/;
 const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 /**
  * A pinned image only: `name@sha256:<64 hex>` (a repository digest, with an
@@ -127,6 +142,7 @@ export function sandboxConfig(env, namespace) {
     if (runtime !== undefined && !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(runtime))
         reasons.push('COMPUTER_RUNTIME is not a runtime name');
     return {
+        subscription: subscriptionConfig(env, runtime),
         enabled: reasons.length === 0,
         reason: reasons.join('; ') || undefined,
         namespace,
@@ -138,14 +154,45 @@ export function sandboxConfig(env, namespace) {
     };
 }
 
+/**
+ * Subscription sandboxes, off unless `CODING_CLAUDE_SUBSCRIPTION=on`. They
+ * need the managed settings file on the host (`CODING_CLAUDE_MANAGED_SETTINGS`,
+ * an absolute path, root-owned; deployment/coding/claude-managed-settings.json)
+ * and gVisor (`COMPUTER_RUNTIME=runsc`): their network can reach more than
+ * the gateway, so the kernel boundary is not optional for them.
+ */
+export function subscriptionConfig(env, runtime) {
+    const setting = env.CODING_CLAUDE_SUBSCRIPTION?.trim() || 'off';
+    const reasons = [];
+    if (setting !== 'on')
+        reasons.push(
+            setting === 'off' ? 'CODING_CLAUDE_SUBSCRIPTION is off' : 'CODING_CLAUDE_SUBSCRIPTION must be on or off',
+        );
+    const managedSettings = env.CODING_CLAUDE_MANAGED_SETTINGS?.trim() ?? '';
+    if (setting === 'on') {
+        if (!HOST_JSON_PATH.test(managedSettings) || managedSettings.split('/').includes('..'))
+            reasons.push('CODING_CLAUDE_MANAGED_SETTINGS must be an absolute host path to a .json file');
+        if (runtime !== 'runsc') reasons.push('subscription sandboxes need COMPUTER_RUNTIME=runsc (gVisor)');
+    }
+    return { enabled: reasons.length === 0, reason: reasons.join('; ') || undefined, managedSettings };
+}
+
 /** Everything one session's sandbox is named; derived, never accepted. */
-export function sandboxNames(namespace, sessionId, volumeKey) {
+export function sandboxNames(namespace, sessionId, volumeKey, profileKey) {
     return {
         sessionId,
         volumeKey,
         container: `${namespace}-code-${sessionId}`,
         network: `${namespace}-code-${sessionId}`,
         volume: `${namespace}-code-work-${volumeKey}`,
+        // Per user, not per session: the sign-in and the export outlive it.
+        ...(profileKey
+            ? {
+                  profileKey,
+                  profileVolume: `${namespace}-claude-profile-${profileKey}`,
+                  captureVolume: `${namespace}-claude-capture-${profileKey}`,
+              }
+            : {}),
     };
 }
 
@@ -178,8 +225,14 @@ const clamp = (value, min, max, fallback) => {
 
 /** `POST /sandboxes`: a session, a volume key, resource numbers. Nothing else. */
 export function parseCreateRequest(body, config) {
-    const unknown = onlyFields(body, ['sessionId', 'volumeKey', 'cpus', 'memoryBytes', 'pids']);
+    const unknown = onlyFields(body, ['sessionId', 'volumeKey', 'cpus', 'memoryBytes', 'pids', 'profileKey']);
     if (unknown) return fail(unknown);
+    if (body.profileKey !== undefined) {
+        if (typeof body.profileKey !== 'string' || !PROFILE_KEY.test(body.profileKey))
+            return fail('profileKey must be 64 lowercase hex characters.');
+        if (!config.subscription?.enabled)
+            return fail(`Subscription sandboxes are off: ${config.subscription?.reason ?? 'not configured'}.`);
+    }
     if (typeof body.sessionId !== 'string' || !SESSION_ID.test(body.sessionId) || body.sessionId === SELF_TEST)
         return fail('sessionId must be 1–64 letters, digits, "-" or "_".');
     if (typeof body.volumeKey !== 'string' || !VOLUME_KEY.test(body.volumeKey))
@@ -198,6 +251,7 @@ export function parseCreateRequest(body, config) {
             cpus: Math.round(cpus * 100) / 100,
             memoryBytes: Math.floor(memoryBytes),
             pids: Math.floor(pids),
+            ...(body.profileKey !== undefined ? { profileKey: body.profileKey } : {}),
         },
     };
 }
@@ -216,9 +270,14 @@ export function parseStartRequest(body) {
     };
 }
 
-/** The fixed environment of every sandbox: the proxy, managed config paths. */
-export function sandboxEnvironment(proxyUrl) {
+/**
+ * The fixed environment of every sandbox: the proxy, managed config paths.
+ * A subscription sandbox also names its profile volume as Claude Code's
+ * config folder; the managed settings file does the rest.
+ */
+export function sandboxEnvironment(proxyUrl, subscription = false) {
     return [
+        ...(subscription ? [`CLAUDE_CONFIG_DIR=${CLAUDE_PROFILE_DIR}`] : []),
         // libcurl (git) reads only the lowercase http_proxy for http URLs.
         `HTTP_PROXY=${proxyUrl}`,
         `HTTPS_PROXY=${proxyUrl}`,
@@ -277,6 +336,7 @@ export function networkSpec(config, names, subnet, resources) {
             [LABELS.cpus]: String(resources.cpus),
             [LABELS.memory]: String(resources.memoryBytes),
             [LABELS.pids]: String(resources.pids),
+            ...(names.profileKey ? { [LABELS.profile]: names.profileKey } : {}),
         },
     };
 }
@@ -295,11 +355,12 @@ export function containerSpec(config, names, resources, proxy, command) {
         Hostname: 'sandbox',
         Entrypoint: command ? command.slice(0, 1) : ['sleep'],
         Cmd: command ? command.slice(1) : ['infinity'],
-        Env: sandboxEnvironment(proxyUrl),
+        Env: sandboxEnvironment(proxyUrl, Boolean(names.profileKey)),
         Labels: {
             ...ownLabels(config),
             [LABELS.session]: names.sessionId,
             [LABELS.volume]: names.volumeKey,
+            ...(names.profileKey ? { [LABELS.profile]: names.profileKey } : {}),
         },
         ExposedPorts: {},
         StopTimeout: 5,
@@ -312,6 +373,7 @@ export function containerSpec(config, names, resources, proxy, command) {
                     Target: WORK_DIR,
                     ReadOnly: false,
                 },
+                ...(names.profileKey ? subscriptionMounts(config, names) : []),
             ],
             Tmpfs: {
                 '/tmp': 'rw,nosuid,nodev,size=1073741824,mode=1777',
@@ -346,6 +408,22 @@ export function containerSpec(config, names, resources, proxy, command) {
             ...(config.runtime ? { Runtime: config.runtime } : {}),
         },
     };
+}
+
+/**
+ * A subscription sandbox's mounts: that user's own two named volumes and
+ * the managed settings file, read-only. The only host path any sandbox gets:
+ * never a host folder for users' work or data. Letting users mount specific
+ * host folders may be added later (owner pinned it). The settings file is
+ * mounted rather than baked into the image because, baked in, it would also
+ * pin API-key sandboxes to api.anthropic.com instead of the gateway.
+ */
+function subscriptionMounts(config, names) {
+    return [
+        { Type: 'volume', Source: names.profileVolume, Target: CLAUDE_PROFILE_DIR, ReadOnly: false },
+        { Type: 'volume', Source: names.captureVolume, Target: CLAUDE_CAPTURE_DIR, ReadOnly: false },
+        { Type: 'bind', Source: config.subscription.managedSettings, Target: CLAUDE_MANAGED_SETTINGS, ReadOnly: true },
+    ];
 }
 
 const same = (left, right) => JSON.stringify(left ?? null) === JSON.stringify(right ?? null);
@@ -437,12 +515,28 @@ export function specMismatches(info, expected, imageId, imageEnv = []) {
     check(host.OomKillDisable !== true, 'HostConfig.OomKillDisable');
     check(!host.CgroupParent, 'HostConfig.CgroupParent');
     const mounts = info?.Mounts ?? [];
+    // Exactly the spec's volumes, and a bind only where the spec has one
+    // (a subscription sandbox's managed settings), read-only.
+    const wantVolumes = want.Mounts.filter((mount) => mount.Type === 'volume');
+    const wantBinds = want.Mounts.filter((mount) => mount.Type === 'bind');
     check(
-        mounts.every((mount) => mount.Type === 'volume' || mount.Type === 'tmpfs') &&
-            mounts.filter((mount) => mount.Type === 'volume').length === 1 &&
-            mounts.some(
-                (mount) =>
-                    mount.Type === 'volume' && mount.Name === want.Mounts[0].Source && mount.Destination === WORK_DIR,
+        mounts.every((mount) => ['volume', 'tmpfs', 'bind'].includes(mount.Type)) &&
+            mounts.filter((mount) => mount.Type === 'volume').length === wantVolumes.length &&
+            wantVolumes.every((want) =>
+                mounts.some(
+                    (mount) =>
+                        mount.Type === 'volume' && mount.Name === want.Source && mount.Destination === want.Target,
+                ),
+            ) &&
+            mounts.filter((mount) => mount.Type === 'bind').length === wantBinds.length &&
+            wantBinds.every((want) =>
+                mounts.some(
+                    (mount) =>
+                        mount.Type === 'bind' &&
+                        mount.Source === want.Source &&
+                        mount.Destination === want.Target &&
+                        mount.RW === false,
+                ),
             ),
         'Mounts',
     );
@@ -673,6 +767,32 @@ function grokEnv() {
     return [`GROK_HOME=${GROK_HOME}`, 'GROK_DISABLE_AUTOUPDATER=1', 'GROK_MEMORY=0', 'GROK_FEEDBACK_ENABLED=false'];
 }
 
+/**
+ * Claude Code in a subscription sandbox: the same headless run as the
+ * gateway route, but signed in to its user's own Claude account (the
+ * profile volume, CLAUDE_CONFIG_DIR) and talking to Anthropic directly. No
+ * token passes through Socio, so no with-token and no gateway environment;
+ * the managed settings file pins the API address and the export.
+ */
+function subscriptionClaudeRun(p) {
+    return {
+        argv: [
+            'claude',
+            '-p',
+            '--output-format',
+            'stream-json',
+            '--verbose',
+            '--model',
+            p.model,
+            '--permission-mode',
+            'bypassPermissions',
+            '--strict-mcp-config',
+            ...(p.session ? ['--resume', p.session] : []),
+        ],
+        env: [],
+    };
+}
+
 /** One harness's argv and environment for a checked prompt (`p`). */
 function harnessRun(harness, p) {
     if (harness === 'codex') {
@@ -809,7 +929,7 @@ const KINDS = ['token', 'setup', 'prompt', 'status', 'diff', 'changes'];
  * The argv, environment, stdin, time limit and output cap of one exec, or
  * the reason it is refused. `params` holds only the kind's own fields.
  */
-export function execPlan(kind, params, config) {
+export function execPlan(kind, params, config, subscription = false) {
     const wrap = (seconds, argv) => ['timeout', '-k', '10s', `${seconds}s`, ...argv];
     const fields = {
         token: ['token'],
@@ -825,6 +945,7 @@ export function execPlan(kind, params, config) {
     const p = params ?? {};
     switch (kind) {
         case 'token':
+            if (subscription) return fail('A subscription sandbox takes no gateway token.');
             if (!TOKEN.test(p.token ?? '')) return fail('token must be a cbgw_ credential.');
             return {
                 ok: true,
@@ -877,7 +998,8 @@ export function execPlan(kind, params, config) {
             if (p.api !== undefined && p.api !== 'chat' && p.api !== 'responses')
                 return fail('api must be chat or responses.');
             if (p.api !== undefined && harness !== 'opencode') return fail('api is for OpenCode only.');
-            const run = harnessRun(harness, p);
+            if (subscription && harness !== 'claude-code') return fail('A subscription sandbox runs only claude-code.');
+            const run = subscription ? subscriptionClaudeRun(p) : harnessRun(harness, p);
             return {
                 ok: true,
                 value: {
@@ -1105,6 +1227,22 @@ export function createSandboxApi({ docker, config, log = console.log, now = Date
         }
         const info = await docker.getVolume(names.volume).inspect();
         if (!owned(info?.Labels)) throw new ApiError(409, 'The workspace volume name is held by something else.');
+        if (!names.profileKey) return;
+        // A subscription sandbox's per-user volumes: made here, labeled with
+        // the profile key, and never read, copied or removed by the supervisor.
+        for (const name of [names.profileVolume, names.captureVolume]) {
+            try {
+                await docker.createVolume({
+                    Name: name,
+                    Labels: { ...ownLabels(config), [LABELS.profile]: names.profileKey },
+                });
+            } catch (error) {
+                if (statusOf(error) !== 409) throw error;
+            }
+            const volume = await docker.getVolume(name).inspect();
+            if (!owned(volume?.Labels) || volume.Labels?.[LABELS.profile] !== names.profileKey)
+                throw new ApiError(409, 'The profile volume name is held by something else.');
+        }
     }
 
     async function removeQuietly(fn) {
@@ -1285,13 +1423,15 @@ export function createSandboxApi({ docker, config, log = console.log, now = Date
         if (!parsed.ok) throw new ApiError(400, parsed.reason);
         const request = parsed.value;
         await requireSelfTest();
-        const names = sandboxNames(config.namespace, request.sessionId, request.volumeKey);
+        const names = sandboxNames(config.namespace, request.sessionId, request.volumeKey, request.profileKey);
         return locked(request.sessionId, async () => {
             const proxyId = await egressProxy();
             const existing = await inspectOwned(docker.getNetwork(names.network));
             if (existing) {
                 if (existing.Labels?.[LABELS.volume] !== request.volumeKey)
                     throw new ApiError(409, 'This session already has a sandbox with another workspace.');
+                if (existing.Labels?.[LABELS.profile] !== request.profileKey)
+                    throw new ApiError(409, 'This session already has a sandbox with another profile.');
                 if (await inspectOwned(docker.getContainer(names.container)))
                     throw new ApiError(409, 'This session’s sandbox is already started.');
                 const proxyAddress = String(existing.Containers?.[proxyId]?.IPv4Address ?? '').split('/')[0];
@@ -1338,7 +1478,8 @@ export function createSandboxApi({ docker, config, log = console.log, now = Date
             if (!network) throw new ApiError(404, 'No sandbox network for this session; create it first.');
             const volumeKey = network.Labels?.[LABELS.volume];
             if (!VOLUME_KEY.test(volumeKey ?? '')) throw new ApiError(409, 'The sandbox network has no workspace key.');
-            const names = sandboxNames(config.namespace, sessionId, volumeKey);
+            const profileKey = network.Labels?.[LABELS.profile];
+            const names = sandboxNames(config.namespace, sessionId, volumeKey, profileKey);
             if (await inspectOwned(docker.getContainer(names.container)))
                 throw new ApiError(409, 'This session’s sandbox is already started.');
             // The resources were clamped at create; clamp again in case the ceilings fell since.
@@ -1349,10 +1490,11 @@ export function createSandboxApi({ docker, config, log = console.log, now = Date
                     cpus: Number(network.Labels?.[LABELS.cpus]),
                     memoryBytes: Number(network.Labels?.[LABELS.memory]),
                     pids: Number(network.Labels?.[LABELS.pids]),
+                    ...(profileKey !== undefined ? { profileKey } : {}),
                 },
                 config,
             );
-            if (!again.ok) throw new ApiError(409, 'The sandbox network’s labels are not usable.');
+            if (!again.ok) throw new ApiError(409, `The sandbox network’s labels are not usable: ${again.reason}`);
             const proxyId = await egressProxy();
             const proxyAddress = String(network.Containers?.[proxyId]?.IPv4Address ?? '').split('/')[0];
             if (!proxyAddress) throw new ApiError(409, 'The coding egress proxy is not on this sandbox’s network.');
@@ -1498,11 +1640,17 @@ export function createSandboxApi({ docker, config, log = console.log, now = Date
             await waitFor(existing, wait);
             return { status: 200, body: view(existing) };
         }
-        const plan = execPlan(body.kind, body.params, config);
+        let plan = execPlan(body.kind, body.params, config);
         if (!plan.ok) throw new ApiError(400, plan.reason);
         const container = docker.getContainer(`${config.namespace}-code-${sessionId}`);
         const info = await inspectOwned(container);
         if (!info) throw new ApiError(404, 'No sandbox for this session.');
+        // A subscription sandbox (its container carries a profile key) runs
+        // only Claude Code on its user's own sign-in.
+        if (info.Config?.Labels?.[LABELS.profile]) {
+            plan = execPlan(body.kind, body.params, config, true);
+            if (!plan.ok) throw new ApiError(400, plan.reason);
+        }
         if (info.State?.Running !== true) throw new ApiError(409, 'The sandbox is not running.');
         const active = [...runs.values()].filter((run) => run.sessionId === sessionId && run.state === 'running');
         if (active.length >= 4) throw new ApiError(429, 'Too many execs are running in this sandbox.');

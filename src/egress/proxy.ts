@@ -44,6 +44,11 @@ export interface EgressTenant {
      * of a coding sandbox is useless elsewhere (CB-239).
      */
     subnet?: string;
+    /**
+     * Targets (`host:port`) beyond `allow` this tenant may tunnel to: a
+     * subscription coding sandbox's host patterns (src/coding-egress/tunnels.ts).
+     */
+    mayTunnel?: (target: string) => boolean;
 }
 
 const ipv4Number = (address: string) => {
@@ -189,9 +194,10 @@ export function egressProxy<T extends EgressTenant = EgressTenant>(options: {
             }
             allowed = identified.tenant!.allow;
         }
-        // No tunnels at all (the coding egress proxy): a tunnel to an
-        // allowed registry would carry a publish as well.
-        if (options.connect === false || !match || !allowed.has(target)) {
+        // No tunnels at all (the coding egress proxy, unless it serves
+        // subscription sandboxes): a tunnel to an allowed registry would
+        // carry a publish as well.
+        if (options.connect === false || !match || !(allowed.has(target) || tenant?.mayTunnel?.(target) === true)) {
             log(`${name}: denied CONNECT ${shown(target)}${who}`);
             options.onDenied?.(shown(target), tenant);
             client.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');

@@ -30,6 +30,7 @@ import {
     registryVirtualHost,
     type CodingRegistry,
 } from './registries.js';
+import { tunnelPolicy } from './tunnels.js';
 
 /**
  * The coding egress proxy (CB-239): a coding sandbox's only way out. A
@@ -45,7 +46,10 @@ import {
  *   only), with only a short list of request headers passed on, so a pasted
  *   token authenticates nothing and nothing can be published; links to the
  *   registries in JSON and HTML answers are rewritten to the virtual hosts.
- * - CONNECT: refused for every host. Everything else: 403, logged as the
+ * - CONNECT: refused for every host, except with `tunnels` on (subscription
+ *   sandboxes, `CODING_EGRESS_TUNNELS=on`) for a credential that carries a
+ *   `tunnels` list: HTTPS to Anthropic's hosts and the listed ones, port 443,
+ *   public addresses only, never intercepted (./tunnels.ts). Everything else: 403, logged as the
  *   sandbox id and `host:port` only, and counted per sandbox and target.
  *
  * Stateless apart from the denial counts and the log sampling, which are
@@ -64,6 +68,7 @@ export interface CodingTenant extends EgressTenant {
 export function codingTenant(
     secret: string,
     now: () => number = Date.now,
+    tunnels = false,
 ): (request: IncomingMessage) => CodingTenant | undefined {
     const key = egressCredentialKey(secret);
     return (request) => {
@@ -95,6 +100,7 @@ export function codingTenant(
             subnet: claims.subnet,
             allow: new Set(),
             registries,
+            ...(tunnels && claims.tunnels ? { mayTunnel: tunnelPolicy(claims.tunnels) } : {}),
         };
     };
 }
@@ -345,6 +351,11 @@ export interface CodingEgressOptions {
     maxRewriteBytes?: number;
     denials?: DenialLog;
     now?: () => number;
+    /**
+     * `CODING_EGRESS_TUNNELS=on`: credentials with a `tunnels` list may open
+     * HTTPS tunnels (subscription sandboxes). Off by default: no CONNECT.
+     */
+    tunnels?: boolean;
 }
 
 /** The proxy's HTTP server; listen on it (3128 in the stack). */
@@ -551,9 +562,13 @@ export function codingEgressProxy(options: CodingEgressOptions) {
     return egressProxy<CodingTenant>({
         allow: [],
         name: 'coding-egress',
-        connect: false,
+        connect: options.tunnels === true,
+        // Tunnels resolve first and never reach a private address.
+        publicOnly: true,
+        lookup: options.lookup,
+        isPublic: options.isPublic,
         log,
-        tenant: codingTenant(options.secret, now),
+        tenant: codingTenant(options.secret, now, options.tunnels === true),
         onDenied: (target, tenant) => {
             if (tenant) {
                 denials.record(tenant.sandboxId, target);

@@ -30,6 +30,7 @@ import {
     parseCodingRegistries,
     readRegistryEntry,
 } from '../src/coding-egress/registries.js';
+import { ANTHROPIC_HOSTS, isTunnelPattern, tunnelPolicy } from '../src/coding-egress/tunnels.js';
 import { inSubnet } from '../src/egress/proxy.js';
 
 import { LOOPBACK_TLS } from './fixtures/loopback-tls.js';
@@ -205,6 +206,7 @@ function credential(
         allow: string[];
         subnet: string;
         expiresAt: number;
+        tunnels: string[];
     }> = {},
     secret = SECRET,
 ) {
@@ -223,6 +225,7 @@ async function setup(
         isPublic?: boolean;
         now?: () => number;
         maxRewriteBytes?: number;
+        tunnels?: boolean;
     } = {},
 ) {
     const gateway = await fakeGateway();
@@ -243,6 +246,7 @@ async function setup(
         denials,
         ...(options.now ? { now: options.now } : {}),
         ...(options.maxRewriteBytes ? { maxRewriteBytes: options.maxRewriteBytes } : {}),
+        ...(options.tunnels ? { tunnels: true } : {}),
     });
     const port = await listen(server);
     return { gateway, registry, logs, denials, port };
@@ -834,5 +838,90 @@ describe('helpers', () => {
         for (const upstream of ['https://app:4340', 'http://app:4340/prefix', 'nonsense']) {
             expect(() => codingEgressProxy({ secret: SECRET, gatewayUpstream: upstream })).toThrow();
         }
+    });
+});
+
+describe('subscription sandbox tunnels', () => {
+    const connectTo = (port: number, target: string, auth: string) =>
+        raw(port, `CONNECT ${target} HTTP/1.1\r\nHost: ${target}\r\nProxy-Authorization: ${auth}\r\n\r\n`);
+
+    it('opens none while CODING_EGRESS_TUNNELS is off, whatever the credential lists', async () => {
+        const { port, logs } = await setup();
+        const answer = await connectTo(port, 'api.anthropic.com:443', credential({ tunnels: ['*'] }));
+        expect(answer).toMatch(/^HTTP\/1\.1 403 Forbidden/);
+        expect(logs).toContain('coding-egress: denied CONNECT api.anthropic.com:443 for sbx-a1');
+    });
+
+    it('opens none for a credential without a tunnels list (API-key sandboxes)', async () => {
+        const { port } = await setup({ tunnels: true });
+        for (const target of ['api.anthropic.com:443', 'registry.npmjs.org:443', 'gateway.socio.internal:80']) {
+            expect(await connectTo(port, target, credential()), target).toMatch(/^HTTP\/1\.1 403 Forbidden/);
+        }
+    });
+
+    it("allows Anthropic's hosts and the listed ones on 443 only", async () => {
+        // Every name answers a private address here, so no tunnel opens: an
+        // allowed target gets past the policy to the address check
+        // ("not public"), a refused one stops at the policy.
+        const { port, logs } = await setup({ tunnels: true, isPublic: false });
+        const auth = credential({ tunnels: ['*.example.com', 'docs.example.org'] });
+        const allowed = [
+            ...ANTHROPIC_HOSTS.map((host) => `${host}:443`),
+            'pkg.example.com:443',
+            'docs.example.org:443',
+        ];
+        const refused = [
+            'example.com:443',
+            'evil.test:443',
+            'api.anthropic.com:80',
+            'pkg.example.com:22',
+            '127.0.0.1:443',
+        ];
+        for (const target of [...allowed, ...refused]) {
+            expect(await connectTo(port, target, auth), target).toMatch(/^HTTP\/1\.1 403 Forbidden/);
+        }
+        for (const target of allowed) {
+            expect(logs).toContain(`coding-egress: denied CONNECT ${target} for sbx-a1 (not public)`);
+        }
+        for (const target of refused) {
+            expect(logs).toContain(`coding-egress: denied CONNECT ${target} for sbx-a1`);
+        }
+    });
+
+    it('never tunnels to a private address, even with "*"', async () => {
+        const { port, logs } = await setup({ tunnels: true, isPublic: false });
+        const answer = await connectTo(port, 'internal.example.com:443', credential({ tunnels: ['*'] }));
+        expect(answer).toMatch(/^HTTP\/1\.1 403 Forbidden/);
+        expect(logs).toContain('coding-egress: denied CONNECT internal.example.com:443 for sbx-a1 (not public)');
+    });
+
+    it('refuses a tunnel credential used from outside its subnet', async () => {
+        const { port } = await setup({ tunnels: true });
+        const auth = credential({ tunnels: ['*'], subnet: '10.9.0.0/28' });
+        expect(await connectTo(port, 'api.anthropic.com:443', auth)).toMatch(/^HTTP\/1\.1 403 Forbidden/);
+    });
+
+    it('reads host patterns strictly', () => {
+        for (const ok of ['*', '*.example.com', 'example.com', 'a-b.example.co'])
+            expect(isTunnelPattern(ok), ok).toBe(true);
+        for (const bad of [
+            '',
+            '**',
+            '*example.com',
+            'example.com:443',
+            'http://example.com',
+            'ex ample.com',
+            '*.',
+            '.example.com',
+        ])
+            expect(isTunnelPattern(bad), bad).toBe(false);
+        const allows = tunnelPolicy(['*.Example.com', 'not a host', 'docs.example.org']);
+        expect(allows('a.b.example.com:443')).toBe(true);
+        expect(allows('example.com:443')).toBe(false);
+        expect(allows('notexample.com:443')).toBe(false);
+        expect(allows('docs.example.org:443')).toBe(true);
+        expect(allows('claude.ai:443')).toBe(true);
+        expect(allows('claude.ai:8443')).toBe(false);
+        expect(tunnelPolicy(['*'])('10.0.0.1:443')).toBe(false);
     });
 });

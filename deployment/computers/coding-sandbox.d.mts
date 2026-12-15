@@ -10,6 +10,9 @@ export const TOKEN_FILE: '/run/socio/token';
 export const PROXY_PORT: 3128;
 export const SANDBOX_DNS: string[];
 export const SANDBOX_TOOLS: string;
+export const CLAUDE_PROFILE_DIR: '/var/lib/claude/profile';
+export const CLAUDE_CAPTURE_DIR: '/var/lib/claude/capture';
+export const CLAUDE_MANAGED_SETTINGS: '/etc/claude-code/managed-settings.json';
 export const LABELS: {
     owner: string;
     namespace: string;
@@ -18,6 +21,7 @@ export const LABELS: {
     cpus: string;
     memory: string;
     pids: string;
+    profile: string;
 };
 export const EGRESS_LABEL: string;
 
@@ -36,8 +40,17 @@ export interface SandboxConfig {
     image: string;
     runtime?: string;
     mode: string;
+    /** Subscription sandboxes (CODING_CLAUDE_SUBSCRIPTION), off by default. */
+    subscription: SubscriptionConfig;
     pool: { base: number; bits: number } | undefined;
     ceilings: SandboxCeilings;
+}
+
+export interface SubscriptionConfig {
+    enabled: boolean;
+    reason?: string;
+    /** The managed settings file's absolute host path. */
+    managedSettings: string;
 }
 
 export interface SandboxNames {
@@ -46,6 +59,10 @@ export interface SandboxNames {
     container: string;
     network: string;
     volume: string;
+    /** Subscription sandboxes only: the user's profile key and volumes. */
+    profileKey?: string;
+    profileVolume?: string;
+    captureVolume?: string;
 }
 
 export interface SandboxResources {
@@ -62,6 +79,11 @@ export interface CreateSandboxRequest {
     cpus?: number;
     memoryBytes?: number;
     pids?: number;
+    /**
+     * A subscription sandbox: the user's opaque profile key, 64 lowercase
+     * hex characters. Refused unless CODING_CLAUDE_SUBSCRIPTION is on.
+     */
+    profileKey?: string;
 }
 
 /** `POST /sandboxes` answer (201, or 200 when the network already exists). */
@@ -171,7 +193,16 @@ export interface ApiAnswer {
 }
 
 export function sandboxConfig(env: Record<string, string | undefined>, namespace: string): SandboxConfig;
-export function sandboxNames(namespace: string, sessionId: string, volumeKey: string): SandboxNames;
+export function subscriptionConfig(
+    env: Record<string, string | undefined>,
+    runtime: string | undefined,
+): SubscriptionConfig;
+export function sandboxNames(
+    namespace: string,
+    sessionId: string,
+    volumeKey: string,
+    profileKey?: string,
+): SandboxNames;
 export function allocateSubnet(pool: { base: number; bits: number }, used: Set<string>): string | undefined;
 export function parseCreateRequest(
     body: unknown,
@@ -179,13 +210,13 @@ export function parseCreateRequest(
 ):
     | {
           ok: true;
-          value: { sessionId: string; volumeKey: string } & SandboxResources;
+          value: { sessionId: string; volumeKey: string; profileKey?: string } & SandboxResources;
       }
     | { ok: false; reason: string };
 export function parseStartRequest(
     body: unknown,
 ): { ok: true; value: { user: string; password: string } } | { ok: false; reason: string };
-export function sandboxEnvironment(proxyUrl: string): string[];
+export function sandboxEnvironment(proxyUrl: string, subscription?: boolean): string[];
 export function networkSpec(
     config: SandboxConfig,
     names: SandboxNames,
@@ -214,6 +245,8 @@ export function execPlan(
     kind: unknown,
     params: unknown,
     config: SandboxConfig,
+    /** The sandbox is a subscription sandbox: Claude Code only, no gateway token. */
+    subscription?: boolean,
 ):
     | {
           ok: true;

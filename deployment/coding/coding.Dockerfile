@@ -378,6 +378,10 @@ COPY --from=tsx-deps /opt/tsx/node_modules/esbuild /usr/local/lib/socio/node_mod
 COPY --from=tsx-deps /opt/tsx/node_modules/@esbuild /usr/local/lib/socio/node_modules/@esbuild
 # /work is the workspace volume's mount point (a new volume copies this
 # directory's owner); /run/socio is a tmpfs at run time (mode 0700, uid 1000).
+# /var/lib/claude/profile and /var/lib/claude/capture are a subscription
+# sandbox's per-user volumes (its Claude Code profile and the raw-body
+# export), owned by uid 1000 the same way; /etc/claude-code is where the
+# supervisor mounts the managed settings read-only.
 RUN chown -R root:root /etc/socio /etc/gitconfig /usr/local/etc/npmrc /etc/pip.conf /etc/gemini-cli /usr/local/lib/socio \
  && chmod 0644 /etc/socio/opencode.json /etc/gitconfig /usr/local/etc/npmrc /etc/pip.conf /etc/gemini-cli/settings.json \
       /usr/local/lib/socio/egress-probe.mjs \
@@ -385,7 +389,9 @@ RUN chown -R root:root /etc/socio /etc/gitconfig /usr/local/etc/npmrc /etc/pip.c
       /usr/local/lib/socio/grok-socio \
       /usr/local/lib/socio/git-credential-socio /usr/local/lib/socio/setup \
  && test "$(id -u node)" = 1000 \
- && mkdir -p /work /run/socio && chown 1000:1000 /work /run/socio && chmod 0700 /run/socio
+ && mkdir -p /work /run/socio /var/lib/claude/profile /var/lib/claude/capture /etc/claude-code \
+ && chown 1000:1000 /work /run/socio /var/lib/claude/profile /var/lib/claude/capture && chmod 0700 /run/socio \
+ && chmod 0700 /var/lib/claude/profile /var/lib/claude/capture
 # No setuid or setgid binaries: no-new-privileges already stops them; this
 # leaves nothing to stop.
 RUN find / -xdev -perm /6000 -type f -exec chmod a-s {} + \

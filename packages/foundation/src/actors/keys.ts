@@ -136,6 +136,11 @@ export interface EgressCredentialClaims {
     /** The sandbox network's IPv4 subnet in CIDR form, e.g. 172.30.4.0/28. */
     subnet: string;
     expiresAt: number;
+    /**
+     * Subscription sandboxes only: the hosts the sandbox may open HTTPS
+     * tunnels to (exact names, `*.domain` or `*`). Absent: no tunnels at all.
+     */
+    tunnels?: string[];
 }
 
 export function signEgressCredential(key: Buffer, claims: EgressCredentialClaims) {
@@ -148,6 +153,7 @@ export function signEgressCredential(key: Buffer, claims: EgressCredentialClaims
             a: claims.allow,
             n: claims.subnet,
             e: claims.expiresAt,
+            ...(claims.tunnels ? { t: claims.tunnels } : {}),
         }),
     ).toString('base64url');
     return { user, password: mac(key, `egress\n${user}`) };
@@ -171,6 +177,7 @@ export function verifyEgressCredential(
             a?: unknown;
             n?: unknown;
             e?: unknown;
+            t?: unknown;
         };
         if (
             typeof raw.s !== 'string' ||
@@ -179,7 +186,8 @@ export function verifyEgressCredential(
             !raw.a.every((host) => typeof host === 'string') ||
             typeof raw.n !== 'string' ||
             typeof raw.e !== 'number' ||
-            raw.e <= now
+            raw.e <= now ||
+            (raw.t !== undefined && (!Array.isArray(raw.t) || !raw.t.every((host) => typeof host === 'string')))
         ) {
             return undefined;
         }
@@ -188,6 +196,7 @@ export function verifyEgressCredential(
             allow: raw.a as string[],
             subnet: raw.n,
             expiresAt: raw.e,
+            ...(raw.t ? { tunnels: raw.t as string[] } : {}),
         };
     } catch {
         return undefined;
