@@ -915,7 +915,7 @@ describe('subscription sandbox tunnels', () => {
     it('opens a tunnel that carries bytes both ways and nothing of the proxy credential', async () => {
         const received: Buffer[] = [];
         const upstream = createNetServer((socket) => {
-            socket.on('data', (data) => {
+            socket.on('data', (data: Buffer) => {
                 received.push(data);
                 socket.write(Buffer.concat([Buffer.from('echo:'), data]));
             });
@@ -930,7 +930,7 @@ describe('subscription sandbox tunnels', () => {
             cleanup.push(() => socket.destroy());
             let data = Buffer.alloc(0);
             let established = false;
-            socket.on('data', (chunk) => {
+            socket.on('data', (chunk: Buffer) => {
                 data = Buffer.concat([data, chunk]);
                 if (!established) {
                     const end = data.indexOf('\r\n\r\n');
