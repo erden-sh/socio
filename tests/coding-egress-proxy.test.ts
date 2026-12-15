@@ -902,8 +902,9 @@ describe('subscription sandbox tunnels', () => {
     });
 
     it('reads host patterns strictly', () => {
-        for (const ok of ['*', '*.example.com', 'example.com', 'a-b.example.co'])
+        for (const ok of ['*', '*.example.com', 'example.com', 'a-b.example.co']) {
             expect(isTunnelPattern(ok), ok).toBe(true);
+        }
         for (const bad of [
             '',
             '**',
@@ -913,8 +914,9 @@ describe('subscription sandbox tunnels', () => {
             'ex ample.com',
             '*.',
             '.example.com',
-        ])
+        ]) {
             expect(isTunnelPattern(bad), bad).toBe(false);
+        }
         const allows = tunnelPolicy(['*.Example.com', 'not a host', 'docs.example.org']);
         expect(allows('a.b.example.com:443')).toBe(true);
         expect(allows('example.com:443')).toBe(false);
