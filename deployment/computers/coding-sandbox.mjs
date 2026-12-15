@@ -770,9 +770,11 @@ function grokEnv() {
 /**
  * Claude Code in a subscription sandbox: the same headless run as the
  * gateway route, but signed in to its user's own Claude account (the
- * profile volume, CLAUDE_CONFIG_DIR) and talking to Anthropic directly. No
- * token passes through Socio, so no with-token and no gateway environment;
- * the managed settings file pins the API address and the export.
+ * profile volume, CLAUDE_CONFIG_DIR) and talking to Anthropic directly. The
+ * sandbox still gets a gateway token, for Git only (the egress proxy lets a
+ * subscription credential reach only the gateway's `/git/` routes), so no
+ * with-token and no gateway environment here; the managed settings file
+ * pins the API address and the export.
  */
 function subscriptionClaudeRun(p) {
     return {
@@ -945,7 +947,6 @@ export function execPlan(kind, params, config, subscription = false) {
     const p = params ?? {};
     switch (kind) {
         case 'token':
-            if (subscription) return fail('A subscription sandbox takes no gateway token.');
             if (!TOKEN.test(p.token ?? '')) return fail('token must be a cbgw_ credential.');
             return {
                 ok: true,
@@ -1067,15 +1068,87 @@ export function execPlan(kind, params, config, subscription = false) {
 }
 
 /** Keeps the last `cap` bytes of a stream. */
+/**
+ * Anthropic credentials as Claude Code stores and uses them: the
+ * subscription's OAuth access and refresh tokens (`sk-ant-oat01-…`,
+ * `sk-ant-ort01-…`, in the profile's `.credentials.json` under
+ * `claudeAiOauth`) and API keys (`sk-ant-api03-…`, `sk-ant-admin01-…`) all
+ * start with this prefix and continue in base64url characters.
+ */
+export const CREDENTIAL_PREFIX = 'sk-ant-';
+export const REDACTED = `${CREDENTIAL_PREFIX}[redacted]`;
+const CREDENTIAL_CHAR = /[A-Za-z0-9_-]/;
+
+/**
+ * Removes Anthropic credentials from an output stream as it arrives, before
+ * anything is buffered or returned: a subscription sandbox's repository
+ * code runs as the same user as Claude Code and can print the sign-in, and
+ * Socio must never collect it. Stateful across chunks, so a credential split
+ * between two writes is still caught: a trailing partial prefix is held
+ * back, and a credential's remaining characters are dropped up to the
+ * first character that can't belong to it. Works on bytes (latin1 maps
+ * each byte to one character), so other text passes through unchanged.
+ */
+export class CredentialRedactor {
+    constructor() {
+        this.held = '';
+        this.inCredential = false;
+    }
+    /** The chunk with every credential replaced; may hold back a few bytes. */
+    clean(chunk) {
+        const text = this.held + (Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)).toString('latin1');
+        this.held = '';
+        let out = '';
+        let index = 0;
+        while (index < text.length) {
+            if (this.inCredential) {
+                if (CREDENTIAL_CHAR.test(text[index])) {
+                    index++;
+                    continue;
+                }
+                this.inCredential = false;
+            }
+            const next = text.indexOf('s', index);
+            if (next === -1) {
+                out += text.slice(index);
+                break;
+            }
+            out += text.slice(index, next);
+            if (text.startsWith(CREDENTIAL_PREFIX, next)) {
+                out += REDACTED;
+                index = next + CREDENTIAL_PREFIX.length;
+                this.inCredential = true;
+            } else if (CREDENTIAL_PREFIX.startsWith(text.slice(next))) {
+                // The chunk ends inside what may be the prefix: wait for more.
+                this.held = text.slice(next);
+                break;
+            } else {
+                out += 's';
+                index = next + 1;
+            }
+        }
+        return Buffer.from(out, 'latin1');
+    }
+    /** What is held back: at most a partial prefix, never a credential. */
+    rest() {
+        return Buffer.from(this.held, 'latin1');
+    }
+}
+
 class Tail {
     constructor(cap) {
         this.cap = cap;
         this.chunks = [];
         this.size = 0;
         this.truncated = false;
+        this.redactor = new CredentialRedactor();
+    }
+    /** Every write is cleaned of credentials first (CredentialRedactor). */
+    clean(chunk) {
+        return this.redactor.clean(chunk);
     }
     write(chunk) {
-        const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        const buffer = this.clean(chunk);
         this.chunks.push(buffer);
         this.size += buffer.length;
         while (this.size > this.cap && this.chunks.length) {
@@ -1093,7 +1166,7 @@ class Tail {
         return true;
     }
     text() {
-        return Buffer.concat(this.chunks).toString('utf8');
+        return Buffer.concat([...this.chunks, this.redactor.rest()]).toString('utf8');
     }
 }
 
@@ -1780,6 +1853,10 @@ export function createSandboxApi({ docker, config, log = console.log, now = Date
             const info = await inspectOwned(container);
             if (!info) throw new ApiError(404, 'No sandbox for this session.');
             if (info.State?.Running !== true) throw new ApiError(409, 'The sandbox is not running.');
+            // The session host speaks to the gateway's model routes, which a
+            // subscription sandbox's credential can't reach: not offered there yet.
+            if (info.Config?.Labels?.[LABELS.profile])
+                throw new ApiError(409, 'Session hosts are not available in subscription sandboxes yet.');
             // The entry's contract: node --import <tsx-loader> session-host.js <sessionId> <kind> [model].
             // sessionId is required (the entry fails closed without it); kind and
             // model come from the request body (model optional).
@@ -1889,7 +1966,7 @@ export function createSandboxApi({ docker, config, log = console.log, now = Date
                 if (text) controller.enqueue(Buffer.from(text));
                 // Hook the Tail so new bytes flow straight into the stream.
                 host.stdout.write = (chunk) => {
-                    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+                    const buffer = host.stdout.clean(chunk);
                     host.stdout.chunks.push(buffer);
                     host.stdout.size += buffer.length;
                     try {

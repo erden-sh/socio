@@ -9,8 +9,11 @@
  * user's or sandbox's network setting (closed by default). Anthropic's own
  * hosts are always allowed, as the sign-in and the model calls need them.
  * Port 443 only; the proxy also refuses names that resolve to private or
- * special addresses (`publicOnly`), so `*` never reaches Socio's own
- * services or the host.
+ * special addresses (`publicOnly`), so a tunnel never reaches the sandbox
+ * networks, Socio's internal networks or the host's private and loopback
+ * addresses. It can reach any public address on 443 a listed name resolves
+ * to, which with `*` includes the deployment's own public endpoints (its
+ * reverse proxy), as any internet client could.
  */
 
 import { isIP } from 'node:net';

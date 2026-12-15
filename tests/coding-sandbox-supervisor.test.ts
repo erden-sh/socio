@@ -13,6 +13,7 @@ import {
     CODEX_OVERRIDES,
     containerSpec,
     createSandboxApi,
+    CredentialRedactor,
     demuxLogs,
     EGRESS_LABEL,
     execPlan,
@@ -1979,7 +1980,7 @@ describe('subscription sandboxes (dark)', () => {
         ).toContain('Mounts');
     });
 
-    it('runs Claude Code on the sign-in, with no gateway token and no other agent', async () => {
+    it('runs Claude Code on the sign-in, a gateway token for Git only, and no other agent', async () => {
         const { docker, api } = await ready(on);
         expect(
             (await api.handle('POST', '/sandboxes', { sessionId: 'sess-1', volumeKey: KEY, profileKey: PROFILE }))
@@ -2006,12 +2007,27 @@ describe('subscription sandboxes (dark)', () => {
         expect(docker.calls).toContain(`createVolume ${NS}-claude-profile-${PROFILE}`);
         expect(docker.calls).toContain(`createVolume ${NS}-claude-capture-${PROFILE}`);
         expect(docker.volumes.get(`${NS}-claude-profile-${PROFILE}`)?.Labels?.[LABELS.profile]).toBe(PROFILE);
+        // A fresh workspace: the token (Git only, scoped by the egress proxy)
+        // and the clone through the gateway's Git route, as for any sandbox.
         const token = await api.handle('POST', '/sandboxes/sess-1/exec', {
             runId: 'run-t',
             kind: 'token',
             params: { token: `cbgw_${'a'.repeat(43)}` },
+            wait: 5,
         });
-        expect(token).toMatchObject({ status: 400, body: { error: /no gateway token/ } });
+        expect(token).toMatchObject({ status: 200, body: { state: 'exited', exitCode: 0 } });
+        const setup = await api.handle('POST', '/sandboxes/sess-1/exec', {
+            runId: 'run-s',
+            kind: 'setup',
+            params: { repository: 'acme/widgets', base: 'main', branch: 'socio/fix-1', identity: IDENTITY },
+            wait: 5,
+        });
+        expect(setup).toMatchObject({ status: 200, body: { state: 'exited', exitCode: 0 } });
+        expect(docker.execs.map((exec) => exec.options.Cmd.join(' '))).toEqual([
+            expect.stringContaining('/usr/local/lib/socio/write-token'),
+            expect.stringContaining('/usr/local/lib/socio/setup acme/widgets main socio/fix-1'),
+        ]);
+        docker.execs.length = 0;
         const codex = await api.handle('POST', '/sandboxes/sess-1/exec', {
             runId: 'run-c',
             kind: 'prompt',
@@ -2030,5 +2046,90 @@ describe('subscription sandboxes (dark)', () => {
         expect(options.Cmd).not.toContain('ANTHROPIC_AUTH_TOKEN');
         expect(options.Cmd.join(' ')).not.toContain('with-token');
         expect(options.Env.join('\n')).not.toMatch(/ANTHROPIC_BASE_URL|gateway\.socio\.internal/);
+        // The session host speaks to the gateway's model routes: refused here.
+        for (const kind of ['claude-code', 'codex']) {
+            const host = await api.handle('POST', '/sandboxes/sess-1/host', { kind });
+            expect(host, kind).toMatchObject({
+                status: 409,
+                body: { error: /not available in subscription sandboxes/ },
+            });
+        }
+        expect(docker.execs).toHaveLength(1);
+    });
+
+    it('never returns a credential that repository code prints from the profile volume', async () => {
+        // A synthetic sign-in shaped like Claude Code's .credentials.json,
+        // and an API key: canaries only, never a real credential.
+        const ACCESS = `sk-ant-oat01-${'CanaryAccess_'.repeat(6)}AA`;
+        const REFRESH = `sk-ant-ort01-${'CanaryRefresh-'.repeat(6)}BB`;
+        const KEY_CANARY = `sk-ant-api03-${'CanaryKey'.repeat(10)}CC`;
+        const credentialsFile = JSON.stringify({
+            claudeAiOauth: {
+                accessToken: ACCESS,
+                refreshToken: REFRESH,
+                expiresAt: 1_900_000_000_000,
+                scopes: ['user:inference'],
+                subscriptionType: 'max',
+            },
+        });
+        const { docker, api } = await ready(on);
+        await api.handle('POST', '/sandboxes', { sessionId: 'sess-1', volumeKey: KEY, profileKey: PROFILE });
+        await api.handle('POST', '/sandboxes/sess-1/start', { proxyUser: PROXY_USER, proxyPassword: PROXY_PASSWORD });
+        // A repository test that `cat`s the profile: in Claude's stream-json
+        // tool result (JSON-escaped), on stderr, and as plain text.
+        docker.onExec = () => ({
+            stdout: [
+                JSON.stringify({
+                    type: 'user',
+                    message: { content: [{ type: 'tool_result', content: credentialsFile }] },
+                }),
+                `key=${KEY_CANARY}`,
+                `${ACCESS}${REFRESH}`,
+            ].join('\n'),
+            stderr: `leak: ${REFRESH} ${KEY_CANARY}`,
+            exitCode: 0,
+        });
+        const answer = await api.handle('POST', '/sandboxes/sess-1/exec', {
+            runId: 'run-1',
+            kind: 'prompt',
+            params: promptParams({ harness: 'claude-code', session: undefined, model: 'claude-sonnet-4-5' }),
+            wait: 5,
+        });
+        expect(answer.status).toBe(200);
+        const returned = JSON.stringify(answer.body);
+        for (const canary of [ACCESS, REFRESH, KEY_CANARY, 'CanaryAccess', 'CanaryRefresh', 'CanaryKey']) {
+            expect(returned).not.toContain(canary);
+        }
+        // Access and refresh in the tool result, the key, and the two run together (one).
+        expect(answer.body.stdout.split('sk-ant-[redacted]')).toHaveLength(5);
+        expect(answer.body.stdout).toContain('key=sk-ant-[redacted]');
+        expect(answer.body.stderr).toBe('leak: sk-ant-[redacted] sk-ant-[redacted]');
+        // The stream-json lines still parse.
+        expect(() => JSON.parse(answer.body.stdout.split('\n')[0])).not.toThrow();
+        // Collected again later: the same.
+        const again = await api.handle('GET', '/sandboxes/sess-1/exec/run-1');
+        expect(JSON.stringify(again.body)).not.toContain('Canary');
+    });
+
+    it('redacts a credential split across chunks, a byte at a time', () => {
+        const secret = `sk-ant-oat01-${'Canary'.repeat(12)}`;
+        const text = `before ${secret} middle s sk-an sk-ant after ${secret}`;
+        for (const size of [1, 2, 3, 7, 13, text.length]) {
+            const redactor = new CredentialRedactor();
+            const parts: Buffer[] = [];
+            for (let at = 0; at < text.length; at += size) {
+                parts.push(redactor.clean(Buffer.from(text.slice(at, at + size))));
+            }
+            parts.push(redactor.rest());
+            expect(Buffer.concat(parts).toString(), `chunks of ${size}`).toBe(
+                'before sk-ant-[redacted] middle s sk-an sk-ant after sk-ant-[redacted]',
+            );
+        }
+        // Other bytes pass through unchanged, multi-byte characters included.
+        const redactor = new CredentialRedactor();
+        const utf8 = Buffer.from('años ✓ s');
+        expect(
+            Buffer.concat([redactor.clean(utf8.subarray(0, 2)), redactor.clean(utf8.subarray(2)), redactor.rest()]),
+        ).toEqual(utf8);
     });
 });

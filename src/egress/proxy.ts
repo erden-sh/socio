@@ -104,6 +104,8 @@ export function egressProxy<T extends EgressTenant = EgressTenant>(options: {
     /** Name resolution and the address check of `publicOnly` (tests replace them). */
     lookup?: (host: string) => Promise<Array<{ address: string }>>;
     isPublic?: (address: string) => boolean;
+    /** Tests only: the port a tunnel connects to instead of the requested one (a loopback server). */
+    upstreamPort?: number;
     /** Whether CONNECT tunnels are opened at all (default true). */
     connect?: boolean;
     /**
@@ -207,7 +209,7 @@ export function egressProxy<T extends EgressTenant = EgressTenant>(options: {
         const port = Number(match[3]);
         if (!options.publicOnly) {
             log(`${name}: allowed CONNECT ${target}${who}`);
-            tunnel(client, head, host, port);
+            tunnel(client, head, host, options.upstreamPort ?? port);
             return;
         }
         void (async () => {
@@ -216,11 +218,13 @@ export function egressProxy<T extends EgressTenant = EgressTenant>(options: {
             const addresses = isIP(host) ? [{ address: host }] : await resolve(host).catch(() => []);
             if (!addresses.length || addresses.some((entry) => !isPublic(entry.address))) {
                 log(`${name}: denied CONNECT ${target}${who} (not public)`);
+                // Counted like every other refusal (no address, or a private one).
+                options.onDenied?.(shown(target), tenant);
                 client.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
                 return;
             }
             log(`${name}: allowed CONNECT ${target}${who}`);
-            tunnel(client, head, addresses[0].address, port);
+            tunnel(client, head, addresses[0].address, options.upstreamPort ?? port);
         })();
     });
     const tunnel = (client: Socket, head: Buffer, host: string, port: number) => {

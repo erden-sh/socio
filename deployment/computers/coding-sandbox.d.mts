@@ -245,7 +245,7 @@ export function execPlan(
     kind: unknown,
     params: unknown,
     config: SandboxConfig,
-    /** The sandbox is a subscription sandbox: Claude Code only, no gateway token. */
+    /** The sandbox is a subscription sandbox: Claude Code only (its gateway token serves Git only). */
     subscription?: boolean,
 ):
     | {
@@ -261,6 +261,13 @@ export function execPlan(
       }
     | { ok: false; reason: string };
 export function demuxLogs(buffer: Buffer): string;
+export const CREDENTIAL_PREFIX: 'sk-ant-';
+export const REDACTED: string;
+/** Removes Anthropic credentials from an output stream, across chunks. */
+export class CredentialRedactor {
+    clean(chunk: Buffer | string): Buffer;
+    rest(): Buffer;
+}
 export function probeVerdict(exitCode: number | undefined, output: string): { ok: boolean; failures: string[] };
 export function createSandboxApi(options: {
     docker: any;

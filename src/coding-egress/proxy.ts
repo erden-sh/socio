@@ -56,12 +56,20 @@ import { tunnelPolicy } from './tunnels.js';
  * diagnostics: a restart loses them and grants nothing.
  */
 
+/** The gateway's Git routes, as a subscription sandbox may reach them. */
+const GIT_PATH = /^\/git\/[A-Za-z0-9._/-]+$/;
+
 /** A sandbox, as its credential names it. */
 export interface CodingTenant extends EgressTenant {
     sandboxId: string;
     subnet: string;
     /** Virtual host → registry. */
     registries: ReadonlyMap<string, CodingRegistry>;
+    /**
+     * A subscription sandbox's credential (it carries `tunnels`): its
+     * models go to Anthropic directly, so the gateway serves it Git only.
+     */
+    gitOnly: boolean;
 }
 
 /** Reads and checks a sandbox's proxy credential (`Proxy-Authorization`). */
@@ -100,6 +108,7 @@ export function codingTenant(
             subnet: claims.subnet,
             allow: new Set(),
             registries,
+            gitOnly: claims.tunnels !== undefined,
             ...(tunnels && claims.tunnels ? { mayTunnel: tunnelPolicy(claims.tunnels) } : {}),
         };
     };
@@ -356,6 +365,8 @@ export interface CodingEgressOptions {
      * HTTPS tunnels (subscription sandboxes). Off by default: no CONNECT.
      */
     tunnels?: boolean;
+    /** Tests only: the port tunnels connect to (443 otherwise; a loopback server). */
+    tunnelPort?: number;
 }
 
 /** The proxy's HTTP server; listen on it (3128 in the stack). */
@@ -432,6 +443,13 @@ export function codingEgressProxy(options: CodingEgressOptions) {
         const target = `${GATEWAY_HOST}:80`;
         if (!['GET', 'HEAD', 'POST'].includes(method)) {
             return deny(response, method, target, tenant);
+        }
+        // A subscription sandbox's gateway token is for Git only: the model
+        // routes stay out of reach whatever the token would allow.
+        // Plain characters only, so no encoded separator or dot segment can
+        // turn a /git/ path into another route on the gateway's side.
+        if (tenant.gitOnly && (!GIT_PATH.test(url.pathname) || url.pathname.split('/').includes('..'))) {
+            return deny(response, method, target, tenant, ' (Git only)');
         }
         // The stamp covers the exact request-target sent upstream.
         const path = `${url.pathname}${url.search}`;
@@ -567,6 +585,7 @@ export function codingEgressProxy(options: CodingEgressOptions) {
         publicOnly: true,
         lookup: options.lookup,
         isPublic: options.isPublic,
+        upstreamPort: options.tunnelPort,
         log,
         tenant: codingTenant(options.secret, now, options.tunnels === true),
         onDenied: (target, tenant) => {
