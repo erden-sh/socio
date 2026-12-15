@@ -29,7 +29,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
-### Summary
+## v0.65.0 (2026-12-15)
 
 Extensions can now set up shared views of the data they keep, and their pages can draw dashboards with the workspace's own blocks. Behind the scenes, this release lays the groundwork for coding sessions that run on a person's own Claude plan; it stays off for now.
 
