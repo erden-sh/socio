@@ -5,7 +5,7 @@ import {
     type Server as HttpServer,
 } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
-import { connect, type AddressInfo, type Server } from 'node:net';
+import { connect, createServer as createNetServer, type AddressInfo, type Server } from 'node:net';
 import { brotliCompressSync, deflateSync, gzipSync } from 'node:zlib';
 
 import { afterEach, describe, expect, it } from 'vitest';
@@ -30,6 +30,7 @@ import {
     parseCodingRegistries,
     readRegistryEntry,
 } from '../src/coding-egress/registries.js';
+import { ANTHROPIC_HOSTS, isTunnelPattern, tunnelPolicy } from '../src/coding-egress/tunnels.js';
 import { inSubnet } from '../src/egress/proxy.js';
 
 import { LOOPBACK_TLS } from './fixtures/loopback-tls.js';
@@ -205,6 +206,7 @@ function credential(
         allow: string[];
         subnet: string;
         expiresAt: number;
+        tunnels: string[];
     }> = {},
     secret = SECRET,
 ) {
@@ -223,6 +225,10 @@ async function setup(
         isPublic?: boolean;
         now?: () => number;
         maxRewriteBytes?: number;
+        tunnels?: boolean;
+        /** What every name resolves to (default loopback). */
+        addresses?: string[];
+        tunnelPort?: number;
     } = {},
 ) {
     const gateway = await fakeGateway();
@@ -233,7 +239,7 @@ async function setup(
         secret: SECRET,
         gatewayUpstream: `http://127.0.0.1:${gateway.port}`,
         log: (line) => logs.push(line),
-        lookup: async () => [{ address: '127.0.0.1' }],
+        lookup: async () => (options.addresses ?? ['127.0.0.1']).map((address) => ({ address })),
         isPublic: () => options.isPublic ?? true,
         registryPort: registry.port,
         registryTls: {
@@ -243,6 +249,8 @@ async function setup(
         denials,
         ...(options.now ? { now: options.now } : {}),
         ...(options.maxRewriteBytes ? { maxRewriteBytes: options.maxRewriteBytes } : {}),
+        ...(options.tunnels ? { tunnels: true } : {}),
+        ...(options.tunnelPort ? { tunnelPort: options.tunnelPort } : {}),
     });
     const port = await listen(server);
     return { gateway, registry, logs, denials, port };
@@ -834,5 +842,177 @@ describe('helpers', () => {
         for (const upstream of ['https://app:4340', 'http://app:4340/prefix', 'nonsense']) {
             expect(() => codingEgressProxy({ secret: SECRET, gatewayUpstream: upstream })).toThrow();
         }
+    });
+});
+
+describe('subscription sandbox tunnels', () => {
+    const connectTo = (port: number, target: string, auth: string) =>
+        raw(port, `CONNECT ${target} HTTP/1.1\r\nHost: ${target}\r\nProxy-Authorization: ${auth}\r\n\r\n`);
+
+    it('opens none while CODING_EGRESS_TUNNELS is off, whatever the credential lists', async () => {
+        const { port, logs } = await setup();
+        const answer = await connectTo(port, 'api.anthropic.com:443', credential({ tunnels: ['*'] }));
+        expect(answer).toMatch(/^HTTP\/1\.1 403 Forbidden/);
+        expect(logs).toContain('coding-egress: denied CONNECT api.anthropic.com:443 for sbx-a1');
+    });
+
+    it('opens none for a credential without a tunnels list (API-key sandboxes)', async () => {
+        const { port } = await setup({ tunnels: true });
+        for (const target of ['api.anthropic.com:443', 'registry.npmjs.org:443', 'gateway.socio.internal:80']) {
+            expect(await connectTo(port, target, credential()), target).toMatch(/^HTTP\/1\.1 403 Forbidden/);
+        }
+    });
+
+    it("allows Anthropic's hosts and the listed ones on 443 only", async () => {
+        // Every name answers a private address here, so no tunnel opens: an
+        // allowed target gets past the policy to the address check
+        // ("not public"), a refused one stops at the policy.
+        const { port, logs, denials } = await setup({ tunnels: true, isPublic: false });
+        const auth = credential({ tunnels: ['*.example.com', 'docs.example.org'] });
+        const allowed = [
+            ...ANTHROPIC_HOSTS.map((host) => `${host}:443`),
+            'pkg.example.com:443',
+            'docs.example.org:443',
+        ];
+        const refused = [
+            'example.com:443',
+            'evil.test:443',
+            'api.anthropic.com:80',
+            'pkg.example.com:22',
+            '127.0.0.1:443',
+        ];
+        for (const target of [...allowed, ...refused]) {
+            expect(await connectTo(port, target, auth), target).toMatch(/^HTTP\/1\.1 403 Forbidden/);
+        }
+        for (const target of allowed) {
+            expect(logs).toContain(`coding-egress: denied CONNECT ${target} for sbx-a1 (not public)`);
+        }
+        // Private-address refusals are counted like the others.
+        const counted = new Map(denials.forSandbox('sbx-a1').map((entry) => [entry.target, entry.count]));
+        for (const target of [...allowed, ...refused]) {
+            expect(counted.get(target), target).toBe(1);
+        }
+        for (const target of refused) {
+            expect(logs).toContain(`coding-egress: denied CONNECT ${target} for sbx-a1`);
+        }
+    });
+
+    it('never tunnels to a private address, even with "*"', async () => {
+        const { port, logs } = await setup({ tunnels: true, isPublic: false });
+        const answer = await connectTo(port, 'internal.example.com:443', credential({ tunnels: ['*'] }));
+        expect(answer).toMatch(/^HTTP\/1\.1 403 Forbidden/);
+        expect(logs).toContain('coding-egress: denied CONNECT internal.example.com:443 for sbx-a1 (not public)');
+    });
+
+    it('counts a name that resolves to nothing', async () => {
+        const { port, logs, denials } = await setup({ tunnels: true, addresses: [] });
+        const answer = await connectTo(port, 'gone.example.com:443', credential({ tunnels: ['*'] }));
+        expect(answer).toMatch(/^HTTP\/1\.1 403 Forbidden/);
+        expect(logs).toContain('coding-egress: denied CONNECT gone.example.com:443 for sbx-a1 (not public)');
+        expect(denials.forSandbox('sbx-a1')).toMatchObject([{ target: 'gone.example.com:443', count: 1 }]);
+    });
+
+    it('opens a tunnel that carries bytes both ways and nothing of the proxy credential', async () => {
+        const received: Buffer[] = [];
+        const upstream = createNetServer((socket) => {
+            socket.on('data', (data: Buffer) => {
+                received.push(data);
+                socket.write(Buffer.concat([Buffer.from('echo:'), data]));
+            });
+            socket.on('error', () => socket.destroy());
+        });
+        const upstreamPort = await listen(upstream);
+        const { port, logs, denials } = await setup({ tunnels: true, tunnelPort: upstreamPort });
+        const auth = credential({ tunnels: ['*.example.com'] });
+        const payload = Buffer.from([0x16, 0x03, 0x01, 0x00, 0xff, 0x00, 0x42]);
+        const reply = await new Promise<Buffer>((resolve, reject) => {
+            const socket = connect(port, '127.0.0.1');
+            cleanup.push(() => socket.destroy());
+            let data = Buffer.alloc(0);
+            let established = false;
+            socket.on('data', (chunk: Buffer) => {
+                data = Buffer.concat([data, chunk]);
+                if (!established) {
+                    const end = data.indexOf('\r\n\r\n');
+                    if (end === -1) {
+                        return;
+                    }
+                    expect(data.subarray(0, end).toString()).toMatch(/^HTTP\/1\.1 200 Connection Established/);
+                    established = true;
+                    data = data.subarray(end + 4);
+                    socket.write(payload);
+                }
+                if (data.length >= payload.length + 5) {
+                    resolve(data);
+                }
+            });
+            socket.on('error', reject);
+            socket.write(
+                `CONNECT pkg.example.com:443 HTTP/1.1\r\nHost: pkg.example.com:443\r\nProxy-Authorization: ${auth}\r\n\r\n`,
+            );
+        });
+        expect(reply).toEqual(Buffer.concat([Buffer.from('echo:'), payload]));
+        // Upstream got the payload and only the payload: no CONNECT line, no credential.
+        expect(Buffer.concat(received)).toEqual(payload);
+        expect(Buffer.concat(received).toString('latin1')).not.toMatch(/Proxy-Authorization|CONNECT/i);
+        expect(logs).toContain('coding-egress: allowed CONNECT pkg.example.com:443 for sbx-a1');
+        expect(denials.forSandbox('sbx-a1')).toEqual([]);
+    });
+
+    it("serves a subscription credential the gateway's Git routes only", async () => {
+        const { port, gateway, denials } = await setup({ tunnels: true });
+        const auth = { 'proxy-authorization': credential({ tunnels: [] }) };
+        const git = '/git/acme/widgets.git/info/refs?service=git-upload-pack';
+        expect((await send(port, 'GET', `http://gateway.socio.internal${git}`, auth)).status).toBe(200);
+        expect(gateway.seen.map((seen) => seen.url)).toEqual([git]);
+        for (const path of [
+            '/v1/messages',
+            '/v1/models',
+            '/git',
+            '/git/../v1/messages',
+            '/git/%2e%2e/v1/messages',
+            '/git/acme%2f..%2f..%2fv1/messages',
+            '/gitx/acme/widgets.git/info/refs',
+        ]) {
+            const answer = await send(port, 'POST', `http://gateway.socio.internal${path}`, auth, '{}');
+            expect(answer.status, path).toBe(403);
+        }
+        expect(gateway.seen).toHaveLength(1);
+        expect(denials.forSandbox('sbx-a1')[0]).toMatchObject({ target: 'gateway.socio.internal:80', count: 7 });
+        // An API-key sandbox's credential (no tunnels) still reaches the model routes.
+        await send(port, 'GET', 'http://gateway.socio.internal/v1/models', { 'proxy-authorization': credential() });
+        expect(gateway.seen.at(-1)?.url).toBe('/v1/models');
+    });
+
+    it('refuses a tunnel credential used from outside its subnet', async () => {
+        const { port } = await setup({ tunnels: true });
+        const auth = credential({ tunnels: ['*'], subnet: '10.9.0.0/28' });
+        expect(await connectTo(port, 'api.anthropic.com:443', auth)).toMatch(/^HTTP\/1\.1 403 Forbidden/);
+    });
+
+    it('reads host patterns strictly', () => {
+        for (const ok of ['*', '*.example.com', 'example.com', 'a-b.example.co']) {
+            expect(isTunnelPattern(ok), ok).toBe(true);
+        }
+        for (const bad of [
+            '',
+            '**',
+            '*example.com',
+            'example.com:443',
+            'http://example.com',
+            'ex ample.com',
+            '*.',
+            '.example.com',
+        ]) {
+            expect(isTunnelPattern(bad), bad).toBe(false);
+        }
+        const allows = tunnelPolicy(['*.Example.com', 'not a host', 'docs.example.org']);
+        expect(allows('a.b.example.com:443')).toBe(true);
+        expect(allows('example.com:443')).toBe(false);
+        expect(allows('notexample.com:443')).toBe(false);
+        expect(allows('docs.example.org:443')).toBe(true);
+        expect(allows('claude.ai:443')).toBe(true);
+        expect(allows('claude.ai:8443')).toBe(false);
+        expect(tunnelPolicy(['*'])('10.0.0.1:443')).toBe(false);
     });
 });

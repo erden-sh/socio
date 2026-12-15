@@ -47,6 +47,11 @@ services:
       CODING_SANDBOX_MAX_PIDS: ${CODING_SANDBOX_MAX_PIDS:-512}
       CODING_PROMPT_MAX_SECONDS: ${CODING_PROMPT_MAX_SECONDS:-1200}
       CODING_EGRESS_MODE: virtual-hosts
+      # Subscription sandboxes (Claude Code on its user's own Claude
+      # subscription): off unless on; need COMPUTER_RUNTIME=runsc and the
+      # managed settings file's host path (deployment/coding/README.md).
+      CODING_CLAUDE_SUBSCRIPTION: ${CODING_CLAUDE_SUBSCRIPTION:-off}
+      CODING_CLAUDE_MANAGED_SETTINGS: ${CODING_CLAUDE_MANAGED_SETTINGS:-}
     volumes:
       - ${ENGINE_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
     networks:
@@ -104,7 +109,8 @@ services:
     command: ['true']
   # The coding sandboxes' only way out (CB-239): the gateway route to the
   # app's internal gateway listener, and read-only registry virtual hosts.
-  # No CONNECT. The supervisor finds it by its label and connects it to each
+  # No CONNECT, unless CODING_EGRESS_TUNNELS=on (subscription sandboxes:
+  # HTTPS to Anthropic's hosts and the credential's listed hosts). The supervisor finds it by its label and connects it to each
   # sandbox's internal network. Only with the `coding` profile.
   coding-egress:
     profiles: [coding]
@@ -118,6 +124,7 @@ services:
       CODING_EGRESS_SECRET: ${CODING_EGRESS_SECRET:?Set CODING_EGRESS_SECRET in .env}
       CODING_GATEWAY_UPSTREAM: ${CODING_GATEWAY_UPSTREAM:-http://app:4340}
       CODING_EGRESS_MODE: virtual-hosts
+      CODING_EGRESS_TUNNELS: ${CODING_EGRESS_TUNNELS:-off}
       # The coding-gateway network's subnet (diagnostics source check).
       CODING_EGRESS_DIAGNOSTICS_SUBNET: ${CODING_GATEWAY_SUBNET:-10.214.0.0/24}
     networks:

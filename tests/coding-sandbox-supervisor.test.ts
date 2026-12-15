@@ -13,6 +13,8 @@ import {
     CODEX_OVERRIDES,
     containerSpec,
     createSandboxApi,
+    CredentialRedactor,
+    Tail,
     demuxLogs,
     EGRESS_LABEL,
     execPlan,
@@ -276,8 +278,9 @@ class FakeDocker {
             },
             Mounts: spec.HostConfig.Mounts.map((mount: DockerJson) => ({
                 Type: mount.Type,
-                Name: mount.Source,
+                ...(mount.Type === 'bind' ? { Source: mount.Source } : { Name: mount.Source }),
                 Destination: mount.Target,
+                RW: !mount.ReadOnly,
             })),
             NetworkSettings: { Networks: {} },
             State: { Running: false },
@@ -1846,3 +1849,310 @@ describe('the egress probe', () => {
 
 // Keeps the type import used where only values are referenced.
 export type { SandboxConfig };
+
+describe('subscription sandboxes (dark)', () => {
+    const PROFILE = 'c'.repeat(64);
+    const SETTINGS = '/srv/socio/claude/managed-settings.json';
+    const on = {
+        COMPUTER_RUNTIME: 'runsc',
+        CODING_CLAUDE_SUBSCRIPTION: 'on',
+        CODING_CLAUDE_MANAGED_SETTINGS: SETTINGS,
+    };
+
+    it('stays off unless switched on, with the settings file and gVisor', () => {
+        expect(config().subscription).toMatchObject({ enabled: false, reason: 'CODING_CLAUDE_SUBSCRIPTION is off' });
+        expect(config(on).subscription).toEqual({ enabled: true, reason: undefined, managedSettings: SETTINGS });
+        for (const [change, reason] of [
+            [{ CODING_CLAUDE_SUBSCRIPTION: 'yes' }, /must be on or off/],
+            [{ COMPUTER_RUNTIME: 'runc' }, /COMPUTER_RUNTIME=runsc/],
+            [{ COMPUTER_RUNTIME: undefined }, /COMPUTER_RUNTIME=runsc/],
+            [{ CODING_CLAUDE_MANAGED_SETTINGS: '' }, /absolute host path/],
+            [{ CODING_CLAUDE_MANAGED_SETTINGS: 'settings.json' }, /absolute host path/],
+            [{ CODING_CLAUDE_MANAGED_SETTINGS: '/srv/../etc/settings.json' }, /absolute host path/],
+            [{ CODING_CLAUDE_MANAGED_SETTINGS: '/srv/claude' }, /absolute host path/],
+        ] as const) {
+            const subscription = config({ ...on, ...change }).subscription;
+            expect(subscription.enabled, JSON.stringify(change)).toBe(false);
+            expect(subscription.reason).toMatch(reason);
+        }
+        // API-key sandboxes don't depend on it.
+        expect(config({ ...on, CODING_CLAUDE_SUBSCRIPTION: 'yes' }).enabled).toBe(true);
+    });
+
+    it('refuses a profile key while off, and a malformed one', () => {
+        const body = { sessionId: 'sess-1', volumeKey: KEY, profileKey: PROFILE };
+        expect(parseCreateRequest(body, config())).toMatchObject({
+            ok: false,
+            reason: /Subscription sandboxes are off/,
+        });
+        expect(parseCreateRequest({ ...body, profileKey: 'Alice' }, config(on))).toMatchObject({ ok: false });
+        expect(parseCreateRequest(body, config(on))).toMatchObject({ ok: true, value: { profileKey: PROFILE } });
+    });
+
+    it("mounts the user's own volumes and the settings file read-only; nothing else from the host", () => {
+        const limits = config(on);
+        const names = sandboxNames(NS, 'sess-1', KEY, PROFILE);
+        const spec = containerSpec(
+            limits,
+            names,
+            { cpus: 1, memoryBytes: 2 * 1024 ** 3, pids: 256 },
+            {
+                address: '10.213.0.2',
+                user: PROXY_USER,
+                password: PROXY_PASSWORD,
+            },
+        );
+        expect(spec.HostConfig.Binds).toEqual([]);
+        expect(spec.HostConfig.Mounts).toEqual([
+            { Type: 'volume', Source: `${NS}-code-work-${KEY}`, Target: '/work', ReadOnly: false },
+            {
+                Type: 'volume',
+                Source: `${NS}-claude-profile-${PROFILE}`,
+                Target: '/var/lib/claude/profile',
+                ReadOnly: false,
+            },
+            {
+                Type: 'volume',
+                Source: `${NS}-claude-capture-${PROFILE}`,
+                Target: '/var/lib/claude/capture',
+                ReadOnly: false,
+            },
+            { Type: 'bind', Source: SETTINGS, Target: '/etc/claude-code/managed-settings.json', ReadOnly: true },
+        ]);
+        expect(spec.HostConfig.Runtime).toBe('runsc');
+        expect(spec.HostConfig.Privileged).toBe(false);
+        expect(spec.HostConfig.NetworkMode).toBe(`${NS}-code-sess-1`);
+        expect(spec.Env).toContain('CLAUDE_CONFIG_DIR=/var/lib/claude/profile');
+        expect(spec.Labels[LABELS.profile]).toBe(PROFILE);
+        // API-key sandboxes are unchanged: no Claude profile, no host file.
+        const plain = containerSpec(
+            limits,
+            sandboxNames(NS, 'sess-1', KEY),
+            { cpus: 1, memoryBytes: 2 * 1024 ** 3, pids: 256 },
+            {
+                address: '10.213.0.2',
+                user: PROXY_USER,
+                password: PROXY_PASSWORD,
+            },
+        );
+        expect(plain.HostConfig.Mounts).toHaveLength(1);
+        expect(plain.Env.join('\n')).not.toContain('CLAUDE_CONFIG_DIR');
+        // A writable settings file, or another host path, is a mismatch.
+        const inspected = (change: (mount: DockerJson) => void) => {
+            const mounts = spec.HostConfig.Mounts.map((mount: DockerJson) => ({
+                Type: mount.Type,
+                ...(mount.Type === 'bind' ? { Source: mount.Source } : { Name: mount.Source }),
+                Destination: mount.Target,
+                RW: !mount.ReadOnly,
+            }));
+            change(mounts.at(-1));
+            return {
+                Image: IMAGE_ID,
+                Config: { ...spec, Env: spec.Env, ExposedPorts: null },
+                HostConfig: {
+                    ...structuredClone(spec.HostConfig),
+                    MaskedPaths: [...DOCKER_MASKED_PATHS],
+                    ReadonlyPaths: [...DOCKER_READONLY_PATHS],
+                },
+                Mounts: mounts,
+                NetworkSettings: { Networks: {} },
+            };
+        };
+        expect(
+            specMismatches(
+                inspected(() => {}),
+                spec,
+                IMAGE_ID,
+            ),
+        ).toEqual([]);
+        expect(
+            specMismatches(
+                inspected((mount) => (mount.RW = true)),
+                spec,
+                IMAGE_ID,
+            ),
+        ).toContain('Mounts');
+        expect(
+            specMismatches(
+                inspected((mount) => (mount.Source = '/')),
+                spec,
+                IMAGE_ID,
+            ),
+        ).toContain('Mounts');
+    });
+
+    it('runs Claude Code on the sign-in, a gateway token for Git only, and no other agent', async () => {
+        const { docker, api } = await ready(on);
+        expect(
+            (await api.handle('POST', '/sandboxes', { sessionId: 'sess-1', volumeKey: KEY, profileKey: PROFILE }))
+                .status,
+        ).toBe(201);
+        // The same session can't come back with another profile.
+        expect(
+            (
+                await api.handle('POST', '/sandboxes', {
+                    sessionId: 'sess-1',
+                    volumeKey: KEY,
+                    profileKey: 'd'.repeat(64),
+                })
+            ).status,
+        ).toBe(409);
+        expect(
+            (
+                await api.handle('POST', '/sandboxes/sess-1/start', {
+                    proxyUser: PROXY_USER,
+                    proxyPassword: PROXY_PASSWORD,
+                })
+            ).status,
+        ).toBe(200);
+        expect(docker.calls).toContain(`createVolume ${NS}-claude-profile-${PROFILE}`);
+        expect(docker.calls).toContain(`createVolume ${NS}-claude-capture-${PROFILE}`);
+        expect(docker.volumes.get(`${NS}-claude-profile-${PROFILE}`)?.Labels?.[LABELS.profile]).toBe(PROFILE);
+        // A fresh workspace: the token (Git only, scoped by the egress proxy)
+        // and the clone through the gateway's Git route, as for any sandbox.
+        const token = await api.handle('POST', '/sandboxes/sess-1/exec', {
+            runId: 'run-t',
+            kind: 'token',
+            params: { token: `cbgw_${'a'.repeat(43)}` },
+            wait: 5,
+        });
+        expect(token).toMatchObject({ status: 200, body: { state: 'exited', exitCode: 0 } });
+        const setup = await api.handle('POST', '/sandboxes/sess-1/exec', {
+            runId: 'run-s',
+            kind: 'setup',
+            params: { repository: 'acme/widgets', base: 'main', branch: 'socio/fix-1', identity: IDENTITY },
+            wait: 5,
+        });
+        expect(setup).toMatchObject({ status: 200, body: { state: 'exited', exitCode: 0 } });
+        expect(docker.execs.map((exec) => exec.options.Cmd.join(' '))).toEqual([
+            expect.stringContaining('/usr/local/lib/socio/write-token'),
+            expect.stringContaining('/usr/local/lib/socio/setup acme/widgets main socio/fix-1'),
+        ]);
+        docker.execs.length = 0;
+        const codex = await api.handle('POST', '/sandboxes/sess-1/exec', {
+            runId: 'run-c',
+            kind: 'prompt',
+            params: promptParams({ harness: 'codex', session: undefined }),
+        });
+        expect(codex.status).toBe(400);
+        const answer = await api.handle('POST', '/sandboxes/sess-1/exec', {
+            runId: 'run-1',
+            kind: 'prompt',
+            params: promptParams({ harness: 'claude-code', session: undefined, model: 'claude-sonnet-4-5' }),
+        });
+        expect([200, 202]).toContain(answer.status);
+        await expect.poll(() => docker.execs.length).toBe(1);
+        const [{ options }] = docker.execs;
+        expect(options.Cmd).toContain('claude');
+        expect(options.Cmd).not.toContain('ANTHROPIC_AUTH_TOKEN');
+        expect(options.Cmd.join(' ')).not.toContain('with-token');
+        expect(options.Env.join('\n')).not.toMatch(/ANTHROPIC_BASE_URL|gateway\.socio\.internal/);
+        // The session host speaks to the gateway's model routes: refused here.
+        for (const kind of ['claude-code', 'codex']) {
+            const host = await api.handle('POST', '/sandboxes/sess-1/host', { kind });
+            expect(host, kind).toMatchObject({
+                status: 409,
+                body: { error: /not available in subscription sandboxes/ },
+            });
+        }
+        expect(docker.execs).toHaveLength(1);
+    });
+
+    it('never returns a credential that repository code prints from the profile volume', async () => {
+        // A synthetic sign-in shaped like Claude Code's .credentials.json,
+        // and an API key: canaries only, never a real credential.
+        const ACCESS = `sk-ant-oat01-${'CanaryAccess_'.repeat(6)}AA`;
+        const REFRESH = `sk-ant-ort01-${'CanaryRefresh-'.repeat(6)}BB`;
+        const KEY_CANARY = `sk-ant-api03-${'CanaryKey'.repeat(10)}CC`;
+        const credentialsFile = JSON.stringify({
+            claudeAiOauth: {
+                accessToken: ACCESS,
+                refreshToken: REFRESH,
+                expiresAt: 1_900_000_000_000,
+                scopes: ['user:inference'],
+                subscriptionType: 'max',
+            },
+        });
+        const { docker, api } = await ready(on);
+        await api.handle('POST', '/sandboxes', { sessionId: 'sess-1', volumeKey: KEY, profileKey: PROFILE });
+        await api.handle('POST', '/sandboxes/sess-1/start', { proxyUser: PROXY_USER, proxyPassword: PROXY_PASSWORD });
+        // A repository test that `cat`s the profile: in Claude's stream-json
+        // tool result (JSON-escaped), on stderr, and as plain text.
+        docker.onExec = () => ({
+            stdout: [
+                JSON.stringify({
+                    type: 'user',
+                    message: { content: [{ type: 'tool_result', content: credentialsFile }] },
+                }),
+                `key=${KEY_CANARY}`,
+                `${ACCESS}${REFRESH}`,
+            ].join('\n'),
+            stderr: `leak: ${REFRESH} ${KEY_CANARY}`,
+            exitCode: 0,
+        });
+        const answer = await api.handle('POST', '/sandboxes/sess-1/exec', {
+            runId: 'run-1',
+            kind: 'prompt',
+            params: promptParams({ harness: 'claude-code', session: undefined, model: 'claude-sonnet-4-5' }),
+            wait: 5,
+        });
+        expect(answer.status).toBe(200);
+        const returned = JSON.stringify(answer.body);
+        for (const canary of [ACCESS, REFRESH, KEY_CANARY, 'CanaryAccess', 'CanaryRefresh', 'CanaryKey']) {
+            expect(returned).not.toContain(canary);
+        }
+        // Access and refresh in the tool result, the key, and the two run together (one).
+        expect(answer.body.stdout.split('sk-ant-[redacted]')).toHaveLength(5);
+        expect(answer.body.stdout).toContain('key=sk-ant-[redacted]');
+        expect(answer.body.stderr).toBe('leak: sk-ant-[redacted] sk-ant-[redacted]');
+        // The stream-json lines still parse.
+        expect(() => JSON.parse(answer.body.stdout.split('\n')[0])).not.toThrow();
+        // Collected again later: the same.
+        const again = await api.handle('GET', '/sandboxes/sess-1/exec/run-1');
+        expect(JSON.stringify(again.body)).not.toContain('Canary');
+    });
+
+    it('keeps output bounded while a long credential is redacted', () => {
+        // A credential prefix, then a sustained stream of its characters, one
+        // write at a time: every write cleans to nothing and nothing is kept.
+        const tail = new Tail(64);
+        tail.write('start sk-ant-oat01-');
+        for (let index = 0; index < 100_000; index++) {
+            tail.write('Canary_-');
+        }
+        expect(tail.chunks.length).toBeLessThanOrEqual(2);
+        expect(tail.size).toBeLessThanOrEqual(64);
+        tail.write(' end');
+        expect(tail.text()).toBe('start sk-ant-[redacted] end');
+        expect(tail.chunks.every((chunk) => chunk.length > 0)).toBe(true);
+        // Sustained plain output is still capped as before.
+        const plain = new Tail(64);
+        for (let index = 0; index < 10_000; index++) {
+            plain.write('plain output ');
+        }
+        expect(plain.size).toBe(64);
+        expect(plain.truncated).toBe(true);
+    });
+
+    it('redacts a credential split across chunks, a byte at a time', () => {
+        const secret = `sk-ant-oat01-${'Canary'.repeat(12)}`;
+        const text = `before ${secret} middle s sk-an sk-ant after ${secret}`;
+        for (const size of [1, 2, 3, 7, 13, text.length]) {
+            const redactor = new CredentialRedactor();
+            const parts: Buffer[] = [];
+            for (let at = 0; at < text.length; at += size) {
+                parts.push(redactor.clean(Buffer.from(text.slice(at, at + size))));
+            }
+            parts.push(redactor.rest());
+            expect(Buffer.concat(parts).toString(), `chunks of ${size}`).toBe(
+                'before sk-ant-[redacted] middle s sk-an sk-ant after sk-ant-[redacted]',
+            );
+        }
+        // Other bytes pass through unchanged, multi-byte characters included.
+        const redactor = new CredentialRedactor();
+        const utf8 = Buffer.from('años ✓ s');
+        expect(
+            Buffer.concat([redactor.clean(utf8.subarray(0, 2)), redactor.clean(utf8.subarray(2)), redactor.rest()]),
+        ).toEqual(utf8);
+    });
+});

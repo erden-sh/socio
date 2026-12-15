@@ -44,6 +44,11 @@ export interface EgressTenant {
      * of a coding sandbox is useless elsewhere (CB-239).
      */
     subnet?: string;
+    /**
+     * Targets (`host:port`) beyond `allow` this tenant may tunnel to: a
+     * subscription coding sandbox's host patterns (src/coding-egress/tunnels.ts).
+     */
+    mayTunnel?: (target: string) => boolean;
 }
 
 const ipv4Number = (address: string) => {
@@ -99,6 +104,8 @@ export function egressProxy<T extends EgressTenant = EgressTenant>(options: {
     /** Name resolution and the address check of `publicOnly` (tests replace them). */
     lookup?: (host: string) => Promise<Array<{ address: string }>>;
     isPublic?: (address: string) => boolean;
+    /** Tests only: the port a tunnel connects to instead of the requested one (a loopback server). */
+    upstreamPort?: number;
     /** Whether CONNECT tunnels are opened at all (default true). */
     connect?: boolean;
     /**
@@ -189,9 +196,10 @@ export function egressProxy<T extends EgressTenant = EgressTenant>(options: {
             }
             allowed = identified.tenant!.allow;
         }
-        // No tunnels at all (the coding egress proxy): a tunnel to an
-        // allowed registry would carry a publish as well.
-        if (options.connect === false || !match || !allowed.has(target)) {
+        // No tunnels at all (the coding egress proxy, unless it serves
+        // subscription sandboxes): a tunnel to an allowed registry would
+        // carry a publish as well.
+        if (options.connect === false || !match || !(allowed.has(target) || tenant?.mayTunnel?.(target) === true)) {
             log(`${name}: denied CONNECT ${shown(target)}${who}`);
             options.onDenied?.(shown(target), tenant);
             client.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
@@ -201,7 +209,7 @@ export function egressProxy<T extends EgressTenant = EgressTenant>(options: {
         const port = Number(match[3]);
         if (!options.publicOnly) {
             log(`${name}: allowed CONNECT ${target}${who}`);
-            tunnel(client, head, host, port);
+            tunnel(client, head, host, options.upstreamPort ?? port);
             return;
         }
         void (async () => {
@@ -210,11 +218,13 @@ export function egressProxy<T extends EgressTenant = EgressTenant>(options: {
             const addresses = isIP(host) ? [{ address: host }] : await resolve(host).catch(() => []);
             if (!addresses.length || addresses.some((entry) => !isPublic(entry.address))) {
                 log(`${name}: denied CONNECT ${target}${who} (not public)`);
+                // Counted like every other refusal (no address, or a private one).
+                options.onDenied?.(shown(target), tenant);
                 client.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
                 return;
             }
             log(`${name}: allowed CONNECT ${target}${who}`);
-            tunnel(client, head, addresses[0].address, port);
+            tunnel(client, head, addresses[0].address, options.upstreamPort ?? port);
         })();
     });
     const tunnel = (client: Socket, head: Buffer, host: string, port: number) => {
