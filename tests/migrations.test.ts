@@ -767,6 +767,8 @@ it('gives a fresh database and a release-1 database the same schema, keeping its
         ['telegram_topic_senders', 0],
         // CB-176: the note of a detected time zone that moved (core 6).
         ['time_zone_notes', 0],
+        // Codex accounts: a connection's lifecycle across runtimes (inference 5).
+        ['user_inference_connection_claims', 0],
         ['user_inference_connections', 0],
         // Codex accounts: a person's other connections of a kind (inference 4).
         ['user_inference_named_connections', 0],

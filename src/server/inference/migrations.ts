@@ -47,5 +47,15 @@ export const inferenceSchema: SchemaSet = {
             name: 'named connections',
             up: `CREATE TABLE user_inference_named_connections(userId TEXT NOT NULL, kind TEXT NOT NULL, connectionId TEXT NOT NULL CHECK(connectionId <> 'default'), credentials TEXT NOT NULL, meta TEXT NOT NULL DEFAULT '{}', createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, refreshLeasedUntil INTEGER NOT NULL DEFAULT 0, refreshLeasedBy TEXT, PRIMARY KEY(userId, kind, connectionId));`,
         },
+        {
+            // A connection's lifecycle across runtimes, kept apart from its
+            // row so it outlives a removal: while `removingUntil` is ahead,
+            // its removal is under way (no session starts on it, no sign-in
+            // saves); `generation` moves on with each removal, so a sign-in
+            // begun before one never saves after it.
+            version: 5,
+            name: 'connection lifecycle claims',
+            up: `CREATE TABLE user_inference_connection_claims(userId TEXT NOT NULL, kind TEXT NOT NULL, connectionId TEXT NOT NULL, generation INTEGER NOT NULL DEFAULT 0, removingUntil INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(userId, kind, connectionId));`,
+        },
     ],
 };

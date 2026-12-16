@@ -8,6 +8,7 @@ import { CODING_PROMPT_MINUTES, CODING_SESSION_MINUTES } from '@socio/shared/cod
 
 import { ApprovalError } from '../approvals/contract.js';
 
+import { ACCOUNT_REF } from './accounts.js';
 import { newCodingCorrelation } from './approvals.js';
 import type { CodingParts } from './parts.js';
 import { CodingRefusal, type CodingSessions } from './sessions.js';
@@ -81,7 +82,7 @@ export function sessionTools(
                     `coding-refusal|${turn.userId}|${error.reason}`,
                     { sampleDeny: true },
                 );
-                return { status: 'refused', error: error.message };
+                return { status: 'refused', error: error.message, ...(error.code ? { code: error.code } : {}) };
             }
             // The cap on waiting requests: the socio waits.
             if (error instanceof ApprovalError) {
@@ -146,6 +147,13 @@ export function sessionTools(
                                   ),
                           }
                         : {}),
+                    account: z
+                        .string()
+                        .regex(ACCOUNT_REF)
+                        .optional()
+                        .describe(
+                            'Which of the person’s coding accounts the session runs on, by id from their accounts list: a Claude account (Claude Code on their subscription) or `codex:<id>` (their ChatGPT plan). It sets the model and, for Codex, the Codex harness unless you name another. Leave it out unless you were told which: Socio then keeps a conversation on the account that served it, else picks the signed-in account used least recently.',
+                        ),
                 })
                 .strict(),
             execute: (input) =>
@@ -153,7 +161,7 @@ export function sessionTools(
                     try {
                         return await service.request(
                             turn,
-                            input as Omit<typeof input, 'claudeAccount'> & { claudeAccount?: string },
+                            input as Omit<typeof input, 'claudeAccount'> & { claudeAccount?: string; account?: string },
                         );
                     } catch (error) {
                         // A bypass whose start failed now: recorded as failed.

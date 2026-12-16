@@ -76,6 +76,12 @@ export interface StoredConnection {
  * People's own connections, each one `(userId, kind, connectionId)`; a
  * person may have several of one kind.
  */
+/** A connection's lifecycle across runtimes (see user_inference_connection_claims). */
+export interface ConnectionClaim {
+    generation: number;
+    removingUntil: number;
+}
+
 export interface ByoConnectionRepository {
     get(userId: string, kind: string, connectionId: string): Promise<StoredConnection | undefined>;
     /** A person's connections of a kind, oldest first (then by id). */
@@ -117,6 +123,17 @@ export interface ByoConnectionRepository {
     ): Promise<{ acquired: boolean; leasedUntil: number }>;
     /** Release the lease this runtime holds on that connection. */
     releaseLease(userId: string, kind: string, connectionId: string, by: string): Promise<void>;
+    /** A connection's lifecycle claim (generation 0, no removal, when it has none). */
+    claim(userId: string, kind: string, connectionId: string): Promise<ConnectionClaim>;
+    /**
+     * Marks a connection's removal under way until `until`; false when
+     * another removal of it is under way (`removingUntil` ahead of `now`).
+     */
+    beginRemoval(userId: string, kind: string, connectionId: string, until: number, now: number): Promise<boolean>;
+    /** Moves the generation on (a removal goes ahead): sign-ins begun before never save. */
+    advanceGeneration(userId: string, kind: string, connectionId: string): Promise<void>;
+    /** Ends a removal under way. */
+    endRemoval(userId: string, kind: string, connectionId: string): Promise<void>;
 }
 
 /** One model round's response time and prompt size: numbers only. */

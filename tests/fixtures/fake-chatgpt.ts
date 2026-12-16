@@ -59,6 +59,10 @@ export async function startFakeChatGpt(options: { port?: number } = {}) {
         refreshCount: 0,
         /** Delay refresh answers, to overlap concurrent callers. */
         refreshDelayMs: 0,
+        /** Delay an approved device code's answer, to overlap a sign-in finishing with other work. */
+        deviceDelayMs: 0,
+        /** Delay revocations, to overlap a removal with other work. */
+        revokeDelayMs: 0,
         /** Answer the next refreshes with this error body (400). */
         refreshError: undefined as string | undefined,
         /** Account in the ID token of the next refreshes. */
@@ -139,6 +143,9 @@ export async function startFakeChatGpt(options: { port?: number } = {}) {
             if (state.device === 'denied') {
                 return json(res, 400, { error: 'access_denied' });
             }
+            if (state.deviceDelayMs) {
+                await new Promise((resolve) => setTimeout(resolve, state.deviceDelayMs));
+            }
             return json(res, 200, {
                 authorization_code: state.authorizationCode,
                 code_challenge: 'challenge-fixture',
@@ -178,6 +185,9 @@ export async function startFakeChatGpt(options: { port?: number } = {}) {
         }
 
         if (path === '/oauth/revoke') {
+            if (state.revokeDelayMs) {
+                await new Promise((resolve) => setTimeout(resolve, state.revokeDelayMs));
+            }
             const params = JSON.parse(body) as Record<string, string>;
             state.revoked.push(params.token);
             state.refreshTokens.delete(params.token);

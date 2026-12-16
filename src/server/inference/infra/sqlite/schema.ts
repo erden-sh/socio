@@ -74,6 +74,21 @@ export const userInferenceNamedConnections = sqliteTable(
     (table) => [primaryKey({ columns: [table.userId, table.kind, table.connectionId] })],
 );
 
+/** A connection's lifecycle across runtimes (inference 5): its removal under way, and its generation. */
+export const userInferenceConnectionClaims = sqliteTable(
+    'user_inference_connection_claims',
+    {
+        userId: id().notNull(),
+        kind: str().notNull(),
+        connectionId: str().notNull(),
+        /** Moves on with each removal; a sign-in saves only in the generation it began in. */
+        generation: int().notNull().default(0),
+        /** Epoch ms: a removal is under way until then (0 when none). */
+        removingUntil: int().notNull().default(0),
+    },
+    (table) => [primaryKey({ columns: [table.userId, table.kind, table.connectionId] })],
+);
+
 /** Response times per model: numbers only, never content. */
 export const inferenceTimings = sqliteTable('inference_timings', {
     key: str().notNull(),
@@ -91,5 +106,6 @@ export const inferenceTables = [
     inferenceSettings,
     userInferenceConnections,
     userInferenceNamedConnections,
+    userInferenceConnectionClaims,
     inferenceTimings,
 ] as const;

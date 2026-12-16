@@ -67,6 +67,9 @@ export const OWNERSHIP: Record<string, Ownership> = {
     'user_inference_named_connections.userId': personal(
         'their other subscription logins (Codex accounts): secrets, never handed over',
     ),
+    'user_inference_connection_claims.userId': personal(
+        'whether one of their subscription logins is being removed: no secret, never handed over',
+    ),
     'time_zone_notes.userId': personal('where they are'),
     'flag_choices.userId': personal('their feature choices'),
     'release_seen.userId': personal('what they have read'),

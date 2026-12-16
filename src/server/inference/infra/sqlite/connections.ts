@@ -1,14 +1,22 @@
 import { and, asc, count, eq, sql } from 'drizzle-orm';
 
-import type { ByoConnectionRepository, StoredConnection } from '../../domain/repositories.js';
+import type { ByoConnectionRepository, ConnectionClaim, StoredConnection } from '../../domain/repositories.js';
 
 import { SqliteRepository } from './base.js';
-import { userInferenceConnections, userInferenceNamedConnections } from './schema.js';
+import { userInferenceConnectionClaims, userInferenceConnections, userInferenceNamedConnections } from './schema.js';
 
 /** A person's first connection of a kind: the only one in user_inference_connections. */
 const DEFAULT = 'default';
 
 type DefaultRow = typeof userInferenceConnections.$inferSelect;
+/** A connection's lifecycle claim row. */
+const claimRow = (userId: string, kind: string, connectionId: string) =>
+    and(
+        eq(userInferenceConnectionClaims.userId, userId),
+        eq(userInferenceConnectionClaims.kind, kind),
+        eq(userInferenceConnectionClaims.connectionId, connectionId),
+    );
+
 const fromDefault = (row: DefaultRow): StoredConnection => ({ ...row, connectionId: DEFAULT });
 
 /** The default connection's row. */
@@ -243,6 +251,56 @@ export class SqliteByoConnections extends SqliteRepository implements ByoConnect
                         ),
                     );
             }
+        });
+    }
+
+    async claim(userId: string, kind: string, connectionId: string): Promise<ConnectionClaim> {
+        const [row] = await this.db
+            .select({
+                generation: userInferenceConnectionClaims.generation,
+                removingUntil: userInferenceConnectionClaims.removingUntil,
+            })
+            .from(userInferenceConnectionClaims)
+            .where(claimRow(userId, kind, connectionId));
+        return row ?? { generation: 0, removingUntil: 0 };
+    }
+
+    beginRemoval(userId: string, kind: string, connectionId: string, until: number, now: number) {
+        return this.write('begin inference connection removal', async () => {
+            const current = await this.claim(userId, kind, connectionId);
+            if (current.removingUntil > now) {
+                return false;
+            }
+            await this.db
+                .insert(userInferenceConnectionClaims)
+                .values({ userId, kind, connectionId, generation: current.generation, removingUntil: until })
+                .onConflictDoUpdate({
+                    target: [
+                        userInferenceConnectionClaims.userId,
+                        userInferenceConnectionClaims.kind,
+                        userInferenceConnectionClaims.connectionId,
+                    ],
+                    set: { removingUntil: until },
+                });
+            return true;
+        });
+    }
+
+    advanceGeneration(userId: string, kind: string, connectionId: string) {
+        return this.write('advance inference connection generation', async () => {
+            await this.db
+                .update(userInferenceConnectionClaims)
+                .set({ generation: sql`${userInferenceConnectionClaims.generation} + 1` })
+                .where(claimRow(userId, kind, connectionId));
+        });
+    }
+
+    endRemoval(userId: string, kind: string, connectionId: string) {
+        return this.write('end inference connection removal', async () => {
+            await this.db
+                .update(userInferenceConnectionClaims)
+                .set({ removingUntil: 0 })
+                .where(claimRow(userId, kind, connectionId));
         });
     }
 }

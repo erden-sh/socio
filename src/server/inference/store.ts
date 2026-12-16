@@ -238,12 +238,24 @@ export class InferenceStore implements InferenceStoreShape {
         kind: string,
         credentials: unknown,
         meta: Record<string, unknown> = {},
-        { whileConnected = false, connectionId = DEFAULT_CONNECTION } = {},
+        {
+            whileConnected = false,
+            connectionId = DEFAULT_CONNECTION,
+            signIn,
+        }: { whileConnected?: boolean; connectionId?: string; signIn?: number } = {},
     ): Promise<ByoConnection | undefined> {
         const now = Date.now();
         const sealed = this.box.seal(credentials);
         return this.uow.run(
             async () => {
+                // A sign-in saves only in the generation it began in, and not
+                // while the connection's removal is under way.
+                if (signIn !== undefined) {
+                    const claim = await this.repos.connections.claim(userId, kind, connectionId);
+                    if (claim.generation !== signIn || claim.removingUntil > now) {
+                        return undefined;
+                    }
+                }
                 const existing = await this.repos.connections.get(userId, kind, connectionId);
                 if (whileConnected && !existing) {
                     return undefined;
@@ -319,6 +331,20 @@ export class InferenceStore implements InferenceStoreShape {
     /** Release the refresh lease this runtime holds on that connection. */
     releaseLease(userId: string, kind: string, connectionId: string, by: string): Promise<void> {
         return this.repos.connections.releaseLease(userId, kind, connectionId, by);
+    }
+
+    /** A connection's lifecycle claim across runtimes (generation, removal under way). */
+    connectionClaim(userId: string, kind: string, connectionId: string) {
+        return this.repos.connections.claim(userId, kind, connectionId);
+    }
+    beginRemoval(userId: string, kind: string, connectionId: string, until: number, now: number) {
+        return this.repos.connections.beginRemoval(userId, kind, connectionId, until, now);
+    }
+    advanceGeneration(userId: string, kind: string, connectionId: string) {
+        return this.repos.connections.advanceGeneration(userId, kind, connectionId);
+    }
+    endRemoval(userId: string, kind: string, connectionId: string) {
+        return this.repos.connections.endRemoval(userId, kind, connectionId);
     }
 
     /** Every sealed value: where it is, and the value. */

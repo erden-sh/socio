@@ -29,6 +29,10 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### New
+
+- **Coding accounts of every provider in one API (`/api/coding/accounts`).** A person's Claude accounts and Codex accounts (their ChatGPT connections, held by Socio's server) in one list, with add, rename, remove, sign-in (ChatGPT's device code for Codex), a status check and the rate limits (read live from ChatGPT at most once a minute per account). It takes the same callers as `/api/coding/claude-accounts`, including a service plugin's person-direct call, and those routes stay as they are. `coding_start` takes `account`: a Codex account runs the person's ChatGPT plan on that connection with Codex, a Claude account runs Claude Code on it. See "Coding accounts" in docs/CODING.md.
+
 ### Changed
 
 - **Chat turns on a person's own ChatGPT plan refresh its sign-in under the connection's refresh lease,** as coding sessions and usage reads do, so two servers never spend the same single-use refresh token.
@@ -37,6 +41,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 ### Upgrading
 
 - **A new inference table for people's other connections (inference migration 4).** A person may now keep several connections of one subscription kind, each with its own label, sign-in and refresh lease, for Codex accounts in coding sessions (next releases). The first connection of each kind stays where it is, as the person's `default` one, so Account → Inference works as before. The others go in the new `user_inference_named_connections`, sealed like the first. The migration only adds a table, so the previous release keeps working during the deploy.
+- **A new inference table for coordinating connection removals across servers (inference migration 5).** `user_inference_connection_claims` records, for each of a person's connections, whether a removal is under way and how many removals there have been, so a sign-in that finishes on another server after a removal stores nothing. The migration only adds a table, so the previous release keeps working during the deploy. The previous release doesn't read the table, so during the deploy only servers on this release coordinate removals.
 - **Coding sessions record which plan connection they run on (gateway migration 12).** The migration adds a nullable `planConnection` column to `coding_sessions`; sessions from before run on the person's first connection, as now. It only adds a column, so the previous release keeps working during the deploy.
 
 ## v0.67.0 (2026-12-16)

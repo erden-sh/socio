@@ -41,6 +41,9 @@ function contextOf(access: ByoConnectionAccess, { whileConnected = false, leased
         save: async (blob) => {
             await access.save(blob, metaOf(blob), { whileConnected });
         },
+        beginSignIn: () => access.beginSignIn(),
+        saveSignIn: async (blob, ticket) =>
+            !!(await access.save(blob, metaOf(blob), { whileConnected, signIn: ticket })),
         remove: () => access.remove(),
         // Chat turns, coding and usage reads refresh under the connection's lease.
         ...(leased ? { exclusive: access.exclusive } : {}),

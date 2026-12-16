@@ -5202,6 +5202,16 @@ export interface EnglishResources {
         claude_sign_in_canceled: 'The sign-in was canceled.';
         claude_sign_in_unavailable: 'The sign-in couldn’t start here; try again later.';
         claude_sign_in_failed: 'The sign-in didn’t finish. Start it again.';
+        account_not_found: 'No such coding account.';
+        personal_plans_off: 'Codex accounts need Settings → Coding → Personal plans turned on.';
+        account_provider_invalid: 'Say which provider: claude or codex.';
+        account_in_use: 'A coding session runs on this account: end it first.';
+        account_sign_in_failed: 'The sign-in didn’t finish; start again.';
+        account_sign_in_not_found: 'No such sign-in.';
+        account_sign_in_no_code: 'A Codex sign-in takes its code on ChatGPT’s page, not here.';
+        account_signed_out: 'This Codex account isn’t signed in: sign it in first.';
+        account_conflict: 'The session’s account and model don’t match: name one account, and leave the model out or name that account’s.';
+        account_removed: 'This account was removed, or is being removed: start the session on another account.';
     };
     'errors.common': {
         already_left: 'You have already left this workspace.';
@@ -5794,6 +5804,7 @@ export interface EnglishResources {
         usage_unavailable: 'The provider didn’t report this plan’s usage; try again later.';
         usage_not_supported: 'This kind of connection can’t report its usage.';
         connection_busy: 'This connection is busy refreshing its sign-in; try again shortly.';
+        connection_removing: 'This connection is being removed.';
     };
     'errors.issues': {
         assignee_unknown: 'Choose an assignee who has signed in.';
