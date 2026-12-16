@@ -2452,6 +2452,8 @@ export function createSandboxApi({
     /** Status reads holding a place under the ceiling, and the read in flight per profile key. */
     let statusReserved = 0;
     const statusReads = new Map();
+    /** Status reads past their volume check, per profile key, until their container is gone. */
+    const statusPending = new Map();
 
     /**
      * What counts against CODING_SANDBOX_MAX: every sandbox's and sign-in's
@@ -2477,8 +2479,8 @@ export function createSandboxApi({
             if (record.endedAt && now() - record.endedAt > SIGN_IN_KEEP_MS) signIns.delete(id);
     }
 
-    /** Ends a sign-in with its outcome and removes its sandbox; idempotent. */
-    async function endSignIn(record, state, error, account) {
+    /** Records a sign-in's outcome; the first one stays. */
+    function markSignInEnded(record, state, error, account) {
         if (!signInFinal(record.state)) {
             record.state = state;
             if (error) record.error = error;
@@ -2486,23 +2488,38 @@ export function createSandboxApi({
             record.endedAt = now();
         }
         clearTimeout(record.timer);
-        if (record.cleaned) return record.cleaned;
-        record.cleaned = (async () => {
-            try {
-                record.stream?.destroy?.();
-            } catch {
-                /* already gone */
-            }
-            let proxyId;
-            try {
-                proxyId = await egressProxy();
-            } catch {
-                proxyId = undefined;
-            }
-            await removeSandbox(record.names, proxyId);
+    }
+
+    /** Removes a sign-in's sandbox and network, and drops its attach: whatever is there now. */
+    async function cleanSignIn(record) {
+        try {
+            record.stream?.destroy?.();
+        } catch {
+            /* already gone */
+        }
+        let proxyId;
+        try {
+            proxyId = await egressProxy();
+        } catch {
+            proxyId = undefined;
+        }
+        await removeSandbox(record.names, proxyId);
+        if (!record.endLogged) {
+            record.endLogged = true;
             log(`coding-sandbox: sign-in ${record.signInId} ended (${record.state})`);
-        })();
-        return record.cleaned;
+        }
+    }
+
+    /**
+     * Ends a sign-in with its outcome and removes its sandbox. Under the
+     * sign-in's own lock, as `/start` is: a cancel, a replacement or the
+     * expiry during a start cleans up once the start's steps have settled,
+     * and every call cleans again, so a second DELETE removes anything that
+     * turned up late.
+     */
+    async function endSignIn(record, state, error, account) {
+        markSignInEnded(record, state, error, account);
+        return locked(`sign-in ${record.signInId}`, () => cleanSignIn(record));
     }
 
     async function createSignIn(body) {
@@ -2657,15 +2674,22 @@ export function createSandboxApi({
         return locked(`sign-in ${signInId}`, async () => {
             if (record.state !== 'network-ready') throw new ApiError(409, 'This sign-in is already started.');
             record.state = 'starting';
+            // Ended (canceled, replaced, expired) while a step was awaited: stop here.
+            const stillWanted = () => {
+                if (signInFinal(record.state)) throw new ApiError(409, 'This sign-in was canceled.');
+            };
             try {
                 const proxyId = await egressProxy();
+                stillWanted();
                 const network = await inspectOwned(docker.getNetwork(record.names.network));
                 const proxyAddress = String(network?.Containers?.[proxyId]?.IPv4Address ?? '').split('/')[0];
                 if (!network || network.Labels?.[LABELS.signIn] !== signInId || !proxyAddress)
                     throw new ApiError(409, 'The sign-in network is not ready.');
                 const spec = signInContainerSpec(config, record.names, { address: proxyAddress, ...parsed.value });
                 await ensureProfileVolume(record.names);
+                stillWanted();
                 const container = await createContainer(spec, record.names, proxyId);
+                stillWanted();
                 const info = await container.inspect();
                 if (info?.Config?.Labels?.[LABELS.signIn] !== signInId)
                     throw new ApiError(500, 'The sign-in sandbox did not match its fixed spec.');
@@ -2684,6 +2708,7 @@ export function createSandboxApi({
                 // is never ended (Bun can't half-close; see withStdinOfLength).
                 const stream = await startExec(handle, true);
                 record.stream = stream;
+                stillWanted();
                 record.stdout = new Tail(64 * 1024);
                 record.stderr = new Tail(64 * 1024);
                 watchSignIn(record);
@@ -2703,10 +2728,12 @@ export function createSandboxApi({
                 log(`coding-sandbox: sign-in ${signInId} started`);
                 return { status: 200, body: signInView(record) };
             } catch (error) {
-                await endSignIn(record, 'failed', {
+                // Already holding the sign-in's lock: end it and clean here.
+                markSignInEnded(record, 'failed', {
                     reason: 'unavailable',
                     message: 'The sign-in sandbox did not start.',
                 });
+                await cleanSignIn(record);
                 throw error;
             }
         });
@@ -2804,18 +2831,24 @@ export function createSandboxApi({
             );
         const id = `status-${Array.from({ length: 12 }, () => Math.floor(Math.random() * 36).toString(36)).join('')}`;
         const names = signInNames(config.namespace, id, profileKey);
-        const volume = await inspectOwned(docker.getVolume(names.profileVolume));
-        if (!volume) return { status: 200, body: { loggedIn: false } };
-        if (volume.Labels?.[LABELS.profile] !== profileKey)
-            throw new ApiError(409, 'The profile volume name is held by something else.');
         const spec = profileStatusSpec(config, names);
-        // A place under the ceiling, taken atomically with the creates and
-        // held until the container is gone.
-        await locked(CREATES, async () => {
+        // Under the creates' lock, with the profile's removal: the volume is
+        // checked (a missing one reads as signed out, and is never made
+        // here, so Docker can't make an unlabeled one by name), a place under
+        // the ceiling is taken, and the read is marked pending, which
+        // `removeProfile` waits for and refuses while it lasts.
+        const found = await locked(CREATES, async () => {
+            const volume = await inspectOwned(docker.getVolume(names.profileVolume));
+            if (!volume) return false;
+            if (volume.Labels?.[LABELS.profile] !== profileKey)
+                throw new ApiError(409, 'The profile volume name is held by something else.');
             if ((await inUse()) >= config.ceilings.sandboxes)
                 throw new ApiError(429, 'The supervisor’s sandbox ceiling (CODING_SANDBOX_MAX) is reached.');
             statusReserved++;
+            statusPending.set(profileKey, (statusPending.get(profileKey) ?? 0) + 1);
+            return true;
         });
+        if (!found) return { status: 200, body: { loggedIn: false } };
         let container;
         try {
             container = await createContainer(spec, names, undefined, { mayExit: true });
@@ -2833,6 +2866,9 @@ export function createSandboxApi({
         } finally {
             await removeQuietly(() => docker.getContainer(names.container).remove({ force: true, v: false }));
             statusReserved--;
+            const left = (statusPending.get(profileKey) ?? 1) - 1;
+            if (left > 0) statusPending.set(profileKey, left);
+            else statusPending.delete(profileKey);
         }
     }
 
@@ -2845,7 +2881,11 @@ export function createSandboxApi({
         if (!PROFILE_KEY.test(profileKey))
             throw new ApiError(400, 'The profile key must be 64 lowercase hex characters.');
         const names = signInNames(config.namespace, 'x', profileKey);
+        // A status read of it in flight finishes first.
+        await statusReads.get(profileKey)?.catch(() => undefined);
         return locked(CREATES, async () => {
+            if (statusPending.get(profileKey))
+                throw new ApiError(409, 'A status read of this profile is running; try again.');
             const containers = (
                 await docker.listContainers({ all: true, filters: { label: [`${LABELS.profile}=${profileKey}`] } })
             ).filter((container) => owned(container.Labels));

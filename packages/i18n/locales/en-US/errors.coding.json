@@ -24,6 +24,7 @@
     "claude_account_label_invalid": "Give the account a name of 1 to {{max, number}} characters.",
     "claude_account_limit": "A person can link at most {{max, number}} Claude accounts.",
     "claude_account_in_use": "A coding session runs on this account; stop it first.",
+    "claude_account_deleting": "This Claude account is being removed.",
     "claude_account_supervisor_unavailable": "The coding sandboxes’ supervisor can’t be reached; try again later.",
     "claude_account_signed_out": "This Claude account isn’t signed in: sign it in first.",
     "claude_sign_in_not_found": "No such sign-in.",

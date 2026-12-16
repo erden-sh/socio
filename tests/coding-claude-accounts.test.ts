@@ -376,6 +376,62 @@ it('refuses to remove an account a live session runs on', async () => {
     expect(world.supervisor.profilesRemoved).toEqual([]);
 });
 
+it('holds an account exclusively while it is removed: no sign-in, check or session starts on it', async () => {
+    const world = await setup({ subscription: true });
+    const alice = as(world, { id: 'alice' });
+    await alice('POST', '', { label: 'Work' });
+    const other = (await alice('POST', '', { label: 'Other' })).body!.id as string;
+    const key = world.service.claudeAccounts.profileKey('alice', 'default');
+    world.supervisor.profiles.set(key, { loggedIn: true, plan: 'max' });
+    await alice('POST', '/default/check');
+    // A session card asked for before the removal, decided during it.
+    const asked = await world.tool('coding_start')({
+        repository: 'erden-sh/socio',
+        task: 'Fix it',
+        model: 'subscription:claude',
+        claudeAccount: 'default',
+    });
+    expect(asked).toMatchObject({ status: 'pending_approval' });
+
+    let release!: () => void;
+    world.supervisor.behavior.profileRemove = new Promise<void>((resolve) => (release = resolve));
+    const removing = alice('DELETE', '/default');
+    await eventually(() =>
+        world.supervisor.requests.some((request) => request.method === 'DELETE' && request.path === `/profiles/${key}`),
+    );
+    // Sign-in and check: refused with their own code, and nothing reaches the supervisor.
+    const signIns = world.supervisor.signIns.size;
+    for (const path of ['/default/sign-in', '/default/check']) {
+        const answer = await alice('POST', path);
+        expect(answer.status, path).toBe(409);
+        expect(answer.body, path).toMatchObject({ code: 'coding.claude_account_deleting' });
+    }
+    expect(world.supervisor.signIns.size).toBe(signIns);
+    // A new session on it: refused at the card and at the start.
+    expect(
+        await world.tool('coding_start')({
+            repository: 'erden-sh/socio',
+            task: 'Fix it',
+            model: 'subscription:claude',
+            claudeAccount: 'default',
+        }),
+    ).toMatchObject({ status: 'refused', error: expect.stringContaining('being removed') });
+    const approval = (asked.approval as { id: string }).id;
+    await world.platform.approvals.decide(approval, 'alice', true);
+    expect(world.service.sessions.ofPerson('alice', 5).filter((item) => item.approvalId === approval)).toEqual([]);
+    // Left out, the choice skips it (the other one is signed out); another account still works meanwhile.
+    await expect(world.service.claudeAccounts.choose('alice', 'x')).rejects.toMatchObject({
+        code: 'coding.claude_account_signed_out',
+    });
+    expect((await alice('PATCH', `/${other}`, { label: 'Still mine' })).status).toBe(200);
+    world.supervisor.behavior.profileRemove = undefined;
+    release();
+    expect((await removing).body).toEqual({ removed: true });
+    expect(world.supervisor.profilesRemoved).toEqual([key]);
+    expect(world.service.claudeAccounts.list('alice').map((account) => account.id)).toEqual([other]);
+    expect(world.service.sessions.live().filter((session) => session.claudeAccountId === 'default')).toEqual([]);
+});
+
 it('runs a session without accounts on the person’s default, with the key from before', async () => {
     const world = await setup({ subscription: true });
     const { session } = await world.started({ model: 'subscription:claude' });

@@ -324,6 +324,24 @@ export class ClaudeAccounts {
         return run;
     }
 
+    /** Accounts being removed (`personId\0id`): nothing new starts on them meanwhile. */
+    private removing = new Set<string>();
+
+    /** Whether the account is being removed now. */
+    deleting(personId: string, id: string) {
+        return this.removing.has(`${personId}\u0000${id}`);
+    }
+
+    refuseIfDeleting(personId: string, id: string) {
+        if (this.deleting(personId, id)) {
+            throw new ClaudeAccountError(
+                409,
+                'This Claude account is being removed.',
+                'coding.claude_account_deleting',
+            );
+        }
+    }
+
     /** Whether an attempt has ended (canceled, replaced, expired) since it was read. */
     private ended(attemptId: string) {
         return !this.db.isOpen || this.signIns.get(attemptId)?.endedAt !== null;
@@ -343,6 +361,7 @@ export class ClaudeAccounts {
      */
     async remove(personId: string, id: string) {
         this.own(personId, id);
+        this.refuseIfDeleting(personId, id);
         if (this.options.inUse(personId, id)) {
             throw new ClaudeAccountError(
                 409,
@@ -351,31 +370,44 @@ export class ClaudeAccounts {
             );
         }
         const supervisor = this.supervisor();
-        for (const attempt of this.signIns.open(personId, id)) {
-            await this.endAttempt(attempt, 'failed', SIGN_IN_ERRORS.canceled!.code);
-        }
-        // A sign-in's background create still in flight finishes, and
-        // removes what it made, before the volumes go.
-        await this.serially(personId, id, async () => {});
+        // From here until its row is gone, the account is exclusively this
+        // removal's: new sign-ins, checks and session starts on it are
+        // refused (`coding.claude_account_deleting`). Marked in the same
+        // synchronous step as the in-use check, so a session row created
+        // before it counts as in use and one after it is refused.
+        const key = `${personId}\u0000${id}`;
+        this.removing.add(key);
         try {
-            await supervisor.removeProfile(this.profileKey(personId, id));
-        } catch (error) {
-            if ((error as { status?: number }).status === 409) {
-                throw new ClaudeAccountError(
-                    409,
-                    'A coding session or sign-in still uses this account; stop it first.',
-                    'coding.claude_account_in_use',
-                );
+            for (const attempt of this.signIns.open(personId, id)) {
+                await this.endAttempt(attempt, 'failed', SIGN_IN_ERRORS.canceled!.code);
             }
-            throw supervisorDown();
+            // A sign-in's background work still in flight finishes, and
+            // removes what it made; the removal then runs in that same order.
+            await this.serially(personId, id, async () => {
+                try {
+                    await supervisor.removeProfile(this.profileKey(personId, id));
+                } catch (error) {
+                    if ((error as { status?: number }).status === 409) {
+                        throw new ClaudeAccountError(
+                            409,
+                            'A coding session or sign-in still uses this account; stop it first.',
+                            'coding.claude_account_in_use',
+                        );
+                    }
+                    throw supervisorDown();
+                }
+                await transaction(this.db, 'remove Claude account', () => this.rows.remove(personId, id));
+            });
+        } finally {
+            this.removing.delete(key);
         }
-        await transaction(this.db, 'remove Claude account', () => this.rows.remove(personId, id));
         return { removed: true as const };
     }
 
     /** Reruns `claude auth status` on the account's volume and keeps what it says. */
     async check(personId: string, id: string): Promise<ClaudeAccountView> {
         this.own(personId, id);
+        this.refuseIfDeleting(personId, id);
         const supervisor = this.supervisor();
         let status: { loggedIn: boolean; email?: string; plan?: string };
         try {
@@ -432,6 +464,7 @@ export class ClaudeAccounts {
             throw supervisorDown();
         }
         const profileKey = this.profileKey(personId, id);
+        this.refuseIfDeleting(personId, id);
         const now = this.now();
         const attempt: ClaudeSignInRecord = {
             id: `si_${randomBytes(12).toString('hex')}`,
@@ -446,6 +479,10 @@ export class ClaudeAccounts {
         // The earlier attempts end and this one starts in one transaction:
         // two starts at once leave exactly one open.
         const replaced = await transaction(this.db, 'start Claude sign-in', () => {
+            this.refuseIfDeleting(personId, id);
+            if (!this.rows.get(personId, id)) {
+                throw notFound();
+            }
             const open = this.signIns.open(personId, id);
             for (const earlier of open) {
                 this.signIns.set(earlier.id, 'failed', SIGN_IN_ERRORS.canceled!.code, now);
@@ -629,6 +666,7 @@ export class ClaudeAccounts {
                 );
             }
             this.usable(record);
+            this.refuseIfDeleting(personId, record.id);
             return record.id;
         }
         let accounts = this.rows.ofPerson(personId);
@@ -646,7 +684,9 @@ export class ClaudeAccounts {
             });
             accounts = this.rows.ofPerson(personId);
         }
-        const usable = accounts.filter((record) => record.status !== 'signed-out');
+        const usable = accounts.filter(
+            (record) => record.status !== 'signed-out' && !this.deleting(personId, record.id),
+        );
         const warm = usable
             .filter((record) => record.lastConversationId === conversationId)
             .sort((left, right) => (right.lastUsedAt ?? 0) - (left.lastUsedAt ?? 0))[0];

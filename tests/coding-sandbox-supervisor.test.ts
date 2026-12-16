@@ -2879,6 +2879,101 @@ describe('web sign-in (docs/CODING-CLAUDE-ACCOUNTS.md)', () => {
         }
     });
 
+    it('cleans up a sign-in canceled while /start is still creating its sandbox, and again on a second DELETE', async () => {
+        const { api, docker } = signInDocker();
+        expect((await api.handle('POST', '/sign-ins', { signInId: 'si-1', profileKey: PROFILE })).status).toBe(201);
+        const name = `${NS}-signin-si-1`;
+        // /start's container create held until released.
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => (release = resolve));
+        const create = docker.createContainer.bind(docker);
+        let made: DockerJson | undefined;
+        let waiting = false;
+        docker.createContainer = async (spec: DockerJson) => {
+            if (spec.name === name) {
+                waiting = true;
+                await gate;
+            }
+            const answer = await create(spec);
+            if (spec.name === name) {
+                made = docker.containers.get(name);
+            }
+            return answer;
+        };
+        const starting = api.handle('POST', '/sign-ins/si-1/start', closed('si-1'));
+        await expect.poll(() => waiting).toBe(true);
+        // Canceled mid-start: the cancel waits for the start's step, then removes what it made.
+        const canceling = api.handle('DELETE', '/sign-ins/si-1');
+        release();
+        const [started, canceled] = await Promise.all([starting, canceling]);
+        expect(started.status).toBe(409);
+        expect(canceled).toEqual({ status: 200, body: { removed: true } });
+        expect(made).toBeDefined();
+        expect(docker.containers.has(name)).toBe(false);
+        expect(docker.networks.has(name)).toBe(false);
+        expect(docker.execs.filter((exec) => exec.options.Cmd.join(' ') === SIGN_IN_ARGV.join(' '))).toEqual([]);
+        expect((await api.handle('GET', '/sign-ins/si-1')).body).toMatchObject({
+            state: 'failed',
+            error: { reason: 'canceled' },
+        });
+        // Something of it turning up late: a second DELETE removes it, not just the first's answer again.
+        docker.containers.set(name, made!);
+        expect(await api.handle('DELETE', '/sign-ins/si-1')).toEqual({ status: 200, body: { removed: true } });
+        expect(docker.containers.has(name)).toBe(false);
+        // The profile is free for the next one.
+        expect((await api.handle('POST', '/sign-ins', { signInId: 'si-2', profileKey: PROFILE })).status).toBe(201);
+    });
+
+    it('removes a profile only after its status reads, and never lets a read make its volume', async () => {
+        const { api, docker } = signInDocker();
+        await api.runSelfTest();
+        docker.probe = { stdout: JSON.stringify({ loggedIn: false, authMethod: 'none' }), exitCode: 1 };
+        const volume = `${NS}-claude-profile-${PROFILE}`;
+        docker.volumes.set(volume, {
+            Labels: { [LABELS.owner]: 'true', [LABELS.namespace]: NS, [LABELS.profile]: PROFILE },
+        });
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => (release = resolve));
+        const get = docker.getContainer.bind(docker);
+        docker.getContainer = (name: string) => {
+            const container = get(name);
+            return name.includes('-signin-status-')
+                ? {
+                      ...container,
+                      wait: async () => {
+                          await gate;
+                          return container.wait();
+                      },
+                  }
+                : container;
+        };
+        const reading = api.handle('POST', `/profiles/${PROFILE}/status`, {});
+        await expect
+            .poll(() => [...docker.containers.keys()].filter((name) => name.includes('-signin-status-')).length)
+            .toBe(1);
+        // The removal waits for the read: the volume is still there while it mounts it.
+        let removed = false;
+        const removing = api.handle('DELETE', `/profiles/${PROFILE}`).then((answer) => {
+            removed = true;
+            return answer;
+        });
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        expect(removed).toBe(false);
+        expect(docker.volumes.has(volume)).toBe(true);
+        release();
+        expect(await reading).toEqual({ status: 200, body: { loggedIn: false } });
+        expect(await removing).toEqual({ status: 200, body: { removed: ['profile'] } });
+        expect(docker.volumes.has(volume)).toBe(false);
+        // Read after the removal: signed out, with no container and no volume made by name.
+        const before = docker.calls.length;
+        expect(await api.handle('POST', `/profiles/${PROFILE}/status`, {})).toEqual({
+            status: 200,
+            body: { loggedIn: false },
+        });
+        expect(docker.calls.slice(before).filter((call) => call.startsWith('createContainer'))).toEqual([]);
+        expect(docker.volumes.has(volume)).toBe(false);
+    });
+
     it('reads the URL only from Claude’s hosts, and only the status fields it reports', () => {
         expect(signInUrlOf(`visit: ${URL_SHOWN}\n`)).toBe(URL_SHOWN);
         expect(signInUrlOf('visit: https://evil.example.com/oauth/authorize?x=1')).toBeUndefined();

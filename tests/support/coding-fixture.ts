@@ -170,6 +170,8 @@ export async function fakeSupervisor() {
         subscription?: boolean;
         /** Holds each `POST /sign-ins` until it settles (a slow create). */
         signInCreate?: Promise<void>;
+        /** Holds each `DELETE /profiles/:key` answer until it settles (a slow removal). */
+        profileRemove?: Promise<void>;
     } = { setup: 'ok', down: false };
     const json = (res: import('node:http').ServerResponse, status: number, body: unknown) => {
         res.writeHead(status, { 'content-type': 'application/json' });
@@ -288,6 +290,7 @@ export async function fakeSupervisor() {
                 return json(res, 200, profiles.get(key) ?? { loggedIn: false });
             }
             if (parts.length === 2 && req.method === 'DELETE') {
+                await behavior.profileRemove;
                 const used =
                     [...sandboxes.values()].some((sandbox) => sandbox.profileKey === key) ||
                     [...signIns.values()].some(

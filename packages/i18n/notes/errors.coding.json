@@ -24,6 +24,7 @@
     "claude_account_label_invalid": "Account settings, linking the person's own Claude subscription accounts for coding sessions: the name typed for an account is empty or too long. {{max}}: the most characters allowed.",
     "claude_account_limit": "Account settings, linking the person's own Claude subscription accounts for coding sessions: the person already linked the most accounts allowed. {{max}}: that number. Keep \"Claude\" as it is.",
     "claude_account_in_use": "Account settings, linking the person's own Claude subscription accounts for coding sessions: removing an account while a coding session still runs on it.",
+    "claude_account_deleting": "Account settings, linking the person's own Claude subscription accounts for coding sessions: a sign-in, status check or coding session asked for an account while its removal is still in progress.",
     "claude_account_supervisor_unavailable": "Account settings, linking the person's own Claude subscription accounts for coding sessions: the server part that runs coding sandboxes didn't answer, so signing in, checking or removing an account can't happen now.",
     "claude_account_signed_out": "Starting a coding session on the person's own Claude subscription: the account chosen isn't signed in. Keep \"Claude\" as it is.",
     "claude_sign_in_not_found": "Account settings, linking the person's own Claude subscription accounts for coding sessions: the sign-in attempt asked about doesn't exist (or isn't this account's).",

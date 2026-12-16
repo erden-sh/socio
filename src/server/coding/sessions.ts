@@ -1178,6 +1178,19 @@ export class CodingSessions implements SessionsShape {
                 if (this.sessions.volumeInUse(record.volumeKey)) {
                     throw new Error(VOLUME_IN_USE(listed.repository));
                 }
+                // The account, checked with the row's creation: one being
+                // removed takes no new session (its removal counts this row
+                // as in use if it was made first).
+                if (claudeAccountId) {
+                    try {
+                        this.claudeAccounts.refuseIfDeleting(personId, claudeAccountId);
+                        if (payload.claudeAccount) {
+                            this.claudeAccounts.usable(this.claudeAccounts.rows.get(personId, payload.claudeAccount));
+                        }
+                    } catch (error) {
+                        throw new Error((error as Error).message, { cause: error });
+                    }
+                }
                 if (this.sessions.taken(repositoryKey, shortId, branch)) {
                     return undefined;
                 }
