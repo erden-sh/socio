@@ -29,7 +29,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
-### Summary
+## v0.66.0 (2026-12-16)
 
 A person can now link several Claude subscription accounts and sign each one in from the web, with no terminal, for coding sessions on their own Claude plan. This stays off unless an operator turns on subscription coding.
 
