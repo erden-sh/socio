@@ -29,6 +29,30 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+## v0.65.0 (2026-12-15)
+
+Extensions can now set up shared views of the data they keep, and their pages can draw dashboards with the workspace's own blocks. Behind the scenes, this release lays the groundwork for coding sessions that run on a person's own Claude plan; it stays off for now.
+
+- Extensions can come with ready-made shared views of their data (CB-451)
+- Extension pages can show dashboards that look and work like the workspace's (CB-452)
+- Groundwork for coding sessions on a person's own Claude plan, off by default
+
+### New
+
+- **Default shared views from an extension's manifest (CB-451).** A `write` dataset need's table may list `views`, in the dataset views contract's shape with a stable `key` and no id or version; they are checked when the manifest is read, and read needs may not declare them. Install, enable and update create each declared view the extension hasn't created on that table before, as a shared view owned by `plugin:<id>`, with a `view_create` audit line. Each view is created once: an admin's edit stays, a deleted view isn't recreated, and a key a later manifest drops leaves its view. A view that no longer fits the real table is skipped and logged, never failing the install. Views grant no access, so the update review doesn't list them. See "Default views" in docs/PLUGINS.md.
+- **Dashboards on extension pages (CB-452).** `@socio/plugin-ui/blocks` now has `DashboardBlocks`, the same drawing the workspace's Dashboards page uses, and `Dashboard`, which runs a definition through `queryHost` (or a custom runner), reruns when its settings change, shows a failed run once with a retry, and refuses a run that answers for other settings than the page asked for. The workspace's Dashboards page looks and works as before. See docs/PLUGINS.md.
+- **Coding sessions on a person's own Claude subscription (dark).** With `CODING_CLAUDE_SUBSCRIPTION=on` on the app and the supervisor, `coding_start` takes `model: subscription:claude[:opus|sonnet|haiku]` and runs Claude Code in a gVisor sandbox on the person's own plan. Socio never reads, stores or forwards the sign-in: it lives only in that person's profile volume, which the supervisor creates but never reads, and the supervisor removes recognizable Anthropic credentials from every command's output. That is not a wall inside the sandbox: the repository's code runs as the same user as Claude Code, can read the sign-in, and can still send it out through the sandbox's other allowed paths (Anthropic's hosts, a Git push, a registry request), as deployment/coding/README.md explains. The session's gateway token covers Git only, and the egress proxy opens HTTPS tunnels only to Anthropic's hosts and to the hosts an admin allows for that person (`GET`/`PUT /api/gateway/subscription-network/:personId`, closed by default, audited). Token usage and budget show as not tracked for these sessions. The one-time interactive sign-in isn't built yet. See deployment/coding/README.md.
+
+### Fixed
+
+- **Coding sandboxes work on Docker 29.** Three older bugs in the coding-sandbox supervisor stopped every sandbox on Docker 29, API-key ones included: the mount check failed because Docker 29 leaves `"ReadOnly": false` out of an inspected container's mounts; the self-test failed because Docker 29 no longer reserves the sandbox network's gateway address, so the network spec now sets it; and command runs failed or hung because the supervisor's runtime answers Docker's exec upgrade differently, so the supervisor now attaches to execs on Docker's socket itself, with a 30 s start timeout. Subscription prompts also leave out web fetch and search, as API-key prompts do.
+
+### Upgrading
+
+- **Data.** Data migration 23 (expand only) adds the `data_plugin_views` table. No older build reads or writes it. The release before runs on both; no setting to apply.
+- **Gateway.** Gateway migration 10 (expand only) adds `coding_sessions.subscription`, `coding_sessions.proxyTunnels` and the `coding_subscription_network` table. No older build reads or writes them. The release before runs on both.
+- **Coding sandboxes.** The supervisor image changes (the Docker 29 fixes). Subscription sandboxes stay off unless you set `CODING_CLAUDE_SUBSCRIPTION=on` (app and supervisor), `CODING_CLAUDE_MANAGED_SETTINGS` (supervisor, an absolute host path to the managed settings file), `COMPUTER_RUNTIME=runsc`, and `CODING_EGRESS_TUNNELS=on` (egress proxy), and deploy this release's `socio-coding` image and a new coding egress proxy image (`company-brain-coding-egress`): an older proxy refuses every CONNECT and doesn't know the tunnel setting. The release workflow doesn't publish the proxy image; build it from this release's tag with `scripts/build-images.mjs` (target `coding-egress`). With the defaults nothing changes for API-key sandboxes.
+
 ## v0.64.0 (2026-12-14)
 
 Plugins are now called Extensions, Discover shows one simple list, and the server no longer freezes for a few seconds during backups, upgrades and health checks. Approval requests now reach your phone, and the old calendar extension is gone: use a dataset's calendar view instead.
