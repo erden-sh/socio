@@ -46,7 +46,12 @@ async function withPlans(platform: TestPlatform) {
 }
 
 /** A person's ChatGPT connection, as a finished sign-in leaves it (`default`, or one they added). */
-async function connect(platform: TestPlatform, personId: string, connectionId = 'default') {
+async function connect(
+    platform: TestPlatform,
+    personId: string,
+    connectionId = 'default',
+    { expiresAt = Date.now() + 3_600_000 } = {},
+) {
     const tokens = fake.issue();
     await platform.inference.store.saveConnection(
         personId,
@@ -59,13 +64,13 @@ async function connect(platform: TestPlatform, personId: string, connectionId = 
                 idToken: tokens.id_token,
                 accountId: FAKE_ACCOUNT,
                 planType: 'plus',
-                expiresAt: Date.now() + 3_600_000,
+                expiresAt,
             },
         },
         connectionId === 'default' ? { plan: 'plus' } : { plan: 'plus', label: `Plan ${connectionId}` },
         { connectionId },
     );
-    return tokens.access_token;
+    return { access: tokens.access_token, refresh: tokens.refresh_token };
 }
 
 const codexRequests = () => fake.requests.filter((r) => r.path === '/backend-api/codex/responses');
@@ -196,7 +201,7 @@ it('serves the person’s own session (private or room) on their own connected p
 it('runs a session on the person’s plan: their token stays in the gateway, the sandbox has its cbgw_', async () => {
     const f = await gatewayWorld();
     await f.gateway.options.save({ personalPlans: true }, 'olga');
-    const access = await connect(f.platform, 'alice');
+    const { access } = await connect(f.platform, 'alice');
     const s = await f.planSession();
     // Only the Responses API, and only streamed.
     const chat = await f.call('/v1/chat/completions', {
@@ -289,8 +294,8 @@ it('says when the plan’s usage limit is reached, and never passes ChatGPT’s 
 it('serves a session on the connection its grant names, never another of the person’s', async () => {
     const f = await gatewayWorld();
     await f.gateway.options.save({ personalPlans: true }, 'olga');
-    const first = await connect(f.platform, 'alice');
-    const work = await connect(f.platform, 'alice', 'work');
+    const { access: first } = await connect(f.platform, 'alice');
+    const { access: work } = await connect(f.platform, 'alice', 'work');
     expect(work).not.toBe(first);
     fake.state.replies.push(textReply('On the work plan.'), textReply('On the first plan.'));
     const onWork = await f.planSession('alice', 'private', 'work');
@@ -366,7 +371,7 @@ it('keeps each connection’s latest rate limits from the answers’ headers, an
 it('answers plan_signin_needed when ChatGPT ended the connection’s sign-in', async () => {
     const f = await gatewayWorld();
     await f.gateway.options.save({ personalPlans: true }, 'olga');
-    const work = await connect(f.platform, 'alice', 'work');
+    const { access: work } = await connect(f.platform, 'alice', 'work');
     const s = await f.planSession('alice', 'private', 'work');
     // ChatGPT refuses the token and its refresh: the sign-in was revoked.
     fake.state.accessTokens.delete(work);
@@ -383,7 +388,7 @@ it('answers plan_signin_needed when ChatGPT ended the connection’s sign-in', a
 it('reads a connection’s usage live at most once a minute, and says when it needs a new sign-in', async () => {
     const f = await gatewayWorld();
     const inference = f.platform.inference;
-    const work = await connect(f.platform, 'alice', 'work');
+    const { access: work } = await connect(f.platform, 'alice', 'work');
     await connect(f.platform, 'alice');
     const usageReads = () => fake.requests.filter((request) => request.path === '/backend-api/wham/usage');
     fake.state.usage = {
@@ -447,6 +452,62 @@ it('reads a connection’s usage live at most once a minute, and says when it ne
     await expect(inference.connectionUsage('alice', CHATGPT_KIND, added.connectionId)).rejects.toMatchObject({
         code: 'inference.connection_signed_out',
     });
+});
+
+it('refreshes a connection once across runtimes: a usage read and a coding send wait for the lease another runtime holds', async () => {
+    const f = await gatewayWorld();
+    await f.gateway.options.save({ personalPlans: true }, 'olga');
+    const inference = f.platform.inference;
+    // The access token is spent: whoever uses the connection next refreshes it.
+    const { refresh } = await connect(f.platform, 'alice', 'work', { expiresAt: Date.now() - 1_000 });
+    const s = await f.planSession('alice', 'private', 'work');
+    fake.state.refreshDelayMs = 300;
+    fake.state.usage = { status: 200, body: { rate_limit: { primary_window: { used_percent: 10 } } } };
+    fake.state.replies.push(textReply('Done.'));
+    // Another runtime (another process: no shared memory) refreshes the
+    // connection under its lease, as its coding send would.
+    const now = Date.now();
+    expect(
+        (await inference.store.tryLeaseRefresh('alice', CHATGPT_KIND, 'work', 'other-runtime', now + 10_000, now))
+            .acquired,
+    ).toBe(true);
+    const theirs = realFetch(`${fake.endpoints.issuer}/oauth/token`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ grant_type: 'refresh_token', refresh_token: refresh, client_id: 'test' }),
+    });
+    // Meanwhile this runtime reads the usage and sends a coding request.
+    const usage = inference.connectionUsage('alice', CHATGPT_KIND, 'work');
+    const sent = f.responses(s);
+    const rotated = (await (await theirs).json()) as { access_token: string; refresh_token: string };
+    await inference.store.saveConnection(
+        'alice',
+        CHATGPT_KIND,
+        {
+            version: 1,
+            credentials: {
+                accessToken: rotated.access_token,
+                refreshToken: rotated.refresh_token,
+                accountId: FAKE_ACCOUNT,
+                planType: 'plus',
+                expiresAt: Date.now() + 3_600_000,
+            },
+        },
+        { plan: 'plus' },
+        { connectionId: 'work' },
+    );
+    await inference.store.releaseLease('alice', CHATGPT_KIND, 'work', 'other-runtime');
+    // Both waited for the lease and used the rotated token: one refresh in all.
+    expect(await usage).toMatchObject({ windows: [{ kind: 'primary', usedFraction: 0.1 }], source: 'live' });
+    expect((await sent).status).toBe(200);
+    expect(fake.state.refreshCount).toBe(1);
+    expect(fake.requests.filter((r) => r.path === '/backend-api/wham/usage')[0]!.headers.authorization).toBe(
+        `Bearer ${rotated.access_token}`,
+    );
+    expect(codexRequests()[0]!.headers.authorization).toBe(`Bearer ${rotated.access_token}`);
+    expect(
+        (await inference.connections('alice', CHATGPT_KIND)).find((view) => view.connectionId === 'work')!.status.state,
+    ).toBe('connected');
 });
 
 it('refuses the admin’s mistakes and lets only `personal-` names mean plans', async () => {
@@ -513,7 +574,7 @@ it('coding_start: refuses a personal plan while off or unconnected; allows it in
 it('coding_start: the card says the session runs on the person’s plan, and the agent reaches it only through the gateway', async () => {
     const world = await startWorld();
     await modelGateway(world.platform).options.save({ personalPlans: true }, 'olga');
-    const access = await connect(world.platform, 'alice');
+    const { access } = await connect(world.platform, 'alice');
     const asked = await world.tool('coding_start')({
         repository: REPO,
         task: 'Fix the flaky test',

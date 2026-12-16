@@ -83,6 +83,8 @@ export interface InferenceServiceOptions {
     log?: (line: string) => void;
     /** The clock (tests replace it); Date.now when left out. */
     now?: () => number;
+    /** This runtime's id in refresh leases (tests name two runtimes); the process id when left out. */
+    runtimeId?: string;
 }
 
 /**
@@ -101,6 +103,7 @@ export class InferenceService implements InferenceShape {
     private fetchImpl: typeof fetch;
     private log: (line: string) => void;
     private clock: () => number;
+    private runtimeId: string;
     /** The environment's settings, until the first read seeds from them. */
     private seedFrom?: ModelSettings;
     /** The environment's seed while it is being stored (`seed`). */
@@ -120,6 +123,7 @@ export class InferenceService implements InferenceShape {
         this.fetchImpl = options.fetch ?? ((...args) => fetch(...args));
         this.log = options.log ?? ((line) => console.log(line));
         this.clock = options.now ?? (() => Date.now());
+        this.runtimeId = options.runtimeId ?? process.pid.toString(36);
     }
 
     /** Registers a bring-your-own kind; the operator then decides whether users may connect it. */
@@ -338,13 +342,16 @@ export class InferenceService implements InferenceShape {
             return undefined;
         }
         try {
-            const transport = await found.kind.codingTransport(
-                found.connection,
-                this.access(userId, found.kind, connectionId),
-                {
-                    model: await this.byoModel(found.kind),
-                },
-            );
+            const model = await this.byoModel(found.kind);
+            const codingTransport = found.kind.codingTransport.bind(found.kind);
+            // Making the transport may refresh the token too (the kind's
+            // `prepare`): under the lease, with the connection read again.
+            const transport = await this.underRefreshLease(userId, kindId, connectionId, async () => {
+                const connection = await this.store.connection(userId, kindId, connectionId);
+                return connection
+                    ? codingTransport(connection, this.access(userId, found.kind, connectionId), { model })
+                    : undefined;
+            });
             if (!transport) {
                 return undefined;
             }
@@ -377,42 +384,55 @@ export class InferenceService implements InferenceShape {
         kindId: string,
         connectionId: string,
     ): ByoCodingTransport {
-        const runtimeId = process.pid.toString(36);
+        const send = (body: string, signal?: AbortSignal) =>
+            this.underRefreshLease(userId, kindId, connectionId, () => transport.send(body, signal));
+        return { ...transport, send };
+    }
+
+    /**
+     * Runs `fn` holding one connection's cross-runtime refresh lease: every
+     * call that may refresh the connection's single-use token (a coding
+     * send, a live usage read) takes it, so two runtimes never both spend
+     * it. If another runtime holds it, waits (polling) until it is released
+     * or expires, then proceeds; `fn` reads the credentials after that, so
+     * it sees what the holder rotated. Releases the lease when `fn` settles.
+     */
+    private async underRefreshLease<T>(
+        userId: string,
+        kindId: string,
+        connectionId: string,
+        fn: () => Promise<T>,
+    ): Promise<T> {
+        const runtimeId = this.runtimeId;
         const leaseMs = 10_000;
         const pollMs = 500;
         const maxWaitMs = 15_000;
-        const send = async (body: string, signal?: AbortSignal) => {
-            const now = this.clock();
-            const until = now + leaseMs;
-            const lease = await this.store.tryLeaseRefresh(userId, kindId, connectionId, runtimeId, until, now);
-            if (!lease.acquired) {
-                // Another runtime is refreshing: wait for it to finish (the
-                // credentials rotate in the store) or the lease to expire.
-                const deadline = Math.min(lease.leasedUntil + leaseMs, now + maxWaitMs);
-                let waited = 0;
-                while (this.clock() < deadline) {
-                    await new Promise((resolve) => setTimeout(resolve, pollMs));
-                    waited += pollMs;
-                    const again = await this.store.tryLeaseRefresh(
-                        userId,
-                        kindId,
-                        connectionId,
-                        runtimeId,
-                        this.clock() + leaseMs,
-                        this.clock(),
-                    );
-                    if (again.acquired) {
-                        break;
-                    }
+        const now = this.clock();
+        const lease = await this.store.tryLeaseRefresh(userId, kindId, connectionId, runtimeId, now + leaseMs, now);
+        if (!lease.acquired) {
+            // Another runtime is refreshing: wait for it to finish (the
+            // credentials rotate in the store) or the lease to expire.
+            const deadline = Math.min(lease.leasedUntil + leaseMs, now + maxWaitMs);
+            while (this.clock() < deadline) {
+                await new Promise((resolve) => setTimeout(resolve, pollMs));
+                const again = await this.store.tryLeaseRefresh(
+                    userId,
+                    kindId,
+                    connectionId,
+                    runtimeId,
+                    this.clock() + leaseMs,
+                    this.clock(),
+                );
+                if (again.acquired) {
+                    break;
                 }
             }
-            try {
-                return await transport.send(body, signal);
-            } finally {
-                await this.store.releaseLease(userId, kindId, connectionId, runtimeId).catch(() => {});
-            }
-        };
-        return { ...transport, send };
+        }
+        try {
+            return await fn();
+        } finally {
+            await this.store.releaseLease(userId, kindId, connectionId, runtimeId).catch(() => {});
+        }
     }
     /** Whether anything is registered: a backend, or an allowed kind. */
     async registered() {
@@ -1047,15 +1067,21 @@ export class InferenceService implements InferenceShape {
         if (!kind.liveUsage) {
             throw new ByoError('This kind of connection can’t report its usage.', 409, 'inference.usage_not_supported');
         }
-        const connection = claimed.entry.connection;
-        if (!connection) {
-            throw new ByoError(
-                'This connection can’t be read here; sign in again.',
-                409,
-                'inference.connection_needs_sign_in',
-            );
-        }
-        const usage = await kind.liveUsage(connection, this.access(userId, kind, connectionId));
+        const liveUsage = kind.liveUsage.bind(kind);
+        // The read may refresh the connection's token: under its refresh
+        // lease, like a coding send, with the connection read again once the
+        // lease is held (another runtime may just have rotated it).
+        const usage = await this.underRefreshLease(userId, kindId, connectionId, async () => {
+            const connection = await this.store.connection(userId, kindId, connectionId);
+            if (!connection) {
+                throw new ByoError(
+                    'This connection can’t be read here; sign in again.',
+                    409,
+                    'inference.connection_needs_sign_in',
+                );
+            }
+            return liveUsage(connection, this.access(userId, kind, connectionId));
+        });
         await this.store.patchConnectionMeta(userId, kindId, connectionId, { usage });
         return usage;
     }
