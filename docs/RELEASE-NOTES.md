@@ -33,7 +33,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 - **Coding accounts of every provider in one API (`/api/coding/accounts`).** A person's Claude accounts and Codex accounts (their ChatGPT connections, held by Socio's server) in one list, with add, rename, remove, sign-in (ChatGPT's device code for Codex), a status check and the rate limits (read live from ChatGPT at most once a minute per account). It takes the same callers as `/api/coding/claude-accounts`, including a service plugin's person-direct call, and those routes stay as they are. `coding_start` takes `account`: a Codex account runs the person's ChatGPT plan on that connection with Codex, a Claude account runs Claude Code on it. See "Coding accounts" in docs/CODING.md.
 
-- **A plugin page can send the person to a workspace settings page.** The bridge's new `open-settings` message (`openWorkspaceSettings` in `@socio/plugin-ui`) shows Settings → Coding, Account → Inference or Platform in the same tab. It accepts only those pages, and only for a person who may open them. See "Settings pages" in docs/PLUGINS.md.
+- **A plugin page can send the person to a workspace settings page.** The bridge's new `open-settings` message (`openWorkspaceSettings` in `@socio/plugin-ui`) shows Settings → Coding, Account → Inference or Platform in the same tab. It accepts only those pages. The tab always goes there, and the page itself decides whether the person may see it, so the plugin learns nothing about their access. See "Settings pages" in docs/PLUGINS.md.
 
 ### Changed
 

@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Navigate, useLocation, useNavigate, useNavigationType, useParams } from 'react-router';
 
 import { useTranslation } from '@socio/i18n/react';
@@ -24,10 +24,8 @@ import {
 import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 import { bundledPluginPages } from '../../plugins/bundled';
-import { SignInSetup } from '../../shell/current-user';
 import { useShell } from '../../shell/shell-context';
 import { WorkspacePage } from '../../views/WorkspacePage';
-import { allowed, entryAt, settingsAccess } from '../settings/sections';
 
 import { beginMirror } from './mirror-discovery';
 import { OpenLinkDialog } from './OpenLinkDialog';
@@ -184,12 +182,6 @@ function ServicePlugin({ plugin }: { plugin: PluginLauncherEntry }) {
     const location = useLocation();
     const navigationType = useNavigationType();
     const navigate = useNavigate();
-    // Who is looking, current in the message handler: which settings pages
-    // they may open (`open-settings`) is worked out when one is asked for.
-    const { workspace: workspaceNow } = useShell();
-    const signInNow = !!useContext(SignInSetup);
-    const lookingNow = useRef({ workspace: workspaceNow, signIn: signInNow });
-    lookingNow.current = { workspace: workspaceNow, signIn: signInNow };
     // The app route this page's address names (CB-446), for a plugin with
     // deep links; undefined for one without, or when the bridge would
     // refuse it (`/__cb/…`, `//`, a `..` segment): the frame then opens at
@@ -396,13 +388,13 @@ function ServicePlugin({ plugin }: { plugin: PluginLauncherEntry }) {
                 setWaiting(false);
             }
             // One of the workspace's own settings pages, in this tab: only
-            // the fixed list (the parser's), and only one this person may open.
+            // the fixed list (the parser's). Always the same navigation,
+            // whoever is looking, so the frame goes away alike and the plugin
+            // learns nothing of their access; the settings route itself
+            // decides (its page, or its usual redirect for someone who may
+            // not open it).
             if (data.type === 'open-settings') {
-                const page = entryAt(data.path);
-                const looking = lookingNow.current;
-                if (page && allowed(page, settingsAccess(looking.workspace, looking.signIn))) {
-                    navigate(data.path);
-                }
+                navigate(data.path);
             }
             // Deep links only for a plugin whose manifest asks (`bridge.routes`).
             if (routes && data.type === 'route') {

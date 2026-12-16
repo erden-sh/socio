@@ -772,38 +772,46 @@ it('sends the current scheme and palette again when the frame reloads and says r
 
 const settingsMsg = (path: unknown) => ({ v: 1, source: 'socio-plugin', type: 'open-settings', path });
 
-it('goes to a listed settings page in the same tab for an admin who may open it, and nothing more', async () => {
-    mount(entry(), '/plugins/events', { person: { role: 'admin', flags: ['coding-sessions'] } });
+/**
+ * What one `open-settings` does, seen from the plugin: where the tab goes,
+ * how, and whether its frame is still there.
+ */
+async function settingsOutcome(person: { role: 'admin' | 'member'; flags?: string[] }, path: string) {
+    mount(entry(), '/plugins/events', { person });
     await settled();
-    fromFrame(settingsMsg('/settings/coding'));
+    expect(iframe()).not.toBeNull();
+    fromFrame(settingsMsg(path));
     await settled();
-    expect(address()).toBe('/settings/coding');
-    expect(router.state.historyAction).toBe('PUSH');
-    expect(slot('elsewhere')).not.toBeNull();
-    expect(opened).toEqual([]);
-});
+    const outcome = {
+        address: address(),
+        action: router.state.historyAction,
+        frame: iframe() !== null,
+        opened: [...opened],
+    };
+    act(() => root.unmount());
+    root = createRoot(host);
+    return outcome;
+}
 
-it('takes a person only to settings pages they may open: coding and Platform are admins’, Inference everyone’s', async () => {
-    mount(entry(), '/plugins/events', { person: { role: 'member', flags: ['coding-sessions'] } });
-    await settled();
-    fromFrame(settingsMsg('/settings/coding'));
-    fromFrame(settingsMsg('/settings/operator'));
-    await settled();
-    expect(address()).toBe('/plugins/events');
-    fromFrame(settingsMsg('/settings/inference'));
-    await settled();
-    expect(address()).toBe('/settings/inference');
-});
-
-it('keeps an admin off the coding page while its flag is off for them, and lets them open Platform', async () => {
-    mount(entry(), '/plugins/events', { person: { role: 'admin' } });
-    await settled();
-    fromFrame(settingsMsg('/settings/coding'));
-    await settled();
-    expect(address()).toBe('/plugins/events');
-    fromFrame(settingsMsg('/settings/operator'));
-    await settled();
-    expect(address()).toBe('/settings/operator');
+it('goes to a listed settings page in the same tab, the same way whoever is looking: the frame goes away alike', async () => {
+    const people = [
+        { role: 'admin' as const, flags: ['coding-sessions'] },
+        { role: 'admin' as const },
+        { role: 'member' as const, flags: ['coding-sessions'] },
+        { role: 'member' as const },
+    ];
+    for (const path of ['/settings/coding', '/settings/inference', '/settings/operator']) {
+        const outcomes = [];
+        for (const person of people) {
+            outcomes.push(await settingsOutcome(person, path));
+        }
+        // Allowed or not, the plugin sees one outcome: its frame is gone, the
+        // tab is at that page (whose own route then shows it, or sends
+        // someone who may not open it on as it always does), nothing opened.
+        for (const outcome of outcomes) {
+            expect(outcome).toEqual({ address: path, action: 'PUSH', frame: false, opened: [] });
+        }
+    }
 });
 
 it('ignores a settings page off the list, or a request from another origin or window', async () => {

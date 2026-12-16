@@ -92,9 +92,10 @@ Settings pages. A page that needs a workspace setting turned on can send
 the person there, in the same tab:
 `openWorkspaceSettings('/settings/coding')`. Only the pages in
 `PLUGIN_SETTINGS_PATHS` (`/settings/coding`, `/settings/inference`,
-`/settings/operator`) can be sent, and the workspace goes there only for a
-person who may open that page. It never answers, and returns false when
-the page is not embedded.
+`/settings/operator`) can be sent. The workspace always goes there, and
+the page decides whether the person may see it; anyone else is sent on as
+for any link. It never answers, and returns false when the page is not
+embedded.
 
 Deep links (CB-446). With `bridge.routes: true` in the manifest, the
 workspace address mirrors the app's own route exactly:

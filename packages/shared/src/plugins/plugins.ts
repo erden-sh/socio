@@ -354,14 +354,15 @@ export type PluginToHostMessage =
     | { v: 1; source: 'socio-plugin'; type: 'query'; id: string; body: Record<string, unknown> }
     /**
      * Asks the workspace to show one of its own settings pages
-     * (`PLUGIN_SETTINGS_PATHS`) in the same tab, for a person who may open it.
+     * (`PLUGIN_SETTINGS_PATHS`) in the same tab. The host always goes there;
+     * the page decides access, so the plugin learns nothing of it.
      */
     | { v: 1; source: 'socio-plugin'; type: 'open-settings'; path: PluginSettingsPath };
 
 /**
  * The workspace settings pages a plugin page may send the person to
  * (`open-settings`), in the same tab: a fixed list of workspace-relative
- * paths, each still shown only to a person allowed to open it.
+ * paths. Each page's own route decides who may see it.
  */
 export const PLUGIN_SETTINGS_PATHS = ['/settings/coding', '/settings/inference', '/settings/operator'] as const;
 export type PluginSettingsPath = (typeof PLUGIN_SETTINGS_PATHS)[number];

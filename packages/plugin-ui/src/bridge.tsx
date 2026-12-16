@@ -78,8 +78,8 @@ export function openInHost(url: string) {
 /**
  * Ask the workspace to show one of its own settings pages in the same tab
  * (`PLUGIN_SETTINGS_PATHS`: `/settings/coding`, `/settings/inference`,
- * `/settings/operator`). The workspace goes there only for a person who may
- * open that page, and never answers. False when the page is not inside the
+ * `/settings/operator`). The workspace always goes there (its own page
+ * decides access, so the plugin learns nothing of it), and never answers. False when the page is not inside the
  * host iframe.
  */
 export function openWorkspaceSettings(path: PluginSettingsPath) {
