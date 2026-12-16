@@ -25,6 +25,7 @@ import {
     CONNECTION_LABEL_MAX,
     DEFAULT_CONNECTION,
     MAX_CONNECTIONS_PER_KIND,
+    type AccountUsage,
     type ChatCompletionsEndpoint,
     type InferenceShape,
     type ByoCodingTransport,
@@ -52,6 +53,10 @@ import { InferenceTimings } from './timings.js';
 import { ByoError, PERSONAL_PURPOSES } from './types.js';
 
 const KIND_ID = /^[a-z][a-z0-9-]{0,39}$/;
+/** A connection's refresh lease couldn't be had in time (another runtime is refreshing it). */
+export const CONNECTION_BUSY = 'inference.connection_busy';
+/** A connection's usage is read live at most this often (across runtimes). */
+export const USAGE_READ_MS = 60_000;
 
 /** The environment's model settings as seeded, compared on later boots. */
 const SEEDED_FIELDS = [
@@ -80,6 +85,8 @@ export interface InferenceServiceOptions {
     log?: (line: string) => void;
     /** The clock (tests replace it); Date.now when left out. */
     now?: () => number;
+    /** This runtime's id in refresh leases (tests name two runtimes); the process id when left out. */
+    runtimeId?: string;
 }
 
 /**
@@ -98,6 +105,7 @@ export class InferenceService implements InferenceShape {
     private fetchImpl: typeof fetch;
     private log: (line: string) => void;
     private clock: () => number;
+    private runtimeId: string;
     /** The environment's settings, until the first read seeds from them. */
     private seedFrom?: ModelSettings;
     /** The environment's seed while it is being stored (`seed`). */
@@ -117,6 +125,7 @@ export class InferenceService implements InferenceShape {
         this.fetchImpl = options.fetch ?? ((...args) => fetch(...args));
         this.log = options.log ?? ((line) => console.log(line));
         this.clock = options.now ?? (() => Date.now());
+        this.runtimeId = options.runtimeId ?? process.pid.toString(36);
     }
 
     /** Registers a bring-your-own kind; the operator then decides whether users may connect it. */
@@ -312,8 +321,9 @@ export class InferenceService implements InferenceShape {
     async personalCodingPlanFor(
         userId: string,
         kindId: string,
+        connectionId = DEFAULT_CONNECTION,
     ): Promise<{ kind: string; label: string; model: string } | undefined> {
-        const found = (await this.connected(userId)).find((entry) => entry.kind.id === kindId);
+        const found = await this.connectedOne(userId, kindId, connectionId);
         if (!found?.kind.codingTransport) {
             return undefined;
         }
@@ -324,83 +334,81 @@ export class InferenceService implements InferenceShape {
      * sign-in), or undefined when the kind isn't allowed, connected or able
      * to serve. Holds the person's credential: it stays in this process.
      */
-    async personalCodingTransport(userId: string, kindId: string): Promise<ByoCodingTransport | undefined> {
-        const found = (await this.connected(userId)).find((entry) => entry.kind.id === kindId);
+    async personalCodingTransport(
+        userId: string,
+        kindId: string,
+        connectionId = DEFAULT_CONNECTION,
+    ): Promise<ByoCodingTransport | undefined> {
+        const found = await this.connectedOne(userId, kindId, connectionId);
         if (!found?.kind.codingTransport) {
             return undefined;
         }
         try {
-            const transport = await found.kind.codingTransport(found.connection, this.access(userId, found.kind), {
+            // The kind's refreshes (when making the transport and in each
+            // send) take the connection's refresh lease through its access.
+            return await found.kind.codingTransport(found.connection, this.access(userId, found.kind, connectionId), {
                 model: await this.byoModel(found.kind),
             });
-            if (!transport) {
-                return undefined;
-            }
-            // Wrap the transport's send with the cross-runtime refresh lease
-            // (per-user providers step 5): the kind's transport refreshes a
-            // single-use token inside send; the lease stops two gateway
-            // runtimes both spending it. A runtime that can't acquire the
-            // lease waits for the holder to finish (the credentials rotate in
-            // the store) then proceeds — its now-stale token is re-read by
-            // the kind's transport on the next call. Conservative: leases
-            // only gate coding transports (the path that holds a plan token).
-            return this.withRefreshLease(transport, userId, kindId, found.connection.connectionId);
         } catch (error) {
+            // Busy refreshing elsewhere: the gateway says so, not "not available".
+            if (error instanceof ByoError && error.code === CONNECTION_BUSY) {
+                throw error;
+            }
             reportFailure(`Inference connection (${kindId})`, [safeFailure(error)]);
             return undefined;
         }
     }
 
     /**
-     * Wraps a byo coding transport's send with the cross-runtime refresh
-     * lease. Acquires a short lease before each send; if another runtime
-     * holds it, waits (polling) until it expires or the credentials rotate,
-     * then proceeds. Releases the lease when send settles. A short runtime
-     * id distinguishes the two gateway runtimes. The lease is the
-     * connection's own: two connections of one kind never wait on each other.
+     * The refresh lease's timing: a lease outlasts the longest refresh (the
+     * auth server's 20 s timeout) and is renewed while its work runs; a
+     * caller waits at most `maxWaitMs` for another holder. Tests shorten them.
      */
-    private withRefreshLease(
-        transport: ByoCodingTransport,
+    readonly leaseTiming = { leaseMs: 30_000, renewMs: 10_000, pollMs: 250, maxWaitMs: 25_000 };
+
+    /**
+     * Runs `fn` holding one connection's cross-runtime refresh lease, for
+     * work that may spend its single-use refresh token (per-user providers
+     * step 5). Each call is its own owner (this runtime's id and a random
+     * part), so two calls in one runtime exclude each other too and neither
+     * can release the other's lease. While `fn` runs the lease is renewed,
+     * so a slow refresh never outlives it. A caller waits for another
+     * holder at most `maxWaitMs`; then it fails with
+     * `inference.connection_busy` and `fn` never runs.
+     */
+    async withConnectionLease<T>(
         userId: string,
         kindId: string,
         connectionId: string,
-    ): ByoCodingTransport {
-        const runtimeId = process.pid.toString(36);
-        const leaseMs = 10_000;
-        const pollMs = 500;
-        const maxWaitMs = 15_000;
-        const send = async (body: string, signal?: AbortSignal) => {
+        fn: () => Promise<T>,
+    ): Promise<T> {
+        const { leaseMs, renewMs, pollMs, maxWaitMs } = this.leaseTiming;
+        const owner = `${this.runtimeId}.${randomBytes(6).toString('base64url')}`;
+        const take = () => {
             const now = this.clock();
-            const until = now + leaseMs;
-            const lease = await this.store.tryLeaseRefresh(userId, kindId, connectionId, runtimeId, until, now);
-            if (!lease.acquired) {
-                // Another runtime is refreshing: wait for it to finish (the
-                // credentials rotate in the store) or the lease to expire.
-                const deadline = Math.min(lease.leasedUntil + leaseMs, now + maxWaitMs);
-                let waited = 0;
-                while (this.clock() < deadline) {
-                    await new Promise((resolve) => setTimeout(resolve, pollMs));
-                    waited += pollMs;
-                    const again = await this.store.tryLeaseRefresh(
-                        userId,
-                        kindId,
-                        connectionId,
-                        runtimeId,
-                        this.clock() + leaseMs,
-                        this.clock(),
-                    );
-                    if (again.acquired) {
-                        break;
-                    }
-                }
-            }
-            try {
-                return await transport.send(body, signal);
-            } finally {
-                await this.store.releaseLease(userId, kindId, connectionId, runtimeId).catch(() => {});
-            }
+            return this.store.tryLeaseRefresh(userId, kindId, connectionId, owner, now + leaseMs, now);
         };
-        return { ...transport, send };
+        const deadline = this.clock() + maxWaitMs;
+        while (!(await take()).acquired) {
+            if (this.clock() >= deadline) {
+                throw new ByoError(
+                    'This connection is busy refreshing its sign-in; try again shortly.',
+                    429,
+                    CONNECTION_BUSY,
+                );
+            }
+            await new Promise((resolve) => setTimeout(resolve, pollMs));
+        }
+        const renewal = setInterval(() => {
+            void take().catch(() => undefined);
+        }, renewMs);
+        renewal.unref?.();
+        try {
+            return await fn();
+        } finally {
+            clearInterval(renewal);
+            await this.store.releaseLease(userId, kindId, connectionId, owner).catch(() => {});
+        }
     }
     /** Whether anything is registered: a backend, or an allowed kind. */
     async registered() {
@@ -425,6 +433,10 @@ export class InferenceService implements InferenceShape {
                     connectionId,
                 }),
             remove: () => this.store.deleteConnection(userId, kind.id, connectionId),
+            noteUsage: async (usage) => {
+                await this.store.patchConnectionMeta(userId, kind.id, connectionId, { usage });
+            },
+            exclusive: (fn) => this.withConnectionLease(userId, kind.id, connectionId, fn),
         };
     }
     /** The operator's model for a kind, else its default; undefined without `models`. */
@@ -439,6 +451,27 @@ export class InferenceService implements InferenceShape {
         return kind.models.choices.some((choice) => choice.id === chosen) ? chosen : kind.models.default;
     }
     /** The user's connected, allowed kinds with their connections. */
+    /**
+     * One of a person's connections of an allowed kind, when it is signed in
+     * (`connected`) — the connection a coding session names.
+     */
+    private async connectedOne(userId: string, kindId: string, connectionId: string) {
+        const kind = (await this.allowedKinds()).find((entry) => entry.id === kindId);
+        if (!kind) {
+            return undefined;
+        }
+        const connection = await this.store.connection(userId, kind.id, connectionId);
+        if (!connection) {
+            return undefined;
+        }
+        try {
+            return kind.status(connection).state === 'connected' ? { kind, connection } : undefined;
+        } catch (error) {
+            reportFailure(`Inference status (${kind.id})`, [safeFailure(error)]);
+            return undefined;
+        }
+    }
+
     private async connected(userId: string) {
         const found: { kind: ByoKind; connection: ByoConnection }[] = [];
         for (const kind of await this.allowedKinds()) {
@@ -972,15 +1005,57 @@ export class InferenceService implements InferenceShape {
                 status = { state: 'error', detail: 'This connection has a problem.' };
             }
         }
-        const { label, plan } = entry.meta;
+        const { label, plan, usage } = entry.meta;
         return {
             connectionId: entry.connectionId,
             ...(typeof label === 'string' && label ? { label } : {}),
             status,
             ...(typeof plan === 'string' && plan ? { plan } : {}),
+            ...(usage && typeof usage === 'object' ? { usage: usage as AccountUsage } : {}),
             createdAt: entry.createdAt,
             updatedAt: entry.updatedAt,
         };
+    }
+    /**
+     * A live rate-limit read of a connection, at most once a minute per
+     * connection: the check and the claim are one unit of work on the
+     * connection's own `usageReadAt`, so two runtimes share the minute.
+     * Within it, the last reading stored (from a model call or a read).
+     */
+    async connectionUsage(userId: string, kindId: string, connectionId: string): Promise<AccountUsage | undefined> {
+        const kind = await this.allowedKind(kindId);
+        const now = this.clock();
+        const claimed = await this.uow.run(
+            async () => {
+                const entry = await this.existingConnection(userId, kindId, connectionId);
+                const last = entry.meta.usageReadAt;
+                if (typeof last === 'number' && now - last < USAGE_READ_MS && now >= last) {
+                    return { fresh: false as const, entry };
+                }
+                await this.store.patchConnectionMeta(userId, kindId, connectionId, { usageReadAt: now });
+                return { fresh: true as const, entry };
+            },
+            { label: 'claim inference usage read' },
+        );
+        const stored = (claimed.entry.meta.usage as AccountUsage | undefined) ?? undefined;
+        if (!claimed.fresh) {
+            return stored;
+        }
+        if (!kind.liveUsage) {
+            throw new ByoError('This kind of connection can’t report its usage.', 409, 'inference.usage_not_supported');
+        }
+        // A refresh the read needs takes the connection's lease (its access).
+        const connection = await this.store.connection(userId, kindId, connectionId);
+        if (!connection) {
+            throw new ByoError(
+                'This connection can’t be read here; sign in again.',
+                409,
+                'inference.connection_needs_sign_in',
+            );
+        }
+        const usage = await kind.liveUsage(connection, this.access(userId, kind, connectionId));
+        await this.store.patchConnectionMeta(userId, kindId, connectionId, { usage });
+        return usage;
     }
     /** A person's connections of a kind, oldest first. */
     async connections(userId: string, kindId: string): Promise<ByoConnectionView[]> {

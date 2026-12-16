@@ -63,7 +63,22 @@ export interface ByoConnectionContext {
     save(blob: unknown): Promise<void>;
     /** Deletes the blob. */
     remove(): Promise<void>;
+    /**
+     * Runs a token refresh holding the connection's cross-runtime refresh
+     * lease (`ByoConnectionAccess.exclusive`); without it, refreshes are
+     * single flight in this process only.
+     */
+    exclusive?: <T>(fn: () => Promise<T>) => Promise<T>;
 }
+
+/** A context's refresh lease for `ensureFresh`, with the stored credentials read under it. */
+export const leased = (context: ByoConnectionContext) =>
+    context.exclusive
+        ? {
+              exclusive: context.exclusive,
+              reload: async () => readBlob(await context.load())?.credentials,
+          }
+        : {};
 
 /** What this kind stores (encrypted) per user. */
 export interface ChatGptConnectionBlob {
@@ -276,6 +291,7 @@ export function createChatGptByoKind(options: ChatGptHttpOptions & { now?: () =>
                 await ensureFresh(credentials, (next) => context.save({ version: 1, credentials: next }), {
                     ...options,
                     markNeedsRelogin: markNeedsRelogin(context),
+                    ...leased(context),
                 });
                 return true;
             } catch (error) {

@@ -51,6 +51,11 @@ export interface StartPayload {
     plan?: string;
     planLabel?: string;
     /**
+     * Which of the person's connections of the plan's kind (Codex
+     * accounts); absent on requests from before, which run on `default`.
+     */
+    planConnection?: string;
+    /**
      * The coding agent (CB-326): its id and name for the card.
      * Absent on requests from before, which run OpenCode.
      */

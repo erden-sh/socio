@@ -15,6 +15,14 @@ export interface EnsureFreshOptions extends ChatGptHttpOptions {
     /** Called once when the sign-in can't be refreshed; the user must connect again. */
     markNeedsRelogin?: () => Promise<void>;
     now?: () => number;
+    /**
+     * Runs a refresh holding the connection's cross-runtime lease (the
+     * registry's), so no other runtime spends the same refresh token at the
+     * same time. Without it, only this process's single flight applies.
+     */
+    exclusive?: <T>(fn: () => Promise<T>) => Promise<T>;
+    /** The connection's stored credentials now, read once the lease is held. */
+    reload?: () => Promise<ChatGptCredentials | undefined>;
 }
 
 // One refresh per refresh token at a time, process-wide. A refresh token
@@ -67,6 +75,40 @@ export async function ensureFresh(
             return recent.credentials;
         }
     }
+    const running = inFlight.get(key);
+    if (running) {
+        return running;
+    }
+    if (!options.exclusive) {
+        return singleFlight(credentials, save, options, now);
+    }
+    return options.exclusive(async () => {
+        // What is stored now: another runtime may have rotated the token
+        // while this one waited for the lease.
+        const current = options.reload ? await options.reload() : credentials;
+        if (!current) {
+            throw new ChatGptError('chatgpt_needs_relogin');
+        }
+        if (current.refreshToken !== credentials.refreshToken) {
+            const usable = options.force
+                ? current.accessToken !== credentials.accessToken
+                : current.expiresAt - now() > REFRESH_WINDOW_MS;
+            if (usable) {
+                return current;
+            }
+        }
+        return singleFlight(current, save, options, now);
+    });
+}
+
+/** One refresh per refresh token in this process; callers holding it share the result. */
+function singleFlight(
+    credentials: ChatGptCredentials,
+    save: SaveCredentials,
+    options: EnsureFreshOptions,
+    now: () => number,
+): Promise<ChatGptCredentials> {
+    const key = keyOf(credentials.refreshToken);
     const running = inFlight.get(key);
     if (running) {
         return running;

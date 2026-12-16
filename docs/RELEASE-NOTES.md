@@ -29,9 +29,14 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### Changed
+
+- **A plan session's model calls use the connection its grant names, and Socio keeps each ChatGPT connection's latest rate limits** (from the answers' headers, or from a live read at most once a minute), for choosing a Codex account in coding (next release).
+
 ### Upgrading
 
 - **A new inference table for people's other connections (inference migration 4).** A person may now keep several connections of one subscription kind, each with its own label, sign-in and refresh lease, for Codex accounts in coding sessions (next releases). The first connection of each kind stays where it is, as the person's `default` one, so Account → Inference works as before. The others go in the new `user_inference_named_connections`, sealed like the first. The migration only adds a table, so the previous release keeps working during the deploy.
+- **Coding sessions record which plan connection they run on (gateway migration 12).** The migration adds a nullable `planConnection` column to `coding_sessions`; sessions from before run on the person's first connection, as now. It only adds a column, so the previous release keeps working during the deploy.
 
 ## v0.67.0 (2026-12-16)
 

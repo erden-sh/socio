@@ -111,3 +111,64 @@ it('tryLeaseRefresh: each connection of a kind has its own lease', async () => {
         leasedUntil: 0,
     });
 });
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+/** Another runtime trying the connection's lease now. */
+const otherTakes = async (inference: InferenceService) => {
+    const now = Date.now();
+    return (await inference.store.tryLeaseRefresh('alice', FAKE_BYO_KIND, 'default', 'other', now + 60_000, now))
+        .acquired;
+};
+
+it('keeps the lease for work that outlasts it: renewed while the work runs', async () => {
+    const { inference } = service();
+    await connect(inference, 'alice');
+    Object.assign(inference.leaseTiming, { leaseMs: 200, renewMs: 50, pollMs: 20, maxWaitMs: 2_000 });
+    let during: boolean | undefined;
+    await inference.withConnectionLease('alice', FAKE_BYO_KIND, 'default', async () => {
+        // A refresh slower than the lease itself.
+        await sleep(500);
+        during = await otherTakes(inference);
+    });
+    expect(during).toBe(false);
+    // Released once the work is done.
+    expect(await otherTakes(inference)).toBe(true);
+});
+
+it('lets two calls in one runtime hold the lease only one at a time, neither releasing the other’s', async () => {
+    const { inference } = service();
+    await connect(inference, 'alice');
+    Object.assign(inference.leaseTiming, { leaseMs: 5_000, renewMs: 1_000, pollMs: 20, maxWaitMs: 5_000 });
+    const events: string[] = [];
+    let duringSecond: boolean | undefined;
+    const first = inference.withConnectionLease('alice', FAKE_BYO_KIND, 'default', async () => {
+        events.push('first start');
+        await sleep(300);
+        events.push('first end');
+    });
+    await sleep(50);
+    const second = inference.withConnectionLease('alice', FAKE_BYO_KIND, 'default', async () => {
+        events.push('second start');
+        // The first released its own lease: this one's still holds.
+        await sleep(200);
+        duringSecond = await otherTakes(inference);
+        events.push('second end');
+    });
+    await Promise.all([first, second]);
+    expect(events).toEqual(['first start', 'first end', 'second start', 'second end']);
+    expect(duringSecond).toBe(false);
+});
+
+it('fails with connection_busy when the lease can’t be had in time, and never runs the work', async () => {
+    const { inference } = service();
+    await connect(inference, 'alice');
+    Object.assign(inference.leaseTiming, { leaseMs: 5_000, renewMs: 1_000, pollMs: 20, maxWaitMs: 300 });
+    expect(await otherTakes(inference)).toBe(true);
+    let ran = false;
+    await expect(
+        inference.withConnectionLease('alice', FAKE_BYO_KIND, 'default', async () => {
+            ran = true;
+        }),
+    ).rejects.toMatchObject({ status: 429, code: 'inference.connection_busy' });
+    expect(ran).toBe(false);
+});
