@@ -520,6 +520,9 @@ it('gives a fresh database and a release-1 database the same schema, keeping its
         // CB-382: AI reply reports' outbox and the sharing setting (cloud 1).
         ['cloud_outbox', 0],
         ['cloud_settings', 0],
+        // Claude accounts and their sign-ins (gateway 11).
+        ['coding_claude_accounts', 0],
+        ['coding_claude_sign_ins', 0],
         ['coding_denials', 0],
         ['coding_runs', 0],
         ['coding_sessions', 0],

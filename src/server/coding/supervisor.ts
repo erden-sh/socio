@@ -16,6 +16,13 @@ import { redactSocioTokens, redactUrlUserinfo } from '@socio/foundation/actors/r
  * it is read (CB-232).
  */
 
+/**
+ * Anthropic credentials (`sk-ant-…`: a subscription's OAuth tokens, API
+ * keys) replaced, as the supervisor already does for every output: a
+ * second net, so none reaches Socio's records whatever an answer carries.
+ */
+export const redactAnthropicCredentials = (text: string) => text.replace(/sk-ant-[A-Za-z0-9_-]*/g, 'sk-ant-[redacted]');
+
 export class SupervisorError extends Error {
     constructor(
         readonly status: number,
@@ -65,6 +72,30 @@ const listing = z.object({
         }),
     ),
 });
+
+const signInCreated = z.object({
+    signInId: z.string(),
+    state: z.literal('network-ready'),
+    subnet: z.string().regex(/^\d{1,3}(?:\.\d{1,3}){3}\/\d{1,2}$/),
+    proxyAddress: z.string().max(64),
+});
+
+const authStatus = z.object({
+    loggedIn: z.boolean(),
+    email: z.string().max(320).optional(),
+    plan: z.string().max(60).optional(),
+});
+
+const signInView = z.object({
+    signInId: z.string(),
+    state: z.enum(['starting', 'awaiting-code', 'verifying', 'signed-in', 'failed', 'expired']),
+    url: z.string().max(4096).optional(),
+    error: z.object({ reason: z.string().max(40), message: z.string().max(300) }).optional(),
+    account: z.object({ email: z.string().max(320).optional(), plan: z.string().max(60).optional() }).optional(),
+    expiresAt: z.string().optional(),
+});
+/** A sign-in as the supervisor reports it. */
+export type SignInView = z.infer<typeof signInView>;
 
 export interface SocioIdentity {
     name: string;
@@ -159,7 +190,9 @@ export class SandboxSupervisor {
         // Its own token never comes back into Socio's records; nor does any
         // credential shape, live or not, nor a URL's password, such as the
         // sandbox's proxy credential in its HTTP_PROXY.
-        text = redactUrlUserinfo(redactSocioTokens(text.split(this.options.token).join('[redacted]')));
+        text = redactAnthropicCredentials(
+            redactUrlUserinfo(redactSocioTokens(text.split(this.options.token).join('[redacted]'))),
+        );
         let parsed: unknown = undefined;
         if (text.trim()) {
             try {
@@ -406,6 +439,111 @@ export class SandboxSupervisor {
         if (status !== 200 && status !== 204 && status !== 404) {
             this.refused(status, body, 'The workspace could not be removed');
         }
+    }
+
+    /**
+     * `POST /sign-ins`: a sign-in sandbox's network for one profile key
+     * (docs/CODING-CLAUDE-ACCOUNTS.md); its subnet, for the credential.
+     */
+    async signInCreate(input: { signInId: string; profileKey: string }) {
+        const { status, body } = await this.call('POST', '/sign-ins', input);
+        if (status !== 201 && status !== 200) {
+            this.refused(status, body, 'The sign-in could not be created');
+        }
+        const parsed = signInCreated.safeParse(body);
+        if (!parsed.success || parsed.data.signInId !== input.signInId) {
+            throw new SupervisorError(502, 'The supervisor answered unexpectedly.');
+        }
+        return parsed.data;
+    }
+
+    /** `POST /sign-ins/:id/start`: the sandbox and its login, with the credential Socio signed. */
+    async signInStart(signInId: string, proxy: { user: string; password: string }) {
+        const { status, body } = await this.call(
+            'POST',
+            `/sign-ins/${encodeURIComponent(signInId)}/start`,
+            { proxyUser: proxy.user, proxyPassword: proxy.password },
+            120_000,
+        );
+        if (status !== 200) {
+            this.refused(status, body, 'The sign-in could not be started');
+        }
+        return this.signInView(body);
+    }
+
+    /** `GET /sign-ins/:id`: its state, URL and outcome; undefined when the supervisor doesn't have it. */
+    async signInGet(signInId: string): Promise<SignInView | undefined> {
+        const { status, body } = await this.call('GET', `/sign-ins/${encodeURIComponent(signInId)}`);
+        if (status === 404) {
+            return undefined;
+        }
+        if (status !== 200) {
+            this.refused(status, body, 'The sign-in could not be read');
+        }
+        return this.signInView(body);
+    }
+
+    /** `POST /sign-ins/:id/code`: the person's one-time code, written to the login once. */
+    async signInCode(signInId: string, code: string) {
+        const { status, body } = await this.call('POST', `/sign-ins/${encodeURIComponent(signInId)}/code`, {
+            code,
+        });
+        if (status !== 202) {
+            this.refused(status, body, 'The code was not taken');
+        }
+        return this.signInView(body);
+    }
+
+    /** `DELETE /sign-ins/:id`: ends it and removes its sandbox (idempotent). */
+    async signInRemove(signInId: string) {
+        const { status, body } = await this.call(
+            'DELETE',
+            `/sign-ins/${encodeURIComponent(signInId)}`,
+            undefined,
+            60_000,
+        );
+        if (status !== 200 && status !== 404) {
+            this.refused(status, body, 'The sign-in could not be removed');
+        }
+    }
+
+    /** `POST /profiles/:key/status`: `claude auth status` on that profile volume. */
+    async profileStatus(profileKey: string) {
+        const { status, body } = await this.call(
+            'POST',
+            `/profiles/${encodeURIComponent(profileKey)}/status`,
+            {},
+            120_000,
+        );
+        if (status !== 200) {
+            this.refused(status, body, 'The account could not be checked');
+        }
+        const parsed = authStatus.safeParse(body);
+        if (!parsed.success) {
+            throw new SupervisorError(502, 'The supervisor answered unexpectedly.');
+        }
+        return parsed.data;
+    }
+
+    /** `DELETE /profiles/:key`: that profile's two volumes; 409 while something uses them. */
+    async removeProfile(profileKey: string) {
+        const { status, body } = await this.call(
+            'DELETE',
+            `/profiles/${encodeURIComponent(profileKey)}`,
+            undefined,
+            60_000,
+        );
+        if (status !== 200) {
+            this.refused(status, body, 'The account’s volumes could not be removed');
+        }
+    }
+
+    private signInView(body: unknown): SignInView {
+        const parsed = signInView.safeParse(body);
+        if (!parsed.success) {
+            throw new SupervisorError(502, 'The supervisor answered unexpectedly.');
+        }
+        return parsed.data;
     }
 
     /** `GET /sandboxes`: what the supervisor runs, for the reaper. */

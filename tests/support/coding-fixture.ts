@@ -16,6 +16,8 @@ import type { DotTurn } from '@socio/foundation/turns/turn';
 import {
     execPlan,
     parseCreateRequest,
+    parseSignInRequest,
+    parseSignInStart,
     parseStartRequest,
     sandboxConfig,
 } from '../../deployment/computers/coding-sandbox.mjs';
@@ -48,6 +50,9 @@ import { fakeUpstream, UPSTREAM_KEY } from './gateway-fixture.js';
 export const EGRESS_SECRET = 'coding-test-egress-secret-0123456789';
 export const SUPERVISOR_TOKEN = 'coding-test-supervisor-token-0123456789';
 export const REPO = 'erden-sh/socio';
+/** The sign-in URL the fake supervisor shows, and the one code it takes. */
+export const SIGN_IN_URL = 'https://claude.com/cai/oauth/authorize?code=true&client_id=test&state=abc';
+export const RIGHT_CODE = 'right-code-0123#state-abc';
 const IMAGE = `socio-coding@sha256:${'a'.repeat(64)}`;
 const config = sandboxConfig({ CODING_SANDBOX_IMAGE: IMAGE }, 'company-brain');
 /** The same supervisor with subscription sandboxes on (`behavior.subscription`). */
@@ -133,6 +138,24 @@ export async function fakeSupervisor() {
     const hostEvents = new Map<string, Array<{ type: string; [key: string]: unknown }>>();
     /** CB-326 step 4: the respond_runtime payloads the app sent back, recorded for tests. */
     const hostResponses = new Map<string, Array<{ requestId?: string; decision?: string }>>();
+    /**
+     * Web sign-ins (docs/CODING-CLAUDE-ACCOUNTS.md), as the supervisor keeps
+     * them: started, they show a URL; `RIGHT_CODE` signs in, any other code
+     * is rejected, as Claude would.
+     */
+    const signIns = new Map<
+        string,
+        {
+            profileKey: string;
+            state: 'network-ready' | 'starting' | 'awaiting-code' | 'verifying' | 'signed-in' | 'failed' | 'expired';
+            proxy?: EgressCredentialClaims;
+            error?: { reason: string; message: string };
+            codes: string[];
+        }
+    >();
+    /** Each profile key's status as `claude auth status` reads it. */
+    const profiles = new Map<string, { loggedIn: boolean; email?: string; plan?: string }>();
+    const profilesRemoved: string[] = [];
     const behavior: {
         /** `exists`: the remote has the session branch (setup's exit 3). */
         setup: 'ok' | 'fail' | 'hang' | 'exists';
@@ -145,6 +168,10 @@ export async function fakeSupervisor() {
         runtimeRequest?: boolean;
         /** The supervisor's subscription sandboxes are on (off by default, as there). */
         subscription?: boolean;
+        /** Holds each `POST /sign-ins` until it settles (a slow create). */
+        signInCreate?: Promise<void>;
+        /** Holds each `DELETE /profiles/:key` answer until it settles (a slow removal). */
+        profileRemove?: Promise<void>;
     } = { setup: 'ok', down: false };
     const json = (res: import('node:http').ServerResponse, status: number, body: unknown) => {
         res.writeHead(status, { 'content-type': 'application/json' });
@@ -171,6 +198,113 @@ export async function fakeSupervisor() {
             return json(res, 503, { error: 'Docker is away.' });
         }
         const parts = url.pathname.split('/').filter(Boolean);
+        if (parts[0] === 'sign-ins') {
+            const id = parts[1];
+            if (parts.length === 1 && req.method === 'POST') {
+                const parsed = parseSignInRequest(body, behavior.subscription ? subscriptionSandboxConfig : config);
+                if (!parsed.ok) {
+                    refusals.push(`sign-in: ${parsed.reason}`);
+                    return json(res, 400, { error: parsed.reason });
+                }
+                await behavior.signInCreate;
+                // One sign-in per profile at a time, as the supervisor keeps it.
+                if (
+                    [...signIns.values()].some(
+                        (other) =>
+                            other.profileKey === parsed.value.profileKey &&
+                            !['signed-in', 'failed', 'expired'].includes(other.state),
+                    )
+                ) {
+                    return json(res, 409, { error: 'A sign-in for this profile is already running.' });
+                }
+                signIns.set(parsed.value.signInId, {
+                    profileKey: parsed.value.profileKey,
+                    state: 'network-ready',
+                    codes: [],
+                });
+                return json(res, 201, {
+                    signInId: parsed.value.signInId,
+                    state: 'network-ready',
+                    subnet: '10.213.0.32/28',
+                    proxyAddress: '10.213.0.34:3128',
+                });
+            }
+            const signIn = id ? signIns.get(id) : undefined;
+            if (!signIn) {
+                return json(res, 404, { error: 'No such sign-in.' });
+            }
+            const signInView = () => ({
+                signInId: id,
+                state: signIn.state === 'network-ready' ? 'starting' : signIn.state,
+                ...(['awaiting-code', 'verifying'].includes(signIn.state) ? { url: SIGN_IN_URL } : {}),
+                ...(signIn.error ? { error: signIn.error } : {}),
+                ...(signIn.state === 'signed-in' ? { account: profiles.get(signIn.profileKey) } : {}),
+                expiresAt: new Date(Date.now() + 600_000).toISOString(),
+            });
+            if (parts.length === 2 && req.method === 'GET') {
+                return json(res, 200, signInView());
+            }
+            if (parts.length === 2 && req.method === 'DELETE') {
+                if (!['signed-in', 'failed', 'expired'].includes(signIn.state)) {
+                    Object.assign(signIn, { state: 'failed', error: { reason: 'canceled', message: 'Canceled.' } });
+                }
+                return json(res, 200, { removed: true });
+            }
+            if (parts[2] === 'start' && req.method === 'POST') {
+                const parsed = parseSignInStart(body, id!);
+                const claims =
+                    parsed.ok &&
+                    verifyEgressCredential(
+                        egressCredentialKey(EGRESS_SECRET),
+                        parsed.value.user,
+                        parsed.value.password,
+                    );
+                if (!parsed.ok || !claims) {
+                    refusals.push(`sign-in start: ${parsed.ok ? 'credential' : parsed.reason}`);
+                    return json(res, 400, { error: 'Bad credential.' });
+                }
+                signIn.proxy = claims;
+                signIn.state = 'awaiting-code';
+                return json(res, 200, signInView());
+            }
+            if (parts[2] === 'code' && req.method === 'POST') {
+                const code = String((body as { code?: unknown })?.code ?? '');
+                if (signIn.state !== 'awaiting-code') {
+                    return json(res, 409, { error: 'Not waiting for a code.' });
+                }
+                signIn.codes.push(code);
+                if (code === RIGHT_CODE) {
+                    profiles.set(signIn.profileKey, { loggedIn: true, email: 'ada@example.com', plan: 'max' });
+                    signIn.state = 'signed-in';
+                } else {
+                    signIn.state = 'failed';
+                    signIn.error = { reason: 'code-rejected', message: 'Claude didn’t accept that code.' };
+                }
+                return json(res, 202, { ...signInView(), state: 'verifying' });
+            }
+            return json(res, 404, { error: 'Not found.' });
+        }
+        if (parts[0] === 'profiles') {
+            const key = parts[1] ?? '';
+            if (parts[2] === 'status' && req.method === 'POST') {
+                return json(res, 200, profiles.get(key) ?? { loggedIn: false });
+            }
+            if (parts.length === 2 && req.method === 'DELETE') {
+                await behavior.profileRemove;
+                const used =
+                    [...sandboxes.values()].some((sandbox) => sandbox.profileKey === key) ||
+                    [...signIns.values()].some(
+                        (signIn) =>
+                            signIn.profileKey === key && !['signed-in', 'failed', 'expired'].includes(signIn.state),
+                    );
+                if (used) {
+                    return json(res, 409, { error: 'A sandbox or sign-in still uses this profile.' });
+                }
+                profilesRemoved.push(key);
+                profiles.delete(key);
+                return json(res, 200, { removed: ['profile', 'capture'] });
+            }
+        }
         if (parts[0] === 'workspaces' && req.method === 'DELETE') {
             workspacesRemoved.push(parts[1]!);
             return json(res, 200, { removed: true });
@@ -429,6 +563,12 @@ export async function fakeSupervisor() {
         tokens,
         removed,
         workspacesRemoved,
+        /** Web sign-ins, by id. */
+        signIns,
+        /** Each profile key's `claude auth status`. */
+        profiles,
+        /** The profile keys whose volumes were removed. */
+        profilesRemoved,
         /** CB-326 step 3: the session hosts the fake supervisor is running. */
         hosts,
         /** The ndjson events each host has emitted (recorded for tests). */
@@ -726,6 +866,8 @@ export async function codingWorld(options: CodingWorldOptions = {}) {
         turns: coding.turns,
         /** The coding session routes the gateways' module mounts under `/api/gateway`. */
         routes: () => coding.hosted.routes()!,
+        /** The Claude account routes the gateways' module mounts under `/api/coding`. */
+        accountRoutes: () => coding.hosted.accountRoutes!()!,
         /** The socio's coding tools for a turn, as the gateways' module hands them over. */
         tools: (turn: DotTurn) => coding.hosted.tools.dotTools(turn),
         chatOf,

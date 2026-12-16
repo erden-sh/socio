@@ -321,6 +321,47 @@ export const codingSubscriptionMigration: readonly Migration[] = [
     },
 ];
 
+/**
+ * A person's Claude accounts for subscription sessions
+ * (docs/CODING-CLAUDE-ACCOUNTS.md), version 11: one row per account with
+ * its last known status, last rate-limit reading and last session; the
+ * web sign-in attempts (their state only: never a URL, code or token);
+ * and the account a session runs on.
+ */
+export const codingClaudeAccountsMigration: readonly Migration[] = [
+    {
+        version: 11,
+        name: 'coding Claude accounts and their sign-ins',
+        phase: 'expand',
+        up: `CREATE TABLE coding_claude_accounts(
+        personId TEXT NOT NULL CHECK(length(personId) > 0),
+        id TEXT NOT NULL CHECK(length(id) BETWEEN 1 AND 40),
+        label TEXT NOT NULL CHECK(length(label) BETWEEN 1 AND 60),
+        createdAt INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT 'unknown' CHECK(status IN ('signed-in', 'signed-out', 'unknown')),
+        email TEXT CHECK(email IS NULL OR length(email) <= 320),
+        plan TEXT CHECK(plan IS NULL OR length(plan) <= 60),
+        checkedAt INTEGER,
+        usage TEXT CHECK(usage IS NULL OR length(usage) <= 2000),
+        usageAt INTEGER,
+        lastSessionId TEXT,
+        lastConversationId TEXT,
+        lastUsedAt INTEGER,
+        PRIMARY KEY(personId, id));
+      CREATE TABLE coding_claude_sign_ins(
+        id TEXT PRIMARY KEY,
+        personId TEXT NOT NULL CHECK(length(personId) > 0),
+        accountId TEXT NOT NULL,
+        state TEXT NOT NULL,
+        errorCode TEXT,
+        createdAt INTEGER NOT NULL,
+        expiresAt INTEGER NOT NULL,
+        endedAt INTEGER);
+      CREATE INDEX coding_claude_sign_ins_account ON coding_claude_sign_ins(personId, accountId, createdAt);
+      ALTER TABLE coding_sessions ADD COLUMN claudeAccountId TEXT;`,
+    },
+];
+
 // ── Types ────────────────────────────────────────────────────────────────
 
 /**

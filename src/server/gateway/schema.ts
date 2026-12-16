@@ -2,6 +2,7 @@ import type { SchemaSet } from '@socio/data/migrate';
 import { MODULE_IDS } from '@socio/shared/modules';
 
 import {
+    codingClaudeAccountsMigration,
     codingHarnessMigrations,
     codingHostMarkerMigration,
     codingSessionMigrations,
@@ -23,7 +24,7 @@ import { gatewayModelMigrations } from './infra/sqlite/tables.js';
  * events version 7 (CB-326 step 3), the session host marker and idle
  * clock version 8 (CB-326 step 3), and the coding session gateway
  * exchange log version 9 (CB-326 step 6), and subscription sessions and
- * their network version 10. The module carries it, so boot,
+ * their network version 10, and Claude accounts version 11. The module carries it, so boot,
  * the auth CLI and the migration checks know it. Later tables come as the
  * next versions here.
  */
@@ -39,5 +40,6 @@ export const gatewaySchema: SchemaSet = {
         ...codingHostMarkerMigration,
         ...gatewayExchangesMigration,
         ...codingSubscriptionMigration,
+        ...codingClaudeAccountsMigration,
     ],
 };

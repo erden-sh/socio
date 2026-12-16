@@ -19,7 +19,7 @@ import type { CodingConfigShape, CodingSessionsConfig } from '../coding/contract
 import { CodingConfig } from '../coding/contract.js';
 import { CodingHost, CodingLive, CodingService, CodingServiceLive } from '../coding/layer.js';
 import type { CodingParts } from '../coding/parts.js';
-import { sessionRoutes } from '../coding/routes.js';
+import { claudeAccountRoutes, sessionRoutes } from '../coding/routes.js';
 import { codingConfigFromEnv } from '../coding/sessions.js';
 import { sessionTools } from '../coding/tools.js';
 import { Computers, type ComputersShape } from '../computers/contract.js';
@@ -157,6 +157,7 @@ export const hostedCoding = Effect.gen(function* () {
         },
         tools: { dotTools: (turn) => sessionTools(service, audit, turn) },
         routes: () => sessionRoutes({ sessions: () => service, flags, actors: audit }),
+        accountRoutes: () => claudeAccountRoutes({ sessions: () => service, flags, actors: audit }),
     };
     return coding;
 });

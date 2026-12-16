@@ -1,4 +1,4 @@
-import { Hono } from 'hono';
+import { Hono, type Context, type MiddlewareHandler } from 'hono';
 
 import { requireFlag } from '@socio/foundation/flags/guard';
 import type { AppEnv } from '@socio/foundation/http/app-env';
@@ -7,6 +7,7 @@ import { requireAdmin } from '@socio/foundation/http/guards';
 import type { CodingHarnessView, CodingSandboxList, CodingSessionView } from '@socio/shared/coding/coding-sessions';
 import { isAdmin } from '@socio/shared/roles';
 
+import { ClaudeAccountError } from './claude-accounts.js';
 import type { CodingParts } from './parts.js';
 import { CodingRefusal, type CodingSessions } from './sessions.js';
 import { SandboxSettingsError } from './settings.js';
@@ -260,3 +261,122 @@ function auditAdminExchangeRead(
         detail: kind,
     });
 }
+
+/**
+ * A person's own Claude accounts for subscription sessions (dark;
+ * docs/CODING-CLAUDE-ACCOUNTS.md), mounted under `/api/coding`:
+ * `/claude-accounts`, its sign-in and its status check. Each person sees
+ * and changes only their own: anyone else's account, an admin's view
+ * included, is the 404 of one that doesn't exist. 404 while the flag
+ * `coding-sessions` is off for them, and 404 `coding.subscription_off`
+ * while `CODING_CLAUDE_SUBSCRIPTION` is off.
+ */
+export function claudeAccountRoutes(parts: SessionRoutesParts) {
+    const app = new Hono<AppEnv>();
+    const gate = requireFlag(parts.flags, 'coding-sessions');
+    app.use('/claude-accounts', signedIn, gate, subscriptionOn(parts));
+    app.use('/claude-accounts/*', signedIn, gate, subscriptionOn(parts));
+    const accounts = () => parts.sessions().claudeAccounts;
+    const refused = (c: Context<AppEnv>, error: unknown) => {
+        if (error instanceof ClaudeAccountError) {
+            return c.json(errorBody(error.message, error.code, errorParamsOf(error)), error.status);
+        }
+        throw error;
+    };
+    const body = (c: Context<AppEnv>) => c.req.json().catch(() => null) as Promise<unknown>;
+    app.get('/claude-accounts', (c) => c.json({ accounts: accounts().list(c.get('user').id) }));
+    app.post('/claude-accounts', async (c) => {
+        try {
+            return c.json(await accounts().create(c.get('user').id, await body(c)), 201);
+        } catch (error) {
+            return refused(c, error);
+        }
+    });
+    app.patch('/claude-accounts/:id', async (c) => {
+        try {
+            return c.json(await accounts().rename(c.get('user').id, c.req.param('id'), await body(c)));
+        } catch (error) {
+            return refused(c, error);
+        }
+    });
+    app.delete('/claude-accounts/:id', async (c) => {
+        try {
+            return c.json(await accounts().remove(c.get('user').id, c.req.param('id')));
+        } catch (error) {
+            return refused(c, error);
+        }
+    });
+    app.post('/claude-accounts/:id/check', async (c) => {
+        try {
+            return c.json(await accounts().check(c.get('user').id, c.req.param('id')));
+        } catch (error) {
+            return refused(c, error);
+        }
+    });
+    app.post('/claude-accounts/:id/sign-in', async (c) => {
+        try {
+            const { attemptId } = await accounts().startSignIn(c.get('user').id, c.req.param('id'));
+            return c.json({ attemptId }, 202);
+        } catch (error) {
+            return refused(c, error);
+        }
+    });
+    app.get('/claude-accounts/:id/sign-in/:attemptId', async (c) => {
+        try {
+            return c.json(await accounts().signInView(c.get('user').id, c.req.param('id'), c.req.param('attemptId')));
+        } catch (error) {
+            return refused(c, error);
+        }
+    });
+    app.post('/claude-accounts/:id/sign-in/:attemptId/code', async (c) => {
+        try {
+            return c.json(
+                await accounts().submitCode(
+                    c.get('user').id,
+                    c.req.param('id'),
+                    c.req.param('attemptId'),
+                    await body(c),
+                ),
+                202,
+            );
+        } catch (error) {
+            return refused(c, error);
+        }
+    });
+    app.delete('/claude-accounts/:id/sign-in/:attemptId', async (c) => {
+        try {
+            return c.json(await accounts().cancelSignIn(c.get('user').id, c.req.param('id'), c.req.param('attemptId')));
+        } catch (error) {
+            return refused(c, error);
+        }
+    });
+    return app;
+}
+
+/** A person, not a data token or service key: accounts are a person's own. */
+/**
+ * A person: their own session, or a service plugin acting for them through
+ * their plugin session (`mountPluginPersonCalls`). Never a data token or a
+ * service key, which aren't a person.
+ */
+const signedIn: MiddlewareHandler<AppEnv> = async (c, next) => {
+    if (!c.get('user') || c.get('dataToken') || c.get('serviceKey')) {
+        return c.json(errorBody('Sign in to continue.', 'sign_in'), 401);
+    }
+    await next();
+};
+
+const subscriptionOn =
+    (parts: SessionRoutesParts): MiddlewareHandler<AppEnv> =>
+    async (c, next) => {
+        if (!parts.sessions().subscriptionOn) {
+            return c.json(
+                errorBody(
+                    'Coding on a person’s own Claude subscription isn’t turned on here.',
+                    'coding.subscription_off',
+                ),
+                404,
+            );
+        }
+        await next();
+    };

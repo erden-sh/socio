@@ -61,6 +61,11 @@ export interface StartPayload {
      * `subscription.ts`); `model` is then a Claude Code model alias.
      */
     subscription?: true;
+    /**
+     * A subscription session's Claude account (docs/CODING-CLAUDE-ACCOUNTS.md);
+     * absent on requests from before accounts, which run on `default`.
+     */
+    claudeAccount?: string;
 }
 
 const NEVER =

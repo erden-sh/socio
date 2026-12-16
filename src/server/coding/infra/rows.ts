@@ -64,6 +64,8 @@ export interface SessionRecord {
     subscription?: boolean;
     /** A subscription session's signed network patterns (JSON), once started. */
     proxyTunnels?: string | null;
+    /** The person's Claude account a subscription session runs on; null is `default`. */
+    claudeAccountId?: string | null;
 }
 
 type SessionRow = Omit<SessionRecord, 'push' | 'subscription'> & { push: number; subscription?: number | null };
@@ -114,8 +116,8 @@ export class SessionRows {
     insert(record: SessionRecord) {
         this.db
             .prepare(
-                `INSERT INTO coding_sessions(id, personId, socioId, threadId, conversationKind, repository, repositoryKey, base, branch, shortId, model, push, volumeKey, grantId, approvalId, opencodeSession, state, createdAt, endsAt, lastPromptAt, plan, harness, subscription)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                `INSERT INTO coding_sessions(id, personId, socioId, threadId, conversationKind, repository, repositoryKey, base, branch, shortId, model, push, volumeKey, grantId, approvalId, opencodeSession, state, createdAt, endsAt, lastPromptAt, plan, harness, subscription, claudeAccountId)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             )
             .run(
                 record.id,
@@ -141,6 +143,7 @@ export class SessionRows {
                 record.plan ?? null,
                 record.harness ?? 'opencode',
                 record.subscription ? 1 : 0,
+                record.claudeAccountId ?? null,
             );
     }
     get(id: string): SessionRecord | undefined {
@@ -727,5 +730,130 @@ export class GatewayExchangeRows implements GatewayExchangesShape {
           WHERE sessionId=? AND deletedAt IS NULL`,
             )
             .run(at, by, `${withKind}:${sessionId}`, sessionId);
+    }
+}
+
+/** One of a person's Claude accounts (`coding_claude_accounts`, `claude-accounts.ts`). */
+export interface ClaudeAccountRecord {
+    personId: string;
+    id: string;
+    label: string;
+    createdAt: number;
+    status: 'signed-in' | 'signed-out' | 'unknown';
+    email: string | null;
+    plan: string | null;
+    checkedAt: number | null;
+    /** The last rate-limit reading, as JSON. */
+    usage: string | null;
+    usageAt: number | null;
+    lastSessionId: string | null;
+    lastConversationId: string | null;
+    lastUsedAt: number | null;
+}
+
+export class ClaudeAccountRows {
+    constructor(private db: DatabaseSync) {}
+    ofPerson(personId: string): ClaudeAccountRecord[] {
+        return this.db
+            .prepare('SELECT * FROM coding_claude_accounts WHERE personId=? ORDER BY createdAt, rowid')
+            .all(personId) as unknown as ClaudeAccountRecord[];
+    }
+    get(personId: string, id: string): ClaudeAccountRecord | undefined {
+        return this.db.prepare('SELECT * FROM coding_claude_accounts WHERE personId=? AND id=?').get(personId, id) as
+            | ClaudeAccountRecord
+            | undefined;
+    }
+    insert(record: Pick<ClaudeAccountRecord, 'personId' | 'id' | 'label' | 'createdAt' | 'status'>) {
+        this.db
+            .prepare(
+                'INSERT INTO coding_claude_accounts(personId, id, label, createdAt, status) VALUES (?, ?, ?, ?, ?)',
+            )
+            .run(record.personId, record.id, record.label, record.createdAt, record.status);
+    }
+    rename(personId: string, id: string, label: string) {
+        this.db.prepare('UPDATE coding_claude_accounts SET label=? WHERE personId=? AND id=?').run(label, personId, id);
+    }
+    remove(personId: string, id: string) {
+        this.db.prepare('DELETE FROM coding_claude_accounts WHERE personId=? AND id=?').run(personId, id);
+        this.db.prepare('DELETE FROM coding_claude_sign_ins WHERE personId=? AND accountId=?').run(personId, id);
+    }
+    setStatus(
+        personId: string,
+        id: string,
+        status: ClaudeAccountRecord['status'],
+        email: string | null,
+        plan: string | null,
+        at: number,
+    ) {
+        this.db
+            .prepare(
+                'UPDATE coding_claude_accounts SET status=?, email=?, plan=?, checkedAt=? WHERE personId=? AND id=?',
+            )
+            .run(status, email, plan, at, personId, id);
+    }
+    setUsage(personId: string, id: string, usage: string, at: number) {
+        this.db
+            .prepare('UPDATE coding_claude_accounts SET usage=?, usageAt=? WHERE personId=? AND id=?')
+            .run(usage, at, personId, id);
+    }
+    setUsed(personId: string, id: string, sessionId: string, conversationId: string, at: number) {
+        this.db
+            .prepare(
+                'UPDATE coding_claude_accounts SET lastSessionId=?, lastConversationId=?, lastUsedAt=? WHERE personId=? AND id=?',
+            )
+            .run(sessionId, conversationId, at, personId, id);
+    }
+}
+
+/** A web sign-in attempt (`coding_claude_sign_ins`): its state only, never a URL, code or token. */
+export interface ClaudeSignInRecord {
+    id: string;
+    personId: string;
+    accountId: string;
+    state: 'starting' | 'awaiting-code' | 'verifying' | 'signed-in' | 'failed' | 'expired';
+    errorCode: string | null;
+    createdAt: number;
+    expiresAt: number;
+    endedAt: number | null;
+}
+
+export class ClaudeSignInRows {
+    constructor(private db: DatabaseSync) {}
+    get(id: string): ClaudeSignInRecord | undefined {
+        return this.db.prepare('SELECT * FROM coding_claude_sign_ins WHERE id=?').get(id) as
+            | ClaudeSignInRecord
+            | undefined;
+    }
+    /** An account's attempts that haven't ended. */
+    open(personId: string, accountId: string): ClaudeSignInRecord[] {
+        return this.db
+            .prepare('SELECT * FROM coding_claude_sign_ins WHERE personId=? AND accountId=? AND endedAt IS NULL')
+            .all(personId, accountId) as unknown as ClaudeSignInRecord[];
+    }
+    insert(record: ClaudeSignInRecord) {
+        this.db
+            .prepare(
+                'INSERT INTO coding_claude_sign_ins(id, personId, accountId, state, errorCode, createdAt, expiresAt, endedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+            )
+            .run(
+                record.id,
+                record.personId,
+                record.accountId,
+                record.state,
+                record.errorCode,
+                record.createdAt,
+                record.expiresAt,
+                record.endedAt,
+            );
+    }
+    /** Moves an attempt that hasn't ended; an ended one keeps its outcome. */
+    set(id: string, state: ClaudeSignInRecord['state'], errorCode: string | null, endedAt: number | null) {
+        this.db
+            .prepare('UPDATE coding_claude_sign_ins SET state=?, errorCode=?, endedAt=? WHERE id=? AND endedAt IS NULL')
+            .run(state, errorCode, endedAt, id);
+    }
+    /** Forgets attempts that ended before `before`. */
+    prune(before: number) {
+        this.db.prepare('DELETE FROM coding_claude_sign_ins WHERE endedAt IS NOT NULL AND endedAt < ?').run(before);
     }
 }

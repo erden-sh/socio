@@ -32,15 +32,27 @@ export const SUBSCRIPTION_KEY = 'subscription:claude';
 /** The Claude Code model aliases a subscription session may name (`claude --model`). */
 export const SUBSCRIPTION_MODELS = ['default', 'opus', 'sonnet', 'haiku'] as const;
 
+/** The id of a person's first Claude account, whose key is the one releases before accounts gave them. */
+export const DEFAULT_CLAUDE_ACCOUNT = 'default';
+
 /**
- * A person's profile key: 64 hex characters, an HMAC of the person's seed
- * (never their id, name or email) under the server's session secret. The
- * same for that person on every session of this server, so every sandbox
- * of theirs mounts the one profile volume; the supervisor adds its
- * namespace to the volume's name, so two deployments never share one.
+ * One of a person's Claude accounts' profile key: 64 hex characters, an
+ * HMAC of the person's seed (never their id, name or email) and the
+ * account's id under the server's session secret. The same for that
+ * account on every session of this server, so every sandbox on it mounts
+ * the one profile volume; the supervisor adds its namespace to the
+ * volume's name, so two deployments never share one. The `default`
+ * account's key is exactly the per-person key earlier releases derived, so
+ * a volume made before accounts keeps working as that account.
  */
-export const profileKeyOf = (secret: string, personSeed: string) =>
-    createHmac('sha256', secret).update(`coding-claude-profile\u0000${personSeed}`).digest('hex');
+export const profileKeyOf = (secret: string, personSeed: string, accountId: string) =>
+    createHmac('sha256', secret)
+        .update(
+            accountId === DEFAULT_CLAUDE_ACCOUNT
+                ? `coding-claude-profile\u0000${personSeed}`
+                : `coding-claude-profile\u0000${personSeed}\u0000${accountId}`,
+        )
+        .digest('hex');
 
 /** The alias a `subscription:claude[:<alias>]` key names, or undefined for any other key. */
 export function subscriptionModel(key: string | undefined): string | undefined {

@@ -34,6 +34,7 @@ import type { ApprovalRecord } from '../approvals/contract.js';
 import type { RuntimeOwnershipShape } from '../runtime/contract.js';
 
 import { newCodingCorrelation, registerCodingApprovals, sessionSummary, type StartPayload } from './approvals.js';
+import { ClaudeAccountError, ClaudeAccounts } from './claude-accounts.js';
 import { GitProxyError, type CodingSessionsConfig as CodingConfig, type SessionsShape } from './contract.js';
 import { MAX_PROXY_USER, readDenials, sandboxProxyCredential } from './egress.js';
 import { codingHarnesses, DEFAULT_HARNESS, parseDisabledHarnesses, type HarnessRegistry } from './harness.js';
@@ -52,7 +53,13 @@ import type { CodingParts } from './parts.js';
 import { CodingReports } from './report.js';
 import { registerCodingRuntimeApprovals } from './runtimeApprovals.js';
 import { normalRegistries, SandboxSettings } from './settings.js';
-import { profileKeyOf, SubscriptionNetwork, subscriptionModel, TOKENS_NOT_TRACKED } from './subscription.js';
+import {
+    DEFAULT_CLAUDE_ACCOUNT,
+    profileKeyOf,
+    SubscriptionNetwork,
+    subscriptionModel,
+    TOKENS_NOT_TRACKED,
+} from './subscription.js';
 import { SandboxSupervisor, SupervisorError, type ExecRequest, type ExecView } from './supervisor.js';
 
 /**
@@ -243,6 +250,8 @@ export class CodingSessions implements SessionsShape {
     }
     /** Each person's network for their subscription sandboxes (dark). */
     readonly subscriptionNetwork: SubscriptionNetwork;
+    /** Each person's Claude accounts for subscription sessions (dark; docs/CODING-CLAUDE-ACCOUNTS.md). */
+    readonly claudeAccounts: ClaudeAccounts;
     private config: CodingConfig;
     private ownership: RuntimeOwnershipShape;
     private followers = new Map<string, Promise<RunRecord | undefined>>();
@@ -286,6 +295,23 @@ export class CodingSessions implements SessionsShape {
             audit: parts.actors.audit,
             allow: () => this.settings.allowList(),
             now: this.now,
+        });
+        this.claudeAccounts = new ClaudeAccounts({
+            db,
+            secret: () => this.parts.config.sessionSecret,
+            egressSecret: () => this.config.egressSecret,
+            supervisor: () => (this.configured ? this.supervisor() : undefined),
+            inUse: (personId, accountId) =>
+                this.sessions
+                    .live()
+                    .some(
+                        (session) =>
+                            session.personId === personId &&
+                            !!session.subscription &&
+                            (session.claudeAccountId ?? DEFAULT_CLAUDE_ACCOUNT) === accountId,
+                    ),
+            now: this.now,
+            log: (line) => parts.host.log(line),
         });
         registerCodingApprovals(parts, (request) => this.startFromApproval(request));
         registerCodingRuntimeApprovals(parts);
@@ -527,6 +553,11 @@ export class CodingSessions implements SessionsShape {
             model?: string;
             /** The coding agent (CB-326); OpenCode when left out. */
             harness?: string;
+            /**
+             * A subscription session's Claude account, by id (the factory's
+             * lead sets it); left out, Socio chooses (`ClaudeAccounts.choose`).
+             */
+            claudeAccount?: string;
         },
     ): Promise<Record<string, unknown>> {
         const { actors, approvals, workspace } = this.parts;
@@ -546,6 +577,23 @@ export class CodingSessions implements SessionsShape {
             this.checkSubscription(subscriptionAlias, input.harness || 'claude-code');
         }
         const harness = this.harnessToStart(input.harness || (subscription ? 'claude-code' : undefined));
+        if (input.claudeAccount !== undefined && !subscription) {
+            throw new CodingRefusal(
+                'resource_denied',
+                'A Claude account is named only for a session on a Claude subscription (subscription:claude).',
+            );
+        }
+        let claudeAccount: string | undefined;
+        if (subscription) {
+            try {
+                claudeAccount = await this.claudeAccounts.choose(personId, turn.threadId, input.claudeAccount);
+            } catch (error) {
+                if (error instanceof ClaudeAccountError) {
+                    throw new CodingRefusal('resource_denied', error.message, error.code);
+                }
+                throw error;
+            }
+        }
         if (!workspace.canUseDot(personId, socioId)) {
             throw new CodingRefusal('socio_unavailable', GRANT_WORDS.socio_unavailable!);
         }
@@ -656,7 +704,7 @@ export class CodingSessions implements SessionsShape {
                 conversationKind === 'room' ? inertText(thread?.title || 'this room', { max: 80, lines: false }) : null,
             correlationId,
             ...(model.plan ? { plan: model.plan, planLabel: model.planLabel } : {}),
-            ...(subscription ? { subscription: true as const } : {}),
+            ...(subscription ? { subscription: true as const, claudeAccount } : {}),
             harness: harness.id,
             harnessLabel: harness.label,
         };
@@ -1057,6 +1105,16 @@ export class CodingSessions implements SessionsShape {
         if (!identity) {
             throw new Error(GRANT_WORDS.socio_unavailable);
         }
+        // The card's Claude account, still the person's and not signed out
+        // (a request from before accounts runs on their `default` one).
+        const claudeAccountId = payload.subscription ? (payload.claudeAccount ?? DEFAULT_CLAUDE_ACCOUNT) : null;
+        if (payload.claudeAccount) {
+            try {
+                this.claudeAccounts.usable(this.claudeAccounts.rows.get(personId, payload.claudeAccount));
+            } catch (error) {
+                throw new Error((error as Error).message, { cause: error });
+            }
+        }
         const secret = this.parts.config.sessionSecret;
         if (!secret) {
             throw new Error('Coding sessions need SESSION_SECRET on this server.');
@@ -1090,6 +1148,7 @@ export class CodingSessions implements SessionsShape {
                 plan: payload.plan ?? null,
                 harness: harnessId,
                 subscription: !!payload.subscription,
+                claudeAccountId,
                 volumeKey: volumeKeyOf(secret, personSeedOf(this.db, personId), socioId, repositoryKey),
                 grantId: null,
                 approvalId: request.id,
@@ -1118,6 +1177,19 @@ export class CodingSessions implements SessionsShape {
                 }
                 if (this.sessions.volumeInUse(record.volumeKey)) {
                     throw new Error(VOLUME_IN_USE(listed.repository));
+                }
+                // The account, checked with the row's creation: one being
+                // removed takes no new session (its removal counts this row
+                // as in use if it was made first).
+                if (claudeAccountId) {
+                    try {
+                        this.claudeAccounts.refuseIfDeleting(personId, claudeAccountId);
+                        if (payload.claudeAccount) {
+                            this.claudeAccounts.usable(this.claudeAccounts.rows.get(personId, payload.claudeAccount));
+                        }
+                    } catch (error) {
+                        throw new Error((error as Error).message, { cause: error });
+                    }
                 }
                 if (this.sessions.taken(repositoryKey, shortId, branch)) {
                     return undefined;
@@ -1203,7 +1275,11 @@ export class CodingSessions implements SessionsShape {
             throw new Error('Coding sessions need SESSION_SECRET on this server.');
         }
         return {
-            profileKey: profileKeyOf(secret, personSeedOf(this.db, session.personId)),
+            profileKey: profileKeyOf(
+                secret,
+                personSeedOf(this.db, session.personId),
+                session.claudeAccountId ?? DEFAULT_CLAUDE_ACCOUNT,
+            ),
             tunnels: this.subscriptionNetwork.tunnelsFor(session.personId),
         };
     }
@@ -1219,6 +1295,16 @@ export class CodingSessions implements SessionsShape {
             volumeKey: session.volumeKey,
             ...(subscription ? { profileKey: subscription.profileKey } : {}),
         });
+        if (session.subscription) {
+            // The account serves this session and conversation now: the next
+            // session here prefers it while its prompt cache is warm.
+            await this.claudeAccounts.recordUse(
+                session.personId,
+                session.claudeAccountId ?? DEFAULT_CLAUDE_ACCOUNT,
+                session.id,
+                session.threadId,
+            );
+        }
         // The proxy credential names the session as the sandbox, its subnet
         // and its end: a copy is useless from any other network, and after
         // the session.
@@ -1479,6 +1565,13 @@ export class CodingSessions implements SessionsShape {
             return done;
         }
         const output = this.harnessOf(session).read(this.withoutProxySecret(session, view.stdout));
+        if (session.subscription) {
+            // The account's last rate-limit reading, from Claude Code's own
+            // `rate_limit_event` lines; a convenience, never in the way.
+            await this.claudeAccounts
+                .recordUsage(session.personId, session.claudeAccountId ?? DEFAULT_CLAUDE_ACCOUNT, view.stdout)
+                .catch(() => undefined);
+        }
         let changedFiles: string[] = [];
         try {
             // Its file list reads the workspace too: only while access lasts.

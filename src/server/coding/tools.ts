@@ -134,12 +134,27 @@ export function sessionTools(
                         .describe(
                             `The coding agent to run, by id (default opencode). Available here: ${harnessWords || 'none'}. Every one reaches models only through Socio’s gateway; the person’s card names it.`,
                         ),
+                    // Only where subscription sessions are on (dark).
+                    ...(service.subscriptionOn
+                        ? {
+                              claudeAccount: z
+                                  .string()
+                                  .regex(/^[a-z0-9_-]{1,40}$/)
+                                  .optional()
+                                  .describe(
+                                      'For a subscription:claude session only: which of the person’s Claude accounts it runs on, by id. Leave it out unless you were told which: Socio then keeps a conversation on the account that served it, else picks the signed-in account used least recently.',
+                                  ),
+                          }
+                        : {}),
                 })
                 .strict(),
             execute: (input) =>
                 attempt('coding_start', async () => {
                     try {
-                        return await service.request(turn, input);
+                        return await service.request(
+                            turn,
+                            input as Omit<typeof input, 'claudeAccount'> & { claudeAccount?: string },
+                        );
                     } catch (error) {
                         // A bypass whose start failed now: recorded as failed.
                         if (
