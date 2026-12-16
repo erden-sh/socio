@@ -29,6 +29,28 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+## v0.66.0 (2026-12-16)
+
+A person can now link several Claude subscription accounts and sign each one in from the web, with no terminal, for coding sessions on their own Claude plan. This stays off unless an operator turns on subscription coding.
+
+- Link several Claude accounts and sign them in from the web, for coding on your own plan (off by default)
+- An extension you use yourself can call the routes made for that on your behalf
+
+### New
+
+- **Several Claude subscription accounts per person, signed in from the web (dark).** With `CODING_CLAUDE_SUBSCRIPTION=on`, a person can link up to 10 Claude accounts under `/api/coding/claude-accounts` (list, create, rename, delete, sign in, check) and see only their own; admins see no one else's. Signing in runs unmodified `claude auth login` in a short-lived sign-in sandbox (gVisor, its own internal network, Anthropic's hosts only, no workspace and no Git token), shows Claude's sign-in link, takes the one code, and keeps only the account's email and plan; it times out after 10 minutes and is removed whatever happens. Socio never sees or stores the token, which stays in that account's profile volume, and the server also removes any `sk-ant-` value from the supervisor's answers. `coding_start` takes an optional `claudeAccount`; without it, Socio picks the account that last served the conversation, then the least recently used signed-in one. A person's first account keeps the profile volume subscription sessions already used. Deleting an account cancels its sign-in and removes its volumes, and is refused while a session runs on it. With the setting off, these routes answer 404 `coding.subscription_off`. See docs/CODING-CLAUDE-ACCOUNTS.md.
+- **New errors:** `coding.claude_account_not_found`, `coding.claude_account_label_invalid`, `coding.claude_account_limit`, `coding.claude_account_in_use`, `coding.claude_account_deleting`, `coding.claude_account_supervisor_unavailable`, `coding.claude_account_signed_out`, and the sign-in ones: `coding.claude_sign_in_not_found`, `coding.claude_sign_in_code_invalid`, `coding.claude_sign_in_not_awaiting_code`, `coding.claude_sign_in_code_rejected`, `coding.claude_sign_in_canceled`, `coding.claude_sign_in_unavailable` and `coding.claude_sign_in_failed`.
+
+### Changed
+
+- **A person's own use of a service extension now carries a person-direct `obo`.** For a person with `socio-actor-access` off, the app now sends a service extension the actor envelope (`x-cb-actor`) on that person's own requests and sockets; until now it sent none. Its `obo` is a new person-direct `cbob_v2.` token, sealed under its own key, which only the routes that opt in accept (today `/api/coding/claude-accounts`, called with the extension's own identity token and proof, as that person only). An extension's data routes, its actor routes, the data API, app routes and gateway extraction all refuse it. A socio's `obo` still needs the flag and a live grant, and with the flag on nothing changes. See "Person-direct routes" in docs/PLUGINS.md.
+
+### Upgrading
+
+- **Gateway.** Gateway migration 11 (expand only) adds the `coding_claude_accounts` and `coding_claude_sign_ins` tables and `coding_sessions.claudeAccountId`. No older build reads or writes them. The release before runs on both.
+- **Run the supervisor at the app's release.** The coding-sandbox supervisor gains the `/sign-ins` and `/profiles` endpoints and sweeps leftover sign-in sandboxes at start, so deploy this release's supervisor image with the app. Nothing turns on unless `CODING_CLAUDE_SUBSCRIPTION=on` (app and supervisor) and `CODING_EGRESS_TUNNELS=on` (egress proxy).
+- **Rolling back is safe.** The release before reads only `cbob_v1.` tokens, so it refuses a person-direct `cbob_v2.` token instead of taking it as a person's or a socio's.
+
 ## v0.65.0 (2026-12-15)
 
 Extensions can now set up shared views of the data they keep, and their pages can draw dashboards with the workspace's own blocks. Behind the scenes, this release lays the groundwork for coding sessions that run on a person's own Claude plan; it stays off for now.

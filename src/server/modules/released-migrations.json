@@ -1,5 +1,5 @@
 {
-    "release": "v0.65.0",
+    "release": "v0.66.0",
     "checksums": {
         "actors 1": "9fc7cb2d0be2e471",
         "agent-grants 1": "a35fe99c70199332",
@@ -111,6 +111,7 @@
         "gateway 8": "d844ea8ce47a211b",
         "gateway 9": "78d3fee10f6bbb51",
         "gateway 10": "2e6dbef15d57b88f",
+        "gateway 11": "0e9ab9693ba027ae",
         "inference 1": "5ca98d8d5df21af3",
         "inference 2": "e02ac438e08ba8d9",
         "inference 3": "94202a63d4b3b253",
