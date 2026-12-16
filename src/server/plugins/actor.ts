@@ -313,7 +313,12 @@ export class PluginActors implements PluginActorsShape {
     }
 
     /** A `cbob_` for one request to the plugin, for `plugin:<id>` only. */
-    mintObo(id: string, actor: { grantId: string } | { sessionHash: string }, requestId: string, ttlMs: number) {
+    mintObo(
+        id: string,
+        actor: { grantId: string } | { sessionHash: string; scope?: 'person-direct' },
+        requestId: string,
+        ttlMs: number,
+    ) {
         return this.actors.credentials.mintObo({
             appId: pluginAudience(id),
             ...actor,
@@ -373,6 +378,7 @@ export class PluginActors implements PluginActorsShape {
         token: string,
         method: string,
         session: (hash: string) => Promise<{ userId: string } | undefined>,
+        options: { personDirect?: boolean } = {},
     ): Promise<PluginCaller> {
         const { actors } = this;
         const audience = pluginAudience(row.id);
@@ -386,7 +392,7 @@ export class PluginActors implements PluginActorsShape {
         const continuation = isContinuationToken(token)
             ? actors.credentials.resolve(token, { kind: 'continuation', audience })
             : undefined;
-        const claims = continuation ? undefined : actors.credentials.openObo(token, audience);
+        const claims = continuation ? undefined : actors.credentials.openObo(token, audience, options);
         const correlationId =
             (continuation?.ok ? continuation.credential.contextId : undefined) ??
             claims?.requestId ??

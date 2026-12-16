@@ -324,6 +324,12 @@ export interface OboClaims {
     /** A socio session's grant; or, for a person's, their app session's hash. */
     grantId?: string;
     sessionHash?: string;
+    /**
+     * `person-direct`: a person's own use of a service plugin's page while
+     * `socio-actor-access` is off for them. Only routes that opt in take it
+     * (`openObo`'s `personDirect`); never a grant's.
+     */
+    scope?: 'person-direct';
     requestId: string;
     issuedAt: number;
     expiresAt: number;
@@ -458,8 +464,8 @@ export interface ActorCredentialsShape {
     newestExpiry(kind: HolderKind, id: string): number | undefined;
     /** A `cbob_` for one proxied request. */
     mintObo(input: Omit<OboClaims, 'issuedAt' | 'expiresAt'> & { ttlMs: number }): string;
-    /** A request-bound `cbob_`'s claims, for `appId` only. */
-    openObo(token: string | undefined, appId: string): OboClaims | undefined;
+    /** A request-bound `cbob_`'s claims, for `appId` only; a `person-direct` one only with `personDirect`. */
+    openObo(token: string | undefined, appId: string, options?: { personDirect?: boolean }): OboClaims | undefined;
 }
 
 /** Execution contexts, as other features use them (`ActorContexts`). */
@@ -561,8 +567,8 @@ export interface AppActorAccess {
     featureOn(personId: string): boolean;
     /** A `cbob_` for one proxied request. */
     mintObo(input: Omit<OboClaims, 'issuedAt' | 'expiresAt'> & { ttlMs: number }): string;
-    /** A request-bound `cbob_`'s claims, for `appId` only. */
-    openObo(token: string | undefined, appId: string): OboClaims | undefined;
+    /** A request-bound `cbob_`'s claims, for `appId` only; a `person-direct` one only with `personDirect`. */
+    openObo(token: string | undefined, appId: string, options?: { personDirect?: boolean }): OboClaims | undefined;
     /** `authorizeActor` for one use of a grant. */
     authorize(grantId: string, request: AccessRequest): Promise<Decision>;
     grant(id: string): GrantRecord | undefined;

@@ -160,7 +160,8 @@ export function mountPluginPersonCalls(app: Hono<AppEnv>, edge: AppEdge | undefi
             ) {
                 return c.json({ error: 'Use application/json.', code: 'http.json_required' }, 415);
             }
-            const caller = await plugins.serviceCaller(identity.pluginId, obo, c.req.method);
+            // A person-direct token (their own use of the page) is taken here.
+            const caller = await plugins.serviceCaller(identity.pluginId, obo, c.req.method, { personDirect: true });
             if (!caller.ok) {
                 return c.json({ error: caller.error, code: caller.code }, caller.status);
             }

@@ -51,6 +51,14 @@ const PREFIX: Record<CredentialKind, string> = {
     continuation: OBO_PREFIX,
 };
 const OBO_SEALED = /^cbob_v1\.([A-Za-z0-9_-]{40,2048})$/;
+/**
+ * A person-direct `cbob_` (a person's own use of a service plugin's page
+ * while `socio-actor-access` is off): its own version, key and associated
+ * data, so a runtime from before it existed, which reads only `cbob_v1.`
+ * under the v1 key, refuses it instead of taking it as a person's token.
+ */
+const OBO_PERSON_DIRECT = /^cbob_v2\.([A-Za-z0-9_-]{40,2048})$/;
+const OBO_AAD = { 1: 'cbob\u0000v1', 2: 'cbob\u0000v2\u0000person-direct' } as const;
 
 /** Lifetimes. */
 export const CREDENTIAL_TTL_MS = {
@@ -137,6 +145,7 @@ export class ActorCredentials implements ActorCredentialsShape {
     private grants: GrantRows;
     private contexts: ContextRows;
     private sealKey: Buffer;
+    private personDirectKey: Buffer;
     private now: () => number;
     constructor(
         private db: DatabaseSync,
@@ -146,6 +155,7 @@ export class ActorCredentials implements ActorCredentialsShape {
         this.grants = new GrantRows(db);
         this.contexts = new ContextRows(db);
         this.sealKey = deriveKey(options.secret, 'actor-obo-seal');
+        this.personDirectKey = deriveKey(options.secret, 'actor-obo-seal-person-direct');
         this.now = options.now ?? Date.now;
     }
 
@@ -311,40 +321,54 @@ export class ActorCredentials implements ActorCredentialsShape {
         if (!!input.grantId === !!input.sessionHash) {
             throw new Error('A cbob_ names exactly one of a grant or a session.');
         }
+        if (input.scope && !input.sessionHash) {
+            throw new Error('Only a person’s own cbob_ is person-direct.');
+        }
         const issuedAt = this.now();
+        // Unscoped tokens stay exactly v1; a person-direct one is v2.
+        const v = input.scope ? 2 : 1;
         const claims = {
-            v: 1,
+            v,
             a: input.appId,
             ...(input.grantId ? { g: input.grantId } : { s: input.sessionHash }),
+            ...(input.scope ? { d: input.scope } : {}),
             r: input.requestId,
             i: issuedAt,
             e: issuedAt + Math.max(0, input.ttlMs) + OBO_GRACE_MS,
         };
         const iv = randomBytes(12);
-        const cipher = createCipheriv('aes-256-gcm', this.sealKey, iv);
-        cipher.setAAD(Buffer.from('cbob\u0000v1'));
+        const cipher = createCipheriv('aes-256-gcm', v === 2 ? this.personDirectKey : this.sealKey, iv);
+        cipher.setAAD(Buffer.from(OBO_AAD[v]));
         const body = Buffer.concat([cipher.update(JSON.stringify(claims), 'utf8'), cipher.final()]);
-        return `${OBO_PREFIX}v1.${Buffer.concat([iv, body, cipher.getAuthTag()]).toString('base64url')}`;
+        return `${OBO_PREFIX}v${v}.${Buffer.concat([iv, body, cipher.getAuthTag()]).toString('base64url')}`;
     }
 
     /**
      * A request-bound `cbob_`'s claims, when it opens under this instance's
      * key, is unexpired and is for `appId`. The caller then reads the grant
      * (`authorize`) or app session row it names: the token carries no
-     * authority the row doesn't.
+     * authority the row doesn't. A `person-direct` one opens only for a
+     * caller that opts in (`personDirect`); every other route refuses it.
      */
-    openObo(token: string | undefined, appId: string): OboClaims | undefined {
-        const match = OBO_SEALED.exec(token ?? '');
+    openObo(token: string | undefined, appId: string, options: { personDirect?: boolean } = {}): OboClaims | undefined {
+        const v1 = OBO_SEALED.exec(token ?? '');
+        const v2 = options.personDirect ? OBO_PERSON_DIRECT.exec(token ?? '') : null;
+        const match = v1 ?? v2;
         if (!match) {
             return undefined;
         }
+        const v = v1 ? 1 : 2;
         const raw = Buffer.from(match[1], 'base64url');
         if (raw.length < 12 + 16 + 2) {
             return undefined;
         }
         try {
-            const decipher = createDecipheriv('aes-256-gcm', this.sealKey, raw.subarray(0, 12));
-            decipher.setAAD(Buffer.from('cbob\u0000v1'));
+            const decipher = createDecipheriv(
+                'aes-256-gcm',
+                v === 2 ? this.personDirectKey : this.sealKey,
+                raw.subarray(0, 12),
+            );
+            decipher.setAAD(Buffer.from(OBO_AAD[v]));
             decipher.setAuthTag(raw.subarray(raw.length - 16));
             const text = Buffer.concat([decipher.update(raw.subarray(12, raw.length - 16)), decipher.final()]).toString(
                 'utf8',
@@ -354,24 +378,28 @@ export class ActorCredentials implements ActorCredentialsShape {
                 a?: unknown;
                 g?: unknown;
                 s?: unknown;
+                d?: unknown;
                 r?: unknown;
                 i?: unknown;
                 e?: unknown;
             };
             if (
-                claims.v !== 1 ||
+                claims.v !== v ||
                 claims.a !== appId ||
                 typeof claims.r !== 'string' ||
                 typeof claims.i !== 'number' ||
                 typeof claims.e !== 'number' ||
                 claims.e <= this.now() ||
-                (typeof claims.g === 'string') === (typeof claims.s === 'string')
+                (typeof claims.g === 'string') === (typeof claims.s === 'string') ||
+                // v1 is never scoped; v2 is always person-direct, for a person's session.
+                (v === 1 ? claims.d !== undefined : claims.d !== 'person-direct' || typeof claims.s !== 'string')
             ) {
                 return undefined;
             }
             return {
                 appId: claims.a,
                 ...(typeof claims.g === 'string' ? { grantId: claims.g } : { sessionHash: claims.s as string }),
+                ...(claims.d === 'person-direct' ? { scope: 'person-direct' as const } : {}),
                 requestId: claims.r,
                 issuedAt: claims.i,
                 expiresAt: claims.e,
