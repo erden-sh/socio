@@ -50,6 +50,8 @@ export const LABELS = {
     memory: 'socio.coding.memory',
     pids: 'socio.coding.pids',
     profile: 'socio.coding.profile',
+    /** A sign-in sandbox's id (`/sign-ins`): never a session's. */
+    signIn: 'socio.coding.sign-in',
 };
 /** The coding egress proxy's container carries `socio.coding-egress=<namespace>`. */
 export const EGRESS_LABEL = 'socio.coding-egress';
@@ -333,15 +335,17 @@ export function networkSpec(config, names, subnet, resources) {
             // services listening on the host through the gateway address.
             'com.docker.network.bridge.inhibit_ipv4': 'true',
         },
-        Labels: {
-            ...ownLabels(config),
-            [LABELS.session]: names.sessionId,
-            [LABELS.volume]: names.volumeKey,
-            [LABELS.cpus]: String(resources.cpus),
-            [LABELS.memory]: String(resources.memoryBytes),
-            [LABELS.pids]: String(resources.pids),
-            ...(names.profileKey ? { [LABELS.profile]: names.profileKey } : {}),
-        },
+        Labels: names.signInId
+            ? { ...ownLabels(config), [LABELS.signIn]: names.signInId, [LABELS.profile]: names.profileKey }
+            : {
+                  ...ownLabels(config),
+                  [LABELS.session]: names.sessionId,
+                  [LABELS.volume]: names.volumeKey,
+                  [LABELS.cpus]: String(resources.cpus),
+                  [LABELS.memory]: String(resources.memoryBytes),
+                  [LABELS.pids]: String(resources.pids),
+                  ...(names.profileKey ? { [LABELS.profile]: names.profileKey } : {}),
+              },
     };
 }
 
@@ -428,6 +432,169 @@ function subscriptionMounts(config, names) {
         { Type: 'volume', Source: names.captureVolume, Target: CLAUDE_CAPTURE_DIR, ReadOnly: false },
         { Type: 'bind', Source: config.subscription.managedSettings, Target: CLAUDE_MANAGED_SETTINGS, ReadOnly: true },
     ];
+}
+
+// ---------------------------------------------------------------------------
+// Web sign-in (docs/CODING-CLAUDE-ACCOUNTS.md): a sign-in sandbox runs the
+// image's unmodified `claude auth login --claudeai` for one profile volume,
+// with only Anthropic's hosts reachable, and reports its URL and outcome.
+
+/** How long a sign-in may take, start to outcome. */
+export const SIGN_IN_MS = 10 * 60_000;
+/** How long an ended sign-in's outcome stays readable. */
+export const SIGN_IN_KEEP_MS = 15 * 60_000;
+/** The fixed argv of a sign-in; nothing from a request is added. */
+export const SIGN_IN_ARGV = ['claude', 'auth', 'login', '--claudeai'];
+/** The fixed argv of a status read. */
+export const AUTH_STATUS_ARGV = ['claude', 'auth', 'status', '--json'];
+/** Where Claude's sign-in pages live: the only URLs a sign-in reports. */
+export const SIGN_IN_URL_HOSTS = ['claude.com', 'claude.ai', 'platform.claude.com', 'console.anthropic.com'];
+/** A one-time code as Claude shows it (`<code>#<state>`, base64url and a few URL-safe marks). */
+const SIGN_IN_CODE = /^[A-Za-z0-9._~#-]{8,1024}$/;
+const SIGN_IN_RESOURCES = { cpus: 1, memoryBytes: GiB, pids: 256 };
+
+/** A sign-in's names: its own container and network, and the profile key's volume. */
+export function signInNames(namespace, signInId, profileKey) {
+    return {
+        signInId,
+        profileKey,
+        container: `${namespace}-signin-${signInId}`,
+        network: `${namespace}-signin-${signInId}`,
+        profileVolume: `${namespace}-claude-profile-${profileKey}`,
+        captureVolume: `${namespace}-claude-capture-${profileKey}`,
+    };
+}
+
+/** `POST /sign-ins`: a sign-in id and a profile key. Nothing else. */
+export function parseSignInRequest(body, config) {
+    const unknown = onlyFields(body, ['signInId', 'profileKey']);
+    if (unknown) return fail(unknown);
+    if (!config.subscription?.enabled)
+        return fail(`Subscription sandboxes are off: ${config.subscription?.reason ?? 'not configured'}.`);
+    if (typeof body.signInId !== 'string' || !SESSION_ID.test(body.signInId) || body.signInId === SELF_TEST)
+        return fail('signInId must be 1–64 letters, digits, "-" or "_".');
+    if (typeof body.profileKey !== 'string' || !PROFILE_KEY.test(body.profileKey))
+        return fail('profileKey must be 64 lowercase hex characters.');
+    return { ok: true, value: { signInId: body.signInId, profileKey: body.profileKey } };
+}
+
+/**
+ * `POST /sign-ins/:id/start`: the proxy credential Socio signed, which must
+ * name this sign-in, no registries and an empty tunnel list (the proxy then
+ * opens tunnels to Anthropic's hosts only). The supervisor can't check the
+ * MAC (the proxy does); it checks the claims, so a credential for anything
+ * wider is refused here too.
+ */
+export function parseSignInStart(body, signInId) {
+    const parsed = parseStartRequest(body);
+    if (!parsed.ok) return parsed;
+    let claims;
+    try {
+        claims = JSON.parse(Buffer.from(parsed.value.user, 'base64url').toString('utf8'));
+    } catch {
+        claims = undefined;
+    }
+    if (
+        !claims ||
+        claims.s !== signInId ||
+        !Array.isArray(claims.a) ||
+        claims.a.length !== 0 ||
+        !Array.isArray(claims.t) ||
+        claims.t.length !== 0
+    )
+        return fail(
+            'The proxy credential must name this sign-in, with no registries and no tunnels beyond Anthropic’s.',
+        );
+    return parsed;
+}
+
+/**
+ * A sign-in sandbox's spec: the subscription sandbox's (image, runtime,
+ * user, read-only root, no capabilities, its own internal network, the
+ * proxy) with the profile volume and the managed settings only: no
+ * workspace, no capture volume, no Git token.
+ */
+export function signInContainerSpec(config, names, proxy) {
+    const resources = {
+        cpus: Math.min(SIGN_IN_RESOURCES.cpus, config.ceilings.cpus),
+        memoryBytes: Math.min(SIGN_IN_RESOURCES.memoryBytes, config.ceilings.memoryBytes),
+        pids: Math.min(SIGN_IN_RESOURCES.pids, config.ceilings.pids),
+    };
+    const spec = containerSpec(
+        config,
+        { ...names, sessionId: undefined, volumeKey: undefined, volume: names.profileVolume },
+        resources,
+        proxy,
+    );
+    spec.WorkingDir = '/tmp';
+    spec.Labels = { ...ownLabels(config), [LABELS.signIn]: names.signInId, [LABELS.profile]: names.profileKey };
+    spec.HostConfig.Mounts = [
+        { Type: 'volume', Source: names.profileVolume, Target: CLAUDE_PROFILE_DIR, ReadOnly: false },
+        { Type: 'bind', Source: config.subscription.managedSettings, Target: CLAUDE_MANAGED_SETTINGS, ReadOnly: true },
+    ];
+    return spec;
+}
+
+/**
+ * A one-off status read's spec: the sign-in spec with no network at all,
+ * running `claude auth status --json` as its command.
+ */
+export function profileStatusSpec(config, names) {
+    const spec = signInContainerSpec(config, names, { address: '127.0.0.1', user: 'none', password: 'none' });
+    spec.Entrypoint = AUTH_STATUS_ARGV.slice(0, 1);
+    spec.Cmd = AUTH_STATUS_ARGV.slice(1);
+    spec.Env = [
+        `CLAUDE_CONFIG_DIR=${CLAUDE_PROFILE_DIR}`,
+        'HOME=/tmp/home',
+        'TMPDIR=/tmp',
+        'DO_NOT_TRACK=1',
+        'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1',
+    ];
+    spec.HostConfig.NetworkMode = 'none';
+    spec.HostConfig.Dns = [];
+    return spec;
+}
+
+/** The sign-in URL in Claude Code's output: https, on Claude's own hosts, or undefined. */
+export function signInUrlOf(text) {
+    for (const match of String(text ?? '').matchAll(/https:\/\/[^\s"'<>]+/g)) {
+        let url;
+        try {
+            url = new URL(match[0]);
+        } catch {
+            continue;
+        }
+        if (SIGN_IN_URL_HOSTS.includes(url.hostname) && /\/oauth\/authorize$/.test(url.pathname) && !url.username)
+            return url.toString();
+    }
+    return undefined;
+}
+
+/**
+ * `claude auth status --json` → only whether it is signed in, the email and
+ * the plan; nothing else of the file is passed on.
+ */
+export function authStatusOf(text) {
+    const raw = String(text ?? '');
+    const start = raw.indexOf('{');
+    const end = raw.lastIndexOf('}');
+    let parsed;
+    try {
+        parsed = start >= 0 && end > start ? JSON.parse(raw.slice(start, end + 1)) : undefined;
+    } catch {
+        parsed = undefined;
+    }
+    if (!parsed || typeof parsed.loggedIn !== 'boolean') return undefined;
+    const email = typeof parsed.email === 'string' && parsed.email.length <= 320 ? parsed.email : undefined;
+    const plan =
+        typeof parsed.subscriptionType === 'string' && /^[A-Za-z0-9_-]{1,60}$/.test(parsed.subscriptionType)
+            ? parsed.subscriptionType
+            : undefined;
+    return {
+        loggedIn: parsed.loggedIn && parsed.authMethod === 'claude.ai',
+        ...(email && !email.includes(CREDENTIAL_PREFIX) ? { email } : {}),
+        ...(plan ? { plan } : {}),
+    };
 }
 
 const same = (left, right) => JSON.stringify(left ?? null) === JSON.stringify(right ?? null);
@@ -1351,7 +1518,14 @@ class ApiError extends Error {
  * in the tests). `handle(method, path, body, query)` answers
  * `{ status, body }`.
  */
-export function createSandboxApi({ docker, config, log = console.log, now = Date.now, execStartMs = EXEC_START_MS }) {
+export function createSandboxApi({
+    docker,
+    config,
+    log = console.log,
+    now = Date.now,
+    execStartMs = EXEC_START_MS,
+    signInMs = SIGN_IN_MS,
+}) {
     const runs = new Map();
     const hosts = new Map();
     const locks = new Map();
@@ -1551,7 +1725,7 @@ export function createSandboxApi({ docker, config, log = console.log, now = Date
     }
 
     /** Create, inspect against the fixed spec (removing it on any difference), start. */
-    async function createContainer(spec, names, proxyId) {
+    async function createContainer(spec, names, proxyId, { mayExit = false } = {}) {
         let imageId;
         let imageEnv;
         try {
@@ -1584,7 +1758,8 @@ export function createSandboxApi({ docker, config, log = console.log, now = Date
         await container.start();
         const running = await container.inspect();
         const after = specMismatches(running, spec, imageId, imageEnv);
-        if (after.length || running?.State?.Running !== true) {
+        // A one-off command (a status read) may already have exited.
+        if (after.length || (running?.State?.Running !== true && !mayExit)) {
             await removeQuietly(() => container.remove({ force: true, v: false }));
             throw new ApiError(500, 'The sandbox did not start as specified; it was removed.', {
                 fields: after.length ? after : ['State.Running'],
@@ -1792,7 +1967,8 @@ export function createSandboxApi({ docker, config, log = console.log, now = Date
             })
         ).filter((container) => owned(container.Labels));
         const sandboxes = networks
-            .filter((network) => network.Labels?.[LABELS.session] !== SELF_TEST)
+            // A sign-in's network is no session's: the reaper never sees it.
+            .filter((network) => network.Labels?.[LABELS.session] !== SELF_TEST && !network.Labels?.[LABELS.signIn])
             .map((network) => {
                 const sessionId = network.Labels?.[LABELS.session];
                 const container = containers.find((entry) => entry.Labels?.[LABELS.session] === sessionId);
@@ -2269,6 +2445,404 @@ export function createSandboxApi({ docker, config, log = console.log, now = Date
         hosts.delete(sessionId);
     }
 
+    // -----------------------------------------------------------------------
+    // Web sign-in (docs/CODING-CLAUDE-ACCOUNTS.md). Each sign-in is held in
+    // this process: its container, its network and the attached login
+    // process, whose stdin stays open until the person's code is written to
+    // it. A restart loses them; the sweep removes what they leave.
+
+    const signIns = new Map();
+    const signInFinal = (state) => ['signed-in', 'failed', 'expired'].includes(state);
+    const signInView = (record) => ({
+        signInId: record.signInId,
+        state: record.state === 'network-ready' ? 'starting' : record.state,
+        ...(record.url && !signInFinal(record.state) ? { url: record.url } : {}),
+        ...(record.error ? { error: record.error } : {}),
+        ...(record.account ? { account: record.account } : {}),
+        expiresAt: new Date(record.expiresAt).toISOString(),
+    });
+
+    function pruneSignIns() {
+        for (const [id, record] of signIns)
+            if (record.endedAt && now() - record.endedAt > SIGN_IN_KEEP_MS) signIns.delete(id);
+    }
+
+    /** Ends a sign-in with its outcome and removes its sandbox; idempotent. */
+    async function endSignIn(record, state, error, account) {
+        if (!signInFinal(record.state)) {
+            record.state = state;
+            if (error) record.error = error;
+            if (account) record.account = account;
+            record.endedAt = now();
+        }
+        clearTimeout(record.timer);
+        if (record.cleaned) return record.cleaned;
+        record.cleaned = (async () => {
+            try {
+                record.stream?.destroy?.();
+            } catch {
+                /* already gone */
+            }
+            let proxyId;
+            try {
+                proxyId = await egressProxy();
+            } catch {
+                proxyId = undefined;
+            }
+            await removeSandbox(record.names, proxyId);
+            log(`coding-sandbox: sign-in ${record.signInId} ended (${record.state})`);
+        })();
+        return record.cleaned;
+    }
+
+    async function createSignIn(body) {
+        const parsed = parseSignInRequest(body, config);
+        if (!parsed.ok) throw new ApiError(400, parsed.reason);
+        const { signInId, profileKey } = parsed.value;
+        await requireSelfTest();
+        pruneSignIns();
+        if (signIns.has(signInId)) throw new ApiError(409, 'This sign-in id is taken.');
+        if ([...signIns.values()].some((record) => record.profileKey === profileKey && !signInFinal(record.state)))
+            throw new ApiError(409, 'A sign-in for this profile is already running.');
+        const names = signInNames(config.namespace, signInId, profileKey);
+        return locked(CREATES, async () => {
+            const proxyId = await egressProxy();
+            if (
+                (await ownedNetworks()).filter((network) => network.Labels?.[LABELS.session] !== SELF_TEST).length >=
+                config.ceilings.sandboxes
+            )
+                throw new ApiError(429, 'The supervisor’s sandbox ceiling (CODING_SANDBOX_MAX) is reached.');
+            await ensureProfileVolume(names);
+            const { subnet, proxyAddress } = await createNetwork(names, SIGN_IN_RESOURCES, proxyId);
+            const record = {
+                signInId,
+                profileKey,
+                names,
+                state: 'network-ready',
+                createdAt: now(),
+                expiresAt: now() + signInMs,
+                proxyAddress,
+            };
+            record.timer = setTimeout(() => {
+                if (!signInFinal(record.state))
+                    void endSignIn(record, 'expired', { reason: 'expired', message: 'The sign-in took too long.' });
+            }, signInMs);
+            record.timer.unref?.();
+            signIns.set(signInId, record);
+            log(`coding-sandbox: sign-in ${signInId} network ready`);
+            return {
+                status: 201,
+                body: { signInId, state: 'network-ready', subnet, proxyAddress: `${proxyAddress}:${PROXY_PORT}` },
+            };
+        });
+    }
+
+    /** The profile volume, made here and labeled with its key; never another's. */
+    async function ensureProfileVolume(names) {
+        try {
+            await docker.createVolume({
+                Name: names.profileVolume,
+                Labels: { ...ownLabels(config), [LABELS.profile]: names.profileKey },
+            });
+        } catch (error) {
+            if (statusOf(error) !== 409) throw error;
+        }
+        const volume = await docker.getVolume(names.profileVolume).inspect();
+        if (!owned(volume?.Labels) || volume.Labels?.[LABELS.profile] !== names.profileKey)
+            throw new ApiError(409, 'The profile volume name is held by something else.');
+    }
+
+    /** Watches the login's output: its URL, a rejected code. */
+    function watchSignIn(record) {
+        const text = () => `${record.stdout.text()}\n${record.stderr.text()}`;
+        for (const tail of [record.stdout, record.stderr]) {
+            const write = tail.write.bind(tail);
+            tail.write = (chunk) => {
+                const result = write(chunk);
+                if (record.state === 'starting' && !record.url) {
+                    const url = signInUrlOf(text());
+                    if (url) {
+                        record.url = url;
+                        record.state = 'awaiting-code';
+                    }
+                }
+                if (record.state === 'verifying') {
+                    // Claude Code re-prompts on a code it can't read instead of
+                    // exiting: that ends the attempt too.
+                    const after = text().slice(record.outputAtCode ?? 0);
+                    if (/Invalid code/i.test(after))
+                        void endSignIn(record, 'failed', {
+                            reason: 'code-rejected',
+                            message: 'Claude didn’t accept that code.',
+                        });
+                }
+                return result;
+            };
+        }
+    }
+
+    /** When the login process exits: its outcome, read with `claude auth status`. */
+    async function signInExited(record, handle, container) {
+        if (signInFinal(record.state)) return;
+        let exitCode;
+        try {
+            exitCode = (await endedExec(handle))?.ExitCode;
+        } catch {
+            exitCode = undefined;
+        }
+        if (signInFinal(record.state)) return;
+        if (exitCode !== 0) {
+            const rejected = record.state === 'verifying';
+            return endSignIn(record, 'failed', {
+                reason: rejected ? 'code-rejected' : 'exited',
+                message: rejected ? 'Claude didn’t accept that code.' : 'The sign-in ended before a code was given.',
+            });
+        }
+        let status;
+        try {
+            const read = await container.exec({
+                Cmd: AUTH_STATUS_ARGV,
+                Env: [],
+                User: SANDBOX_USER,
+                WorkingDir: '/tmp',
+                AttachStdin: false,
+                AttachStdout: true,
+                AttachStderr: true,
+                Tty: false,
+                Privileged: false,
+            });
+            const stream = await startExec(read, false);
+            const out = new Tail(64 * 1024);
+            const err = new Tail(16 * 1024);
+            docker.modem.demuxStream(stream, out, err);
+            await new Promise((resolve) => {
+                const timer = setTimeout(resolve, 60_000);
+                timer.unref?.();
+                for (const event of ['end', 'close', 'error'])
+                    stream.on(event, () => {
+                        clearTimeout(timer);
+                        resolve();
+                    });
+                stream.resume?.();
+            });
+            status = authStatusOf(out.text());
+        } catch {
+            status = undefined;
+        }
+        if (status?.loggedIn) {
+            const { loggedIn: _signedIn, ...account } = status;
+            return endSignIn(record, 'signed-in', undefined, account);
+        }
+        return endSignIn(record, 'failed', {
+            reason: 'not-signed-in',
+            message: 'The sign-in ended, but Claude Code doesn’t report an account.',
+        });
+    }
+
+    async function startSignIn(signInId, body) {
+        const record = signIns.get(signInId);
+        if (!record) throw new ApiError(404, 'No such sign-in.');
+        const parsed = parseSignInStart(body, signInId);
+        if (!parsed.ok) throw new ApiError(400, parsed.reason);
+        await requireSelfTest();
+        return locked(`sign-in ${signInId}`, async () => {
+            if (record.state !== 'network-ready') throw new ApiError(409, 'This sign-in is already started.');
+            record.state = 'starting';
+            try {
+                const proxyId = await egressProxy();
+                const network = await inspectOwned(docker.getNetwork(record.names.network));
+                const proxyAddress = String(network?.Containers?.[proxyId]?.IPv4Address ?? '').split('/')[0];
+                if (!network || network.Labels?.[LABELS.signIn] !== signInId || !proxyAddress)
+                    throw new ApiError(409, 'The sign-in network is not ready.');
+                const spec = signInContainerSpec(config, record.names, { address: proxyAddress, ...parsed.value });
+                await ensureProfileVolume(record.names);
+                const container = await createContainer(spec, record.names, proxyId);
+                const info = await container.inspect();
+                if (info?.Config?.Labels?.[LABELS.signIn] !== signInId)
+                    throw new ApiError(500, 'The sign-in sandbox did not match its fixed spec.');
+                const handle = await container.exec({
+                    Cmd: SIGN_IN_ARGV,
+                    Env: [],
+                    User: SANDBOX_USER,
+                    WorkingDir: '/tmp',
+                    AttachStdin: true,
+                    AttachStdout: true,
+                    AttachStderr: true,
+                    Tty: false,
+                    Privileged: false,
+                });
+                // Held open: the code is written to it later, and the stream
+                // is never ended (Bun can't half-close; see withStdinOfLength).
+                const stream = await startExec(handle, true);
+                record.stream = stream;
+                record.stdout = new Tail(64 * 1024);
+                record.stderr = new Tail(64 * 1024);
+                watchSignIn(record);
+                docker.modem.demuxStream(stream, record.stdout, record.stderr);
+                let settled = false;
+                const settle = () => {
+                    if (settled) return;
+                    settled = true;
+                    void signInExited(record, handle, container).catch(() =>
+                        endSignIn(record, 'failed', { reason: 'exited', message: 'The sign-in failed.' }),
+                    );
+                };
+                stream.on('end', settle);
+                stream.on('close', settle);
+                stream.on('error', settle);
+                stream.resume?.();
+                log(`coding-sandbox: sign-in ${signInId} started`);
+                return { status: 200, body: signInView(record) };
+            } catch (error) {
+                await endSignIn(record, 'failed', {
+                    reason: 'unavailable',
+                    message: 'The sign-in sandbox did not start.',
+                });
+                throw error;
+            }
+        });
+    }
+
+    async function signInCode(signInId, body) {
+        const record = signIns.get(signInId);
+        if (!record) throw new ApiError(404, 'No such sign-in.');
+        const unknown = onlyFields(body, ['code']);
+        if (unknown) throw new ApiError(400, unknown);
+        const code = typeof body.code === 'string' ? body.code.trim() : '';
+        if (!SIGN_IN_CODE.test(code)) throw new ApiError(400, 'Paste the code exactly as Claude shows it.');
+        if (record.state !== 'awaiting-code' || record.codeSent)
+            throw new ApiError(409, 'This sign-in is not waiting for a code.');
+        record.codeSent = true;
+        record.outputAtCode = `${record.stdout.text()}\n${record.stderr.text()}`.length;
+        record.state = 'verifying';
+        try {
+            record.stream.write(`${code}\n`);
+        } catch {
+            await endSignIn(record, 'failed', { reason: 'exited', message: 'The sign-in ended before the code.' });
+        }
+        return { status: 202, body: signInView(record) };
+    }
+
+    async function removeSignIn(signInId) {
+        const record = signIns.get(signInId);
+        if (!record) return { status: 200, body: { removed: false } };
+        await endSignIn(record, 'failed', { reason: 'canceled', message: 'The sign-in was canceled.' });
+        return { status: 200, body: { removed: true } };
+    }
+
+    /**
+     * Removes sign-in sandboxes and networks this process doesn't hold (a
+     * previous process's, whose login can't be reached again) or whose
+     * sign-in ended. Only this namespace's.
+     */
+    async function sweepSignIns() {
+        const live = (id) => {
+            const record = signIns.get(id);
+            return record && !signInFinal(record.state);
+        };
+        const containers = (await docker.listContainers({ all: true, filters: { label: [LABELS.signIn] } })).filter(
+            (container) => owned(container.Labels),
+        );
+        const networks = (await ownedNetworks()).filter((network) => network.Labels?.[LABELS.signIn]);
+        const ids = new Set([
+            ...containers.map((container) => container.Labels[LABELS.signIn]),
+            ...networks.map((network) => network.Labels[LABELS.signIn]),
+        ]);
+        let proxyId;
+        try {
+            proxyId = await egressProxy();
+        } catch {
+            proxyId = undefined;
+        }
+        let removed = 0;
+        for (const id of ids) {
+            if (typeof id !== 'string' || !SESSION_ID.test(id) || live(id)) continue;
+            if (id.startsWith('status-')) {
+                // A status read in flight is its own: left to finish.
+                const container = containers.find((entry) => entry.Labels[LABELS.signIn] === id);
+                if (container?.State === 'running' && now() - (container.Created ?? 0) * 1000 < 120_000) continue;
+            }
+            await removeSandbox(signInNames(config.namespace, id, 'x'), proxyId);
+            removed++;
+        }
+        pruneSignIns();
+        return removed;
+    }
+
+    /**
+     * `POST /profiles/:key/status`: `claude auth status --json` in a one-off
+     * sandbox with that profile volume and no network; only whether it is
+     * signed in, the email and the plan come back.
+     */
+    async function profileStatus(profileKey) {
+        if (!PROFILE_KEY.test(profileKey))
+            throw new ApiError(400, 'The profile key must be 64 lowercase hex characters.');
+        if (!config.subscription?.enabled)
+            throw new ApiError(
+                409,
+                `Subscription sandboxes are off: ${config.subscription?.reason ?? 'not configured'}.`,
+            );
+        const id = `status-${Array.from({ length: 12 }, () => Math.floor(Math.random() * 36).toString(36)).join('')}`;
+        const names = signInNames(config.namespace, id, profileKey);
+        const volume = await inspectOwned(docker.getVolume(names.profileVolume));
+        if (!volume) return { status: 200, body: { loggedIn: false } };
+        if (volume.Labels?.[LABELS.profile] !== profileKey)
+            throw new ApiError(409, 'The profile volume name is held by something else.');
+        const spec = profileStatusSpec(config, names);
+        let container;
+        try {
+            container = await createContainer(spec, names, undefined, { mayExit: true });
+            const waited = await Promise.race([
+                container.wait(),
+                new Promise((resolve) => setTimeout(() => resolve({ StatusCode: -1 }), 60_000).unref?.()),
+            ]);
+            const logs = await container.logs({ stdout: true, stderr: false, follow: false });
+            const raw = Buffer.isBuffer(logs) ? Buffer.from(demuxLogs(logs)) : Buffer.from(String(logs ?? ''));
+            const tail = new Tail(64 * 1024);
+            tail.write(raw);
+            const status = waited?.StatusCode === -1 ? undefined : authStatusOf(tail.text());
+            if (!status) throw new ApiError(502, 'Claude Code did not report a status.');
+            return { status: 200, body: status };
+        } finally {
+            await removeQuietly(() => docker.getContainer(names.container).remove({ force: true, v: false }));
+        }
+    }
+
+    /**
+     * `DELETE /profiles/:key`: that key's profile and capture volumes, only
+     * where they carry this namespace's labels and that key; refused while
+     * any sandbox or sign-in of that key exists.
+     */
+    async function removeProfile(profileKey) {
+        if (!PROFILE_KEY.test(profileKey))
+            throw new ApiError(400, 'The profile key must be 64 lowercase hex characters.');
+        const names = signInNames(config.namespace, 'x', profileKey);
+        return locked(CREATES, async () => {
+            const containers = (
+                await docker.listContainers({ all: true, filters: { label: [`${LABELS.profile}=${profileKey}`] } })
+            ).filter((container) => owned(container.Labels));
+            const networks = (await ownedNetworks()).filter(
+                (network) => network.Labels?.[LABELS.profile] === profileKey,
+            );
+            const signingIn = [...signIns.values()].some(
+                (record) => record.profileKey === profileKey && !signInFinal(record.state),
+            );
+            if (containers.length || networks.length || signingIn)
+                throw new ApiError(409, 'A sandbox or sign-in still uses this profile; stop it first.');
+            const removed = [];
+            for (const name of [names.profileVolume, names.captureVolume]) {
+                const volume = await inspectOwned(docker.getVolume(name));
+                if (!volume) continue;
+                if (volume.Labels?.[LABELS.profile] !== profileKey)
+                    throw new ApiError(409, 'A volume with this name is not this profile’s; it was left alone.');
+                await docker.getVolume(name).remove();
+                removed.push(name === names.profileVolume ? 'profile' : 'capture');
+            }
+            log(`coding-sandbox: removed a profile's volumes (${removed.join(', ') || 'none'})`);
+            return { status: 200, body: { removed } };
+        });
+    }
+
     async function handle(method, path, body, query = new URLSearchParams()) {
         try {
             const parts = path.split('/').filter(Boolean);
@@ -2278,6 +2852,40 @@ export function createSandboxApi({ docker, config, log = console.log, now = Date
                 throw new ApiError(405, 'Method not allowed.');
             }
             if (!config.enabled) throw new ApiError(503, `Coding sandboxes are off: ${config.reason}.`);
+            if (parts[0] === 'sign-ins') {
+                if (parts.length === 1) {
+                    if (method !== 'POST') throw new ApiError(405, 'Method not allowed.');
+                    return await createSignIn(body);
+                }
+                const signInId = parts[1];
+                if (!SESSION_ID.test(signInId)) throw new ApiError(400, 'Not a sign-in id.');
+                if (parts.length === 2) {
+                    if (method === 'GET') {
+                        const record = signIns.get(signInId);
+                        if (!record) throw new ApiError(404, 'No such sign-in.');
+                        return { status: 200, body: signInView(record) };
+                    }
+                    if (method === 'DELETE') return await removeSignIn(signInId);
+                    throw new ApiError(405, 'Method not allowed.');
+                }
+                if (parts.length === 3 && parts[2] === 'start') {
+                    if (method !== 'POST') throw new ApiError(405, 'Method not allowed.');
+                    return await startSignIn(signInId, body);
+                }
+                if (parts.length === 3 && parts[2] === 'code') {
+                    if (method !== 'POST') throw new ApiError(405, 'Method not allowed.');
+                    return await signInCode(signInId, body);
+                }
+                throw new ApiError(404, 'Not found.');
+            }
+            if (parts[0] === 'profiles' && parts.length === 3 && parts[2] === 'status') {
+                if (method !== 'POST') throw new ApiError(405, 'Method not allowed.');
+                return await profileStatus(parts[1]);
+            }
+            if (parts[0] === 'profiles' && parts.length === 2) {
+                if (method !== 'DELETE') throw new ApiError(405, 'Method not allowed.');
+                return await removeProfile(parts[1]);
+            }
             if (parts[0] === 'workspaces' && parts.length === 2) {
                 if (method !== 'DELETE') throw new ApiError(405, 'Method not allowed.');
                 return await removeWorkspace(parts[1]);
@@ -2346,7 +2954,7 @@ export function createSandboxApi({ docker, config, log = console.log, now = Date
         }
     }
 
-    return { handle, runSelfTest, selfTestState: () => selfTest };
+    return { handle, runSelfTest, selfTestState: () => selfTest, sweepSignIns };
 }
 
 /** Largest request body: a prompt (256 KB) and its envelope. */
@@ -2394,7 +3002,21 @@ export function mountCodingSandboxes(app, { docker, env, namespace, log = consol
     app.all('/sandboxes', handler);
     app.all('/sandboxes/*', handler);
     app.all('/workspaces/*', handler);
+    app.all('/sign-ins', handler);
+    app.all('/sign-ins/*', handler);
+    app.all('/profiles/*', handler);
     if (config.enabled) void api.runSelfTest();
-    else log(`coding-sandbox: off (${config.reason})`);
+    if (config.enabled && config.subscription?.enabled) {
+        // What a previous process left (its logins can't be reached again),
+        // then every minute what this one is done with.
+        const sweep = () =>
+            api
+                .sweepSignIns()
+                .catch((error) =>
+                    log(`coding-sandbox: the sign-in sweep failed (${String(error?.message ?? error).slice(0, 200)})`),
+                );
+        void sweep();
+        setInterval(sweep, 60_000).unref?.();
+    } else log(`coding-sandbox: off (${config.reason})`);
     return api;
 }

@@ -13,6 +13,7 @@ import { runProbe } from '../deployment/coding/egress-probe.mjs';
 import {
     allocateSubnet,
     attachExec,
+    authStatusOf,
     CODEX_OVERRIDES,
     containerSpec,
     createSandboxApi,
@@ -34,6 +35,10 @@ import {
     SANDBOX_TOOLS,
     sandboxConfig,
     sandboxNames,
+    SIGN_IN_ARGV,
+    signInContainerSpec,
+    signInNames,
+    signInUrlOf,
     specMismatches,
     type SandboxConfig,
     withStdinOfLength,
@@ -2496,5 +2501,320 @@ describe('Docker 29', () => {
         expect((await api.handle('POST', '/sandboxes/sess-1/host', { kind: 'codex' })).status).toBe(504);
         // Neither holds the session: it is deleted at once.
         expect((await api.handle('DELETE', '/sandboxes/sess-1')).status).toBe(200);
+    });
+});
+
+describe('web sign-in (docs/CODING-CLAUDE-ACCOUNTS.md)', () => {
+    const PROFILE = 'c'.repeat(64);
+    const SETTINGS = '/srv/socio/claude/managed-settings.json';
+    const on = {
+        COMPUTER_RUNTIME: 'runsc',
+        CODING_CLAUDE_SUBSCRIPTION: 'on',
+        CODING_CLAUDE_MANAGED_SETTINGS: SETTINGS,
+    };
+    const URL_SHOWN =
+        'https://claude.com/cai/oauth/authorize?code=true&client_id=test&response_type=code&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback&state=abc';
+    const RIGHT = 'right-code-0123#state-abc';
+    const credential = (claims: Record<string, unknown>) => ({
+        proxyUser: Buffer.from(JSON.stringify(claims)).toString('base64url'),
+        proxyPassword: PROXY_PASSWORD,
+    });
+    const closed = (id: string) => credential({ s: id, a: [], n: '10.213.0.0/28', e: 1, t: [] });
+
+    /**
+     * A fake Docker whose `claude auth login` behaves as Claude Code 2.1.309
+     * does without a terminal: it prints the URL, waits on stdin, and on a
+     * line signs in (the right code) or fails (any other); `claude auth
+     * status` reports the profile it wrote.
+     */
+    function signInDocker(change: Record<string, string> = {}, signInMs?: number) {
+        const docker = new FakeDocker();
+        const logs: string[] = [];
+        const written: string[] = [];
+        let signedIn = false;
+        const getContainer = docker.getContainer.bind(docker);
+        docker.getContainer = (name: string) => {
+            const container = getContainer(name);
+            const exec = container.exec;
+            return {
+                ...container,
+                exec: async (options: DockerJson) => {
+                    if (options.Cmd.join(' ') !== SIGN_IN_ARGV.join(' ')) {
+                        return exec(options);
+                    }
+                    docker.execs.push({ options, stdin: '' });
+                    const stream: DockerJson = new EventEmitter();
+                    let exitCode = -1;
+                    stream.destroy = () => stream.emit('close');
+                    stream.write = (chunk: string) => {
+                        written.push(chunk);
+                        setImmediate(() => {
+                            if (chunk === `${RIGHT}\n`) {
+                                signedIn = true;
+                                stream.out.write(Buffer.from('Login successful.\n'));
+                                exitCode = 0;
+                            } else {
+                                // The error carries a credential shape too: it never comes back.
+                                stream.out.write(
+                                    Buffer.from(`Login failed: invalid_grant sk-ant-oat01-${'Q'.repeat(40)}\n`),
+                                );
+                                exitCode = 1;
+                            }
+                            stream.emit('end');
+                        });
+                        return true;
+                    };
+                    return {
+                        start: async () => {
+                            setImmediate(() => {
+                                stream.out.write(Buffer.from('Opening browser to sign in…\n'));
+                                stream.out.write(Buffer.from(`If the browser didn't open, visit: ${URL_SHOWN}\n`));
+                                stream.out.write(Buffer.from('Paste code here if prompted > '));
+                            });
+                            return stream;
+                        },
+                        inspect: async () => ({ ExitCode: exitCode }),
+                    };
+                },
+            };
+        };
+        docker.onExec = (options) =>
+            options.Cmd.join(' ') === 'claude auth status --json'
+                ? {
+                      stdout: JSON.stringify({
+                          loggedIn: signedIn,
+                          authMethod: signedIn ? 'claude.ai' : 'none',
+                          ...(signedIn
+                              ? { email: 'ada@example.com', orgId: 'org-1', orgName: 'Ada', subscriptionType: 'max' }
+                              : {}),
+                      }),
+                      exitCode: signedIn ? 0 : 1,
+                  }
+                : { stdout: 'ok', exitCode: 0 };
+        const api = createSandboxApi({
+            docker,
+            config: config({ ...on, ...change }),
+            log: (line) => logs.push(line),
+            ...(signInMs ? { signInMs } : {}),
+        });
+        return { docker, api, logs, written };
+    }
+
+    async function waitingForCode(signInMs?: number) {
+        const setup = signInDocker({}, signInMs);
+        const created = await setup.api.handle('POST', '/sign-ins', { signInId: 'si-1', profileKey: PROFILE });
+        expect(created).toMatchObject({ status: 201, body: { signInId: 'si-1', state: 'network-ready' } });
+        const started = await setup.api.handle('POST', '/sign-ins/si-1/start', closed('si-1'));
+        expect(started).toMatchObject({ status: 200, body: { state: 'starting' } });
+        await expect
+            .poll(async () => (await setup.api.handle('GET', '/sign-ins/si-1')).body.state)
+            .toBe('awaiting-code');
+        return setup;
+    }
+
+    it('is refused while subscription sandboxes are off, and takes only an id and a profile key', async () => {
+        const { api } = await ready();
+        expect(await api.handle('POST', '/sign-ins', { signInId: 'si-1', profileKey: PROFILE })).toMatchObject({
+            status: 400,
+            body: { error: expect.stringContaining('Subscription sandboxes are off') },
+        });
+        const { api: onApi } = signInDocker();
+        for (const body of [
+            { signInId: 'si-1', profileKey: PROFILE, image: 'evil' },
+            { signInId: 'si-1', profileKey: 'not-hex' },
+            { signInId: '../x', profileKey: PROFILE },
+            { signInId: 'selftest', profileKey: PROFILE },
+        ]) {
+            expect((await onApi.handle('POST', '/sign-ins', body)).status, JSON.stringify(body)).toBe(400);
+        }
+    });
+
+    it('runs in the subscription sandbox’s spec with the profile and the settings only', () => {
+        const names = signInNames(NS, 'si-1', PROFILE);
+        const spec = signInContainerSpec(config(on), names, {
+            address: '10.213.0.2',
+            user: 'u',
+            password: 'p'.repeat(43),
+        });
+        expect(spec.HostConfig).toMatchObject({
+            Runtime: 'runsc',
+            ReadonlyRootfs: true,
+            CapDrop: ['ALL'],
+            CapAdd: [],
+            Privileged: false,
+            SecurityOpt: ['no-new-privileges:true'],
+            NetworkMode: `${NS}-signin-si-1`,
+            Mounts: [
+                {
+                    Type: 'volume',
+                    Source: `${NS}-claude-profile-${PROFILE}`,
+                    Target: '/var/lib/claude/profile',
+                    ReadOnly: false,
+                },
+                { Type: 'bind', Source: SETTINGS, Target: '/etc/claude-code/managed-settings.json', ReadOnly: true },
+            ],
+        });
+        expect(spec.User).toBe('1000:1000');
+        expect(spec.Labels).toEqual({
+            [LABELS.owner]: 'true',
+            [LABELS.namespace]: NS,
+            [LABELS.signIn]: 'si-1',
+            [LABELS.profile]: PROFILE,
+        });
+        expect(spec.Env).toContain('CLAUDE_CONFIG_DIR=/var/lib/claude/profile');
+        expect(JSON.stringify(spec)).not.toContain('code-work');
+    });
+
+    it('takes only a credential with no registries and no tunnels beyond Anthropic’s', async () => {
+        const { api, docker } = signInDocker();
+        await api.handle('POST', '/sign-ins', { signInId: 'si-1', profileKey: PROFILE });
+        for (const claims of [
+            { s: 'si-1', a: ['npm'], n: '10.213.0.0/28', e: 1, t: [] },
+            { s: 'si-1', a: [], n: '10.213.0.0/28', e: 1, t: ['*'] },
+            { s: 'si-1', a: [], n: '10.213.0.0/28', e: 1 },
+            { s: 'si-2', a: [], n: '10.213.0.0/28', e: 1, t: [] },
+        ]) {
+            expect(
+                (await api.handle('POST', '/sign-ins/si-1/start', credential(claims))).status,
+                JSON.stringify(claims),
+            ).toBe(400);
+        }
+        expect([...docker.containers.keys()]).toEqual([]);
+    });
+
+    it('shows the URL, writes the code once, and fails a wrong code cleanly', async () => {
+        const { api, docker, written, logs } = await waitingForCode();
+        const view = await api.handle('GET', '/sign-ins/si-1');
+        expect(view.body).toMatchObject({ signInId: 'si-1', state: 'awaiting-code', url: URL_SHOWN });
+        // The login runs as Claude Code ships it, with stdin held open.
+        const login = docker.execs.find((exec) => exec.options.Cmd[0] === 'claude');
+        expect(login!.options).toMatchObject({ Cmd: SIGN_IN_ARGV, AttachStdin: true, User: '1000:1000', Tty: false });
+        expect(docker.volumes.get(`${NS}-claude-profile-${PROFILE}`)?.Labels?.[LABELS.profile]).toBe(PROFILE);
+        expect(docker.volumes.has(`${NS}-claude-capture-${PROFILE}`)).toBe(false);
+        // Not a session's: the reaper's listing doesn't show it.
+        expect((await api.handle('GET', '/sandboxes')).body).toEqual({ sandboxes: [] });
+
+        expect((await api.handle('POST', '/sign-ins/si-1/code', { code: 'two words' })).status).toBe(400);
+        expect((await api.handle('POST', '/sign-ins/si-1/code', { code: 'wrong-code-0000#state' })).status).toBe(202);
+        await expect.poll(async () => (await api.handle('GET', '/sign-ins/si-1')).body.state).toBe('failed');
+        const failed = await api.handle('GET', '/sign-ins/si-1');
+        expect(failed.body).toMatchObject({ error: { reason: 'code-rejected' } });
+        expect(failed.body).not.toHaveProperty('url');
+        expect(JSON.stringify(failed.body)).not.toContain('QQQQ');
+        expect(written).toEqual(['wrong-code-0000#state\n']);
+        expect((await api.handle('POST', '/sign-ins/si-1/code', { code: RIGHT })).status).toBe(409);
+        // Its sandbox and network are gone; the profile volume stays.
+        await expect.poll(() => docker.containers.size).toBe(0);
+        expect(docker.networks.has(`${NS}-signin-si-1`)).toBe(false);
+        expect(docker.volumes.has(`${NS}-claude-profile-${PROFILE}`)).toBe(true);
+        expect(logs.join('\n')).not.toMatch(/sk-ant-oat|wrong-code/);
+    });
+
+    it('signs in with the right code and reports only the email and plan', async () => {
+        const { api, docker } = await waitingForCode();
+        await api.handle('POST', '/sign-ins/si-1/code', { code: RIGHT });
+        await expect.poll(async () => (await api.handle('GET', '/sign-ins/si-1')).body.state).toBe('signed-in');
+        expect((await api.handle('GET', '/sign-ins/si-1')).body).toEqual({
+            signInId: 'si-1',
+            state: 'signed-in',
+            account: { email: 'ada@example.com', plan: 'max' },
+            expiresAt: expect.any(String),
+        });
+        await expect.poll(() => docker.containers.size).toBe(0);
+    });
+
+    it('expires after its limit and removes its sandbox, and refuses a second sign-in for the profile', async () => {
+        const { api, docker } = await waitingForCode(300);
+        expect((await api.handle('POST', '/sign-ins', { signInId: 'si-2', profileKey: PROFILE })).status).toBe(409);
+        await expect
+            .poll(async () => (await api.handle('GET', '/sign-ins/si-1')).body.state, { timeout: 3000 })
+            .toBe('expired');
+        await expect.poll(() => docker.containers.size).toBe(0);
+        expect(docker.networks.size).toBe(0);
+    });
+
+    it('sweeps what a previous process left, and nothing that isn’t a sign-in', async () => {
+        const first = await waitingForCode();
+        // A new process over the same Docker: it doesn't hold si-1.
+        const again = createSandboxApi({ docker: first.docker, config: config(on), log: () => {} });
+        await again.handle('POST', '/sandboxes', { sessionId: 'sess-1', volumeKey: KEY, profileKey: PROFILE });
+        expect(await again.sweepSignIns()).toBe(1);
+        expect([...first.docker.networks.keys()]).toEqual([`${NS}-code-sess-1`]);
+        expect(first.docker.containers.size).toBe(0);
+        // The first process still holds it live: its own sweep leaves nothing to remove now.
+        expect(await first.api.sweepSignIns()).toBe(0);
+    });
+
+    it('cancels on DELETE', async () => {
+        const { api, docker } = await waitingForCode();
+        expect(await api.handle('DELETE', '/sign-ins/si-1')).toEqual({ status: 200, body: { removed: true } });
+        expect((await api.handle('GET', '/sign-ins/si-1')).body).toMatchObject({
+            state: 'failed',
+            error: { reason: 'canceled' },
+        });
+        expect(docker.containers.size).toBe(0);
+    });
+
+    it('reads a profile’s status with no network, and removes only that profile’s volumes', async () => {
+        const { api, docker } = signInDocker();
+        expect(await api.handle('POST', `/profiles/${PROFILE}/status`, {})).toEqual({
+            status: 200,
+            body: { loggedIn: false },
+        });
+        docker.volumes.set(`${NS}-claude-profile-${PROFILE}`, {
+            Labels: { [LABELS.owner]: 'true', [LABELS.namespace]: NS, [LABELS.profile]: PROFILE },
+        });
+        docker.volumes.set(`${NS}-claude-capture-${PROFILE}`, {
+            Labels: { [LABELS.owner]: 'true', [LABELS.namespace]: NS, [LABELS.profile]: PROFILE },
+        });
+        docker.probe = {
+            stdout: JSON.stringify({
+                loggedIn: true,
+                authMethod: 'claude.ai',
+                email: 'ada@example.com',
+                subscriptionType: 'pro',
+            }),
+            exitCode: 0,
+        };
+        expect(await api.handle('POST', `/profiles/${PROFILE}/status`, {})).toEqual({
+            status: 200,
+            body: { loggedIn: true, email: 'ada@example.com', plan: 'pro' },
+        });
+        const read = [...docker.calls].reverse().find((call) => call.startsWith('createContainer'));
+        expect(read).toMatch(new RegExp(`^createContainer ${NS}-signin-status-`));
+        expect(docker.containers.size).toBe(0);
+
+        // In use by a session: refused. (The canary's probe output again, for its self-test.)
+        docker.probe = new FakeDocker().probe;
+        expect(
+            (await api.handle('POST', '/sandboxes', { sessionId: 'sess-1', volumeKey: KEY, profileKey: PROFILE })).body,
+        ).toMatchObject({ state: 'network-ready' });
+        expect((await api.handle('DELETE', `/profiles/${PROFILE}`)).status).toBe(409);
+        await api.handle('DELETE', '/sandboxes/sess-1');
+        // A volume of that name without this key's label is left alone.
+        const other = 'e'.repeat(64);
+        docker.volumes.set(`${NS}-claude-profile-${other}`, { Labels: { unrelated: 'yes' } });
+        expect((await api.handle('DELETE', `/profiles/${other}`)).status).toBe(409);
+        expect(docker.volumes.has(`${NS}-claude-profile-${other}`)).toBe(true);
+        expect(await api.handle('DELETE', `/profiles/${PROFILE}`)).toEqual({
+            status: 200,
+            body: { removed: ['profile', 'capture'] },
+        });
+        expect(docker.volumes.has(`${NS}-claude-profile-${PROFILE}`)).toBe(false);
+        expect(docker.volumes.has(`${NS}-claude-capture-${PROFILE}`)).toBe(false);
+    });
+
+    it('reads the URL only from Claude’s hosts, and only the status fields it reports', () => {
+        expect(signInUrlOf(`visit: ${URL_SHOWN}\n`)).toBe(URL_SHOWN);
+        expect(signInUrlOf('visit: https://evil.example.com/oauth/authorize?x=1')).toBeUndefined();
+        expect(signInUrlOf('visit: http://claude.ai/oauth/authorize?x=1')).toBeUndefined();
+        expect(signInUrlOf('visit: https://claude.ai/somewhere')).toBeUndefined();
+        expect(
+            authStatusOf(
+                '{"loggedIn":true,"authMethod":"claude.ai","email":"a@example.com","orgId":"o","subscriptionType":"max"}',
+            ),
+        ).toEqual({ loggedIn: true, email: 'a@example.com', plan: 'max' });
+        expect(authStatusOf('{"loggedIn":true,"authMethod":"api_key"}')).toEqual({ loggedIn: false });
+        expect(authStatusOf('not json')).toBeUndefined();
     });
 });

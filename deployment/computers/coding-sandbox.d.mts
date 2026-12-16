@@ -22,6 +22,7 @@ export const LABELS: {
     memory: string;
     pids: string;
     profile: string;
+    signIn: string;
 };
 export const EGRESS_LABEL: string;
 
@@ -295,10 +296,14 @@ export function createSandboxApi(options: {
     now?: () => number;
     /** How long an exec may take to start; EXEC_START_MS by default. */
     execStartMs?: number;
+    /** How long a sign-in may take; SIGN_IN_MS by default. */
+    signInMs?: number;
 }): {
     handle(method: string, path: string, body?: unknown, query?: URLSearchParams): Promise<ApiAnswer>;
     runSelfTest(): Promise<SelfTestState>;
     selfTestState(): SelfTestState;
+    /** Removes sign-in sandboxes this process doesn't hold, or whose sign-in ended; how many. */
+    sweepSignIns(): Promise<number>;
 };
 export function mountCodingSandboxes(
     app: any,
@@ -309,3 +314,35 @@ export function mountCodingSandboxes(
         log?: (line: string) => void;
     },
 ): ReturnType<typeof createSandboxApi>;
+
+/** Web sign-in (docs/CODING-CLAUDE-ACCOUNTS.md). */
+export const SIGN_IN_MS: number;
+export const SIGN_IN_KEEP_MS: number;
+export const SIGN_IN_ARGV: string[];
+export const AUTH_STATUS_ARGV: string[];
+export const SIGN_IN_URL_HOSTS: string[];
+export interface SignInNames {
+    signInId: string;
+    profileKey: string;
+    container: string;
+    network: string;
+    profileVolume: string;
+    captureVolume: string;
+}
+export function signInNames(namespace: string, signInId: string, profileKey: string): SignInNames;
+export function parseSignInRequest(
+    body: unknown,
+    config: SandboxConfig,
+): { ok: true; value: { signInId: string; profileKey: string } } | { ok: false; reason: string };
+export function parseSignInStart(
+    body: unknown,
+    signInId: string,
+): { ok: true; value: { user: string; password: string } } | { ok: false; reason: string };
+export function signInContainerSpec(
+    config: SandboxConfig,
+    names: SignInNames,
+    proxy: { address: string; user: string; password: string },
+): any;
+export function profileStatusSpec(config: SandboxConfig, names: SignInNames): any;
+export function signInUrlOf(text: string): string | undefined;
+export function authStatusOf(text: string): { loggedIn: boolean; email?: string; plan?: string } | undefined;

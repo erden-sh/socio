@@ -41,11 +41,11 @@ async function setup(options: CodingWorldOptions = {}) {
 }
 
 it('derives a 64-hex profile key per person, never their id', () => {
-    const key = profileKeyOf('secret', 'seed-alice');
+    const key = profileKeyOf('secret', 'seed-alice', 'default');
     expect(key).toMatch(/^[a-f0-9]{64}$/);
-    expect(profileKeyOf('secret', 'seed-alice')).toBe(key);
-    expect(profileKeyOf('secret', 'seed-bob')).not.toBe(key);
-    expect(profileKeyOf('other', 'seed-alice')).not.toBe(key);
+    expect(profileKeyOf('secret', 'seed-alice', 'default')).toBe(key);
+    expect(profileKeyOf('secret', 'seed-bob', 'default')).not.toBe(key);
+    expect(profileKeyOf('other', 'seed-alice', 'default')).not.toBe(key);
     expect(key).not.toContain('alice');
 });
 

@@ -25,6 +25,8 @@ export interface HostedCoding {
     readonly sessions: SessionsShape;
     readonly tools: ToolsShape;
     routes(): Hono<AppEnv> | undefined;
+    /** A person's own Claude accounts, under `/api/coding` (docs/CODING-CLAUDE-ACCOUNTS.md). */
+    accountRoutes?(): Hono<AppEnv> | undefined;
 }
 
 /** What a platform's gateways are made from, and the coding sessions their module hosts. */

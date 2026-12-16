@@ -19,5 +19,18 @@
     "network_pattern_invalid": "Admin setting for one person's coding sandboxes on their own Claude subscription: one entry isn't a host name (example.com), a domain wildcard (*.example.com) or * (everything). Keep \"*.domain\" and \"*\" as they are. {{pattern}}: the entry as typed; don't translate it.",
     "network_invalid": "Admin setting for one person's coding sandboxes on their own Claude subscription: the app sent the host list in a form the server couldn't read. Keep \"*.domain\" and \"*\" as they are.",
     "network_too_long": "Admin setting for one person's coding sandboxes on their own Claude subscription: the host list is too long to fit in the sandbox's signed network pass. Keep \"*.domain\" as it is.",
-    "subscription_off": "An admin opened a setting for coding on a person's own Claude subscription, but the server has that feature turned off. Keep \"Claude\" as it is."
+    "subscription_off": "An admin opened a setting for coding on a person's own Claude subscription, but the server has that feature turned off. Keep \"Claude\" as it is.",
+    "claude_account_not_found": "Account settings, linking the person's own Claude subscription accounts for coding sessions: the account asked for doesn't exist or isn't this person's. Keep \"Claude\" as it is.",
+    "claude_account_label_invalid": "Account settings, linking the person's own Claude subscription accounts for coding sessions: the name typed for an account is empty or too long. {{max}}: the most characters allowed.",
+    "claude_account_limit": "Account settings, linking the person's own Claude subscription accounts for coding sessions: the person already linked the most accounts allowed. {{max}}: that number. Keep \"Claude\" as it is.",
+    "claude_account_in_use": "Account settings, linking the person's own Claude subscription accounts for coding sessions: removing an account while a coding session still runs on it.",
+    "claude_account_supervisor_unavailable": "Account settings, linking the person's own Claude subscription accounts for coding sessions: the server part that runs coding sandboxes didn't answer, so signing in, checking or removing an account can't happen now.",
+    "claude_account_signed_out": "Starting a coding session on the person's own Claude subscription: the account chosen isn't signed in. Keep \"Claude\" as it is.",
+    "claude_sign_in_not_found": "Account settings, linking the person's own Claude subscription accounts for coding sessions: the sign-in attempt asked about doesn't exist (or isn't this account's).",
+    "claude_sign_in_code_invalid": "Account settings, linking the person's own Claude subscription accounts for coding sessions: the one-time code pasted from Claude's page isn't in the shape Claude gives. Keep \"Claude\" as it is.",
+    "claude_sign_in_not_awaiting_code": "Account settings, linking the person's own Claude subscription accounts for coding sessions: a code was sent, but this sign-in attempt isn't at the step that takes one (it hasn't shown its link yet, or already took a code, or ended).",
+    "claude_sign_in_code_rejected": "Account settings, linking the person's own Claude subscription accounts for coding sessions: Claude refused the pasted one-time code (wrong, expired or already used); the person starts over. Keep \"Claude\" as it is.",
+    "claude_sign_in_canceled": "Account settings, linking the person's own Claude subscription accounts for coding sessions: the sign-in attempt was canceled, by the person or because they started another.",
+    "claude_sign_in_unavailable": "Account settings, linking the person's own Claude subscription accounts for coding sessions: the server couldn't start the private sandbox the sign-in runs in.",
+    "claude_sign_in_failed": "Account settings, linking the person's own Claude subscription accounts for coding sessions: the sign-in ended without signing in, for a reason other than a refused code."
 }

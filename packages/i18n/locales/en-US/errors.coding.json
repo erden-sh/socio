@@ -19,5 +19,18 @@
     "network_pattern_invalid": "Not a host name, *.domain or *: {{pattern}}.",
     "network_invalid": "Give the hosts as names, *.domain or *, one space apart.",
     "network_too_long": "These hosts don’t fit in a sandbox’s credential: list fewer, or use *.domain patterns.",
-    "subscription_off": "Coding on a person’s own Claude subscription isn’t turned on here."
+    "subscription_off": "Coding on a person’s own Claude subscription isn’t turned on here.",
+    "claude_account_not_found": "No such Claude account.",
+    "claude_account_label_invalid": "Give the account a name of 1 to {{max, number}} characters.",
+    "claude_account_limit": "A person can link at most {{max, number}} Claude accounts.",
+    "claude_account_in_use": "A coding session runs on this account; stop it first.",
+    "claude_account_supervisor_unavailable": "The coding sandboxes’ supervisor can’t be reached; try again later.",
+    "claude_account_signed_out": "This Claude account isn’t signed in: sign it in first.",
+    "claude_sign_in_not_found": "No such sign-in.",
+    "claude_sign_in_code_invalid": "Paste the code exactly as Claude shows it.",
+    "claude_sign_in_not_awaiting_code": "This sign-in isn’t waiting for a code.",
+    "claude_sign_in_code_rejected": "Claude didn’t accept that code. Start the sign-in again and paste the newest code.",
+    "claude_sign_in_canceled": "The sign-in was canceled.",
+    "claude_sign_in_unavailable": "The sign-in couldn’t start here; try again later.",
+    "claude_sign_in_failed": "The sign-in didn’t finish. Start it again."
 }

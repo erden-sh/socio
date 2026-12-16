@@ -29,6 +29,8 @@ import { gatewaySchema } from './schema.js';
  */
 export const gatewayModule: ServerModule = {
     id: MODULE_IDS.gateway,
+    // `/api/coding`: a person's own Claude accounts (docs/CODING-CLAUDE-ACCOUNTS.md).
+    paths: [MODULE_IDS.gateway, 'coding'],
     // The phases' tables, in one ordered list (schema.ts).
     migrations: gatewaySchema.migrations,
     routes: ({ services }) => {
@@ -38,6 +40,10 @@ export const gatewayModule: ServerModule = {
             if (routes) {
                 app.route('/gateway', routes);
             }
+        }
+        const accounts = coding.accountRoutes?.();
+        if (accounts) {
+            app.route('/coding', accounts);
         }
         return app;
     },
