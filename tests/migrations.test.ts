@@ -768,6 +768,8 @@ it('gives a fresh database and a release-1 database the same schema, keeping its
         // CB-176: the note of a detected time zone that moved (core 6).
         ['time_zone_notes', 0],
         ['user_inference_connections', 0],
+        // Codex accounts: a person's other connections of a kind (inference 4).
+        ['user_inference_named_connections', 0],
         // CB-101: a person's own preferences (workspace 13).
         ['user_preferences', 0],
         // CB-106: a person's profile (core 4), written by them; CB-159: its

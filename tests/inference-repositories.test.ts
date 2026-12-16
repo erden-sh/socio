@@ -133,14 +133,15 @@ it('re-seals a key, a connection and a setting only while unchanged', async () =
     await repos.connections.save({
         userId: 'bob',
         kind: 'byo-fake',
+        connectionId: 'default',
         credentials: 'c1',
         meta: {},
         createdAt: 1,
         updatedAt: 1,
     });
-    expect(await repos.connections.replaceCredentials('bob', 'byo-fake', 'c0', 'c2')).toBe(false);
-    expect(await repos.connections.replaceCredentials('bob', 'byo-fake', 'c1', 'c2')).toBe(true);
-    expect((await repos.connections.get('bob', 'byo-fake'))?.credentials).toBe('c2');
+    expect(await repos.connections.replaceCredentials('bob', 'byo-fake', 'default', 'c0', 'c2')).toBe(false);
+    expect(await repos.connections.replaceCredentials('bob', 'byo-fake', 'default', 'c1', 'c2')).toBe(true);
+    expect((await repos.connections.get('bob', 'byo-fake', 'default'))?.credentials).toBe('c2');
     await repos.settings.set('envSeed', 's1');
     expect(await repos.settings.replace('envSeed', 's0', 's2')).toBe(false);
     expect(await repos.settings.replace('envSeed', 's1', 's2')).toBe(true);
@@ -162,6 +163,7 @@ it('replaces a connection but keeps when it was first made, per person and kind'
     const connection = {
         userId: 'bob',
         kind: 'byo-b',
+        connectionId: 'default',
         credentials: 'c1',
         meta: { plan: 'plus' },
         createdAt: 10,
@@ -177,7 +179,7 @@ it('replaces a connection but keeps when it was first made, per person and kind'
         createdAt: 20,
         updatedAt: 20,
     });
-    expect(await repos.connections.get('bob', 'byo-b')).toEqual({
+    expect(await repos.connections.get('bob', 'byo-b', 'default')).toEqual({
         ...connection,
         credentials: 'c2',
         meta: {},
@@ -188,10 +190,80 @@ it('replaces a connection but keeps when it was first made, per person and kind'
     });
     expect(await repos.connections.kinds('bob')).toEqual(['byo-a', 'byo-b']);
     expect(await repos.connections.all()).toHaveLength(3);
-    await repos.connections.remove('bob', 'byo-b');
-    expect(await repos.connections.get('bob', 'byo-b')).toBeUndefined();
+    await repos.connections.remove('bob', 'byo-b', 'default');
+    expect(await repos.connections.get('bob', 'byo-b', 'default')).toBeUndefined();
     expect(await repos.connections.kinds('bob')).toEqual(['byo-a']);
     expect(await repos.connections.kinds('carol')).toEqual([]);
+});
+
+it('reads every connection stored before several per kind as its person’s `default` one', async () => {
+    const db = new DatabaseSync(':memory:');
+    cleanup.push(() => db.close());
+    migrate(db, [{ ...inferenceSchema, migrations: (inferenceSchema.migrations ?? []).filter((m) => m.version <= 3) }]);
+    db.prepare(
+        "INSERT INTO user_inference_connections(userId, kind, credentials, meta, createdAt, updatedAt, refreshLeasedUntil, refreshLeasedBy) VALUES ('bob', 'byo-chatgpt', 'sealed-1', '{\"plan\":\"Plus\"}', 10, 20, 30, 'rt')",
+    ).run();
+    migrate(db, [inferenceSchema]);
+    expect(schemaDrift(db, inferenceTables)).toEqual([]);
+    const repos = sqliteInferenceRepositories(sqliteData(db));
+    expect(await repos.connections.list('bob', 'byo-chatgpt')).toEqual([
+        {
+            userId: 'bob',
+            kind: 'byo-chatgpt',
+            connectionId: 'default',
+            credentials: 'sealed-1',
+            meta: { plan: 'Plus' },
+            createdAt: 10,
+            updatedAt: 20,
+            refreshLeasedUntil: 30,
+            refreshLeasedBy: 'rt',
+        },
+    ]);
+    // The previous release's upsert by person and kind still works on it during a deploy.
+    db.prepare(
+        "INSERT INTO user_inference_connections(userId, kind, credentials, meta, createdAt, updatedAt) VALUES ('bob', 'byo-chatgpt', 'sealed-2', '{}', 40, 40) ON CONFLICT(userId, kind) DO UPDATE SET credentials = excluded.credentials",
+    ).run();
+    expect((await repos.connections.get('bob', 'byo-chatgpt', 'default'))?.credentials).toBe('sealed-2');
+    // The other connections never use the default's id.
+    expect(() =>
+        db
+            .prepare(
+                "INSERT INTO user_inference_named_connections(userId, kind, connectionId, credentials, createdAt, updatedAt) VALUES ('bob', 'byo-chatgpt', 'default', 'x', 1, 1)",
+            )
+            .run(),
+    ).toThrow(/CHECK/);
+});
+
+it('keeps several connections of one kind per person, each by its id', async () => {
+    const { repos } = inference();
+    const connection = (connectionId: string, createdAt: number) => ({
+        userId: 'bob',
+        kind: 'byo-b',
+        connectionId,
+        credentials: `c-${connectionId}`,
+        meta: { label: connectionId },
+        createdAt,
+        updatedAt: createdAt,
+    });
+    await repos.connections.save(connection('work', 30));
+    await repos.connections.save(connection('default', 10));
+    await repos.connections.save(connection('home', 20));
+    await repos.connections.save({ ...connection('default', 10), kind: 'byo-a' });
+    expect((await repos.connections.list('bob', 'byo-b')).map((row) => row.connectionId)).toEqual([
+        'default',
+        'home',
+        'work',
+    ]);
+    expect((await repos.connections.get('bob', 'byo-b', 'home'))?.credentials).toBe('c-home');
+    // Each kind once, and every connection counted.
+    expect(await repos.connections.kinds('bob')).toEqual(['byo-a', 'byo-b']);
+    expect(await repos.connections.count('bob')).toBe(4);
+    expect(await repos.connections.setMeta('bob', 'byo-b', 'home', { label: 'Home' })).toBe(true);
+    expect((await repos.connections.get('bob', 'byo-b', 'home'))?.meta).toEqual({ label: 'Home' });
+    expect(await repos.connections.setMeta('bob', 'byo-b', 'missing', {})).toBe(false);
+    // Removing one leaves the others of that kind.
+    await repos.connections.remove('bob', 'byo-b', 'home');
+    expect((await repos.connections.list('bob', 'byo-b')).map((row) => row.connectionId)).toEqual(['default', 'work']);
 });
 
 it('keeps a model’s latest response times, newest first', async () => {

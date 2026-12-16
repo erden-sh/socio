@@ -120,6 +120,10 @@ export const WATCHES: readonly Watch[] = [
         table: 'user_inference_connections',
         keys: [`'inference:' || $.userId`, `'seals'`],
     },
+    {
+        table: 'user_inference_named_connections',
+        keys: [`'inference:' || $.userId`, `'seals'`],
+    },
     { table: 'data_files', keys: [`'seals'`], columns: ['sealKey'] },
     // Settings that are secrets (CB-204): set, cleared or re-sealed.
     { table: 'secret_settings', keys: [`'settings'`, `'seals'`] },

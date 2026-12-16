@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 
 import type { z } from 'zod';
@@ -19,18 +20,24 @@ import type {
 import { DEFAULT_WIRE_API, modelChoiceKey, type WireApi } from '@socio/shared/inference';
 import { compareText } from '@socio/shared/locale';
 
-import type {
-    ChatCompletionsEndpoint,
-    InferenceShape,
-    ByoCodingTransport,
-    ByoConnection,
-    ByoConnectionAccess,
-    ByoKind,
-    InferenceModel,
-    InferenceRequest,
-    InferenceResolution,
-    BackendRecord,
-    ModelSettings,
+import {
+    CONNECTION_ID,
+    CONNECTION_LABEL_MAX,
+    DEFAULT_CONNECTION,
+    MAX_CONNECTIONS_PER_KIND,
+    type ChatCompletionsEndpoint,
+    type InferenceShape,
+    type ByoCodingTransport,
+    type ByoConnection,
+    type ByoConnectionAccess,
+    type ByoConnectionView,
+    type ByoKind,
+    type ByoStatus,
+    type InferenceModel,
+    type InferenceRequest,
+    type InferenceResolution,
+    type BackendRecord,
+    type ModelSettings,
 } from './contract.js';
 import { sqliteInferenceRepositories } from './infra/sqlite/index.js';
 import {
@@ -337,7 +344,7 @@ export class InferenceService implements InferenceShape {
             // the store) then proceeds — its now-stale token is re-read by
             // the kind's transport on the next call. Conservative: leases
             // only gate coding transports (the path that holds a plan token).
-            return this.withRefreshLease(transport, userId, kindId);
+            return this.withRefreshLease(transport, userId, kindId, found.connection.connectionId);
         } catch (error) {
             reportFailure(`Inference connection (${kindId})`, [safeFailure(error)]);
             return undefined;
@@ -349,9 +356,15 @@ export class InferenceService implements InferenceShape {
      * lease. Acquires a short lease before each send; if another runtime
      * holds it, waits (polling) until it expires or the credentials rotate,
      * then proceeds. Releases the lease when send settles. A short runtime
-     * id distinguishes the two gateway runtimes.
+     * id distinguishes the two gateway runtimes. The lease is the
+     * connection's own: two connections of one kind never wait on each other.
      */
-    private withRefreshLease(transport: ByoCodingTransport, userId: string, kindId: string): ByoCodingTransport {
+    private withRefreshLease(
+        transport: ByoCodingTransport,
+        userId: string,
+        kindId: string,
+        connectionId: string,
+    ): ByoCodingTransport {
         const runtimeId = process.pid.toString(36);
         const leaseMs = 10_000;
         const pollMs = 500;
@@ -359,7 +372,7 @@ export class InferenceService implements InferenceShape {
         const send = async (body: string, signal?: AbortSignal) => {
             const now = this.clock();
             const until = now + leaseMs;
-            const lease = await this.store.tryLeaseRefresh(userId, kindId, runtimeId, until, now);
+            const lease = await this.store.tryLeaseRefresh(userId, kindId, connectionId, runtimeId, until, now);
             if (!lease.acquired) {
                 // Another runtime is refreshing: wait for it to finish (the
                 // credentials rotate in the store) or the lease to expire.
@@ -371,6 +384,7 @@ export class InferenceService implements InferenceShape {
                     const again = await this.store.tryLeaseRefresh(
                         userId,
                         kindId,
+                        connectionId,
                         runtimeId,
                         this.clock() + leaseMs,
                         this.clock(),
@@ -383,7 +397,7 @@ export class InferenceService implements InferenceShape {
             try {
                 return await transport.send(body, signal);
             } finally {
-                await this.store.releaseLease(userId, kindId, runtimeId).catch(() => {});
+                await this.store.releaseLease(userId, kindId, connectionId, runtimeId).catch(() => {});
             }
         };
         return { ...transport, send };
@@ -394,13 +408,23 @@ export class InferenceService implements InferenceShape {
         return (await this.store.hasBackends()) || (await this.allowedKinds()).length > 0;
     }
 
-    private access(userId: string, kind: ByoKind): ByoConnectionAccess {
+    /**
+     * A kind's hooks' access to one connection. Only the default connection
+     * is made by a save; another is made by `addConnection`, so a save to it
+     * after it was removed (a sign-in finishing late) is dropped.
+     */
+    private access(userId: string, kind: ByoKind, connectionId = DEFAULT_CONNECTION): ByoConnectionAccess {
+        const made = connectionId !== DEFAULT_CONNECTION;
         return {
             userId,
-            connection: () => this.store.connection(userId, kind.id),
+            connectionId,
+            connection: () => this.store.connection(userId, kind.id, connectionId),
             save: (credentials, meta, options) =>
-                this.store.saveConnection(userId, kind.id, credentials, meta, options),
-            remove: () => this.store.deleteConnection(userId, kind.id),
+                this.store.saveConnection(userId, kind.id, credentials, meta, {
+                    whileConnected: made || !!options?.whileConnected,
+                    connectionId,
+                }),
+            remove: () => this.store.deleteConnection(userId, kind.id, connectionId),
         };
     }
     /** The operator's model for a kind, else its default; undefined without `models`. */
@@ -852,18 +876,33 @@ export class InferenceService implements InferenceShape {
     async userKind(userId: string, kindId: string) {
         return (await this.userState(userId)).kinds.find((kind) => kind.id === kindId);
     }
-    /** A kind's connect step for a user; only for allowed kinds. */
-    async connect(userId: string, kindId: string, body: unknown) {
+    /** An allowed kind, or the 404 a person's call answers. */
+    private async allowedKind(kindId: string) {
         const kind = (await this.allowedKinds()).find((entry) => entry.id === kindId);
         if (!kind) {
             throw new ByoError('This kind of connection is not allowed.', 404, 'inference.kind_not_allowed');
         }
-        return kind.connect(this.access(userId, kind), body);
+        return kind;
     }
-    /** Deletes a user's connection (after the kind's own disconnect hook). */
-    async disconnect(userId: string, kindId: string) {
+    /**
+     * A kind's connect step for one of a user's connections (the default
+     * one unless named); only for allowed kinds. A named connection other
+     * than the default must have been added first.
+     */
+    async connect(userId: string, kindId: string, body: unknown, connectionId = DEFAULT_CONNECTION) {
+        const kind = await this.allowedKind(kindId);
+        if (connectionId !== DEFAULT_CONNECTION) {
+            await this.existingConnection(userId, kindId, connectionId);
+        }
+        return kind.connect(this.access(userId, kind, connectionId), body);
+    }
+    /**
+     * Deletes one of a user's connections (the default one unless named),
+     * after the kind's own disconnect hook; whether it existed.
+     */
+    async disconnect(userId: string, kindId: string, connectionId = DEFAULT_CONNECTION) {
         const kind = this.kinds.get(kindId);
-        const connection = await this.store.connection(userId, kindId);
+        const connection = await this.store.connection(userId, kindId, connectionId);
         if (kind?.disconnect && connection) {
             await kind
                 .disconnect(connection)
@@ -871,8 +910,10 @@ export class InferenceService implements InferenceShape {
         }
         return this.uow.run(
             async () => {
-                const existed = (await this.store.connectedKinds(userId)).includes(kindId);
-                await this.store.deleteConnection(userId, kindId);
+                const existed = (await this.store.connections(userId, kindId)).some(
+                    (entry) => entry.connectionId === connectionId,
+                );
+                await this.store.deleteConnection(userId, kindId, connectionId);
                 return existed;
             },
             { label: 'remove inference connection' },
@@ -880,12 +921,106 @@ export class InferenceService implements InferenceShape {
     }
     /** How many connections `forgetUser` would delete (a deactivation preview). */
     async connectionCountOf(userId: string) {
-        return (await this.store.connectedKinds(userId)).length;
+        return this.store.connectionCount(userId);
     }
-    /** Deletes every connection of a removed user. */
+    /** Deletes every connection of a removed user, of every kind. */
     async forgetUser(userId: string) {
         for (const kind of await this.store.connectedKinds(userId)) {
-            await this.disconnect(userId, kind);
+            for (const { connectionId } of await this.store.connections(userId, kind)) {
+                await this.disconnect(userId, kind, connectionId);
+            }
         }
+    }
+
+    /** A person's connection of a kind, or the 404 their call answers. */
+    private async existingConnection(userId: string, kindId: string, connectionId: string) {
+        const found = CONNECTION_ID.test(connectionId)
+            ? (await this.store.connections(userId, kindId)).find((entry) => entry.connectionId === connectionId)
+            : undefined;
+        if (!found) {
+            throw new ByoError('Connection not found.', 404, 'inference.connection_not_found');
+        }
+        return found;
+    }
+    /** A label as a person typed it, trimmed; or the 400 their call answers. */
+    private labelOf(label: unknown) {
+        const trimmed = typeof label === 'string' ? label.trim() : '';
+        // oxlint-disable-next-line no-control-regex -- a label is one line of plain text
+        if (!trimmed || [...trimmed].length > CONNECTION_LABEL_MAX || /[\u0000-\u001f\u007f]/.test(trimmed)) {
+            throw new ByoError(
+                `Give the connection a name of 1 to ${CONNECTION_LABEL_MAX} characters.`,
+                400,
+                'inference.connection_label_invalid',
+                { max: CONNECTION_LABEL_MAX },
+            );
+        }
+        return trimmed;
+    }
+    /** One connection as the person's own lists show it: nothing secret. */
+    private connectionView(
+        kind: ByoKind | undefined,
+        entry: Awaited<ReturnType<InferenceStore['connections']>>[number],
+    ): ByoConnectionView {
+        let status: ByoStatus;
+        if (!entry.connection || !kind) {
+            status = { state: 'error', detail: 'This connection can’t be read here; sign in again.' };
+        } else {
+            try {
+                status = kind.status(entry.connection);
+            } catch (error) {
+                reportFailure(`Inference status (${kind.id})`, [safeFailure(error)]);
+                status = { state: 'error', detail: 'This connection has a problem.' };
+            }
+        }
+        const { label, plan } = entry.meta;
+        return {
+            connectionId: entry.connectionId,
+            ...(typeof label === 'string' && label ? { label } : {}),
+            status,
+            ...(typeof plan === 'string' && plan ? { plan } : {}),
+            createdAt: entry.createdAt,
+            updatedAt: entry.updatedAt,
+        };
+    }
+    /** A person's connections of a kind, oldest first. */
+    async connections(userId: string, kindId: string): Promise<ByoConnectionView[]> {
+        const kind = this.kinds.get(kindId);
+        if (!kind) {
+            throw new ByoError(`Unknown inference kind: ${kindId}.`, 404, 'inference.kind_unknown', { kind: kindId });
+        }
+        return (await this.store.connections(userId, kindId)).map((entry) => this.connectionView(kind, entry));
+    }
+    /**
+     * Adds a signed-out connection of an allowed kind with the person's
+     * label, under the limit per kind (checked and written in one unit of
+     * work, so two adds can't both pass at the limit).
+     */
+    async addConnection(userId: string, kindId: string, label: string): Promise<ByoConnectionView> {
+        const kind = await this.allowedKind(kindId);
+        const name = this.labelOf(label);
+        const connectionId = randomBytes(12).toString('base64url');
+        await this.uow.run(
+            async () => {
+                if ((await this.store.connections(userId, kindId)).length >= MAX_CONNECTIONS_PER_KIND) {
+                    throw new ByoError(
+                        `You can have at most ${MAX_CONNECTIONS_PER_KIND} connections of this kind.`,
+                        409,
+                        'inference.connection_limit',
+                        { max: MAX_CONNECTIONS_PER_KIND },
+                    );
+                }
+                await this.store.saveConnection(userId, kindId, {}, { label: name }, { connectionId });
+            },
+            { label: 'add inference connection' },
+        );
+        const entry = (await this.store.connections(userId, kindId)).find(
+            (found) => found.connectionId === connectionId,
+        );
+        return this.connectionView(kind, entry!);
+    }
+    /** Changes a connection's label; false when there is no such connection. */
+    async renameConnection(userId: string, kindId: string, connectionId: string, label: string) {
+        const name = this.labelOf(label);
+        return CONNECTION_ID.test(connectionId) && this.store.labelConnection(userId, kindId, connectionId, name);
     }
 }

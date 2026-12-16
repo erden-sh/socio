@@ -36,5 +36,16 @@ export const inferenceSchema: SchemaSet = {
             up: `ALTER TABLE user_inference_connections ADD COLUMN refreshLeasedUntil INTEGER NOT NULL DEFAULT 0;
       ALTER TABLE user_inference_connections ADD COLUMN refreshLeasedBy TEXT;`,
         },
+        {
+            // Several connections of one kind per person (Codex accounts for
+            // coding). A person's first connection of a kind stays in
+            // user_inference_connections as their `default` one (Account →
+            // Inference and turns use it, and the previous release still
+            // upserts it by (userId, kind) during a deploy); the others, each
+            // with its own id, are here. Same columns, sealed the same way.
+            version: 4,
+            name: 'named connections',
+            up: `CREATE TABLE user_inference_named_connections(userId TEXT NOT NULL, kind TEXT NOT NULL, connectionId TEXT NOT NULL CHECK(connectionId <> 'default'), credentials TEXT NOT NULL, meta TEXT NOT NULL DEFAULT '{}', createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, refreshLeasedUntil INTEGER NOT NULL DEFAULT 0, refreshLeasedBy TEXT, PRIMARY KEY(userId, kind, connectionId));`,
+        },
     ],
 };

@@ -7,5 +7,6 @@
 export const INFERENCE_SEALED_SQL = [
     'SELECT secrets AS v FROM inference_backends WHERE secrets IS NOT NULL',
     'SELECT credentials AS v FROM user_inference_connections',
+    'SELECT credentials AS v FROM user_inference_named_connections',
     "SELECT value AS v FROM inference_settings WHERE key='envSeed'",
 ] as const;

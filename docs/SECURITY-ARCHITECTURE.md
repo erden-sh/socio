@@ -97,6 +97,7 @@ When an admin allows it, a person can connect their ChatGPT plan (`src/server/in
 - The token opens the whole ChatGPT account, not only model calls. It is kept only in the person's encrypted connection record and in memory during a turn: never in logs, prompts, socios' tools or computers, sandboxes or the client.
 - The ID token is read for the account id and plan, then dropped. Errors carry a code and a fixed message, never the provider's text.
 - Refresh tokens rotate; disconnecting or deactivating the person revokes the refresh token and deletes the record.
+- A person may keep several connections of one kind (up to 10, each with its own label; Account → Inference shows the first, `default`). Each connection has its own record, its own sign-in in progress and its own refresh lease. Disconnecting one revokes only its own token. Deactivating the person revokes and deletes all of them. Labels and plans are the only facts shown about a connection.
 - `CHATGPT_AUTH_ISSUER` and `CHATGPT_BASE_URL` exist for tests against a fake server, and the server warns when they are set.
 
 ### Domains
