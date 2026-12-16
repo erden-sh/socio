@@ -49,6 +49,8 @@ interface ClaudeAccountUsage {
 
 ### Routes
 
+These routes stay as they are. `/api/coding/accounts` lists the same accounts beside the person's Codex accounts, with the same ids and callers ([CODING.md](CODING.md) "Coding accounts").
+
 | Method and path                                                | Body        | Answer                                            |
 | -------------------------------------------------------------- | ----------- | ------------------------------------------------- |
 | `GET /api/coding/claude-accounts`                              |             | 200 `{ accounts: ClaudeAccount[] }`, oldest first |

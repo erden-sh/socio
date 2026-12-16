@@ -61,7 +61,18 @@ export interface CodingParts {
     readonly computers: Pick<ComputersShape, 'disk'>;
     readonly flags: Pick<FlagsShape, 'enabled'>;
     readonly gateway: CodingGatewayShape;
-    readonly inference: Pick<InferenceShape, 'options' | 'personalCodingPlanFor'>;
+    readonly inference: Pick<
+        InferenceShape,
+        | 'options'
+        | 'personalCodingPlanFor'
+        | 'byoKindAllowed'
+        | 'connections'
+        | 'addConnection'
+        | 'renameConnection'
+        | 'connect'
+        | 'disconnect'
+        | 'connectionUsage'
+    >;
     readonly limits: Pick<LimitsShape, 'turnTimeLimitMs'>;
     readonly notifications: Pick<NotifierShape, 'notify'>;
     readonly runner: Pick<RunnerShape, 'onRunFinished' | 'activeRunId'>;

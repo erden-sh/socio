@@ -167,6 +167,32 @@ export class SessionRows {
                 .all() as unknown as SessionRow[]
         ).map(sessionOf);
     }
+    /**
+     * The latest session of each of a person's connections of a plan's kind
+     * (Codex accounts' last use): connection id (null is `default`), session,
+     * conversation and when it started.
+     */
+    planUses(personId: string, plan: string) {
+        return this.db
+            .prepare(
+                `SELECT coalesce(planConnection, 'default') AS connectionId, id AS sessionId, threadId AS conversationId, max(createdAt) AS at
+           FROM coding_sessions WHERE personId=? AND plan=? GROUP BY coalesce(planConnection, 'default')`,
+            )
+            .all(personId, plan) as unknown as {
+            connectionId: string;
+            sessionId: string;
+            conversationId: string;
+            at: number;
+        }[];
+    }
+    /** Whether a session not ended runs on that connection of a person's plan. */
+    planInUse(personId: string, plan: string, connectionId: string) {
+        return !!this.db
+            .prepare(
+                "SELECT 1 FROM coding_sessions WHERE personId=? AND plan=? AND coalesce(planConnection, 'default')=? AND state<>'ended' LIMIT 1",
+            )
+            .get(personId, plan, connectionId);
+    }
     /** A person's sessions, newest first (their own, any state). */
     ofPerson(personId: string, limit = 50): SessionRecord[] {
         return (

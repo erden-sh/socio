@@ -122,7 +122,12 @@ export function mountPluginServiceCalls(app: Hono<AppEnv>, edge: AppEdge | undef
 }
 
 /** Socio routes a service plugin may call for a person, beside its own data routes. */
-export const PLUGIN_PERSON_PATHS = ['/api/coding/claude-accounts', '/api/coding/claude-accounts/*'];
+export const PLUGIN_PERSON_PATHS = [
+    '/api/coding/claude-accounts',
+    '/api/coding/claude-accounts/*',
+    '/api/coding/accounts',
+    '/api/coding/accounts/*',
+];
 
 /**
  * A service plugin calls a Socio route for the person a request it serves

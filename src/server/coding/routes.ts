@@ -7,6 +7,7 @@ import { requireAdmin } from '@socio/foundation/http/guards';
 import type { CodingHarnessView, CodingSandboxList, CodingSessionView } from '@socio/shared/coding/coding-sessions';
 import { isAdmin } from '@socio/shared/roles';
 
+import { CodingAccountError } from './accounts.js';
 import { ClaudeAccountError } from './claude-accounts.js';
 import type { CodingParts } from './parts.js';
 import { CodingRefusal, type CodingSessions } from './sessions.js';
@@ -350,7 +351,70 @@ export function claudeAccountRoutes(parts: SessionRoutesParts) {
             return refused(c, error);
         }
     });
+    codingAccountRoutes(app, parts);
     return app;
+}
+
+/**
+ * A person's coding accounts of every provider in one list
+ * (`/api/coding/accounts`, memos/CODEX-ACCOUNTS-DESIGN.md rev. 2): Claude
+ * accounts (`provider: 'claude'`, as `/claude-accounts` has them, which
+ * stay as they are) and Codex accounts (`provider: 'codex'`, id
+ * `codex:<connection>`: the person's ChatGPT connections). The same
+ * callers as `/claude-accounts`: the person's own session, or a service
+ * plugin with its identity and their person-direct `x-cb-obo`. Each sees
+ * only their own: anyone else's account is the 404 of one that doesn't
+ * exist. 404 while the flag `coding-sessions` is off for them, and while
+ * neither provider is on (the code names the switch); a provider's own
+ * routes answer its switch's 404.
+ */
+function codingAccountRoutes(app: Hono<AppEnv>, parts: SessionRoutesParts) {
+    const gate = requireFlag(parts.flags, 'coding-sessions');
+    const someOn: MiddlewareHandler<AppEnv> = async (c, next) => {
+        const off = await parts.sessions().accounts.allOff();
+        if (off) {
+            return c.json(errorBody(off.message, off.code), off.status);
+        }
+        await next();
+    };
+    app.use('/accounts', signedIn, gate, someOn);
+    app.use('/accounts/*', signedIn, gate, someOn);
+    const accounts = () => parts.sessions().accounts;
+    const body = (c: Context<AppEnv>) => c.req.json().catch(() => null) as Promise<unknown>;
+    const answer = async (c: Context<AppEnv>, call: () => Promise<unknown>, status: 200 | 201 | 202 = 200) => {
+        try {
+            return c.json(await call(), status);
+        } catch (error) {
+            if (error instanceof CodingAccountError) {
+                return c.json(errorBody(error.message, error.code, errorParamsOf(error)), error.status);
+            }
+            throw error;
+        }
+    };
+    const who = (c: Context<AppEnv>) => c.get('user').id;
+    app.get('/accounts', (c) => answer(c, async () => ({ accounts: await accounts().list(who(c)) })));
+    app.post('/accounts', async (c) => answer(c, async () => accounts().create(who(c), await body(c)), 201));
+    app.get('/accounts/:id', (c) => answer(c, () => accounts().get(who(c), c.req.param('id'))));
+    app.patch('/accounts/:id', async (c) =>
+        answer(c, async () => accounts().rename(who(c), c.req.param('id'), await body(c))),
+    );
+    app.delete('/accounts/:id', (c) => answer(c, () => accounts().remove(who(c), c.req.param('id'))));
+    app.post('/accounts/:id/check', (c) => answer(c, () => accounts().check(who(c), c.req.param('id'))));
+    app.post('/accounts/:id/usage', (c) => answer(c, () => accounts().usage(who(c), c.req.param('id'))));
+    app.post('/accounts/:id/sign-in', (c) => answer(c, () => accounts().startSignIn(who(c), c.req.param('id')), 202));
+    app.get('/accounts/:id/sign-in/:attemptId', (c) =>
+        answer(c, () => accounts().signInView(who(c), c.req.param('id'), c.req.param('attemptId'))),
+    );
+    app.post('/accounts/:id/sign-in/:attemptId/code', async (c) =>
+        answer(
+            c,
+            async () => accounts().submitCode(who(c), c.req.param('id'), c.req.param('attemptId'), await body(c)),
+            202,
+        ),
+    );
+    app.delete('/accounts/:id/sign-in/:attemptId', (c) =>
+        answer(c, () => accounts().cancelSignIn(who(c), c.req.param('id'), c.req.param('attemptId'))),
+    );
 }
 
 /** A person, not a data token or service key: accounts are a person's own. */

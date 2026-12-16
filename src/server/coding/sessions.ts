@@ -34,6 +34,7 @@ import type { ApprovalRecord } from '../approvals/contract.js';
 import { DEFAULT_CONNECTION as DEFAULT_PLAN_CONNECTION } from '../inference/contract.js';
 import type { RuntimeOwnershipShape } from '../runtime/contract.js';
 
+import { ACCOUNT_REF, CODEX_KIND, CodingAccountError, CodingAccounts, codexConnectionOf } from './accounts.js';
 import { newCodingCorrelation, registerCodingApprovals, sessionSummary, type StartPayload } from './approvals.js';
 import { ClaudeAccountError, ClaudeAccounts } from './claude-accounts.js';
 import { GitProxyError, type CodingSessionsConfig as CodingConfig, type SessionsShape } from './contract.js';
@@ -253,6 +254,8 @@ export class CodingSessions implements SessionsShape {
     readonly subscriptionNetwork: SubscriptionNetwork;
     /** Each person's Claude accounts for subscription sessions (dark; docs/CODING-CLAUDE-ACCOUNTS.md). */
     readonly claudeAccounts: ClaudeAccounts;
+    /** Each person's coding accounts of every provider: Claude accounts and Codex (ChatGPT) connections. */
+    readonly accounts: CodingAccounts;
     private config: CodingConfig;
     private ownership: RuntimeOwnershipShape;
     private followers = new Map<string, Promise<RunRecord | undefined>>();
@@ -313,6 +316,14 @@ export class CodingSessions implements SessionsShape {
                     ),
             now: this.now,
             log: (line) => parts.host.log(line),
+        });
+        this.accounts = new CodingAccounts({
+            claude: this.claudeAccounts,
+            inference: parts.inference,
+            sessions: this.sessions,
+            claudeOn: () => this.subscriptionOn,
+            personalPlansOn: () => parts.gateway.model.options.personalPlans(),
+            now: this.now,
         });
         registerCodingApprovals(parts, (request) => this.startFromApproval(request));
         registerCodingRuntimeApprovals(parts);
@@ -519,6 +530,75 @@ export class CodingSessions implements SessionsShape {
         throw new CodingRefusal('conversation_gone', GRANT_WORDS.conversation_gone!);
     }
 
+    /** An account refusal (`CodingAccountError`) as the socio's refusal, keeping its code. */
+    private accountRefusal(error: unknown): never {
+        if (error instanceof CodingAccountError) {
+            throw new CodingRefusal('resource_denied', error.message, error.code);
+        }
+        throw error;
+    }
+
+    /**
+     * `coding_start`'s `account`: a Codex account (`codex:<id>`) sets the
+     * person's ChatGPT plan, that connection and (unless named) the Codex
+     * harness; a Claude account sets the subscription model and that
+     * account. A model or `claudeAccount` that says otherwise is refused.
+     */
+    private async accountInput<
+        T extends { account?: string; model?: string; harness?: string; claudeAccount?: string },
+    >(personId: string, conversationId: string, input: T): Promise<{ input: T; codexConnection?: string }> {
+        const account = input.account!.trim();
+        const conflict = (message: string): never => {
+            throw new CodingRefusal('resource_denied', message, 'coding.account_conflict');
+        };
+        if (!ACCOUNT_REF.test(account)) {
+            throw new CodingRefusal(
+                'resource_denied',
+                `No coding account "${inertText(account, { max: 70, lines: false })}" for this person.`,
+                'coding.account_not_found',
+            );
+        }
+        const connection = codexConnectionOf(account);
+        if (connection !== undefined) {
+            if (input.claudeAccount !== undefined) {
+                conflict('A Codex account and a Claude account can’t both run one session: name one.');
+            }
+            const model = input.model?.trim();
+            if (model !== undefined && model !== `byo:${CODEX_KIND}`) {
+                conflict(
+                    `A Codex account runs on the person’s ChatGPT plan: leave the model out, or use byo:${CODEX_KIND}.`,
+                );
+            }
+            const off = await this.accounts.codexOff();
+            if (off) {
+                throw new CodingRefusal('resource_denied', off.message, off.code);
+            }
+            const chosen = await this.accounts
+                .chooseCodex(personId, conversationId, connection)
+                .catch((error: unknown) => this.accountRefusal(error));
+            return {
+                input: { ...input, model: `byo:${CODEX_KIND}`, harness: input.harness || 'codex' },
+                codexConnection: chosen,
+            };
+        }
+        if (input.claudeAccount !== undefined && input.claudeAccount !== account) {
+            conflict('Name the Claude account once: as account or as claudeAccount.');
+        }
+        if (input.model !== undefined && subscriptionModel(input.model) === undefined) {
+            conflict(
+                'A Claude account runs Claude Code on the person’s subscription: leave the model out, or use subscription:claude.',
+            );
+        }
+        if (!this.subscriptionOn) {
+            throw new CodingRefusal(
+                'resource_denied',
+                'Coding on a person’s own Claude subscription isn’t turned on here.',
+                'coding.subscription_off',
+            );
+        }
+        return { input: { ...input, model: input.model ?? 'subscription:claude', claudeAccount: account } };
+    }
+
     /** A listed repository the person may use, or a refusal. */
     private async repository(personId: string, name: string) {
         const gateway = this.parts.gateway.git;
@@ -559,6 +639,13 @@ export class CodingSessions implements SessionsShape {
              * lead sets it); left out, Socio chooses (`ClaudeAccounts.choose`).
              */
             claudeAccount?: string;
+            /**
+             * The coding account it runs on (`/api/coding/accounts`): a
+             * Claude account's id, or `codex:<id>` for one of the person's
+             * Codex accounts (ChatGPT connections). Left out, the model and
+             * Socio's choice of account apply.
+             */
+            account?: string;
         },
     ): Promise<Record<string, unknown>> {
         const { actors, approvals, workspace } = this.parts;
@@ -569,6 +656,12 @@ export class CodingSessions implements SessionsShape {
         }
         if (!this.configured) {
             throw new CodingRefusal('audience_unavailable', 'Coding sessions aren’t set up on this server.');
+        }
+        // A named account sets its provider's model: a Codex account runs on
+        // the person's ChatGPT plan, a Claude account on their subscription.
+        let codexConnection: string | undefined;
+        if (input.account !== undefined) {
+            ({ input, codexConnection } = await this.accountInput(personId, turn.threadId, input));
         }
         // A subscription session (dark): Claude Code on the person's own
         // Claude subscription, never through the model gateway.
@@ -618,9 +711,23 @@ export class CodingSessions implements SessionsShape {
                 `Pushing isn’t allowed on ${listed.repository}; start a read-only session (push: false).`,
             );
         }
+        // The person's ChatGPT plan without a named account: the account
+        // that last served this conversation, else the least recently used.
+        if (!subscription && codexConnection === undefined && input.model?.trim() === `byo:${CODEX_KIND}`) {
+            codexConnection = await this.accounts
+                .chooseCodex(personId, turn.threadId)
+                .catch((error: unknown) => this.accountRefusal(error));
+        }
         const model = subscription
             ? this.subscriptionChoice(subscriptionAlias)
-            : await this.resolveModel(personId, conversationKind, listed.repository, input.model, harness);
+            : await this.resolveModel(
+                  personId,
+                  conversationKind,
+                  listed.repository,
+                  input.model,
+                  harness,
+                  codexConnection,
+              );
         const minutes = Math.min(
             CODING_SESSION_MINUTES.max,
             Math.max(CODING_SESSION_MINUTES.min, Math.round(input.minutes ?? CODING_SESSION_MINUTES.default)),
@@ -676,7 +783,11 @@ export class CodingSessions implements SessionsShape {
                 payload.repository === listed.repository &&
                 payload.conversationId === turn.threadId &&
                 (payload.harness ?? DEFAULT_HARNESS) === harness.id &&
-                !!payload.subscription === subscription,
+                !!payload.subscription === subscription &&
+                (payload.plan === undefined ||
+                    (payload.planConnection ?? DEFAULT_PLAN_CONNECTION) ===
+                        (model.planConnection ?? DEFAULT_PLAN_CONNECTION)) &&
+                (!subscription || payload.claudeAccount === undefined || payload.claudeAccount === claudeAccount),
         );
         if (waiting) {
             return waiting as unknown as Record<string, unknown>;
@@ -795,10 +906,11 @@ export class CodingSessions implements SessionsShape {
         repository: string,
         key: string | undefined,
         harness: { id: string; label: string; personalPlans: boolean },
+        connectionId?: string,
     ) {
         const trimmed = key?.trim();
         if (trimmed && trimmed.startsWith('byo:')) {
-            return this.byoModel(personId, conversationKind, trimmed.slice(4), harness);
+            return this.byoModel(personId, conversationKind, trimmed.slice(4), harness, connectionId);
         }
         // `shared:<id>` or a bare listed-model id → the curated path.
         const sharedId = trimmed?.startsWith('shared:') ? trimmed.slice(7) : trimmed;

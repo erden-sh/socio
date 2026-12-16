@@ -413,6 +413,8 @@ export interface InferenceShape extends InferenceResolver {
     connectionUsage(userId: string, kindId: string, connectionId: string): Promise<AccountUsage | undefined>;
     /** The operators' view of the backends and kinds (`GET /api/inference`). */
     operatorState(): Promise<OperatorInferenceState>;
+    /** Whether the operator allows people to connect this kind (Settings → Platform). */
+    byoKindAllowed(kindId: string): Promise<boolean>;
     /** A person's connections of a kind, oldest first; registered kinds only. */
     connections(userId: string, kindId: string): Promise<ByoConnectionView[]>;
     /**

@@ -33,5 +33,14 @@
     "claude_sign_in_code_rejected": "Claude didn’t accept that code. Start the sign-in again and paste the newest code.",
     "claude_sign_in_canceled": "The sign-in was canceled.",
     "claude_sign_in_unavailable": "The sign-in couldn’t start here; try again later.",
-    "claude_sign_in_failed": "The sign-in didn’t finish. Start it again."
+    "claude_sign_in_failed": "The sign-in didn’t finish. Start it again.",
+    "account_not_found": "No such coding account.",
+    "personal_plans_off": "Codex accounts need Settings → Coding → Personal plans turned on.",
+    "account_provider_invalid": "Say which provider: claude or codex.",
+    "account_in_use": "A coding session runs on this account: end it first.",
+    "account_sign_in_failed": "The sign-in didn’t finish; start again.",
+    "account_sign_in_not_found": "No such sign-in.",
+    "account_sign_in_no_code": "A Codex sign-in takes its code on ChatGPT’s page, not here.",
+    "account_signed_out": "This Codex account isn’t signed in: sign it in first.",
+    "account_conflict": "The session’s account and model don’t match: name one account, and leave the model out or name that account’s."
 }

@@ -210,7 +210,7 @@ const GUARD_USES: Record<string, number> = {
     'src/server/auth/contract.ts': 2,
     'src/server/bundle/routes.ts': 3,
     'src/server/cloud/routes.ts': 3,
-    'src/server/coding/routes.ts': 7,
+    'src/server/coding/routes.ts': 8,
     'src/server/composition/http/backup.ts': 4,
     'src/server/composition/http/settings.ts': 2,
     'src/server/computers/computer-routes.ts': 2,

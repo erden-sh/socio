@@ -910,6 +910,9 @@ export class InferenceService implements InferenceShape {
         return (await this.userState(userId)).kinds.find((kind) => kind.id === kindId);
     }
     /** An allowed kind, or the 404 a person's call answers. */
+    async byoKindAllowed(kindId: string) {
+        return (await this.allowedKinds()).some((entry) => entry.id === kindId);
+    }
     private async allowedKind(kindId: string) {
         const kind = (await this.allowedKinds()).find((entry) => entry.id === kindId);
         if (!kind) {

@@ -58,3 +58,62 @@ The one-shot adapters for Codex, Claude Code, Gemini CLI and Grok Build stay unt
 - **Each agent needs a model whose backend speaks its API.** The gateway forwards each API unchanged to the listed model's backend: Chat Completions for OpenCode, Responses for Codex and Grok Build (xAI's API speaks it), Messages for Claude Code (Anthropic, or a compatible proxy), the Gemini API for Gemini CLI (Google's, its base URL ending in `/v1beta`, or a compatible proxy). Settings → Coding doesn't record which APIs a backend speaks, so a mismatch shows only as the backend's error in the run.
 - **Turning a harness off:** `CODING_HARNESSES_DISABLED` lists harness ids, separated by commas (empty by default; for example `codex,claude-code` or `gemini-cli,grok`). A listed harness starts no new session: the socio is told it's turned off on this server, and a card approved after the switch starts nothing. Sessions already running carry on until they end. A malformed list stops the server at start.
 - What is recorded: in the access audit (Operations → Socio access), each session's request, approval, grant, sandbox open and close, credentials, revocation, pushes, pull requests and the first refused host; in the gateway's usage, token counts per request. Never prompts, diffs, file contents or tokens. The agent's last message and progress lines are kept with the run for the session card and forgotten after the workspace retention.
+
+## Coding accounts (`/api/coding/accounts`)
+
+A person's accounts for coding sessions, of every provider, in one list. The factory's lead reads it to choose an account for each session.
+
+- **Claude** accounts are the person's Claude subscription accounts ([CODING-CLAUDE-ACCOUNTS.md](CODING-CLAUDE-ACCOUNTS.md)). They are listed as `/api/coding/claude-accounts` has them, plus `provider: 'claude'`, with the same bare ids (`default`, `ca_…`). Those routes stay as they are.
+- **Codex** accounts are the person's ChatGPT connections (`byo-chatgpt`), held by Socio's server like the one under Account → Inference, which is the Codex account `codex:default`. Their ids are `codex:<connection>`. The token never leaves the server. An entry carries the person's label, never an email, an account id or a token.
+
+Who may call: the person's own session, or a service plugin with its identity token, `x-cb-plugin-proof` and the person's `x-cb-obo` (person-direct, [PLUGINS.md](PLUGINS.md) "Person-direct routes"). Each person sees only their own accounts. Anyone else's is the 404 of one that doesn't exist (`coding.account_not_found`).
+
+Switches: the `coding-sessions` flag for the person.
+
+- Claude accounts show while `CODING_CLAUDE_SUBSCRIPTION` is on.
+- Codex accounts show while Settings → Coding → Personal plans is on and Settings → Platform allows ChatGPT plans.
+- With neither on, every route answers 404 with the code of the missing switch. A provider's own routes answer its switch's 404: `coding.subscription_off`, `coding.personal_plans_off` or `inference.kind_not_allowed`.
+
+| Method and path                                         | Body                  | Answer                                                                                                                                         |
+| ------------------------------------------------------- | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/coding/accounts`                              |                       | 200 `{ accounts: CodingAccount[] }`: Claude first, then Codex                                                                                  |
+| `POST /api/coding/accounts`                             | `{ provider, label }` | 201 `CodingAccount`, signed out                                                                                                                |
+| `GET /api/coding/accounts/:id`                          |                       | 200 `CodingAccount`                                                                                                                            |
+| `PATCH /api/coding/accounts/:id`                        | `{ label }`           | 200 `CodingAccount`                                                                                                                            |
+| `DELETE /api/coding/accounts/:id`                       |                       | 200; 409 `coding.account_in_use` while a session runs on it. A Codex account's refresh token is revoked first                                  |
+| `POST /api/coding/accounts/:id/sign-in`                 |                       | 202 Claude `{ attemptId }`; Codex `{ attemptId, provider, state: 'awaiting-code', userCode, url, expiresAt }`                                  |
+| `GET /api/coding/accounts/:id/sign-in/:attemptId`       |                       | 200 the attempt: Claude's `SignInView`, or Codex `awaiting-code`, `signed-in` (with `account`), `failed` or `expired`                          |
+| `POST /api/coding/accounts/:id/sign-in/:attemptId/code` | `{ code }`            | Claude only; 409 `coding.account_sign_in_no_code` for Codex, whose code is entered on ChatGPT's page                                           |
+| `DELETE /api/coding/accounts/:id/sign-in/:attemptId`    |                       | 200 `{ canceled: true }`                                                                                                                       |
+| `POST /api/coding/accounts/:id/check`                   |                       | 200 `CodingAccount` (Claude: its status read in its volume)                                                                                    |
+| `POST /api/coding/accounts/:id/usage`                   |                       | 200 `{ usage }`: Codex read live from ChatGPT at most once a minute per account, within it the last reading; Claude its sessions' last reading |
+
+```ts
+type CodingAccount = (ClaudeAccount & { provider: 'claude' }) | CodexAccount;
+interface CodexAccount {
+    id: string; // `codex:<connection>`
+    provider: 'codex';
+    label: string;
+    createdAt: string;
+    status: 'signed-in' | 'signed-out' | 'needs-sign-in';
+    plan?: string; // ChatGPT's plan name, such as Plus
+    usage: AccountUsage | null; // the latest reading, from a model call or a live read
+    lastSession: { sessionId: string; conversationId: string; at: string } | null;
+}
+interface AccountUsage {
+    observedAt: string;
+    status: 'ok' | 'limited';
+    windows: { kind: string; usedFraction: number; windowMinutes?: number; resetsAt?: string }[];
+    credits?: { hasCredits: boolean; unlimited: boolean; balance?: string };
+    source: 'response' | 'live';
+}
+```
+
+A Codex sign-in is ChatGPT's device code: the page shows `userCode` and links to `url`. The person enters the code there, and polling the attempt (every 2 seconds is enough) moves it to `signed-in`. A device code lasts 15 minutes. ChatGPT marks device-code sign-in as beta, and a workspace's admin must allow it.
+
+**`coding_start` `account`.** A socio names the account by its id.
+
+- A Codex account (`codex:<id>`) runs the person's ChatGPT plan on that connection, with the Codex harness unless another is named (OpenCode also runs on a plan).
+- A Claude account runs Claude Code on that subscription. It is the same as `claudeAccount`, which stays.
+- A model of another provider, or two different accounts, is refused with `coding.account_conflict`. An account that isn't signed in is refused with `coding.account_signed_out`.
+- Left out, the model decides. On `byo:byo-chatgpt`, Socio picks the signed-in Codex account that last served the conversation, then the one used least recently. A refusal to the socio now carries its `code` beside `error`.
