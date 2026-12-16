@@ -351,7 +351,20 @@ export type PluginToHostMessage =
      * /api/dashboards/plugins/:id/query`'s, which the host sends on the
      * person's session. `id` names it in the answer, a `result` or an `error`.
      */
-    | { v: 1; source: 'socio-plugin'; type: 'query'; id: string; body: Record<string, unknown> };
+    | { v: 1; source: 'socio-plugin'; type: 'query'; id: string; body: Record<string, unknown> }
+    /**
+     * Asks the workspace to show one of its own settings pages
+     * (`PLUGIN_SETTINGS_PATHS`) in the same tab, for a person who may open it.
+     */
+    | { v: 1; source: 'socio-plugin'; type: 'open-settings'; path: PluginSettingsPath };
+
+/**
+ * The workspace settings pages a plugin page may send the person to
+ * (`open-settings`), in the same tab: a fixed list of workspace-relative
+ * paths, each still shown only to a person allowed to open it.
+ */
+export const PLUGIN_SETTINGS_PATHS = ['/settings/coding', '/settings/inference', '/settings/operator'] as const;
+export type PluginSettingsPath = (typeof PLUGIN_SETTINGS_PATHS)[number];
 
 export type HostToPluginMessage =
     | {
@@ -412,6 +425,7 @@ const PLUGIN_TO_HOST_KEYS: Record<PluginToHostMessage['type'], readonly string[]
     route: ['v', 'source', 'type', 'path', 'query', 'hash'],
     navigate: ['v', 'source', 'type', 'path', 'replace'],
     query: ['v', 'source', 'type', 'id', 'body'],
+    'open-settings': ['v', 'source', 'type', 'path'],
 };
 
 /** The longest app route (path, query and fragment together) the bridge carries (CB-446). */
@@ -687,6 +701,12 @@ export function parsePluginToHost(
         return size > PLUGIN_QUERY_MAX_BYTES
             ? undefined
             : { v: 1, source: 'socio-plugin', type: 'query', id: row.id, body };
+    }
+    if (type === 'open-settings') {
+        const path = row.path;
+        return typeof path === 'string' && (PLUGIN_SETTINGS_PATHS as readonly string[]).includes(path)
+            ? { v: 1, source: 'socio-plugin', type: 'open-settings', path: path as PluginSettingsPath }
+            : undefined;
     }
     if (type === 'resize') {
         const height = row.height;

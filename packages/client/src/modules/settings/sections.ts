@@ -141,6 +141,10 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
     },
 ];
 
+/** The settings page at a workspace path (`/settings/<id>`, or Platform's), if any. */
+export const entryAt = (path: string) =>
+    SETTINGS_GROUPS.flatMap((group) => group.entries).find((item) => item.path === path);
+
 /** The group a page is listed in (Platform's, for its own module). */
 export const groupOf = (id: SettingsEntry['id']) =>
     SETTINGS_GROUPS.find((group) => group.entries.some((item) => item.id === id))!;

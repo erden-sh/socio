@@ -130,6 +130,8 @@ function mount(
          * workspace's palette and the person's preferences as the app does.
          */
         themed?: { defaultThemeId?: string; preferences?: Record<string, unknown> };
+        /** Who is looking: their role and the feature flags on for them. */
+        person?: { role: 'admin' | 'member'; flags?: string[] };
     } = {},
 ) {
     const workspace = {
@@ -137,6 +139,9 @@ function mount(
         dots: [],
         spaces: [],
         preferences: options.themed?.preferences,
+        user: { id: 'alice', name: 'Alice', role: options.person?.role ?? 'member' },
+        flags: { on: options.person?.flags ?? [] },
+        setup: { telegram: 'not_configured' },
     } as unknown as WorkspaceState;
     const shell = {
         state: { settings: { defaultThemeId: options.themed?.defaultThemeId } } as unknown as State,
@@ -763,4 +768,54 @@ it('sends the current scheme and palette again when the frame reloads and says r
     expect(sent().slice(2)).toEqual(sent().slice(0, 2));
     document.documentElement.removeAttribute('data-theme');
     document.documentElement.classList.remove('dark', 'light');
+});
+
+const settingsMsg = (path: unknown) => ({ v: 1, source: 'socio-plugin', type: 'open-settings', path });
+
+it('goes to a listed settings page in the same tab for an admin who may open it, and nothing more', async () => {
+    mount(entry(), '/plugins/events', { person: { role: 'admin', flags: ['coding-sessions'] } });
+    await settled();
+    fromFrame(settingsMsg('/settings/coding'));
+    await settled();
+    expect(address()).toBe('/settings/coding');
+    expect(router.state.historyAction).toBe('PUSH');
+    expect(slot('elsewhere')).not.toBeNull();
+    expect(opened).toEqual([]);
+});
+
+it('takes a person only to settings pages they may open: coding and Platform are admins’, Inference everyone’s', async () => {
+    mount(entry(), '/plugins/events', { person: { role: 'member', flags: ['coding-sessions'] } });
+    await settled();
+    fromFrame(settingsMsg('/settings/coding'));
+    fromFrame(settingsMsg('/settings/operator'));
+    await settled();
+    expect(address()).toBe('/plugins/events');
+    fromFrame(settingsMsg('/settings/inference'));
+    await settled();
+    expect(address()).toBe('/settings/inference');
+});
+
+it('keeps an admin off the coding page while its flag is off for them, and lets them open Platform', async () => {
+    mount(entry(), '/plugins/events', { person: { role: 'admin' } });
+    await settled();
+    fromFrame(settingsMsg('/settings/coding'));
+    await settled();
+    expect(address()).toBe('/plugins/events');
+    fromFrame(settingsMsg('/settings/operator'));
+    await settled();
+    expect(address()).toBe('/settings/operator');
+});
+
+it('ignores a settings page off the list, or a request from another origin or window', async () => {
+    mount(entry(), '/plugins/events', { person: { role: 'admin', flags: ['coding-sessions'] } });
+    await settled();
+    for (const path of ['/settings/access', '/settings/coding?x=1', '//evil.example/settings/coding', '/elsewhere']) {
+        fromFrame(settingsMsg(path));
+    }
+    fromFrame({ ...settingsMsg('/settings/coding'), replace: true });
+    fromFrame(settingsMsg('/settings/coding'), { origin: 'https://evil.example' });
+    fromFrame(settingsMsg('/settings/coding'), { source: window });
+    await settled();
+    expect(address()).toBe('/plugins/events');
+    expect(router.state.historyAction).toBe('POP');
 });
