@@ -280,7 +280,12 @@ export interface PluginActorsShape {
         },
     ): string | undefined;
     /** A `cbob_` for one request to the plugin, for `plugin:<id>` only. */
-    mintObo(id: string, actor: { grantId: string } | { sessionHash: string }, requestId: string, ttlMs: number): string;
+    mintObo(
+        id: string,
+        actor: { grantId: string } | { sessionHash: string; scope?: 'person-direct' },
+        requestId: string,
+        ttlMs: number,
+    ): string;
     /** Holds a socio session's open response; returns its release. */
     track(grantId: string, handle: TrackedHandle): () => void;
 }

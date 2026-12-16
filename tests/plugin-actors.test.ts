@@ -388,6 +388,7 @@ async function fixture(
         workspace,
         plugins,
         app,
+        login,
         actorCall,
         oboFor,
         dot,
@@ -875,13 +876,52 @@ describe('service plugins: signed envelopes, no unsigned legacy headers', () => 
         expect(await f.plugins.serviceCaller('crm', 'cbob_v1.nope', 'GET')).toMatchObject({ ok: false, status: 403 });
     });
 
-    it('sends no envelope while the flag is off for the person', async () => {
+    it('with the flag off, gives a person’s own use a person-direct x-cb-obo that only person-direct routes take', async () => {
         const f = await fixture({ flag: false });
         const cookie = await f.signIn('bob');
         await f.app.request(`${f.crmOrigin}/deals`, { headers: { cookie } });
         const { headers } = lastSeen(f);
-        expect(headers['x-cb-actor']).toBeUndefined();
         expect(headers['x-cb-user']).toBe(f.plugins.personId('crm', 'bob'));
+        const verdict = f.sdk().verify({ method: 'GET', target: '/deals', header: headers['x-cb-actor'] as string });
+        const principal = (verdict as { principal: { obo: string; act?: unknown } }).principal;
+        // The person themself: no socio in it.
+        expect(principal.act).toBeUndefined();
+        const obo = principal.obo;
+        expect(f.platform.actors.credentials.openObo(obo, 'plugin:crm')).toBeUndefined();
+        expect(f.platform.actors.credentials.openObo(obo, 'plugin:crm', { personDirect: true })).toMatchObject({
+            scope: 'person-direct',
+            sessionHash: expect.any(String),
+        });
+        const identity = (await f.plugins.identities.issue('crm'))!;
+        const personCall = (path: string, token: string) =>
+            f.app.request(`http://localhost:4310${path}`, {
+                headers: {
+                    authorization: `Bearer ${identity.token}`,
+                    'x-cb-plugin-proof': pluginProof(RUNTIME, 'crm'),
+                    'x-cb-obo': token,
+                },
+            });
+        // The accounts route answers the plugin as it answers the person's own session.
+        const own = await f.app.request('http://localhost:4310/api/coding/claude-accounts', {
+            headers: { cookie: await f.login('bob') },
+        });
+        const direct = await personCall('/api/coding/claude-accounts', obo);
+        expect([401, 403]).not.toContain(direct.status);
+        expect(direct.status).toBe(own.status);
+        expect(await direct.text()).toBe(await own.text());
+        // Any other route refuses it: the plugin's data routes (with either bearer), its actor routes.
+        expect((await f.callback('GET', obo)).status).toBe(403);
+        expect((await personCall('/api/plugins/crm/data/state', obo)).status).toBe(403);
+        expect((await f.actorCall('/continuations', { minutes: 5 }, { obo })).status).toBe(403);
+        expect(await f.plugins.serviceCaller('crm', obo, 'GET')).toMatchObject({ ok: false, status: 403 });
+        // A socio's call is still refused while the flag is off.
+        const g = await f.grant('crm', ['app:read']);
+        const socio = await personCall('/api/coding/claude-accounts', f.oboFor(g.id));
+        expect(socio.status).toBe(403);
+        expect(await f.plugins.serviceCaller('crm', f.oboFor(g.id), 'GET', { personDirect: true })).toMatchObject({
+            ok: false,
+            status: 403,
+        });
     });
 
     it('the ingress passes a plugin no unsigned identity header, and none under a wrong signature', async () => {

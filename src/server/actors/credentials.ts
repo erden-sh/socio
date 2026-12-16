@@ -311,11 +311,15 @@ export class ActorCredentials implements ActorCredentialsShape {
         if (!!input.grantId === !!input.sessionHash) {
             throw new Error('A cbob_ names exactly one of a grant or a session.');
         }
+        if (input.scope && !input.sessionHash) {
+            throw new Error('Only a person’s own cbob_ is person-direct.');
+        }
         const issuedAt = this.now();
         const claims = {
             v: 1,
             a: input.appId,
             ...(input.grantId ? { g: input.grantId } : { s: input.sessionHash }),
+            ...(input.scope ? { d: input.scope } : {}),
             r: input.requestId,
             i: issuedAt,
             e: issuedAt + Math.max(0, input.ttlMs) + OBO_GRACE_MS,
@@ -331,9 +335,10 @@ export class ActorCredentials implements ActorCredentialsShape {
      * A request-bound `cbob_`'s claims, when it opens under this instance's
      * key, is unexpired and is for `appId`. The caller then reads the grant
      * (`authorize`) or app session row it names: the token carries no
-     * authority the row doesn't.
+     * authority the row doesn't. A `person-direct` one opens only for a
+     * caller that opts in (`personDirect`); every other route refuses it.
      */
-    openObo(token: string | undefined, appId: string): OboClaims | undefined {
+    openObo(token: string | undefined, appId: string, options: { personDirect?: boolean } = {}): OboClaims | undefined {
         const match = OBO_SEALED.exec(token ?? '');
         if (!match) {
             return undefined;
@@ -354,6 +359,7 @@ export class ActorCredentials implements ActorCredentialsShape {
                 a?: unknown;
                 g?: unknown;
                 s?: unknown;
+                d?: unknown;
                 r?: unknown;
                 i?: unknown;
                 e?: unknown;
@@ -365,13 +371,15 @@ export class ActorCredentials implements ActorCredentialsShape {
                 typeof claims.i !== 'number' ||
                 typeof claims.e !== 'number' ||
                 claims.e <= this.now() ||
-                (typeof claims.g === 'string') === (typeof claims.s === 'string')
+                (typeof claims.g === 'string') === (typeof claims.s === 'string') ||
+                (claims.d !== undefined && (claims.d !== 'person-direct' || !options.personDirect))
             ) {
                 return undefined;
             }
             return {
                 appId: claims.a,
                 ...(typeof claims.g === 'string' ? { grantId: claims.g } : { sessionHash: claims.s as string }),
+                ...(claims.d === 'person-direct' ? { scope: 'person-direct' as const } : {}),
                 requestId: claims.r,
                 issuedAt: claims.i,
                 expiresAt: claims.e,

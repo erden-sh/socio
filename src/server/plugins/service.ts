@@ -1755,7 +1755,7 @@ export class PluginService implements PluginsShape, PluginHostShape {
      * else the first admin, as before; a plugin that declares the socio
      * contract may only read that way.
      */
-    async serviceCaller(id: string, obo: string | undefined, method: string) {
+    async serviceCaller(id: string, obo: string | undefined, method: string, options: { personDirect?: boolean } = {}) {
         const row = this.get(id)!;
         const actors = this.actorAccess;
         if (obo) {
@@ -1767,7 +1767,7 @@ export class PluginService implements PluginsShape, PluginHostShape {
                     code: 'plugins.access_revoked' as const,
                 };
             }
-            return actors.caller(row, obo, method, (hash) => this.sessionByHash(id, hash));
+            return actors.caller(row, obo, method, (hash) => this.sessionByHash(id, hash), options);
         }
         if (actors?.backgroundRefused(row, method)) {
             return {
@@ -2055,7 +2055,11 @@ export class PluginService implements PluginsShape, PluginHostShape {
      * who they are, signed with the plugin's proof (`person.ts`). While
      * `socio-actor-access` is on for them (CB-232), also the actor
      * envelope (`x-cb-actor`, `aud: plugin:<id>`) with an on-behalf-of token
-     * bound to their plugin session, for `request` only.
+     * bound to their plugin session, for `request` only. While it is off,
+     * the person still gets the envelope, with a `person-direct` token that
+     * only routes opting into person-direct plugin calls take
+     * (`/api/coding/claude-accounts`): their own use of the page, never a
+     * socio's.
      */
     async personHeaders(id: string, userId: string, request?: { method: string; target: string; sessionHash: string }) {
         const row = this.get(id);
@@ -2067,13 +2071,15 @@ export class PluginService implements PluginsShape, PluginHostShape {
         const timeZone = await this.timeZoneOf(userId);
         headers[PLUGIN_TIME_ZONE_HEADER] = timeZone;
         const actors = this.actorAccess;
-        if (request && actors?.featureOn(userId)) {
+        if (request && actors) {
             const envelope = actors.envelope(row, {
                 personId: userId,
                 sessionRef: request.sessionHash,
                 obo: actors.mintObo(
                     id,
-                    { sessionHash: request.sessionHash },
+                    actors.featureOn(userId)
+                        ? { sessionHash: request.sessionHash }
+                        : { sessionHash: request.sessionHash, scope: 'person-direct' },
                     randomBytes(16).toString('base64url'),
                     this.options.settings?.timeoutMs ?? 60_000,
                 ),
