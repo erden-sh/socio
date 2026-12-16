@@ -29,7 +29,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
-### Summary
+## v0.67.0 (2026-12-16)
 
 Signing in to a Claude account for coding now shows its link in about a second instead of up to half a minute. This only applies where an operator has turned on subscription coding.
 
