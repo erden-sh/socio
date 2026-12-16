@@ -966,8 +966,14 @@ export class InferenceService implements InferenceShape {
             await this.store.endRemoval(userId, kindId, connectionId).catch(() => {});
         }
     }
-    async connectionRemoving(userId: string, kindId: string, connectionId: string) {
-        return (await this.store.connectionClaim(userId, kindId, connectionId)).removingUntil > this.clock();
+    async connectionLifecycle(userId: string, kindId: string, connectionId: string) {
+        const claim = await this.store.connectionClaim(userId, kindId, connectionId);
+        const stored = await this.store.connection(userId, kindId, connectionId);
+        return {
+            exists: !!stored,
+            generation: claim.generation,
+            removing: claim.removingUntil > this.clock(),
+        };
     }
     private async removeConnection(userId: string, kindId: string, connectionId: string) {
         const kind = this.kinds.get(kindId);

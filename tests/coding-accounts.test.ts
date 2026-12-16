@@ -427,6 +427,34 @@ it('refuses a start on an account whose removal is under way, and the removal fi
     expect(await alice('GET', `/${work}`)).toMatchObject({ status: 404 });
 });
 
+it('refuses a start whose account was removed, all the way through, between its plan check and its session', async () => {
+    const world = await setup();
+    const alice = as(world, 'alice');
+    const work = (await alice('POST', '', { provider: 'codex', label: 'Work' })).body!.id as string;
+    await signIn(alice, work);
+    const asked = await world.tool('coding_start')({ repository: REPO, task: 'Fix it', account: work });
+    expect(asked).toMatchObject({ status: 'pending_approval' });
+    // The approval's plan check passes; then the whole removal runs (its
+    // in-use check finds no session yet) before the session's row is made.
+    const inference = world.platform.inference;
+    const planFor = inference.personalCodingPlanFor.bind(inference);
+    let removal: Awaited<ReturnType<typeof alice>> | undefined;
+    vi.spyOn(inference, 'personalCodingPlanFor').mockImplementationOnce(async (...args) => {
+        const plan = await planFor(...args);
+        removal = await alice('DELETE', `/${work}`);
+        return plan;
+    });
+    const approval = (asked.approval as { id: string }).id;
+    const decided = await world.platform.approvals.decide(approval, 'alice', true).catch((error: unknown) => error);
+    expect(removal).toMatchObject({ status: 200, body: { deleted: true } });
+    expect(await alice('GET', `/${work}`)).toMatchObject({ status: 404 });
+    // No sandbox, grant or live session on the removed account.
+    const sessions = world.service.sessions.ofPerson('alice', 5).filter((session) => session.approvalId === approval);
+    expect(sessions.filter((session) => session.state !== 'ended')).toEqual([]);
+    expect(sessions.every((session) => session.grantId === null)).toBe(true);
+    expect(JSON.stringify(decided ?? null) + String(decided)).not.toContain('started on');
+});
+
 it('keeps nothing of a sign-in that finishes on another runtime after its account was removed, default included', async () => {
     const world = await setup({ runtimes: 2 });
     const other = world.other!;

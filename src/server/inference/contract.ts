@@ -371,6 +371,13 @@ export interface InferenceStoreShape {
 
 // ── Inference ────────────────────────────────────────────────────────────
 
+/** A connection's lifecycle across runtimes (`InferenceShape.connectionLifecycle`). */
+export interface ConnectionLifecycle {
+    exists: boolean;
+    generation: number;
+    removing: boolean;
+}
+
 /**
  * The inference registry, as the composition, the server entry and other
  * folders call it (`InferenceService`): per-turn resolution, the shared
@@ -448,8 +455,13 @@ export interface InferenceShape extends InferenceResolver {
         connectionId?: string,
         options?: { check?: () => void | Promise<void> },
     ): Promise<boolean>;
-    /** Whether a connection's removal is under way (a session start on it is refused). */
-    connectionRemoving(userId: string, kindId: string, connectionId: string): Promise<boolean>;
+    /**
+     * A connection's lifecycle across runtimes: whether it is stored, its
+     * generation (moved on by each removal) and whether a removal is under
+     * way. A session start reads it before its plan check and again once its
+     * row is made, and goes ahead only if nothing changed.
+     */
+    connectionLifecycle(userId: string, kindId: string, connectionId: string): Promise<ConnectionLifecycle>;
     /** Deletes every connection of a removed user. */
     forgetUser(userId: string): Promise<void>;
     /** How many connections `forgetUser` would delete (CB-360's deactivation preview). */

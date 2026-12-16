@@ -31,7 +31,7 @@ import { inertText } from '@socio/shared/text/inert-text';
 
 import type { GrantRecord } from '../actors/contract.js';
 import type { ApprovalRecord } from '../approvals/contract.js';
-import { DEFAULT_CONNECTION as DEFAULT_PLAN_CONNECTION } from '../inference/contract.js';
+import { DEFAULT_CONNECTION as DEFAULT_PLAN_CONNECTION, type ConnectionLifecycle } from '../inference/contract.js';
 import type { RuntimeOwnershipShape } from '../runtime/contract.js';
 
 import { ACCOUNT_REF, CODEX_KIND, CodingAccountError, CodingAccounts, codexConnectionOf } from './accounts.js';
@@ -137,7 +137,13 @@ export function codingConfigFromEnv(
 }
 
 /** A refusal the socio is told in words, with its audit reason. */
-const ACCOUNT_REMOVING = 'This account is being removed: start the session on another account.';
+/** A start on a personal plan's account that was removed, or is being removed, meanwhile. */
+const accountRemoved = () =>
+    new CodingAccountError(
+        409,
+        'This account was removed, or is being removed: start the session on another account.',
+        'coding.account_removed',
+    );
 
 /**
  * What a start runs on, for matching a pending approval: the shared models,
@@ -1205,12 +1211,23 @@ export class CodingSessions implements SessionsShape {
         // person's own plan, still allowed and still theirs.
         let modelHost: string | null = null;
         let modelLabel: string;
+        let planLifecycle: ConnectionLifecycle | undefined;
         if (payload.subscription) {
             // The person's own subscription: no gateway model to check.
             modelLabel = payload.modelLabel;
         } else if (payload.plan) {
             if (!this.parts.gateway.model.options.personalPlans()) {
                 throw new Error('Personal plans aren’t allowed for coding any more.');
+            }
+            // The connection's lifecycle before the plan check, compared
+            // once the session's row is made.
+            planLifecycle = await this.parts.inference.connectionLifecycle(
+                personId,
+                payload.plan,
+                payload.planConnection ?? DEFAULT_PLAN_CONNECTION,
+            );
+            if (!planLifecycle.exists || planLifecycle.removing) {
+                throw accountRemoved();
             }
             // The "private chat only" limit is lifted (per-user providers): a
             // session may run on the person's own plan in a room too.
@@ -1361,18 +1378,20 @@ export class CodingSessions implements SessionsShape {
             throw new Error('No free session branch name; try again.');
         }
         let session: SessionRecord = created;
-        // A personal plan's account being removed takes no new session. The
-        // row is made first, so a removal that claimed later counts it as in
-        // use; one that claimed earlier is seen here (inference's claim,
-        // shared by every runtime).
-        if (
-            payload.plan &&
-            (await this.parts.inference
-                .connectionRemoving(personId, payload.plan, payload.planConnection ?? DEFAULT_PLAN_CONNECTION)
-                .catch(() => true))
-        ) {
-            await this.end(session.id, 'start_failed', 'system', { revoke: false });
-            throw new Error(ACCOUNT_REMOVING);
+        // A personal plan's account removed or being removed takes no new
+        // session. Its lifecycle (inference's claim, shared by every runtime)
+        // was read before the plan check; read again now that the row is
+        // made, it must be unchanged: a removal that claimed after this row
+        // counts it as in use, and one that claimed before (finished or not)
+        // shows here as gone, a moved generation, or under way.
+        if (planLifecycle) {
+            const now = await this.parts.inference
+                .connectionLifecycle(personId, payload.plan!, payload.planConnection ?? DEFAULT_PLAN_CONNECTION)
+                .catch(() => undefined);
+            if (!now?.exists || now.removing || now.generation !== planLifecycle.generation) {
+                await this.end(session.id, 'start_failed', 'system', { revoke: false });
+                throw accountRemoved();
+            }
         }
 
         let grant: GrantRecord;

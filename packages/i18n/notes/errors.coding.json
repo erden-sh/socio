@@ -42,5 +42,6 @@
     "account_sign_in_not_found": "A person asked about a sign-in of one of their coding accounts that doesn't exist or already ended.",
     "account_sign_in_no_code": "Codex accounts sign in by entering a code on ChatGPT's own page, so this app doesn't take a code for them (Claude accounts do).",
     "account_signed_out": "A coding session was asked to run on one of the person's Codex accounts that isn't signed in.",
-    "account_conflict": "A coding session was asked to run on one account but with another provider's model, or with two different accounts."
+    "account_conflict": "A coding session was asked to run on one account but with another provider's model, or with two different accounts.",
+    "account_removed": "A coding session was approved on one of the person's Codex accounts, but the account was removed (or its removal began) before the session started; nothing was started."
 }

@@ -5211,6 +5211,7 @@ export interface EnglishResources {
         account_sign_in_no_code: 'A Codex sign-in takes its code on ChatGPT’s page, not here.';
         account_signed_out: 'This Codex account isn’t signed in: sign it in first.';
         account_conflict: 'The session’s account and model don’t match: name one account, and leave the model out or name that account’s.';
+        account_removed: 'This account was removed, or is being removed: start the session on another account.';
     };
     'errors.common': {
         already_left: 'You have already left this workspace.';
