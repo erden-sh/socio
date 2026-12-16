@@ -31,6 +31,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ### Changed
 
+- **Chat turns on a person's own ChatGPT plan refresh its sign-in under the connection's refresh lease,** as coding sessions and usage reads do, so two servers never spend the same single-use refresh token.
 - **A plan session's model calls use the connection its grant names, and Socio keeps each ChatGPT connection's latest rate limits** (from the answers' headers, or from a live read at most once a minute), for choosing a Codex account in coding (next release).
 
 ### Upgrading

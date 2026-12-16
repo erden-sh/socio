@@ -486,6 +486,55 @@ it('persists a rotated refresh token before the turn uses it', async () => {
     expect(fake.state.refreshCount).toBe(1);
 });
 
+it('refreshes once across runtimes: a turn waits for the lease another runtime holds and uses its rotation', async () => {
+    const f = await fixture();
+    // A short-lived first token: the next turn has to refresh it.
+    fake.state.accessTtl = 60;
+    await allowAndConnect(f);
+    fake.state.accessTtl = 3600;
+    const inference = f.platform.inference;
+    const before = readBlob((await inference.store.connection('bob', CHATGPT_KIND))!.credentials)!.credentials!;
+    fake.state.refreshDelayMs = 300;
+    fake.state.replies.push(textReply('Fresh.'));
+    // Another runtime (another process: no shared memory) refreshes the
+    // connection under its lease, as its own turn would.
+    const now = Date.now();
+    expect(
+        (await inference.store.tryLeaseRefresh('bob', CHATGPT_KIND, 'default', 'other-runtime', now + 10_000, now))
+            .acquired,
+    ).toBe(true);
+    const theirs = realFetch(`${fake.endpoints.issuer}/oauth/token`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ grant_type: 'refresh_token', refresh_token: before.refreshToken, client_id: 'test' }),
+    });
+    // Meanwhile bob's turn runs on this runtime.
+    const events = f.turn();
+    const rotated = (await (await theirs).json()) as { access_token: string; refresh_token: string };
+    await inference.store.saveConnection(
+        'bob',
+        CHATGPT_KIND,
+        {
+            version: 1,
+            credentials: {
+                ...before,
+                accessToken: rotated.access_token,
+                refreshToken: rotated.refresh_token,
+                expiresAt: Date.now() + 3_600_000,
+            },
+        },
+        { plan: 'plus' },
+    );
+    await inference.store.releaseLease('bob', CHATGPT_KIND, 'default', 'other-runtime');
+    // The turn waited for the lease and used the rotated token: one refresh in all.
+    expect(textOf(await events)).toBe('Fresh.');
+    expect(fake.state.refreshCount).toBe(1);
+    expect(responsesRequests()[0].headers.authorization).toBe(`Bearer ${rotated.access_token}`);
+    const after = readBlob((await inference.store.connection('bob', CHATGPT_KIND))!.credentials);
+    expect(after?.needsRelogin).toBeUndefined();
+    expect(after?.credentials?.refreshToken).toBe(rotated.refresh_token);
+});
+
 it('falls back to the default backend when the plan can’t serve, else says how to connect', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const f = await fixture(SHARED_CONFIG);

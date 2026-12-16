@@ -42,8 +42,7 @@ function contextOf(access: ByoConnectionAccess, { whileConnected = false, leased
             await access.save(blob, metaOf(blob), { whileConnected });
         },
         remove: () => access.remove(),
-        // Coding and usage reads refresh under the connection's lease
-        // (chat turns don't yet).
+        // Chat turns, coding and usage reads refresh under the connection's lease.
         ...(leased ? { exclusive: access.exclusive } : {}),
     };
 }
@@ -171,7 +170,7 @@ export function chatGptKind(options: ChatGptHttpOptions & { now?: () => number }
             if (!readBlob(connection.credentials)?.credentials) {
                 return undefined;
             }
-            const context = contextOf(access, { whileConnected: true });
+            const context = contextOf(access, { whileConnected: true, leased: true });
             if (!(await chatgpt.prepare(context))) {
                 return undefined;
             }

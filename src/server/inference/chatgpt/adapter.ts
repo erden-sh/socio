@@ -36,6 +36,9 @@ export interface ChatGptAdapterOptions extends ChatGptHttpOptions {
     saveCredentials: SaveCredentials;
     /** Marks the connection as needing a new sign-in. */
     markNeedsRelogin?: () => Promise<void>;
+    /** Refreshes under the connection's cross-runtime lease, reading the stored credentials under it. */
+    exclusive?: <T>(fn: () => Promise<T>) => Promise<T>;
+    reload?: () => Promise<ChatGptCredentials | undefined>;
     /** Defaults to the catalog's value for the model, else `medium`. */
     reasoningEffort?: ChatGptModel['reasoningEffort'];
     /** Defaults to the catalog's value for the model, else `low`. */
@@ -157,6 +160,8 @@ function responsesClient(options: ChatGptAdapterOptions) {
         fetch: options.fetch,
         endpoints: options.endpoints,
         markNeedsRelogin: options.markNeedsRelogin,
+        exclusive: options.exclusive,
+        reload: options.reload,
     };
     const send = (credentials: ChatGptCredentials, body: string, signal?: AbortSignal) =>
         postResponses(options, credentials, body, signal);
