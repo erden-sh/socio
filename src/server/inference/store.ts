@@ -8,6 +8,11 @@ import type { BackendTest, InferenceCapabilities, OpenAICompatibleConfig } from 
 import { DEFAULT_CONNECTION, type BackendRecord, type ByoConnection, type InferenceStoreShape } from './contract.js';
 import type { InferenceRepositories, StoredBackend, StoredConnection } from './domain/repositories.js';
 
+/**
+ * Facts a kind's save doesn't own: the person's label, the last rate-limit
+ * reading and when it was last read live. A new sign-in keeps them.
+ */
+const KEPT_META = ['label', 'usage', 'usageReadAt'] as const;
 export interface BackendFields {
     kind: string;
     label: string;
@@ -243,13 +248,19 @@ export class InferenceStore implements InferenceStoreShape {
                 if (whileConnected && !existing) {
                     return undefined;
                 }
-                const label = existing?.meta.label;
+                // The person's label and the last readings outlive a new sign-in.
+                const kept = Object.fromEntries(
+                    KEPT_META.filter((key) => existing?.meta[key] !== undefined && !(key in meta)).map((key) => [
+                        key,
+                        existing!.meta[key],
+                    ]),
+                );
                 await this.repos.connections.save({
                     userId,
                     kind,
                     connectionId,
                     credentials: sealed,
-                    meta: typeof label === 'string' && !('label' in meta) ? { ...meta, label } : meta,
+                    meta: { ...meta, ...kept },
                     createdAt: now,
                     updatedAt: now,
                 });
@@ -260,15 +271,27 @@ export class InferenceStore implements InferenceStoreShape {
     }
     /** Sets a connection's label, keeping its other facts; whether it exists. */
     labelConnection(userId: string, kind: string, connectionId: string, label: string): Promise<boolean> {
+        return this.patchConnectionMeta(userId, kind, connectionId, { label });
+    }
+    /**
+     * Merges non-secret facts into a connection's (its label, its last
+     * rate-limit reading), leaving its credentials; whether it exists.
+     */
+    patchConnectionMeta(
+        userId: string,
+        kind: string,
+        connectionId: string,
+        patch: Record<string, unknown>,
+    ): Promise<boolean> {
         return this.uow.run(
             async () => {
                 const existing = await this.repos.connections.get(userId, kind, connectionId);
                 if (!existing) {
                     return false;
                 }
-                return this.repos.connections.setMeta(userId, kind, connectionId, { ...existing.meta, label });
+                return this.repos.connections.setMeta(userId, kind, connectionId, { ...existing.meta, ...patch });
             },
-            { label: 'label inference connection' },
+            { label: 'change inference connection facts' },
         );
     }
     deleteConnection(userId: string, kind: string, connectionId = DEFAULT_CONNECTION) {

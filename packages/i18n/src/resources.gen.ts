@@ -5789,6 +5789,10 @@ export interface EnglishResources {
         connection_not_found: 'Connection not found.';
         connection_label_invalid: 'Give the connection a name of 1 to {{max}} characters.';
         connection_limit: 'You can have at most {{max}} connections of this kind.';
+        connection_signed_out: 'Sign in to this connection first.';
+        connection_needs_sign_in: 'Sign in again: the provider ended this sign-in.';
+        usage_unavailable: 'The provider didn’t report this plan’s usage; try again later.';
+        usage_not_supported: 'This kind of connection can’t report its usage.';
     };
     'errors.issues': {
         assignee_unknown: 'Choose an assignee who has signed in.';

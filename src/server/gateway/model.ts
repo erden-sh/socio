@@ -85,6 +85,8 @@ const hardCap = (maxCompletion: number) => Math.ceil(maxCompletion * 1.25) + 64;
 const AUDIENCE = 'gateway:model' as const;
 /** The Messages API version the gateway speaks to Anthropic backends. */
 const ANTHROPIC_VERSION = '2023-06-01';
+/** A plan session from before connections ran on the person's first one (`DEFAULT_CONNECTION`). */
+const DEFAULT_PLAN_CONNECTION = 'default';
 const PLAN_SIGNIN = 'Your plan’s sign-in ended: sign in again under Account → Inference, then send the prompt again.';
 
 /** A `GET …/models` answer. */
@@ -129,6 +131,14 @@ export const codingGrantResources = z
             .string()
             .regex(/^[a-z0-9-]{1,40}$/)
             .optional(),
+        /**
+         * Which of the person's connections of that plan's kind (Codex
+         * accounts); left out on grants from before, which use `default`.
+         */
+        planConnection: z
+            .string()
+            .regex(/^[A-Za-z0-9_-]{1,64}$/)
+            .optional(),
     })
     .passthrough();
 
@@ -143,6 +153,8 @@ export interface CodingSessionRef {
     modelHost?: string | null;
     /** The person's own plan, when the session runs on it. */
     plan?: string;
+    /** Which of the person's connections of the plan's kind; `default` when left out. */
+    planConnection?: string;
 }
 
 /**
@@ -169,7 +181,7 @@ export function codingSessionOf(grant: Pick<GrantRecord, 'id' | 'resources'>): C
     if (!parsed.success) {
         return undefined;
     }
-    const { session, repository, repositories, model, modelHost, plan } = parsed.data;
+    const { session, repository, repositories, model, modelHost, plan, planConnection } = parsed.data;
     const repo = normalRepository(repository ?? repositories?.[0] ?? '');
     if (!repo || !model || !CODING_MODEL_ID.test(model)) {
         return undefined;
@@ -179,12 +191,16 @@ export function codingSessionOf(grant: Pick<GrantRecord, 'id' | 'resources'>): C
     if (plan ? model !== personalModelId(plan) : model.startsWith('personal-')) {
         return undefined;
     }
+    if (planConnection && !plan) {
+        return undefined;
+    }
     return {
         sessionId: session ?? grant.id,
         repository: repo,
         model,
         ...(modelHost !== undefined ? { modelHost } : {}),
         ...(plan ? { plan } : {}),
+        ...(planConnection ? { planConnection } : {}),
     };
 }
 
@@ -368,18 +384,25 @@ export class ModelGateway implements ModelGatewayShape {
      * (a room may run on the person's plan too); the operator's
      * `personalPlans` toggle still gates all byo coding.
      */
-    private async planAvailable(grant: Pick<GrantRecord, 'personId'>, plan: string) {
+    private async planAvailable(
+        grant: Pick<GrantRecord, 'personId'>,
+        session: Pick<CodingSessionRef, 'planConnection'> & { plan: string },
+    ) {
         if (!this.options.personalPlans()) {
             return false;
         }
-        const found = await this.sources.inference.personalCodingPlanFor(grant.personId, plan);
-        return found?.kind === plan;
+        const found = await this.sources.inference.personalCodingPlanFor(
+            grant.personId,
+            session.plan,
+            session.planConnection ?? DEFAULT_PLAN_CONNECTION,
+        );
+        return found?.kind === session.plan;
     }
 
     /** The session's model is usable now: its plan, or the listed model. */
     private async sessionAvailable(grant: GrantRecord, session: CodingSessionRef) {
         if (session.plan) {
-            return this.planAvailable(grant, session.plan);
+            return this.planAvailable(grant, { ...session, plan: session.plan });
         }
         return !!(await usableFor(this.settings, session));
     }
@@ -555,10 +578,16 @@ export class ModelGateway implements ModelGatewayShape {
         grant: GrantRecord,
         session: CodingSessionRef & { plan: string },
     ): Promise<Upstream | undefined> {
-        if (!(await this.planAvailable(grant, session.plan))) {
+        if (!(await this.planAvailable(grant, session))) {
             return undefined;
         }
-        const transport = await this.sources.inference.personalCodingTransport(grant.personId, session.plan);
+        // The session's own connection, every request: never another of the
+        // person's connections of the kind, whatever the sandbox sends.
+        const transport = await this.sources.inference.personalCodingTransport(
+            grant.personId,
+            session.plan,
+            session.planConnection ?? DEFAULT_PLAN_CONNECTION,
+        );
         if (!transport) {
             return undefined;
         }
@@ -588,7 +617,7 @@ export class ModelGateway implements ModelGatewayShape {
         const { session, grant } = auth;
         let entry: { id: string; created: number } | undefined;
         if (session.plan) {
-            if (await this.planAvailable(grant, session.plan)) {
+            if (await this.planAvailable(grant, { ...session, plan: session.plan })) {
                 entry = {
                     id: session.model,
                     created: Math.floor(grant.createdAt / 1000),

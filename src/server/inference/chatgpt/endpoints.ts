@@ -61,3 +61,8 @@ export const deviceUrls = (issuer: string) => {
 export const tokenUrl = (issuer: string) => `${trimSlash(issuer)}/oauth/token`;
 export const revokeUrl = (issuer: string) => `${trimSlash(issuer)}/oauth/revoke`;
 export const responsesUrl = (codexBaseUrl: string) => `${trimSlash(codexBaseUrl)}/responses`;
+/**
+ * The live rate-limit read: `{backend-api}/wham/usage`, beside the Codex
+ * backend (`backend-client/src/client.rs`, `PathStyle::ChatGptApi`).
+ */
+export const usageUrl = (codexBaseUrl: string) => `${trimSlash(codexBaseUrl).replace(/\/codex$/, '')}/wham/usage`;

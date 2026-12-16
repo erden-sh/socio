@@ -25,6 +25,7 @@ import {
     CONNECTION_LABEL_MAX,
     DEFAULT_CONNECTION,
     MAX_CONNECTIONS_PER_KIND,
+    type AccountUsage,
     type ChatCompletionsEndpoint,
     type InferenceShape,
     type ByoCodingTransport,
@@ -52,6 +53,8 @@ import { InferenceTimings } from './timings.js';
 import { ByoError, PERSONAL_PURPOSES } from './types.js';
 
 const KIND_ID = /^[a-z][a-z0-9-]{0,39}$/;
+/** A connection's usage is read live at most this often (across runtimes). */
+export const USAGE_READ_MS = 60_000;
 
 /** The environment's model settings as seeded, compared on later boots. */
 const SEEDED_FIELDS = [
@@ -312,8 +315,9 @@ export class InferenceService implements InferenceShape {
     async personalCodingPlanFor(
         userId: string,
         kindId: string,
+        connectionId = DEFAULT_CONNECTION,
     ): Promise<{ kind: string; label: string; model: string } | undefined> {
-        const found = (await this.connected(userId)).find((entry) => entry.kind.id === kindId);
+        const found = await this.connectedOne(userId, kindId, connectionId);
         if (!found?.kind.codingTransport) {
             return undefined;
         }
@@ -324,15 +328,23 @@ export class InferenceService implements InferenceShape {
      * sign-in), or undefined when the kind isn't allowed, connected or able
      * to serve. Holds the person's credential: it stays in this process.
      */
-    async personalCodingTransport(userId: string, kindId: string): Promise<ByoCodingTransport | undefined> {
-        const found = (await this.connected(userId)).find((entry) => entry.kind.id === kindId);
+    async personalCodingTransport(
+        userId: string,
+        kindId: string,
+        connectionId = DEFAULT_CONNECTION,
+    ): Promise<ByoCodingTransport | undefined> {
+        const found = await this.connectedOne(userId, kindId, connectionId);
         if (!found?.kind.codingTransport) {
             return undefined;
         }
         try {
-            const transport = await found.kind.codingTransport(found.connection, this.access(userId, found.kind), {
-                model: await this.byoModel(found.kind),
-            });
+            const transport = await found.kind.codingTransport(
+                found.connection,
+                this.access(userId, found.kind, connectionId),
+                {
+                    model: await this.byoModel(found.kind),
+                },
+            );
             if (!transport) {
                 return undefined;
             }
@@ -425,6 +437,9 @@ export class InferenceService implements InferenceShape {
                     connectionId,
                 }),
             remove: () => this.store.deleteConnection(userId, kind.id, connectionId),
+            noteUsage: async (usage) => {
+                await this.store.patchConnectionMeta(userId, kind.id, connectionId, { usage });
+            },
         };
     }
     /** The operator's model for a kind, else its default; undefined without `models`. */
@@ -439,6 +454,27 @@ export class InferenceService implements InferenceShape {
         return kind.models.choices.some((choice) => choice.id === chosen) ? chosen : kind.models.default;
     }
     /** The user's connected, allowed kinds with their connections. */
+    /**
+     * One of a person's connections of an allowed kind, when it is signed in
+     * (`connected`) — the connection a coding session names.
+     */
+    private async connectedOne(userId: string, kindId: string, connectionId: string) {
+        const kind = (await this.allowedKinds()).find((entry) => entry.id === kindId);
+        if (!kind) {
+            return undefined;
+        }
+        const connection = await this.store.connection(userId, kind.id, connectionId);
+        if (!connection) {
+            return undefined;
+        }
+        try {
+            return kind.status(connection).state === 'connected' ? { kind, connection } : undefined;
+        } catch (error) {
+            reportFailure(`Inference status (${kind.id})`, [safeFailure(error)]);
+            return undefined;
+        }
+    }
+
     private async connected(userId: string) {
         const found: { kind: ByoKind; connection: ByoConnection }[] = [];
         for (const kind of await this.allowedKinds()) {
@@ -972,15 +1008,56 @@ export class InferenceService implements InferenceShape {
                 status = { state: 'error', detail: 'This connection has a problem.' };
             }
         }
-        const { label, plan } = entry.meta;
+        const { label, plan, usage } = entry.meta;
         return {
             connectionId: entry.connectionId,
             ...(typeof label === 'string' && label ? { label } : {}),
             status,
             ...(typeof plan === 'string' && plan ? { plan } : {}),
+            ...(usage && typeof usage === 'object' ? { usage: usage as AccountUsage } : {}),
             createdAt: entry.createdAt,
             updatedAt: entry.updatedAt,
         };
+    }
+    /**
+     * A live rate-limit read of a connection, at most once a minute per
+     * connection: the check and the claim are one unit of work on the
+     * connection's own `usageReadAt`, so two runtimes share the minute.
+     * Within it, the last reading stored (from a model call or a read).
+     */
+    async connectionUsage(userId: string, kindId: string, connectionId: string): Promise<AccountUsage | undefined> {
+        const kind = await this.allowedKind(kindId);
+        const now = this.clock();
+        const claimed = await this.uow.run(
+            async () => {
+                const entry = await this.existingConnection(userId, kindId, connectionId);
+                const last = entry.meta.usageReadAt;
+                if (typeof last === 'number' && now - last < USAGE_READ_MS && now >= last) {
+                    return { fresh: false as const, entry };
+                }
+                await this.store.patchConnectionMeta(userId, kindId, connectionId, { usageReadAt: now });
+                return { fresh: true as const, entry };
+            },
+            { label: 'claim inference usage read' },
+        );
+        const stored = (claimed.entry.meta.usage as AccountUsage | undefined) ?? undefined;
+        if (!claimed.fresh) {
+            return stored;
+        }
+        if (!kind.liveUsage) {
+            throw new ByoError('This kind of connection can’t report its usage.', 409, 'inference.usage_not_supported');
+        }
+        const connection = claimed.entry.connection;
+        if (!connection) {
+            throw new ByoError(
+                'This connection can’t be read here; sign in again.',
+                409,
+                'inference.connection_needs_sign_in',
+            );
+        }
+        const usage = await kind.liveUsage(connection, this.access(userId, kind, connectionId));
+        await this.store.patchConnectionMeta(userId, kindId, connectionId, { usage });
+        return usage;
     }
     /** A person's connections of a kind, oldest first. */
     async connections(userId: string, kindId: string): Promise<ByoConnectionView[]> {

@@ -362,6 +362,20 @@ export const codingClaudeAccountsMigration: readonly Migration[] = [
     },
 ];
 
+/**
+ * Version 12: which of the person's connections of its plan's kind a plan
+ * session runs on (Codex accounts, memos/CODEX-ACCOUNTS-DESIGN.md rev. 2);
+ * null on sessions from before, which run on `default`.
+ */
+export const codingPlanConnectionMigration: readonly Migration[] = [
+    {
+        version: 12,
+        name: 'coding session plan connection',
+        phase: 'expand',
+        up: `ALTER TABLE coding_sessions ADD COLUMN planConnection TEXT CHECK(planConnection IS NULL OR length(planConnection) BETWEEN 1 AND 64);`,
+    },
+];
+
 // ── Types ────────────────────────────────────────────────────────────────
 
 /**

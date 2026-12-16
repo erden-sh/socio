@@ -31,6 +31,7 @@ import { inertText } from '@socio/shared/text/inert-text';
 
 import type { GrantRecord } from '../actors/contract.js';
 import type { ApprovalRecord } from '../approvals/contract.js';
+import { DEFAULT_CONNECTION as DEFAULT_PLAN_CONNECTION } from '../inference/contract.js';
 import type { RuntimeOwnershipShape } from '../runtime/contract.js';
 
 import { newCodingCorrelation, registerCodingApprovals, sessionSummary, type StartPayload } from './approvals.js';
@@ -646,7 +647,7 @@ export class CodingSessions implements SessionsShape {
                 session: 'provisional',
                 repository: listed.repository,
                 ...(subscription ? {} : { model: model.id }),
-                ...(model.plan ? { plan: model.plan } : {}),
+                ...(model.plan ? { plan: model.plan, planConnection: model.planConnection } : {}),
             },
             conversationId: turn.threadId,
             conversationKind,
@@ -703,7 +704,9 @@ export class CodingSessions implements SessionsShape {
             visibleTo:
                 conversationKind === 'room' ? inertText(thread?.title || 'this room', { max: 80, lines: false }) : null,
             correlationId,
-            ...(model.plan ? { plan: model.plan, planLabel: model.planLabel } : {}),
+            ...(model.plan
+                ? { plan: model.plan, planLabel: model.planLabel, planConnection: model.planConnection }
+                : {}),
             ...(subscription ? { subscription: true as const, claudeAccount } : {}),
             harness: harness.id,
             harnessLabel: harness.label,
@@ -849,6 +852,7 @@ export class CodingSessions implements SessionsShape {
                 outsideProvider: listed.outsideProvider,
                 backendHost: listed.backendHost,
                 plan: undefined as string | undefined,
+                planConnection: undefined as string | undefined,
                 planLabel: undefined as string | undefined,
             };
         }
@@ -882,6 +886,7 @@ export class CodingSessions implements SessionsShape {
             outsideProvider: model.outsideProvider,
             backendHost: model.backendHost,
             plan: undefined as string | undefined,
+            planConnection: undefined as string | undefined,
             planLabel: undefined as string | undefined,
         };
     }
@@ -900,6 +905,7 @@ export class CodingSessions implements SessionsShape {
         _conversationKind: 'private' | 'room',
         kindId: string,
         harness: { id: string; label: string; personalPlans: boolean },
+        connectionId = DEFAULT_PLAN_CONNECTION,
     ) {
         if (!harness.personalPlans) {
             const onPlans = this.harnessChoices()
@@ -916,7 +922,7 @@ export class CodingSessions implements SessionsShape {
                 'Personal plans aren’t allowed for coding here (Settings → Coding → Personal plans); use a listed model.',
             );
         }
-        const plan = await this.parts.inference.personalCodingPlanFor(personId, kindId);
+        const plan = await this.parts.inference.personalCodingPlanFor(personId, kindId, connectionId);
         if (!plan) {
             throw new CodingRefusal(
                 'resource_denied',
@@ -929,6 +935,7 @@ export class CodingSessions implements SessionsShape {
             outsideProvider: true,
             backendHost: null as string | null,
             plan: plan.kind as string | undefined,
+            planConnection: connectionId as string | undefined,
             planLabel: plan.label as string | undefined,
         };
     }
@@ -974,6 +981,7 @@ export class CodingSessions implements SessionsShape {
             outsideProvider: true,
             backendHost: null as string | null,
             plan: undefined as string | undefined,
+            planConnection: undefined as string | undefined,
             planLabel: undefined as string | undefined,
         };
     }
@@ -1075,7 +1083,11 @@ export class CodingSessions implements SessionsShape {
             }
             // The "private chat only" limit is lifted (per-user providers): a
             // session may run on the person's own plan in a room too.
-            const plan = await this.parts.inference.personalCodingPlanFor(personId, payload.plan);
+            const plan = await this.parts.inference.personalCodingPlanFor(
+                personId,
+                payload.plan,
+                payload.planConnection ?? DEFAULT_PLAN_CONNECTION,
+            );
             if (plan?.kind !== payload.plan || personalModelId(plan.kind) !== payload.model) {
                 throw new Error(
                     'The plan on the card isn’t connected any more; connect it again under Account → Inference.',
@@ -1146,6 +1158,7 @@ export class CodingSessions implements SessionsShape {
                 model: payload.model,
                 push: payload.push,
                 plan: payload.plan ?? null,
+                planConnection: payload.plan ? (payload.planConnection ?? DEFAULT_PLAN_CONNECTION) : null,
                 harness: harnessId,
                 subscription: !!payload.subscription,
                 claudeAccountId,
@@ -1236,7 +1249,15 @@ export class CodingSessions implements SessionsShape {
                     // has no model gateway access at all.
                     ...(payload.subscription
                         ? {}
-                        : { model: payload.model, ...(payload.plan ? { plan: payload.plan } : { modelHost }) }),
+                        : {
+                              model: payload.model,
+                              ...(payload.plan
+                                  ? {
+                                        plan: payload.plan,
+                                        planConnection: payload.planConnection ?? DEFAULT_PLAN_CONNECTION,
+                                    }
+                                  : { modelHost }),
+                          }),
                     branch: session.branch,
                     base: session.base,
                 },

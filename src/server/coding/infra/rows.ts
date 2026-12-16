@@ -66,6 +66,8 @@ export interface SessionRecord {
     proxyTunnels?: string | null;
     /** The person's Claude account a subscription session runs on; null is `default`. */
     claudeAccountId?: string | null;
+    /** Which of the person's connections of `plan`'s kind it runs on; null is `default`. */
+    planConnection?: string | null;
 }
 
 type SessionRow = Omit<SessionRecord, 'push' | 'subscription'> & { push: number; subscription?: number | null };
@@ -116,8 +118,8 @@ export class SessionRows {
     insert(record: SessionRecord) {
         this.db
             .prepare(
-                `INSERT INTO coding_sessions(id, personId, socioId, threadId, conversationKind, repository, repositoryKey, base, branch, shortId, model, push, volumeKey, grantId, approvalId, opencodeSession, state, createdAt, endsAt, lastPromptAt, plan, harness, subscription, claudeAccountId)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                `INSERT INTO coding_sessions(id, personId, socioId, threadId, conversationKind, repository, repositoryKey, base, branch, shortId, model, push, volumeKey, grantId, approvalId, opencodeSession, state, createdAt, endsAt, lastPromptAt, plan, harness, subscription, claudeAccountId, planConnection)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             )
             .run(
                 record.id,
@@ -144,6 +146,7 @@ export class SessionRows {
                 record.harness ?? 'opencode',
                 record.subscription ? 1 : 0,
                 record.claudeAccountId ?? null,
+                record.planConnection ?? null,
             );
     }
     get(id: string): SessionRecord | undefined {

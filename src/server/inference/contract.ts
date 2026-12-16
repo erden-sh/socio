@@ -182,6 +182,36 @@ export interface ByoConnectionAccess {
     ): Promise<ByoConnection | undefined>;
     /** Deletes this connection. */
     remove(): Promise<void>;
+    /**
+     * Records the connection's latest rate-limit reading in its non-secret
+     * facts, if it still exists; the credentials are left as they are.
+     */
+    noteUsage(usage: AccountUsage): Promise<void>;
+}
+
+/** One rate-limit window of a plan, as its provider last reported it. */
+export interface AccountUsageWindow {
+    /** `primary` or `secondary` for the plan's own limits; `<limit>/primary` for another named limit. */
+    kind: string;
+    /** How much of the window is used, 0 to 1. */
+    usedFraction: number;
+    windowMinutes?: number;
+    /** ISO time. */
+    resetsAt?: string;
+}
+
+/**
+ * A plan's last rate-limit reading (numbers, never secret): from the
+ * headers of a model call (`response`) or a live read (`live`).
+ */
+export interface AccountUsage {
+    /** ISO time. */
+    observedAt: string;
+    /** `limited` when a window is used up or the provider says the plan is limited. */
+    status: 'ok' | 'limited';
+    windows: AccountUsageWindow[];
+    credits?: { hasCredits: boolean; unlimited: boolean; balance?: string };
+    source: 'response' | 'live';
 }
 
 /** One of a person's connections of a kind, as their own lists show it: nothing secret. */
@@ -192,6 +222,8 @@ export interface ByoConnectionView {
     status: ByoStatus;
     /** The plan's display name, when the kind stores one. */
     plan?: string;
+    /** The last rate-limit reading, when the kind reports one. */
+    usage?: AccountUsage;
     createdAt: number;
     updatedAt: number;
 }
@@ -254,6 +286,13 @@ export interface ByoKind {
         access: ByoConnectionAccess,
         settings: { model?: string },
     ): Promise<ByoCodingTransport | undefined>;
+    /**
+     * Reads the plan's rate limits from its provider now, with the person's
+     * own sign-in (refreshed first when near expiry). Errors are coded
+     * `ByoError`s with no provider text. Called only for the connection's
+     * own person, at most once a minute per connection (`connectionUsage`).
+     */
+    liveUsage?(connection: ByoConnection, access: ByoConnectionAccess): Promise<AccountUsage>;
 }
 
 /** A person's own plan as the model gateway's upstream (CB-239). */
@@ -349,9 +388,21 @@ export interface InferenceShape extends InferenceResolver {
     personalCodingPlanFor(
         userId: string,
         kindId: string,
+        connectionId?: string,
     ): Promise<{ kind: string; label: string; model: string } | undefined>;
-    /** The transport to that plan for one request; holds the person's credential. */
-    personalCodingTransport(userId: string, kindId: string): Promise<ByoCodingTransport | undefined>;
+    /** The transport to that plan's connection for one request; holds the person's credential. */
+    personalCodingTransport(
+        userId: string,
+        kindId: string,
+        connectionId?: string,
+    ): Promise<ByoCodingTransport | undefined>;
+    /**
+     * A live rate-limit read of one of a person's connections (the kind's
+     * `liveUsage`), at most once a minute per connection across runtimes:
+     * within the minute, the last reading stored. Stored as the
+     * connection's `usage`.
+     */
+    connectionUsage(userId: string, kindId: string, connectionId: string): Promise<AccountUsage | undefined>;
     /** The operators' view of the backends and kinds (`GET /api/inference`). */
     operatorState(): Promise<OperatorInferenceState>;
     /** A person's connections of a kind, oldest first; registered kinds only. */

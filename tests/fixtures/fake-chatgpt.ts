@@ -37,7 +37,8 @@ const read = (request: IncomingMessage) =>
  * backend on loopback: the device-code endpoints, the token endpoint
  * (authorization code and rotating, single-use refresh tokens), revoke, and
  * `/backend-api/codex/responses`, which accepts only the current access
- * token and replays scripted SSE replies. Every request is recorded.
+ * token and replays scripted SSE replies (with `rateLimitHeaders`), and
+ * `GET /backend-api/wham/usage`, the live rate-limit read. Every request is recorded.
  * `port` fixes the port (local smoke runs, `serve-fake-chatgpt.ts`).
  */
 export async function startFakeChatGpt(options: { port?: number } = {}) {
@@ -66,6 +67,12 @@ export async function startFakeChatGpt(options: { port?: number } = {}) {
         replies: [] as ResponsesReply[],
         /** Answers the Responses endpoint when no reply is scripted (smoke runs). */
         autoReply: undefined as (() => ResponsesReply) | undefined,
+        /** Account in the ID token of the next device sign-in. */
+        signInAccount: FAKE_ACCOUNT,
+        /** Headers every Responses answer carries: the Codex backend's `x-codex-*` rate limits. */
+        rateLimitHeaders: {} as Record<string, string>,
+        /** What `GET /backend-api/wham/usage` answers: a body (200) or a status. */
+        usage: { status: 200, body: {} as unknown },
     };
 
     const issue = (account = FAKE_ACCOUNT) => {
@@ -102,6 +109,13 @@ export async function startFakeChatGpt(options: { port?: number } = {}) {
         const body = await read(req);
         const path = new URL(req.url ?? '/', 'http://fake').pathname;
         requests.push({ path, headers: req.headers, body, at: Date.now() });
+        if (req.method === 'GET' && path === '/backend-api/wham/usage') {
+            const token = req.headers.authorization?.replace(/^Bearer /, '');
+            if (!token || !state.accessTokens.has(token)) {
+                return json(res, 401, { error: { code: 'token_expired' } });
+            }
+            return json(res, state.usage.status, state.usage.body);
+        }
         if (req.method !== 'POST') {
             return json(res, 405, {});
         }
@@ -142,7 +156,7 @@ export async function startFakeChatGpt(options: { port?: number } = {}) {
                     return json(res, 400, { error: 'invalid_grant' });
                 }
                 state.authorizationCode = 'spent';
-                return json(res, 200, issue());
+                return json(res, 200, issue(state.signInAccount));
             }
             if (params.grant_type === 'refresh_token') {
                 state.refreshCount += 1;
@@ -180,9 +194,9 @@ export async function startFakeChatGpt(options: { port?: number } = {}) {
                 return json(res, 500, { error: { code: 'no_reply' } });
             }
             if ('status' in reply) {
-                return json(res, reply.status, reply.body, reply.headers);
+                return json(res, reply.status, reply.body, { ...state.rateLimitHeaders, ...reply.headers });
             }
-            res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+            res.writeHead(200, { 'Content-Type': 'text/event-stream', ...state.rateLimitHeaders });
             for (const event of reply.events) {
                 res.write(`event: ${String(event.type)}\ndata: ${JSON.stringify(event)}\n\n`);
             }

@@ -13,7 +13,8 @@ import {
     type ChatGptEndpoints,
 } from './chatgpt/index.js';
 import { CHATGPT_OUTPUT_RESERVE } from './chatgpt/models.js';
-import { chatGptTransport } from './chatgpt/transport.js';
+import { usageFromStatus } from './chatgpt/rate-limits.js';
+import { chatGptTransport, getUsage, withChatGptSignIn } from './chatgpt/transport.js';
 import type { ByoConnection, ByoConnectionAccess, ByoKind } from './contract.js';
 import { ByoError } from './types.js';
 
@@ -206,11 +207,67 @@ export function chatGptKind(options: ChatGptHttpOptions & { now?: () => number }
                     getCredentials: async () => readBlob(await context.load())?.credentials,
                     saveCredentials: (credentials) => context.save({ version: 1, credentials }),
                     markNeedsRelogin: () => context.save({ version: 1, needsRelogin: true }),
+                    noteUsage: (usage) => access.noteUsage(usage),
+                    ...(options.now ? { now: options.now } : {}),
                 }),
             };
         },
+
+        // The plan's rate limits now (the CLI's `account/rateLimits/read`),
+        // server-side with the person's token, for the lead to place work.
+        async liveUsage(connection, access) {
+            if (!readBlob(connection.credentials)?.credentials) {
+                throw readBlob(connection.credentials)?.needsRelogin ? needsSignIn() : signedOut();
+            }
+            const context = contextOf(access, { whileConnected: true });
+            let response: Response;
+            try {
+                response = await withChatGptSignIn(
+                    {
+                        ...options,
+                        getCredentials: async () => readBlob(await context.load())?.credentials,
+                        saveCredentials: (credentials) => context.save({ version: 1, credentials }),
+                        markNeedsRelogin: () => context.save({ version: 1, needsRelogin: true }),
+                    },
+                    (credentials) => getUsage(options, credentials),
+                );
+            } catch (error) {
+                if (
+                    error instanceof ChatGptError &&
+                    (error.code === 'chatgpt_needs_relogin' || error.code === 'chatgpt_not_connected')
+                ) {
+                    throw needsSignIn();
+                }
+                throw usageUnavailable();
+            }
+            if (response.status === 401) {
+                throw needsSignIn();
+            }
+            if (!response.ok) {
+                await response.body?.cancel().catch(() => {});
+                throw usageUnavailable();
+            }
+            let body: unknown;
+            try {
+                body = await response.json();
+            } catch {
+                throw usageUnavailable();
+            }
+            const usage = usageFromStatus(body, (options.now ?? Date.now)());
+            if (!usage) {
+                throw usageUnavailable();
+            }
+            return usage;
+        },
     };
 }
+
+const needsSignIn = () =>
+    new ByoError('Sign in again: ChatGPT ended this sign-in.', 409, 'inference.connection_needs_sign_in');
+const signedOut = () => new ByoError('Sign in to this connection first.', 409, 'inference.connection_signed_out');
+/** Never the provider's text: it may name the account. */
+const usageUnavailable = () =>
+    new ByoError('ChatGPT didn’t report this plan’s usage; try again later.', 502, 'inference.usage_unavailable');
 
 /**
  * Testing only: `CHATGPT_AUTH_ISSUER` and `CHATGPT_BASE_URL` point the kind
