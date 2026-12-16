@@ -510,6 +510,32 @@ it('refreshes a connection once across runtimes: a usage read and a coding send 
     ).toBe('connected');
 });
 
+it('answers connection_busy when another runtime holds the lease past the wait, and never refreshes; a fresh token needs no lease', async () => {
+    const f = await gatewayWorld();
+    await f.gateway.options.save({ personalPlans: true }, 'olga');
+    const inference = f.platform.inference;
+    Object.assign(inference.leaseTiming, { pollMs: 20, maxWaitMs: 300 });
+    await connect(f.platform, 'alice', 'work', { expiresAt: Date.now() - 1_000 });
+    const s = await f.planSession('alice', 'private', 'work');
+    const now = Date.now();
+    await inference.store.tryLeaseRefresh('alice', CHATGPT_KIND, 'work', 'other-runtime', now + 60_000, now);
+    const busy = await f.responses(s);
+    expect(busy.status).toBe(429);
+    expect((await errorOf(busy)).code).toBe('connection_busy');
+    await expect(inference.connectionUsage('alice', CHATGPT_KIND, 'work')).rejects.toMatchObject({
+        code: 'inference.connection_busy',
+    });
+    expect(fake.state.refreshCount).toBe(0);
+    expect(
+        (await inference.connections('alice', CHATGPT_KIND)).find((view) => view.connectionId === 'work')!.status.state,
+    ).toBe('connected');
+    // A connection whose token is fresh sends while another runtime holds its lease: only refreshes wait.
+    await connect(f.platform, 'alice', 'home');
+    await inference.store.tryLeaseRefresh('alice', CHATGPT_KIND, 'home', 'other-runtime', now + 60_000, now);
+    fake.state.replies.push(textReply('Done.'));
+    expect((await f.responses(await f.planSession('alice', 'private', 'home'))).status).toBe(200);
+});
+
 it('refuses the admin’s mistakes and lets only `personal-` names mean plans', async () => {
     const f = await gatewayWorld();
     await expect(f.gateway.options.save({ personalPlans: 'yes' }, 'olga')).rejects.toThrow(/true, false or null/);

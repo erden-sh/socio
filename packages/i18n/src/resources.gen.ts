@@ -5793,6 +5793,7 @@ export interface EnglishResources {
         connection_needs_sign_in: 'Sign in again: the provider ended this sign-in.';
         usage_unavailable: 'The provider didn’t report this plan’s usage; try again later.';
         usage_not_supported: 'This kind of connection can’t report its usage.';
+        connection_busy: 'This connection is busy refreshing its sign-in; try again shortly.';
     };
     'errors.issues': {
         assignee_unknown: 'Choose an assignee who has signed in.';

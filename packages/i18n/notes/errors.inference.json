@@ -16,5 +16,6 @@
     "connection_signed_out": "A person asked for the usage of one of their subscription connections (for example a Codex account) that was added but never signed in.",
     "connection_needs_sign_in": "The provider (for example ChatGPT) ended the sign-in of one of a person's subscription connections; they must sign in to it again.",
     "usage_unavailable": "Reading a subscription plan's current rate limits from its provider failed. The provider's own error text is never shown.",
-    "usage_not_supported": "A person asked for the rate limits of a kind of connection that can't report them."
+    "usage_not_supported": "A person asked for the rate limits of a kind of connection that can't report them.",
+    "connection_busy": "Another server is renewing the sign-in of one of a person's subscription connections at this moment; trying again a few seconds later works."
 }

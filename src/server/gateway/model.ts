@@ -87,6 +87,9 @@ const AUDIENCE = 'gateway:model' as const;
 const ANTHROPIC_VERSION = '2023-06-01';
 /** A plan session from before connections ran on the person's first one (`DEFAULT_CONNECTION`). */
 const DEFAULT_PLAN_CONNECTION = 'default';
+/** The person's plan connection is refreshing its sign-in on another runtime past the wait (`inference.connection_busy`). */
+const isBusy = (error: unknown) => (error as { code?: unknown } | null)?.code === 'inference.connection_busy';
+const PLAN_BUSY = 'Your plan’s sign-in is being refreshed; try again in a few seconds.';
 const PLAN_SIGNIN = 'Your plan’s sign-in ended: sign in again under Account → Inference, then send the prompt again.';
 
 /** A `GET …/models` answer. */
@@ -662,17 +665,25 @@ export class ModelGateway implements ModelGatewayShape {
             },
             limits: this.settings.limits(),
             resolve: async (name) => {
-                const upstream =
-                    name !== session.model
-                        ? undefined
-                        : session.plan
-                          ? await this.planUpstream(grant, {
-                                ...session,
-                                plan: session.plan,
-                            })
-                          : await usableFor(this.settings, session).then(
-                                (usable) => usable && this.backendUpstream(usable),
-                            );
+                let upstream: Upstream | undefined;
+                try {
+                    upstream =
+                        name !== session.model
+                            ? undefined
+                            : session.plan
+                              ? await this.planUpstream(grant, {
+                                    ...session,
+                                    plan: session.plan,
+                                })
+                              : await usableFor(this.settings, session).then(
+                                    (usable) => usable && this.backendUpstream(usable),
+                                );
+                } catch (error) {
+                    if (isBusy(error)) {
+                        return api.error(429, 'rate_limit_error', 'connection_busy', PLAN_BUSY);
+                    }
+                    throw error;
+                }
                 if (!upstream) {
                     this.deny(auth, context, 'resource_denied', name);
                     return api.error(
@@ -964,7 +975,9 @@ export class ModelGateway implements ModelGatewayShape {
                 (error instanceof ChatGptError &&
                 (error.code === 'chatgpt_needs_relogin' || error.code === 'chatgpt_not_connected')
                     ? 'plan_signin'
-                    : 'upstream_unreachable');
+                    : isBusy(error)
+                      ? 'connection_busy'
+                      : 'upstream_unreachable');
             await finish({
                 promptTokens: 0,
                 completionTokens: 0,
@@ -977,7 +990,9 @@ export class ModelGateway implements ModelGatewayShape {
                   ? api.error(403, 'permission_error', 'access_denied', 'This access was revoked or isn’t allowed.')
                   : why === 'plan_signin'
                     ? api.error(403, 'permission_error', 'plan_signin_needed', PLAN_SIGNIN)
-                    : api.error(502, 'api_error', 'upstream_unreachable', 'The model’s server couldn’t be reached.');
+                    : why === 'connection_busy'
+                      ? api.error(429, 'rate_limit_error', 'connection_busy', PLAN_BUSY)
+                      : api.error(502, 'api_error', 'upstream_unreachable', 'The model’s server couldn’t be reached.');
         }
         if (!upstream.ok) {
             await upstream.body?.cancel().catch(() => undefined);

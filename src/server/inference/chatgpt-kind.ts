@@ -6,6 +6,7 @@ import {
     CHATGPT_STANDARD_MODEL,
     blobStatus,
     createChatGptByoKind,
+    leased,
     publicStatus,
     readBlob,
     type ByoConnectionContext,
@@ -32,7 +33,7 @@ const metaOf = (blob: unknown) => {
  * refresh tokens included). For a turn (`whileConnected`), a save after the
  * user disconnected is dropped instead of bringing the connection back.
  */
-function contextOf(access: ByoConnectionAccess, { whileConnected = false } = {}): ByoConnectionContext {
+function contextOf(access: ByoConnectionAccess, { whileConnected = false, leased = false } = {}): ByoConnectionContext {
     return {
         userId: access.userId,
         connectionId: access.connectionId,
@@ -41,6 +42,9 @@ function contextOf(access: ByoConnectionAccess, { whileConnected = false } = {})
             await access.save(blob, metaOf(blob), { whileConnected });
         },
         remove: () => access.remove(),
+        // Coding and usage reads refresh under the connection's lease
+        // (chat turns don't yet).
+        ...(leased ? { exclusive: access.exclusive } : {}),
     };
 }
 
@@ -191,7 +195,7 @@ export function chatGptKind(options: ChatGptHttpOptions & { now?: () => number }
             if (!readBlob(connection.credentials)?.credentials) {
                 return undefined;
             }
-            const context = contextOf(access, { whileConnected: true });
+            const context = contextOf(access, { whileConnected: true, leased: true });
             if (!(await chatgpt.prepare(context))) {
                 return undefined;
             }
@@ -208,6 +212,7 @@ export function chatGptKind(options: ChatGptHttpOptions & { now?: () => number }
                     saveCredentials: (credentials) => context.save({ version: 1, credentials }),
                     markNeedsRelogin: () => context.save({ version: 1, needsRelogin: true }),
                     noteUsage: (usage) => access.noteUsage(usage),
+                    ...leased(context),
                     ...(options.now ? { now: options.now } : {}),
                 }),
             };
@@ -219,7 +224,7 @@ export function chatGptKind(options: ChatGptHttpOptions & { now?: () => number }
             if (!readBlob(connection.credentials)?.credentials) {
                 throw readBlob(connection.credentials)?.needsRelogin ? needsSignIn() : signedOut();
             }
-            const context = contextOf(access, { whileConnected: true });
+            const context = contextOf(access, { whileConnected: true, leased: true });
             let response: Response;
             try {
                 response = await withChatGptSignIn(
@@ -228,10 +233,15 @@ export function chatGptKind(options: ChatGptHttpOptions & { now?: () => number }
                         getCredentials: async () => readBlob(await context.load())?.credentials,
                         saveCredentials: (credentials) => context.save({ version: 1, credentials }),
                         markNeedsRelogin: () => context.save({ version: 1, needsRelogin: true }),
+                        ...leased(context),
                     },
                     (credentials) => getUsage(options, credentials),
                 );
             } catch (error) {
+                // The connection is busy refreshing elsewhere: said as it is.
+                if (error instanceof ByoError) {
+                    throw error;
+                }
                 if (
                     error instanceof ChatGptError &&
                     (error.code === 'chatgpt_needs_relogin' || error.code === 'chatgpt_not_connected')

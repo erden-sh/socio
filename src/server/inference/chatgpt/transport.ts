@@ -78,6 +78,9 @@ export interface ChatGptTransportOptions extends ChatGptHttpOptions {
     markNeedsRelogin?: () => Promise<void>;
     /** Records the rate limits an answer's headers carry (best effort). */
     noteUsage?: (usage: AccountUsage) => Promise<void>;
+    /** Refreshes under the connection's cross-runtime lease, reading the stored credentials under it. */
+    exclusive?: <T>(fn: () => Promise<T>) => Promise<T>;
+    reload?: () => Promise<ChatGptCredentials | undefined>;
     now?: () => number;
 }
 
@@ -95,6 +98,8 @@ export async function withChatGptSignIn(
         fetch: options.fetch,
         endpoints: options.endpoints,
         markNeedsRelogin: options.markNeedsRelogin,
+        exclusive: options.exclusive,
+        reload: options.reload,
     };
     const stored = await options.getCredentials();
     if (!stored) {

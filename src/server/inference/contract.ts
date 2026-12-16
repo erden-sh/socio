@@ -187,6 +187,14 @@ export interface ByoConnectionAccess {
      * facts, if it still exists; the credentials are left as they are.
      */
     noteUsage(usage: AccountUsage): Promise<void>;
+    /**
+     * Runs `fn` holding this connection's cross-runtime refresh lease, for
+     * work that may spend its single-use refresh token: each call its own
+     * owner, renewed while `fn` runs. Waits for another holder; if it can't
+     * get the lease in time, fails with `inference.connection_busy` (429)
+     * and never runs `fn`.
+     */
+    exclusive<T>(fn: () => Promise<T>): Promise<T>;
 }
 
 /** One rate-limit window of a plan, as its provider last reported it. */
