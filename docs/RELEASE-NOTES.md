@@ -29,6 +29,13 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### Summary
+
+Signing in to a Claude account for coding now shows its link in about a second instead of up to half a minute. This only applies where an operator has turned on subscription coding.
+
+- Claude sign-in shows its link in about a second
+- No more waits or false cleanup errors from the coding sandboxes' self-test
+
 ### Changed
 
 - **Claude sign-in shows its link in about a second.** The supervisor keeps one sign-in sandbox ready (network, egress and a started gVisor container, holding no one's profile and no credential), so signing in only claims it and launches `claude auth login`; a new one is made in the background. Before, each sign-in made its network and container first, 6 to 10 seconds, and the first one after a start could also wait for the egress self-test (16 to 20 seconds more). The standby counts against `CODING_SANDBOX_MAX`; `CODING_SIGN_IN_STANDBY=off` turns it off. The supervisor logs each sign-in phase with its elapsed milliseconds.
