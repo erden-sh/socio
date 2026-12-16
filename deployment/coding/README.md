@@ -163,11 +163,11 @@ Host mounts: the managed settings file is the only host path any sandbox gets, r
 
 Turning it on takes all of these, and nothing turns on by itself:
 
-| Where      | Setting                                                                                                                                                           |
-| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Supervisor | `CODING_CLAUDE_SUBSCRIPTION=on` (default `off`), `CODING_CLAUDE_MANAGED_SETTINGS=<absolute host path of the settings file, root-owned>`, `COMPUTER_RUNTIME=runsc` |
-| Proxy      | `CODING_EGRESS_TUNNELS=on` (default `off`: no CONNECT, whatever a credential lists)                                                                               |
-| Image      | a `socio-coding` build from this change (it adds the profile, capture and `/etc/claude-code` mount points)                                                        |
+| Where      | Setting                                                                                                                                                                                                                                                 |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Supervisor | `CODING_CLAUDE_SUBSCRIPTION=on` (default `off`), `CODING_CLAUDE_MANAGED_SETTINGS=<absolute host path of the settings file, root-owned>`, `COMPUTER_RUNTIME=runsc`; optional `CODING_SIGN_IN_STANDBY=off` (default `on`: one sign-in sandbox kept ready) |
+| Proxy      | `CODING_EGRESS_TUNNELS=on` (default `off`: no CONNECT, whatever a credential lists)                                                                                                                                                                     |
+| Image      | a `socio-coding` build from this change (it adds the profile, capture and `/etc/claude-code` mount points)                                                                                                                                              |
 
 A create then names the user's opaque key: `POST /sandboxes` `{ sessionId, volumeKey, profileKey }` (64 lowercase hex, derived by Socio, never a user id or name). Refused while off.
 
@@ -177,9 +177,9 @@ Socio's side (built, dark): with `CODING_CLAUDE_SUBSCRIPTION=on` on the app, `co
 
 A person signs in each of their Claude accounts from the web, through Anthropic's own flow, and nothing of Socio's ever holds the result ([docs/CODING-CLAUDE-ACCOUNTS.md](../../docs/CODING-CLAUDE-ACCOUNTS.md)):
 
-1. Socio asks the supervisor for a sign-in sandbox for that account's profile key (`POST /sign-ins`, then `/start` with a proxy credential that names no registries and an empty tunnel list, so only Anthropic's hosts are reachable). It runs the image's unmodified `claude auth login --claudeai`, with no workspace, no capture volume and no Git token.
+1. Socio asks the supervisor for a sign-in sandbox for that account's profile key (`POST /sign-ins`, then `/start` with a proxy credential that names no registries and an empty tunnel list, so only Anthropic's hosts are reachable). It runs the image's unmodified `claude auth login --claudeai`, with no workspace, no capture volume and no Git token. The supervisor keeps one sign-in sandbox ready (network, proxy and container started, no profile, no credential), so the link shows about a second after the start; the login gets the sign-in's proxy credential, and signs in to the sandbox's own config volume.
 2. Claude Code prints an authorization URL on claude.com. The supervisor reports it; the person opens it in their own browser and signs in to Anthropic, which shows a one-time code. The person pastes it in the web app; Socio passes it to the supervisor, which writes it once to the login's stdin. The CLI exchanges it, together with its PKCE verifier (which never leaves the sandbox), for the subscription's tokens and writes them to the profile volume.
-3. When the login exits, the supervisor runs `claude auth status --json` in the same sandbox and reports only whether it is signed in, the email and the plan. The sandbox is removed on every outcome, after 10 minutes at most.
+3. When the login exits, the supervisor runs `claude auth status --json` in the same sandbox and reports only whether it is signed in, the email and the plan, then copies the signed-in config into the account's profile volume with a saver container that has no network (the only container that mounts the profile during a sign-in). The sandbox is removed on every outcome, after 10 minutes at most.
 4. Never `claude setup-token`: it prints a long-lived token.
 
 Each account has its own profile volume. A person's first account (`default`) keeps the per-person key earlier releases used, so a volume signed in by hand before keeps working.

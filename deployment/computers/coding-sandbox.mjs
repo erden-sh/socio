@@ -172,12 +172,19 @@ export function subscriptionConfig(env, runtime) {
             setting === 'off' ? 'CODING_CLAUDE_SUBSCRIPTION is off' : 'CODING_CLAUDE_SUBSCRIPTION must be on or off',
         );
     const managedSettings = env.CODING_CLAUDE_MANAGED_SETTINGS?.trim() ?? '';
+    const standbySetting = env.CODING_SIGN_IN_STANDBY?.trim() || 'on';
+    if (!['on', 'off'].includes(standbySetting)) reasons.push('CODING_SIGN_IN_STANDBY must be on or off');
     if (setting === 'on') {
         if (!HOST_JSON_PATH.test(managedSettings) || managedSettings.split('/').includes('..'))
             reasons.push('CODING_CLAUDE_MANAGED_SETTINGS must be an absolute host path to a .json file');
         if (runtime !== 'runsc') reasons.push('subscription sandboxes need COMPUTER_RUNTIME=runsc (gVisor)');
     }
-    return { enabled: reasons.length === 0, reason: reasons.join('; ') || undefined, managedSettings };
+    return {
+        enabled: reasons.length === 0,
+        reason: reasons.join('; ') || undefined,
+        managedSettings,
+        standby: standbySetting === 'on',
+    };
 }
 
 /** Everything one session's sandbox is named; derived, never accepted. */
@@ -336,7 +343,7 @@ export function networkSpec(config, names, subnet, resources) {
             'com.docker.network.bridge.inhibit_ipv4': 'true',
         },
         Labels: names.signInId
-            ? { ...ownLabels(config), [LABELS.signIn]: names.signInId, [LABELS.profile]: names.profileKey }
+            ? { ...ownLabels(config), [LABELS.signIn]: names.signInId }
             : {
                   ...ownLabels(config),
                   [LABELS.session]: names.sessionId,
@@ -453,16 +460,33 @@ export const SIGN_IN_URL_HOSTS = ['claude.com', 'claude.ai', 'platform.claude.co
 const SIGN_IN_CODE = /^[A-Za-z0-9._~#-]{8,1024}$/;
 const SIGN_IN_RESOURCES = { cpus: 1, memoryBytes: GiB, pids: 256 };
 
-/** A sign-in's names: its own container and network, and the profile key's volume. */
+/**
+ * A sign-in sandbox's names: its container, network and config volume (where
+ * Claude Code signs in), the container that saves the sign-in into the
+ * profile, and, once a person's sign-in claims it, that profile key's
+ * volumes. `signInId` is the id its Docker objects are labeled with: a
+ * standby's own id, which stays when a sign-in claims it.
+ */
 export function signInNames(namespace, signInId, profileKey) {
     return {
         signInId,
         profileKey,
         container: `${namespace}-signin-${signInId}`,
         network: `${namespace}-signin-${signInId}`,
-        profileVolume: `${namespace}-claude-profile-${profileKey}`,
-        captureVolume: `${namespace}-claude-capture-${profileKey}`,
+        configVolume: `${namespace}-signin-${signInId}`,
+        saver: `${namespace}-signin-${signInId}-save`,
+        ...(profileKey
+            ? {
+                  profileVolume: `${namespace}-claude-profile-${profileKey}`,
+                  captureVolume: `${namespace}-claude-capture-${profileKey}`,
+              }
+            : {}),
     };
+}
+
+/** A standby's id: `standby-` and 12 random letters and digits (a SESSION_ID). */
+export function standbyId(random = Math.random) {
+    return `standby-${Array.from({ length: 12 }, () => Math.floor(random() * 36).toString(36)).join('')}`;
 }
 
 /** `POST /sign-ins`: a sign-in id and a profile key. Nothing else. */
@@ -508,11 +532,21 @@ export function parseSignInStart(body, signInId) {
     return parsed;
 }
 
+/** Where the saver sees a sign-in's config volume (read-only). */
+export const SIGN_IN_CONFIG_DIR = '/var/lib/claude/sign-in';
+/** The fixed argv that saves a finished sign-in into the profile, run in the saver. */
+export const SIGN_IN_SAVE_ARGV = ['cp', '-a', '--', `${SIGN_IN_CONFIG_DIR}/.`, `${CLAUDE_PROFILE_DIR}/`];
+
 /**
  * A sign-in sandbox's spec: the subscription sandbox's (image, runtime,
  * user, read-only root, no capabilities, its own internal network, the
- * proxy) with the profile volume and the managed settings only: no
- * workspace, no capture volume, no Git token.
+ * proxy) with its own config volume and the managed settings only: no
+ * profile, no workspace, no capture volume, no Git token. It is made and
+ * started before anyone signs in (the standby), so it holds nobody's
+ * profile and no proxy credential: `proxy` is a placeholder the proxy
+ * refuses, and the sign-in's credential reaches only the login process
+ * (`signInExecEnvironment`). Claude Code's config folder is the config
+ * volume; the saver copies it into the profile once the sign-in succeeds.
  */
 export function signInContainerSpec(config, names, proxy) {
     const resources = {
@@ -522,25 +556,58 @@ export function signInContainerSpec(config, names, proxy) {
     };
     const spec = containerSpec(
         config,
-        { ...names, sessionId: undefined, volumeKey: undefined, volume: names.profileVolume },
+        { ...names, profileKey: undefined, sessionId: undefined, volumeKey: undefined, volume: names.configVolume },
         resources,
         proxy,
     );
+    // Claude Code's config folder, as in every subscription sandbox.
+    spec.Env = [`CLAUDE_CONFIG_DIR=${CLAUDE_PROFILE_DIR}`, ...spec.Env];
     spec.WorkingDir = '/tmp';
-    spec.Labels = { ...ownLabels(config), [LABELS.signIn]: names.signInId, [LABELS.profile]: names.profileKey };
+    spec.Labels = { ...ownLabels(config), [LABELS.signIn]: names.signInId };
     spec.HostConfig.Mounts = [
-        { Type: 'volume', Source: names.profileVolume, Target: CLAUDE_PROFILE_DIR, ReadOnly: false },
+        { Type: 'volume', Source: names.configVolume, Target: CLAUDE_PROFILE_DIR, ReadOnly: false },
         { Type: 'bind', Source: config.subscription.managedSettings, Target: CLAUDE_MANAGED_SETTINGS, ReadOnly: true },
     ];
     return spec;
 }
 
+/** The login process's proxy settings: the sign-in's own credential, given only to it. */
+export function signInExecEnvironment(proxy) {
+    const proxyUrl = `http://${proxy.user}:${proxy.password}@${proxy.address}:${PROXY_PORT}`;
+    return [`HTTP_PROXY=${proxyUrl}`, `HTTPS_PROXY=${proxyUrl}`, `http_proxy=${proxyUrl}`, `https_proxy=${proxyUrl}`];
+}
+
+/** The placeholder proxy credential a sign-in sandbox is made with: the proxy refuses it. */
+export const STANDBY_PROXY = { user: 'standby', password: 'standby' };
+
 /**
- * A one-off status read's spec: the sign-in spec with no network at all,
- * running `claude auth status --json` as its command.
+ * The saver's spec: made when a sign-in claims a sandbox, with no network,
+ * the sign-in's config volume read-only and that person's profile volume;
+ * it idles until the sign-in succeeds, then runs SIGN_IN_SAVE_ARGV.
+ */
+export function signInSaverSpec(config, names) {
+    const spec = profileStatusSpec(config, names);
+    spec.name = names.saver;
+    spec.Entrypoint = ['sleep'];
+    spec.Cmd = [String(Math.ceil(SIGN_IN_MS / 1000) + 120)];
+    spec.HostConfig.Mounts = [
+        { Type: 'volume', Source: names.configVolume, Target: SIGN_IN_CONFIG_DIR, ReadOnly: true },
+        { Type: 'volume', Source: names.profileVolume, Target: CLAUDE_PROFILE_DIR, ReadOnly: false },
+    ];
+    return spec;
+}
+
+/**
+ * A one-off status read's spec: no network at all, the profile volume and
+ * the managed settings, running `claude auth status --json` as its command.
  */
 export function profileStatusSpec(config, names) {
     const spec = signInContainerSpec(config, names, { address: '127.0.0.1', user: 'none', password: 'none' });
+    spec.Labels = { ...ownLabels(config), [LABELS.signIn]: names.signInId, [LABELS.profile]: names.profileKey };
+    spec.HostConfig.Mounts = [
+        { Type: 'volume', Source: names.profileVolume, Target: CLAUDE_PROFILE_DIR, ReadOnly: false },
+        { Type: 'bind', Source: config.subscription.managedSettings, Target: CLAUDE_MANAGED_SETTINGS, ReadOnly: true },
+    ];
     spec.Entrypoint = AUTH_STATUS_ARGV.slice(0, 1);
     spec.Cmd = AUTH_STATUS_ARGV.slice(1);
     spec.Env = [
@@ -1675,23 +1742,33 @@ export function createSandboxApi({
         try {
             await fn();
         } catch (error) {
-            if (![404, 304].includes(statusOf(error)))
-                log(`coding-sandbox: cleanup failed (${String(error?.message ?? error).slice(0, 200)})`);
+            // Gone, already so, or being removed by another cleanup (the sweep's): done.
+            if ([404, 304].includes(statusOf(error))) return;
+            if (statusOf(error) === 409 && /already in progress/i.test(String(error?.message ?? ''))) return;
+            log(`coding-sandbox: cleanup failed (${String(error?.message ?? error).slice(0, 200)})`);
         }
     }
 
     async function removeSandbox(names, proxyId) {
         await removeQuietly(() => docker.getContainer(names.container).remove({ force: true, v: false }));
         if (proxyId)
-            await removeQuietly(() => docker.getNetwork(names.network).disconnect({ Container: proxyId, Force: true }));
+            await removeQuietly(async () => {
+                try {
+                    await docker.getNetwork(names.network).disconnect({ Container: proxyId, Force: true });
+                } catch (error) {
+                    // Already off that network (or the network is gone): done.
+                    if (!/is not connected to/i.test(String(error?.message ?? ''))) throw error;
+                }
+            });
         await removeQuietly(() => docker.getNetwork(names.network).remove());
     }
 
     /** Network, proxy membership and the proxy's address on it. */
-    async function createNetwork(names, resources, proxyId) {
+    async function createNetwork(names, resources, proxyId, clock = () => {}) {
         const used = new Set(
             (await ownedNetworks()).flatMap((network) => (network.IPAM?.Config ?? []).map((entry) => entry.Subnet)),
         );
+        clock('networks listed');
         let spec;
         for (let attempt = 0; attempt < 5; attempt++) {
             const subnet = allocateSubnet(config.pool, used);
@@ -1711,8 +1788,11 @@ export function createSandboxApi({
                 throw error;
             }
         }
+        clock('network created');
         await docker.getNetwork(names.network).connect({ Container: proxyId });
+        clock('proxy connected');
         const info = await docker.getNetwork(names.network).inspect();
+        clock('network checked');
         const mismatches = networkMismatches(info, spec, [proxyId]);
         const proxyAddress = String(info?.Containers?.[proxyId]?.IPv4Address ?? '').split('/')[0];
         if (mismatches.length || !proxyAddress) {
@@ -1725,7 +1805,7 @@ export function createSandboxApi({
     }
 
     /** Create, inspect against the fixed spec (removing it on any difference), start. */
-    async function createContainer(spec, names, proxyId, { mayExit = false } = {}) {
+    async function createContainer(spec, names, proxyId, { mayExit = false, clock = () => {} } = {}) {
         let imageId;
         let imageEnv;
         try {
@@ -1740,12 +1820,14 @@ export function createSandboxApi({
                 throw new ApiError(503, 'The pinned coding sandbox image is not on this host.');
             throw error;
         }
+        clock('image checked');
         try {
             await docker.createContainer(spec);
         } catch (error) {
             if (statusOf(error) === 409) throw new ApiError(409, 'The sandbox container already exists.');
             throw error;
         }
+        clock('container created');
         const container = docker.getContainer(names.container);
         const mismatches = specMismatches(await container.inspect(), spec, imageId, imageEnv);
         if (mismatches.length) {
@@ -1756,6 +1838,7 @@ export function createSandboxApi({
             });
         }
         await container.start();
+        clock('container started');
         const running = await container.inspect();
         const after = specMismatches(running, spec, imageId, imageEnv);
         // A one-off command (a status read) may already have exited.
@@ -2449,6 +2532,15 @@ export function createSandboxApi({
     // it. A restart loses them; the sweep removes what they leave.
 
     const signIns = new Map();
+    /**
+     * The warm standby (CODING_SIGN_IN_STANDBY): one sign-in sandbox made
+     * and started before anyone asks, with no profile and no proxy
+     * credential, so a sign-in only claims it and launches the login. Its
+     * id, while it is being made, and the making itself.
+     */
+    let standby;
+    let standbyMaking;
+    let standbyMakingId;
     /** Status reads holding a place under the ceiling, and the read in flight per profile key. */
     let statusReserved = 0;
     const statusReads = new Map();
@@ -2457,8 +2549,8 @@ export function createSandboxApi({
 
     /**
      * What counts against CODING_SANDBOX_MAX: every sandbox's and sign-in's
-     * network but the self-test's, and every status read in flight (they
-     * have no network). Read under the creates' lock.
+     * network (the standby's too) but the self-test's, and every status read
+     * in flight (they have no network). Read under the creates' lock.
      */
     async function inUse() {
         const networks = (await ownedNetworks()).filter((network) => network.Labels?.[LABELS.session] !== SELF_TEST);
@@ -2467,7 +2559,7 @@ export function createSandboxApi({
     const signInFinal = (state) => ['signed-in', 'failed', 'expired'].includes(state);
     const signInView = (record) => ({
         signInId: record.signInId,
-        state: record.state === 'network-ready' ? 'starting' : record.state,
+        state: ['preparing', 'network-ready'].includes(record.state) ? 'starting' : record.state,
         ...(record.url && !signInFinal(record.state) ? { url: record.url } : {}),
         ...(record.error ? { error: record.error } : {}),
         ...(record.account ? { account: record.account } : {}),
@@ -2503,7 +2595,8 @@ export function createSandboxApi({
         } catch {
             proxyId = undefined;
         }
-        await removeSandbox(record.names, proxyId);
+        await record.saver?.catch(() => undefined);
+        await removeSignInSandbox(record.names, proxyId);
         if (!record.endLogged) {
             record.endLogged = true;
             log(`coding-sandbox: sign-in ${record.signInId} ended (${record.state})`);
@@ -2522,45 +2615,249 @@ export function createSandboxApi({
         return locked(`sign-in ${record.signInId}`, () => cleanSignIn(record));
     }
 
+    /**
+     * One log line per phase of a sign-in, with the phase's and the running
+     * elapsed milliseconds: `coding-sandbox: sign-in <id> <phase> +<ms> ms (<total> ms)`.
+     */
+    function phaseClock(signInId, from = now()) {
+        let last = from;
+        const clock = (phase) => {
+            const at = now();
+            log(`coding-sandbox: sign-in ${signInId} ${phase} +${at - last} ms (${at - from} ms)`);
+            last = at;
+        };
+        clock.from = from;
+        return clock;
+    }
+
+    /** A sign-in sandbox's container, saver, network and config volume: whatever is there now. */
+    async function removeSignInSandbox(names, proxyId) {
+        await removeQuietly(() => docker.getContainer(names.saver).remove({ force: true, v: false }));
+        await removeSandbox(names, proxyId);
+        await removeQuietly(() => docker.getVolume(names.configVolume).remove());
+    }
+
+    /**
+     * A sign-in sandbox's place: its config volume and network, made under
+     * the creates' lock (the network is its place under the ceiling).
+     */
+    async function reserveSignInSandbox(id, proxyId, clock) {
+        const names = signInNames(config.namespace, id);
+        try {
+            await docker.createVolume({
+                Name: names.configVolume,
+                Driver: 'local',
+                Labels: { ...ownLabels(config), [LABELS.signIn]: id },
+            });
+            const volume = await inspectOwned(docker.getVolume(names.configVolume));
+            if (!volume || volume.Labels?.[LABELS.signIn] !== id)
+                throw new ApiError(409, 'The sign-in config volume name is held by something else.');
+            clock('config volume made');
+            const { subnet, proxyAddress } = await createNetwork(names, SIGN_IN_RESOURCES, proxyId, clock);
+            return { id, names, subnet, proxyAddress };
+        } catch (error) {
+            await removeSignInSandbox(names, proxyId);
+            throw error;
+        }
+    }
+
+    /** A reserved sign-in sandbox's container, made and started with the placeholder credential. */
+    async function startSignInSandbox(sandbox, proxyId, clock) {
+        const spec = signInContainerSpec(config, sandbox.names, { address: sandbox.proxyAddress, ...STANDBY_PROXY });
+        return createContainer(spec, sandbox.names, proxyId, { clock });
+    }
+
+    /**
+     * Makes the standby when there is none, sign-ins are on, the standby is
+     * on, the self-test has passed and the ceiling has room; one at a time.
+     * Its outcome (the standby or undefined), never an error.
+     */
+    function fillStandby() {
+        if (standby || standbyMaking) return standbyMaking ?? Promise.resolve(standby);
+        if (!config.enabled || !config.subscription?.enabled || !config.subscription.standby || !selfTest.ok)
+            return Promise.resolve(undefined);
+        const id = standbyId();
+        const clock = phaseClock(id);
+        standbyMakingId = id;
+        standbyMaking = (async () => {
+            let proxyId;
+            let reserved;
+            try {
+                reserved = await locked(CREATES, async () => {
+                    proxyId = await egressProxy();
+                    if ((await inUse()) >= config.ceilings.sandboxes) return undefined;
+                    return reserveSignInSandbox(id, proxyId, clock);
+                });
+                if (!reserved) return undefined;
+                await startSignInSandbox(reserved, proxyId, clock);
+                standby = reserved;
+                clock('standby ready');
+                return standby;
+            } catch (error) {
+                log(
+                    `coding-sandbox: the sign-in standby was not made (${String(error?.message ?? error).slice(0, 200)})`,
+                );
+                if (reserved) await removeSignInSandbox(reserved.names, proxyId);
+                return undefined;
+            } finally {
+                standbyMaking = undefined;
+                standbyMakingId = undefined;
+            }
+        })();
+        return standbyMaking;
+    }
+
+    /** Takes the standby if its container still runs; a dead one is removed. Under the creates' lock. */
+    async function claimStandby(proxyId) {
+        const taken = standby;
+        standby = undefined;
+        if (!taken) return undefined;
+        let info;
+        try {
+            info = await docker.getContainer(taken.names.container).inspect();
+        } catch {
+            info = undefined;
+        }
+        if (info?.State?.Running === true && info?.Config?.Labels?.[LABELS.signIn] === taken.id) return taken;
+        log(`coding-sandbox: sign-in ${taken.id} was not running; removed`);
+        await removeSignInSandbox(taken.names, proxyId);
+        return undefined;
+    }
+
+    /**
+     * `POST /sign-ins`: claims the standby (or makes a sign-in sandbox now
+     * when there is none), then mounts nothing yet: the person's profile
+     * volume is made here but reaches only the saver, after the URL.
+     */
     async function createSignIn(body) {
         const parsed = parseSignInRequest(body, config);
         if (!parsed.ok) throw new ApiError(400, parsed.reason);
         const { signInId, profileKey } = parsed.value;
+        const clock = phaseClock(signInId);
         await requireSelfTest();
-        const names = signInNames(config.namespace, signInId, profileKey);
+        clock('self-test checked');
+        // A standby on its way is waited for, not made twice.
+        if (standbyMaking) {
+            await standbyMaking;
+            clock('standby waited for');
+        }
+        let proxyId;
+        let sandbox;
         // Checked and recorded under one lock: two creates for one profile
         // can't both pass (one sign-in per profile at a time).
-        return locked(CREATES, async () => {
+        const record = await locked(CREATES, async () => {
             pruneSignIns();
             if (signIns.has(signInId)) throw new ApiError(409, 'This sign-in id is taken.');
-            if ([...signIns.values()].some((record) => record.profileKey === profileKey && !signInFinal(record.state)))
+            if ([...signIns.values()].some((entry) => entry.profileKey === profileKey && !signInFinal(entry.state)))
                 throw new ApiError(409, 'A sign-in for this profile is already running.');
-            const proxyId = await egressProxy();
-            if ((await inUse()) >= config.ceilings.sandboxes)
+            proxyId = await egressProxy();
+            sandbox = await claimStandby(proxyId);
+            if (sandbox) clock(`standby ${sandbox.id} claimed`);
+            else if ((await inUse()) >= config.ceilings.sandboxes)
                 throw new ApiError(429, 'The supervisor’s sandbox ceiling (CODING_SANDBOX_MAX) is reached.');
-            await ensureProfileVolume(names);
-            const { subnet, proxyAddress } = await createNetwork(names, SIGN_IN_RESOURCES, proxyId);
-            const record = {
+            const id = sandbox?.id ?? standbyId();
+            const entry = {
+                clock,
                 signInId,
                 profileKey,
-                names,
-                state: 'network-ready',
+                labelId: id,
+                names: signInNames(config.namespace, id, profileKey),
+                state: 'preparing',
                 createdAt: now(),
                 expiresAt: now() + signInMs,
-                proxyAddress,
             };
-            record.timer = setTimeout(() => {
-                if (!signInFinal(record.state))
-                    void endSignIn(record, 'expired', { reason: 'expired', message: 'The sign-in took too long.' });
+            signIns.set(signInId, entry);
+            try {
+                await ensureProfileVolume(entry.names);
+                clock('profile volume ready');
+                if (!sandbox) sandbox = { ...(await reserveSignInSandbox(id, proxyId, clock)), fresh: true };
+            } catch (error) {
+                markSignInEnded(entry, 'failed', {
+                    reason: 'unavailable',
+                    message: 'The sign-in sandbox did not start.',
+                });
+                if (sandbox) await removeSignInSandbox(entry.names, proxyId);
+                throw error;
+            }
+            entry.subnet = sandbox.subnet;
+            entry.proxyAddress = sandbox.proxyAddress;
+            entry.timer = setTimeout(() => {
+                if (!signInFinal(entry.state))
+                    void endSignIn(entry, 'expired', { reason: 'expired', message: 'The sign-in took too long.' });
             }, signInMs);
-            record.timer.unref?.();
-            signIns.set(signInId, record);
-            log(`coding-sandbox: sign-in ${signInId} network ready`);
+            entry.timer.unref?.();
+            return entry;
+        });
+        void fillStandby();
+        return locked(`sign-in ${signInId}`, async () => {
+            try {
+                if (signInFinal(record.state)) throw new ApiError(409, 'This sign-in was canceled.');
+                if (sandbox.fresh) await startSignInSandbox(sandbox, proxyId, clock);
+                if (signInFinal(record.state)) throw new ApiError(409, 'This sign-in was canceled.');
+            } catch (error) {
+                markSignInEnded(record, 'failed', {
+                    reason: 'unavailable',
+                    message: 'The sign-in sandbox did not start.',
+                });
+                await cleanSignIn(record);
+                throw error;
+            }
+            record.state = 'network-ready';
+            clock('ready');
             return {
                 status: 201,
-                body: { signInId, state: 'network-ready', subnet, proxyAddress: `${proxyAddress}:${PROXY_PORT}` },
+                body: {
+                    signInId,
+                    state: 'network-ready',
+                    subnet: record.subnet,
+                    proxyAddress: `${record.proxyAddress}:${PROXY_PORT}`,
+                },
             };
         });
+    }
+
+    /**
+     * The saver: made and started once the URL is shown (the person is in
+     * their browser then), so saving the sign-in is one exec. Its outcome is
+     * awaited only by the save and the cleanup.
+     */
+    function startSaver(record) {
+        const saving = createContainer(
+            signInSaverSpec(config, record.names),
+            { container: record.names.saver },
+            undefined,
+        );
+        saving.catch(() => undefined);
+        return saving;
+    }
+
+    /** Copies the signed-in config into the person's profile volume: true when it did. */
+    async function saveSignIn(record) {
+        const saver = await (record.saver ??= startSaver(record));
+        const handle = await saver.exec({
+            Cmd: SIGN_IN_SAVE_ARGV,
+            Env: [],
+            User: SANDBOX_USER,
+            WorkingDir: '/tmp',
+            AttachStdin: false,
+            AttachStdout: true,
+            AttachStderr: true,
+            Tty: false,
+            Privileged: false,
+        });
+        const stream = await startExec(handle, false);
+        docker.modem.demuxStream(stream, new Tail(4096), new Tail(4096));
+        await new Promise((resolve) => {
+            const timer = setTimeout(resolve, 60_000);
+            timer.unref?.();
+            for (const event of ['end', 'close', 'error'])
+                stream.on(event, () => {
+                    clearTimeout(timer);
+                    resolve();
+                });
+            stream.resume?.();
+        });
+        return (await endedExec(handle))?.ExitCode === 0;
     }
 
     /** The profile volume, made here and labeled with its key; never another's. */
@@ -2590,6 +2887,8 @@ export function createSandboxApi({
                     if (url) {
                         record.url = url;
                         record.state = 'awaiting-code';
+                        record.clock?.('url shown');
+                        record.saver ??= startSaver(record);
                     }
                 }
                 if (record.state === 'verifying') {
@@ -2657,6 +2956,14 @@ export function createSandboxApi({
         }
         if (status?.loggedIn) {
             const { loggedIn: _signedIn, ...account } = status;
+            if (signInFinal(record.state)) return;
+            const saved = await saveSignIn(record).catch(() => false);
+            if (!saved)
+                return endSignIn(record, 'failed', {
+                    reason: 'not-saved',
+                    message: 'The sign-in finished, but it couldn’t be saved.',
+                });
+            record.clock?.('saved');
             return endSignIn(record, 'signed-in', undefined, account);
         }
         return endSignIn(record, 'failed', {
@@ -2683,19 +2990,18 @@ export function createSandboxApi({
                 stillWanted();
                 const network = await inspectOwned(docker.getNetwork(record.names.network));
                 const proxyAddress = String(network?.Containers?.[proxyId]?.IPv4Address ?? '').split('/')[0];
-                if (!network || network.Labels?.[LABELS.signIn] !== signInId || !proxyAddress)
+                if (!network || network.Labels?.[LABELS.signIn] !== record.labelId || !proxyAddress)
                     throw new ApiError(409, 'The sign-in network is not ready.');
-                const spec = signInContainerSpec(config, record.names, { address: proxyAddress, ...parsed.value });
-                await ensureProfileVolume(record.names);
-                stillWanted();
-                const container = await createContainer(spec, record.names, proxyId);
-                stillWanted();
+                const container = docker.getContainer(record.names.container);
                 const info = await container.inspect();
-                if (info?.Config?.Labels?.[LABELS.signIn] !== signInId)
-                    throw new ApiError(500, 'The sign-in sandbox did not match its fixed spec.');
+                stillWanted();
+                if (info?.Config?.Labels?.[LABELS.signIn] !== record.labelId || info?.State?.Running !== true)
+                    throw new ApiError(500, 'The sign-in sandbox is not running.');
+                record.clock('sandbox checked');
+                // The sign-in's own proxy credential, for the login process only.
                 const handle = await container.exec({
                     Cmd: SIGN_IN_ARGV,
-                    Env: [],
+                    Env: signInExecEnvironment({ address: proxyAddress, ...parsed.value }),
                     User: SANDBOX_USER,
                     WorkingDir: '/tmp',
                     AttachStdin: true,
@@ -2725,7 +3031,7 @@ export function createSandboxApi({
                 stream.on('close', settle);
                 stream.on('error', settle);
                 stream.resume?.();
-                log(`coding-sandbox: sign-in ${signInId} started`);
+                record.clock('login launched');
                 return { status: 200, body: signInView(record) };
             } catch (error) {
                 // Already holding the sign-in's lock: end it and clean here.
@@ -2751,6 +3057,7 @@ export function createSandboxApi({
         record.codeSent = true;
         record.outputAtCode = `${record.stdout.text()}\n${record.stderr.text()}`.length;
         record.state = 'verifying';
+        record.clock?.('code submitted');
         try {
             record.stream.write(`${code}\n`);
         } catch {
@@ -2772,17 +3079,35 @@ export function createSandboxApi({
      * sign-in ended. Only this namespace's.
      */
     async function sweepSignIns() {
-        const live = (id) => {
-            const record = signIns.get(id);
-            return record && !signInFinal(record.state);
-        };
+        // A standby that stopped running is dropped first, so it is swept below.
+        if (standby) {
+            let info;
+            try {
+                info = await docker.getContainer(standby.names.container).inspect();
+            } catch {
+                info = undefined;
+            }
+            if (info?.State?.Running !== true) {
+                log(`coding-sandbox: sign-in ${standby.id} was not running; removed`);
+                standby = undefined;
+            }
+        }
+        // Checked per id, so a standby made while the lists are read stays.
+        const live = (id) =>
+            id === standby?.id ||
+            id === standbyMakingId ||
+            [...signIns.values()].some((record) => record.labelId === id && !signInFinal(record.state));
         const containers = (await docker.listContainers({ all: true, filters: { label: [LABELS.signIn] } })).filter(
             (container) => owned(container.Labels),
         );
         const networks = (await ownedNetworks()).filter((network) => network.Labels?.[LABELS.signIn]);
+        const volumes = ((await docker.listVolumes({ filters: { label: [LABELS.signIn] } }))?.Volumes ?? []).filter(
+            (volume) => owned(volume.Labels),
+        );
         const ids = new Set([
             ...containers.map((container) => container.Labels[LABELS.signIn]),
             ...networks.map((network) => network.Labels[LABELS.signIn]),
+            ...volumes.map((volume) => volume.Labels[LABELS.signIn]),
         ]);
         let proxyId;
         try {
@@ -2798,7 +3123,7 @@ export function createSandboxApi({
                 const container = containers.find((entry) => entry.Labels[LABELS.signIn] === id);
                 if (container?.State === 'running' && now() - (container.Created ?? 0) * 1000 < 120_000) continue;
             }
-            await removeSandbox(signInNames(config.namespace, id, 'x'), proxyId);
+            await removeSignInSandbox(signInNames(config.namespace, id), proxyId);
             removed++;
         }
         pruneSignIns();
@@ -3022,7 +3347,14 @@ export function createSandboxApi({
         }
     }
 
-    return { handle, runSelfTest, selfTestState: () => selfTest, sweepSignIns };
+    return {
+        handle,
+        runSelfTest,
+        selfTestState: () => selfTest,
+        sweepSignIns,
+        fillStandby,
+        standbyState: () => standby,
+    };
 }
 
 /** Largest request body: a prompt (256 KB) and its envelope. */
@@ -3073,8 +3405,22 @@ export function mountCodingSandboxes(app, { docker, env, namespace, log = consol
     app.all('/sign-ins', handler);
     app.all('/sign-ins/*', handler);
     app.all('/profiles/*', handler);
-    if (config.enabled) void api.runSelfTest();
-    else log(`coding-sandbox: off (${config.reason})`);
+    if (config.enabled) {
+        // Retried until it passes (the proxy may start after the
+        // supervisor), so no request waits on it; then the standby is made.
+        const selfTest = (delay) =>
+            api
+                .runSelfTest()
+                .then((result) => {
+                    if (result.ok) return api.fillStandby();
+                    setTimeout(() => selfTest(Math.min(delay * 2, 300_000)), delay).unref?.();
+                    return undefined;
+                })
+                .catch((error) =>
+                    log(`coding-sandbox: the self-test did not run (${String(error?.message ?? error).slice(0, 200)})`),
+                );
+        void selfTest(5_000);
+    } else log(`coding-sandbox: off (${config.reason})`);
     {
         // What a previous process left (its logins can't be reached again),
         // then every minute what this one is done with. Whatever the
@@ -3083,6 +3429,8 @@ export function mountCodingSandboxes(app, { docker, env, namespace, log = consol
         const sweep = () =>
             api
                 .sweepSignIns()
+                // A standby used, failed or removed is made again here too.
+                .then(() => api.fillStandby())
                 .catch((error) =>
                     log(`coding-sandbox: the sign-in sweep failed (${String(error?.message ?? error).slice(0, 200)})`),
                 );
