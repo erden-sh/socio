@@ -35,7 +35,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ### Fixed
 
-- **No sign-in waits for the egress self-test.** A self-test that fails at start (the egress proxy starting after the supervisor) is retried in the background until it passes, instead of rerunning inside the next sign-in or session create.
+- **No request runs the egress self-test any more.** The self-test runs in the background only: at start, and again after a failure (5 s, then doubling, at most a minute apart; the proxy may start after the supervisor). Until it passes, creating or starting a sandbox or a sign-in answers 503 `self_test_not_ready` at once instead of running the canary inside the request (15 to 40 seconds under gVisor); a request that comes while a background run is finishing waits up to 5 seconds for it.
 - **No more "cleanup failed … is not connected to the network" lines.** Removing a sandbox whose network the proxy already left is no longer reported as a failure.
 
 ### Upgrading

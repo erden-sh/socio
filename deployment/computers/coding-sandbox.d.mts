@@ -300,6 +300,8 @@ export function createSandboxApi(options: {
     execStartMs?: number;
     /** How long a sign-in may take; SIGN_IN_MS by default. */
     signInMs?: number;
+    /** How long a request waits for a self-test in flight before 503 `self_test_not_ready`; SELF_TEST_WAIT_MS by default. */
+    selfTestWaitMs?: number;
 }): {
     handle(method: string, path: string, body?: unknown, query?: URLSearchParams): Promise<ApiAnswer>;
     runSelfTest(): Promise<SelfTestState>;
@@ -326,6 +328,8 @@ export function mountCodingSandboxes(
         log?: (line: string) => void;
     },
 ): ReturnType<typeof createSandboxApi>;
+
+export const SELF_TEST_WAIT_MS: number;
 
 /** Web sign-in (docs/CODING-CLAUDE-ACCOUNTS.md). */
 export const SIGN_IN_MS: number;

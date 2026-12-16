@@ -2557,7 +2557,11 @@ describe('web sign-in (docs/CODING-CLAUDE-ACCOUNTS.md)', () => {
      * line signs in (the right code) or fails (any other); `claude auth
      * status` reports the profile it wrote.
      */
-    function signInDocker(change: Record<string, string> = {}, signInMs?: number) {
+    function signInDocker(
+        change: Record<string, string> = {},
+        signInMs?: number,
+        extra: { selfTestWaitMs?: number; now?: () => number } = {},
+    ) {
         const docker = new FakeDocker();
         const logs: string[] = [];
         const written: string[] = [];
@@ -2626,6 +2630,7 @@ describe('web sign-in (docs/CODING-CLAUDE-ACCOUNTS.md)', () => {
             config: config({ ...on, ...change }),
             log: (line) => logs.push(line),
             ...(signInMs ? { signInMs } : {}),
+            ...extra,
         });
         return { docker, api, logs, written };
     }
@@ -3096,6 +3101,134 @@ describe('web sign-in (docs/CODING-CLAUDE-ACCOUNTS.md)', () => {
         }
         // The profile can't be removed while it signs in.
         expect((await api.handle('DELETE', `/profiles/${PROFILE}`)).status).toBe(409);
+    });
+
+    /** Pauses the next inspection of one container until released. */
+    function pauseInspect(docker: FakeDocker, container: string) {
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => (release = resolve));
+        let paused = false;
+        const get = docker.getContainer.bind(docker);
+        docker.getContainer = (name: string) => {
+            const found = get(name);
+            if (name !== container || paused) {
+                return found;
+            }
+            return {
+                ...found,
+                inspect: async () => {
+                    paused = true;
+                    await gate;
+                    return found.inspect();
+                },
+            };
+        };
+        return { release, paused: () => paused };
+    }
+
+    it('keeps a claimed standby held when a sweep runs while the claim inspects it', async () => {
+        const { api, docker } = signInDocker();
+        await api.runSelfTest();
+        const standby = (await api.fillStandby())!;
+        const pause = pauseInspect(docker, standby.names.container);
+        const creating = api.handle('POST', '/sign-ins', { signInId: 'si-1', profileKey: PROFILE });
+        await expect.poll(() => pause.paused()).toBe(true);
+        const sweeping = api.sweepSignIns();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        pause.release();
+        expect((await creating).status).toBe(201);
+        expect(await sweeping).toBe(0);
+        expect(docker.containers.has(standby.names.container)).toBe(true);
+        expect(docker.networks.has(standby.names.network)).toBe(true);
+        expect((await api.handle('POST', '/sign-ins/si-1/start', closed('si-1'))).status).toBe(200);
+    });
+
+    it('lets a claim take the standby only after a sweep that is checking it has decided', async () => {
+        const { api, docker } = signInDocker();
+        await api.runSelfTest();
+        const standby = (await api.fillStandby())!;
+        const pause = pauseInspect(docker, standby.names.container);
+        const sweeping = api.sweepSignIns();
+        await expect.poll(() => pause.paused()).toBe(true);
+        const creating = api.handle('POST', '/sign-ins', { signInId: 'si-1', profileKey: PROFILE });
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        pause.release();
+        expect(await sweeping).toBe(0);
+        const created = await creating;
+        expect(created.status).toBe(201);
+        expect(created.body.subnet).toBe(standby.subnet);
+        expect((await api.handle('POST', '/sign-ins/si-1/start', closed('si-1'))).status).toBe(200);
+    });
+
+    /** A canary that runs until released. */
+    function holdCanary(docker: FakeDocker) {
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => (release = resolve));
+        const get = docker.getContainer.bind(docker);
+        docker.getContainer = (name: string) => {
+            const found = get(name);
+            return name.endsWith('-code-selftest')
+                ? {
+                      ...found,
+                      wait: async () => {
+                          await gate;
+                          return found.wait();
+                      },
+                  }
+                : found;
+        };
+        const canaries = () =>
+            docker.calls.filter((call) => call.startsWith('createContainer') && call.endsWith('-code-selftest'));
+        return { release, canaries };
+    }
+
+    it('refuses requests at once while the self-test has not passed at start, and runs one canary in the background', async () => {
+        const { api, docker } = signInDocker({}, undefined, { selfTestWaitMs: 50 });
+        const canary = holdCanary(docker);
+        const started = Date.now();
+        const answer = await api.handle('POST', '/sign-ins', { signInId: 'si-1', profileKey: PROFILE });
+        expect(answer.status).toBe(503);
+        expect(answer.body).toMatchObject({ code: 'self_test_not_ready' });
+        expect(Date.now() - started).toBeLessThan(2_000);
+        expect((await api.handle('POST', '/sandboxes', { sessionId: 'sess-1', volumeKey: KEY })).status).toBe(503);
+        await expect.poll(() => canary.canaries().length).toBe(1);
+        canary.release();
+        await expect.poll(() => api.selfTestState().ok).toBe(true);
+        expect((await api.handle('POST', '/sign-ins', { signInId: 'si-1', profileKey: PROFILE })).status).toBe(201);
+        expect(canary.canaries()).toHaveLength(1);
+    });
+
+    it('refuses requests at once during the retries’ backoff, never waiting on the canary', async () => {
+        let clock = 1_800_000_000_000;
+        const { api, docker } = signInDocker({}, undefined, { selfTestWaitMs: 50, now: () => clock });
+        const egress = docker.egress;
+        docker.egress = undefined as unknown as DockerJson;
+        expect((await api.runSelfTest()).ok).toBe(false);
+        docker.egress = egress;
+        const canary = holdCanary(docker);
+        // Soon after the failure: refused, and no canary started for it.
+        clock += 5_000;
+        expect((await api.handle('POST', '/sign-ins', { signInId: 'si-1', profileKey: PROFILE })).body).toMatchObject({
+            code: 'self_test_not_ready',
+        });
+        expect(canary.canaries()).toHaveLength(0);
+        // Long after it (61 s): still refused at once; a canary starts in the background.
+        clock += 61_000;
+        const started = Date.now();
+        const answer = await api.handle('POST', '/sign-ins', { signInId: 'si-1', profileKey: PROFILE });
+        expect(answer.status).toBe(503);
+        expect(Date.now() - started).toBeLessThan(2_000);
+        await expect.poll(() => canary.canaries().length).toBe(1);
+        canary.release();
+        await expect.poll(() => api.selfTestState().ok).toBe(true);
+        expect((await api.handle('POST', '/sign-ins', { signInId: 'si-1', profileKey: PROFILE })).status).toBe(201);
+    });
+
+    it('lets a request wait briefly for a self-test that is finishing', async () => {
+        const { api, docker } = signInDocker({}, undefined, { selfTestWaitMs: 2_000 });
+        const canary = holdCanary(docker);
+        setTimeout(() => canary.release(), 30);
+        expect((await api.handle('POST', '/sign-ins', { signInId: 'si-1', profileKey: PROFILE })).status).toBe(201);
     });
 
     it('counts the standby under the ceiling, and makes none when the ceiling is full', async () => {

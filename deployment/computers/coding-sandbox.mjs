@@ -1592,6 +1592,7 @@ export function createSandboxApi({
     now = Date.now,
     execStartMs = EXEC_START_MS,
     signInMs = SIGN_IN_MS,
+    selfTestWaitMs = SELF_TEST_WAIT_MS,
 }) {
     const runs = new Map();
     const hosts = new Map();
@@ -1920,12 +1921,39 @@ export function createSandboxApi({
         return selfTestRunning;
     }
 
+    /**
+     * Refuses at once (503, `self_test_not_ready`) until the egress
+     * self-test has passed; a request never runs the canary itself. A run in
+     * flight is waited for a few seconds (`selfTestWaitMs`), so a request
+     * that comes as it finishes goes ahead; with none in flight and the last
+     * result older than SELF_TEST_KICK_MS, one is started in the background
+     * (the supervisor's own retries do the same on their schedule).
+     */
     async function requireSelfTest() {
-        if (!selfTest.ok && (!selfTest.checkedAt || now() - selfTest.checkedAt > 60_000)) await runSelfTest();
+        if (selfTest.ok) return;
+        if (
+            !selfTestRunning &&
+            config.enabled &&
+            (!selfTest.checkedAt || now() - selfTest.checkedAt > SELF_TEST_KICK_MS)
+        )
+            void runSelfTest();
+        if (selfTestRunning && selfTestWaitMs > 0) {
+            let timer;
+            await Promise.race([
+                selfTestRunning,
+                new Promise((resolve) => {
+                    timer = setTimeout(resolve, selfTestWaitMs);
+                    timer.unref?.();
+                }),
+            ]);
+            clearTimeout(timer);
+        }
         if (!selfTest.ok)
-            throw new ApiError(503, 'The coding egress self-test has not passed; no sandboxes are created.', {
-                failures: selfTest.failures,
-            });
+            throw new ApiError(
+                503,
+                'Coding sandboxes aren’t ready yet: the egress self-test hasn’t passed. Try again shortly.',
+                { code: 'self_test_not_ready', failures: selfTest.failures },
+            );
     }
 
     async function create(body) {
@@ -2541,6 +2569,14 @@ export function createSandboxApi({
     let standby;
     let standbyMaking;
     let standbyMakingId;
+    /** Sandboxes a claim has taken and not yet recorded a sign-in for. */
+    const handoffs = new Set();
+    /** Whether this process holds a sign-in sandbox: the standby, one being made or handed off, or a live sign-in's. */
+    const signInHeld = (id) =>
+        id === standby?.id ||
+        id === standbyMakingId ||
+        handoffs.has(id) ||
+        [...signIns.values()].some((record) => record.labelId === id && !signInFinal(record.state));
     /** Status reads holding a place under the ceiling, and the read in flight per profile key. */
     let statusReserved = 0;
     const statusReads = new Map();
@@ -2708,10 +2744,16 @@ export function createSandboxApi({
     }
 
     /** Takes the standby if its container still runs; a dead one is removed. Under the creates' lock. */
+    /**
+     * Takes the standby if its container still runs; a dead one is removed.
+     * Under the creates' lock. A taken one stays held (`handoffs`) until the
+     * caller has recorded its sign-in and calls `handedOff`.
+     */
     async function claimStandby(proxyId) {
         const taken = standby;
-        standby = undefined;
         if (!taken) return undefined;
+        standby = undefined;
+        handoffs.add(taken.id);
         let info;
         try {
             info = await docker.getContainer(taken.names.container).inspect();
@@ -2720,7 +2762,11 @@ export function createSandboxApi({
         }
         if (info?.State?.Running === true && info?.Config?.Labels?.[LABELS.signIn] === taken.id) return taken;
         log(`coding-sandbox: sign-in ${taken.id} was not running; removed`);
-        await removeSignInSandbox(taken.names, proxyId);
+        try {
+            await removeSignInSandbox(taken.names, proxyId);
+        } finally {
+            handoffs.delete(taken.id);
+        }
         return undefined;
     }
 
@@ -2755,6 +2801,7 @@ export function createSandboxApi({
             if (sandbox) clock(`standby ${sandbox.id} claimed`);
             else if ((await inUse()) >= config.ceilings.sandboxes)
                 throw new ApiError(429, 'The supervisor’s sandbox ceiling (CODING_SANDBOX_MAX) is reached.');
+            // Nothing awaited from here to recording the sign-in: the claimed sandbox is never unheld.
             const id = sandbox?.id ?? standbyId();
             const entry = {
                 clock,
@@ -2767,6 +2814,8 @@ export function createSandboxApi({
                 expiresAt: now() + signInMs,
             };
             signIns.set(signInId, entry);
+            // Held by its sign-in now.
+            if (sandbox) handoffs.delete(sandbox.id);
             try {
                 await ensureProfileVolume(entry.names);
                 clock('profile volume ready');
@@ -3079,55 +3128,58 @@ export function createSandboxApi({
      * sign-in ended. Only this namespace's.
      */
     async function sweepSignIns() {
-        // A standby that stopped running is dropped first, so it is swept below.
-        if (standby) {
-            let info;
-            try {
-                info = await docker.getContainer(standby.names.container).inspect();
-            } catch {
-                info = undefined;
-            }
-            if (info?.State?.Running !== true) {
-                log(`coding-sandbox: sign-in ${standby.id} was not running; removed`);
-                standby = undefined;
-            }
-        }
-        // Checked per id, so a standby made while the lists are read stays.
-        const live = (id) =>
-            id === standby?.id ||
-            id === standbyMakingId ||
-            [...signIns.values()].some((record) => record.labelId === id && !signInFinal(record.state));
-        const containers = (await docker.listContainers({ all: true, filters: { label: [LABELS.signIn] } })).filter(
-            (container) => owned(container.Labels),
-        );
-        const networks = (await ownedNetworks()).filter((network) => network.Labels?.[LABELS.signIn]);
-        const volumes = ((await docker.listVolumes({ filters: { label: [LABELS.signIn] } }))?.Volumes ?? []).filter(
-            (volume) => owned(volume.Labels),
-        );
-        const ids = new Set([
-            ...containers.map((container) => container.Labels[LABELS.signIn]),
-            ...networks.map((network) => network.Labels[LABELS.signIn]),
-            ...volumes.map((volume) => volume.Labels[LABELS.signIn]),
-        ]);
         let proxyId;
         try {
             proxyId = await egressProxy();
         } catch {
             proxyId = undefined;
         }
-        let removed = 0;
-        for (const id of ids) {
-            if (typeof id !== 'string' || !SESSION_ID.test(id) || live(id)) continue;
-            if (id.startsWith('status-')) {
-                // A status read in flight is its own: left to finish.
-                const container = containers.find((entry) => entry.Labels[LABELS.signIn] === id);
-                if (container?.State === 'running' && now() - (container.Created ?? 0) * 1000 < 120_000) continue;
+        // What to remove is decided under the creates' lock, which a claim
+        // holds from taking the standby to recording its sign-in, and a
+        // standby's reservation holds while its network is made: nothing
+        // changes hands while the sweep reads who holds what. The removals
+        // run after: an id found unheld is never held again.
+        const doomed = await locked(CREATES, async () => {
+            // A standby that stopped running is dropped, if it is still the standby.
+            const current = standby;
+            if (current) {
+                let info;
+                try {
+                    info = await docker.getContainer(current.names.container).inspect();
+                } catch {
+                    info = undefined;
+                }
+                if (standby === current && info?.State?.Running !== true) {
+                    log(`coding-sandbox: sign-in ${current.id} was not running; removed`);
+                    standby = undefined;
+                }
             }
-            await removeSignInSandbox(signInNames(config.namespace, id), proxyId);
-            removed++;
-        }
+            const containers = (await docker.listContainers({ all: true, filters: { label: [LABELS.signIn] } })).filter(
+                (container) => owned(container.Labels),
+            );
+            const networks = (await ownedNetworks()).filter((network) => network.Labels?.[LABELS.signIn]);
+            const volumes = ((await docker.listVolumes({ filters: { label: [LABELS.signIn] } }))?.Volumes ?? []).filter(
+                (volume) => owned(volume.Labels),
+            );
+            const ids = new Set([
+                ...containers.map((container) => container.Labels[LABELS.signIn]),
+                ...networks.map((network) => network.Labels[LABELS.signIn]),
+                ...volumes.map((volume) => volume.Labels[LABELS.signIn]),
+            ]);
+            return [...ids].filter((id) => {
+                if (typeof id !== 'string' || !SESSION_ID.test(id) || signInHeld(id)) return false;
+                if (id.startsWith('status-')) {
+                    // A status read in flight is its own: left to finish.
+                    const container = containers.find((entry) => entry.Labels[LABELS.signIn] === id);
+                    if (container?.State === 'running' && now() - (container.Created ?? 0) * 1000 < 120_000)
+                        return false;
+                }
+                return true;
+            });
+        });
+        for (const id of doomed) await removeSignInSandbox(signInNames(config.namespace, id), proxyId);
         pruneSignIns();
-        return removed;
+        return doomed.length;
     }
 
     /**
@@ -3357,6 +3409,13 @@ export function createSandboxApi({
     };
 }
 
+/** How long a request waits for a self-test in flight before it is refused as not ready. */
+export const SELF_TEST_WAIT_MS = 5_000;
+/** A failed self-test older than this is run again (in the background) when a request needs it. */
+const SELF_TEST_KICK_MS = 15_000;
+/** The supervisor's own retries of a failed self-test: after 5 s, doubling, at most this far apart. */
+const SELF_TEST_RETRY_MAX_MS = 60_000;
+
 /** Largest request body: a prompt (256 KB) and its envelope. */
 const MAX_BODY = 512 * 1024;
 
@@ -3413,7 +3472,7 @@ export function mountCodingSandboxes(app, { docker, env, namespace, log = consol
                 .runSelfTest()
                 .then((result) => {
                     if (result.ok) return api.fillStandby();
-                    setTimeout(() => selfTest(Math.min(delay * 2, 300_000)), delay).unref?.();
+                    setTimeout(() => selfTest(Math.min(delay * 2, SELF_TEST_RETRY_MAX_MS)), delay).unref?.();
                     return undefined;
                 })
                 .catch((error) =>
