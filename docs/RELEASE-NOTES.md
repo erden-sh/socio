@@ -29,6 +29,19 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### Changed
+
+- **Claude sign-in shows its link in about a second.** The supervisor keeps one sign-in sandbox ready (network, egress and a started gVisor container, holding no one's profile and no credential), so signing in only claims it and launches `claude auth login`; a new one is made in the background. Before, each sign-in made its network and container first, 6 to 10 seconds, and the first one after a start could also wait for the egress self-test (16 to 20 seconds more). The standby counts against `CODING_SANDBOX_MAX`; `CODING_SIGN_IN_STANDBY=off` turns it off. The supervisor logs each sign-in phase with its elapsed milliseconds.
+
+### Fixed
+
+- **No request runs the egress self-test any more.** The self-test runs in the background only: at start, and again after a failure (5 s, then doubling, at most a minute apart; the proxy may start after the supervisor). Until it passes, creating or starting a sandbox or a sign-in answers 503 `self_test_not_ready` at once instead of running the canary inside the request (15 to 40 seconds under gVisor); a request that comes while a background run is finishing waits up to 5 seconds for it.
+- **No more "cleanup failed … is not connected to the network" lines.** Removing a sandbox whose network the proxy already left is no longer reported as a failure.
+
+### Upgrading
+
+- **Deploy this release's supervisor image.** It changes what the supervisor runs: one idle sign-in sandbox per site while subscription mode is on (one place under `CODING_SANDBOX_MAX`), and sign-ins now save into the profile volume through a short-lived container with no network. Set `CODING_SIGN_IN_STANDBY=off` on the supervisor to keep none ready.
+
 ## v0.66.0 (2026-12-16)
 
 A person can now link several Claude subscription accounts and sign each one in from the web, with no terminal, for coding sessions on their own Claude plan. This stays off unless an operator turns on subscription coding.

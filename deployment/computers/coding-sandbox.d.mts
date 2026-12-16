@@ -52,6 +52,8 @@ export interface SubscriptionConfig {
     reason?: string;
     /** The managed settings file's absolute host path. */
     managedSettings: string;
+    /** The warm sign-in standby (`CODING_SIGN_IN_STANDBY`, on unless off). */
+    standby: boolean;
 }
 
 export interface SandboxNames {
@@ -298,13 +300,25 @@ export function createSandboxApi(options: {
     execStartMs?: number;
     /** How long a sign-in may take; SIGN_IN_MS by default. */
     signInMs?: number;
+    /** How long a request waits for a self-test in flight before 503 `self_test_not_ready`; SELF_TEST_WAIT_MS by default. */
+    selfTestWaitMs?: number;
 }): {
     handle(method: string, path: string, body?: unknown, query?: URLSearchParams): Promise<ApiAnswer>;
     runSelfTest(): Promise<SelfTestState>;
     selfTestState(): SelfTestState;
     /** Removes sign-in sandboxes this process doesn't hold, or whose sign-in ended; how many. */
     sweepSignIns(): Promise<number>;
+    /** Makes the warm sign-in standby when it is on and missing; the standby, or undefined. */
+    fillStandby(): Promise<SignInStandby | undefined>;
+    /** The ready standby, if any. */
+    standbyState(): SignInStandby | undefined;
 };
+export interface SignInStandby {
+    id: string;
+    names: SignInNames;
+    subnet: string;
+    proxyAddress: string;
+}
 export function mountCodingSandboxes(
     app: any,
     options: {
@@ -315,6 +329,8 @@ export function mountCodingSandboxes(
     },
 ): ReturnType<typeof createSandboxApi>;
 
+export const SELF_TEST_WAIT_MS: number;
+
 /** Web sign-in (docs/CODING-CLAUDE-ACCOUNTS.md). */
 export const SIGN_IN_MS: number;
 export const SIGN_IN_KEEP_MS: number;
@@ -323,13 +339,24 @@ export const AUTH_STATUS_ARGV: string[];
 export const SIGN_IN_URL_HOSTS: string[];
 export interface SignInNames {
     signInId: string;
-    profileKey: string;
+    profileKey?: string;
     container: string;
     network: string;
-    profileVolume: string;
-    captureVolume: string;
+    /** Where Claude Code signs in, before the saver copies it into the profile. */
+    configVolume: string;
+    /** The container that saves a finished sign-in into the profile. */
+    saver: string;
+    /** Set once a sign-in claims the sandbox. */
+    profileVolume?: string;
+    captureVolume?: string;
 }
-export function signInNames(namespace: string, signInId: string, profileKey: string): SignInNames;
+export function signInNames(namespace: string, signInId: string, profileKey?: string): SignInNames;
+export function standbyId(random?: () => number): string;
+export const SIGN_IN_CONFIG_DIR: string;
+export const SIGN_IN_SAVE_ARGV: string[];
+export const STANDBY_PROXY: { user: string; password: string };
+export function signInExecEnvironment(proxy: { address: string; user: string; password: string }): string[];
+export function signInSaverSpec(config: SandboxConfig, names: SignInNames): any;
 export function parseSignInRequest(
     body: unknown,
     config: SandboxConfig,
