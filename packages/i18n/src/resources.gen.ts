@@ -5803,6 +5803,7 @@ export interface EnglishResources {
         usage_unavailable: 'The provider didn’t report this plan’s usage; try again later.';
         usage_not_supported: 'This kind of connection can’t report its usage.';
         connection_busy: 'This connection is busy refreshing its sign-in; try again shortly.';
+        connection_removing: 'This connection is being removed.';
     };
     'errors.issues': {
         assignee_unknown: 'Choose an assignee who has signed in.';

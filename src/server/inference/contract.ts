@@ -174,12 +174,21 @@ export interface ByoConnectionAccess {
     /**
      * Stores (or replaces) the user's connection, encrypted. With
      * `whileConnected`, only while one is still stored (undefined if not).
+     * With `signIn` (from `beginSignIn`), only in the generation the sign-in
+     * began in and while no removal is under way (undefined if not: the
+     * caller revokes what it got).
      */
     save(
         credentials: unknown,
         meta?: Record<string, unknown>,
-        options?: { whileConnected?: boolean },
+        options?: { whileConnected?: boolean; signIn?: number },
     ): Promise<ByoConnection | undefined>;
+    /**
+     * Begins a sign-in: the connection's generation, which its save names.
+     * Fails with `inference.connection_removing` (409) while the
+     * connection's removal is under way.
+     */
+    beginSignIn(): Promise<number>;
     /** Deletes this connection. */
     remove(): Promise<void>;
     /**
@@ -426,8 +435,21 @@ export interface InferenceShape extends InferenceResolver {
     renameConnection(userId: string, kindId: string, connectionId: string, label: string): Promise<boolean>;
     /** Starts or advances a connection's sign-in (`ByoKind.connect`); allowed kinds only. */
     connect(userId: string, kindId: string, body: unknown, connectionId?: string): Promise<ByoConnectStep>;
-    /** Revokes (the kind's hook) and deletes a connection; whether it existed. */
-    disconnect(userId: string, kindId: string, connectionId?: string): Promise<boolean>;
+    /**
+     * Revokes (the kind's hook) and deletes a connection; whether it existed.
+     * Claims the connection's removal across runtimes first (refused with
+     * `inference.connection_removing` while another is under way), then runs
+     * `check` (which may refuse, ending the claim); a sign-in begun before
+     * never saves after.
+     */
+    disconnect(
+        userId: string,
+        kindId: string,
+        connectionId?: string,
+        options?: { check?: () => void | Promise<void> },
+    ): Promise<boolean>;
+    /** Whether a connection's removal is under way (a session start on it is refused). */
+    connectionRemoving(userId: string, kindId: string, connectionId: string): Promise<boolean>;
     /** Deletes every connection of a removed user. */
     forgetUser(userId: string): Promise<void>;
     /** How many connections `forgetUser` would delete (CB-360's deactivation preview). */

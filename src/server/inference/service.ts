@@ -53,6 +53,9 @@ import { InferenceTimings } from './timings.js';
 import { ByoError, PERSONAL_PURPOSES } from './types.js';
 
 const KIND_ID = /^[a-z][a-z0-9-]{0,39}$/;
+/** How long a connection's removal claim lasts (a runtime that stops mid-removal frees it then). */
+const REMOVAL_MS = 120_000;
+const removing = () => new ByoError('This connection is being removed.', 409, 'inference.connection_removing');
 /** A connection's refresh lease couldn't be had in time (another runtime is refreshing it). */
 export const CONNECTION_BUSY = 'inference.connection_busy';
 /** A connection's usage is read live at most this often (across runtimes). */
@@ -431,7 +434,15 @@ export class InferenceService implements InferenceShape {
                 this.store.saveConnection(userId, kind.id, credentials, meta, {
                     whileConnected: made || !!options?.whileConnected,
                     connectionId,
+                    signIn: options?.signIn,
                 }),
+            beginSignIn: async () => {
+                const claim = await this.store.connectionClaim(userId, kind.id, connectionId);
+                if (claim.removingUntil > this.clock()) {
+                    throw removing();
+                }
+                return claim.generation;
+            },
             remove: () => this.store.deleteConnection(userId, kind.id, connectionId),
             noteUsage: async (usage) => {
                 await this.store.patchConnectionMeta(userId, kind.id, connectionId, { usage });
@@ -936,7 +947,29 @@ export class InferenceService implements InferenceShape {
      * Deletes one of a user's connections (the default one unless named),
      * after the kind's own disconnect hook; whether it existed.
      */
-    async disconnect(userId: string, kindId: string, connectionId = DEFAULT_CONNECTION) {
+    async disconnect(
+        userId: string,
+        kindId: string,
+        connectionId = DEFAULT_CONNECTION,
+        { check }: { check?: () => void | Promise<void> } = {},
+    ) {
+        const now = this.clock();
+        if (!(await this.store.beginRemoval(userId, kindId, connectionId, now + REMOVAL_MS, now))) {
+            throw removing();
+        }
+        try {
+            await check?.();
+            // The removal goes ahead: a sign-in begun before never saves.
+            await this.store.advanceGeneration(userId, kindId, connectionId);
+            return await this.removeConnection(userId, kindId, connectionId);
+        } finally {
+            await this.store.endRemoval(userId, kindId, connectionId).catch(() => {});
+        }
+    }
+    async connectionRemoving(userId: string, kindId: string, connectionId: string) {
+        return (await this.store.connectionClaim(userId, kindId, connectionId)).removingUntil > this.clock();
+    }
+    private async removeConnection(userId: string, kindId: string, connectionId: string) {
         const kind = this.kinds.get(kindId);
         const connection = await this.store.connection(userId, kindId, connectionId);
         if (kind?.disconnect && connection) {
@@ -963,7 +996,12 @@ export class InferenceService implements InferenceShape {
     async forgetUser(userId: string) {
         for (const kind of await this.store.connectedKinds(userId)) {
             for (const { connectionId } of await this.store.connections(userId, kind)) {
-                await this.disconnect(userId, kind, connectionId);
+                // One already being removed is left to that removal.
+                await this.disconnect(userId, kind, connectionId).catch((error: unknown) => {
+                    if (!(error instanceof ByoError && error.code === 'inference.connection_removing')) {
+                        throw error;
+                    }
+                });
             }
         }
     }

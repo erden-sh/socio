@@ -137,6 +137,23 @@ export function codingConfigFromEnv(
 }
 
 /** A refusal the socio is told in words, with its audit reason. */
+const ACCOUNT_REMOVING = 'This account is being removed: start the session on another account.';
+
+/**
+ * What a start runs on, for matching a pending approval: the shared models,
+ * a personal plan of one kind on one connection, or one Claude account. An
+ * id a legacy record lacks is `default`.
+ */
+function startAccountKey(start: Pick<StartPayload, 'subscription' | 'claudeAccount' | 'plan' | 'planConnection'>) {
+    if (start.subscription) {
+        return `claude\u0000${start.claudeAccount ?? DEFAULT_CLAUDE_ACCOUNT}`;
+    }
+    if (start.plan) {
+        return `plan\u0000${start.plan}\u0000${start.planConnection ?? DEFAULT_PLAN_CONNECTION}`;
+    }
+    return 'shared';
+}
+
 export class CodingRefusal extends Error {
     constructor(
         readonly reason: ActorDenyReason,
@@ -783,11 +800,13 @@ export class CodingSessions implements SessionsShape {
                 payload.repository === listed.repository &&
                 payload.conversationId === turn.threadId &&
                 (payload.harness ?? DEFAULT_HARNESS) === harness.id &&
-                !!payload.subscription === subscription &&
-                (payload.plan === undefined ||
-                    (payload.planConnection ?? DEFAULT_PLAN_CONNECTION) ===
-                        (model.planConnection ?? DEFAULT_PLAN_CONNECTION)) &&
-                (!subscription || payload.claudeAccount === undefined || payload.claudeAccount === claudeAccount),
+                startAccountKey(payload) ===
+                    startAccountKey({
+                        subscription: subscription || undefined,
+                        claudeAccount,
+                        plan: model.plan,
+                        planConnection: model.planConnection,
+                    }),
         );
         if (waiting) {
             return waiting as unknown as Record<string, unknown>;
@@ -1342,6 +1361,19 @@ export class CodingSessions implements SessionsShape {
             throw new Error('No free session branch name; try again.');
         }
         let session: SessionRecord = created;
+        // A personal plan's account being removed takes no new session. The
+        // row is made first, so a removal that claimed later counts it as in
+        // use; one that claimed earlier is seen here (inference's claim,
+        // shared by every runtime).
+        if (
+            payload.plan &&
+            (await this.parts.inference
+                .connectionRemoving(personId, payload.plan, payload.planConnection ?? DEFAULT_PLAN_CONNECTION)
+                .catch(() => true))
+        ) {
+            await this.end(session.id, 'start_failed', 'system', { revoke: false });
+            throw new Error(ACCOUNT_REMOVING);
+        }
 
         let grant: GrantRecord;
         try {

@@ -41,6 +41,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 ### Upgrading
 
 - **A new inference table for people's other connections (inference migration 4).** A person may now keep several connections of one subscription kind, each with its own label, sign-in and refresh lease, for Codex accounts in coding sessions (next releases). The first connection of each kind stays where it is, as the person's `default` one, so Account → Inference works as before. The others go in the new `user_inference_named_connections`, sealed like the first. The migration only adds a table, so the previous release keeps working during the deploy.
+- **A new inference table for coordinating connection removals across servers (inference migration 5).** `user_inference_connection_claims` records, for each of a person's connections, whether a removal is under way and how many removals there have been, so a sign-in that finishes on another server after a removal stores nothing. The migration only adds a table, so the previous release keeps working during the deploy. The previous release doesn't read the table, so during the deploy only servers on this release coordinate removals.
 - **Coding sessions record which plan connection they run on (gateway migration 12).** The migration adds a nullable `planConnection` column to `coding_sessions`; sessions from before run on the person's first connection, as now. It only adds a column, so the previous release keeps working during the deploy.
 
 ## v0.67.0 (2026-12-16)

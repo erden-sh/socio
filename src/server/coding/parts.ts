@@ -71,6 +71,7 @@ export interface CodingParts {
         | 'renameConnection'
         | 'connect'
         | 'disconnect'
+        | 'connectionRemoving'
         | 'connectionUsage'
     >;
     readonly limits: Pick<LimitsShape, 'turnTimeLimitMs'>;

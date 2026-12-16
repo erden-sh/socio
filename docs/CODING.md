@@ -68,25 +68,27 @@ A person's accounts for coding sessions, of every provider, in one list. The fac
 
 Who may call: the person's own session, or a service plugin with its identity token, `x-cb-plugin-proof` and the person's `x-cb-obo` (person-direct, [PLUGINS.md](PLUGINS.md) "Person-direct routes"). Each person sees only their own accounts. Anyone else's is the 404 of one that doesn't exist (`coding.account_not_found`).
 
+Removing a Codex account first claims its removal in the database, which every runtime reads. While the removal runs, nothing new happens on that account: a session start that would use it is refused, and so is a new sign-in. A sign-in that began before the removal and finishes after it keeps nothing: Socio revokes the credentials ChatGPT just issued and never stores them. This holds for `codex:default` too. A pending start is reused only for the same account: the shared models, each plan connection and each Claude account are told apart. A start recorded before account ids existed counts as `default`.
+
 Switches: the `coding-sessions` flag for the person.
 
 - Claude accounts show while `CODING_CLAUDE_SUBSCRIPTION` is on.
 - Codex accounts show while Settings → Coding → Personal plans is on and Settings → Platform allows ChatGPT plans.
 - With neither on, every route answers 404 with the code of the missing switch. A provider's own routes answer its switch's 404: `coding.subscription_off`, `coding.personal_plans_off` or `inference.kind_not_allowed`.
 
-| Method and path                                         | Body                  | Answer                                                                                                                                         |
-| ------------------------------------------------------- | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/coding/accounts`                              |                       | 200 `{ accounts: CodingAccount[] }`: Claude first, then Codex                                                                                  |
-| `POST /api/coding/accounts`                             | `{ provider, label }` | 201 `CodingAccount`, signed out                                                                                                                |
-| `GET /api/coding/accounts/:id`                          |                       | 200 `CodingAccount`                                                                                                                            |
-| `PATCH /api/coding/accounts/:id`                        | `{ label }`           | 200 `CodingAccount`                                                                                                                            |
-| `DELETE /api/coding/accounts/:id`                       |                       | 200; 409 `coding.account_in_use` while a session runs on it. A Codex account's refresh token is revoked first                                  |
-| `POST /api/coding/accounts/:id/sign-in`                 |                       | 202 Claude `{ attemptId }`; Codex `{ attemptId, provider, state: 'awaiting-code', userCode, url, expiresAt }`                                  |
-| `GET /api/coding/accounts/:id/sign-in/:attemptId`       |                       | 200 the attempt: Claude's `SignInView`, or Codex `awaiting-code`, `signed-in` (with `account`), `failed` or `expired`                          |
-| `POST /api/coding/accounts/:id/sign-in/:attemptId/code` | `{ code }`            | Claude only; 409 `coding.account_sign_in_no_code` for Codex, whose code is entered on ChatGPT's page                                           |
-| `DELETE /api/coding/accounts/:id/sign-in/:attemptId`    |                       | 200 `{ canceled: true }`                                                                                                                       |
-| `POST /api/coding/accounts/:id/check`                   |                       | 200 `CodingAccount` (Claude: its status read in its volume)                                                                                    |
-| `POST /api/coding/accounts/:id/usage`                   |                       | 200 `{ usage }`: Codex read live from ChatGPT at most once a minute per account, within it the last reading; Claude its sessions' last reading |
+| Method and path                                         | Body                  | Answer                                                                                                                                                                               |
+| ------------------------------------------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET /api/coding/accounts`                              |                       | 200 `{ accounts: CodingAccount[] }`: Claude first, then Codex                                                                                                                        |
+| `POST /api/coding/accounts`                             | `{ provider, label }` | 201 `CodingAccount`, signed out                                                                                                                                                      |
+| `GET /api/coding/accounts/:id`                          |                       | 200 `CodingAccount`                                                                                                                                                                  |
+| `PATCH /api/coding/accounts/:id`                        | `{ label }`           | 200 `CodingAccount`                                                                                                                                                                  |
+| `DELETE /api/coding/accounts/:id`                       |                       | 200; 409 `coding.account_in_use` while a session runs on it, 409 `inference.connection_removing` while it is already being removed. A Codex account's refresh token is revoked first |
+| `POST /api/coding/accounts/:id/sign-in`                 |                       | 202 Claude `{ attemptId }`; Codex `{ attemptId, provider, state: 'awaiting-code', userCode, url, expiresAt }`                                                                        |
+| `GET /api/coding/accounts/:id/sign-in/:attemptId`       |                       | 200 the attempt: Claude's `SignInView`, or Codex `awaiting-code`, `signed-in` (with `account`), `failed` or `expired`                                                                |
+| `POST /api/coding/accounts/:id/sign-in/:attemptId/code` | `{ code }`            | Claude only; 409 `coding.account_sign_in_no_code` for Codex, whose code is entered on ChatGPT's page                                                                                 |
+| `DELETE /api/coding/accounts/:id/sign-in/:attemptId`    |                       | 200 `{ canceled: true }`                                                                                                                                                             |
+| `POST /api/coding/accounts/:id/check`                   |                       | 200 `CodingAccount` (Claude: its status read in its volume)                                                                                                                          |
+| `POST /api/coding/accounts/:id/usage`                   |                       | 200 `{ usage }`: Codex read live from ChatGPT at most once a minute per account, within it the last reading; Claude its sessions' last reading                                       |
 
 ```ts
 type CodingAccount = (ClaudeAccount & { provider: 'claude' }) | CodexAccount;

@@ -328,15 +328,24 @@ export class CodingAccounts {
         }
         await this.needCodex();
         await this.codexOne(personId, connection);
-        if (this.options.sessions.planInUse(personId, CODEX_KIND, connection)) {
-            throw new CodingAccountError(
-                409,
-                'A coding session runs on this account: end it first.',
-                'coding.account_in_use',
-            );
-        }
-        this.dropAttempts(personId, connection);
-        await this.options.inference.disconnect(personId, CODEX_KIND, connection).catch(fromInference);
+        // The removal is claimed across runtimes before the in-use check: a
+        // session start that made its row first is counted here, and one
+        // that comes after sees the claim and is refused. A sign-in begun
+        // before the claim never saves after it (and revokes what it got).
+        await this.options.inference
+            .disconnect(personId, CODEX_KIND, connection, {
+                check: () => {
+                    if (this.options.sessions.planInUse(personId, CODEX_KIND, connection)) {
+                        throw new CodingAccountError(
+                            409,
+                            'A coding session runs on this account: end it first.',
+                            'coding.account_in_use',
+                        );
+                    }
+                    this.dropAttempts(personId, connection);
+                },
+            })
+            .catch(fromInference);
         return { deleted: true as const };
     }
 

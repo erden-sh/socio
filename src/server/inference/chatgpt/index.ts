@@ -61,6 +61,13 @@ export interface ByoConnectionContext {
     load(): Promise<unknown>;
     /** Encrypts and stores the blob, replacing the previous one atomically. */
     save(blob: unknown): Promise<void>;
+    /** Begins a sign-in: its ticket for `saveSignIn` (refused while the connection is being removed). */
+    beginSignIn?(): Promise<number>;
+    /**
+     * Stores a finished sign-in's blob under its ticket; false when refused
+     * (the connection was removed since the sign-in began, or is being removed).
+     */
+    saveSignIn?(blob: unknown, ticket: number | undefined): Promise<boolean>;
     /** Deletes the blob. */
     remove(): Promise<void>;
     /**
@@ -201,6 +208,8 @@ const keyOf = (context: ByoConnectionContext) => loginKey(context.userId, contex
 export function createChatGptByoKind(options: ChatGptHttpOptions & { now?: () => number } = {}): ChatGptByoKind {
     const now = options.now ?? Date.now;
     const logins = new Map<string, DeviceLogin>();
+    /** Each sign-in's ticket, from the connection's lifecycle claim. */
+    const tickets = new WeakMap<DeviceLogin, number>();
     const prune = () => {
         for (const [key, login] of logins) {
             if (login.expiresAt <= now()) {
@@ -220,7 +229,11 @@ export function createChatGptByoKind(options: ChatGptHttpOptions & { now?: () =>
 
         async startConnect(context) {
             prune();
+            const ticket = await context.beginSignIn?.();
             const login = await startLogin(options);
+            if (ticket !== undefined) {
+                tickets.set(login, ticket);
+            }
             logins.set(keyOf(context), login);
             return {
                 userCode: login.userCode,
@@ -249,10 +262,20 @@ export function createChatGptByoKind(options: ChatGptHttpOptions & { now?: () =>
                     message: result.message,
                 };
             }
-            await context.save({
-                version: 1,
-                credentials: result.credentials,
-            } satisfies ChatGptConnectionBlob);
+            const blob = { version: 1, credentials: result.credentials } satisfies ChatGptConnectionBlob;
+            const saved = context.saveSignIn
+                ? await context.saveSignIn(blob, tickets.get(login))
+                : (await context.save(blob), true);
+            if (saved === false) {
+                // Removed while it was signing in: nothing is kept, and the
+                // sign-in it just got ends with ChatGPT too.
+                await revoke(result.credentials, options).catch(() => false);
+                return {
+                    state: 'failed',
+                    error: 'failed',
+                    message: 'This account was removed while it was signing in; the sign-in wasn’t kept.',
+                };
+            }
             return { state: 'connected', status: connected(result.credentials) };
         },
 

@@ -11,7 +11,7 @@ import { CHATGPT_KIND, chatGptKind } from '../src/server/inference/chatgpt-kind.
 import { resetRefreshState } from '../src/server/inference/chatgpt/refresh.js';
 
 import { FAKE_ACCOUNT, FAKE_EMAIL, FAKE_NAME, startFakeChatGpt } from './fixtures/fake-chatgpt.js';
-import { REPO, codingWorld, type CodingWorldOptions } from './support/coding-fixture.js';
+import { REPO, codingWorld, eventually, type CodingWorldOptions } from './support/coding-fixture.js';
 
 // A person's coding accounts of every provider in one list
 // (`/api/coding/accounts`, memos/CODEX-ACCOUNTS-DESIGN.md rev. 2): Claude
@@ -341,4 +341,129 @@ it('coding_start takes an account: a Claude account runs Claude Code on that sub
     const started = await world.started({ account: 'default' });
     const session = world.service.sessions.get(started.session!.id)!;
     expect(session).toMatchObject({ subscription: true, claudeAccountId: 'default', harness: 'claude-code' });
+});
+
+it('reuses a pending start only on the same account: shared models, each Codex and Claude account apart, a legacy record meaning default', async () => {
+    const world = await setup({ subscription: true });
+    const alice = as(world, 'alice');
+    const work = (await alice('POST', '', { provider: 'codex', label: 'Work' })).body!.id as string;
+    const home = (await alice('POST', '', { provider: 'codex', label: 'Home' })).body!.id as string;
+    await signIn(alice, work);
+    await signIn(alice, home);
+    await alice('POST', '', { provider: 'claude', label: 'Claude' });
+    const other = (await alice('POST', '', { provider: 'claude', label: 'Claude two' })).body!.id as string;
+    // As if Claude Code had checked it signed in (its sign-in runs in the sandbox).
+    world.connection
+        .prepare("UPDATE coding_claude_accounts SET status='unknown' WHERE personId=? AND id=?")
+        .run('alice', other);
+    const ask = async (input: Record<string, unknown>) => {
+        const asked = await world.tool('coding_start')({ repository: REPO, task: 'Fix it', ...input });
+        expect(asked, JSON.stringify({ input, asked })).toMatchObject({ status: 'pending_approval' });
+        return (asked.approval as { id: string }).id;
+    };
+    const payloadOf = (id: string) =>
+        JSON.parse(
+            (
+                world.workspace.db.prepare('SELECT payload FROM approval_requests WHERE id=?').get(id) as {
+                    payload: string;
+                }
+            ).payload,
+        ) as Record<string, unknown>;
+    const drop = (id: string, field: string) =>
+        world.workspace.db
+            .prepare('UPDATE approval_requests SET payload=json_remove(payload, ?) WHERE id=?')
+            .run(`$.${field}`, id);
+    // At most 3 starts wait at once: each step denies what it asked.
+    const deny = async (...ids: string[]) => {
+        for (const id of ids) {
+            await world.platform.approvals.decide(id, 'alice', false);
+        }
+    };
+    // One harness throughout: only the account tells these apart.
+    const shared = await ask({ harness: 'opencode' });
+    const onWork = await ask({ harness: 'opencode', account: work });
+    expect(onWork).not.toBe(shared);
+    expect(payloadOf(onWork)).toMatchObject({ plan: CHATGPT_KIND, planConnection: work.slice('codex:'.length) });
+    expect(await ask({ harness: 'opencode', account: work })).toBe(onWork);
+    const onHome = await ask({ harness: 'opencode', account: home });
+    expect(new Set([shared, onWork, onHome]).size).toBe(3);
+    expect(await ask({ harness: 'opencode' })).toBe(shared);
+    await deny(shared, onWork, onHome);
+    // The other way round: a pending plan start isn't a shared one.
+    const planFirst = await ask({ harness: 'opencode', account: home });
+    const sharedAfter = await ask({ harness: 'opencode' });
+    expect(sharedAfter).not.toBe(planFirst);
+    await deny(planFirst, sharedAfter);
+    // A legacy plan record names no connection: it is `default`, not Work.
+    const legacy = await ask({ harness: 'opencode', account: work });
+    drop(legacy, 'planConnection');
+    const onWorkAgain = await ask({ harness: 'opencode', account: work });
+    expect(onWorkAgain).not.toBe(legacy);
+    await deny(legacy, onWorkAgain);
+    // Claude: each account its own; a legacy record naming none is `default`.
+    const onDefault = await ask({ account: 'default' });
+    drop(onDefault, 'claudeAccount');
+    expect(payloadOf(onDefault).claudeAccount).toBeUndefined();
+    expect(await ask({ account: other })).not.toBe(onDefault);
+    expect(await ask({ account: 'default' })).toBe(onDefault);
+});
+
+it('refuses a start on an account whose removal is under way, and the removal finishes', async () => {
+    const world = await setup();
+    const alice = as(world, 'alice');
+    const work = (await alice('POST', '', { provider: 'codex', label: 'Work' })).body!.id as string;
+    await signIn(alice, work);
+    const asked = await world.tool('coding_start')({ repository: REPO, task: 'Fix it', account: work });
+    expect(asked).toMatchObject({ status: 'pending_approval' });
+    // The removal passes its in-use check, then waits on ChatGPT's revocation.
+    fake.state.revokeDelayMs = 400;
+    const removal = alice('DELETE', `/${work}`);
+    await eventually(() => fake.requests.some((request) => request.path === '/oauth/revoke'));
+    // Meanwhile the person approves the start on that account.
+    await world.platform.approvals.decide((asked.approval as { id: string }).id, 'alice', true).catch(() => undefined);
+    expect(await removal).toMatchObject({ status: 200, body: { deleted: true } });
+    // No session runs on the removed account.
+    expect(world.service.sessions.ofPerson('alice', 5).filter((session) => session.state !== 'ended')).toEqual([]);
+    expect(await alice('GET', `/${work}`)).toMatchObject({ status: 404 });
+});
+
+it('keeps nothing of a sign-in that finishes on another runtime after its account was removed, default included', async () => {
+    const world = await setup({ runtimes: 2 });
+    const other = world.other!;
+    other.inference.register(chatGptKind({ endpoints: fake.endpoints, fetch: realFetch }));
+    const alice = as(world, 'alice');
+    const inference = world.platform.inference;
+    const poll = async (platform: typeof inference) => {
+        let step = await platform.connect('alice', CHATGPT_KIND, {});
+        for (let n = 0; n < 5 && step.state === 'pending'; n++) {
+            await new Promise((resolve) => setTimeout(resolve, 1_100));
+            step = await platform.connect('alice', CHATGPT_KIND, {});
+        }
+        return step;
+    };
+    // The person's first ChatGPT connection, `default`, signed in on this runtime.
+    fake.state.device = 'pending';
+    expect(await inference.connect('alice', CHATGPT_KIND, {})).toMatchObject({ state: 'pending' });
+    fake.state.device = 'approved';
+    expect(await poll(inference)).toEqual({ state: 'connected' });
+    expect(await alice('GET', '/codex:default')).toMatchObject({ status: 200, body: { status: 'signed-in' } });
+    // It signs in again on the other runtime; ChatGPT is slow to answer the approved code.
+    fake.state.device = 'pending';
+    expect(await other.inference.connect('alice', CHATGPT_KIND, {})).toMatchObject({ state: 'pending' });
+    fake.state.device = 'approved';
+    fake.state.deviceDelayMs = 500;
+    await new Promise((resolve) => setTimeout(resolve, 1_100));
+    const since = Date.now();
+    const late = other.inference.connect('alice', CHATGPT_KIND, {});
+    await eventually(() =>
+        fake.requests.some((request) => request.path === '/api/accounts/deviceauth/token' && request.at >= since),
+    );
+    // Removed here while that answer is on its way.
+    expect(await alice('DELETE', '/codex:default')).toMatchObject({ status: 200, body: { deleted: true } });
+    expect(await late).toMatchObject({ state: 'error' });
+    // Nothing came back: no connection, and every refresh token ChatGPT issued is revoked.
+    expect(await alice('GET', '/codex:default')).toMatchObject({ status: 404 });
+    expect(await inference.store.connection('alice', CHATGPT_KIND, 'default')).toBeUndefined();
+    expect(fake.state.refreshTokens.size).toBe(0);
+    expect(fake.state.revoked).toHaveLength(2);
 });
