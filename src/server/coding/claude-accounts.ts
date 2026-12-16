@@ -304,6 +304,31 @@ export class ClaudeAccounts {
         return this.get(personId, id);
     }
 
+    /**
+     * Each account's sign-in work, one after another: a replaced or
+     * canceled attempt's background create finishes (and removes what it
+     * made) before the next one creates, and a removal waits for both.
+     */
+    private chains = new Map<string, Promise<void>>();
+
+    private serially(personId: string, id: string, job: () => Promise<void>): Promise<void> {
+        const key = `${personId}\u0000${id}`;
+        const run = (this.chains.get(key) ?? Promise.resolve()).then(job, job);
+        const settled = run.catch(() => undefined);
+        this.chains.set(key, settled);
+        void settled.then(() => {
+            if (this.chains.get(key) === settled) {
+                this.chains.delete(key);
+            }
+        });
+        return run;
+    }
+
+    /** Whether an attempt has ended (canceled, replaced, expired) since it was read. */
+    private ended(attemptId: string) {
+        return !this.db.isOpen || this.signIns.get(attemptId)?.endedAt !== null;
+    }
+
     private supervisor() {
         const supervisor = this.options.supervisor();
         if (!supervisor) {
@@ -329,6 +354,9 @@ export class ClaudeAccounts {
         for (const attempt of this.signIns.open(personId, id)) {
             await this.endAttempt(attempt, 'failed', SIGN_IN_ERRORS.canceled!.code);
         }
+        // A sign-in's background create still in flight finishes, and
+        // removes what it made, before the volumes go.
+        await this.serially(personId, id, async () => {});
         try {
             await supervisor.removeProfile(this.profileKey(personId, id));
         } catch (error) {
@@ -404,9 +432,6 @@ export class ClaudeAccounts {
             throw supervisorDown();
         }
         const profileKey = this.profileKey(personId, id);
-        for (const attempt of this.signIns.open(personId, id)) {
-            await this.endAttempt(attempt, 'failed', SIGN_IN_ERRORS.canceled!.code);
-        }
         const now = this.now();
         const attempt: ClaudeSignInRecord = {
             id: `si_${randomBytes(12).toString('hex')}`,
@@ -418,13 +443,32 @@ export class ClaudeAccounts {
             expiresAt: now + SIGN_IN_MINUTES * 60_000,
             endedAt: null,
         };
-        await transaction(this.db, 'start Claude sign-in', () => {
+        // The earlier attempts end and this one starts in one transaction:
+        // two starts at once leave exactly one open.
+        const replaced = await transaction(this.db, 'start Claude sign-in', () => {
+            const open = this.signIns.open(personId, id);
+            for (const earlier of open) {
+                this.signIns.set(earlier.id, 'failed', SIGN_IN_ERRORS.canceled!.code, now);
+            }
             this.signIns.prune(now - 24 * 3600_000);
             this.signIns.insert(attempt);
+            return open;
         });
-        const done = (async () => {
+        for (const earlier of replaced) {
+            await supervisor.signInRemove(earlier.id).catch(() => undefined);
+        }
+        const done = this.serially(personId, id, async () => {
+            // Canceled or replaced before its turn: nothing to make.
+            if (this.ended(attempt.id)) {
+                return;
+            }
             try {
                 const created = await supervisor.signInCreate({ signInId: attempt.id, profileKey });
+                if (this.ended(attempt.id)) {
+                    // Canceled while it was made: its DELETE found nothing.
+                    await supervisor.signInRemove(attempt.id).catch(() => undefined);
+                    return;
+                }
                 // Anthropic's hosts only: no registries, an empty tunnel list
                 // (the proxy always allows Anthropic's own hosts), and no
                 // Git token in the sandbox at all.
@@ -436,13 +480,16 @@ export class ClaudeAccounts {
                     tunnels: [],
                 });
                 await supervisor.signInStart(attempt.id, credential);
+                if (this.ended(attempt.id)) {
+                    await supervisor.signInRemove(attempt.id).catch(() => undefined);
+                }
             } catch {
                 this.options.log?.('Coding: a Claude sign-in sandbox did not start.');
                 if (this.db.isOpen) {
                     await this.endAttempt(attempt, 'failed', SIGN_IN_ERRORS.unavailable!.code);
                 }
             }
-        })();
+        });
         return { attemptId: attempt.id, done };
     }
 

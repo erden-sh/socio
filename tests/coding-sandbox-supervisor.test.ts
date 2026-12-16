@@ -2804,6 +2804,81 @@ describe('web sign-in (docs/CODING-CLAUDE-ACCOUNTS.md)', () => {
         expect(docker.volumes.has(`${NS}-claude-capture-${PROFILE}`)).toBe(false);
     });
 
+    it('counts status reads under the ceiling and shares one read per profile', async () => {
+        const { api, docker } = signInDocker({ CODING_SANDBOX_MAX: '2' });
+        const OTHER = 'd'.repeat(64);
+        const THIRD = 'f'.repeat(64);
+        for (const key of [PROFILE, OTHER, THIRD]) {
+            docker.volumes.set(`${NS}-claude-profile-${key}`, {
+                Labels: { [LABELS.owner]: 'true', [LABELS.namespace]: NS, [LABELS.profile]: key },
+            });
+        }
+        // The canary first (it reads the probe too), then what the status reads print.
+        await api.runSelfTest();
+        docker.probe = { stdout: JSON.stringify({ loggedIn: false, authMethod: 'none' }), exitCode: 1 };
+        // Status reads that don't finish until released.
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => (release = resolve));
+        const get = docker.getContainer.bind(docker);
+        docker.getContainer = (name: string) => {
+            const container = get(name);
+            return name.includes('-signin-status-')
+                ? {
+                      ...container,
+                      wait: async () => {
+                          await gate;
+                          return container.wait();
+                      },
+                  }
+                : container;
+        };
+        const reading = () => [...docker.containers.keys()].filter((name) => name.includes('-signin-status-'));
+        const same = Array.from({ length: 5 }, () => api.handle('POST', `/profiles/${PROFILE}/status`, {}));
+        const other = api.handle('POST', `/profiles/${OTHER}/status`, {});
+        // Five checks of one profile are one read; with another, the ceiling of two is full.
+        await expect.poll(() => reading().length).toBe(2);
+        expect((await api.handle('POST', `/profiles/${THIRD}/status`, {})).status).toBe(429);
+        expect((await api.handle('POST', '/sign-ins', { signInId: 'si-9', profileKey: THIRD })).status).toBe(429);
+        expect((await api.handle('POST', '/sandboxes', { sessionId: 'sess-9', volumeKey: KEY })).status).toBe(429);
+        expect(reading()).toHaveLength(2);
+        release();
+        for (const answer of [...(await Promise.all(same)), await other]) {
+            expect(answer).toEqual({ status: 200, body: { loggedIn: false } });
+        }
+        expect(reading()).toHaveLength(0);
+        // Their places are given back.
+        expect((await api.handle('POST', `/profiles/${THIRD}/status`, {})).status).toBe(200);
+    });
+
+    it('keeps one sign-in per profile when two creates race', async () => {
+        const { api, docker } = signInDocker();
+        const answers = await Promise.all(
+            ['si-a', 'si-b', 'si-c'].map((signInId) =>
+                api.handle('POST', '/sign-ins', { signInId, profileKey: PROFILE }),
+            ),
+        );
+        expect(answers.map((answer) => answer.status).sort()).toEqual([201, 409, 409]);
+        expect([...docker.networks.keys()].filter((name) => name.includes('-signin-'))).toHaveLength(1);
+    });
+
+    it('sweeps a previous process’s sign-ins at start even with subscriptions or sandboxes off', async () => {
+        for (const off of [{}, { CODING_SANDBOX_IMAGE: '' }]) {
+            const first = await waitingForCode();
+            expect(first.docker.containers.size).toBe(1);
+            const logs: string[] = [];
+            // Restarted without subscription sandboxes (or without sandboxes at all).
+            mountCodingSandboxes(new Hono(), {
+                docker: first.docker,
+                env: env(off),
+                namespace: NS,
+                log: (line: string) => logs.push(line),
+            });
+            await expect.poll(() => first.docker.containers.size).toBe(0);
+            expect([...first.docker.networks.keys()].filter((name) => name.includes('-signin-'))).toEqual([]);
+            expect(logs.join('\n')).not.toMatch(/sweep failed/);
+        }
+    });
+
     it('reads the URL only from Claude’s hosts, and only the status fields it reports', () => {
         expect(signInUrlOf(`visit: ${URL_SHOWN}\n`)).toBe(URL_SHOWN);
         expect(signInUrlOf('visit: https://evil.example.com/oauth/authorize?x=1')).toBeUndefined();

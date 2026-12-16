@@ -281,6 +281,66 @@ it('cancels an earlier attempt, expires an old one, and reports a sandbox that d
     expect((await alice('GET', `/default/sign-in/${third}`)).body).toMatchObject({ state: 'failed' });
 });
 
+it('removes a sandbox that a canceled, replaced or removed attempt’s slow create made afterward', async () => {
+    const world = await setup({ subscription: true });
+    const alice = as(world, { id: 'alice' });
+    await alice('POST', '', { label: 'Work' });
+    const live = () =>
+        [...world.supervisor.signIns.entries()]
+            .filter(([, signIn]) => !['signed-in', 'failed', 'expired'].includes(signIn.state))
+            .map(([id]) => id);
+    const creates = () =>
+        world.supervisor.requests.filter((request) => request.method === 'POST' && request.path === '/sign-ins').length;
+    const hold = () => {
+        let release!: () => void;
+        world.supervisor.behavior.signInCreate = new Promise<void>((resolve) => (release = resolve));
+        return () => {
+            world.supervisor.behavior.signInCreate = undefined;
+            release();
+        };
+    };
+
+    // Canceled while its create is still pending: what it made is removed, and a retry isn't blocked.
+    let release = hold();
+    const before = creates();
+    const first = (await alice('POST', '/default/sign-in')).body!.attemptId as string;
+    await eventually(() => creates() === before + 1);
+    expect((await alice('DELETE', `/default/sign-in/${first}`)).body).toEqual({ canceled: true });
+    release();
+    await eventually(() => world.supervisor.signIns.get(first)?.state === 'failed');
+    expect((await alice('GET', `/default/sign-in/${first}`)).body).toMatchObject({ state: 'failed' });
+    const retry = (await alice('POST', '/default/sign-in')).body!.attemptId as string;
+    await pollPast(alice, `/default/sign-in/${retry}`, 'starting');
+    expect((await alice('GET', `/default/sign-in/${retry}`)).body).toMatchObject({ state: 'awaiting-code' });
+    expect(live()).toEqual([retry]);
+
+    // Two starts at once: exactly one stays open, here and on the supervisor.
+    release = hold();
+    const [a, b] = await Promise.all([alice('POST', '/default/sign-in'), alice('POST', '/default/sign-in')]);
+    release();
+    const ids = [a.body!.attemptId as string, b.body!.attemptId as string];
+    const open = () =>
+        world.connection
+            .prepare("SELECT id FROM coding_claude_sign_ins WHERE accountId='default' AND endedAt IS NULL")
+            .all()
+            .map((row) => row.id);
+    expect(open()).toHaveLength(1);
+    const kept = open()[0] as string;
+    expect(ids).toContain(kept);
+    await pollPast(alice, `/default/sign-in/${kept}`, 'starting');
+    expect((await alice('GET', `/default/sign-in/${kept}`)).body).toMatchObject({ state: 'awaiting-code' });
+    expect(live()).toEqual([kept]);
+
+    // Removed while a create is pending: the removal waits, and nothing is left.
+    release = hold();
+    const last = (await alice('POST', '/default/sign-in')).body!.attemptId as string;
+    const removing = alice('DELETE', '/default');
+    release();
+    expect((await removing).body).toEqual({ removed: true });
+    expect(world.supervisor.signIns.get(last)?.state ?? 'failed').toBe('failed');
+    expect(live()).toEqual([]);
+});
+
 it('checks an account’s status, and removes it with its volumes', async () => {
     const world = await setup({ subscription: true });
     const alice = as(world, { id: 'alice' });

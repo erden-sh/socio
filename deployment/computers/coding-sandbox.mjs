@@ -1875,10 +1875,7 @@ export function createSandboxApi({
             // Counted and created under one lock across sessions: two creates
             // can't both see room for one more (CODING_SANDBOX_MAX).
             return locked(CREATES, async () => {
-                if (
-                    (await ownedNetworks()).filter((network) => network.Labels?.[LABELS.session] !== SELF_TEST)
-                        .length >= config.ceilings.sandboxes
-                )
+                if ((await inUse()) >= config.ceilings.sandboxes)
                     throw new ApiError(429, 'The supervisor’s sandbox ceiling (CODING_SANDBOX_MAX) is reached.');
                 await ensureVolume(names);
                 const { subnet, proxyAddress } = await createNetwork(names, request, proxyId);
@@ -2452,6 +2449,19 @@ export function createSandboxApi({
     // it. A restart loses them; the sweep removes what they leave.
 
     const signIns = new Map();
+    /** Status reads holding a place under the ceiling, and the read in flight per profile key. */
+    let statusReserved = 0;
+    const statusReads = new Map();
+
+    /**
+     * What counts against CODING_SANDBOX_MAX: every sandbox's and sign-in's
+     * network but the self-test's, and every status read in flight (they
+     * have no network). Read under the creates' lock.
+     */
+    async function inUse() {
+        const networks = (await ownedNetworks()).filter((network) => network.Labels?.[LABELS.session] !== SELF_TEST);
+        return networks.length + statusReserved;
+    }
     const signInFinal = (state) => ['signed-in', 'failed', 'expired'].includes(state);
     const signInView = (record) => ({
         signInId: record.signInId,
@@ -2500,17 +2510,16 @@ export function createSandboxApi({
         if (!parsed.ok) throw new ApiError(400, parsed.reason);
         const { signInId, profileKey } = parsed.value;
         await requireSelfTest();
-        pruneSignIns();
-        if (signIns.has(signInId)) throw new ApiError(409, 'This sign-in id is taken.');
-        if ([...signIns.values()].some((record) => record.profileKey === profileKey && !signInFinal(record.state)))
-            throw new ApiError(409, 'A sign-in for this profile is already running.');
         const names = signInNames(config.namespace, signInId, profileKey);
+        // Checked and recorded under one lock: two creates for one profile
+        // can't both pass (one sign-in per profile at a time).
         return locked(CREATES, async () => {
+            pruneSignIns();
+            if (signIns.has(signInId)) throw new ApiError(409, 'This sign-in id is taken.');
+            if ([...signIns.values()].some((record) => record.profileKey === profileKey && !signInFinal(record.state)))
+                throw new ApiError(409, 'A sign-in for this profile is already running.');
             const proxyId = await egressProxy();
-            if (
-                (await ownedNetworks()).filter((network) => network.Labels?.[LABELS.session] !== SELF_TEST).length >=
-                config.ceilings.sandboxes
-            )
+            if ((await inUse()) >= config.ceilings.sandboxes)
                 throw new ApiError(429, 'The supervisor’s sandbox ceiling (CODING_SANDBOX_MAX) is reached.');
             await ensureProfileVolume(names);
             const { subnet, proxyAddress } = await createNetwork(names, SIGN_IN_RESOURCES, proxyId);
@@ -2774,7 +2783,18 @@ export function createSandboxApi({
      * sandbox with that profile volume and no network; only whether it is
      * signed in, the email and the plan come back.
      */
-    async function profileStatus(profileKey) {
+    function profileStatus(profileKey) {
+        if (!PROFILE_KEY.test(profileKey))
+            return Promise.reject(new ApiError(400, 'The profile key must be 64 lowercase hex characters.'));
+        // Concurrent checks of one profile share one read.
+        const running = statusReads.get(profileKey);
+        if (running) return running;
+        const read = readProfileStatus(profileKey).finally(() => statusReads.delete(profileKey));
+        statusReads.set(profileKey, read);
+        return read;
+    }
+
+    async function readProfileStatus(profileKey) {
         if (!PROFILE_KEY.test(profileKey))
             throw new ApiError(400, 'The profile key must be 64 lowercase hex characters.');
         if (!config.subscription?.enabled)
@@ -2789,6 +2809,13 @@ export function createSandboxApi({
         if (volume.Labels?.[LABELS.profile] !== profileKey)
             throw new ApiError(409, 'The profile volume name is held by something else.');
         const spec = profileStatusSpec(config, names);
+        // A place under the ceiling, taken atomically with the creates and
+        // held until the container is gone.
+        await locked(CREATES, async () => {
+            if ((await inUse()) >= config.ceilings.sandboxes)
+                throw new ApiError(429, 'The supervisor’s sandbox ceiling (CODING_SANDBOX_MAX) is reached.');
+            statusReserved++;
+        });
         let container;
         try {
             container = await createContainer(spec, names, undefined, { mayExit: true });
@@ -2805,6 +2832,7 @@ export function createSandboxApi({
             return { status: 200, body: status };
         } finally {
             await removeQuietly(() => docker.getContainer(names.container).remove({ force: true, v: false }));
+            statusReserved--;
         }
     }
 
@@ -3006,9 +3034,12 @@ export function mountCodingSandboxes(app, { docker, env, namespace, log = consol
     app.all('/sign-ins/*', handler);
     app.all('/profiles/*', handler);
     if (config.enabled) void api.runSelfTest();
-    if (config.enabled && config.subscription?.enabled) {
+    else log(`coding-sandbox: off (${config.reason})`);
+    {
         // What a previous process left (its logins can't be reached again),
-        // then every minute what this one is done with.
+        // then every minute what this one is done with. Whatever the
+        // settings say now: a restart with sandboxes or subscriptions off
+        // still removes this namespace's own leftovers.
         const sweep = () =>
             api
                 .sweepSignIns()
@@ -3017,6 +3048,6 @@ export function mountCodingSandboxes(app, { docker, env, namespace, log = consol
                 );
         void sweep();
         setInterval(sweep, 60_000).unref?.();
-    } else log(`coding-sandbox: off (${config.reason})`);
+    }
     return api;
 }

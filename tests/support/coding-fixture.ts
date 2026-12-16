@@ -168,6 +168,8 @@ export async function fakeSupervisor() {
         runtimeRequest?: boolean;
         /** The supervisor's subscription sandboxes are on (off by default, as there). */
         subscription?: boolean;
+        /** Holds each `POST /sign-ins` until it settles (a slow create). */
+        signInCreate?: Promise<void>;
     } = { setup: 'ok', down: false };
     const json = (res: import('node:http').ServerResponse, status: number, body: unknown) => {
         res.writeHead(status, { 'content-type': 'application/json' });
@@ -201,6 +203,17 @@ export async function fakeSupervisor() {
                 if (!parsed.ok) {
                     refusals.push(`sign-in: ${parsed.reason}`);
                     return json(res, 400, { error: parsed.reason });
+                }
+                await behavior.signInCreate;
+                // One sign-in per profile at a time, as the supervisor keeps it.
+                if (
+                    [...signIns.values()].some(
+                        (other) =>
+                            other.profileKey === parsed.value.profileKey &&
+                            !['signed-in', 'failed', 'expired'].includes(other.state),
+                    )
+                ) {
+                    return json(res, 409, { error: 'A sign-in for this profile is already running.' });
                 }
                 signIns.set(parsed.value.signInId, {
                     profileKey: parsed.value.profileKey,
