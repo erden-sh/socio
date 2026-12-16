@@ -325,6 +325,7 @@ export function createChatGptByoKind(options: ChatGptHttpOptions & { now?: () =>
                         credentials,
                     } satisfies ChatGptConnectionBlob),
                 markNeedsRelogin: markNeedsRelogin(context),
+                ...leased(context),
             });
         },
 
