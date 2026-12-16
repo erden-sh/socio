@@ -12,7 +12,13 @@ Everything here is dark: it answers only while `CODING_CLAUDE_SUBSCRIPTION=on` o
 
 ## The API
 
-All routes are for the signed-in person, about their own accounts only. Nobody else sees them, admins included: another person's account id answers the same 404 as one that doesn't exist. Bodies are JSON. Errors are `{ "error": "<English>", "code": "coding.<reason>", "params"?: {…} }` and follow the repository's error-code rules ([I18N.md](I18N.md)).
+All routes are for the signed-in person, about their own accounts only. Nobody else sees them, admins included: another person's account id answers the same 404 as one that doesn't exist. Bodies are JSON.
+
+Who may call them:
+
+- **The person's own session**, as every `/api` route (the web app's cookie, or the mobile app's sign-in).
+- **A service plugin acting for the person**, such as the factory's accounts page. It uses the mechanism its data routes already use ([PLUGINS.md](PLUGINS.md), "Calling back into Socio"): `Authorization: Bearer <its identity token>` (the `cbpi_…` file `SOCIO_IDENTITY_FILE` names), `x-cb-plugin-proof` (the proof the ingress injected, `CB_PLUGIN_PROOF`), and `x-cb-obo`, the `obo` of the person's request it is serving (or a person's continuation from `POST /api/plugins/<id>/actor/continuations`). Only a person's own plugin session opens it. A socio's grant, a call without `x-cb-obo` (the plugin's background work), and the deprecated shared `PLUGIN_SERVICE_TOKEN` are refused: 401 `plugins.identity_refused` for a bad identity or proof, 403 `plugins.obo_required` without `x-cb-obo`, 403 `plugins.access_revoked` for a grant or a session that ended. Bodies need `content-type: application/json`.
+- Never a data token or a service key: they aren't a person (401 `sign_in`). Errors are `{ "error": "<English>", "code": "coding.<reason>", "params"?: {…} }` and follow the repository's error-code rules ([I18N.md](I18N.md)).
 
 ### The account object
 
@@ -93,10 +99,34 @@ Not built, ways to get it fresher:
 
 ## The supervisor's side
 
-Two endpoints on the computer supervisor's sandbox API ([coding-sandbox.mjs](../deployment/computers/coding-sandbox.mjs)), behind its `SUPERVISOR_TOKEN`, refused unless subscription sandboxes are on there:
+Endpoints on the computer supervisor's sandbox API ([coding-sandbox.mjs](../deployment/computers/coding-sandbox.mjs)), behind its `SUPERVISOR_TOKEN`, refused unless subscription sandboxes are on there:
 
 Stdin: the login is one long-lived exec attached over Docker's socket (`attachExec`), whose stream stays open until the code is written to it, the same way the session host's stdin works. The supervisor runs on Bun, whose sockets can't half-close, so the stream is never ended; Claude Code reads one line, so nothing needs to end it. A FIFO fed by later execs would need a writable path shared between execs and a second exec per code, and would still hold an attached reader; the single attach keeps one process, one stream and nothing on disk. The one cost: a supervisor restart loses the attach, so an attempt in flight then fails, and the supervisor's sweep removes its sandbox.
 
 - `POST /sign-ins` `{ signInId, profileKey }`, then `POST /sign-ins/:id/start` `{ proxyUser, proxyPassword }`: a sign-in sandbox for one profile key: the pinned image, `runsc`, the same hardening as every sandbox (read-only root, no capabilities, `no-new-privileges`, uid 1000, its own internal network whose only other member is the egress proxy), the profile volume mounted, and the managed settings mounted read-only; no workspace, no capture volume, no Git token. Socio signs its proxy credential with no registries and an empty `tunnels` list, which the proxy reads as Anthropic's hosts only (`claude.ai`, `console.anthropic.com`, `platform.claude.com`, `api.anthropic.com`); the supervisor refuses any other. It runs the image's unmodified `claude auth login --claudeai` with stdin held open, reads the sign-in URL from its output, and reports `{ signInId, state, url?, error?: { reason, message }, account?: { email?, plan? }, expiresAt }` on `GET /sign-ins/:id`. It reports a URL only on Claude's own hosts (`claude.com`, `claude.ai`, `platform.claude.com`, `console.anthropic.com`), `https`, path `/oauth/authorize`. `POST /sign-ins/:id/code` `{ code }` writes the code to the process once. When the process exits, it runs `claude auth status --json` in the same sandbox, and reports only `loggedIn`, the email and the subscription type. It times out after 10 minutes, and removes the sandbox and its network on every outcome, on `DELETE /sign-ins/:id`, and at its own start for anything a previous process left.
 - `POST /profiles/:profileKey/status`: `claude auth status --json` in a one-off sandbox with that profile volume and no network (`NetworkMode: none`); `{ loggedIn, email?, plan? }`, `loggedIn` true only for a Claude subscription sign-in (`authMethod: claude.ai`). A profile volume that doesn't exist reads as signed out.
-- `DELETE /profiles/:profileKey`: removes that key's profile and capture volumes, only if both carry this namespace's labels and that key, and refuses 409 while any container mounts them.
+- `DELETE /profiles/:profileKey`: removes that key's profile and capture volumes, only if both carry this namespace's labels and that key, and refuses 409 while any container or sign-in uses them. Deleting an account cancels its sign-in first (`DELETE /sign-ins/:id`), so only a live session blocks it.
+
+## What the profile volume holds: three layers
+
+Claude Code's config folder (`CLAUDE_CONFIG_DIR`, the profile volume at `/var/lib/claude/profile`) mixes three layers:
+
+| Layer       | What                                                                                                                                                                                                                                                                       | Where it belongs             |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
+| The account | the sign-in (`.credentials.json`) and the account identity in `.claude.json` (`oauthAccount`); skills and plugins synced from claude.ai (`skills/.trash`, `plugins/synced`); the organization's settings and policy caches (`remote-settings*.json`, `policy-limits.json`) | the account's profile volume |
+| The person  | auto memory (`projects/*/memory`), `CLAUDE.md`, rules, settings, skills                                                                                                                                                                                                    | next: a per-person mount     |
+| The session | transcripts (`projects/*/*.jsonl`), `file-history`, plans, uploads, `sessions`, shell snapshots, history                                                                                                                                                                   | next: moves with the session |
+
+**What this release does: the whole folder stays in the account's volume.** Claude Code can't split it cleanly today:
+
+- It reads and writes `.credentials.json` at `$CLAUDE_CONFIG_DIR/.credentials.json`, under a write lock in that folder (`.storage-write`), and refuses a symlinked credentials file. A per-session folder can't point at the account's file.
+- Docker can mount a single file from a volume, but Claude Code takes its write lock beside the file, in the folder, and a file replaced by a rename doesn't survive such a mount.
+- `.claude.json` mixes the account identity with per-project state (trust, onboarding, usage counters). It follows a symlink when it writes (checked with 2.1.309), but it can't be split in two.
+
+So the account volume is the config folder, as before, and Socio adds nothing else to it. The person and session layers written there by a session stay with the account, which has two effects. Memory written under account A isn't seen under account B. A conversation that moves accounts loses its transcript for `--resume`, which is one more reason the choice above keeps a conversation on its last account.
+
+Next steps, not built here:
+
+- **The person layer**: a factory-owned, per-person knowledge mount. Claude Code's `autoMemoryDirectory` user setting points auto memory at another folder; that is the hook, set in the session's user settings to the person's mount, so memory doesn't depend on the account.
+- **The session layer** moves with its session: the transcript, `file-history`, plans and uploads. Transcripts are keyed by the working directory, which is fixed in our sandboxes (`/work/repo`), and `claude --resume <absolute .jsonl path>` opens one directly, so a session can carry its own and resume it under any account. Transcripts and history are plain text and can hold secrets a tool printed: treat the session layer as sensitive (the person's own, never shared across people, removed with the session).
+- Never `CLAUDE_CODE_OAUTH_TOKEN` or `claude setup-token` to move a sign-in: Socio must never hold a token.

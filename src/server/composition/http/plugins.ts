@@ -121,6 +121,60 @@ export function mountPluginServiceCalls(app: Hono<AppEnv>, edge: AppEdge | undef
     });
 }
 
+/** Socio routes a service plugin may call for a person, beside its own data routes. */
+export const PLUGIN_PERSON_PATHS = ['/api/coding/claude-accounts', '/api/coding/claude-accounts/*'];
+
+/**
+ * A service plugin calls a Socio route for the person a request it serves
+ * was for (the factory's Claude accounts page): its own identity token
+ * (`cbpi_`), the proof of its id, and the request's `x-cb-obo`, the same
+ * three as its data routes (docs/PLUGINS.md, "Calling back into Socio").
+ * Only a person's own plugin session opens it: no background work (no
+ * `x-cb-obo`), no socio's grant, never the deprecated shared token. A call
+ * without a plugin identity goes on to the session as before.
+ */
+export function mountPluginPersonCalls(app: Hono<AppEnv>, edge: AppEdge | undefined) {
+    const plugins = edge && Context.get(edge.services, LegacyPlugins);
+    for (const path of PLUGIN_PERSON_PATHS) {
+        app.use(path, async function pluginPersonCall(c, next) {
+            const header = c.req.header('authorization') ?? '';
+            if (!plugins || !header.startsWith(`Bearer ${PLUGIN_IDENTITY_PREFIX}`)) {
+                return next();
+            }
+            const identity = plugins.workloadIdentity(header.slice(7).trim(), c.req.header('x-cb-plugin-proof'));
+            if (!identity) {
+                return c.json({ error: 'The plugin identity was refused.', code: 'plugins.identity_refused' }, 401);
+            }
+            c.header('Cache-Control', 'no-store');
+            c.header('X-Content-Type-Options', 'nosniff');
+            const obo = c.req.header('x-cb-obo');
+            if (!obo) {
+                return c.json(
+                    { error: 'A call for a person needs their x-cb-obo.', code: 'plugins.obo_required' },
+                    403,
+                );
+            }
+            if (
+                !['GET', 'HEAD', 'DELETE'].includes(c.req.method) &&
+                !c.req.header('content-type')?.includes('application/json')
+            ) {
+                return c.json({ error: 'Use application/json.', code: 'http.json_required' }, 415);
+            }
+            const caller = await plugins.serviceCaller(identity.pluginId, obo, c.req.method);
+            if (!caller.ok) {
+                return c.json({ error: caller.error, code: caller.code }, caller.status);
+            }
+            // A socio's grant is not the person themselves.
+            if ('grantId' in caller && caller.grantId) {
+                return c.json({ error: 'This access was revoked.', code: 'plugins.access_revoked' }, 403);
+            }
+            c.set('pluginService', { pluginId: identity.pluginId, identity: true, identityVersion: identity.version });
+            c.set('user', caller.user);
+            await next();
+        });
+    }
+}
+
 /**
  * CB-232: a service plugin's socio-access calls (action approvals,
  * continuations) are its own service's only, by the same token and
@@ -297,12 +351,15 @@ export function mountPluginDataTokens(app: Hono<AppEnv>, edge: AppEdge | undefin
     });
 }
 
-/** Plugins' steps, as index.ts orders them: their feeds, identities, data tokens, service calls and actor calls. */
+/** Plugins' steps, as index.ts orders them: their feeds, identities, data tokens, service calls (their own data and a person's routes) and actor calls. */
 export const pluginsRoutes = {
     feeds: mountPluginFeeds,
     identities: mountPluginIdentities,
     dataTokens: mountPluginDataTokens,
-    serviceCalls: mountPluginServiceCalls,
+    serviceCalls: (app: Hono<AppEnv>, edge: AppEdge | undefined) => {
+        mountPluginServiceCalls(app, edge);
+        mountPluginPersonCalls(app, edge);
+    },
     actorCalls: (app: Hono<AppEnv>, edge: AppEdge | undefined) => {
         mountPluginActorCalls(app, edge);
         // CB-458: beside the actor calls, before the session, as theirs is.

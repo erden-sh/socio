@@ -312,6 +312,7 @@ export const REFERENCES: Reference[] = [
     history('coding_settings', 'updatedBy', 'users'),
     owns('coding_subscription_network', 'personId', 'users'),
     owns('coding_claude_accounts', 'personId', 'users'),
+    history('coding_claude_accounts', 'lastConversationId', 'threads'),
     owns('coding_claude_sign_ins', 'personId', 'users'),
     history('coding_subscription_network', 'updatedBy', 'users'),
     history('flag_rules', 'updatedBy', 'users'),

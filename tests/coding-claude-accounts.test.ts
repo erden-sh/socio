@@ -1,5 +1,6 @@
 import { createHmac } from 'node:crypto';
 
+import { Context } from 'effect';
 import { Hono } from 'hono';
 import { afterEach, expect, it, vi } from 'vitest';
 
@@ -9,6 +10,8 @@ import type { AppEnv } from '@socio/foundation/http/app-env';
 import { rateLimitOf } from '../src/server/coding/claude-accounts.js';
 import { profileKeyOf } from '../src/server/coding/subscription.js';
 import { redactAnthropicCredentials } from '../src/server/coding/supervisor.js';
+import { mountPluginPersonCalls } from '../src/server/composition/http/plugins.js';
+import { LegacyPlugins } from '../src/server/composition/plugins.js';
 
 import { RIGHT_CODE, SIGN_IN_URL, codingWorld, eventually, type CodingWorldOptions } from './support/coding-fixture.js';
 
@@ -454,4 +457,63 @@ it('returns and logs no Anthropic credential, whatever the supervisor answers', 
     expect(redactAnthropicCredentials(`a ${token} b sk-ant-api03-x_y-z`)).toBe(
         'a sk-ant-[redacted] b sk-ant-[redacted]',
     );
+});
+
+it('a service plugin reaches a person’s accounts with its identity, proof and their x-cb-obo, and nothing less', async () => {
+    const world = await setup({ subscription: true });
+    // The plugin service's edge, stubbed: one identity, one person's obo, one socio's grant.
+    const plugins = {
+        workloadIdentity: (token: string | undefined, proof: string | undefined) =>
+            token === 'cbpi_factory' && proof === 'proof-factory' ? { pluginId: 'factory', version: 1 } : undefined,
+        serviceCaller: async (_id: string, obo: string | undefined) =>
+            obo === 'cbob_bob'
+                ? { ok: true as const, user: { id: 'bob', name: 'Bob', role: 'member' } }
+                : obo === 'cbob_grant'
+                  ? { ok: true as const, user: { id: 'bob', name: 'Bob', role: 'member' }, grantId: 'g1' }
+                  : {
+                        ok: false as const,
+                        status: 403 as const,
+                        error: 'This access was revoked.',
+                        code: 'plugins.access_revoked',
+                    },
+    };
+    const app = new Hono<AppEnv>();
+    mountPluginPersonCalls(app, { services: Context.make(LegacyPlugins, plugins as never) } as never);
+    // What the session step does for a call no earlier step claimed.
+    app.use('/api/*', async (c, next) => {
+        if (!c.get('pluginService')) {
+            return c.json({ error: 'Sign in to continue.', code: 'sign_in' }, 401);
+        }
+        await next();
+    });
+    app.route('/api/coding', world.accountRoutes());
+    const call = (headers: Record<string, string>, method = 'GET', body?: unknown) =>
+        app.request('/api/coding/claude-accounts', {
+            method,
+            headers: { ...headers, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+            ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        });
+    const good = { authorization: 'Bearer cbpi_factory', 'x-cb-plugin-proof': 'proof-factory', 'x-cb-obo': 'cbob_bob' };
+    const created = await call(good, 'POST', { label: 'Work' });
+    expect(created.status).toBe(201);
+    expect(
+        world.connection
+            .prepare('SELECT personId FROM coding_claude_accounts')
+            .all()
+            .map((row) => ({ ...row })),
+    ).toEqual([{ personId: 'bob' }]);
+    expect((await call(good)).status).toBe(200);
+    const codes = async (headers: Record<string, string>) => {
+        const response = await call(headers);
+        return [response.status, ((await response.json()) as { code: string }).code];
+    };
+    expect(await codes({ ...good, 'x-cb-plugin-proof': 'proof-other' })).toEqual([401, 'plugins.identity_refused']);
+    expect(await codes({ authorization: good.authorization, 'x-cb-plugin-proof': 'proof-factory' })).toEqual([
+        403,
+        'plugins.obo_required',
+    ]);
+    expect(await codes({ ...good, 'x-cb-obo': 'cbob_grant' })).toEqual([403, 'plugins.access_revoked']);
+    expect(await codes({ ...good, 'x-cb-obo': 'cbob_ended' })).toEqual([403, 'plugins.access_revoked']);
+    // Not a plugin identity: on to the session, which knows no one here.
+    expect(await codes({ authorization: 'Bearer shared-service-token' })).toEqual([401, 'sign_in']);
 });

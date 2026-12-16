@@ -755,7 +755,7 @@ export class ClaudeAccountRows {
     constructor(private db: DatabaseSync) {}
     ofPerson(personId: string): ClaudeAccountRecord[] {
         return this.db
-            .prepare('SELECT * FROM coding_claude_accounts WHERE personId=? ORDER BY createdAt, id')
+            .prepare('SELECT * FROM coding_claude_accounts WHERE personId=? ORDER BY createdAt, rowid')
             .all(personId) as unknown as ClaudeAccountRecord[];
     }
     get(personId: string, id: string): ClaudeAccountRecord | undefined {

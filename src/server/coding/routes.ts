@@ -354,8 +354,13 @@ export function claudeAccountRoutes(parts: SessionRoutesParts) {
 }
 
 /** A person, not a data token or service key: accounts are a person's own. */
+/**
+ * A person: their own session, or a service plugin acting for them through
+ * their plugin session (`mountPluginPersonCalls`). Never a data token or a
+ * service key, which aren't a person.
+ */
 const signedIn: MiddlewareHandler<AppEnv> = async (c, next) => {
-    if (!c.get('user')) {
+    if (!c.get('user') || c.get('dataToken') || c.get('serviceKey')) {
         return c.json(errorBody('Sign in to continue.', 'sign_in'), 401);
     }
     await next();

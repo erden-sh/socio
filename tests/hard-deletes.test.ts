@@ -51,6 +51,10 @@ const TABLES: Record<string, string> = {
     // A person's subscription sandbox network closed again; every change
     // is a `setting` row in actor_audit.
     coding_subscription_network: 'a network setting back to closed; every change is a setting row in actor_audit',
+    // A person's Claude account they removed (its volumes go with it), and
+    // sign-in attempts: state only, forgotten a day after they ended.
+    coding_claude_accounts: 'an account the person removed, with its volumes; no sign-in is kept here',
+    coding_claude_sign_ins: 'sign-in attempts, state only, a day after they ended or with their account',
     // Plugin sign-in is a row so any replica can redeem it. A used or expired
     // code is gone; uninstall drops the install, its codes and its sessions.
     // The plugin's own rows (posts, replies) stay.
