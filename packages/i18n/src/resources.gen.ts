@@ -5786,6 +5786,9 @@ export interface EnglishResources {
         model_unknown: 'Unknown model for {{kind}}: {{model}}.';
         kind_not_allowed: 'This kind of connection is not allowed.';
         chatgpt_sign_in_failed: 'Connecting your ChatGPT plan didn’t work. Try again.';
+        connection_not_found: 'Connection not found.';
+        connection_label_invalid: 'Give the connection a name of 1 to {{max}} characters.';
+        connection_limit: 'You can have at most {{max}} connections of this kind.';
     };
     'errors.issues': {
         assignee_unknown: 'Choose an assignee who has signed in.';

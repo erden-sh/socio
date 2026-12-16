@@ -29,6 +29,10 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### Upgrading
+
+- **A new inference table for people's other connections (inference migration 4).** A person may now keep several connections of one subscription kind, each with its own label, sign-in and refresh lease, for Codex accounts in coding sessions (next releases). The first connection of each kind stays where it is, as the person's `default` one, so Account → Inference works as before. The others go in the new `user_inference_named_connections`, sealed like the first. The migration only adds a table, so the previous release keeps working during the deploy.
+
 ## v0.67.0 (2026-12-16)
 
 Signing in to a Claude account for coding now shows its link in about a second instead of up to half a minute. This only applies where an operator has turned on subscription coding.

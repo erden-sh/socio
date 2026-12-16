@@ -34,15 +34,15 @@ it('tryLeaseRefresh: one runtime acquires, a second waits; release lets the seco
     await connect(inference, 'alice');
     const now = 1_000_000;
     // Runtime A acquires the lease until now + 10s.
-    const a = await inference.store.tryLeaseRefresh('alice', FAKE_BYO_KIND, 'a', now + 10_000, now);
+    const a = await inference.store.tryLeaseRefresh('alice', FAKE_BYO_KIND, 'default', 'a', now + 10_000, now);
     expect(a).toEqual({ acquired: true, leasedUntil: now + 10_000 });
     // Runtime B, same instant: not acquired — A holds it.
-    const b = await inference.store.tryLeaseRefresh('alice', FAKE_BYO_KIND, 'b', now + 10_000, now);
+    const b = await inference.store.tryLeaseRefresh('alice', FAKE_BYO_KIND, 'default', 'b', now + 10_000, now);
     expect(b.acquired).toBe(false);
     expect(b.leasedUntil).toBe(now + 10_000);
     // After A releases, B acquires.
-    await inference.store.releaseLease('alice', FAKE_BYO_KIND, 'a');
-    const b2 = await inference.store.tryLeaseRefresh('alice', FAKE_BYO_KIND, 'b', now + 10_000, now);
+    await inference.store.releaseLease('alice', FAKE_BYO_KIND, 'default', 'a');
+    const b2 = await inference.store.tryLeaseRefresh('alice', FAKE_BYO_KIND, 'default', 'b', now + 10_000, now);
     expect(b2.acquired).toBe(true);
 });
 
@@ -51,9 +51,9 @@ it('tryLeaseRefresh: an expired lease is taken over by another runtime', async (
     await connect(inference, 'alice');
     const now = 1_000_000;
     // A held a lease that has since expired.
-    await inference.store.tryLeaseRefresh('alice', FAKE_BYO_KIND, 'a', now - 1_000, now - 5_000);
+    await inference.store.tryLeaseRefresh('alice', FAKE_BYO_KIND, 'default', 'a', now - 1_000, now - 5_000);
     // B at a later instant: the expired lease is taken over.
-    const b = await inference.store.tryLeaseRefresh('alice', FAKE_BYO_KIND, 'b', now + 10_000, now);
+    const b = await inference.store.tryLeaseRefresh('alice', FAKE_BYO_KIND, 'default', 'b', now + 10_000, now);
     expect(b.acquired).toBe(true);
 });
 
@@ -61,9 +61,9 @@ it('tryLeaseRefresh: the holder may re-acquire (idempotent for its own runtime)'
     const { inference } = service();
     await connect(inference, 'alice');
     const now = 1_000_000;
-    await inference.store.tryLeaseRefresh('alice', FAKE_BYO_KIND, 'a', now + 10_000, now);
+    await inference.store.tryLeaseRefresh('alice', FAKE_BYO_KIND, 'default', 'a', now + 10_000, now);
     // The same runtime renewing its own lease succeeds.
-    const again = await inference.store.tryLeaseRefresh('alice', FAKE_BYO_KIND, 'a', now + 20_000, now);
+    const again = await inference.store.tryLeaseRefresh('alice', FAKE_BYO_KIND, 'default', 'a', now + 20_000, now);
     expect(again.acquired).toBe(true);
 });
 
@@ -75,10 +75,39 @@ it('personalCodingTransport wraps send with the lease (acquires and releases)', 
     // the lease is only wired for kinds that offer one. Verify the store lease
     // API directly exercises the path personalCodingTransport would use.
     const now = Date.now();
-    const lease = await inference.store.tryLeaseRefresh('alice', FAKE_BYO_KIND, 'x', now + 5_000, now);
+    const lease = await inference.store.tryLeaseRefresh('alice', FAKE_BYO_KIND, 'default', 'x', now + 5_000, now);
     expect(lease.acquired).toBe(true);
-    await inference.store.releaseLease('alice', FAKE_BYO_KIND, 'x');
+    await inference.store.releaseLease('alice', FAKE_BYO_KIND, 'default', 'x');
     // After release, the row's lease is clear.
-    const after = await inference.store.tryLeaseRefresh('alice', FAKE_BYO_KIND, 'y', now + 5_000, now);
+    const after = await inference.store.tryLeaseRefresh('alice', FAKE_BYO_KIND, 'default', 'y', now + 5_000, now);
     expect(after.acquired).toBe(true);
+});
+
+it('tryLeaseRefresh: each connection of a kind has its own lease', async () => {
+    const { inference } = service();
+    await inference.updateSettings({ allowedByoKinds: [FAKE_BYO_KIND] });
+    await connect(inference, 'alice');
+    const second = await inference.addConnection('alice', FAKE_BYO_KIND, 'Second plan');
+    const now = 1_000_000;
+    expect(await inference.store.tryLeaseRefresh('alice', FAKE_BYO_KIND, 'default', 'a', now + 10_000, now)).toEqual({
+        acquired: true,
+        leasedUntil: now + 10_000,
+    });
+    // Another runtime refreshing the other connection doesn't wait on it.
+    expect(
+        await inference.store.tryLeaseRefresh('alice', FAKE_BYO_KIND, second.connectionId, 'b', now + 10_000, now),
+    ).toEqual({ acquired: true, leasedUntil: now + 10_000 });
+    expect(
+        (await inference.store.tryLeaseRefresh('alice', FAKE_BYO_KIND, 'default', 'b', now + 10_000, now)).acquired,
+    ).toBe(false);
+    // Releasing one leaves the other held.
+    await inference.store.releaseLease('alice', FAKE_BYO_KIND, second.connectionId, 'b');
+    expect(
+        (await inference.store.tryLeaseRefresh('alice', FAKE_BYO_KIND, 'default', 'b', now + 10_000, now)).acquired,
+    ).toBe(false);
+    // No such connection: nothing to lease.
+    expect(await inference.store.tryLeaseRefresh('alice', FAKE_BYO_KIND, 'nope', 'b', now + 10_000, now)).toEqual({
+        acquired: false,
+        leasedUntil: 0,
+    });
 });

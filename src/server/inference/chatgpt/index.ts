@@ -55,6 +55,8 @@ export { ensureFresh, revoke, type SaveCredentials } from './refresh.js';
 export interface ByoConnectionContext {
     /** The app user who owns the connection. Never sent to any outside service. */
     userId: string;
+    /** Which of the user's connections of this kind; `default` when left out. Never sent out either. */
+    connectionId?: string;
     /** The decrypted connection blob, or undefined when there is none. */
     load(): Promise<unknown>;
     /** Encrypts and stores the blob, replacing the previous one atomically. */
@@ -104,10 +106,10 @@ export interface ChatGptByoKind {
     readonly label: string;
     startConnect(context: ByoConnectionContext): Promise<ConnectStart>;
     pollConnect(context: ByoConnectionContext): Promise<ConnectPoll>;
-    /** The user's sign-in in progress, if any (in memory; no request). */
-    pending(userId: string): PendingConnect | undefined;
-    /** Gives up the user's sign-in in progress; a stored connection stays. */
-    cancelConnect(userId: string): void;
+    /** The sign-in in progress for one of the user's connections (`default` unless named), if any (in memory; no request). */
+    pending(userId: string, connectionId?: string): PendingConnect | undefined;
+    /** Gives up that sign-in in progress; a stored connection stays. */
+    cancelConnect(userId: string, connectionId?: string): void;
     status(context: ByoConnectionContext): Promise<ConnectionStatus>;
     /**
      * Refreshes the stored credentials if they are near expiry (single
@@ -171,18 +173,23 @@ export function blobStatus(blob: unknown): ConnectionStatus {
     return { state: 'not_connected', label: 'Not connected' };
 }
 
+/** The key of a sign-in in progress: one per connection of a user. */
+const loginKey = (userId: string, connectionId = 'default') => `${userId}\u0000${connectionId}`;
+const keyOf = (context: ByoConnectionContext) => loginKey(context.userId, context.connectionId);
+
 /**
  * The ChatGPT BYO kind. Sign-ins in progress are held in memory, one per
- * user, until they finish or expire (a restart drops them; the user starts
- * again). `options` exist for tests (loopback fake endpoints and fetch).
+ * connection of a user, until they finish or expire (a restart drops them;
+ * the user starts again). `options` exist for tests (loopback fake
+ * endpoints and fetch).
  */
 export function createChatGptByoKind(options: ChatGptHttpOptions & { now?: () => number } = {}): ChatGptByoKind {
     const now = options.now ?? Date.now;
     const logins = new Map<string, DeviceLogin>();
     const prune = () => {
-        for (const [userId, login] of logins) {
+        for (const [key, login] of logins) {
             if (login.expiresAt <= now()) {
-                logins.delete(userId);
+                logins.delete(key);
             }
         }
     };
@@ -199,7 +206,7 @@ export function createChatGptByoKind(options: ChatGptHttpOptions & { now?: () =>
         async startConnect(context) {
             prune();
             const login = await startLogin(options);
-            logins.set(context.userId, login);
+            logins.set(keyOf(context), login);
             return {
                 userCode: login.userCode,
                 verificationUrl: login.verificationUrl,
@@ -208,7 +215,8 @@ export function createChatGptByoKind(options: ChatGptHttpOptions & { now?: () =>
         },
 
         async pollConnect(context) {
-            const login = logins.get(context.userId);
+            const key = keyOf(context);
+            const login = logins.get(key);
             if (!login) {
                 return { state: 'none' };
             }
@@ -216,8 +224,8 @@ export function createChatGptByoKind(options: ChatGptHttpOptions & { now?: () =>
             if (result === 'pending') {
                 return { state: 'pending' };
             }
-            if (logins.get(context.userId) === login) {
-                logins.delete(context.userId);
+            if (logins.get(key) === login) {
+                logins.delete(key);
             }
             if ('error' in result) {
                 return {
@@ -233,9 +241,9 @@ export function createChatGptByoKind(options: ChatGptHttpOptions & { now?: () =>
             return { state: 'connected', status: connected(result.credentials) };
         },
 
-        pending(userId) {
+        pending(userId, connectionId) {
             prune();
-            const login = logins.get(userId);
+            const login = logins.get(loginKey(userId, connectionId));
             return (
                 login && {
                     userCode: login.userCode,
@@ -246,14 +254,14 @@ export function createChatGptByoKind(options: ChatGptHttpOptions & { now?: () =>
             );
         },
 
-        cancelConnect(userId) {
-            logins.delete(userId);
+        cancelConnect(userId, connectionId) {
+            logins.delete(loginKey(userId, connectionId));
         },
 
         async status(context) {
             prune();
             const status = blobStatus(await context.load());
-            if (status.state !== 'connected' && logins.has(context.userId)) {
+            if (status.state !== 'connected' && logins.has(keyOf(context))) {
                 return { state: 'connecting', label: 'Waiting for ChatGPT sign-in' };
             }
             return status;
@@ -279,7 +287,7 @@ export function createChatGptByoKind(options: ChatGptHttpOptions & { now?: () =>
         },
 
         async disconnect(context) {
-            logins.delete(context.userId);
+            logins.delete(keyOf(context));
             const blob = readBlob(await context.load());
             try {
                 if (blob?.credentials) {

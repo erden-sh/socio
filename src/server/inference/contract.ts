@@ -129,13 +129,30 @@ export interface ByoModelChoice {
     description?: string;
 }
 
+/**
+ * A person's first connection of a kind, the one Account → Inference and
+ * their turns use. Others (Codex accounts for coding) have generated ids.
+ */
+export const DEFAULT_CONNECTION = 'default';
+/** A connection id: `default`, or 1–64 letters, digits, `-` and `_`. */
+export const CONNECTION_ID = /^[A-Za-z0-9_-]{1,64}$/;
+/** Most connections of one kind a person may have. */
+export const MAX_CONNECTIONS_PER_KIND = 10;
+/** Most characters in a connection's label. */
+export const CONNECTION_LABEL_MAX = 60;
+
 /** A user's stored connection of one kind, decrypted for its kind's hooks. */
 export interface ByoConnection {
     userId: string;
     kind: string;
+    /** Which of the person's connections of this kind (`DEFAULT_CONNECTION`: the first). */
+    connectionId: string;
     /** The kind's own credential shape (tokens, expiry); encrypted at rest. */
     credentials: unknown;
-    /** Non-secret facts the kind wants to show (an account label, a plan). */
+    /**
+     * Non-secret facts the kind wants to show (a plan), and the person's
+     * `label` for the connection, which a kind's save keeps.
+     */
     meta: Record<string, unknown>;
     createdAt: number;
     updatedAt: number;
@@ -147,9 +164,11 @@ export interface ByoStatus {
     detail?: string;
 }
 
-/** What a kind's hooks may do with the user's stored connection. */
+/** What a kind's hooks may do with one of the user's stored connections. */
 export interface ByoConnectionAccess {
     userId: string;
+    /** Which connection of the kind (`DEFAULT_CONNECTION` for Account → Inference). */
+    connectionId: string;
     /** The stored connection, if any (pending ones included). */
     connection(): Promise<ByoConnection | undefined>;
     /**
@@ -161,8 +180,20 @@ export interface ByoConnectionAccess {
         meta?: Record<string, unknown>,
         options?: { whileConnected?: boolean },
     ): Promise<ByoConnection | undefined>;
-    /** Deletes the user's connection of this kind. */
+    /** Deletes this connection. */
     remove(): Promise<void>;
+}
+
+/** One of a person's connections of a kind, as their own lists show it: nothing secret. */
+export interface ByoConnectionView {
+    connectionId: string;
+    /** The person's name for it; none on a default connection made before labels. */
+    label?: string;
+    status: ByoStatus;
+    /** The plan's display name, when the kind stores one. */
+    plan?: string;
+    createdAt: number;
+    updatedAt: number;
 }
 
 /**
@@ -323,6 +354,19 @@ export interface InferenceShape extends InferenceResolver {
     personalCodingTransport(userId: string, kindId: string): Promise<ByoCodingTransport | undefined>;
     /** The operators' view of the backends and kinds (`GET /api/inference`). */
     operatorState(): Promise<OperatorInferenceState>;
+    /** A person's connections of a kind, oldest first; registered kinds only. */
+    connections(userId: string, kindId: string): Promise<ByoConnectionView[]>;
+    /**
+     * Adds a signed-out connection of an allowed kind with the person's label
+     * (`MAX_CONNECTIONS_PER_KIND` at most); sign it in with `connect`.
+     */
+    addConnection(userId: string, kindId: string, label: string): Promise<ByoConnectionView>;
+    /** Changes a connection's label; false when there is no such connection. */
+    renameConnection(userId: string, kindId: string, connectionId: string, label: string): Promise<boolean>;
+    /** Starts or advances a connection's sign-in (`ByoKind.connect`); allowed kinds only. */
+    connect(userId: string, kindId: string, body: unknown, connectionId?: string): Promise<ByoConnectStep>;
+    /** Revokes (the kind's hook) and deletes a connection; whether it existed. */
+    disconnect(userId: string, kindId: string, connectionId?: string): Promise<boolean>;
     /** Deletes every connection of a removed user. */
     forgetUser(userId: string): Promise<void>;
     /** How many connections `forgetUser` would delete (CB-360's deactivation preview). */

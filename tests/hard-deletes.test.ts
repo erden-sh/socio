@@ -92,6 +92,7 @@ const TABLES: Record<string, string> = {
     approval_guidance: 'settings',
     inference_backends: 'settings holding secrets; a removal is audited',
     user_inference_connections: 'settings holding secrets',
+    user_inference_named_connections: 'settings holding secrets',
     mcp_connections:
         'personal settings holding secrets; removal first revokes generation and grants; approval and call history remain',
     mcp_oauth_attempts: 'one-time PKCE secrets and browser bindings, expired or invalidated on reconnect',

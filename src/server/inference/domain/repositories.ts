@@ -63,6 +63,8 @@ export interface InferenceSettingsRepository {
 export interface StoredConnection {
     userId: string;
     kind: string;
+    /** Which of the person's connections of this kind (`default`: the first). */
+    connectionId: string;
     /** The kind's credentials, sealed. */
     credentials: string;
     meta: Record<string, unknown>;
@@ -70,33 +72,51 @@ export interface StoredConnection {
     updatedAt: number;
 }
 
+/**
+ * People's own connections, each one `(userId, kind, connectionId)`; a
+ * person may have several of one kind.
+ */
 export interface ByoConnectionRepository {
-    get(userId: string, kind: string): Promise<StoredConnection | undefined>;
+    get(userId: string, kind: string, connectionId: string): Promise<StoredConnection | undefined>;
+    /** A person's connections of a kind, oldest first (then by id). */
+    list(userId: string, kind: string): Promise<StoredConnection[]>;
     /**
-     * Stores or replaces a person's connection of a kind; a replaced one
-     * keeps its `createdAt`.
+     * Stores or replaces a person's connection; a replaced one keeps its
+     * `createdAt`.
      */
     save(connection: StoredConnection): Promise<void>;
-    remove(userId: string, kind: string): Promise<void>;
-    /** The kinds a person has a stored connection of, by name. */
+    /** Changes a connection's non-secret facts; whether it exists. */
+    setMeta(userId: string, kind: string, connectionId: string, meta: Record<string, unknown>): Promise<boolean>;
+    remove(userId: string, kind: string, connectionId: string): Promise<void>;
+    /** The kinds a person has a stored connection of, by name, each once. */
     kinds(userId: string): Promise<string[]>;
+    /** How many connections a person has, of every kind. */
+    count(userId: string): Promise<number>;
     /** Every stored connection (re-sealing, CB-62). */
     all(): Promise<StoredConnection[]>;
     /** Sets the sealed credentials only while still `current`; whether it did. */
-    replaceCredentials(userId: string, kind: string, current: string, next: string): Promise<boolean>;
+    replaceCredentials(
+        userId: string,
+        kind: string,
+        connectionId: string,
+        current: string,
+        next: string,
+    ): Promise<boolean>;
     /**
-     * Acquire the cross-runtime refresh lease (per-user providers step 5):
-     * return whether this runtime acquired it, or another's lease expiry.
+     * Acquire one connection's cross-runtime refresh lease (per-user
+     * providers step 5): return whether this runtime acquired it, or
+     * another's lease expiry.
      */
     tryLeaseRefresh(
         userId: string,
         kind: string,
+        connectionId: string,
         by: string,
         until: number,
         now: number,
     ): Promise<{ acquired: boolean; leasedUntil: number }>;
-    /** Release the lease this runtime holds. */
-    releaseLease(userId: string, kind: string, by: string): Promise<void>;
+    /** Release the lease this runtime holds on that connection. */
+    releaseLease(userId: string, kind: string, connectionId: string, by: string): Promise<void>;
 }
 
 /** One model round's response time and prompt size: numbers only. */

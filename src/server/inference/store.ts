@@ -5,7 +5,7 @@ import type { UnitOfWork } from '@socio/data/uow';
 import { RESEAL_BATCH, type SecretBox } from '@socio/foundation/keys/secret-box';
 import type { BackendTest, InferenceCapabilities, OpenAICompatibleConfig } from '@socio/shared/inference';
 
-import type { BackendRecord, ByoConnection, InferenceStoreShape } from './contract.js';
+import { DEFAULT_CONNECTION, type BackendRecord, type ByoConnection, type InferenceStoreShape } from './contract.js';
 import type { InferenceRepositories, StoredBackend, StoredConnection } from './domain/repositories.js';
 
 export interface BackendFields {
@@ -189,6 +189,7 @@ export class InferenceStore implements InferenceStoreShape {
             return {
                 userId: row.userId,
                 kind: row.kind,
+                connectionId: row.connectionId,
                 credentials: this.box.open(row.credentials),
                 meta: row.meta,
                 createdAt: row.createdAt,
@@ -199,62 +200,102 @@ export class InferenceStore implements InferenceStoreShape {
             return undefined;
         }
     }
-    async connection(userId: string, kind: string): Promise<ByoConnection | undefined> {
-        const row = await this.repos.connections.get(userId, kind);
+    async connection(
+        userId: string,
+        kind: string,
+        connectionId = DEFAULT_CONNECTION,
+    ): Promise<ByoConnection | undefined> {
+        const row = await this.repos.connections.get(userId, kind, connectionId);
         return row && this.connectionOf(row);
+    }
+    /**
+     * A person's connections of a kind, oldest first, the readable ones with
+     * their credentials opened, an unreadable one (sealed under a key this
+     * server doesn't have) as its stored facts only.
+     */
+    async connections(userId: string, kind: string) {
+        return (await this.repos.connections.list(userId, kind)).map((row) => ({
+            connectionId: row.connectionId,
+            meta: row.meta,
+            createdAt: row.createdAt,
+            updatedAt: row.updatedAt,
+            connection: this.connectionOf(row),
+        }));
     }
     /**
      * Seals and stores (or replaces) a person's connection, in one unit of
      * work. `whileConnected` drops the save when there is no stored
-     * connection any more (the person disconnected meanwhile).
+     * connection any more (the person disconnected meanwhile). The stored
+     * `label` stays unless `meta` names one: a kind's save never drops it.
      */
     saveConnection(
         userId: string,
         kind: string,
         credentials: unknown,
         meta: Record<string, unknown> = {},
-        { whileConnected = false } = {},
+        { whileConnected = false, connectionId = DEFAULT_CONNECTION } = {},
     ): Promise<ByoConnection | undefined> {
         const now = Date.now();
         const sealed = this.box.seal(credentials);
         return this.uow.run(
             async () => {
-                if (whileConnected && !(await this.repos.connections.get(userId, kind))) {
+                const existing = await this.repos.connections.get(userId, kind, connectionId);
+                if (whileConnected && !existing) {
                     return undefined;
                 }
+                const label = existing?.meta.label;
                 await this.repos.connections.save({
                     userId,
                     kind,
+                    connectionId,
                     credentials: sealed,
-                    meta,
+                    meta: typeof label === 'string' && !('label' in meta) ? { ...meta, label } : meta,
                     createdAt: now,
                     updatedAt: now,
                 });
-                return this.connection(userId, kind);
+                return this.connection(userId, kind, connectionId);
             },
             { label: 'save inference connection' },
         );
     }
-    deleteConnection(userId: string, kind: string) {
-        return this.repos.connections.remove(userId, kind);
+    /** Sets a connection's label, keeping its other facts; whether it exists. */
+    labelConnection(userId: string, kind: string, connectionId: string, label: string): Promise<boolean> {
+        return this.uow.run(
+            async () => {
+                const existing = await this.repos.connections.get(userId, kind, connectionId);
+                if (!existing) {
+                    return false;
+                }
+                return this.repos.connections.setMeta(userId, kind, connectionId, { ...existing.meta, label });
+            },
+            { label: 'label inference connection' },
+        );
     }
-    /** The kinds a user has a stored connection of (readable or not). */
+    deleteConnection(userId: string, kind: string, connectionId = DEFAULT_CONNECTION) {
+        return this.repos.connections.remove(userId, kind, connectionId);
+    }
+    /** The kinds a user has a stored connection of (readable or not), each once. */
     connectedKinds(userId: string) {
         return this.repos.connections.kinds(userId);
     }
-    /** Acquire the cross-runtime refresh lease (per-user providers step 5). */
+    /** How many connections a user has stored, of every kind. */
+    connectionCount(userId: string) {
+        return this.repos.connections.count(userId);
+    }
+    /** Acquire one connection's cross-runtime refresh lease (per-user providers step 5). */
     tryLeaseRefresh(
         userId: string,
         kind: string,
+        connectionId: string,
         by: string,
         until: number,
         now: number,
     ): Promise<{ acquired: boolean; leasedUntil: number }> {
-        return this.repos.connections.tryLeaseRefresh(userId, kind, by, until, now);
+        return this.repos.connections.tryLeaseRefresh(userId, kind, connectionId, by, until, now);
     }
-    /** Release the refresh lease this runtime holds. */
-    releaseLease(userId: string, kind: string, by: string): Promise<void> {
-        return this.repos.connections.releaseLease(userId, kind, by);
+    /** Release the refresh lease this runtime holds on that connection. */
+    releaseLease(userId: string, kind: string, connectionId: string, by: string): Promise<void> {
+        return this.repos.connections.releaseLease(userId, kind, connectionId, by);
     }
 
     /** Every sealed value: where it is, and the value. */
@@ -270,7 +311,8 @@ export class InferenceStore implements InferenceStoreShape {
                 })),
             ...(await connections.all()).map((row) => ({
                 value: row.credentials,
-                update: (next: string) => connections.replaceCredentials(row.userId, row.kind, row.credentials, next),
+                update: (next: string) =>
+                    connections.replaceCredentials(row.userId, row.kind, row.connectionId, row.credentials, next),
             })),
             ...(seed === undefined
                 ? []

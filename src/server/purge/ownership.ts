@@ -64,6 +64,9 @@ export const OWNERSHIP: Record<string, Ownership> = {
     'dashboard_state.userId': personal('the parameters and open rows they last left on a dashboard (CB-452)'),
     'user_profiles.userId': personal('what socios know about them'),
     'user_inference_connections.userId': personal('their own subscription logins: secrets, never handed over'),
+    'user_inference_named_connections.userId': personal(
+        'their other subscription logins (Codex accounts): secrets, never handed over',
+    ),
     'time_zone_notes.userId': personal('where they are'),
     'flag_choices.userId': personal('their feature choices'),
     'release_seen.userId': personal('what they have read'),

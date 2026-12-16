@@ -551,6 +551,96 @@ it('cancels a sign-in in progress and removes connections with the account', asy
     expect(await f.platform.inference.store.connectedKinds('bob')).toEqual([]);
 });
 
+it('keeps several ChatGPT connections per person, each with its own sign-in, label and revoke', async () => {
+    const f = await fixture();
+    const { bob } = await allowAndConnect(f);
+    const inference = f.platform.inference;
+    const work = await inference.addConnection('bob', CHATGPT_KIND, '  Work  ');
+    expect(work).toMatchObject({ label: 'Work', status: { state: 'disconnected' } });
+    const home = await inference.addConnection('bob', CHATGPT_KIND, 'Home');
+    expect(work.connectionId).not.toBe(home.connectionId);
+    // Each has a sign-in of its own: canceling one leaves the other waiting.
+    fake.state.device = 'pending';
+    expect(await inference.connect('bob', CHATGPT_KIND, {}, work.connectionId)).toMatchObject({ state: 'pending' });
+    expect(await inference.connect('bob', CHATGPT_KIND, {}, home.connectionId)).toMatchObject({ state: 'pending' });
+    expect(await inference.connect('bob', CHATGPT_KIND, { cancel: true }, home.connectionId)).toEqual({
+        state: 'disconnected',
+    });
+    fake.state.device = 'approved';
+    f.tick(1000);
+    expect(await inference.connect('bob', CHATGPT_KIND, {}, work.connectionId)).toEqual({ state: 'connected' });
+    const views = await inference.connections('bob', CHATGPT_KIND);
+    expect(views).toEqual([
+        expect.objectContaining({
+            connectionId: 'default',
+            status: expect.objectContaining({ state: 'connected' }),
+            plan: 'Plus',
+        }),
+        expect.objectContaining({
+            connectionId: work.connectionId,
+            label: 'Work',
+            plan: 'Plus',
+            status: expect.objectContaining({ state: 'connected' }),
+        }),
+        expect.objectContaining({ connectionId: home.connectionId, label: 'Home', status: { state: 'disconnected' } }),
+    ]);
+    expect(views[0]).not.toHaveProperty('label');
+    for (const secret of [FAKE_ACCOUNT, FAKE_EMAIL, FAKE_NAME, 'rt_']) {
+        expect(JSON.stringify(views)).not.toContain(secret);
+    }
+    // Account → Inference still shows the default connection.
+    expect((await bob<UserInferenceState>('/me/inference')).body.kinds).toEqual([
+        expect.objectContaining({ id: CHATGPT_KIND, state: 'connected' }),
+    ]);
+    // A sign-in's save keeps the label; a rename changes it.
+    expect(await inference.renameConnection('bob', CHATGPT_KIND, work.connectionId, 'Office')).toBe(true);
+    expect((await inference.connections('bob', CHATGPT_KIND))[1]).toMatchObject({ label: 'Office' });
+    expect(await inference.renameConnection('bob', CHATGPT_KIND, 'missing', 'Office')).toBe(false);
+    await expect(inference.renameConnection('bob', CHATGPT_KIND, work.connectionId, '  ')).rejects.toMatchObject({
+        code: 'inference.connection_label_invalid',
+    });
+    await expect(inference.connect('bob', CHATGPT_KIND, {}, 'missing')).rejects.toMatchObject({
+        status: 404,
+        code: 'inference.connection_not_found',
+    });
+    // Another person's id is not theirs.
+    await expect(inference.connect('olga', CHATGPT_KIND, {}, work.connectionId)).rejects.toMatchObject({
+        code: 'inference.connection_not_found',
+    });
+    // Disconnecting one revokes its own token and leaves the others.
+    const revoked = fake.state.revoked.length;
+    expect(await inference.disconnect('bob', CHATGPT_KIND, work.connectionId)).toBe(true);
+    expect(fake.state.revoked).toHaveLength(revoked + 1);
+    expect((await inference.connections('bob', CHATGPT_KIND)).map((view) => view.connectionId)).toEqual([
+        'default',
+        home.connectionId,
+    ]);
+    // A sign-in finishing after its connection was removed doesn't bring it back.
+    const late = await inference.addConnection('bob', CHATGPT_KIND, 'Late');
+    fake.state.device = 'pending';
+    await inference.connect('bob', CHATGPT_KIND, {}, late.connectionId);
+    await inference.store.deleteConnection('bob', CHATGPT_KIND, late.connectionId);
+    fake.state.device = 'approved';
+    f.tick(1000);
+    await inference.connect('bob', CHATGPT_KIND, {}, late.connectionId).catch(() => undefined);
+    expect(
+        (await inference.connections('bob', CHATGPT_KIND)).some((view) => view.connectionId === late.connectionId),
+    ).toBe(false);
+    // At most ten of one kind.
+    for (let n = (await inference.connections('bob', CHATGPT_KIND)).length; n < 10; n++) {
+        await inference.addConnection('bob', CHATGPT_KIND, `Plan ${n}`);
+    }
+    await expect(inference.addConnection('bob', CHATGPT_KIND, 'Eleventh')).rejects.toMatchObject({
+        status: 409,
+        code: 'inference.connection_limit',
+    });
+    // An account removal removes every one of them, revoking the signed-in ones.
+    expect(await inference.connectionCountOf('bob')).toBe(10);
+    await inference.forgetUser('bob');
+    expect(await inference.connectionCountOf('bob')).toBe(0);
+    expect(fake.state.revoked).toHaveLength(revoked + 2);
+});
+
 it('reads the testing-only endpoint overrides from the environment', () => {
     expect(chatGptEndpointsFromEnv({})).toBeUndefined();
     expect(

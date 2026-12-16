@@ -30,6 +30,7 @@ export const inferenceSettings = sqliteTable('inference_settings', {
     value: str().notNull(),
 });
 
+/** Each person's first (`default`) connection of a kind. */
 export const userInferenceConnections = sqliteTable(
     'user_inference_connections',
     {
@@ -54,6 +55,25 @@ export const userInferenceConnections = sqliteTable(
     (table) => [primaryKey({ columns: [table.userId, table.kind] })],
 );
 
+/** A person's other connections of a kind, each with its own id (inference 4). */
+export const userInferenceNamedConnections = sqliteTable(
+    'user_inference_named_connections',
+    {
+        userId: id().notNull(),
+        kind: str().notNull(),
+        /** Never `default`: that one is in user_inference_connections. */
+        connectionId: str().notNull(),
+        /** Sealed. */
+        credentials: str().notNull(),
+        meta: json<Record<string, unknown>>().notNull(),
+        createdAt: ms().notNull(),
+        updatedAt: ms().notNull(),
+        refreshLeasedUntil: int().notNull().default(0),
+        refreshLeasedBy: str(),
+    },
+    (table) => [primaryKey({ columns: [table.userId, table.kind, table.connectionId] })],
+);
+
 /** Response times per model: numbers only, never content. */
 export const inferenceTimings = sqliteTable('inference_timings', {
     key: str().notNull(),
@@ -70,5 +90,6 @@ export const inferenceTables = [
     inferenceBackends,
     inferenceSettings,
     userInferenceConnections,
+    userInferenceNamedConnections,
     inferenceTimings,
 ] as const;

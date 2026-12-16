@@ -34,6 +34,7 @@ const metaOf = (blob: unknown) => {
 function contextOf(access: ByoConnectionAccess, { whileConnected = false } = {}): ByoConnectionContext {
     return {
         userId: access.userId,
+        connectionId: access.connectionId,
         load: async () => (await access.connection())?.credentials,
         save: async (blob) => {
             await access.save(blob, metaOf(blob), { whileConnected });
@@ -45,6 +46,7 @@ function contextOf(access: ByoConnectionAccess, { whileConnected = false } = {})
 /** A stored connection alone: for `disconnect`, after which the registry deletes the row. */
 const storedContext = (connection: ByoConnection): ByoConnectionContext => ({
     userId: connection.userId,
+    connectionId: connection.connectionId,
     load: async () => connection.credentials,
     save: async () => {},
     remove: async () => {},
@@ -57,6 +59,10 @@ function connectFailure(error: unknown): never {
     }
     throw error;
 }
+
+/** The credentials of a connection added and not signed in yet: `{}`. */
+const isEmpty = (credentials: unknown) =>
+    typeof credentials === 'object' && credentials !== null && Object.keys(credentials).length === 0;
 
 const CONNECT_MESSAGE = 'Open the sign-in page, sign in to ChatGPT and enter this code.';
 
@@ -90,10 +96,10 @@ export function chatGptKind(options: ChatGptHttpOptions & { now?: () => number }
             const context = contextOf(access);
             // Gives up a sign-in in progress; a stored connection stays as it is.
             if ((body as { cancel?: unknown } | null)?.cancel) {
-                chatgpt.cancelConnect(access.userId);
+                chatgpt.cancelConnect(access.userId, access.connectionId);
                 return { state: 'disconnected' };
             }
-            const pending = chatgpt.pending(access.userId);
+            const pending = chatgpt.pending(access.userId, access.connectionId);
             if (!pending) {
                 const started = await chatgpt.startConnect(context).catch(connectFailure);
                 return {
@@ -101,7 +107,7 @@ export function chatGptKind(options: ChatGptHttpOptions & { now?: () => number }
                     userCode: started.userCode,
                     verificationUrl: started.verificationUrl,
                     message: CONNECT_MESSAGE,
-                    pollMs: chatgpt.pending(access.userId)?.pollMs,
+                    pollMs: chatgpt.pending(access.userId, access.connectionId)?.pollMs,
                 };
             }
             const polled = await chatgpt.pollConnect(context);
@@ -140,6 +146,10 @@ export function chatGptKind(options: ChatGptHttpOptions & { now?: () => number }
                     detail: 'Sign in again: ChatGPT ended this sign-in.',
                 };
             }
+            // Added and not signed in yet (one of several connections).
+            if (readBlob(connection.credentials) === undefined && isEmpty(connection.credentials)) {
+                return { state: 'disconnected' };
+            }
             return {
                 state: 'error',
                 detail: 'This connection can’t be used; disconnect and connect again.',
@@ -148,7 +158,7 @@ export function chatGptKind(options: ChatGptHttpOptions & { now?: () => number }
 
         // Revokes the refresh token, best effort; the registry deletes the row either way.
         disconnect: (connection) => {
-            chatgpt.cancelConnect(connection.userId);
+            chatgpt.cancelConnect(connection.userId, connection.connectionId);
             return chatgpt.disconnect(storedContext(connection));
         },
 
