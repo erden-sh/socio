@@ -1,10 +1,14 @@
 import { afterEach, expect, it } from 'vitest';
 
+import { deriveKey } from '@socio/foundation/actors/keys';
+import { isContinuationToken } from '@socio/foundation/actors/tokens';
+
 import { CONTEXT_WORK } from '../src/server/actors/contexts.js';
 import type { GrantRecord } from '../src/server/actors/contract.js';
 import { RECHECK_MS } from '../src/server/actors/revocations.js';
 
-import { delegated, fixture, grantInput } from './support/actor-fixture.js';
+import { SECRET, delegated, fixture, grantInput } from './support/actor-fixture.js';
+import { openOboV1 } from './support/obo-v1-reader.js';
 
 // CB-232: two runtimes of a deploy
 // on one database (CB-108). Whatever one issues the other accepts; a
@@ -251,4 +255,41 @@ it('re-checks every grant when one check throws, closing that one too', async ()
     expect((await f.b.access.revocations.recheck()).sort()).toEqual([bobs.grant.id, alices.grant.id].sort());
     expect(closed.sort()).toEqual(['alice:access_changed', 'bob:access_changed']);
     expect(f.b.access.revocations.trackedCount()).toBe(0);
+});
+
+it('a runtime of the previous release refuses a person-direct cbob_, and still takes the unscoped ones', async () => {
+    const f = setup();
+    // The previous release's reader, under the key both releases derive.
+    const before = (token: string, appId: string) =>
+        openOboV1(deriveKey(SECRET, 'actor-obo-seal'), token, appId, f.w.now);
+    const person = { appId: 'plugin:crm', sessionHash: 'h'.repeat(64), requestId: 'req-1', ttlMs: 30_000 };
+    const unscoped = f.a.access.credentials.mintObo(person);
+    const direct = f.a.access.credentials.mintObo({ ...person, scope: 'person-direct' });
+    const { grant } = await delegated(f.a.access);
+    const socio = f.a.access.credentials.mintObo({
+        appId: 'crm',
+        grantId: grant.id,
+        requestId: 'req-2',
+        ttlMs: 30_000,
+    });
+    // Unscoped tokens are unchanged: the previous release still opens them.
+    expect(unscoped).toMatch(/^cbob_v1\./);
+    expect(before(unscoped, 'plugin:crm')).toMatchObject({ sessionHash: person.sessionHash });
+    expect(before(socio, 'crm')).toMatchObject({ grantId: grant.id });
+    // A person-direct one is neither a request token nor a continuation there.
+    expect(direct).toMatch(/^cbob_v2\./);
+    expect(before(direct, 'plugin:crm')).toBeUndefined();
+    expect(isContinuationToken(direct)).toBe(false);
+    // Read as v1 anyway (its body under v1's prefix): the key and associated data differ, so it doesn't open.
+    expect(before(direct.replace(/^cbob_v2\./, 'cbob_v1.'), 'plugin:crm')).toBeUndefined();
+    // This release: either runtime takes it only where a route opts in.
+    expect(f.b.access.credentials.openObo(direct, 'plugin:crm')).toBeUndefined();
+    expect(f.b.access.credentials.openObo(direct, 'plugin:crm', { personDirect: true })).toMatchObject({
+        scope: 'person-direct',
+        sessionHash: person.sessionHash,
+    });
+    // And never as v1 under a forged prefix.
+    expect(
+        f.b.access.credentials.openObo(direct.replace(/^cbob_v2\./, 'cbob_v1.'), 'plugin:crm', { personDirect: true }),
+    ).toBeUndefined();
 });
