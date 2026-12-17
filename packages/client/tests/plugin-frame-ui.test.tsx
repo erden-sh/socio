@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { getI18n } from 'react-i18next';
-import { createMemoryRouter, Outlet, RouterProvider, useParams, type RouteObject } from 'react-router';
+import { createMemoryRouter, Outlet, redirect, RouterProvider, useParams, type RouteObject } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import type { PluginLauncherEntry } from '@socio/shared/plugins/plugins';
@@ -132,6 +132,8 @@ function mount(
         themed?: { defaultThemeId?: string; preferences?: Record<string, unknown> };
         /** Who is looking: their role and the feature flags on for them. */
         person?: { role: 'admin' | 'member'; flags?: string[] };
+        /** Destination routes with loaders of their own (a settings page, or its redirect). */
+        destinations?: RouteObject[];
     } = {},
 ) {
     const workspace = {
@@ -168,6 +170,7 @@ function mount(
         ),
     };
     const elsewhere: RouteObject = { id: 'elsewhere', path: '*', element: <div data-slot="elsewhere" /> };
+    const destinations = options.destinations ?? [];
     let patched = !options.lazy;
     router = createMemoryRouter(
         [
@@ -181,7 +184,7 @@ function mount(
                 element: <Outlet />,
                 // The shell's error page: a mirror must never reach it.
                 errorElement: <div data-slot="shell-error" />,
-                children: options.lazy ? [] : [frameRoute, elsewhere],
+                children: options.lazy ? [] : [frameRoute, ...destinations, elsewhere],
             },
         ],
         {
@@ -193,7 +196,7 @@ function mount(
                 await options.discover?.(path, signal);
                 if (!patched) {
                     patched = true;
-                    patch('shell', [frameRoute, elsewhere]);
+                    patch('shell', [frameRoute, ...destinations, elsewhere]);
                 }
             },
         },
@@ -812,6 +815,74 @@ it('goes to a listed settings page in the same tab, the same way whoever is look
             expect(outcome).toEqual({ address: path, action: 'PUSH', frame: false, opened: [] });
         }
     }
+});
+
+/** A loader that waits until the test lets it finish. */
+function pending() {
+    let finish!: () => void;
+    const done = new Promise<void>((resolve) => {
+        finish = resolve;
+    });
+    return { done, finish };
+}
+
+it('removes the frame at once, before a slow settings page loads for someone allowed and before a redirect for anyone else', async () => {
+    // Platform for an admin: its loader is slow (the inference settings).
+    const allowedLoad = pending();
+    // Coding for a member: the route works out they may not open it, slowly, then redirects.
+    const refusedLoad = pending();
+    const destinations: RouteObject[] = [
+        {
+            id: 'operator',
+            path: 'settings/operator',
+            loader: async () => {
+                await allowedLoad.done;
+                return null;
+            },
+            element: <div data-slot="operator-page" />,
+        },
+        {
+            id: 'coding',
+            path: 'settings/coding',
+            loader: async () => {
+                await refusedLoad.done;
+                throw redirect('/settings/workspace');
+            },
+            element: <div data-slot="coding-page" />,
+        },
+    ];
+    const seen = [];
+    for (const [person, path, load] of [
+        [{ role: 'admin' as const }, '/settings/operator', allowedLoad],
+        [{ role: 'member' as const }, '/settings/coding', refusedLoad],
+    ] as const) {
+        mount(entry(), '/plugins/events', { person, destinations });
+        await settled();
+        const frame = iframe()!;
+        // The plugin asks; nothing has loaded yet.
+        fromFrame(settingsMsg(path), { source: frame.contentWindow });
+        // Gone in the same task, before any loader finishes: the frame, and its voice.
+        const now = { frame: iframe() !== null, placeholder: slot('plugin-leaving')?.textContent };
+        fromFrame(settingsMsg('/settings/inference'), { source: frame.contentWindow });
+        await settled();
+        const waiting = {
+            frame: iframe() !== null,
+            address: address(),
+            placeholder: slot('plugin-leaving')?.textContent,
+        };
+        load.finish();
+        await settled();
+        seen.push({ now, waiting, settled: address() });
+        act(() => root.unmount());
+        root = createRoot(host);
+    }
+    // Both the same while the destination is still working.
+    expect(seen[0]!.now).toEqual({ frame: false, placeholder: 'Opening settings…' });
+    expect(seen[1]!.now).toEqual(seen[0]!.now);
+    expect(seen[0]!.waiting).toEqual({ frame: false, address: '/plugins/events', placeholder: 'Opening settings…' });
+    expect(seen[1]!.waiting).toEqual(seen[0]!.waiting);
+    // Then each lands where its route sends it.
+    expect(seen.map((entry) => entry.settled)).toEqual(['/settings/operator', '/settings/workspace']);
 });
 
 it('ignores a settings page off the list, or a request from another origin or window', async () => {

@@ -1,4 +1,5 @@
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { Navigate, useLocation, useNavigate, useNavigationType, useParams } from 'react-router';
 
 import { useTranslation } from '@socio/i18n/react';
@@ -207,6 +208,12 @@ function ServicePlugin({ plugin }: { plugin: PluginLauncherEntry }) {
     // a `bridge.open` one included, is dropped.
     const [confirming, setConfirming] = useState<string>();
     const confirmingNow = useRef<string | undefined>(undefined);
+    // Leaving for a workspace settings page (`open-settings`): the frame is
+    // gone and its messages unheard from that moment, before the navigation
+    // starts, so how long the destination takes (its loaders for someone
+    // allowed, a redirect for anyone else) can't show through to the plugin.
+    const [leaving, setLeaving] = useState(false);
+    const leavingNow = useRef(false);
     confirmingNow.current = confirming;
     useEffect(() => {
         if (!pluginIdStable) {
@@ -317,6 +324,9 @@ function ServicePlugin({ plugin }: { plugin: PluginLauncherEntry }) {
             });
         };
         const onMessage = (event: MessageEvent) => {
+            if (leavingNow.current) {
+                return;
+            }
             if (event.origin !== origin) {
                 return;
             }
@@ -394,7 +404,17 @@ function ServicePlugin({ plugin }: { plugin: PluginLauncherEntry }) {
             // decides (its page, or its usual redirect for someone who may
             // not open it).
             if (data.type === 'open-settings') {
+                leavingNow.current = true;
+                endQueries();
+                confirmingNow.current = undefined;
+                // The iframe leaves the page now, not when the navigation
+                // commits: the same for everyone, whatever the destination does.
+                flushSync(() => {
+                    setConfirming(undefined);
+                    setLeaving(true);
+                });
                 navigate(data.path);
+                return;
             }
             // Deep links only for a plugin whose manifest asks (`bridge.routes`).
             if (routes && data.type === 'route') {
@@ -450,6 +470,15 @@ function ServicePlugin({ plugin }: { plugin: PluginLauncherEntry }) {
     // so the frame takes the whole page below it.
     usePluginFrameAction(pluginIdStable, openTab);
 
+    if (leaving) {
+        return (
+            <main className="flex min-h-0 w-full flex-1 flex-col overflow-hidden" data-slot="plugin-frame">
+                <p className="px-4 py-2 text-sm text-muted-foreground" role="status" data-slot="plugin-leaving">
+                    {t('plugins.frame:opening-settings')}
+                </p>
+            </main>
+        );
+    }
     const fallback = refused || (!ready && !waiting && !error);
     return (
         <main className="flex min-h-0 w-full flex-1 flex-col overflow-hidden" data-slot="plugin-frame">

@@ -14,5 +14,6 @@
     "no-page.title": "Title of the page shown at an extension's address when the extension runs inside Socio but this version of Socio has no page for it.",
     "no-page.description": "Text under \"No page for this extension\". Socio is the product's name; socios are its AI agents (lowercase); connected agents are outside AI tools linked to the workspace.",
     "opening": "Read by screen readers only, on the placeholder shown while an extension's page opens.",
-    "fallback": "Shown above an extension's page when the extension didn't open inside Socio, followed by the \"Open in a new tab\" button."
+    "fallback": "Shown above an extension's page when the extension didn't open inside Socio, followed by the \"Open in a new tab\" button.",
+    "opening-settings": "Shown in place of an extension's page for the moment the workspace takes to open one of its settings pages, after the extension asked for it."
 }

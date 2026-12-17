@@ -22,5 +22,6 @@
         "description": "This version of Socio has no page for it. Its tools may still work for socios and connected agents."
     },
     "opening": "Opening the extension",
-    "fallback": "This extension did not open inside the workspace."
+    "fallback": "This extension did not open inside the workspace.",
+    "opening-settings": "Opening settings…"
 }
