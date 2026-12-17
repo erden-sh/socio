@@ -29,6 +29,15 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+## v0.68.0 (2026-12-16)
+
+A person can now keep several ChatGPT connections and use each one as a Codex account for coding sessions, next to their Claude accounts in one list. Extension pages can also send a person straight to the right workspace settings page. Codex accounts show only where an operator allows ChatGPT plans for coding.
+
+- Several named ChatGPT connections, each usable as a Codex account for coding
+- Claude and Codex accounts in one list, with sign-in, status and rate limits
+- Extension pages can open a workspace settings page for the person
+- A ChatGPT sign-in is never refreshed twice at once by two servers
+
 ### New
 
 - **Coding accounts of every provider in one API (`/api/coding/accounts`).** A person's Claude accounts and Codex accounts (their ChatGPT connections, held by Socio's server) in one list, with add, rename, remove, sign-in (ChatGPT's device code for Codex), a status check and the rate limits (read live from ChatGPT at most once a minute per account). It takes the same callers as `/api/coding/claude-accounts`, including a service plugin's person-direct call, and those routes stay as they are. `coding_start` takes `account`: a Codex account runs the person's ChatGPT plan on that connection with Codex, a Claude account runs Claude Code on it. See "Coding accounts" in docs/CODING.md.

@@ -1,5 +1,5 @@
 {
-    "release": "v0.67.0",
+    "release": "v0.68.0",
     "checksums": {
         "actors 1": "9fc7cb2d0be2e471",
         "agent-grants 1": "a35fe99c70199332",
@@ -112,9 +112,12 @@
         "gateway 9": "78d3fee10f6bbb51",
         "gateway 10": "2e6dbef15d57b88f",
         "gateway 11": "0e9ab9693ba027ae",
+        "gateway 12": "6c85126a86dd9d75",
         "inference 1": "5ca98d8d5df21af3",
         "inference 2": "e02ac438e08ba8d9",
         "inference 3": "94202a63d4b3b253",
+        "inference 4": "9a7af2c2fe8afa51",
+        "inference 5": "20d2660b45bc261b",
         "issues 1": "9e2b6565202b26ac",
         "issues 2": "5f801f28f993d1cd",
         "issues 3": "538df8d968d3a7fb",
