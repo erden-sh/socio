@@ -15,6 +15,7 @@ import {
     pluginRouteFromString,
     pluginRouteString,
     type PluginRoute,
+    type PluginSettingsPath,
 } from '@socio/shared/plugins/plugins';
 import type { ThemeId } from '@socio/shared/settings/appearance';
 
@@ -50,7 +51,8 @@ export function postToPluginHost(
         | { type: 'embed-refused' }
         | ({ type: 'route' } & PluginRoute)
         | { type: 'navigate'; path: string; replace: boolean }
-        | { type: 'query'; id: string; body: Record<string, unknown> },
+        | { type: 'query'; id: string; body: Record<string, unknown> }
+        | { type: 'open-settings'; path: PluginSettingsPath },
 ) {
     const parentOrigin = pluginParentOrigin();
     if (!parentOrigin || window.parent === window) {
@@ -71,6 +73,17 @@ export function postToPluginHost(
  */
 export function openInHost(url: string) {
     return postToPluginHost({ type: 'open', url });
+}
+
+/**
+ * Ask the workspace to show one of its own settings pages in the same tab
+ * (`PLUGIN_SETTINGS_PATHS`: `/settings/coding`, `/settings/inference`,
+ * `/settings/operator`). The workspace always goes there (its own page
+ * decides access, so the plugin learns nothing of it), and never answers. False when the page is not inside the
+ * host iframe.
+ */
+export function openWorkspaceSettings(path: PluginSettingsPath) {
+    return postToPluginHost({ type: 'open-settings', path });
 }
 
 /**

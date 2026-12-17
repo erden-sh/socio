@@ -34,10 +34,12 @@ export {
     installPluginBridge,
     navigateInHost,
     openInHost,
+    openWorkspaceSettings,
     pluginParentOrigin,
     PluginQueryError,
     postToPluginHost,
     queryHost,
 } from './bridge';
-export type { PluginRoute } from '@socio/shared/plugins/plugins';
+export { PLUGIN_SETTINGS_PATHS } from '@socio/shared/plugins/plugins';
+export type { PluginRoute, PluginSettingsPath } from '@socio/shared/plugins/plugins';
 export type { BadgeVariant, CalendarEvent, CalendarTime, FilterAccount } from './types';

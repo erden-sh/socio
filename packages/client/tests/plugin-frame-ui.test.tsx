@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { getI18n } from 'react-i18next';
-import { createMemoryRouter, Outlet, RouterProvider, useParams, type RouteObject } from 'react-router';
+import { createMemoryRouter, Outlet, redirect, RouterProvider, useParams, type RouteObject } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import type { PluginLauncherEntry } from '@socio/shared/plugins/plugins';
@@ -130,6 +130,10 @@ function mount(
          * workspace's palette and the person's preferences as the app does.
          */
         themed?: { defaultThemeId?: string; preferences?: Record<string, unknown> };
+        /** Who is looking: their role and the feature flags on for them. */
+        person?: { role: 'admin' | 'member'; flags?: string[] };
+        /** Destination routes with loaders of their own (a settings page, or its redirect). */
+        destinations?: RouteObject[];
     } = {},
 ) {
     const workspace = {
@@ -137,6 +141,9 @@ function mount(
         dots: [],
         spaces: [],
         preferences: options.themed?.preferences,
+        user: { id: 'alice', name: 'Alice', role: options.person?.role ?? 'member' },
+        flags: { on: options.person?.flags ?? [] },
+        setup: { telegram: 'not_configured' },
     } as unknown as WorkspaceState;
     const shell = {
         state: { settings: { defaultThemeId: options.themed?.defaultThemeId } } as unknown as State,
@@ -163,6 +170,7 @@ function mount(
         ),
     };
     const elsewhere: RouteObject = { id: 'elsewhere', path: '*', element: <div data-slot="elsewhere" /> };
+    const destinations = options.destinations ?? [];
     let patched = !options.lazy;
     router = createMemoryRouter(
         [
@@ -176,7 +184,7 @@ function mount(
                 element: <Outlet />,
                 // The shell's error page: a mirror must never reach it.
                 errorElement: <div data-slot="shell-error" />,
-                children: options.lazy ? [] : [frameRoute, elsewhere],
+                children: options.lazy ? [] : [frameRoute, ...destinations, elsewhere],
             },
         ],
         {
@@ -188,7 +196,7 @@ function mount(
                 await options.discover?.(path, signal);
                 if (!patched) {
                     patched = true;
-                    patch('shell', [frameRoute, elsewhere]);
+                    patch('shell', [frameRoute, ...destinations, elsewhere]);
                 }
             },
         },
@@ -763,4 +771,130 @@ it('sends the current scheme and palette again when the frame reloads and says r
     expect(sent().slice(2)).toEqual(sent().slice(0, 2));
     document.documentElement.removeAttribute('data-theme');
     document.documentElement.classList.remove('dark', 'light');
+});
+
+const settingsMsg = (path: unknown) => ({ v: 1, source: 'socio-plugin', type: 'open-settings', path });
+
+/**
+ * What one `open-settings` does, seen from the plugin: where the tab goes,
+ * how, and whether its frame is still there.
+ */
+async function settingsOutcome(person: { role: 'admin' | 'member'; flags?: string[] }, path: string) {
+    mount(entry(), '/plugins/events', { person });
+    await settled();
+    expect(iframe()).not.toBeNull();
+    fromFrame(settingsMsg(path));
+    await settled();
+    const outcome = {
+        address: address(),
+        action: router.state.historyAction,
+        frame: iframe() !== null,
+        opened: [...opened],
+    };
+    act(() => root.unmount());
+    root = createRoot(host);
+    return outcome;
+}
+
+it('goes to a listed settings page in the same tab, the same way whoever is looking: the frame goes away alike', async () => {
+    const people = [
+        { role: 'admin' as const, flags: ['coding-sessions'] },
+        { role: 'admin' as const },
+        { role: 'member' as const, flags: ['coding-sessions'] },
+        { role: 'member' as const },
+    ];
+    for (const path of ['/settings/coding', '/settings/inference', '/settings/operator']) {
+        const outcomes = [];
+        for (const person of people) {
+            outcomes.push(await settingsOutcome(person, path));
+        }
+        // Allowed or not, the plugin sees one outcome: its frame is gone, the
+        // tab is at that page (whose own route then shows it, or sends
+        // someone who may not open it on as it always does), nothing opened.
+        for (const outcome of outcomes) {
+            expect(outcome).toEqual({ address: path, action: 'PUSH', frame: false, opened: [] });
+        }
+    }
+});
+
+/** A loader that waits until the test lets it finish. */
+function pending() {
+    let finish!: () => void;
+    const done = new Promise<void>((resolve) => {
+        finish = resolve;
+    });
+    return { done, finish };
+}
+
+it('removes the frame at once, before a slow settings page loads for someone allowed and before a redirect for anyone else', async () => {
+    // Platform for an admin: its loader is slow (the inference settings).
+    const allowedLoad = pending();
+    // Coding for a member: the route works out they may not open it, slowly, then redirects.
+    const refusedLoad = pending();
+    const destinations: RouteObject[] = [
+        {
+            id: 'operator',
+            path: 'settings/operator',
+            loader: async () => {
+                await allowedLoad.done;
+                return null;
+            },
+            element: <div data-slot="operator-page" />,
+        },
+        {
+            id: 'coding',
+            path: 'settings/coding',
+            loader: async () => {
+                await refusedLoad.done;
+                throw redirect('/settings/workspace');
+            },
+            element: <div data-slot="coding-page" />,
+        },
+    ];
+    const seen = [];
+    for (const [person, path, load] of [
+        [{ role: 'admin' as const }, '/settings/operator', allowedLoad],
+        [{ role: 'member' as const }, '/settings/coding', refusedLoad],
+    ] as const) {
+        mount(entry(), '/plugins/events', { person, destinations });
+        await settled();
+        const frame = iframe()!;
+        // The plugin asks; nothing has loaded yet.
+        fromFrame(settingsMsg(path), { source: frame.contentWindow });
+        // Gone in the same task, before any loader finishes: the frame, and its voice.
+        const now = { frame: iframe() !== null, placeholder: slot('plugin-leaving')?.textContent };
+        fromFrame(settingsMsg('/settings/inference'), { source: frame.contentWindow });
+        await settled();
+        const waiting = {
+            frame: iframe() !== null,
+            address: address(),
+            placeholder: slot('plugin-leaving')?.textContent,
+        };
+        load.finish();
+        await settled();
+        seen.push({ now, waiting, settled: address() });
+        act(() => root.unmount());
+        root = createRoot(host);
+    }
+    // Both the same while the destination is still working.
+    expect(seen[0]!.now).toEqual({ frame: false, placeholder: 'Opening settings…' });
+    expect(seen[1]!.now).toEqual(seen[0]!.now);
+    expect(seen[0]!.waiting).toEqual({ frame: false, address: '/plugins/events', placeholder: 'Opening settings…' });
+    expect(seen[1]!.waiting).toEqual(seen[0]!.waiting);
+    // Then each lands where its route sends it.
+    expect(seen.map((entry) => entry.settled)).toEqual(['/settings/operator', '/settings/workspace']);
+});
+
+it('ignores a settings page off the list, or a request from another origin or window', async () => {
+    mount(entry(), '/plugins/events', { person: { role: 'admin', flags: ['coding-sessions'] } });
+    await settled();
+    for (const path of ['/settings/access', '/settings/coding?x=1', '//evil.example/settings/coding', '/elsewhere']) {
+        fromFrame(settingsMsg(path));
+    }
+    fromFrame({ ...settingsMsg('/settings/coding'), replace: true });
+    fromFrame(settingsMsg('/settings/coding'), { origin: 'https://evil.example' });
+    fromFrame(settingsMsg('/settings/coding'), { source: window });
+    await settled();
+    expect(address()).toBe('/plugins/events');
+    expect(router.state.historyAction).toBe('POP');
 });

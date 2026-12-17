@@ -10538,6 +10538,7 @@ export interface EnglishResources {
         };
         opening: 'Opening the extension';
         fallback: 'This extension did not open inside the workspace.';
+        'opening-settings': 'Opening settings…';
     };
     'plugins.manage': {
         back: 'Installed extensions';
