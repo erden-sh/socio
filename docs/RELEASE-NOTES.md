@@ -29,7 +29,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
-### Summary
+## v0.68.0 (2026-12-16)
 
 A person can now keep several ChatGPT connections and use each one as a Codex account for coding sessions, next to their Claude accounts in one list. Extension pages can also send a person straight to the right workspace settings page. Codex accounts show only where an operator allows ChatGPT plans for coding.
 
