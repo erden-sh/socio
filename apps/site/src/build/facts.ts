@@ -59,8 +59,32 @@ export const PAGES = {
     home: {
         path: '/',
         file: 'index.html',
-        title: 'Socio: your team’s workspace, with AI socios',
-        desc: 'Chat, rooms, pages, a board and approvals in one place, with AI socios that do the busywork. On the web and on your phone.',
+        title: 'Socio · AI teammates for sales and operations',
+        desc: 'Follow up on deals, answer support tickets, and review catalog changes in one team workspace with AI socios and human approvals.',
+    },
+    'sales-follow-ups': {
+        path: '/cases/sales-follow-ups',
+        file: 'cases/sales-follow-ups.html',
+        label: 'Sales follow-ups',
+        heading: 'Never let a quote go cold',
+        title: 'Sales follow-ups · Socio',
+        desc: 'After every call, Sebas reads your notes, drafts a follow-up email with next steps, and alerts the sales lead if a buyer goes quiet.',
+    },
+    'support-replies': {
+        path: '/cases/support-replies',
+        file: 'cases/support-replies.html',
+        label: 'Support replies',
+        heading: 'Fast answers in your team’s voice',
+        title: 'Support replies · Socio',
+        desc: 'Flake reads your internal handbook, prepares replies for recurring questions, and routes urgent tickets to your team.',
+    },
+    'catalog-updates': {
+        path: '/cases/catalog-updates',
+        file: 'cases/catalog-updates.html',
+        label: 'Catalog updates',
+        heading: 'Review price and stock edits before they go live',
+        title: 'Catalog updates · Socio',
+        desc: 'Manny compares new supplier sheets against your catalog, flags mismatches, and queues changes for your team to review.',
     },
     'self-host': {
         path: '/self-host',
@@ -108,3 +132,6 @@ export const PAGES = {
 
 export type PageKey = keyof typeof PAGES;
 export const PAGE_KEYS = Object.keys(PAGES) as PageKey[];
+
+export const CASE_KEYS = ['sales-follow-ups', 'support-replies', 'catalog-updates'] as const;
+export type CaseKey = (typeof CASE_KEYS)[number];

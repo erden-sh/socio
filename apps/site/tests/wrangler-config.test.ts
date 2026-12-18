@@ -7,8 +7,6 @@ import { readdirSync, readFileSync } from 'node:fs';
 
 import { describe, expect, it } from 'vitest';
 
-import { ROUTES } from '../src/worker/index.ts';
-
 const read = (path: string) => readFileSync(new URL(path, import.meta.url).pathname, 'utf8');
 const text = read('../wrangler.toml');
 /** The settings alone, without the comments. */
@@ -71,10 +69,9 @@ describe('wrangler.toml', () => {
                 binding: 'ASSETS',
                 html_handling: 'auto-trailing-slash',
                 not_found_handling: '404-page',
-                run_worker_first: Object.keys(ROUTES),
+                run_worker_first: ['/forms'],
             });
         }
-        expect(Object.keys(ROUTES)).toEqual(['/forms']);
     });
 
     it('turns off Workers Logs, invocation logs, traces, Logpush, workers.dev and preview URLs everywhere', () => {

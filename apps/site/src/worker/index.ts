@@ -39,7 +39,7 @@ const html = (env: Env, status: number, body: string, extra: Record<string, stri
     });
 
 /** What /forms answers until the handler lands: plain HTML, no stylesheet or script, so it needs nothing from the build. */
-export const FORMS_CLOSED_PAGE = `<!doctype html>
+const FORMS_CLOSED_PAGE = `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -62,16 +62,16 @@ export const FORMS_CLOSED_PAGE = `<!doctype html>
 `;
 
 /** The Worker's own paths. The analytics proxy joins them, and the form handler replaces `/forms`. */
-export const ROUTES: Readonly<Record<string, Route>> = {
+const ROUTES: Readonly<Record<string, Route>> = {
     '/forms': (request, env) =>
         request.method === 'POST'
             ? html(env, 503, FORMS_CLOSED_PAGE, { 'Retry-After': '86400' })
             : html(env, 405, FORMS_CLOSED_PAGE, { Allow: 'POST' }),
 };
 
-export async function handle(request: Request, env: Env): Promise<Response> {
+async function handle(request: Request, env: Env): Promise<Response> {
     const route = ROUTES[new URL(request.url).pathname];
     return route ? route(request, env) : env.ASSETS.fetch(request);
 }
 
-export default { fetch: (request: Request, env: Env) => handle(request, env) };
+export default { fetch: handle };

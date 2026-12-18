@@ -1,6 +1,6 @@
 # Socio's public site (`apps/site`)
 
-The site at **https://socio.sh**: what Socio is, self-hosting, the hosted waitlist, support, and
+The site at **https://socio.sh**: the landing and three use cases, self-hosting, the hosted waitlist, support, and
 the pages the app stores link to (privacy, terms, cookies, delete account).
 
 **The brand, the socio characters and the legal text are not licensed for reuse.** They belong to
@@ -15,9 +15,11 @@ Ingenio Ventures Inc.; the code license grants no trademark rights. A fork must 
 - **Styles:** Tailwind 4 (theme and utilities, prefixed `tw:`, no preflight) plus the site's own
   rules (`src/styles/components.css`), ported from the mockups. The tokens (`tokens.css`) are a
   copy of the web client's; `tests/tokens.test.ts` fails if they drift. Light and dark follow
-  `prefers-color-scheme`; nothing is stored.
-- **Script:** one module (`src/client/main.ts`), the cookie choice only (`consent.ts`). The pages
-  work without it.
+  `prefers-color-scheme` on the existing utility pages. The landing and use cases have their own
+  light campaign palette in `marketing.css` and use locally served fonts in `public/fonts/`.
+- **Script:** one entry module (`src/client/main.ts`) wires cookie choices and enhances the
+  marketing pages with a case switcher, an approval demo, and an email draft composer. The case
+  links and direct contact link work without JavaScript.
 - **Art:** the eight characters come from `packages/client/src/locals/art` at build time, the
   cream tile behind sebas, manny, mingo and rulo stripped (`src/build/art.ts`). The favicon is
   Sebas.
@@ -45,8 +47,7 @@ to write to until the form handler lands. No logs, no storage, no account id: se
    consent wiring (`ASK_ON_ARRIVAL` and `onChoice` in `consent.ts`).
 3. Forms: the `/forms` handler, Turnstile (in `turnstileSlot`), D1, the rate limit, the honeypot
    check, the retention cron and the email notice.
-4. The demo seed and real screenshots for the drawn app.
-5. The handoff to the deploy pipeline (DNS, staging, D1, Turnstile, secrets, PostHog).
+4. The handoff to the deploy pipeline (DNS, staging, D1, Turnstile, secrets, PostHog).
 
 Nothing here deploys: the operator's IaC does.
 

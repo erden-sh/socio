@@ -29,7 +29,7 @@ export const menuPath = (labels: readonly string[]) =>
 
 export const ogImage = (key: PageKey) => `${ORIGIN}/og/${key}.png`;
 
-function head(key: PageKey, assets: Assets, extra: string): string {
+function head(key: PageKey, assets: Assets, extra: string, marketing: boolean): string {
     const p = PAGES[key];
     const url = `${ORIGIN}${p.path}`;
     const title = escapeHtml(p.title);
@@ -42,9 +42,14 @@ function head(key: PageKey, assets: Assets, extra: string): string {
 <title>${title}</title>
 <meta name="description" content="${desc}">
 <link rel="canonical" href="${url}">
-<meta name="color-scheme" content="light dark">
+${
+    marketing
+        ? `<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#eef6f4">`
+        : `<meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#fbfbfa" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#111112" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#111112" media="(prefers-color-scheme: dark)">`
+}
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <meta property="og:type" content="website">
@@ -63,7 +68,13 @@ function head(key: PageKey, assets: Assets, extra: string): string {
 <meta name="twitter:image" content="${ogImage(key)}">
 <link rel="alternate" type="text/plain" title="For AI agents" href="/llms.txt">
 <link rel="alternate" type="text/plain" title="The site as text, for AI agents" href="/llms-full.txt">
-<link rel="stylesheet" href="${assets.css}">
+${
+    marketing
+        ? `<link rel="preload" href="/fonts/plusjakartasans.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
+`
+        : ''
+}<link rel="stylesheet" href="${assets.css}">
 <script type="module" src="${assets.js}"></script>
 ${extra}</head>`;
 }
@@ -101,12 +112,28 @@ function header(active: Active): string {
 </div></header>`;
 }
 
-function footer(): string {
+function marketingHeader(home: boolean): string {
+    const landing = home ? '' : '/';
+    return `<header class="glass-header">
+  <div class="glass-header-inner glass-panel">
+    <a class="logo" href="/"><span class="mark">${m('sebas')}</span>Socio</a>
+    <nav class="glass-header-nav" aria-label="Main">
+      <a href="${landing}#features">Outcomes</a>
+      <a href="${landing}#cases">Real cases</a>
+      <a href="${landing}#socios">Your socios</a>
+    </nav>
+    <a class="glass-button" href="#contact">Share your process</a>
+  </div>
+</header>`;
+}
+
+function footer(campaignHome = false): string {
     return `<footer class="site-footer"><div class="container">
   <div class="footer-grid">
     <div>
       <a class="logo" href="/"><span class="mark">${m('sebas')}</span>Socio</a>
       <p class="footer-blurb">Your team’s workspace, with AI socios. By ${PUBLISHER}</p>
+      ${campaignHome ? '<p class="footer-blurb">Self-hosted workspace data is stored on your own servers. AI requests go only to the model provider you choose.</p>' : ''}
       <div class="footer-crew">${CHARACTERS.map((id) => m(id)).join('')}</div>
     </div>
     <div><h5>Product</h5><ul>
@@ -158,17 +185,18 @@ export interface PageOptions {
     assets: Assets;
     /** More for <head>: JSON-LD on the home page. */
     headExtra?: string;
+    marketing?: boolean;
 }
 
-export const page = ({ key, active, body, assets, headExtra = '' }: PageOptions) =>
-    `${head(key, assets, headExtra)}
-<body>
+export const page = ({ key, active, body, assets, headExtra = '', marketing = false }: PageOptions) =>
+    `${head(key, assets, headExtra, marketing)}
+<body${marketing ? ' class="marketing"' : ''}>
 <a class="skip" href="#main">Skip to content</a>
-${header(active)}
-<main id="main">
+${marketing ? marketingHeader(key === 'home') : header(active)}
+<main id="main"${marketing ? ' tabindex="-1"' : ''}>
 ${body}
 </main>
-${footer()}
+${footer(marketing && key === 'home')}
 ${consent()}</body>
 </html>
 `;
