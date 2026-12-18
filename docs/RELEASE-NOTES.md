@@ -29,7 +29,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
-### Summary
+## v0.68.1 (2026-12-17)
 
 Socio and every image it ships now run on Node 26.15.1, which fixes a critical flaw in how Node reads JSON that could let crafted input take over the server (security). Update right away.
 
