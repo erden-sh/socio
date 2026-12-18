@@ -15,7 +15,7 @@ import {
 } from '../../src/data/driver';
 
 // The store's SqlDriver on Node's node:sqlite, for tests: real SQLite (3.54 in
-// Node 26.13) on real files, with SQLCipher's pragmas faked, since Node has no
+// Node 26.15) on real files, with SQLCipher's pragmas faked, since Node has no
 // codec. Files stay plain SQLite on disk; whether the app's files are really
 // encrypted is a device check.
 //

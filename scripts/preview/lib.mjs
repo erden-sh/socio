@@ -570,7 +570,7 @@ export function ownership(status, stderr, label, name) {
  * branch's Dockerfile can pick one of these, never anything else.
  */
 export const NODE_IMAGE =
-    'node:26.13.0-bookworm-slim@sha256:bc0a2afd3b74ce12222fc8bab99271e66257f021078f5f4a5d687a77d280c1d9';
+    'node:26.15.1-bookworm-slim@sha256:7aca44a7e957ff8170d0ea1fcfdc4c5828cd31927abd829007d4e5b668ad207e';
 
 /**
  * The image to use for a tree: what its Dockerfile asks for when that is
