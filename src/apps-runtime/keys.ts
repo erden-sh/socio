@@ -195,30 +195,51 @@ export function egressTenant(
 
 /** Where the runtime tells the egress proxy a plugin's current allow list (CB-443). */
 export const EGRESS_CURRENT_PATH = '/v1/plugin-egress';
-const EGRESS_CURRENT_MAX_BYTES = 65_536;
-const EGRESS_CURRENT_MAX_HOSTS = 500;
-/** `host:port`, as `egressEntries` writes an allow list's entries. */
-const EGRESS_ENTRY = /^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?:\d{1,5}$/;
+/**
+ * Above any list the proxy can use: a credential's user name carries the
+ * list in one request header, which Node caps at 16 KB with the rest.
+ */
+const EGRESS_CURRENT_MAX_BYTES = 262_144;
+/** An allow list's entry as the credentials carry it: no comma (the separator), no space. */
+const EGRESS_ENTRY = /^[^\s,]{1,300}$/;
 
 /**
- * The runtime's word to the egress proxy that `allow` is plugin `id`'s
- * allow list as of `at` (CB-443): the body it posts to
- * `EGRESS_CURRENT_PATH`, and its MAC under the runtime's secret for
- * `x-cb-runtime-sig`. A plugin never has the secret, so it can't make one
- * that names an earlier list.
+ * What the runtime tells the egress proxy about one plugin (CB-443): the
+ * allow list its Docker service runs with, or `null` when it has none to
+ * use (closed: before a write that drops a host, and on removal). `service`
+ * and `version` are the Docker service's id and version (`Version.Index`)
+ * the list was read from, which order the announcements about one service
+ * without any clock: the proxy refuses one older than what it holds.
  */
-export function egressAnnouncement(secret: string, id: string, allow: readonly string[], at: number) {
-    const body = JSON.stringify({ id, allow, at });
+export interface EgressState {
+    id: string;
+    service: string;
+    version: number;
+    allow: readonly string[] | null;
+}
+
+/**
+ * The body the runtime posts to `EGRESS_CURRENT_PATH`, and its MAC under
+ * the runtime's secret for `x-cb-runtime-sig`. A plugin never has the
+ * secret, so it can't make one that names an earlier list.
+ */
+export function egressAnnouncement(secret: string, state: EgressState) {
+    const body = JSON.stringify({
+        id: state.id,
+        service: state.service,
+        version: state.version,
+        allow: state.allow,
+    });
     return { body, signature: mac(secret, 'egress-current', body) };
 }
 
-/** Tells the egress proxy a plugin's current allow list; rejects when it didn't take it. */
-export type EgressAnnouncer = (id: string, allow: readonly string[], at: number) => Promise<void>;
+/** Tells the egress proxy a plugin's egress state; rejects when it didn't take it. */
+export type EgressAnnouncer = (state: EgressState) => Promise<void>;
 
 /** The runtime's side: posts each announcement to the egress proxy (`http://host:port`). */
 export function egressAnnouncer(proxy: string, secret: string, timeoutMs = 3000): EgressAnnouncer {
-    return async (id, allow, at) => {
-        const { body, signature } = egressAnnouncement(secret, id, allow, at);
+    return async (state) => {
+        const { body, signature } = egressAnnouncement(secret, state);
         const response = await fetch(`${proxy.replace(/\/$/, '')}${EGRESS_CURRENT_PATH}`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', [RUNTIME_HEADER_SIG]: signature },
@@ -252,48 +273,56 @@ export function egressAllowOf(proxyUrl: string, id: string): string[] | undefine
  * allow list, so by themselves they stay valid after the list changes: a
  * plugin that saved its `HTTPS_PROXY` kept every host it ever had. So the
  * proxy holds each plugin's current list, which the runtime announces
- * after every provision and at every network repair (Socio's minute tick),
- * read from the running service; credentials for any other list are
- * `superseded`.
+ * (`EgressState`) after every provision and at every network repair
+ * (Socio's minute tick), read from the Docker service; credentials for any
+ * other list are `superseded`.
  *
  * The lists live in memory. A plugin the proxy hasn't been told about (the
  * proxy just started) is refused until the next repair names its list:
  * closed, never open. Plugin ids never contain `--` and a mini app's id
  * always does (`<slug>--<dot slug>`), so a tenant whose label is a plugin
  * id is held to this and mini apps are as before.
+ *
+ * An announcement about the service the proxy already holds, read at an
+ * older version of it, is refused (`409`): it arrived late. The same
+ * version replaces what is held (the same service spec, so the same list,
+ * or the runtime closing or reopening it), and so does another service (the
+ * plugin was installed again).
  */
 export function pluginEgress(secret: string) {
-    const lists = new Map<string, { list: string; at: number }>();
+    const lists = new Map<string, { list: string | null; service: string; version: number }>();
     const current: EgressCurrent = (label, list) =>
         PLUGIN_ID.test(label) ? lists.get(label)?.list === list : undefined;
-    /** 204 taken (or older than what is held), 400 not a plugin's list, 401 not the runtime's. */
-    const accept = (body: string, signature: string | undefined): 204 | 400 | 401 => {
+    /** 204 taken, 400 not a plugin's state, 401 not the runtime's, 409 older than what is held. */
+    const accept = (body: string, signature: string | undefined): 204 | 400 | 401 | 409 => {
         if (!sameSecret(signature, mac(secret, 'egress-current', body))) {
             return 401;
         }
-        let parsed: { id?: unknown; allow?: unknown; at?: unknown } | null;
+        let parsed: { id?: unknown; service?: unknown; version?: unknown; allow?: unknown } | null;
         try {
             parsed = JSON.parse(body) as typeof parsed;
         } catch {
             return 400;
         }
-        const { id, allow, at } = parsed ?? {};
+        const { id, service, version, allow } = parsed ?? {};
         if (
             typeof id !== 'string' ||
             !PLUGIN_ID.test(id) ||
-            typeof at !== 'number' ||
-            !Number.isSafeInteger(at) ||
-            !Array.isArray(allow) ||
-            allow.length > EGRESS_CURRENT_MAX_HOSTS ||
-            !allow.every((entry) => typeof entry === 'string' && EGRESS_ENTRY.test(entry))
+            typeof service !== 'string' ||
+            typeof version !== 'number' ||
+            !Number.isSafeInteger(version) ||
+            !(
+                allow === null ||
+                (Array.isArray(allow) && allow.every((entry) => typeof entry === 'string' && EGRESS_ENTRY.test(entry)))
+            )
         ) {
             return 400;
         }
-        // The runtime stamps them in order; one that arrives late stays out.
         const held = lists.get(id);
-        if (!held || at > held.at) {
-            lists.set(id, { list: allow.join(','), at });
+        if (held && held.service === service && version < held.version) {
+            return 409;
         }
+        lists.set(id, { list: allow === null ? null : allow.join(','), service, version });
         return 204;
     };
     const control = (request: IncomingMessage, response: ServerResponse) => {

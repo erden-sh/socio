@@ -24,6 +24,7 @@ import {
     egressAnnouncer,
     egressTenant,
     egressUser,
+    type EgressState,
     pluginEgress,
     EGRESS_CURRENT_PATH,
 } from '../src/apps-runtime/keys.js';
@@ -494,7 +495,7 @@ it('refuses every plugin credential after a proxy restart until the runtime’s 
     expect(await tunnel(at(before), 'api.example.com:443')).toBe(403);
 });
 
-it('takes the current list only from the runtime, newest last, and leaves mini apps as they were (CB-443)', async () => {
+it('takes a plugin’s egress state only from the runtime, in its service’s order, and leaves mini apps as they were (CB-443)', async () => {
     const proxy = await egressService();
     const url = (id: string, allow: string[]) => {
         const { user, password } = egressUser(SECRET, id, allow);
@@ -506,8 +507,14 @@ it('takes the current list only from the runtime, newest last, and leaves mini a
             headers: signature ? { 'x-cb-runtime-sig': signature } : {},
             ...(method === 'POST' ? { body } : {}),
         }).then((response) => response.status);
-    const announce = (id: string, allow: string[], at: number, secret = SECRET) => {
-        const { body, signature } = egressAnnouncement(secret, id, allow, at);
+    const state = (allow: string[] | null, version: number, service = 'svc-1', id = 'forms'): EgressState => ({
+        id,
+        service,
+        version,
+        allow,
+    });
+    const announce = (what: EgressState, secret = SECRET) => {
+        const { body, signature } = egressAnnouncement(secret, what);
         return send(body, signature);
     };
     const a = ['a.example.com:443'];
@@ -517,34 +524,206 @@ it('takes the current list only from the runtime, newest last, and leaves mini a
     // A plugin does.
     expect(await tunnel(url('forms', a), 'a.example.com:443')).toBe(403);
     // Unsigned, signed with another secret, or a body other than the signed one: refused.
-    expect(await send(egressAnnouncement(SECRET, 'forms', a, 5).body)).toBe(401);
-    expect(await announce('forms', a, 5, 'another-secret-0123456789abcdef')).toBe(401);
+    expect(await send(egressAnnouncement(SECRET, state(a, 5)).body)).toBe(401);
+    expect(await announce(state(a, 5), 'another-secret-0123456789abcdef')).toBe(401);
     expect(
-        await send(egressAnnouncement(SECRET, 'forms', a, 5).body, egressAnnouncement(SECRET, 'forms', b, 5).signature),
+        await send(egressAnnouncement(SECRET, state(a, 5)).body, egressAnnouncement(SECRET, state(b, 5)).signature),
     ).toBe(401);
     expect(await send('', undefined, 'GET')).toBe(405);
     expect(await tunnel(url('forms', a), 'a.example.com:443')).toBe(403);
     // A plugin can't sign one with its own credentials' password.
-    expect(await send(egressAnnouncement(SECRET, 'forms', a, 5).body, egressUser(SECRET, 'forms', a).password)).toBe(
-        401,
-    );
-    // Signed, but not a plugin's list: refused.
-    expect(await announce('tracker--dot-ab12cd', a, 5)).toBe(400);
-    expect(await announce('forms', ['not a host'], 5)).toBe(400);
+    expect(await send(egressAnnouncement(SECRET, state(a, 5)).body, egressUser(SECRET, 'forms', a).password)).toBe(401);
+    // Signed, but not a plugin's state: refused.
+    expect(await announce(state(a, 5, 'svc-1', 'tracker--dot-ab12cd'))).toBe(400);
+    expect(await announce(state(['two hosts,in one'], 5))).toBe(400);
+    expect(await announce({ ...state(a, 5), version: 1.5 })).toBe(400);
 
-    expect(await announce('forms', a, 5)).toBe(204);
+    expect(await announce(state(a, 5))).toBe(204);
     expect(await tunnel(url('forms', a), 'a.example.com:443')).toBe(200);
-    expect(await announce('forms', b, 6)).toBe(204);
+    expect(await announce(state(b, 6))).toBe(204);
     expect(await tunnel(url('forms', a), 'a.example.com:443')).toBe(403);
     expect(await tunnel(url('forms', b), 'b.example.com:443')).toBe(200);
-    // One that was signed earlier and arrives late changes nothing.
-    expect(await announce('forms', a, 5)).toBe(204);
+    // One read from the service before that, arriving late: refused, and said so.
+    expect(await announce(state(a, 5))).toBe(409);
     expect(await tunnel(url('forms', a), 'a.example.com:443')).toBe(403);
     expect(await tunnel(url('forms', b), 'b.example.com:443')).toBe(200);
     // Another plugin's list is its own.
     expect(await tunnel(url('other', b), 'b.example.com:443')).toBe(403);
-    // No hosts: nothing it holds works.
-    expect(await announce('forms', [], 7)).toBe(204);
+    // Closed at the same version (before a write that drops a host), and open again (the write failed).
+    expect(await announce(state(null, 6))).toBe(204);
+    expect(await tunnel(url('forms', b), 'b.example.com:443')).toBe(403);
+    expect(await announce(state(b, 6))).toBe(204);
+    expect(await tunnel(url('forms', b), 'b.example.com:443')).toBe(200);
+    // No hosts: nothing it holds works, not even credentials for no hosts.
+    expect(await announce(state([], 7))).toBe(204);
     expect(await tunnel(url('forms', b), 'b.example.com:443')).toBe(403);
     expect(await tunnel(url('forms', []), 'b.example.com:443')).toBe(403);
+    // Installed again: another service, whose versions start over.
+    expect(await announce(state(a, 1, 'svc-2'))).toBe(204);
+    expect(await tunnel(url('forms', a), 'a.example.com:443')).toBe(200);
+});
+
+/** The runtime's plugin services alone, against a proxy, with an announcer a test can make fail. */
+function runtimeWith(proxy: string) {
+    const engine = new MemoryDocker();
+    const real = egressAnnouncer(proxy, SECRET);
+    const told: EgressState[] = [];
+    const gate = {
+        fail: (_state: EgressState) => false as boolean,
+        /** Holds an announcement back before it is sent. */
+        hold: async (_state: EgressState) => {},
+    };
+    const logs: string[] = [];
+    /** A runtime process: `start()` again is a restart (the engine keeps the services). */
+    const start = () =>
+        new PluginServices(engine, {
+            allow: ['company-brain-plugin-'],
+            maxReplicas: 5,
+            secret: SECRET,
+            pull: false,
+            infraServices: ['lab_apps', 'lab_app'],
+            egressService: EGRESS,
+            egressProxy: proxy,
+            announceEgress: async (state) => {
+                if (gate.fail(state)) {
+                    throw new Error('no answer');
+                }
+                await gate.hold(state);
+                told.push(state);
+                await real(state);
+            },
+            log: (line) => logs.push(line),
+        });
+    const spec = (egress: string[]) => ({ image: IMAGE, port: 8080, egress });
+    const proxyUrl = () =>
+        (engine.specNamed(pluginServiceName('forms'))?.TaskTemplate.ContainerSpec.Env ?? [])
+            .find((line) => line.startsWith('HTTPS_PROXY='))
+            ?.slice('HTTPS_PROXY='.length);
+    return { engine, services: start(), start, gate, told, logs, spec, proxyUrl };
+}
+
+it('changes nothing when the proxy can’t be told that a host is dropped or a plugin removed (CB-443 review)', async () => {
+    const proxy = await egressService();
+    const r = runtimeWith(proxy.url);
+    await r.services.ensure('forms', r.spec(['api.example.com', 'old.example.com']));
+    const before = r.proxyUrl()!;
+    expect(await tunnel(before, 'old.example.com:443')).toBe(200);
+
+    // The proxy doesn't answer: a write that drops a host is refused, and the service is as it was.
+    r.gate.fail = () => true;
+    await expect(r.services.ensure('forms', r.spec(['api.example.com']))).rejects.toMatchObject({
+        status: 503,
+        message: expect.stringMatching(/didn’t confirm closing plugin forms’s earlier credentials/),
+    });
+    expect(r.proxyUrl()).toBe(before);
+    expect(await tunnel(before, 'old.example.com:443')).toBe(200);
+    // So is a removal: the service stays until the proxy has closed its credentials.
+    await expect(r.services.remove('forms')).rejects.toMatchObject({ status: 503 });
+    expect(r.proxyUrl()).toBe(before);
+
+    // A write that only adds a host goes through: the earlier credentials reach
+    // nothing the new list doesn't, and the new ones wait for the proxy to hear.
+    await r.services.ensure('forms', r.spec(['api.example.com', 'old.example.com', 'more.example.com']));
+    const wider = r.proxyUrl()!;
+    expect(wider).not.toBe(before);
+    expect(await tunnel(before, 'more.example.com:443')).toBe(403);
+    expect(await tunnel(wider, 'more.example.com:443')).toBe(403);
+    expect(r.logs.filter((line) => line.includes('didn’t take its allow list'))).toHaveLength(1);
+    // The proxy answers again: the minute repair tells it.
+    r.gate.fail = () => false;
+    await r.services.repairNetworks('forms', true);
+    expect(await tunnel(wider, 'more.example.com:443')).toBe(200);
+    expect(await tunnel(before, 'old.example.com:443')).toBe(403);
+
+    // Removed: closed first, then gone. Removing it again still tells the proxy.
+    await r.services.remove('forms');
+    expect(r.engine.specNamed(pluginServiceName('forms'))).toBeUndefined();
+    expect(await tunnel(wider, 'api.example.com:443')).toBe(403);
+    r.told.length = 0;
+    await r.services.remove('forms');
+    expect(r.told).toEqual([{ id: 'forms', service: '', version: 0, allow: null }]);
+    expect(await tunnel(wider, 'api.example.com:443')).toBe(403);
+});
+
+it('keeps a plugin’s egress closed when the proxy misses the new list, and opens it again when the write fails (CB-443 review)', async () => {
+    const proxy = await egressService();
+    const r = runtimeWith(proxy.url);
+    await r.services.ensure('forms', r.spec(['api.example.com', 'old.example.com']));
+    const before = r.proxyUrl()!;
+
+    // The write fails after the proxy closed the earlier credentials: they work again.
+    const update = r.engine.updateService.bind(r.engine);
+    r.engine.updateService = async () => {
+        throw new Error('the engine refused the update');
+    };
+    await expect(r.services.ensure('forms', r.spec(['api.example.com']))).rejects.toThrow(/refused the update/);
+    r.engine.updateService = update;
+    expect(r.proxyUrl()).toBe(before);
+    expect(await tunnel(before, 'old.example.com:443')).toBe(200);
+
+    // The proxy takes the closing and misses the new list: nothing is open until a repair.
+    r.gate.fail = (state) => state.allow !== null;
+    await r.services.ensure('forms', r.spec(['api.example.com']));
+    const after = r.proxyUrl()!;
+    expect(await tunnel(before, 'old.example.com:443')).toBe(403);
+    expect(await tunnel(before, 'api.example.com:443')).toBe(403);
+    expect(await tunnel(after, 'api.example.com:443')).toBe(403);
+    r.gate.fail = () => false;
+    await r.services.repairNetworks('forms', true);
+    expect(await tunnel(after, 'api.example.com:443')).toBe(200);
+    expect(await tunnel(before, 'old.example.com:443')).toBe(403);
+});
+
+it('leaves the proxy with the list of the last write when provisions overlap or the runtime restarts (CB-443 review)', async () => {
+    const proxy = await egressService();
+    const r = runtimeWith(proxy.url);
+    await r.services.ensure('forms', r.spec(['api.example.com', 'old.example.com']));
+    const first = r.proxyUrl()!;
+    // The first of two overlapping provisions has written its list and is slow
+    // to tell the proxy: the second waits its turn, so its list is the last told.
+    r.gate.hold = async (state) => {
+        if (state.allow?.[0] === 'a.example.com:443') {
+            await new Promise((resolve) => setTimeout(resolve, 150));
+        }
+    };
+    await Promise.all([
+        r.services.ensure('forms', r.spec(['a.example.com'])),
+        r.services.ensure('forms', r.spec(['b.example.com'])),
+    ]);
+    const last = r.proxyUrl()!;
+    expect(r.told.map((state) => state.allow?.join())).toEqual([
+        'api.example.com:443,old.example.com:443',
+        undefined,
+        'a.example.com:443',
+        undefined,
+        'b.example.com:443',
+    ]);
+    expect(r.told.at(-1)?.allow).toEqual(['b.example.com:443']);
+    expect(await tunnel(last, 'b.example.com:443')).toBe(200);
+    expect(await tunnel(last, 'a.example.com:443')).toBe(403);
+    expect(await tunnel(first, 'old.example.com:443')).toBe(403);
+    // What the proxy is told is the service's own id and version, never a clock's.
+    const service = await r.engine.findService(pluginServiceName('forms'));
+    expect(r.told.at(-1)).toEqual({
+        id: 'forms',
+        service: service!.id,
+        version: service!.version,
+        allow: ['b.example.com:443'],
+    });
+
+    // A restarted runtime (any clock) carries on from the service's version.
+    const restarted = r.start();
+    await restarted.ensure('forms', r.spec(['c.example.com']));
+    expect(await tunnel(r.proxyUrl()!, 'c.example.com:443')).toBe(200);
+    expect(await tunnel(last, 'b.example.com:443')).toBe(403);
+});
+
+it('announces an allow list as long as provisioning accepts (CB-443 review)', async () => {
+    const proxy = await egressService();
+    const r = runtimeWith(proxy.url);
+    const hosts = Array.from({ length: 501 }, (_, index) => `h${index}.ex.io`);
+    await r.services.ensure('forms', r.spec(hosts));
+    expect(r.logs).toEqual([]);
+    expect(await tunnel(r.proxyUrl()!, 'h500.ex.io:443')).toBe(200);
+    expect(await tunnel(r.proxyUrl()!, 'h501.ex.io:443')).toBe(403);
 });
