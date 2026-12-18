@@ -29,6 +29,10 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### Fixed
+
+- **Grok runs in the arm64 coding sandbox on any arm64 CPU.** Grok Build's source compiles its arm64 Linux binary for one server CPU (Neoverse V2), so on other arm64 machines `grok` stopped with "Illegal instruction", and the v0.68.1 release build failed on it. The socio-coding image now builds it for a generic arm64 CPU, with the source's other flags kept; amd64 is unchanged. The image's `grok --version` check now runs on every release build, even when the binary comes from the build cache.
+
 ## v0.68.1 (2026-12-17)
 
 Socio and every image it ships now run on Node 26.15.1, which fixes a critical flaw in how Node reads JSON that could let crafted input take over the server (security). Update right away.

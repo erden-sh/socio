@@ -358,6 +358,7 @@ jobs:
             --build-arg GROK_TAG \
             --build-arg GROK_COMMIT \
             --build-arg GROK_SOURCE_REV \
+            --build-arg GROK_CHECK_RUN="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
             --label org.opencontainers.image.revision=${COMMIT} \
             --label org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY} \
             .

@@ -118,10 +118,23 @@ RUN git init -q . && git remote add origin "$GROK_REPOSITORY" \
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     cargo fetch --locked
+# A generic arm64 CPU: the source's .cargo/config.toml builds
+# aarch64-unknown-linux-gnu with target-cpu=neoverse-v2, so its binary dies
+# with "Illegal instruction" on other arm64 CPUs (release runners and
+# customer hosts vary). The build rewrites that one line to the same flags
+# with target-cpu=generic (what the source itself uses for its arm64 musl
+# build) and fails if the line isn't there as expected, so a new pin gets
+# looked at again. Rust's fingerprint covers the flags, so the cached
+# target directory is recompiled. x86_64-unknown-linux-gnu sets no
+# target-cpu (only force-unwind-tables), so amd64 builds as before.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/src/grok-build/target \
-    env -u GROK_VERSION PROTOC=/opt/protoc/bin/protoc \
+    grep -qxF 'rustflags = ["-C", "target-cpu=neoverse-v2", "-C", "force-unwind-tables=yes"]' .cargo/config.toml \
+ && sed -i 's/^rustflags = \["-C", "target-cpu=neoverse-v2", "-C", "force-unwind-tables=yes"\]$/rustflags = ["-C", "target-cpu=generic", "-C", "force-unwind-tables=yes"]/' .cargo/config.toml \
+ && ! grep -q 'neoverse\|target-cpu=native' .cargo/config.toml \
+ && grep -qxF 'rustflags = ["-C", "force-unwind-tables=yes"]' .cargo/config.toml \
+ && env -u GROK_VERSION PROTOC=/opt/protoc/bin/protoc \
       GROK_TOOLS_BUNDLE_RG_PATH=/opt/rg/rg GROK_SHELL_BUNDLE_RG_PATH=/opt/rg/rg \
     cargo build --frozen --profile release-dist -p xai-grok-pager-bin --bin xai-grok-pager \
  && mkdir -p /out && strip -o /out/grok target/release-dist/xai-grok-pager
@@ -313,10 +326,9 @@ RUN test -n "$GEMINI_CLI_SHA512" || { echo "Set GEMINI_CLI_SHA512 (the pinned Ge
  && rm /tmp/gemini-cli.tgz \
  && HOME=/tmp/gemini-version gemini --version && rm -rf /tmp/gemini-version
 # Grok Build: the binary compiled from source above, root-owned, read-only.
+# Its version check runs at the end of this stage (GROK_CHECK_RUN).
 COPY --from=grok-build /out/grok /usr/local/bin/grok
-RUN chown root:root /usr/local/bin/grok && chmod 0755 /usr/local/bin/grok \
- && HOME=/tmp/grok-version grok --version </dev/null | grep -F "$GROK_VERSION" \
- && rm -rf /tmp/grok-version
+RUN chown root:root /usr/local/bin/grok && chmod 0755 /usr/local/bin/grok
 # pnpm from corepack at the project's pinned version, fetched now: at run
 # time corepack may not download (COREPACK_ENABLE_NETWORK=0 in the sandbox).
 # Node 26 dropped corepack from the base image, so install it with npm first.
@@ -396,6 +408,16 @@ RUN chown -R root:root /etc/socio /etc/gitconfig /usr/local/etc/npmrc /etc/pip.c
 # leaves nothing to stop.
 RUN find / -xdev -perm /6000 -type f -exec chmod a-s {} + \
  && test -z "$(find / -xdev -perm /6000 -type f -print -quit)"
+# Grok Build's version check, last so it is cheap to rerun: the release
+# workflow passes GROK_CHECK_RUN (its run id and attempt), which changes
+# this step's cache key, so the check runs on every release build's own
+# CPU even when every layer above comes from the cache (an arm64 binary
+# built for one CPU and cached passed once, then failed elsewhere). /tmp is
+# a tmpfs here, so the step adds no files. Local builds leave it empty.
+ARG GROK_CHECK_RUN=
+RUN --mount=type=tmpfs,target=/tmp \
+    echo "grok version check (run ${GROK_CHECK_RUN:-local})" \
+ && HOME=/tmp/grok-version grok --version </dev/null | grep -F "$GROK_VERSION"
 USER 1000:1000
 WORKDIR /work
 ENV HOME=/tmp/home OPENCODE_CONFIG=/etc/socio/opencode.json SOCIO_GATEWAY_TOKEN_FILE=/run/socio/token
