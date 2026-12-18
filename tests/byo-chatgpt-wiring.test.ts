@@ -606,6 +606,9 @@ it('keeps several ChatGPT connections per person, each with its own sign-in, lab
     const inference = f.platform.inference;
     const work = await inference.addConnection('bob', CHATGPT_KIND, '  Work  ');
     expect(work).toMatchObject({ label: 'Work', status: { state: 'disconnected' } });
+    // Connections list by createdAt, then by their random id: add Home a
+    // millisecond later so the order below doesn't depend on the ids.
+    f.tick(1);
     const home = await inference.addConnection('bob', CHATGPT_KIND, 'Home');
     expect(work.connectionId).not.toBe(home.connectionId);
     // Each has a sign-in of its own: canceling one leaves the other waiting.
