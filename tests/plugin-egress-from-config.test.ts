@@ -617,6 +617,13 @@ it('changes nothing when the proxy can’t be told that a host is dropped or a p
     });
     expect(r.proxyUrl()).toBe(before);
     expect(await tunnel(before, 'old.example.com:443')).toBe(200);
+    // One that drops every host is refused too, with the proxy still on the plugin's network.
+    const attached = [`net-${pluginNetworkName('forms')}`];
+    expect(r.engine.attached.get(EGRESS)).toEqual(attached);
+    await expect(r.services.ensure('forms', r.spec([]))).rejects.toMatchObject({ status: 503 });
+    expect(r.proxyUrl()).toBe(before);
+    expect(r.engine.attached.get(EGRESS)).toEqual(attached);
+    expect(await tunnel(before, 'old.example.com:443')).toBe(200);
     // So is a removal: the service stays until the proxy has closed its credentials.
     await expect(r.services.remove('forms')).rejects.toMatchObject({ status: 503 });
     expect(r.proxyUrl()).toBe(before);
@@ -660,6 +667,43 @@ it('keeps a plugin’s egress closed when the proxy misses the new list, and ope
     r.engine.updateService = update;
     expect(r.proxyUrl()).toBe(before);
     expect(await tunnel(before, 'old.example.com:443')).toBe(200);
+
+    // The engine takes a write and its answer is lost: the proxy hears what the
+    // service has now, read again, so the earlier list doesn't come back.
+    r.engine.updateService = async (...args) => {
+        await update(...args);
+        throw new Error('the answer was lost');
+    };
+    await expect(r.services.ensure('forms', r.spec(['api.example.com', 'kept.example.com']))).rejects.toThrow(
+        /answer was lost/,
+    );
+    r.engine.updateService = update;
+    const taken = r.proxyUrl()!;
+    expect(taken).not.toBe(before);
+    expect(await tunnel(before, 'old.example.com:443')).toBe(403);
+    expect(await tunnel(before, 'api.example.com:443')).toBe(403);
+    expect(await tunnel(taken, 'kept.example.com:443')).toBe(200);
+    // And when the service can't be read either, what was closed stays closed until a repair.
+    const find = r.engine.findService.bind(r.engine);
+    r.engine.updateService = async (...args) => {
+        await update(...args);
+        r.engine.findService = async () => {
+            throw new Error('the engine is away');
+        };
+        throw new Error('the answer was lost');
+    };
+    await expect(r.services.ensure('forms', r.spec(['api.example.com', 'old.example.com']))).rejects.toThrow(
+        /answer was lost/,
+    );
+    r.engine.updateService = update;
+    r.engine.findService = find;
+    expect(await tunnel(taken, 'kept.example.com:443')).toBe(403);
+    expect(await tunnel(r.proxyUrl()!, 'old.example.com:443')).toBe(403);
+    await r.services.repairNetworks('forms', true);
+    expect(await tunnel(r.proxyUrl()!, 'old.example.com:443')).toBe(200);
+    expect(await tunnel(taken, 'kept.example.com:443')).toBe(403);
+    await r.services.ensure('forms', r.spec(['api.example.com', 'old.example.com']));
+    expect(r.proxyUrl()).toBe(before);
 
     // The proxy takes the closing and misses the new list: nothing is open until a repair.
     r.gate.fail = (state) => state.allow !== null;

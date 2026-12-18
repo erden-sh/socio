@@ -484,7 +484,6 @@ export class PluginServices {
             throw new RuntimeError('This plugin declares egress and APPS_RUNTIME_EGRESS_SERVICE is not set.', 400);
         }
         const networkId = await this.pluginNetwork(id);
-        await this.attachInfra(networkId, egress.length > 0);
         const egressProxy =
             egress.length && this.config.egressProxy
                 ? egressProxyUrl(this.config.egressProxy, this.config.secret, id, egressEntries(egress))
@@ -502,8 +501,9 @@ export class PluginServices {
             identity = await this.config.identity.deliver(ref, grant.token, grant.version);
         }
         const name = pluginServiceName(id);
-        /** The service as it was, when its egress was closed for this write. */
-        let closed: DockerServiceRecord | undefined;
+        /** Whether the proxy closed the plugin's egress for this write, and whether the write was sent. */
+        let closed = false;
+        let sent = false;
         try {
             const body = swarmServiceBody({
                 id,
@@ -528,19 +528,24 @@ export class PluginServices {
                 if (existing.labels['socio.managed'] !== 'plugin' || existing.labels['socio.plugin'] !== id) {
                     throw new RuntimeError(`A service named ${name} exists and is not a Socio plugin.`, 409);
                 }
+                // CB-443: this write drops a host, so the credentials the
+                // service has now end before it: the proxy closes them, or
+                // nothing is changed, the networks included. (A write that
+                // only adds hosts leaves them: they reach nothing the new
+                // list doesn't.)
+                const next = egressEntries(egress);
+                if (this.egressOf(id, existing).some((host) => !next.includes(host))) {
+                    await this.closeEgress(id, existing);
+                    closed = true;
+                }
+            }
+            await this.attachInfra(networkId, egress.length > 0);
+            sent = true;
+            if (existing) {
                 // A service that was given a login and gets none now (removed,
                 // or for another registry): an empty one replaces it, since
                 // Swarm keeps the old one through an update without the header.
                 const previous = existing.labels[REGISTRY_LABEL];
-                // CB-443: this write drops a host, so the credentials the
-                // service has now end before it: the proxy closes them, or
-                // nothing is written. (A write that only adds hosts leaves
-                // them: they reach nothing the new list doesn't.)
-                const next = egressEntries(egress);
-                if (this.egressOf(id, existing).some((host) => !next.includes(host))) {
-                    await this.closeEgress(id, existing);
-                    closed = existing;
-                }
                 await this.engine.updateService(
                     existing.id,
                     existing.version,
@@ -555,9 +560,16 @@ export class PluginServices {
             if (identity && grant) {
                 await this.config.identity?.discard(ref, grant.version).catch(() => undefined);
             }
-            // The service is as it was: its credentials work again.
-            if (closed) {
-                await this.announceEgress(id, closed);
+            // A write that failed may still have been taken (its answer lost),
+            // so the proxy hears what the service has now, read again: the
+            // earlier list when nothing was written, the new one otherwise.
+            // When it can't be read, what was closed stays closed until a
+            // repair reads it.
+            if (closed || sent) {
+                const now = await this.engine.findService(name).catch(() => undefined);
+                if (now && now.labels['socio.managed'] === 'plugin' && now.labels['socio.plugin'] === id) {
+                    await this.announceEgress(id, now);
+                }
             }
             throw error;
         }
