@@ -29,7 +29,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
-### Summary
+## v0.68.2 (2026-12-17)
 
 This release ships Node 26.15.1, which fixes a critical flaw in how Node reads JSON that could let crafted input take over the server (security); v0.68.1 had the fix but published no images, because its arm64 sandbox build failed on Grok. Grok now works in the coding sandbox on every arm64 server. Update right away.
 
