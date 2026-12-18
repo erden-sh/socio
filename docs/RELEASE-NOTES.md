@@ -29,9 +29,20 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### Summary
+
+This release ships Node 26.15.1, which fixes a critical flaw in how Node reads JSON that could let crafted input take over the server (security); v0.68.1 had the fix but published no images, because its arm64 sandbox build failed on Grok. Grok now works in the coding sandbox on every arm64 server. Update right away.
+
+- Node 26.15.1 everywhere, fixing a critical JSON flaw (CVE-2026-143945), now as published images
+- Grok works in the coding sandbox on any arm64 server
+
 ### Fixed
 
 - **Grok runs in the arm64 coding sandbox on any arm64 CPU.** Grok Build's source compiles its arm64 Linux binary for one server CPU (Neoverse V2), so on other arm64 machines `grok` stopped with "Illegal instruction", and the v0.68.1 release build failed on it. The socio-coding image now builds it for a generic arm64 CPU, with the source's other flags kept; amd64 is unchanged. The image's `grok --version` check now runs on every release build, even when the binary comes from the build cache, and Grok's dependencies are fetched in the same step as its build, so a build on a fresh machine no longer fails offline when only the fetch was cached.
+
+### Upgrading
+
+- **v0.68.1 published no images or GitHub Release: deploy v0.68.2 instead.** Its release build stopped at the arm64 sandbox image, so none of its images reached the registries. v0.68.2 carries everything in v0.68.1, so follow v0.68.1's upgrade note with this release's tag: deploy every image from it (the apps runtime, coding-git, coding egress, coding sandbox and browser images all carry Node 26.15.1), not only the app.
 
 ## v0.68.1 (2026-12-17)
 
