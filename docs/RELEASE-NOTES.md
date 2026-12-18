@@ -29,6 +29,20 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### Summary
+
+Socio and every image it ships now run on Node 26.15.1, which fixes a critical flaw in how Node reads JSON that could let crafted input take over the server (security). Update right away.
+
+- Node 26.15.1 everywhere, fixing a critical JSON flaw (CVE-2026-143945)
+
+### Fixed
+
+- **Node 26.15.1 fixes CVE-2026-143945 (critical).** Node 26 before 26.15.1 could corrupt memory in `JSON.parse` on malformed, deeply nested input, which could crash the server or, under some conditions, let an attacker run code on it. Every Node image built from this repository (the app and its browser, analytics and updater variants, apps runtime, coding-git, coding egress and the coding sandbox) and CI's image now use `node:26.15.1-bookworm-slim`, pinned by digest, as do `.nvmrc`, `.node-version` and package.json's `engines`. The move also brings in Node's 26.13.1 and 26.15.0 security releases, which Socio's 26.13.0 had missed.
+
+### Upgrading
+
+- **Deploy every image from this release, not only the app.** The apps runtime, coding-git, coding egress, coding sandbox and browser images all carry the new Node, so each must be rebuilt from the tag and redeployed to get the fix; the computers supervisor runs on Bun and is unchanged. A source install needs Node 26.15.1 or later within 26: `engines` now refuses older versions.
+
 ## v0.68.0 (2026-12-16)
 
 A person can now keep several ChatGPT connections and use each one as a Codex account for coding sessions, next to their Claude accounts in one list. Extension pages can also send a person straight to the right workspace settings page. Codex accounts show only where an operator allows ChatGPT plans for coding.
