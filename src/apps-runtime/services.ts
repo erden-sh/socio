@@ -22,7 +22,7 @@ import {
     type DockerEngine,
     type DockerServiceRecord,
 } from './docker.js';
-import { egressProxyUrl, pluginActorKey, pluginProof } from './keys.js';
+import { egressAllowOf, egressProxyUrl, pluginActorKey, pluginProof, type EgressAnnouncer } from './keys.js';
 import { RuntimeError } from './supervisor.js';
 
 /**
@@ -60,6 +60,11 @@ export interface PluginServiceConfig {
     egressService?: string;
     /** `APPS_RUNTIME_EGRESS_PROXY`, without credentials. Credentials are signed per plugin. */
     egressProxy?: string;
+    /**
+     * Tells the egress proxy a plugin's current allow list (CB-443,
+     * `egressAnnouncer`), after every provision, repair and removal.
+     */
+    announceEgress?: EgressAnnouncer;
     /**
      * Swarm secret names this runtime may resolve. Empty means a manifest
      * secret cannot install. Deprecated with `service.secrets`; plugins get
@@ -117,6 +122,10 @@ export class PluginServices {
     private known = new Map<string, { port: number; name: string }>();
     private cursor = new Map<string, number>();
     private tasksAt = new Map<string, { at: number; ips: string[] }>();
+    /** The last announcement's stamp: each is later than the one before. */
+    private announcedAt = 0;
+    /** Plugins whose last announcement the egress proxy didn't take (logged once). */
+    private unannounced = new Set<string>();
 
     constructor(
         private engine: DockerEngine,
@@ -345,12 +354,49 @@ export class PluginServices {
         }
     }
 
+    /** A stamp for an announcement: the time, and always later than the last one. */
+    private stamp() {
+        this.announcedAt = Math.max(Date.now(), this.announcedAt + 1);
+        return this.announcedAt;
+    }
+
+    /**
+     * Tells the egress proxy the plugin's current allow list (CB-443), so
+     * credentials for an earlier list stop working. `at` is from before the
+     * service was read (a repair) or after it was written (a provision), so
+     * a repair that read the service before a provision changed it can't
+     * put the old list back. A proxy that doesn't take it (down, or of a
+     * release before this) fails nothing here: it keeps refusing what it
+     * wasn't told, and the next repair, a minute later, tells it again.
+     */
+    private async announceEgress(id: string, allow: readonly string[], at: number) {
+        if (!this.config.announceEgress) {
+            return;
+        }
+        try {
+            await this.config.announceEgress(id, allow, at);
+            this.unannounced.delete(id);
+        } catch (error) {
+            if (!this.unannounced.has(id)) {
+                this.unannounced.add(id);
+                this.config.log?.(
+                    `Apps runtime: plugin ${id}: the egress proxy didn’t take its allow list (${
+                        error instanceof Error ? error.message : 'no answer'
+                    }); trying again at the next repair.`,
+                );
+            }
+        }
+    }
+
     /**
      * Re-attaches the infra services to an installed plugin's network
      * (Socio's reconcile, at boot and on its tick): no change to the plugin
-     * service, and none to an infra service already attached.
+     * service, and none to an infra service already attached. It also tells
+     * the egress proxy the allow list the service runs with (CB-443), which
+     * a proxy that restarted has lost.
      */
     async repairNetworks(id: string, egress: boolean) {
+        const at = this.stamp();
         const existing = await this.engine.findService(pluginServiceName(id));
         if (!existing || existing.labels['socio.managed'] !== 'plugin' || existing.labels['socio.plugin'] !== id) {
             throw new RuntimeError('That plugin service is not running here.', 404);
@@ -367,6 +413,8 @@ export class PluginServices {
             throw new RuntimeError('This plugin declares egress and APPS_RUNTIME_EGRESS_SERVICE is not set.', 400);
         }
         await this.attachInfra(network.id, egress);
+        const proxy = existing.env.findLast((line) => line.startsWith('HTTPS_PROXY='));
+        await this.announceEgress(id, (proxy && egressAllowOf(proxy.slice('HTTPS_PROXY='.length), id)) || [], at);
         return { ok: true as const };
     }
 
@@ -465,6 +513,8 @@ export class PluginServices {
                 );
             });
         }
+        // The service has the new credentials: the ones before them end here.
+        await this.announceEgress(id, egressEntries(egress), this.stamp());
         this.known.set(id, { port: spec.port, name });
         this.listedAt = Date.now();
         this.tasksAt.delete(id);
@@ -529,6 +579,7 @@ export class PluginServices {
                 throw new RuntimeError(`Refusing to delete ${name}: it is not a Socio plugin service.`, 409);
             }
             await this.engine.removeService(existing.id);
+            await this.announceEgress(id, [], this.stamp());
             for (const volume of existing.volumes) {
                 await this.engine.removeVolume(volume.source);
             }

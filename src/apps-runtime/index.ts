@@ -10,6 +10,7 @@ import { dockerServicesFromEnv, runtimeConfigFromEnv } from './config.js';
 import { HttpDockerEngine } from './docker.js';
 import { LocalIdentityDelivery, SwarmIdentityDelivery } from './identity-delivery.js';
 import { ingressServer } from './ingress.js';
+import { egressAnnouncer } from './keys.js';
 import { PluginServices } from './services.js';
 import { AppsSupervisor } from './supervisor.js';
 
@@ -44,6 +45,7 @@ const services = docker
           infraServices: docker.infraServices,
           egressService: docker.egressService,
           egressProxy: config.egressProxy,
+          ...(config.egressProxy ? { announceEgress: egressAnnouncer(config.egressProxy, config.token) } : {}),
           secretNames: docker.secretNames,
           // Each plugin's own identity token.
           identity:

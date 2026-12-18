@@ -49,6 +49,11 @@ export interface EgressTenant {
      * subscription coding sandbox's host patterns (src/coding-egress/tunnels.ts).
      */
     mayTunnel?: (target: string) => boolean;
+    /**
+     * The credentials are genuine and no longer current: a plugin's from
+     * before its allow list changed (CB-443). Every request is refused.
+     */
+    superseded?: boolean;
 }
 
 const ipv4Number = (address: string) => {
@@ -117,12 +122,18 @@ export function egressProxy<T extends EgressTenant = EgressTenant>(options: {
     onDenied?: (target: string, tenant: T | undefined) => void;
     /** The log lines' prefix (default `egress-proxy`). */
     name?: string;
+    /**
+     * Serves an origin-form request (a path, not a proxied URL) before
+     * anything else and answers whether it took it: the apps runtime's
+     * signed word on each plugin's current allow list (CB-443).
+     */
+    control?: (request: IncomingMessage, response: ServerResponse) => boolean;
 }) {
     const allow = new Set(options.allow);
     const log = options.log ?? ((line: string) => console.log(line));
     const name = options.name ?? 'egress-proxy';
-    /** The tenant, or the refusal: 407 without credentials, 403 off-network. */
-    const identify = (request: IncomingMessage): { tenant?: T; refusal?: 403 | 407 } => {
+    /** The tenant, or the refusal: 407 without credentials, 403 off-network or superseded. */
+    const identify = (request: IncomingMessage): { tenant?: T; refusal?: 403 | 407; why?: string } => {
         if (!options.tenant) {
             return {};
         }
@@ -131,7 +142,10 @@ export function egressProxy<T extends EgressTenant = EgressTenant>(options: {
             return { refusal: 407 };
         }
         if (tenant.subnet !== undefined && !inSubnet(request.socket.remoteAddress ?? '', tenant.subnet)) {
-            return { tenant, refusal: 403 };
+            return { tenant, refusal: 403, why: ' (wrong network)' };
+        }
+        if (tenant.superseded) {
+            return { tenant, refusal: 403, why: ' (superseded credentials)' };
         }
         return { tenant };
     };
@@ -143,10 +157,13 @@ export function egressProxy<T extends EgressTenant = EgressTenant>(options: {
             response.end('ok');
             return;
         }
+        if (request.url?.startsWith('/') && options.control?.(request, response)) {
+            return;
+        }
         const method = shown(request.method ?? '?');
         const target = shown(hostOf(request.url));
         if (options.forward) {
-            const { tenant, refusal } = identify(request);
+            const { tenant, refusal, why } = identify(request);
             if (refusal === 407) {
                 denied(`${method} ${target}`, undefined, ' (no credentials)');
                 response
@@ -158,7 +175,7 @@ export function egressProxy<T extends EgressTenant = EgressTenant>(options: {
                 return;
             }
             if (refusal === 403) {
-                denied(`${method} ${target}`, tenant, ' (wrong network)');
+                denied(`${method} ${target}`, tenant, why);
                 options.onDenied?.(target, tenant);
                 response.writeHead(403, { Connection: 'close' }).end();
                 return;
@@ -189,7 +206,7 @@ export function egressProxy<T extends EgressTenant = EgressTenant>(options: {
             }
             who = ` for ${shown(identified.tenant!.label)}`;
             if (identified.refusal === 403) {
-                log(`${name}: denied CONNECT ${shown(target)}${who} (wrong network)`);
+                log(`${name}: denied CONNECT ${shown(target)}${who}${identified.why ?? ''}`);
                 options.onDenied?.(shown(target), tenant);
                 client.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
                 return;

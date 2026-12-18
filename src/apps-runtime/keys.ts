@@ -1,5 +1,8 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import type { IncomingMessage } from 'node:http';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+
+import { RUNTIME_HEADER_SIG } from '@socio/shared/apps/apps-runtime-types';
+import { PLUGIN_ID } from '@socio/shared/plugins/plugin-service';
 
 import type { EgressTenant } from '../egress/proxy.js';
 
@@ -142,8 +145,22 @@ export function egressProxyUrl(proxy: string, secret: string, appId: string, all
     return url.toString().replace(/\/$/, '');
 }
 
-/** The egress proxy's side: the tenant a CONNECT's credentials name. */
-export function egressTenant(secret: string): (request: IncomingMessage) => EgressTenant | undefined {
+/**
+ * Whether a tenant's allow list (as its credentials carry it) is the
+ * current one: undefined for a tenant with no current list to compare
+ * (a mini app).
+ */
+export type EgressCurrent = (label: string, list: string) => boolean | undefined;
+
+/**
+ * The egress proxy's side: the tenant a CONNECT's credentials name. With
+ * `current`, credentials that verify and name a list that is no longer the
+ * tenant's current one give a `superseded` tenant, which reaches nothing.
+ */
+export function egressTenant(
+    secret: string,
+    current?: EgressCurrent,
+): (request: IncomingMessage) => EgressTenant | undefined {
     return (request) => {
         const header = request.headers['proxy-authorization'];
         const match = /^Basic\s+([A-Za-z0-9+/=]+)$/.exec(String(header ?? '').trim());
@@ -164,10 +181,153 @@ export function egressTenant(secret: string): (request: IncomingMessage) => Egre
         if (dot < 1) {
             return undefined;
         }
+        const label = user.slice(0, dot);
         const list = Buffer.from(user.slice(dot + 1), 'base64url').toString('utf8');
+        if (current?.(label, list) === false) {
+            return { label, allow: new Set(), superseded: true };
+        }
         return {
-            label: user.slice(0, dot),
+            label,
             allow: new Set(list ? list.split(',') : []),
         };
     };
+}
+
+/** Where the runtime tells the egress proxy a plugin's current allow list (CB-443). */
+export const EGRESS_CURRENT_PATH = '/v1/plugin-egress';
+const EGRESS_CURRENT_MAX_BYTES = 65_536;
+const EGRESS_CURRENT_MAX_HOSTS = 500;
+/** `host:port`, as `egressEntries` writes an allow list's entries. */
+const EGRESS_ENTRY = /^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?:\d{1,5}$/;
+
+/**
+ * The runtime's word to the egress proxy that `allow` is plugin `id`'s
+ * allow list as of `at` (CB-443): the body it posts to
+ * `EGRESS_CURRENT_PATH`, and its MAC under the runtime's secret for
+ * `x-cb-runtime-sig`. A plugin never has the secret, so it can't make one
+ * that names an earlier list.
+ */
+export function egressAnnouncement(secret: string, id: string, allow: readonly string[], at: number) {
+    const body = JSON.stringify({ id, allow, at });
+    return { body, signature: mac(secret, 'egress-current', body) };
+}
+
+/** Tells the egress proxy a plugin's current allow list; rejects when it didn't take it. */
+export type EgressAnnouncer = (id: string, allow: readonly string[], at: number) => Promise<void>;
+
+/** The runtime's side: posts each announcement to the egress proxy (`http://host:port`). */
+export function egressAnnouncer(proxy: string, secret: string, timeoutMs = 3000): EgressAnnouncer {
+    return async (id, allow, at) => {
+        const { body, signature } = egressAnnouncement(secret, id, allow, at);
+        const response = await fetch(`${proxy.replace(/\/$/, '')}${EGRESS_CURRENT_PATH}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', [RUNTIME_HEADER_SIG]: signature },
+            body,
+            signal: AbortSignal.timeout(timeoutMs),
+        });
+        if (!response.ok) {
+            throw new Error(`the egress proxy answered ${response.status}`);
+        }
+    };
+}
+
+/** The allow list a proxy URL's credentials carry (a service's `HTTPS_PROXY`), for plugin `id`. */
+export function egressAllowOf(proxyUrl: string, id: string): string[] | undefined {
+    try {
+        const user = decodeURIComponent(new URL(proxyUrl).username);
+        const dot = user.indexOf('.');
+        if (dot < 1 || user.slice(0, dot) !== id) {
+            return undefined;
+        }
+        const list = Buffer.from(user.slice(dot + 1), 'base64url').toString('utf8');
+        return list ? list.split(',') : [];
+    } catch {
+        return undefined;
+    }
+}
+
+/**
+ * The egress proxy's check that a plugin's credentials are for its current
+ * allow list (CB-443). Credentials are a MAC over the plugin's id and one
+ * allow list, so by themselves they stay valid after the list changes: a
+ * plugin that saved its `HTTPS_PROXY` kept every host it ever had. So the
+ * proxy holds each plugin's current list, which the runtime announces
+ * after every provision and at every network repair (Socio's minute tick),
+ * read from the running service; credentials for any other list are
+ * `superseded`.
+ *
+ * The lists live in memory. A plugin the proxy hasn't been told about (the
+ * proxy just started) is refused until the next repair names its list:
+ * closed, never open. Plugin ids never contain `--` and a mini app's id
+ * always does (`<slug>--<dot slug>`), so a tenant whose label is a plugin
+ * id is held to this and mini apps are as before.
+ */
+export function pluginEgress(secret: string) {
+    const lists = new Map<string, { list: string; at: number }>();
+    const current: EgressCurrent = (label, list) =>
+        PLUGIN_ID.test(label) ? lists.get(label)?.list === list : undefined;
+    /** 204 taken (or older than what is held), 400 not a plugin's list, 401 not the runtime's. */
+    const accept = (body: string, signature: string | undefined): 204 | 400 | 401 => {
+        if (!sameSecret(signature, mac(secret, 'egress-current', body))) {
+            return 401;
+        }
+        let parsed: { id?: unknown; allow?: unknown; at?: unknown } | null;
+        try {
+            parsed = JSON.parse(body) as typeof parsed;
+        } catch {
+            return 400;
+        }
+        const { id, allow, at } = parsed ?? {};
+        if (
+            typeof id !== 'string' ||
+            !PLUGIN_ID.test(id) ||
+            typeof at !== 'number' ||
+            !Number.isSafeInteger(at) ||
+            !Array.isArray(allow) ||
+            allow.length > EGRESS_CURRENT_MAX_HOSTS ||
+            !allow.every((entry) => typeof entry === 'string' && EGRESS_ENTRY.test(entry))
+        ) {
+            return 400;
+        }
+        // The runtime stamps them in order; one that arrives late stays out.
+        const held = lists.get(id);
+        if (!held || at > held.at) {
+            lists.set(id, { list: allow.join(','), at });
+        }
+        return 204;
+    };
+    const control = (request: IncomingMessage, response: ServerResponse) => {
+        if (request.url !== EGRESS_CURRENT_PATH) {
+            return false;
+        }
+        const answer = (status: number, headers: Record<string, string> = {}) => {
+            if (!response.headersSent) {
+                response.writeHead(status, { Connection: 'close', ...headers }).end();
+            }
+        };
+        if (request.method !== 'POST') {
+            answer(405, { Allow: 'POST' });
+            return true;
+        }
+        const chunks: Buffer[] = [];
+        let size = 0;
+        request.on('data', (chunk: Buffer) => {
+            size += chunk.length;
+            if (size > EGRESS_CURRENT_MAX_BYTES) {
+                answer(413);
+                request.destroy();
+                return;
+            }
+            chunks.push(chunk);
+        });
+        request.on('error', () => answer(400));
+        request.on('end', () => {
+            const signature = request.headers[RUNTIME_HEADER_SIG];
+            answer(
+                accept(Buffer.concat(chunks).toString('utf8'), typeof signature === 'string' ? signature : undefined),
+            );
+        });
+        return true;
+    };
+    return { tenant: egressTenant(secret, current), control, accept, current };
 }
