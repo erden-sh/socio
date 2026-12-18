@@ -115,9 +115,11 @@ RUN git init -q . && git remote add origin "$GROK_REPOSITORY" \
 # the target directory persist across builds, so a repeat build of the same
 # commit skips the fetch (the biggest download) and reuses compiled
 # artifacts. Requires the BuildKit builder (scripts/build-images.mjs).
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/usr/local/cargo/git \
-    cargo fetch --locked
+# The fetch and the build are one step: a cache mount's contents are never
+# in a layer or in the registry build cache, so a fetch in a step of its
+# own can come from that cache on a fresh runner while its mounts are
+# empty, and the offline build then finds no sources (v0.68.2's first dry
+# run: "can't checkout ... you are in the offline mode").
 # A generic arm64 CPU: the source's .cargo/config.toml builds
 # aarch64-unknown-linux-gnu with target-cpu=neoverse-v2, so its binary dies
 # with "Illegal instruction" on other arm64 CPUs (release runners and
@@ -130,7 +132,8 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/src/grok-build/target \
-    grep -qxF 'rustflags = ["-C", "target-cpu=neoverse-v2", "-C", "force-unwind-tables=yes"]' .cargo/config.toml \
+    cargo fetch --locked \
+ && grep -qxF 'rustflags = ["-C", "target-cpu=neoverse-v2", "-C", "force-unwind-tables=yes"]' .cargo/config.toml \
  && sed -i 's/^rustflags = \["-C", "target-cpu=neoverse-v2", "-C", "force-unwind-tables=yes"\]$/rustflags = ["-C", "target-cpu=generic", "-C", "force-unwind-tables=yes"]/' .cargo/config.toml \
  && ! grep -q 'neoverse\|target-cpu=native' .cargo/config.toml \
  && grep -qxF 'rustflags = ["-C", "force-unwind-tables=yes"]' .cargo/config.toml \
