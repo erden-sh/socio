@@ -31,7 +31,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ### Fixed
 
-- **Grok runs in the arm64 coding sandbox on any arm64 CPU.** Grok Build's source compiles its arm64 Linux binary for one server CPU (Neoverse V2), so on other arm64 machines `grok` stopped with "Illegal instruction", and the v0.68.1 release build failed on it. The socio-coding image now builds it for a generic arm64 CPU, with the source's other flags kept; amd64 is unchanged. The image's `grok --version` check now runs on every release build, even when the binary comes from the build cache.
+- **Grok runs in the arm64 coding sandbox on any arm64 CPU.** Grok Build's source compiles its arm64 Linux binary for one server CPU (Neoverse V2), so on other arm64 machines `grok` stopped with "Illegal instruction", and the v0.68.1 release build failed on it. The socio-coding image now builds it for a generic arm64 CPU, with the source's other flags kept; amd64 is unchanged. The image's `grok --version` check now runs on every release build, even when the binary comes from the build cache, and Grok's dependencies are fetched in the same step as its build, so a build on a fresh machine no longer fails offline when only the fetch was cached.
 
 ## v0.68.1 (2026-12-17)
 

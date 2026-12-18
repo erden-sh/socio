@@ -118,6 +118,11 @@ describe('the socio-coding image', () => {
         expect(build.match(/sha256sum -c -/g)).toHaveLength(2);
         expect(build).toContain('GROK_TOOLS_BUNDLE_RG_PATH=/opt/rg/rg GROK_SHELL_BUNDLE_RG_PATH=/opt/rg/rg');
         expect(build).toContain('cargo fetch --locked');
+        // Fetch and build share one step, so the build never runs against
+        // cache mounts emptier than the fetch it follows (a fresh runner
+        // with the fetch step from the registry cache).
+        expect(build).toMatch(/--mount=type=cache,target=\/src\/grok-build\/target \\\n    cargo fetch --locked \\\n/);
+        expect(build.match(/cargo fetch/g)).toHaveLength(1);
         expect(build).toContain('cargo build --frozen --profile release-dist -p xai-grok-pager-bin');
         expect(build).toContain('env -u GROK_VERSION');
         // The image takes only the binary, root-owned, and checks its version.
