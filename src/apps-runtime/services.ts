@@ -22,7 +22,7 @@ import {
     type DockerEngine,
     type DockerServiceRecord,
 } from './docker.js';
-import { egressProxyUrl, pluginActorKey, pluginProof } from './keys.js';
+import { egressAllowOf, egressProxyUrl, pluginActorKey, pluginProof, type EgressAnnouncer } from './keys.js';
 import { RuntimeError } from './supervisor.js';
 
 /**
@@ -60,6 +60,11 @@ export interface PluginServiceConfig {
     egressService?: string;
     /** `APPS_RUNTIME_EGRESS_PROXY`, without credentials. Credentials are signed per plugin. */
     egressProxy?: string;
+    /**
+     * Tells the egress proxy a plugin's egress state (CB-443,
+     * `egressAnnouncer`) at every provision, repair and removal.
+     */
+    announceEgress?: EgressAnnouncer;
     /**
      * Swarm secret names this runtime may resolve. Empty means a manifest
      * secret cannot install. Deprecated with `service.secrets`; plugins get
@@ -117,6 +122,10 @@ export class PluginServices {
     private known = new Map<string, { port: number; name: string }>();
     private cursor = new Map<string, number>();
     private tasksAt = new Map<string, { at: number; ips: string[] }>();
+    /** Each plugin's provision, repair or removal in flight (`exclusive`). */
+    private turns = new Map<string, Promise<void>>();
+    /** Plugins whose last announcement the egress proxy didn't take (logged once). */
+    private unannounced = new Set<string>();
 
     constructor(
         private engine: DockerEngine,
@@ -346,11 +355,92 @@ export class PluginServices {
     }
 
     /**
+     * One plugin's provisions, repairs and removals, one at a time: each
+     * reads its service and tells the egress proxy what it read or wrote
+     * (CB-443), so two of them interleaved could leave the proxy with the
+     * list of the one that finished last, not the one that wrote last.
+     */
+    private exclusive<T>(id: string, work: () => Promise<T>): Promise<T> {
+        const run = (this.turns.get(id) ?? Promise.resolve()).then(work, work);
+        const settled = run.then(
+            () => undefined,
+            () => undefined,
+        );
+        this.turns.set(id, settled);
+        void settled.then(() => {
+            if (this.turns.get(id) === settled) {
+                this.turns.delete(id);
+            }
+        });
+        return run;
+    }
+
+    /** The allow list a plugin's service runs with: the one in its `HTTPS_PROXY`. */
+    private egressOf(id: string, service: DockerServiceRecord) {
+        const proxy = service.env.findLast((line) => line.startsWith('HTTPS_PROXY='));
+        return (proxy && egressAllowOf(proxy.slice('HTTPS_PROXY='.length), id)) || [];
+    }
+
+    /**
+     * Tells the egress proxy the allow list a plugin's service runs with
+     * (CB-443), so credentials for any other list stop working. A proxy
+     * that doesn't take it (down, or of a release before this) fails
+     * nothing here: it lets through no more than it did (a write that drops
+     * a host closes the plugin's egress first, `closeEgress`), and the next
+     * repair, a minute later, tells it again.
+     */
+    private async announceEgress(id: string, service: DockerServiceRecord) {
+        try {
+            await this.config.announceEgress?.({
+                id,
+                service: service.id,
+                version: service.version,
+                allow: this.egressOf(id, service),
+            });
+            this.unannounced.delete(id);
+        } catch (error) {
+            if (!this.unannounced.has(id)) {
+                this.unannounced.add(id);
+                this.config.log?.(
+                    `Apps runtime: plugin ${id}: the egress proxy didn’t take its allow list (${
+                        error instanceof Error ? error.message : 'no answer'
+                    }); trying again at the next repair.`,
+                );
+            }
+        }
+    }
+
+    /**
+     * Has the egress proxy refuse every credential of a plugin's service
+     * (CB-443), and fails when it doesn't confirm: what comes next (a write
+     * that drops a host, a removal) must not leave earlier credentials
+     * working because the proxy never heard of it.
+     */
+    private async closeEgress(id: string, service: DockerServiceRecord) {
+        try {
+            await this.config.announceEgress?.({ id, service: service.id, version: service.version, allow: null });
+        } catch (error) {
+            throw new RuntimeError(
+                `The egress proxy didn’t confirm closing plugin ${id}’s earlier credentials (${
+                    error instanceof Error ? error.message : 'no answer'
+                }), so nothing was changed. Try again.`,
+                503,
+            );
+        }
+    }
+
+    /**
      * Re-attaches the infra services to an installed plugin's network
      * (Socio's reconcile, at boot and on its tick): no change to the plugin
-     * service, and none to an infra service already attached.
+     * service, and none to an infra service already attached. It also tells
+     * the egress proxy the allow list the service runs with (CB-443), which
+     * a proxy that restarted has lost.
      */
-    async repairNetworks(id: string, egress: boolean) {
+    repairNetworks(id: string, egress: boolean) {
+        return this.exclusive(id, () => this.repair(id, egress));
+    }
+
+    private async repair(id: string, egress: boolean) {
         const existing = await this.engine.findService(pluginServiceName(id));
         if (!existing || existing.labels['socio.managed'] !== 'plugin' || existing.labels['socio.plugin'] !== id) {
             throw new RuntimeError('That plugin service is not running here.', 404);
@@ -367,6 +457,7 @@ export class PluginServices {
             throw new RuntimeError('This plugin declares egress and APPS_RUNTIME_EGRESS_SERVICE is not set.', 400);
         }
         await this.attachInfra(network.id, egress);
+        await this.announceEgress(id, existing);
         return { ok: true as const };
     }
 
@@ -393,7 +484,6 @@ export class PluginServices {
             throw new RuntimeError('This plugin declares egress and APPS_RUNTIME_EGRESS_SERVICE is not set.', 400);
         }
         const networkId = await this.pluginNetwork(id);
-        await this.attachInfra(networkId, egress.length > 0);
         const egressProxy =
             egress.length && this.config.egressProxy
                 ? egressProxyUrl(this.config.egressProxy, this.config.secret, id, egressEntries(egress))
@@ -411,6 +501,9 @@ export class PluginServices {
             identity = await this.config.identity.deliver(ref, grant.token, grant.version);
         }
         const name = pluginServiceName(id);
+        /** Whether the proxy closed the plugin's egress for this write, and whether the write was sent. */
+        let closed = false;
+        let sent = false;
         try {
             const body = swarmServiceBody({
                 id,
@@ -435,6 +528,20 @@ export class PluginServices {
                 if (existing.labels['socio.managed'] !== 'plugin' || existing.labels['socio.plugin'] !== id) {
                     throw new RuntimeError(`A service named ${name} exists and is not a Socio plugin.`, 409);
                 }
+                // CB-443: this write drops a host, so the credentials the
+                // service has now end before it: the proxy closes them, or
+                // nothing is changed, the networks included. (A write that
+                // only adds hosts leaves them: they reach nothing the new
+                // list doesn't.)
+                const next = egressEntries(egress);
+                if (this.egressOf(id, existing).some((host) => !next.includes(host))) {
+                    await this.closeEgress(id, existing);
+                    closed = true;
+                }
+            }
+            await this.attachInfra(networkId, egress.length > 0);
+            sent = true;
+            if (existing) {
                 // A service that was given a login and gets none now (removed,
                 // or for another registry): an empty one replaces it, since
                 // Swarm keeps the old one through an update without the header.
@@ -453,7 +560,25 @@ export class PluginServices {
             if (identity && grant) {
                 await this.config.identity?.discard(ref, grant.version).catch(() => undefined);
             }
+            // A write that failed may still have been taken (its answer lost),
+            // so the proxy hears what the service has now, read again: the
+            // earlier list when nothing was written, the new one otherwise.
+            // When it can't be read, what was closed stays closed until a
+            // repair reads it.
+            if (closed || sent) {
+                const now = await this.engine.findService(name).catch(() => undefined);
+                if (now && now.labels['socio.managed'] === 'plugin' && now.labels['socio.plugin'] === id) {
+                    await this.announceEgress(id, now);
+                }
+            }
             throw error;
+        }
+        // The service has the new credentials: the proxy takes those and no
+        // others. Read back, so the proxy hears what the service has, at its
+        // version.
+        const written = await this.engine.findService(name).catch(() => undefined);
+        if (written) {
+            await this.announceEgress(id, written);
         }
         if (identity && grant) {
             // The service references only the new secret now; old tasks keep
@@ -478,7 +603,7 @@ export class PluginServices {
         identity?: IdentityGrant,
         registry?: RegistryGrant,
     ): Promise<PluginServiceStatus> {
-        const image = await this.write(id, spec, spec.replicas ?? 1, identity, registry);
+        const image = await this.exclusive(id, () => this.write(id, spec, spec.replicas ?? 1, identity, registry));
         return {
             ...(await this.statusOf(id, image, spec.replicas ?? 1)),
             ...(registry ? { registry: registry.fingerprint } : {}),
@@ -521,13 +646,25 @@ export class PluginServices {
         return ids;
     }
 
-    async remove(id: string) {
+    remove(id: string) {
+        return this.exclusive(id, () => this.removeNow(id));
+    }
+
+    private async removeNow(id: string) {
         const name = pluginServiceName(id);
         const existing = await this.engine.findService(name);
         if (existing) {
             if (existing.labels['socio.managed'] !== 'plugin' || existing.labels['socio.plugin'] !== id) {
                 throw new RuntimeError(`Refusing to delete ${name}: it is not a Socio plugin service.`, 409);
             }
+            // CB-443: its credentials end before it does. A service that had
+            // egress stays until the proxy confirms (the removal is tried
+            // again); one that had none has nothing to close.
+            await this.closeEgress(id, existing).catch((error: unknown) => {
+                if (this.egressOf(id, existing).length) {
+                    throw error;
+                }
+            });
             await this.engine.removeService(existing.id);
             for (const volume of existing.volumes) {
                 await this.engine.removeVolume(volume.source);
@@ -539,6 +676,12 @@ export class PluginServices {
                     this.config.log?.(`Apps runtime: plugin ${id}: an identity secret outlived its service.`);
                 });
             }
+        } else {
+            // A removal tried again after its service went: the proxy still
+            // hears that nothing of this plugin's is current.
+            await this.config.announceEgress?.({ id, service: '', version: 0, allow: null }).catch(() => {
+                this.config.log?.(`Apps runtime: plugin ${id}: the egress proxy didn’t take its removal.`);
+            });
         }
         const network = await this.engine.inspectNetwork(pluginNetworkName(id));
         if (network) {
