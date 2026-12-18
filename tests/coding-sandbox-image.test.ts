@@ -125,6 +125,20 @@ describe('the socio-coding image', () => {
         expect(image).toContain('chown root:root /usr/local/bin/grok && chmod 0755 /usr/local/bin/grok');
         expect(image).toContain('grok --version </dev/null | grep -F "$GROK_VERSION"');
         expect(image).not.toMatch(/cargo|rustc|\/src\/grok-build/);
+        // arm64 for any CPU: the source's neoverse-v2 target-cpu is rewritten
+        // to generic before the build, and the build fails if it can't be.
+        expect(build).toContain(
+            `sed -i 's/^rustflags = \\["-C", "target-cpu=neoverse-v2", "-C", "force-unwind-tables=yes"\\]$/rustflags = ["-C", "target-cpu=generic", "-C", "force-unwind-tables=yes"]/' .cargo/config.toml`,
+        );
+        expect(build).toContain(`! grep -q 'neoverse\\|target-cpu=native' .cargo/config.toml`);
+        // The version check is the image's last step and keyed to the release
+        // run, so a cached binary is still run on each build's own CPU.
+        expect(image).toMatch(
+            /\nARG GROK_CHECK_RUN=\nRUN --mount=type=tmpfs,target=\/tmp \\\n[^\n]*\n && HOME=\/tmp\/grok-version grok --version <\/dev\/null \| grep -F "\$GROK_VERSION"\nUSER 1000:1000\n/,
+        );
+        expect(read('.github/workflows/release-images.yml')).toContain(
+            '--build-arg GROK_CHECK_RUN="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"',
+        );
         expect(dockerfile).not.toMatch(/x\.ai\/cli|install\.sh|GROK_SHA512|GROK_URL/);
     });
 
