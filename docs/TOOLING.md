@@ -158,7 +158,8 @@ workspace dependencies in its global hash, and there is no setting for it.
 
 The question was whether the 7.1 beta can replace 6.0.3 now. Reporting
 different issues than 6 was acceptable, as long as each one could be
-handled. The beta was adopted (`typescript@7.1.0-beta`).
+handled. The beta was adopted (`typescript@7.1.0-beta`), and later replaced
+by the stable release (`typescript@7.1.2`), which reported no new errors.
 
 - **Emit:** the server build (`tsc -p tsconfig.server.json`) is byte-identical
   to 6.0.3's across all 958 emitted files. The output that ships is the same.
@@ -171,9 +172,9 @@ handled. The beta was adopted (`typescript@7.1.0-beta`).
   (`--incremental`, with `node_modules/.cache/tsc`) take about 1 s.
 - **Editors:** the editor's TypeScript can stay on its bundled version. The
   repo only needs `tsc` from `node_modules`.
-- **Risk and rollback:** it's a beta, pinned exactly. To go back, set
-  `"typescript": "6.0.3"` in `package.json` and run `pnpm install`. Nothing
-  else in the repo depends on 7.x. Revisit when 7.1 is stable.
+- **Risk and rollback:** the version is pinned exactly, in `package.json` and
+  `packages/client/package.json`. To go back, set `"typescript": "6.0.3"` in
+  both and run `pnpm deps`. Nothing else in the repo depends on 7.x.
 
 ## oxlint
 
