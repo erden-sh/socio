@@ -83,6 +83,7 @@ import { operationsSettingsFromEnv } from './operations/settings.js';
 import { catalogsFromEnv } from './plugins/catalog.js';
 import { pluginRegistryAuthFromEnv, pluginServiceTokenFromEnv } from './plugins/identity.js';
 import { sharedReplayer } from './replay/pool.js';
+import { hungExitMsFromEnv, startHungWatchdog } from './runtime/hung-watchdog.js';
 import { drainMsFromEnv } from './runtime/shutdown.js';
 import { jobSettingsFromEnv, scheduleSettingsFromEnv } from './schedules/settings.js';
 import { webSearchProvider } from './search/select.js';
@@ -351,12 +352,22 @@ await warmUp(app, auth, { origin: `http://${host === '::1' ? '[::1]' : '127.0.0.
 // write lock on the main thread: its units of work wait off the thread, and
 // a write that can't wait fails at once (packages/data/src/sqlite-pragmas.ts).
 stopLockWaits(connection);
+// A main thread that stops running for good ends the process (2026-12-21):
+// its SIGTERM drain can't run, so it would otherwise wait out the stack's
+// grace period (runtime/hung-watchdog.ts). A bad HUNG_EXIT_SECONDS stops
+// the start; the watchdog starts once listening, so a long boot is no hang.
+const hungExitMs = hungExitMsFromEnv(process.env);
 server.listen(port, host, () =>
     listening(edge, leader, () => {
         const address = server.address();
         console.log(
             `Socio listening on http://${host}:${typeof address === 'object' && address ? address.port : port}`,
         );
+        startHungWatchdog({
+            thresholdMs: hungExitMs,
+            reportDir: process.env.REPORT_DIR || '/data/reports',
+            onError: (error) => console.warn(`Hung watchdog: ${error.message}`),
+        });
     }),
 );
 // Drains first (CB-37): running turns finish, new ones are refused

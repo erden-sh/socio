@@ -123,6 +123,14 @@ COPY package.json ./
 COPY vendor ./vendor
 COPY --from=prod-deps /app/node_modules ./node_modules
 RUN node vendor/check-stubs.cjs && mkdir -p /data /backups && chown node:node /data /backups
+# tini as PID 1, the server its child (2026-12-21): the kernel drops a
+# SIGKILL a PID namespace's init sends itself, so a server that is PID 1
+# can't end itself when its main thread hangs (the hung watchdog,
+# src/server/runtime/hung-watchdog.ts). tini forwards every signal to the
+# server (SIGTERM's drain, the healthcheck's SIGUSR1) and exits with its
+# status. -s: a subreaper too, should a stack's `init: true` put Docker's
+# own init in front of it.
+RUN apt-get update && apt-get install -y --no-install-recommends tini && rm -rf /var/lib/apt/lists/*
 # The Operations analytics store's DuckDB binding (CB-186): about 94 MB
 # unpacked (2.0.0-r.1, linux-x64 glibc; the linux-arm64 glibc binding on
 # arm64), the image's growth. It must load
@@ -148,6 +156,7 @@ ENV REPORT_DIR=/data/reports \
     NODE_OPTIONS="--inspect-port=127.0.0.1:9339"
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD ["node", "dist/server/server/healthcheck.js"]
+ENTRYPOINT ["/usr/bin/tini", "-s", "--"]
 CMD ["node", "dist/server/server/index.js"]
 
 # The Operations analytics service (CB-186): the app image running its
