@@ -252,6 +252,8 @@ it('upgrades a realistic workspace with every chat private and every reader unch
         'workspace 20 apply',
         // Renamed people's person seeds (CB-338).
         'workspace 21 apply',
+        // Plugins' own actors on the board (hostAccess).
+        'workspace 22 apply',
         'rooms 1 apply',
         // Members' read cursors (CB-215).
         'rooms 2 apply',
@@ -409,6 +411,7 @@ it('migrates once, resumes after a failure with the legacy access intact, and ke
         { module: 'workspace', version: 19 },
         { module: 'workspace', version: 20 },
         { module: 'workspace', version: 21 },
+        { module: 'workspace', version: 22 },
     ]);
     expect(db.prepare("SELECT name FROM sqlite_master WHERE name LIKE 'room_%'").all()).toEqual([]);
     expect(legacyReaders(db)).toEqual(before);
