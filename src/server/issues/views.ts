@@ -13,7 +13,8 @@ import type { CountersShape } from '../live/contract.js';
 import type { PeopleShape, SociosShape } from '../workspace/contract.js';
 
 import { triageReason } from './auto-triage.js';
-import { TRIAGE_AUTHOR, type BoardShape, type IssueFilter, type IssuesViewsShape } from './contract.js';
+import { TRIAGE_AUTHOR, type BoardShape, type IssueFilter, type IssuesViewsShape, type ListSort } from './contract.js';
+import { issueSortOrder } from './domain/rules.js';
 
 /**
  * The issue views (`IssuesViews`), moved here from `live/views/issues.ts`,
@@ -88,6 +89,12 @@ export async function issueListView(
     sources: IssueViewSources,
     filter: IssueFilter = {},
     userId?: string,
+    /**
+     * A page of it (`sort`, `limit`, `offset` on `GET /api/issues`): sorted
+     * as an agent's list is, then sliced, with the total and the next
+     * page's offset. Without it, the whole list in the board's order.
+     */
+    page?: { sort?: ListSort; limit?: number; offset?: number },
 ): Promise<IssueList> {
     const { board } = sources;
     const { component, ...rest } = filter;
@@ -100,9 +107,14 @@ export async function issueListView(
     const issues = (await board.issues.list(rest))
         .map((issue) => ({ ...issue, components: tags.byIssue.get(issue.id) ?? [] }))
         .filter((issue) => !component || issue.components.includes(component));
-    const list = (await withVotes(board, await withDemand(board, await withBlockers(board, issues)), userId)).map(
-        (issue) => issueSummary(issue, boardExcerpt),
+    const all = await withVotes(board, await withDemand(board, await withBlockers(board, issues)), userId);
+    const offset = page?.offset ?? 0;
+    const limit = page?.limit ?? all.length;
+    const sorted = page?.sort ? [...all].sort(issueSortOrder(page.sort, (issue) => issue.votes ?? 0)) : all;
+    const list = (page ? sorted.slice(offset, offset + limit) : sorted).map((issue) =>
+        issueSummary(issue, boardExcerpt),
     );
+    const next = page && offset + limit < all.length ? offset + limit : null;
     const shown = new Set(list.flatMap((issue) => issue.components));
     return {
         issues: list,
@@ -111,6 +123,7 @@ export async function issueListView(
             list.map((issue) => issue.assigneeId),
         ),
         components: Object.fromEntries(Object.entries(tags.labels).filter(([ref]) => shown.has(ref))),
+        ...(page ? { total: all.length, offset, next } : {}),
     };
 }
 

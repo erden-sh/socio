@@ -36,6 +36,19 @@ export interface ServiceAccountRepository {
     updateNow(userId: string, fields: ServiceAccountFields): void;
     /** Marks a live account disabled; a disabled one keeps its time. */
     disableNow(userId: string, at: number): void;
+    /** A service plugin's own actor: its member user and its account row, owned by the plugin. */
+    insertPluginActorNow(actor: NewPluginActor): void;
+    /** Its name as the plugin's manifest has it now, and live again (installed again). */
+    restorePluginActorNow(userId: string, name: string): void;
+}
+
+/** A service plugin's own actor (`hostAccess`), one per plugin id. */
+export interface NewPluginActor {
+    userId: string;
+    pluginId: string;
+    name: string;
+    createdAt: number;
+    createdBy: string;
 }
 
 /** A new key, its secret already reduced to a hint and a SHA-256. */

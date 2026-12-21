@@ -100,6 +100,17 @@ export interface PluginRuntime {
 }
 
 /**
+ * What the service accounts do for a plugin's `hostAccess`, as the
+ * composition wires it (`PluginService.useHostActors`): make or restore the
+ * plugin's own actor (named after the plugin) at install and update, and
+ * retire it at uninstall, kept as the author of what it did.
+ */
+export interface PluginHostActorsHost {
+    ensure(pluginId: string, name: string, by: string): void;
+    retire(pluginId: string): void;
+}
+
+/**
  * What the data space does for a service plugin's dataset needs
  * (`PluginManifest.datasets`, CB-451), as the composition wires it
  * (`PluginService.useDatasets`): bind them to workspace datasets on install

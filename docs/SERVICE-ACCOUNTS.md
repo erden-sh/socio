@@ -8,6 +8,8 @@ External agents and scripts reach Socio as **service accounts** (CB-57). A servi
 
 Admins manage service accounts under **Account → Service accounts**: add an account, make keys, revoke keys, change the role, or disable the account.
 
+A service plugin that declares `hostAccess` has a service account of its own, its actor on the issues board (`svc_plugin_<id>`, docs/PLUGINS.md "Using the host's issues board"). It isn't listed here and takes no keys: the plugin calls with its own identity, and the plugin's install, update and uninstall make, rename and disable it.
+
 ## Keys
 
 - **Format:** `cbk_` followed by 43 characters. A key is shown once, when it's made; the app stores only its SHA-256.

@@ -19,6 +19,8 @@ import {
 import {
     SERVICE_KEY_PREFIX,
     ServiceAccountError,
+    pluginActorId,
+    type PluginActor,
     type ResolvedServiceKey,
     type ServiceAccountsShape,
 } from './contract.js';
@@ -154,6 +156,7 @@ export class ServiceAccounts implements ServiceAccountsShape {
                 .prepare(
                     `SELECT u.id, u.name, u.role, s.description, s.createdAt, s.createdBy, c.name AS createdByName, s.disabledAt
            FROM service_accounts s JOIN users u ON u.id = s.userId LEFT JOIN users c ON c.id = s.createdBy
+           WHERE s.pluginId IS NULL
            ORDER BY s.createdAt, u.id`,
                 )
                 .all() as unknown as Omit<ServiceAccountView, 'keys'>[]
@@ -212,6 +215,54 @@ export class ServiceAccounts implements ServiceAccountsShape {
         this.repos.keys.revokeAllNow(id, now);
         this.repos.accounts.disableNow(id, now);
         return this.get(id);
+    }
+
+    /**
+     * A service plugin's own actor (`hostAccess`): the workspace user its
+     * calls on the board act as, `svc_plugin_<id>`, always a member in the
+     * users table, never listed with the admins' service accounts and never
+     * given a key. Undefined when the plugin never had one.
+     */
+    pluginActor(pluginId: string): PluginActor | undefined {
+        const row = this.db
+            .prepare(
+                `SELECT u.id, u.name, s.disabledAt FROM service_accounts s JOIN users u ON u.id = s.userId
+         WHERE s.pluginId=?`,
+            )
+            .get(pluginId) as { id: string; name: string; disabledAt: number | null } | undefined;
+        return row && { user: { id: row.id, name: row.name, role: 'member' }, disabledAt: row.disabledAt };
+    }
+    /**
+     * Makes the plugin's actor, or brings it back under the manifest's name
+     * now (an update renamed the plugin, or it was installed again): the
+     * same user every time, so what it filed stays its own.
+     */
+    ensurePluginActor(pluginId: string, name: string, createdBy: string): PluginActor {
+        const found = this.pluginActor(pluginId);
+        const label = name.trim().slice(0, 100) || pluginId;
+        if (!found) {
+            transactionSync(this.db, 'create plugin actor', () =>
+                this.repos.accounts.insertPluginActorNow({
+                    userId: pluginActorId(pluginId),
+                    pluginId,
+                    name: label,
+                    createdAt: Date.now(),
+                    createdBy,
+                }),
+            );
+        } else if (found.disabledAt || found.user.name !== label) {
+            transactionSync(this.db, 'restore plugin actor', () =>
+                this.repos.accounts.restorePluginActorNow(found.user.id, label),
+            );
+        }
+        return this.pluginActor(pluginId)!;
+    }
+    /** The plugin is gone: its actor stays the author of what it did, and can't act. */
+    retirePluginActor(pluginId: string, now = Date.now()) {
+        const found = this.pluginActor(pluginId);
+        if (found && !found.disabledAt) {
+            this.repos.accounts.disableNow(found.user.id, now);
+        }
     }
 
     createKey(userId: string, input: { name: string; scopes: ServiceScope[]; days: number }, createdBy: string) {

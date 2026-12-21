@@ -1,6 +1,7 @@
 import { and, eq, isNotNull, isNull } from 'drizzle-orm';
 
 import type {
+    NewPluginActor,
     NewServiceAccount,
     NewServiceKey,
     ServiceAccountFields,
@@ -22,6 +23,18 @@ export class SqliteServiceAccounts extends SqliteRepository implements ServiceAc
     updateNow(userId: string, fields: ServiceAccountFields) {
         this.db.update(u).set({ name: fields.name, role: fields.role }).where(eq(u.id, userId)).run();
         this.db.update(a).set({ description: fields.description }).where(eq(a.userId, userId)).run();
+    }
+
+    insertPluginActorNow(actor: NewPluginActor) {
+        const { userId, pluginId, name, createdAt, createdBy } = actor;
+        // Always a member: a level's admin rights are the request's, never the row's.
+        this.db.insert(u).values({ id: userId, name, role: 'member', createdAt, lastSeenAt: createdAt }).run();
+        this.db.insert(a).values({ userId, description: '', createdAt, createdBy, pluginId }).run();
+    }
+
+    restorePluginActorNow(userId: string, name: string) {
+        this.db.update(u).set({ name, role: 'member' }).where(eq(u.id, userId)).run();
+        this.db.update(a).set({ disabledAt: null }).where(eq(a.userId, userId)).run();
     }
 
     disableNow(userId: string, at: number) {

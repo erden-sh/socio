@@ -28,6 +28,7 @@ import {
     PLUGIN_DATASET_MAX_TABLES,
     PLUGIN_DATASETS_MAX,
     PLUGIN_DATASET_NAME,
+    PLUGIN_ISSUES_ACCESS,
     PLUGIN_PERSON_PERMISSION,
     PLUGIN_TOOL_NAME,
     PLUGIN_WEBHOOKS_MAX,
@@ -44,6 +45,8 @@ import {
     type PluginDatasetTable,
     type PluginDelegation,
     type PluginBridgeSpec,
+    type PluginHostAccess,
+    type PluginIssuesAccess,
     type PluginManifest,
     type PluginWebhook,
     pluginEntryPathname,
@@ -226,6 +229,7 @@ const MANIFEST_KEYS = [
     'datasets',
     'webhooks',
     'releaseNotes',
+    'hostAccess',
 ] as const;
 const SERVICE_KEYS = [
     'image',
@@ -714,6 +718,26 @@ export function parseManifestWebhooks(value: unknown, from: string, entryPath = 
 }
 
 /**
+ * A manifest's `hostAccess`: what the plugin may use of the host workspace
+ * as itself. Closed: only `issues`, one of `PLUGIN_ISSUES_ACCESS`, and
+ * nothing else; an empty object asks for nothing and is left out.
+ */
+export function parseManifestHostAccess(value: unknown, from: string): PluginHostAccess | undefined {
+    if (!isRecord(value)) {
+        throw new Error(`${from} hostAccess must be an object, such as { "issues": "read" }.`);
+    }
+    rejectUnknown(value, ['issues'], `${from} hostAccess`);
+    const issues = value.issues;
+    if (issues === undefined) {
+        return undefined;
+    }
+    if (typeof issues !== 'string' || !(PLUGIN_ISSUES_ACCESS as readonly string[]).includes(issues)) {
+        throw new Error(`${from} hostAccess.issues must be one of ${PLUGIN_ISSUES_ACCESS.join(', ')}.`);
+    }
+    return { issues: issues as PluginIssuesAccess };
+}
+
+/**
  * Checks a catalog manifest. `warn` hears deprecations that still load:
  * `service.secrets` (Swarm secrets in a manifest) is read for one release
  * after Socio Secrets, then refused.
@@ -899,6 +923,7 @@ export function parseManifest(
     const datasets =
         row.datasets === undefined ? undefined : parseManifestDatasets(row.datasets, from, row.permissions);
     const webhooks = row.webhooks === undefined ? undefined : parseManifestWebhooks(row.webhooks, from, path);
+    const hostAccess = row.hostAccess === undefined ? undefined : parseManifestHostAccess(row.hostAccess, from);
     // CB-527: read at install and update, never fetched; rendered sanitized.
     const releaseNotes =
         row.releaseNotes === undefined ? undefined : parsePluginReleaseNotes(row.releaseNotes, from, row.version!);
@@ -937,6 +962,7 @@ export function parseManifest(
         ...(datasets?.length ? { datasets } : {}),
         ...(webhooks?.length ? { webhooks } : {}),
         ...(releaseNotes ? { releaseNotes } : {}),
+        ...(hostAccess ? { hostAccess } : {}),
     };
 }
 

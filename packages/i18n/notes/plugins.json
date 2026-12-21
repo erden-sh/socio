@@ -28,5 +28,6 @@
     "storage-warning.private": "Badge in the catalog before install: the extension keeps data on its own storage, which the workspace can't read.",
     "storage-warning.message": "The catalog's own explanation beside that badge, as a sentence. {{message}} comes from the catalog, in English.",
     "sensitive.badge": "Badge before a permission that needs care.",
-    "sensitive.open-any-https": "What the extension permission bridge.openAnyHttps lets it do. https is a protocol; keep it. The manifest is the extension's description file."
+    "sensitive.open-any-https": "What the extension permission bridge.openAnyHttps lets it do. https is a protocol; keep it. The manifest is the extension's description file.",
+    "host-access.issues": "A line on an extension's install page and its own page: what it may do on this workspace's issues board under its own name, never as a person. One line per level (read, write, triage)."
 }

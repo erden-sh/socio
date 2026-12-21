@@ -55,5 +55,10 @@
     "no_datasets_declared": "Settings › Plugins › a plugin's page › Datasets: changing which dataset a plugin uses, for a plugin that uses no datasets (sets of workspace data).",
     "query_unavailable": "A plugin's page asked for workspace data (charts, tables, dashboards), but the plugin isn't installed, is turned off, or isn't open to this person.",
     "query_not_declared": "A plugin's page asked for workspace data, but the plugin didn't ask for that when it was installed. Seen by plugin developers rather than people.",
-    "query_session_only": "A program, not a person's page, asked for workspace data on a plugin's behalf. Seen by developers rather than people."
+    "query_session_only": "A program, not a person's page, asked for workspace data on a plugin's behalf. Seen by developers rather than people.",
+    "host_obo_refused": "A plugin's call on the issues board named a person (x-cb-obo, a technical header name; keep it). It may only act as itself. Seen by developers rather than people.",
+    "host_access_undeclared": "A plugin called the issues board, but its manifest (hostAccess.issues, a technical name; keep it) doesn't ask for it. Seen by developers rather than people.",
+    "host_access_level": "A plugin's call on the issues board needs a higher level than its manifest asks for. {{needed}} and {{level}} are levels' technical names (read, write, triage); keep them. Seen by developers rather than people.",
+    "host_access_route": "A plugin asked for an issues board call no level allows (deleting, importing, voting…). Seen by developers rather than people.",
+    "host_rate_limited": "A plugin made too many issues board calls in one minute. Seen by developers rather than people."
 }

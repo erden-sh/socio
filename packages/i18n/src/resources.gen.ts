@@ -6156,6 +6156,11 @@ export interface EnglishResources {
         query_unavailable: 'This plugin isn’t available to you.';
         query_not_declared: 'This plugin doesn’t ask to read workspace data.';
         query_session_only: 'Only a signed-in person’s page can ask this.';
+        host_obo_refused: 'A plugin uses the issues board as itself, never for a person: send no x-cb-obo.';
+        host_access_undeclared: 'This plugin’s manifest doesn’t ask for the issues board (hostAccess.issues).';
+        host_access_level: 'This needs hostAccess.issues {{needed}}; the plugin has {{level}}.';
+        host_access_route: 'A plugin can’t make this call on the issues board.';
+        host_rate_limited: 'Too many issues board calls for this plugin. Try again in a minute.';
     };
     'errors.rooms': {
         read_turn_invalid: 'Give a turn number, or none.';
@@ -10376,6 +10381,11 @@ export interface EnglishResources {
             badge: 'Sensitive scope';
             'open-any-https': 'Open any https link in a new tab, after you confirm each one. Links it lists in its manifest open without asking.';
         };
+        'host-access': {
+            issues_read: 'Uses this workspace’s issues board as itself: it can read every issue, comment and change.';
+            issues_write: 'Uses this workspace’s issues board as itself: it can read every issue, and file new ones into triage and comment under its own name.';
+            issues_triage: 'Uses this workspace’s issues board as itself: it can read every issue, file and comment under its own name, and change any issue’s status, priority, labels and assignee.';
+        };
     };
     'plugins.bindings': {
         table: '{{table}} ({{columns, list(type: unit; style: short)}})';
@@ -10501,6 +10511,11 @@ export interface EnglishResources {
             cpus: 'Requests {{to, number}} CPUs, up from {{from, number}}';
             memory: 'Requests {{to, number}} MB of memory, up from {{from, number}} MB';
             volume: 'Keeps data on a new or changed volume {{name}}';
+            'host-issues_read': 'Uses this workspace’s issues board as itself (read): it can read every issue, comment and change';
+            'host-issues_write': 'Uses this workspace’s issues board as itself (write): it can read every issue, and file new ones into triage and comment under its own name';
+            'host-issues_triage': 'Uses this workspace’s issues board as itself (triage): it can read every issue, file and comment under its own name, and change any issue’s status, priority, labels and assignee';
+            'host-issues-raised_write': 'Raises its own access to this workspace’s issues board from {{from}} to write: it can read every issue, and file new ones into triage and comment under its own name';
+            'host-issues-raised_triage': 'Raises its own access to this workspace’s issues board from {{from}} to triage: it can read every issue, file and comment under its own name, and change any issue’s status, priority, labels and assignee';
         };
         uninstall: {
             title: 'Uninstall {{name}}?';

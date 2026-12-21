@@ -160,6 +160,13 @@ function useAdditionLabel() {
                 return t('plugins.dialogs:additions.memory', { from: addition.from, to: addition.to });
             case 'volume':
                 return t('plugins.dialogs:additions.volume', { name: addition.name });
+            case 'host-issues':
+                return addition.from
+                    ? t('plugins.dialogs:additions.host-issues-raised', {
+                          from: addition.from,
+                          context: addition.level === 'read' ? 'write' : addition.level,
+                      })
+                    : t('plugins.dialogs:additions.host-issues', { context: addition.level });
         }
     };
 }

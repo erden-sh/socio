@@ -96,6 +96,7 @@ it('makes an account with its user, changes and disables it', () => {
             createdAt: 10,
             createdBy: 'alice',
             disabledAt: 20,
+            pluginId: null,
         },
     ]);
 });

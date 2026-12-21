@@ -426,6 +426,12 @@ export interface IssueList {
     users: Record<string, string>;
     /** How each component ref on the list reads for this reader (CB-442). Always set by this server. */
     components?: Record<string, IssueComponentLabel>;
+    /** A page's (`sort`, `limit` or `offset` asked): how many issues match in all. */
+    total?: number;
+    /** A page's own offset. */
+    offset?: number;
+    /** A page's next offset, or null when it is the last. */
+    next?: number | null;
 }
 
 /**

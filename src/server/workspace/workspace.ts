@@ -285,6 +285,18 @@ export const workspaceSchema: SchemaSet = {
             phase: 'expand',
             up: 'CREATE TABLE person_seeds(userId TEXT PRIMARY KEY, seed TEXT NOT NULL)',
         },
+        {
+            // A service plugin's own actor on the board (`hostAccess`): a
+            // service account it owns, one per plugin id, which admins don't
+            // list or give keys. Expand only: an older build ignores the column.
+            version: 22,
+            name: 'plugin actors',
+            phase: 'expand',
+            compatible:
+                'the unique index is on the new column only, which an older build never writes: every row it has is NULL, which the partial index leaves out',
+            up: `ALTER TABLE service_accounts ADD COLUMN pluginId TEXT;
+      CREATE UNIQUE INDEX service_accounts_plugin ON service_accounts(pluginId) WHERE pluginId IS NOT NULL;`,
+        },
     ],
 };
 

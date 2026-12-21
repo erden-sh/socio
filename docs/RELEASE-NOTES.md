@@ -29,6 +29,14 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### New
+
+- **A plugin can use its workspace's issues board as itself.** A service plugin's manifest may declare `hostAccess: { "issues": "read" | "write" | "triage" }`. The plugin then lists, reads, files, comments on and (with `triage`) changes the status, priority, labels and assignee of the issues on the workspace it is installed on, with its own identity token and proof over the internal address, and no setting, service key or OAuth connection. Its calls act as the plugin's own actor, a workspace user named after it that is never one of the admins or a person, so the board shows the plugin as the author; uninstalling keeps it as the author of what it did. Only the routes its level lists pass, rate-limited per plugin, and every write is a workspace audit line. The install page and the plugin's page show the level, and an update that adds or raises it waits for the admin's acknowledgment. `GET /api/issues` also takes `sort`, `limit` and `offset`, and a page of it answers `total` and `next`. See docs/PLUGINS.md, "Using the host's issues board".
+
+### Upgrading
+
+- **One migration, expand only:** `service_accounts` gets a `pluginId` column for the plugins' own actors. An older build during a deploy (or after a rollback) ignores it, and lists a plugin's actor among the service accounts, where an admin could make a key for it; this build hides it and refuses that.
+
 ## v0.68.5 (2026-12-21)
 
 This release fixes plugins that stopped answering after v0.68.4 when the catalog offered a newer version than the one installed. A site can now allow both versions of a plugin at once, so the installed one keeps serving until an admin updates it.

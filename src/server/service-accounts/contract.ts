@@ -45,6 +45,15 @@ export class ServiceAccountError extends Data.TaggedError('ServiceAccountError')
     readonly code: `service-accounts.${string}`;
 }> {}
 
+/** A service plugin's own actor's user id: stable for the plugin id, never a random service account's (`svc_<uuid>`). */
+export const pluginActorId = (pluginId: string) => `svc_plugin_${pluginId}`;
+
+/** A service plugin's own actor (`hostAccess`): its user, and since when it can't act (the plugin was uninstalled). */
+export interface PluginActor {
+    user: User;
+    disabledAt: number | null;
+}
+
 /** The account and key behind a live bearer token. */
 export interface ResolvedServiceKey {
     user: User;
@@ -76,6 +85,12 @@ export interface ServiceAccountsShape {
     resolve(token: string, ip?: string, now?: number): ResolvedServiceKey | undefined;
     /** Counts one request of a key; false once over its per-minute limit. */
     take(keyId: string, now?: number): boolean;
+    /** A service plugin's own actor (`hostAccess`), when it has one. */
+    pluginActor(pluginId: string): PluginActor | undefined;
+    /** Makes the plugin's actor, or restores it under the manifest's name now. */
+    ensurePluginActor(pluginId: string, name: string, createdBy: string): PluginActor;
+    /** Marks the plugin's actor unable to act; it stays the author of what it did. */
+    retirePluginActor(pluginId: string, now?: number): void;
 }
 
 export class Accounts extends Context.Service<Accounts, ServiceAccountsShape>()('socio/service-accounts/Accounts') {}
