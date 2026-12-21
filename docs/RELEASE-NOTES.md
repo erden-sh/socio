@@ -29,6 +29,15 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+## v0.69.0 (2026-12-21)
+
+This release lets plugins reach their allowed hosts again: since v0.68.3, every outbound request from a plugin was refused. A plugin can also now use its workspace's issues board as itself, and a catalog entry written for a newer Socio is skipped instead of stopping the app from starting.
+
+- Plugins can reach their allowed hosts again on every site (CB-28)
+- A plugin can read, file and triage issues on its workspace's board as itself
+- A catalog entry this build can't read is skipped instead of stopping the app
+- A plugin manifest can say which Socio it needs
+
 ### New
 
 - **A plugin can use its workspace's issues board as itself.** A service plugin's manifest may declare `hostAccess: { "issues": "read" | "write" | "triage" }`. The plugin then lists, reads, files, comments on and (with `triage`) changes the status, priority, labels and assignee of the issues on the workspace it is installed on, with its own identity token and proof over the internal address, and no setting, service key or OAuth connection. Its calls act as the plugin's own actor, a workspace user named after it that is never one of the admins or a person, so the board shows the plugin as the author; uninstalling keeps it as the author of what it did. Only the routes its level lists pass, rate-limited per plugin, and every write is a workspace audit line. The install page and the plugin's page show the level, and an update that adds or raises it waits for the admin's acknowledgment. `GET /api/issues` also takes `sort`, `limit` and `offset`, and a page of it answers `total` and `next`. See docs/PLUGINS.md, "Using the host's issues board".
@@ -37,13 +46,14 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 ### Fixed
 
 - **A catalog entry written for a newer Socio no longer stops the app from starting.** Every file catalog entry was checked strictly, so one field this build doesn't know (Factory 0.17.0's `hostAccess` on v0.68.5) refused the whole catalog, and the app exited at boot. Now that entry is skipped: the app starts, the catalog's other plugins are offered, and a plugin installed from that entry keeps running as it was installed. The **Plugins** page lists each skipped entry and why, and the log names it once at boot. A banned field still skips its entry; a catalog file that isn't JSON or has no `plugins` list still refuses to boot.
-
-- **Plugins can reach their allowed hosts again on every site (CB-28).** Since v0.68.2, the apps runtime read each plugin's allow list from its service's environment, which the Docker socket proxy hides, so after every provision and every minute it told the egress proxy the plugin's list was empty, and the egress proxy refused the plugin's real credentials as superseded: every outbound request from a plugin was denied, and a change that dropped a host didn't close the old credentials first. The socket proxy now passes the runtime a plugin service's allow list, decoded from its `HTTPS_PROXY` (the hosts only, never the credentials), and the runtime announces that. A plugin's own env may no longer set `HTTP_PROXY`, `HTTPS_PROXY` or `NO_PROXY`: the runtime sets them.
+- **Plugins can reach their allowed hosts again on every site (CB-28).** Since v0.68.3, the apps runtime read each plugin's allow list from its service's environment, which the Docker socket proxy hides, so after every provision and every minute it told the egress proxy the plugin's list was empty, and the egress proxy refused the plugin's real credentials as superseded: every outbound request from a plugin was denied, and a change that dropped a host didn't close the old credentials first. The socket proxy now passes the runtime a plugin service's allow list, decoded from its `HTTPS_PROXY` (the hosts only, never the credentials), and the runtime announces that. A plugin's own env may no longer set `HTTP_PROXY`, `HTTPS_PROXY` or `NO_PROXY`: the runtime sets them.
 
 ### Upgrading
 
 - **One migration, expand only:** `service_accounts` gets a `pluginId` column for the plugins' own actors. An older build during a deploy (or after a rollback) ignores it, and lists a plugin's actor among the service accounts, where an admin could make a key for it; this build hides it and refuses that.
-- **Plugin egress comes back with the apps image alone.** The apps runtime and the socket proxy ship in the same image, so deploying this release fixes it: at the next network repair (within a minute) the runtime announces each running plugin's real list, and its existing credentials work again. Plugins don't need to be set up again. A catalog entry whose service `env` sets `HTTP_PROXY`, `HTTPS_PROXY` or `NO_PROXY` is now refused at its next provision; none of the bundled plugins do.
+- **Plugin egress comes back with the apps image alone.** The apps runtime and the socket proxy ship in the same image, so deploying this release fixes it: at the next network repair (within a minute) the runtime announces each running plugin's real list, and its existing credentials work again. Plugins don't need to be set up again.
+- **Run this release before a catalog that uses its fields.** A build before 0.69.0 checks every catalog entry strictly and refuses to boot on a field it doesn't know, including `minSocio` and `hostAccess`, so update every site that reads a catalog to 0.69.0 before that catalog adds an entry with either one. From this release on, such an entry is skipped instead.
+- **A plugin's env may no longer set the proxy variables.** A catalog entry whose service `env` sets `HTTP_PROXY`, `HTTPS_PROXY` or `NO_PROXY` is now refused at its next provision, since the runtime sets them; none of the bundled plugins do. No new settings.
 
 ## v0.68.5 (2026-12-21)
 
