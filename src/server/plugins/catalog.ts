@@ -758,7 +758,7 @@ export function parseManifest(
     const row = value as unknown as Partial<PluginManifest> & {
         service?: Record<string, unknown>;
     };
-    if (!row.id || !PLUGIN_ID.test(row.id)) {
+    if (typeof row.id !== 'string' || !PLUGIN_ID.test(row.id)) {
         throw new Error(`${from} has a plugin id Socio cannot route.`);
     }
     for (const key of ['name', 'version', 'author', 'description'] as const) {
@@ -1132,7 +1132,7 @@ export function readCatalog(refs: readonly CatalogRef[], options: CatalogOptions
             const id = typeof raw?.id === 'string' && PLUGIN_ID.test(raw.id) ? raw.id : undefined;
             // Checked before the entry's own: listing a plugin this build
             // ships is the deployment's mistake whatever the entry says.
-            if (id && bundledPlugins[id]) {
+            if (id && Object.hasOwn(bundledPlugins, id)) {
                 throw new Error(`${ref.path} lists ${id}, which this build already ships. Use bundled:${id}.`);
             }
             const problem = { catalog: ref.path, entry: index + 1, ...(id ? { id } : {}) };

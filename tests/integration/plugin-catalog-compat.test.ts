@@ -232,6 +232,26 @@ it('still refuses to boot on a file entry for a plugin this build ships, even on
     }
 });
 
+it('takes only a plugin id string, and only a bundled id of this build as a clash', () => {
+    const path = catalogFile([
+        entry('constructor', { futureField: true }),
+        entry('valid'),
+        { ...entry('x'), id: ['social-strategy'] },
+        { ...entry('x'), id: ['other'] },
+    ]);
+    const { offers, problems } = readCatalog([{ kind: 'file', path }], { socioVersion: '0.69.0' });
+    expect([...offers.keys()]).toEqual(['valid']);
+    expect(problems.map(({ entry: at, id, kind }) => ({ at, id, kind }))).toEqual([
+        { at: 1, id: 'constructor', kind: 'invalid' },
+        { at: 3, id: undefined, kind: 'invalid' },
+        { at: 4, id: undefined, kind: 'invalid' },
+    ]);
+    expect(problems[1]!.reason).toMatch(/plugin id Socio cannot route/);
+    // A name on Object.prototype is an ordinary id, offered when it parses.
+    const own = catalogFile([entry('constructor')]);
+    expect([...loadCatalog([{ kind: 'file', path: own }]).keys()]).toEqual(['constructor']);
+});
+
 it('keeps every problem reason short, whatever its kind', () => {
     const dir = join(mkdtempSync(join(tmpdir(), 'cb-catalog-compat-')), 'd'.repeat(200), 'e'.repeat(200));
     mkdirSync(dir, { recursive: true });
