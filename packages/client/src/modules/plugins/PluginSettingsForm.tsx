@@ -62,8 +62,13 @@ const same = (a: Config, b: Config) => {
  * as it is saved now. An invalid value is never sent; the other settings
  * still save.
  */
-export function validPart(fields: Record<string, PluginConfigField>, typed: Config, saved: Config): Config {
-    const errors = configErrors(fields, typed);
+export function validPart(
+    fields: Record<string, PluginConfigField>,
+    typed: Config,
+    saved: Config,
+    derived: Config = {},
+): Config {
+    const errors = configErrors(fields, typed, derived);
     const next: Config = {};
     for (const key of Object.keys(fields)) {
         const value = errors[key] ? saved[key] : typed[key];
@@ -120,13 +125,14 @@ export function PluginSettingsForm({
     latestT.current = t;
     const errorText = useErrorText(['plugins']);
     const fields = plugin.configFields ?? {};
+    const derived = plugin.configDerived ?? {};
     const initial = plugin.config ?? {};
     const [values, setValues] = useState<Config>(initial);
     // Fields whose errors show: those left or changed. A saved value that
     // doesn't fit (a setting a newer version typed differently, a required
     // one not set yet) shows its error at once.
     const [touched, setTouched] = useState<Set<string>>(
-        () => new Set(Object.keys(configErrors(fields, storedConfig(initial)))),
+        () => new Set(Object.keys(configErrors(fields, storedConfig(initial), derived))),
     );
     const [status, setStatus] = useState<SaveStatus>('idle');
     const [error, setError] = useState('');
@@ -150,6 +156,8 @@ export function PluginSettingsForm({
     const form = useRef<HTMLDivElement>(null);
     const fieldsRef = useRef(fields);
     fieldsRef.current = fields;
+    const derivedRef = useRef(derived);
+    derivedRef.current = derived;
     const onSaveRef = useRef(onSave);
     onSaveRef.current = onSave;
     const onApplyRef = useRef(onApply);
@@ -247,7 +255,7 @@ export function PluginSettingsForm({
         // The values as they are now: typing after this is its own save.
         const draft = storedConfig(valuesRef.current);
         return enqueue(() => {
-            const next = validPart(fieldsRef.current, draft, saved.current);
+            const next = validPart(fieldsRef.current, draft, saved.current, derivedRef.current);
             if (same(next, saved.current)) {
                 return undefined;
             }
@@ -349,7 +357,7 @@ export function PluginSettingsForm({
         return () => window.removeEventListener('pagehide', onHide);
     }, []);
 
-    const errors = configErrors(fields, storedConfig(values));
+    const errors = configErrors(fields, storedConfig(values), derived);
     const canUndo = history.index > 0;
     const canRedo = history.index < history.entries.length - 1;
     return (
@@ -402,6 +410,7 @@ export function PluginSettingsForm({
                     key={key}
                     name={key}
                     field={field}
+                    derived={Object.hasOwn(derived, key) ? derived[key] : undefined}
                     value={values[key] ?? ''}
                     disabled={stepping > 0}
                     error={touched.has(key) ? errors[key] : undefined}
@@ -449,6 +458,7 @@ export function ApplyNote({ status, onApply }: { status: ApplyStatus; onApply?: 
 export function SettingField({
     name,
     field,
+    derived,
     value,
     error,
     disabled,
@@ -457,6 +467,8 @@ export function SettingField({
 }: {
     name: string;
     field: PluginConfigField;
+    /** A `defaultFrom` setting's value with nothing saved, shown as its default. */
+    derived?: string;
     value: string;
     error?: string;
     disabled?: boolean;
@@ -466,6 +478,8 @@ export function SettingField({
     const { t } = useTranslation(['plugins.settings']);
     const id = useId();
     const type = configType(field);
+    // What an empty field means: the fixed default, else the derived origin.
+    const fallback = field.default || derived || '';
     const help = `${id}-help`;
     const errorId = `${id}-error`;
     const described = error ? `${help} ${errorId}` : help;
@@ -541,7 +555,7 @@ export function SettingField({
                 spellCheck={type === 'string' ? undefined : false}
                 autoComplete="off"
                 value={value}
-                placeholder={field.default ?? (type === 'cron' ? '0 9 * * 1-5' : type === 'url' ? 'https://' : '')}
+                placeholder={fallback || (type === 'cron' ? '0 9 * * 1-5' : type === 'url' ? 'https://' : '')}
                 onChange={(event) => onChange(event.target.value)}
                 onBlur={onBlur}
             />
@@ -565,18 +579,18 @@ export function SettingField({
             {input}
             <p id={help} className={cn('text-muted-foreground', type === 'boolean' && 'col-span-2')}>
                 {field.description}
-                {field.default ? (
+                {fallback ? (
                     <>
                         {' '}
                         <Trans
                             t={t}
                             i18nKey="plugins.settings:field.default"
-                            values={{ value: field.default }}
+                            values={{ value: fallback }}
                             components={{ code: <code className="text-xs" /> }}
                         />
                     </>
                 ) : null}
-                {field.required && !field.default ? ` ${t('plugins.settings:field.required')}` : null}
+                {field.required && !fallback ? ` ${t('plugins.settings:field.required')}` : null}
             </p>
             {error && (
                 <p

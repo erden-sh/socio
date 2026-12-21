@@ -1,3 +1,4 @@
+import type { PluginOrigins } from './plugin-config.js';
 import {
     PLUGIN_DEFAULT_CPUS,
     PLUGIN_DEFAULT_MEMORY_MB,
@@ -108,13 +109,16 @@ const volumeShape = (volume: PluginVolume) =>
 /**
  * What `next` adds over `installed`, with `config` the install's stored
  * settings (for the hosts `fromConfig` egress resolves to), and the stored
- * settings the update deletes. Pure, so the server, the web and mobile
- * clients agree on it.
+ * settings the update deletes. `origins` are the ones a `defaultFrom`
+ * setting derives from, the same for both versions, so a derived host the
+ * installed version already reaches is no addition. Pure, so the server,
+ * the web and mobile clients agree on it.
  */
 export function pluginUpdateDiff(
     installed: PluginManifest,
     next: PluginManifest,
     config: Readonly<Record<string, string>>,
+    origins?: PluginOrigins,
 ): { additions: PluginUpdateAddition[]; removedSettings: string[] } {
     const additions: PluginUpdateAddition[] = [];
     const seen = new Set<string>();
@@ -128,8 +132,8 @@ export function pluginUpdateDiff(
     const kept = Object.fromEntries(Object.entries(config).filter(([key]) => Object.hasOwn(nextFields, key)));
 
     // Egress: the hosts the runtime would get, before and after.
-    const before = resolvePluginEgress(installed.service?.egress, installed.config, config);
-    const after = resolvePluginEgress(next.service?.egress, next.config, kept);
+    const before = resolvePluginEgress(installed.service?.egress, installed.config, config, origins);
+    const after = resolvePluginEgress(next.service?.egress, next.config, kept, origins);
     const reached = new Set(before.hosts.map(egressKey));
     for (const host of after.hosts) {
         if (!reached.has(egressKey(host))) {

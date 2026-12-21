@@ -3,10 +3,15 @@ import { describe, expect, it } from 'vitest';
 import {
     configErrors,
     configValueError,
+    derivedConfig,
+    effectivePluginConfig,
     pluginConfigFieldError,
+    pluginOrigins,
     validCron,
     type PluginConfigField,
 } from '@socio/shared/plugins/plugin-config';
+
+import { parseManifest } from '../src/server/plugins/catalog.js';
 
 const field = (patch: Partial<PluginConfigField> = {}): PluginConfigField => ({ description: 'A setting.', ...patch });
 
@@ -133,9 +138,125 @@ describe('typed plugin settings (CB-395)', () => {
             [{ description: 'x', pattern: '(' }, /not a valid regular expression/],
             [{ description: 'x', type: 'boolean', default: 'yes' }, /default does not fit/],
             [{ description: 'x', type: 'enum', options: ['a'], default: 'b' }, /default does not fit/],
+            [{ description: 'x', type: 'url', defaultFrom: 'requestHost' }, /defaultFrom must be one of/],
+            [{ description: 'x', type: 'url', defaultFrom: 1 }, /defaultFrom must be one of/],
+            [{ description: 'x', defaultFrom: 'siteOrigin' }, /defaultFrom is for a url only/],
+            [{ description: 'x', type: 'string', defaultFrom: 'pluginOrigin' }, /url only/],
         ];
         for (const [entry, message] of bad) {
             expect(pluginConfigFieldError(entry), JSON.stringify(entry)).toMatch(message);
         }
+    });
+
+    it('takes defaultFrom on a url setting, and the catalog checks it', () => {
+        expect(
+            pluginConfigFieldError({
+                description: 'x',
+                type: 'url',
+                defaultFrom: 'pluginOrigin',
+            }),
+        ).toBeUndefined();
+        expect(
+            pluginConfigFieldError({
+                description: 'x',
+                type: 'url',
+                defaultFrom: 'siteOrigin',
+                required: true,
+            }),
+        ).toBeUndefined();
+        // The fixed default stays a string, beside it.
+        expect(
+            pluginConfigFieldError({
+                description: 'x',
+                type: 'url',
+                defaultFrom: 'siteOrigin',
+                default: 'https://fixed.example.com',
+            }),
+        ).toBeUndefined();
+        const manifest = (config: Record<string, unknown>) => ({
+            id: 'factory',
+            name: 'Factory',
+            version: '1.0.0',
+            author: 'Socio tests',
+            description: 'Factory',
+            display: 'tab',
+            permissions: [],
+            config,
+            service: {
+                image: `company-brain-plugin-factory@sha256:${'a'.repeat(64)}`,
+                port: 8080,
+            },
+        });
+        const parsed = parseManifest(
+            manifest({
+                PUBLIC_URL: {
+                    description: 'x',
+                    type: 'url',
+                    defaultFrom: 'pluginOrigin',
+                },
+            }),
+            'catalog',
+        );
+        expect(parsed.config?.PUBLIC_URL?.defaultFrom).toBe('pluginOrigin');
+        expect(() =>
+            parseManifest(manifest({ NAME: { description: 'x', defaultFrom: 'siteOrigin' } }), 'catalog'),
+        ).toThrow(/config NAME: defaultFrom is for a url only/);
+        expect(() =>
+            parseManifest(
+                manifest({
+                    URL: { description: 'x', type: 'url', defaultFrom: 'host' },
+                }),
+                'catalog',
+            ),
+        ).toThrow(/config URL: defaultFrom must be one of pluginOrigin, siteOrigin/);
+        // Bounded, so the derived origins always fit in PLUGIN_CONFIG.
+        const url = { description: 'x', type: 'url', defaultFrom: 'siteOrigin' };
+        expect(() => parseManifest(manifest({ ['K'.repeat(65)]: url }), 'catalog')).toThrow(/at most 64 characters/);
+        expect(() => parseManifest(manifest({ A: url, B: url, C: url, D: url }), 'catalog')).not.toThrow();
+        expect(() => parseManifest(manifest({ A: url, B: url, C: url, D: url, E: url }), 'catalog')).toThrow(
+            /at most 4 settings may declare defaultFrom/,
+        );
+    });
+
+    it('treats a required defaultFrom setting as set when its origin is known', () => {
+        const site = field({
+            type: 'url',
+            required: true,
+            defaultFrom: 'siteOrigin',
+        });
+        expect(configValueError(site, '')).toBe('This setting is required.');
+        expect(configValueError(site, '', 'https://brain.example')).toBeUndefined();
+        expect(configErrors({ SITE: site }, {})).toEqual({
+            SITE: 'This setting is required.',
+        });
+        expect(configErrors({ SITE: site }, {}, { SITE: 'https://brain.example' })).toEqual({});
+    });
+
+    it('derives values from normalized origins, after the saved value and the fixed default', () => {
+        const origins = pluginOrigins({
+            pluginOrigin: 'https://factory.apps.example/ignored/path',
+            siteOrigin: 'not a url',
+        });
+        expect(origins).toEqual({ pluginOrigin: 'https://factory.apps.example' });
+        const fields = {
+            PUBLIC_URL: field({ type: 'url', defaultFrom: 'pluginOrigin' }),
+            SITE_URL: field({ type: 'url', defaultFrom: 'siteOrigin' }),
+            FIXED: field({
+                type: 'url',
+                defaultFrom: 'pluginOrigin',
+                default: 'https://fixed.example.com',
+            }),
+            PLAIN: field({ default: 'plain' }),
+        };
+        // A fixed default comes first: nothing is derived for FIXED.
+        expect(derivedConfig(fields, origins)).toEqual({ PUBLIC_URL: 'https://factory.apps.example' });
+        // Only derived origins are filled in; a fixed default stays the plugin's, as for any setting.
+        expect(effectivePluginConfig(fields, {}, origins)).toEqual({ PUBLIC_URL: 'https://factory.apps.example' });
+        expect(effectivePluginConfig(fields, { PUBLIC_URL: 'https://mine.example.com', OTHER: 'x' }, origins)).toEqual({
+            PUBLIC_URL: 'https://mine.example.com',
+            OTHER: 'x',
+        });
+        // An origin longer than any DNS name allows is never derived.
+        expect(pluginOrigins({ siteOrigin: `https://${'a'.repeat(300)}.example` })).toEqual({});
     });
 });

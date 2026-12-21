@@ -98,6 +98,7 @@ function routes(role: 'admin' | 'member', backups?: PluginBackupsHost) {
         status: async () => ({ running: 1, state: 'running' }),
         origin: () => '',
         egress: () => ({ hosts: [], settings: [] }),
+        derivedConfig: () => ({}),
         catalogUpdate: () => undefined,
         updateReview: () => undefined,
         backups,

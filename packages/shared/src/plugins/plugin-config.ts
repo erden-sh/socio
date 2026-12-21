@@ -9,6 +9,20 @@
 export const PLUGIN_CONFIG_TYPES = ['string', 'boolean', 'number', 'integer', 'enum', 'cron', 'url'] as const;
 export type PluginConfigType = (typeof PLUGIN_CONFIG_TYPES)[number];
 
+/**
+ * The origins Socio itself knows, which a `url` setting may default to
+ * (`defaultFrom`): `pluginOrigin` is the plugin's own public app origin
+ * (`<scheme>://<APPS_LABEL_PREFIX><plugin>.<APPS_HOST><:port>`, with the
+ * scheme and port of `APP_ORIGIN`: foundation's `appOrigin`), and
+ * `siteOrigin` is the host site's (`APP_ORIGIN`). Both come from Socio's configuration, never from a
+ * request's headers.
+ */
+export const PLUGIN_CONFIG_DEFAULT_FROM = ['pluginOrigin', 'siteOrigin'] as const;
+export type PluginConfigDefaultFrom = (typeof PLUGIN_CONFIG_DEFAULT_FROM)[number];
+
+/** The origins a `defaultFrom` setting derives from; a missing one is unknown here. */
+export type PluginOrigins = Partial<Record<PluginConfigDefaultFrom, string>>;
+
 export interface PluginConfigField {
     description: string;
     default?: string;
@@ -23,10 +37,121 @@ export interface PluginConfigField {
     max?: number;
     /** A regular expression a `string` must match in full. */
     pattern?: string;
+    /**
+     * A `url` setting only: with nothing saved and no `default`, the value
+     * is this origin Socio knows (`PluginOrigins`), so no admin has to type
+     * it. The plugin reads it in `PLUGIN_CONFIG` as if it had been saved.
+     */
+    defaultFrom?: PluginConfigDefaultFrom;
 }
 
 /** The most characters a value may have. */
 export const PLUGIN_CONFIG_VALUE_MAX = 2000;
+
+/** The most characters the saved settings may have as JSON, as before `defaultFrom`. */
+export const PLUGIN_CONFIG_SAVED_MAX = 2000;
+
+/**
+ * The most characters `PLUGIN_CONFIG` may have with the derived origins.
+ * The saved part stays within `PLUGIN_CONFIG_SAVED_MAX`, and the derived
+ * part within `PLUGIN_CONFIG_DEFAULT_FROM_FIELDS` × (key + origin + quotes),
+ * so a configuration that was valid stays valid. The socket proxy takes an
+ * env entry of up to 4100 characters.
+ */
+export const PLUGIN_CONFIG_ENV_MAX = 4000;
+
+/** The most `defaultFrom` settings a manifest may declare, and the longest name one may have. */
+export const PLUGIN_CONFIG_DEFAULT_FROM_FIELDS = 4;
+export const PLUGIN_CONFIG_DEFAULT_FROM_KEY_MAX = 64;
+
+/** The longest origin a setting derives (a DNS name is at most 253 characters). */
+export const PLUGIN_ORIGIN_MAX = 300;
+
+/**
+ * `value` as an origin (`https://host[:port]`), or undefined when it isn't
+ * an http or https URL. Socio's configured origins pass through here, so a
+ * stray path or trailing slash never reaches a plugin.
+ */
+export function originOf(value: string | undefined): string | undefined {
+    if (typeof value !== 'string' || value.trim() === '' || value.length > PLUGIN_CONFIG_VALUE_MAX) {
+        return undefined;
+    }
+    try {
+        const url = new URL(value.trim());
+        return (url.protocol === 'https:' || url.protocol === 'http:') &&
+            url.hostname &&
+            url.origin.length <= PLUGIN_ORIGIN_MAX
+            ? url.origin
+            : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+/** The origins as `defaultFrom` uses them: each one normalized, an unusable or blank one left out. */
+export function pluginOrigins(given: PluginOrigins | undefined): PluginOrigins {
+    const origins: PluginOrigins = {};
+    for (const key of PLUGIN_CONFIG_DEFAULT_FROM) {
+        const origin = originOf(given?.[key]);
+        if (origin) {
+            origins[key] = origin;
+        }
+    }
+    return origins;
+}
+
+/** The value a `defaultFrom` field derives from `origins`; '' when it has none or the origin is unknown. */
+export function derivedConfigValue(
+    field: Pick<PluginConfigField, 'defaultFrom' | 'type'> | undefined,
+    origins: PluginOrigins | undefined,
+): string {
+    if (!field?.defaultFrom || configType(field) !== 'url') {
+        return '';
+    }
+    return originOf(origins?.[field.defaultFrom]) ?? '';
+}
+
+/** Each `defaultFrom` field's derived value, by key, when its origin is known and it has no fixed `default`. */
+export function derivedConfig(
+    fields: Readonly<Record<string, PluginConfigField>> | undefined,
+    origins: PluginOrigins | undefined,
+): Record<string, string> {
+    const derived: Record<string, string> = {};
+    for (const [key, field] of Object.entries(fields ?? {})) {
+        const value = field.default ? '' : derivedConfigValue(field, origins);
+        if (value !== '') {
+            derived[key] = value;
+        }
+    }
+    return derived;
+}
+
+/**
+ * The settings a plugin reads (`PLUGIN_CONFIG`, a bundled plugin's
+ * `config()`): the saved ones, and each `defaultFrom` field's derived
+ * origin when nothing is saved and it has no fixed `default`, so the plugin
+ * reads a derived origin the same way as a saved one. Other unsaved fields
+ * (a fixed default included) stay out, as before: the plugin applies its
+ * own defaults.
+ */
+export function effectivePluginConfig(
+    fields: Readonly<Record<string, PluginConfigField>> | undefined,
+    config: Readonly<Record<string, string>>,
+    origins: PluginOrigins | undefined,
+): Record<string, string> {
+    const effective: Record<string, string> = { ...config };
+    for (const [key, field] of Object.entries(fields ?? {})) {
+        const saved = Object.hasOwn(config, key) ? (config[key] ?? '') : '';
+        if (!field.defaultFrom || field.default || saved.trim() !== '') {
+            continue;
+        }
+        const value = derivedConfigValue(field, origins);
+        if (value !== '') {
+            effective[key] = value;
+        }
+    }
+    return effective;
+}
 
 export const configType = (field: Pick<PluginConfigField, 'type'>): PluginConfigType => field.type ?? 'string';
 
@@ -110,14 +235,17 @@ const NUMBER = /^-?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?$/;
  * Why `value` doesn't fit `field`, in a sentence, or undefined when it
  * does. `value` is what is stored: trimmed, and empty when unset (the plugin
  * then uses its default). The settings form shows this under the field and
- * the server refuses a save with it.
+ * the server refuses a save with it. `derived` is what a `defaultFrom`
+ * setting has with nothing saved (`derivedConfigValue`): a required one is
+ * satisfied by it.
  */
-export function configValueError(field: PluginConfigField, value: string): string | undefined {
+export function configValueError(field: PluginConfigField, value: string, derived = ''): string | undefined {
     if (value.length > PLUGIN_CONFIG_VALUE_MAX) {
         return `Use at most ${PLUGIN_CONFIG_VALUE_MAX} characters.`;
     }
     if (value === '') {
-        return field.required && !field.default ? 'This setting is required.' : undefined;
+        // A `defaultFrom` setting is set by its origin when that is known (`derived`).
+        return field.required && !field.default && derived === '' ? 'This setting is required.' : undefined;
     }
     switch (configType(field)) {
         case 'boolean':
@@ -168,11 +296,19 @@ function fullMatch(pattern: string, value: string) {
     }
 }
 
-/** Each setting's error, by key, for a whole config; empty when all fit. */
-export function configErrors(fields: Record<string, PluginConfigField>, config: Record<string, string>) {
+/** Each setting's error, by key, for a whole config; empty when all fit. `derived` as `derivedConfig` gives it. */
+export function configErrors(
+    fields: Record<string, PluginConfigField>,
+    config: Record<string, string>,
+    derived: Readonly<Record<string, string>> = {},
+) {
     const errors: Record<string, string> = {};
     for (const [key, field] of Object.entries(fields)) {
-        const problem = configValueError(field, config[key] ?? '');
+        const problem = configValueError(
+            field,
+            config[key] ?? '',
+            Object.hasOwn(derived, key) ? (derived[key] ?? '') : '',
+        );
         if (problem) {
             errors[key] = problem;
         }
@@ -229,6 +365,14 @@ export function pluginConfigFieldError(field: Record<string, unknown>): string |
     }
     if (typeof field.min === 'number' && typeof field.max === 'number' && field.min > field.max) {
         return 'min is above max.';
+    }
+    if (field.defaultFrom !== undefined) {
+        if (!(PLUGIN_CONFIG_DEFAULT_FROM as readonly unknown[]).includes(field.defaultFrom)) {
+            return `defaultFrom must be one of ${PLUGIN_CONFIG_DEFAULT_FROM.join(', ')}.`;
+        }
+        if (type !== 'url') {
+            return 'defaultFrom is for a url only.';
+        }
     }
     if (field.pattern !== undefined) {
         if (type !== 'string') {

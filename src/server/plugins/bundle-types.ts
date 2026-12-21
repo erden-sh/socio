@@ -23,7 +23,10 @@ export interface PluginContext {
     db: DatabaseSync;
     /** The plugin's id. */
     id: string;
-    /** The install's settings (manifest `config`), as the admin saved them. */
+    /**
+     * The install's settings (manifest `config`), as the admin saved them,
+     * with each `defaultFrom` one's origin when none is saved.
+     */
     config: () => Record<string, string>;
     /** People who can sign in now, for names and roles. */
     users: () => User[];
