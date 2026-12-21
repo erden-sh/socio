@@ -252,6 +252,22 @@ it('takes only a plugin id string, and only a bundled id of this build as a clas
     expect([...loadCatalog([{ kind: 'file', path: own }]).keys()]).toEqual(['constructor']);
 });
 
+it('treats a plugin id named like an Object property as a third-party plugin everywhere', async () => {
+    const db = testDatabase();
+    cleanup.push(() => db.close());
+    const engine = new MemoryDocker();
+    const path = catalogFile([entry('constructor')]);
+    const before = service(db, engine, path, []);
+    await before.install('constructor');
+    expect(before.get('constructor')?.mode).toBe('service');
+    // The catalog moves the same digest to another repository: the install follows it.
+    const moved = `company-brain-plugin-moved@sha256:${'cd'.repeat(32)}`;
+    writeFileSync(path, JSON.stringify({ plugins: [entry('constructor', { service: { image: moved, port: 8080 } })] }));
+    const after = service(db, engine, path, []);
+    await after.reconcileAll();
+    expect(after.get('constructor')?.manifest.service?.image).toBe(moved);
+});
+
 it('keeps every problem reason short, whatever its kind', () => {
     const dir = join(mkdtempSync(join(tmpdir(), 'cb-catalog-compat-')), 'd'.repeat(200), 'e'.repeat(200));
     mkdirSync(dir, { recursive: true });
