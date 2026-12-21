@@ -311,6 +311,7 @@ const REMOVALS: Record<string, string> = {
     'src/server/backup/rename-user.ts':
         'a user rename’s prior file copies after its commit, its own partial copies on failure, and the derived analytics file (CB-338)',
     'src/server/healthcheck.ts': 'stall captures past the newest five, and their placeholders (CB-318)',
+    'src/server/runtime/hung-watchdog.ts': 'hung reports past the newest five (the hung watchdog)',
     'src/server/storage/local-store.ts': 'temp files, and stray copies of objects kept in the other store',
     'src/server/dataspace/space.ts':
         'a half-written dataset export; an append body once staged, and what interrupted analytical appends left, an hour on (CB-369)',
