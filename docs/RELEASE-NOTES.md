@@ -29,7 +29,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
-### Summary
+## v0.68.3 (2026-12-20)
 
 This release fixes off-site backups and restores of large databases, which timed out once a database grew past what an upload could send in 30 seconds. A plugin can also no longer open new connections to a host that was removed from its allowed list.
 
