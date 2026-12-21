@@ -298,7 +298,7 @@ export interface PluginNetworkInfo {
 }
 
 export interface ProxyPolicy {
-    pins: ReadonlyMap<string, string>;
+    pins: ImagePins;
     /** `SOCKET_PROXY_PLUGIN_CONSTRAINTS`, canonical. Empty or unset: no `Placement` allowed. */
     constraints?: readonly string[];
     /** Swarm service names whose update may only add or remove plugin networks. */
@@ -647,10 +647,9 @@ function containerErrors(value: unknown, pluginId: string, policy: ProxyPolicy, 
         errors.push(`${extra[0]} Privileged, CapAdd, devices, host PID or IPC, and bind mounts are refused.`);
     }
     const image = spec.Image;
-    const expected = policy.pins.get(pluginId);
     if (typeof image !== 'string' || !PINNED_IMAGE.test(image)) {
         errors.push('The image must be name@sha256:<64 hex digits>.');
-    } else if (!expected || image !== expected) {
+    } else if (!imagePinned(policy.pins, pluginId, image)) {
         errors.push('The image is not the digest pinned for this plugin.');
     }
     if (spec.User !== '1000:1000') {
@@ -1500,7 +1499,7 @@ function infraUpdateCheck(current: unknown, next: unknown, policy: ProxyPolicy) 
     return errors;
 }
 
-export function imagePullError(query: URLSearchParams, pins: ReadonlyMap<string, string>, bodyLength: number) {
+export function imagePullError(query: URLSearchParams, pins: ImagePins, bodyLength: number) {
     if (bodyLength > 0) {
         return 'Loading an image from a request body is not allowed.';
     }
@@ -1509,7 +1508,7 @@ export function imagePullError(query: URLSearchParams, pins: ReadonlyMap<string,
         return 'Only a digest pull (fromImage=name@sha256:…) is allowed.';
     }
     const from = query.get('fromImage') ?? '';
-    if (!PINNED_IMAGE.test(from) || ![...pins.values()].includes(from)) {
+    if (!PINNED_IMAGE.test(from) || ![...pins.values()].some((set) => set.has(from))) {
         return 'fromImage must be a digest in SOCKET_PROXY_IMAGE_PINS.';
     }
     return undefined;
@@ -1546,8 +1545,23 @@ export function parsePluginConstraints(raw: string | undefined) {
     return out;
 }
 
-export function parseImagePins(raw: string | undefined) {
-    const pins = new Map<string, string>();
+/**
+ * The digests the operator lets each plugin run, by plugin id: a set, since
+ * an installed version and the catalog's newer one both run while an admin
+ * has not tapped **Update** yet (the install keeps serving, the update can
+ * go ahead). A digest on no list never runs.
+ */
+export type ImagePins = ReadonlyMap<string, ReadonlySet<string>>;
+
+/**
+ * `SOCKET_PROXY_IMAGE_PINS` (and `APPS_RUNTIME_IMAGE_PINS`), comma-separated
+ * `<plugin id>=<name>@sha256:<64 hex>` entries. An id may repeat: its
+ * entries add up, such as the installed digest and the catalog's. (A
+ * runtime before sets keeps the last entry of an id, so list the catalog's
+ * last.)
+ */
+export function parseImagePins(raw: string | undefined): ImagePins {
+    const pins = new Map<string, Set<string>>();
     const text = raw?.trim();
     if (!text) {
         return pins;
@@ -1559,9 +1573,16 @@ export function parseImagePins(raw: string | undefined) {
         if (eq < 1 || !PLUGIN_ID.test(id) || !PINNED_IMAGE.test(image)) {
             throw new Error('SOCKET_PROXY_IMAGE_PINS entries are <plugin id>=<name>@sha256:<64 hex>.');
         }
-        pins.set(id, image);
+        const set = pins.get(id) ?? new Set<string>();
+        set.add(image);
+        pins.set(id, set);
     }
     return pins;
+}
+
+/** Whether `image` is one of the digests pinned for `id`. */
+export function imagePinned(pins: ImagePins | undefined, id: string, image: string) {
+    return pins?.get(id)?.has(image) === true;
 }
 
 const QUERY_KEYS: Record<ProxyRoute, readonly string[]> = {
@@ -1709,7 +1730,7 @@ export interface SocketProxyOptions {
     listenPort: number;
     /** A unix socket path, or `http://host:port` in tests. */
     upstream: string;
-    pins: ReadonlyMap<string, string>;
+    pins: ImagePins;
     /** `SOCKET_PROXY_PLUGIN_CONSTRAINTS`, canonical. Empty or unset: plugin services carry no placement. */
     constraints?: readonly string[];
     infra: ReadonlySet<string>;

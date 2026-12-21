@@ -27,6 +27,7 @@ import {
     matchProxyRoute,
     networkCreateErrors,
     normalizeDockerPath,
+    parseImagePins,
     parseSecretNames,
     pluginServiceErrors,
     secretLookupName,
@@ -39,7 +40,7 @@ import { socialStrategyManifest } from '../src/server/plugins/planner/manifest.j
 
 const DIGEST = 'ab'.repeat(32);
 const IMAGE = `company-brain-plugin-social-strategy@sha256:${DIGEST}`;
-const PINS = new Map([['social-strategy', IMAGE]]);
+const PINS = new Map([['social-strategy', new Set([IMAGE])]]);
 
 it('scales an inspected Docker spec without allowing other field changes', async () => {
     const generated = service();
@@ -426,6 +427,35 @@ it('refuses an infra update that changes anything but a plugin network', () => {
             0,
         ),
     ).toMatch(/digest/);
+});
+
+it('pins several digests for one plugin, the installed and the catalog’s, and refuses any other', () => {
+    const installed = IMAGE;
+    const catalog = `company-brain-plugin-social-strategy@sha256:${'cd'.repeat(32)}`;
+    const never = `company-brain-plugin-social-strategy@sha256:${'ef'.repeat(32)}`;
+    // A repeated id adds up; the same entry twice is one.
+    const pins = parseImagePins(
+        `social-strategy=${installed}, other=company-brain-plugin-other@sha256:${'12'.repeat(32)},social-strategy=${catalog},social-strategy=${catalog}`,
+    );
+    expect([...pins.get('social-strategy')!]).toEqual([installed, catalog]);
+    expect([...pins.get('other')!]).toHaveLength(1);
+    expect(() => parseImagePins(`social-strategy=${installed},social-strategy=company-brain-plugin-x:latest`)).toThrow(
+        /SOCKET_PROXY_IMAGE_PINS entries/,
+    );
+    const several = { ...policy(), pins };
+    for (const image of [installed, catalog]) {
+        const body = service();
+        body.TaskTemplate.ContainerSpec.Image = image;
+        expect(pluginServiceErrors(body, several)).toEqual([]);
+        expect(imagePullError(new URLSearchParams({ fromImage: image }), pins, 0)).toBeUndefined();
+    }
+    // A digest on no list never runs, and another plugin's pin isn't this one's.
+    for (const image of [never, `company-brain-plugin-other@sha256:${'12'.repeat(32)}`]) {
+        const body = service();
+        body.TaskTemplate.ContainerSpec.Image = image;
+        expect(pluginServiceErrors(body, several).join(' ')).toMatch(/not the digest pinned for this plugin/);
+    }
+    expect(imagePullError(new URLSearchParams({ fromImage: never }), pins, 0)).toMatch(/SOCKET_PROXY_IMAGE_PINS/);
 });
 
 it('does not forward a dangerous service create, and does forward a checked one', async () => {
@@ -1409,8 +1439,8 @@ describe('plugin volumes are matched exactly, not by prefix (foo vs foo-bar)', (
     function fooPolicy(claims?: ProxyPolicy['volumeClaims']): ProxyPolicy {
         return {
             pins: new Map([
-                ['foo', FOO_IMAGE],
-                ['foo-bar', FOO_BAR_IMAGE],
+                ['foo', new Set([FOO_IMAGE])],
+                ['foo-bar', new Set([FOO_BAR_IMAGE])],
             ]),
             infra: new Set(),
             network: (target) =>

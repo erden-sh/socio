@@ -32,7 +32,7 @@ import { socialStrategyManifest } from '../src/server/plugins/planner/manifest.j
 const SECRET = 'runtime-secret-runtime-secret-32';
 const TOKEN = (n: number) => `cbpi_${String(n).padStart(43, 'A')}`;
 const IMAGE = `company-brain-plugin-social-strategy@sha256:${'ab'.repeat(32)}`;
-const PINS = new Map([['social-strategy', IMAGE]]);
+const PINS = new Map([['social-strategy', new Set([IMAGE])]]);
 const LEGACY = 'company_brain_plugin_service_token';
 
 const cleanup: Array<() => unknown> = [];
