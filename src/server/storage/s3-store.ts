@@ -47,7 +47,7 @@ const etagOf = (value: string | null | undefined) => (value ? value.replace(/^"|
  * Objects in a bucket of any S3-compatible store (CB-54; SeaweedFS's S3
  * gateway in the bundled stack), over `fetch` with in-house SigV4, path-style
  * or virtual-hosted. Every request has a
- * timeout; network errors and 5xx answers are retried with backoff (PUTs
+ * timeout, longer for a large body; network errors and 5xx answers are retried with backoff (PUTs
  * too: they write the same sealed bytes to the same key). The payload hash
  * is the body's real SHA-256, so the server checks integrity as well.
  * Requests carry no metadata headers and no content types but
@@ -95,6 +95,11 @@ export class S3ObjectStore implements S3ObjectStoreShape {
         const file = body instanceof Uint8Array ? undefined : body;
         const length = file ? file.size : (body as Uint8Array).length;
         const bodyHash = file ? file.hash : length ? sha256Hex(body as Uint8Array) : EMPTY_HASH;
+        // A fixed limit cut off a 430 MB snapshot on a 13 MB/s uplink: it was
+        // retried and failed the whole off-site copy. A body adds its send time.
+        const timeoutMs =
+            (this.options.timeoutMs ?? 30_000) +
+            Math.ceil((length / (this.options.minBytesPerSecond ?? 1024 * 1024)) * 1000);
         let failure = 'no answer';
         for (let attempt = 0; attempt <= retries; attempt++) {
             if (attempt) {
@@ -127,7 +132,7 @@ export class S3ObjectStore implements S3ObjectStoreShape {
                           ? (body as Uint8Array<ArrayBuffer>)
                           : undefined,
                     ...(stream ? { duplex: 'half' } : {}),
-                    signal: AbortSignal.timeout(this.options.timeoutMs ?? 30_000),
+                    signal: AbortSignal.timeout(timeoutMs),
                 } as RequestInit);
                 if (response.status < 500) {
                     return response;

@@ -223,6 +223,34 @@ describe('S3 object store', () => {
         expect(signals[0]!.reason).toMatchObject({ name: 'TimeoutError' });
     });
 
+    it('gives a PUT time for its body, at the slowest upload it waits for', async () => {
+        fake = await startFakeS3();
+        // Answers once the body is read, after `delay` ms: a slow uplink.
+        const slow =
+            (delay: number): typeof fetch =>
+            (_url, init) =>
+                new Promise((resolve, reject) => {
+                    const signal = init!.signal!;
+                    const timer = setTimeout(() => resolve(new Response(null, { status: 200 })), delay);
+                    signal.addEventListener(
+                        'abort',
+                        () => {
+                            clearTimeout(timer);
+                            reject(signal.reason);
+                        },
+                        { once: true },
+                    );
+                });
+        const body = new Uint8Array(1000);
+        // 50 ms base, 1000 bytes at 10 kB/s: 150 ms in all, so 120 ms is in time.
+        const roomy = store({ timeoutMs: 50, retries: 0, minBytesPerSecond: 10_000, fetch: slow(120) });
+        await expect(roomy.put('k/big', body)).resolves.toBeUndefined();
+        // The same wait for an empty GET is past its 50 ms.
+        await expect(roomy.get('k/big')).rejects.toThrow('Object storage GET failed: timed out.');
+        const tight = store({ timeoutMs: 50, retries: 0, minBytesPerSecond: 10_000, fetch: slow(400) });
+        await expect(tight.put('k/big', body)).rejects.toThrow('Object storage PUT failed: timed out.');
+    });
+
     it('answers unavailable when nothing listens', async () => {
         fake = await startFakeS3();
         const settings = fake.settings();
