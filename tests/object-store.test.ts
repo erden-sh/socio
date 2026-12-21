@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, w
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { StorageUnavailableError, type ObjectStore } from '@socio/data/object-store';
 import { objectKey } from '@socio/data/storage/keys';
@@ -221,6 +221,155 @@ describe('S3 object store', () => {
         await expect(objects.get('k/slow')).rejects.toThrow('Object storage GET failed: timed out.');
         expect(signals).toHaveLength(1);
         expect(signals[0]!.reason).toMatchObject({ name: 'TimeoutError' });
+    });
+
+    it('gives a PUT time for its body, at the slowest upload it waits for', async () => {
+        fake = await startFakeS3();
+        // Answers once the body is read, after `delay` ms: a slow uplink.
+        const slow =
+            (delay: number): typeof fetch =>
+            (_url, init) =>
+                new Promise((resolve, reject) => {
+                    const signal = init!.signal!;
+                    const timer = setTimeout(() => resolve(new Response(null, { status: 200 })), delay);
+                    signal.addEventListener(
+                        'abort',
+                        () => {
+                            clearTimeout(timer);
+                            reject(signal.reason);
+                        },
+                        { once: true },
+                    );
+                });
+        const body = new Uint8Array(1000);
+        // 50 ms base, 1000 bytes at 10 kB/s: 150 ms in all, so 120 ms is in time.
+        const roomy = store({ timeoutMs: 50, retries: 0, minBytesPerSecond: 10_000, fetch: slow(120) });
+        await expect(roomy.put('k/big', body)).resolves.toBeUndefined();
+        // The same wait for an empty GET is past its 50 ms.
+        await expect(roomy.get('k/big')).rejects.toThrow('Object storage GET failed: timed out.');
+        const tight = store({ timeoutMs: 50, retries: 0, minBytesPerSecond: 10_000, fetch: slow(400) });
+        await expect(tight.put('k/big', body)).rejects.toThrow('Object storage PUT failed: timed out.');
+    });
+
+    it('drains a 5xx body under the deadline, so a stalled one is retried', async () => {
+        fake = await startFakeS3();
+        // 503 headers at once, then a body that never ends: only the deadline closes it.
+        let calls = 0;
+        const stalled: typeof fetch = (_url, init) => {
+            calls++;
+            const signal = init!.signal!;
+            const body = new ReadableStream<Uint8Array>({
+                start(controller) {
+                    controller.enqueue(new Uint8Array(10));
+                    signal.addEventListener('abort', () => controller.error(signal.reason), { once: true });
+                },
+            });
+            return Promise.resolve(new Response(body, { status: 503 }));
+        };
+        const objects = store({ timeoutMs: 30, retries: 1, fetch: stalled });
+        await expect(objects.get('k/stalled')).rejects.toThrow('Object storage GET failed: HTTP 503.');
+        expect(calls).toBe(2);
+    });
+
+    it('keeps a deadline past the longest timer to its full time, upload and download', async () => {
+        fake = await startFakeS3();
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+        try {
+            // 3000 bytes at 0.001 B/s: past 2^31 - 1 ms, which Node would fire after 1 ms.
+            const options = { timeoutMs: 1_000, retries: 0, minBytesPerSecond: 0.001 };
+            const total = 1_000 + Math.ceil((3000 / 0.001) * 1000);
+            expect(total).toBeGreaterThan(2_147_483_647);
+            const signals: AbortSignal[] = [];
+            const pending =
+                (answer?: () => Response): typeof fetch =>
+                (_url, init) => {
+                    const signal = init!.signal!;
+                    signals.push(signal);
+                    return answer
+                        ? Promise.resolve(answer())
+                        : new Promise((_resolve, reject) =>
+                              signal.addEventListener('abort', () => reject(signal.reason), { once: true }),
+                          );
+                };
+            // Waits out `total` in steps: alive one step past the longest timer, aborted only at the end.
+            const outlasts = async (signal: () => AbortSignal) => {
+                await vi.advanceTimersByTimeAsync(2_147_483_647 + 1);
+                expect(signal().aborted).toBe(false);
+                await vi.advanceTimersByTimeAsync(total - 2_147_483_647 - 2);
+                expect(signal().aborted).toBe(false);
+                await vi.advanceTimersByTimeAsync(1);
+                expect(signal().reason).toMatchObject({ name: 'TimeoutError' });
+            };
+
+            const put = store({ ...options, fetch: pending() }).put('k/long', new Uint8Array(3000));
+            const putFailed = expect(put).rejects.toThrow('Object storage PUT failed: timed out.');
+            await outlasts(() => signals[0]!);
+            await putFailed;
+
+            // The answer's headers at once, its 3000-byte body never: the rearmed deadline is the full time.
+            const stalled = () =>
+                new Response(
+                    new ReadableStream<Uint8Array>({
+                        start(controller) {
+                            const signal = signals[1]!;
+                            signal.addEventListener('abort', () => controller.error(signal.reason), { once: true });
+                        },
+                    }),
+                    { status: 200, headers: { 'content-length': '3000' } },
+                );
+            const get = store({ ...options, fetch: pending(stalled) }).get('k/long');
+            const getFailed = expect(get).rejects.toThrow('Object storage GET failed: the body was cut off.');
+            await vi.advanceTimersByTimeAsync(0);
+            await outlasts(() => signals[1]!);
+            await getFailed;
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('gives a download time for its Content-Length once the headers arrive', async () => {
+        fake = await startFakeS3();
+        const dir = mkdtempSync(join(tmpdir(), 'socio-s3-slow-'));
+        cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+        // Headers at once, the 1000-byte body after `delay` ms: a slow downlink.
+        const slow =
+            (delay: number, length: boolean): typeof fetch =>
+            (_url, init) => {
+                const signal = init!.signal!;
+                const body = new ReadableStream<Uint8Array>({
+                    start(controller) {
+                        const timer = setTimeout(() => {
+                            controller.enqueue(new Uint8Array(1000));
+                            controller.close();
+                        }, delay);
+                        signal.addEventListener(
+                            'abort',
+                            () => {
+                                clearTimeout(timer);
+                                controller.error(signal.reason);
+                            },
+                            { once: true },
+                        );
+                    },
+                });
+                return Promise.resolve(
+                    new Response(body, {
+                        status: 200,
+                        headers: length ? { 'content-length': '1000' } : {},
+                    }),
+                );
+            };
+        const options = { timeoutMs: 50, retries: 0, minBytesPerSecond: 10_000 };
+        // 50 ms base, 1000 bytes at 10 kB/s: 150 ms, so a body at 120 ms is in time.
+        expect(await store({ ...options, fetch: slow(120, true) }).getFile('k/big', join(dir, 'a.bin'))).toBe(1000);
+        expect((await store({ ...options, fetch: slow(120, true) }).get('k/big'))?.length).toBe(1000);
+        // Without a length the answer has only the base time.
+        await expect(
+            store({ ...options, fetch: slow(120, false) }).getFile('k/big', join(dir, 'b.bin')),
+        ).rejects.toThrow('Object storage GET failed: the body was cut off.');
+        await expect(
+            store({ ...options, fetch: slow(400, true) }).getFile('k/big', join(dir, 'c.bin')),
+        ).rejects.toThrow('Object storage GET failed: the body was cut off.');
     });
 
     it('answers unavailable when nothing listens', async () => {
