@@ -13,6 +13,11 @@ import { sha256Hex, signRequest, uriEncode } from './sigv4.js';
 const EMPTY = new Uint8Array();
 const EMPTY_HASH = sha256Hex(EMPTY);
 const PAGE = 1000;
+/**
+ * Node's largest timer delay (about 24.8 days): a longer one fires after
+ * 1 ms, so a deadline is never set past it.
+ */
+const MAX_TIMER_MS = 2_147_483_647;
 
 /** A request body read from a file as it is sent (CB-378): its size and SHA-256 are known first. */
 interface FileBody {
@@ -124,7 +129,10 @@ export class S3ObjectStore implements S3ObjectStoreShape {
             const controller = new AbortController();
             const expire = () =>
                 controller.abort(new DOMException('The request took longer than its time.', 'TimeoutError'));
-            let timer = setTimeout(expire, base + sendTime(length));
+            const arm = (ms: number) => setTimeout(expire, Math.min(ms, MAX_TIMER_MS));
+            let timer = arm(base + sendTime(length));
+            // Cleared on every way out but a returned answer, whose body is still to be read.
+            let answered = false;
             try {
                 const response = await this.fetch(url, {
                     method,
@@ -144,19 +152,22 @@ export class S3ObjectStore implements S3ObjectStoreShape {
                     const answer = method === 'HEAD' ? 0 : Number(response.headers.get('content-length'));
                     if (answer > 0) {
                         clearTimeout(timer);
-                        timer = setTimeout(expire, base + sendTime(answer));
+                        timer = arm(base + sendTime(answer));
                     }
                     // Once the body is read the timer has nothing left to cut off.
                     timer.unref?.();
+                    answered = true;
                     return response;
                 }
-                clearTimeout(timer);
                 failure = `HTTP ${response.status}`;
+                // Drained under the same deadline: a stalled error body is cut off, then retried.
                 await response.arrayBuffer().catch(() => undefined);
             } catch (error) {
-                clearTimeout(timer);
                 failure = error instanceof Error && error.name === 'TimeoutError' ? 'timed out' : 'unreachable';
             } finally {
+                if (!answered) {
+                    clearTimeout(timer);
+                }
                 stream?.destroy();
             }
         }

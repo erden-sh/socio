@@ -251,6 +251,59 @@ describe('S3 object store', () => {
         await expect(tight.put('k/big', body)).rejects.toThrow('Object storage PUT failed: timed out.');
     });
 
+    it('drains a 5xx body under the deadline, so a stalled one is retried', async () => {
+        fake = await startFakeS3();
+        // 503 headers at once, then a body that never ends: only the deadline closes it.
+        let calls = 0;
+        const stalled: typeof fetch = (_url, init) => {
+            calls++;
+            const signal = init!.signal!;
+            const body = new ReadableStream<Uint8Array>({
+                start(controller) {
+                    controller.enqueue(new Uint8Array(10));
+                    signal.addEventListener('abort', () => controller.error(signal.reason), { once: true });
+                },
+            });
+            return Promise.resolve(new Response(body, { status: 503 }));
+        };
+        const objects = store({ timeoutMs: 30, retries: 1, fetch: stalled });
+        await expect(objects.get('k/stalled')).rejects.toThrow('Object storage GET failed: HTTP 503.');
+        expect(calls).toBe(2);
+    });
+
+    it('keeps a deadline past the longest timer instead of firing at once', async () => {
+        fake = await startFakeS3();
+        const dir = mkdtempSync(join(tmpdir(), 'socio-s3-long-'));
+        cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+        // A rate so low that both deadlines pass 2^31 - 1 ms: Node would fire them after 1 ms.
+        const options = { timeoutMs: 50, retries: 0, minBytesPerSecond: 0.000_001 };
+        const later =
+            (status: number, length?: string): typeof fetch =>
+            (_url, init) =>
+                new Promise((resolve, reject) => {
+                    const signal = init!.signal!;
+                    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+                    setTimeout(() => {
+                        const body = new ReadableStream<Uint8Array>({
+                            start(controller) {
+                                signal.addEventListener('abort', () => controller.error(signal.reason), { once: true });
+                                setTimeout(() => {
+                                    controller.enqueue(new Uint8Array(length ? Number(length) : 0));
+                                    controller.close();
+                                }, 30);
+                            },
+                        });
+                        resolve(new Response(body, { status, headers: length ? { 'content-length': length } : {} }));
+                    }, 30);
+                });
+        await expect(
+            store({ ...options, fetch: later(200) }).put('k/long', new Uint8Array(1000)),
+        ).resolves.toBeUndefined();
+        expect(await store({ ...options, fetch: later(200, '1000') }).getFile('k/long', join(dir, 'long.bin'))).toBe(
+            1000,
+        );
+    });
+
     it('gives a download time for its Content-Length once the headers arrive', async () => {
         fake = await startFakeS3();
         const dir = mkdtempSync(join(tmpdir(), 'socio-s3-slow-'));
