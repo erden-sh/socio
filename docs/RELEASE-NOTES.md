@@ -29,6 +29,26 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+## v0.68.3 (2026-12-20)
+
+This release fixes off-site backups and restores of large databases, which timed out once a database grew past what an upload could send in 30 seconds. A plugin can also no longer open new connections to a host that was removed from its allowed list.
+
+- Off-site backups and restores of large databases no longer time out
+- A plugin can no longer open new connections to a host removed from its allowed list (CB-443)
+
+### Changed
+
+- **TypeScript 7.1.2 and React Router 8.5.5.** TypeScript moves from 7.1.0-beta to the stable 7.1.2, and the tsconfigs drop `esModuleInterop`, which TypeScript 7 always applies and deprecates. React Router (`react-router`, `@react-router/dev`, `@react-router/node`) moves from 8.5.3 to 8.5.5.
+
+### Fixed
+
+- **Object-storage requests get time for their body.** Each S3 request had a fixed 30 s limit covering its whole body, and a backup sends the sealed database as one PUT, so off-site backups of databases larger than the uplink could send in 30 s failed on every run with `Object storage PUT failed: timed out.`, and restores of such snapshots could not be read back. A request with a body now gets the base 30 s plus its send time at `minBytesPerSecond` (a new `S3StoreOptions` field, 1 MiB/s by default), and an answer with a `Content-Length` gets the base time plus its length at the same rate once its headers arrive. Requests without a body and answers without a length keep 30 s. A 5xx answer's body is read under the same deadline, so a stalled error body is cut off and retried, and deadlines longer than Node's largest timer delay run to their full time.
+- **The egress proxy refuses a plugin's superseded credentials (CB-443).** A plugin's egress credentials never expired, so after a catalog update or a changed `fromConfig` setting dropped a host, a plugin that kept its old `HTTPS_PROXY` could still reach that host. The apps runtime now tells the egress proxy each plugin's current allow list after every provision and at every network repair, and the proxy refuses new connections with credentials for any other list (`403`, logged as `superseded credentials`). A tunnel already open stays open until the connection or the plugin's task closes; a provision that changes the list replaces the tasks. A provision that drops a host, and the removal of a plugin with egress, first close the plugin's egress at the proxy and fail with `503` when the proxy does not confirm. Credentials keep their format, so running plugins need no new provision; mini apps are checked as before.
+
+### Upgrading
+
+- **Deploy the apps runtime and the apps egress proxy from this release together (CB-443).** A proxy of this release beside an older runtime refuses plugins' egress until the new runtime's first repair; an older proxy beside this runtime checks nothing, and this runtime then refuses a provision that drops a host and the removal of a plugin with egress (`503`) until the proxy is updated. Run the apps egress proxy as one replica: each allow-list announcement reaches one task. After the proxy restarts, plugins' egress is refused for up to a minute, until the next repair tick. No migrations and no new settings.
+
 ## v0.68.2 (2026-12-17)
 
 This release ships Node 26.15.1, which fixes a critical flaw in how Node reads JSON that could let crafted input take over the server (security); v0.68.1 had the fix but published no images, because its arm64 sandbox build failed on Grok. Grok now works in the coding sandbox on every arm64 server. Update right away.
