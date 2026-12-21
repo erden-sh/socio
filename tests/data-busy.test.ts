@@ -232,8 +232,11 @@ describe('a busy statement on the data API', () => {
         expect(calls).toBe(1);
     });
 
-    it('answers 503 for a write that waited for the lock and wrote nothing', async () => {
+    it('is not tried again or answered 503 for a write that waited for the lock either', async () => {
+        // Part of a write may have taken effect before the step that waited
+        // (a file's bytes, a delete before its cleanup), so it is no retry signal.
         const { f, api } = await servedWorld();
+        vi.spyOn(console, 'error').mockImplementation(() => {});
         let calls = 0;
         vi.spyOn(f.platform.data, 'batch').mockImplementation(async () => {
             calls += 1;
@@ -242,9 +245,43 @@ describe('a busy statement on the data API', () => {
         const write = await api('/data/datasets/marts/batch', 'POST', {
             statements: [{ sql: "INSERT INTO daily(day, total) VALUES ('2026-12-21', 1)" }],
         });
-        expect(write.status).toBe(503);
-        expect(write.body).toMatchObject({ code: 'dataspace.database_busy' });
+        expect(write.status).toBe(500);
         expect(calls).toBe(1);
+    });
+
+    it('charges a retried read against the budget once', async () => {
+        // A budget of 2: the table made above is one, the query the other.
+        const dir = mkdtempSync(join(tmpdir(), 'data-busy-'));
+        cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+        const f = await world(
+            { statementsPerMinute: 1_000, pluginStatementsPerMinute: 2 },
+            [],
+            {},
+            join(dir, 'app.sqlite'),
+        );
+        const { api } = await f.datasync();
+        const made = await api('/data/datasets/marts/tables', 'POST', {
+            table: 'daily',
+            columns: [{ name: 'day', type: 'TEXT', primaryKey: true }],
+        });
+        expect(made.status).toBe(200);
+        // Busy below the budget's charge (the dataset's lookup, after it), twice.
+        const space = f.platform.data as unknown as { resolve: (...args: unknown[]) => unknown };
+        const real = space.resolve.bind(space);
+        let busy = 2;
+        vi.spyOn(space, 'resolve').mockImplementation((...args: unknown[]) => {
+            if (busy > 0) {
+                busy -= 1;
+                throw drizzleError(sqliteBusy());
+            }
+            return real(...args);
+        });
+        const query = await api('/data/datasets/marts/query', 'POST', { sql: 'SELECT count(*) FROM daily' });
+        expect(query.status).toBe(200);
+        expect(busy).toBe(0);
+        // The budget is spent: the next operation is refused.
+        const next = await api('/data/datasets/marts/query', 'POST', { sql: 'SELECT count(*) FROM daily' });
+        expect(next.status).toBe(429);
     });
 });
 

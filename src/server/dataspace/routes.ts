@@ -9,7 +9,6 @@ import { bodyLimit } from 'hono/body-limit';
 import { z, ZodError } from 'zod';
 
 import { isBusyFailure } from '@socio/data/sqlite-errors';
-import { WriteLockBusyError } from '@socio/data/uow';
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import { requireFlag, type FlagGate } from '@socio/foundation/flags/guard';
 import type { AppEnv, DataTokenScope } from '@socio/foundation/http/app-env';
@@ -517,33 +516,34 @@ export function dataRoutes(
      * database (SQLITE_BUSY: Litestream's checkpoint holds the write lock
      * for a moment about once a second, and the shared connection has no
      * busy timeout once it serves, `stopLockWaits`) is tried again, off the
-     * thread, a few times within about half a second. Writes are not: a
-     * statement may have taken effect before the one that failed. A read
-     * still busy then, or a write that waited for the lock and wrote
-     * nothing (`WriteLockBusyError`), answers 503 `dataspace.database_busy`
-     * with Retry-After, so the caller tries again.
+     * thread, a few times within about half a second, charged against the
+     * operation budget once (`chargedOnce`). Writes are not: a statement
+     * may have taken effect before the one that failed, so a write's
+     * failure stays the last-resort 500. A read still busy then answers
+     * 503 `dataspace.database_busy` with Retry-After, so the caller tries
+     * again.
      */
     const run = async (c: Context<AppEnv>, work: (c: Context<AppEnv>) => unknown, read = false): Promise<Response> => {
+        const once = space.chargedOnce();
         for (let attempt = 0; ; attempt++) {
             try {
-                return await answer(c, work);
+                return await once(() => answer(c, work));
             } catch (error) {
-                const busy = isBusyFailure(error);
-                if (busy && read && attempt < BUSY_RETRY_PAUSES_MS.length) {
+                if (!read || !isBusyFailure(error)) {
+                    throw error;
+                }
+                if (attempt < BUSY_RETRY_PAUSES_MS.length) {
                     await new Promise((resolve) => setTimeout(resolve, jittered(BUSY_RETRY_PAUSES_MS[attempt]!)));
                     continue;
                 }
-                if ((busy && read) || error instanceof WriteLockBusyError) {
-                    c.header('Retry-After', '1');
-                    return c.json(
-                        {
-                            error: 'The database was busy for a moment and nothing was changed. Try again.',
-                            code: 'dataspace.database_busy',
-                        },
-                        503,
-                    );
-                }
-                throw error;
+                c.header('Retry-After', '1');
+                return c.json(
+                    {
+                        error: 'The database was busy for a moment, so this read didn’t run. Try again.',
+                        code: 'dataspace.database_busy',
+                    },
+                    503,
+                );
             }
         }
     };
