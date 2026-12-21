@@ -29,14 +29,31 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+## v0.68.4 (2026-12-21)
+
+This release keeps plugins' data reads and writes working while the backup briefly locks the database, and lets a server that hangs end itself so it is replaced, instead of waiting minutes to be stopped. A plugin's settings can also default to the plugin's or the site's own address, so no admin has to type them.
+
+- Plugins' data reads and writes no longer fail while the backup checkpoints the database
+- A server that hangs ends itself after two minutes and is replaced
+- Plugin settings can default to the plugin's or the site's own address
+
+### Changed
+
+- **Plugin `url` settings can default to an origin Socio knows.** A manifest's `url` setting may declare `"defaultFrom": "pluginOrigin"` (the plugin's own public app origin) or `"defaultFrom": "siteOrigin"` (the host site's, `APP_ORIGIN`). Its value is the saved one when it isn't empty, else its fixed `default`, else that origin. With nothing saved and no fixed `default`, `PLUGIN_CONFIG` carries the origin as if it had been saved, and so does a bundled plugin's `config()`; the settings form shows it as the field's default, and a required `defaultFrom` setting counts as set while its origin is known. A `{ "fromConfig" }` egress entry on such a setting resolves the same way and passes the same host rules (an `http` origin or a local name adds no host, and the plugin's page says why), and an update's review resolves both versions with the same origins. The catalog refuses `defaultFrom` on anything but a `url`, with another value, on a name longer than 64 characters or on more than 4 settings. Service plugins also get two new variables, `CB_PLUGIN_ORIGIN` (the plugin's public app origin) and `CB_SITE_ORIGIN` (`APP_ORIGIN`, absent when that is unset). Both origins come from Socio's configuration, never from a request's headers. See docs/PLUGINS.md.
+
 ### Fixed
 
+- **The data API no longer fails while Litestream checkpoints.** Audit rows, usage stamps and data query runs were written as bare statements on the server's shared connection, which has no busy timeout, so when Litestream's checkpoint held the database's write lock for a moment, the `data_audit` insert failed with `SQLITE_BUSY` and a plugin's `query`, `read-batch` or `batch` answered `500` after its read or write had already succeeded. Those records now run in a transaction of their own, at once when the lock is free, else queued behind it without holding up the request. A batch write that answered `500` this way before had already written its rows, so a caller that retried it may have written them twice.
+- **A read that meets a busy database is tried again, and charged once.** A data API read (`query`, `read-batch`, `read`, `analyticsQuery`, `files.read` and any `GET`) that meets another process's lock is tried again a few times within about half a second and counts as one operation against the caller's budget however many tries it took. If the lock is still held, it answers `503` with `Retry-After: 1` and `dataspace.database_busy`. Writes are never tried again and still fail with `500`, since part of a write may already have taken effect.
+- **The API's error log says where a request failed.** `API request failed` now names the method, the route's pattern, the error names down its `cause` chain, the SQLite result code and the failed statement's verb and table, never a message, the SQL text or a value.
 - **A hung server ends itself instead of waiting out the grace period.** When the app's main thread stopped running for good (stuck in native code), its shutdown drain could never start, and the task held on until the stack's SIGKILL 330 s after SIGTERM. A watchdog thread now ends the process once the main thread has not run for `HUNG_EXIT_SECONDS` (120 s by default in the image, `0` turns it off), after writing `hung-<time>.json` to the reports folder with what the kernel says the thread was doing (running, waiting on the disk or sleeping on a lock, its CPU time, memory and pressure). A slow drain keeps the loop turning and is never ended.
 - **The healthcheck's stall capture.** A capture removed its own placeholder as it started, so the next failing check started a second one; the placeholder now stays until the result is written. A capture that can't pause the thread records the same native-side facts instead of only "No pause". The inspector such a capture leaves open is closed by the next passing check.
 
 ### Upgrading
 
 - **The app image runs the server under tini (PID 1).** The analytics and updater images, built on it, do too. tini forwards every signal to the server and exits with its status; a stack that sets `init: true` keeps working (Docker's init, then tini, then the server; the healthcheck finds the server by its entry under either). A stack that overrides the image's `entrypoint` leaves the server as PID 1, where the kernel ignores the watchdog's SIGKILL: it then only writes the report and says so. New setting `HUNG_EXIT_SECONDS` (0, or 30 to 3600; a bad value stops the start).
+- **Every service plugin is set up again once after the deploy.** Each one now gets `CB_PLUGIN_ORIGIN` (and `CB_SITE_ORIGIN` when `APP_ORIGIN` is set), and the origins are part of its install revision, so the plugins tick (or the next settings apply) provisions every installed service plugin once, restarting its tasks with a new identity version. Until its service is provisioned again, at most one reconcile pass, a plugin's public webhook paths answer `502`, as for any service not on its installed revision. A later change to `APP_ORIGIN` or `APPS_HOST` sets them up again the same way. Deploy the apps runtime from this release with the app: an older runtime sets neither variable.
+- **Data API reads may answer `503` `dataspace.database_busy` where they answered `500`.** A plugin or script should send such a read again after its `Retry-After`. Audit rows written while the lock is held land shortly after it is released, not at once. No migrations, and no new settings beyond `HUNG_EXIT_SECONDS`.
 
 ## v0.68.3 (2026-12-20)
 
