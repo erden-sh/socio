@@ -23,7 +23,8 @@ import {
     pluginVolumePrefix,
 } from '@socio/shared/plugins/plugin-service';
 
-import { REVISION_FIELD, containerRevision } from './revision.js';
+import { egressAllowOfEnv } from './keys.js';
+import { EGRESS_ALLOW_FIELD, PROXY_FIELDS, containerRevision, REVISION_FIELD } from './revision.js';
 
 /**
  * The only process that opens the Docker socket. The apps runtime talks to
@@ -1369,17 +1370,21 @@ function attachmentErrors(before: Record<string, unknown>, after: Record<string,
 const REDACTED_FIELDS = ['Env', 'Secrets', 'Configs'] as const;
 
 /**
- * A body read back from this proxy may carry the revision digest it added
- * (CB-370); it is this proxy's own field, so the comparison leaves it out
- * (the forwarded spec is the engine's anyway, with only the networks taken).
+ * A body read back from this proxy may carry the fields it added (the
+ * revision digest, CB-370, and a plugin's egress allow list, CB-28); they
+ * are this proxy's own, so the comparison leaves them out (the forwarded
+ * spec is the engine's anyway, with only the networks taken).
  */
 function withoutRevision(body: Record<string, unknown> | undefined) {
     const container = asRecord(asRecord(body?.TaskTemplate)?.ContainerSpec);
-    if (!body || !container || !(REVISION_FIELD in container)) {
+    if (!body || !container || !PROXY_FIELDS.some((field) => field in container)) {
         return body;
     }
     const copy = structuredClone(body);
-    delete asRecord(asRecord(copy.TaskTemplate)?.ContainerSpec)![REVISION_FIELD];
+    const copied = asRecord(asRecord(copy.TaskTemplate)?.ContainerSpec)!;
+    for (const field of PROXY_FIELDS) {
+        delete copied[field];
+    }
     return copy;
 }
 
@@ -1673,7 +1678,7 @@ function secretNamesIn(body: unknown) {
     });
 }
 
-function redactContainer(container: Record<string, unknown> | undefined, revision = false) {
+function redactContainer(container: Record<string, unknown> | undefined, revision = false, plugin?: string) {
     if (!container) {
         return;
     }
@@ -1683,21 +1688,37 @@ function redactContainer(container: Record<string, unknown> | undefined, revisio
     if (revision) {
         container[REVISION_FIELD] = containerRevision(container);
     }
+    // A plugin service's allow list, read from its `HTTPS_PROXY` before the
+    // environment goes (CB-28): the runtime announces it to the egress proxy
+    // (CB-443). Only the decoded hosts, for the plugin the service's labels
+    // name; the credentials stay here.
+    if (plugin !== undefined) {
+        container[EGRESS_ALLOW_FIELD] =
+            egressAllowOfEnv(Array.isArray(container.Env) ? container.Env : undefined, plugin) ?? [];
+    }
     delete container.Env;
     delete container.Secrets;
     delete container.Configs;
 }
 
+/** The plugin a service spec's labels name, for a service the runtime manages as one. */
+function pluginOfLabels(spec: Record<string, unknown> | undefined) {
+    const labels = asRecord(spec?.Labels);
+    const id = labels?.['socio.plugin'];
+    return labels?.['socio.managed'] === 'plugin' && typeof id === 'string' && id ? id : undefined;
+}
+
 /**
  * A service as the runtime may see it: no environment, secrets or configs
  * in the current spec or in `PreviousSpec` (the spec before the last
- * update, which carries the same values).
+ * update, which carries the same values). A plugin service keeps its egress
+ * allow list, decoded (`EGRESS_ALLOW_FIELD`).
  */
 function redactService(value: unknown) {
     const row = asRecord(value);
     for (const key of ['Spec', 'PreviousSpec']) {
         const spec = asRecord(row?.[key]);
-        redactContainer(asRecord(asRecord(spec?.TaskTemplate)?.ContainerSpec), true);
+        redactContainer(asRecord(asRecord(spec?.TaskTemplate)?.ContainerSpec), true, pluginOfLabels(spec));
     }
     return value;
 }

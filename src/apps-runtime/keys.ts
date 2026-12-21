@@ -268,6 +268,16 @@ export function egressAllowOf(proxyUrl: string, id: string): string[] | undefine
 }
 
 /**
+ * The allow list a service's environment gives plugin `id`: the one in its
+ * `HTTPS_PROXY`, which only the runtime writes (a plugin's own env may not
+ * name it), or undefined when there is none for `id`.
+ */
+export function egressAllowOfEnv(env: readonly unknown[] | undefined, id: string): string[] | undefined {
+    const line = env?.findLast((item) => typeof item === 'string' && item.startsWith('HTTPS_PROXY='));
+    return typeof line === 'string' ? egressAllowOf(line.slice('HTTPS_PROXY='.length), id) : undefined;
+}
+
+/**
  * The egress proxy's check that a plugin's credentials are for its current
  * allow list (CB-443). Credentials are a MAC over the plugin's id and one
  * allow list, so by themselves they stay valid after the list changes: a

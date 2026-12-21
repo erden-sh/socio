@@ -38,9 +38,12 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 - **A catalog entry written for a newer Socio no longer stops the app from starting.** Every file catalog entry was checked strictly, so one field this build doesn't know (Factory 0.17.0's `hostAccess` on v0.68.5) refused the whole catalog, and the app exited at boot. Now that entry is skipped: the app starts, the catalog's other plugins are offered, and a plugin installed from that entry keeps running as it was installed. The **Plugins** page lists each skipped entry and why, and the log names it once at boot. A banned field still skips its entry; a catalog file that isn't JSON or has no `plugins` list still refuses to boot.
 
+- **Plugins can reach their allowed hosts again on every site (CB-28).** Since v0.68.2, the apps runtime read each plugin's allow list from its service's environment, which the Docker socket proxy hides, so after every provision and every minute it told the egress proxy the plugin's list was empty, and the egress proxy refused the plugin's real credentials as superseded: every outbound request from a plugin was denied, and a change that dropped a host didn't close the old credentials first. The socket proxy now passes the runtime a plugin service's allow list, decoded from its `HTTPS_PROXY` (the hosts only, never the credentials), and the runtime announces that. A plugin's own env may no longer set `HTTP_PROXY`, `HTTPS_PROXY` or `NO_PROXY`: the runtime sets them.
+
 ### Upgrading
 
 - **One migration, expand only:** `service_accounts` gets a `pluginId` column for the plugins' own actors. An older build during a deploy (or after a rollback) ignores it, and lists a plugin's actor among the service accounts, where an admin could make a key for it; this build hides it and refuses that.
+- **Plugin egress comes back with the apps image alone.** The apps runtime and the socket proxy ship in the same image, so deploying this release fixes it: at the next network repair (within a minute) the runtime announces each running plugin's real list, and its existing credentials work again. Plugins don't need to be set up again. A catalog entry whose service `env` sets `HTTP_PROXY`, `HTTPS_PROXY` or `NO_PROXY` is now refused at its next provision; none of the bundled plugins do.
 
 ## v0.68.5 (2026-12-21)
 

@@ -203,8 +203,8 @@ export interface PluginServiceSpec {
     /**
      * Plain environment. `CB_*` and `PORT` are the runtime's: it injects
      * `CB_PLUGIN_ID`, `CB_PLUGIN_PROOF`, `CB_ACTOR_KEY`, `CB_APP_ID`,
-     * `CB_PLUGIN_ORIGIN`, `CB_SITE_ORIGIN` and `PORT`. `SOCIO_*` is the
-     * plugin's.
+     * `CB_PLUGIN_ORIGIN`, `CB_SITE_ORIGIN` and `PORT`, and with egress
+     * `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`. `SOCIO_*` is the plugin's.
      */
     env?: Record<string, string>;
     secrets?: PluginSecretRef[];
@@ -271,7 +271,22 @@ const BANNED_SERVICE_KEY = new Set([
     'cgroupns',
     'cgroupnsmode',
 ]);
-const BANNED_ENV = new Set(['HOME', 'LD_PRELOAD', 'LD_LIBRARY_PATH', 'LD_AUDIT', 'DOCKER_HOST', 'NODE_OPTIONS']);
+/**
+ * The proxy variables are the runtime's too: it writes them from the
+ * plugin's signed egress credentials, and reads the allow list it announces
+ * to the egress proxy back from `HTTPS_PROXY` (CB-443, CB-28). A plugin's own
+ * value there could name a list it once had.
+ */
+const PROXY_ENV = ['HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY'];
+const BANNED_ENV = new Set([
+    'HOME',
+    'LD_PRELOAD',
+    'LD_LIBRARY_PATH',
+    'LD_AUDIT',
+    'DOCKER_HOST',
+    'NODE_OPTIONS',
+    ...PROXY_ENV,
+]);
 
 /** A tag-less image (`repo/name`, or `name`) gets `:${tag}`. A digest is left as it is. */
 export function resolveImage(image: string, tag = 'latest') {
@@ -514,7 +529,7 @@ export function checkServiceSpec(
             BANNED_ENV.has(key)
         ) {
             fail(
-                `Plugin env ${key} is not allowed. CB_*, PORT, ${IDENTITY_FILE_ENV}, HOME and loader paths belong to the runtime.`,
+                `Plugin env ${key} is not allowed. CB_*, PORT, ${IDENTITY_FILE_ENV}, HOME, the proxy variables and loader paths belong to the runtime.`,
             );
         }
         // PLUGIN_CONFIG carries the saved settings (at most 2000 characters,
