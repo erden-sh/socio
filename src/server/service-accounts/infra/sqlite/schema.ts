@@ -31,6 +31,8 @@ export const serviceAccounts = sqliteTable('service_accounts', {
     createdAt: ms().notNull(),
     createdBy: str(),
     disabledAt: ms(),
+    /** The service plugin whose own actor this is; null for an admin's account. */
+    pluginId: str(),
 });
 
 export const serviceKeys = sqliteTable('service_keys', {

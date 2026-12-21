@@ -17,6 +17,7 @@ import {
     BackupBadge,
     backupAlarm,
     INSTALLED_PATH,
+    HostAccessLine,
     OpenAnyHttpsScope,
     OpenPlugin,
     PluginMark,
@@ -463,6 +464,7 @@ export function PluginManagePage({ id }: { id: string }) {
                             <p>{plugin.description}</p>
                             <p className="text-muted-foreground">{words.permissionLine(plugin.permissions)}</p>
                             {plugin.openAnyHttps && <OpenAnyHttpsScope />}
+                            <HostAccessLine access={plugin.hostAccess} />
                             {plugin.backup && (
                                 <p
                                     className={

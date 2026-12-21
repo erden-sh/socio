@@ -38,5 +38,7 @@
     "uninstall.mismatch": "Shown while what is typed doesn't match the name.",
     "uninstall.keep": "Button that closes the dialog without uninstalling.",
     "uninstall.uninstall": "Destructive button that uninstalls the extension.",
-    "uninstall.uninstalling": "That button while it uninstalls."
+    "uninstall.uninstalling": "That button while it uninstalls.",
+    "additions.host-issues": "One addition: the extension may now use this workspace's issues board under its own name (not as a person). read, write and triage are the technical names of its level, in parentheses; keep them as they are.",
+    "additions.host-issues-raised": "One addition: the extension's level on this workspace's issues board goes up. {{from}} is the level it had (read or write), a technical name; keep it and the new level (write, triage) as they are."
 }

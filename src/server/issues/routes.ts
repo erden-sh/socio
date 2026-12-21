@@ -35,7 +35,7 @@ import type { RunnerShape } from '../turns/contract.js';
 import type { PeopleShape, SociosShape } from '../workspace/contract.js';
 
 import type { AutoTriage } from './auto-triage.js';
-import { isIssueFailure, type IssueFailure, IssueError, type IssueRunTracesShape } from './contract.js';
+import { isIssueFailure, type IssueFailure, IssueError, type IssueRunTracesShape, LIST_SORTS } from './contract.js';
 import { issuesMarkdown, parseIssuesMarkdown } from './markdown.js';
 import type { SqliteBoard } from './services.js';
 import { commentInput, issueInput, issuePatch } from './store.js';
@@ -55,6 +55,10 @@ const listFilter = z
         q: z.string().max(200).optional(),
         /** A component ref (CB-442): exact match; one the reader can't see is unknown. */
         component: z.string().max(100).optional(),
+        /** A page of it, as an agent's list is sorted and paged (`LIST_SORTS`). */
+        sort: z.enum(LIST_SORTS).optional(),
+        limit: z.coerce.number().int().min(1).max(100).optional(),
+        offset: z.coerce.number().int().min(0).max(100_000).optional(),
     })
     .strict();
 const upload = z
@@ -105,6 +109,16 @@ const requireAdmin: MiddlewareHandler<AppEnv> = async (c, next) => {
         return c.json({ error: ADMINS_ONLY, code: REFUSAL_CODES[ADMINS_ONLY] }, 403);
     }
     await next();
+};
+
+/**
+ * A plugin acting as itself (`hostAccess.issues`) sets no components: who
+ * may tag what is decided by the stored role and options, never a
+ * request's level, so they stay a person's to set.
+ */
+const PLUGIN_COMPONENTS: ApiErrorBody = {
+    error: 'A plugin acting as itself can’t set an issue’s components.',
+    code: 'issues.plugin_components',
 };
 
 /** Each typed failure's status: the edge's table, not the domain's. */
@@ -170,7 +184,7 @@ export function issueRoutes(platform: IssueRoutesPlatform, runs: IssueRunTracesS
         }, 'file issue with components');
 
     const ownSubscriptions = (c: Context<AppEnv>) => {
-        if (c.get('serviceKey') || c.get('dataToken')) {
+        if (c.get('serviceKey') || c.get('dataToken') || c.get('pluginService')) {
             throw new IssueError('Sign in to manage your subscriptions.', 403, 'issues.subscription_sign_in');
         }
         return c.get('user').id;
@@ -204,11 +218,16 @@ export function issueRoutes(platform: IssueRoutesPlatform, runs: IssueRunTracesS
         if (!filter.success) {
             return c.json(invalid(filter.error), 400);
         }
-        const { assignee, ...rest } = filter.data;
+        const { assignee, sort, limit, offset, ...rest } = filter.data;
+        const page =
+            sort !== undefined || limit !== undefined || offset !== undefined
+                ? { sort, limit: limit ?? 25, offset }
+                : undefined;
         // The board polls it: 304 when no issue changed (conditional.ts).
         return conditionalJsonAsync(
             c,
-            (): Promise<IssueList> => issueListView(platform, { ...rest, assigneeId: assignee }, c.get('user').id),
+            (): Promise<IssueList> =>
+                issueListView(platform, { ...rest, assigneeId: assignee }, c.get('user').id, page),
             () => issueListVersion(workspace.counters, c.get('user').id),
         );
     });
@@ -273,12 +292,19 @@ export function issueRoutes(platform: IssueRoutesPlatform, runs: IssueRunTracesS
         if (!parsed.success) {
             return c.json(invalid(parsed.error), 400);
         }
+        if (c.get('pluginService') && parsed.data.components !== undefined) {
+            return c.json(PLUGIN_COMPONENTS, 403);
+        }
         const user = c.get('user');
         const refused = createRefusal(user, parsed.data);
         if (refused) {
             return c.json({ error: refused, code: REFUSAL_CODES[refused] }, 403);
         }
         const { components, ...input } = parsed.data;
+        // A run is a person's (Runs): a plugin filing as itself names none.
+        if (c.get('pluginService') && runId !== undefined && runId !== null) {
+            return c.json({ error: 'Run not found.', code: 'issues.run_not_found' }, 404);
+        }
         if (runId === undefined || runId === null) {
             return c.json(
                 await detail(c, await fileWith(components, user.id, () => issues.create(input, user.id))),
@@ -423,6 +449,9 @@ export function issueRoutes(platform: IssueRoutesPlatform, runs: IssueRunTracesS
         const parsed = issuePatch.safeParse(await body(c));
         if (!parsed.success) {
             return c.json(invalid(parsed.error), 400);
+        }
+        if (c.get('pluginService') && parsed.data.components !== undefined) {
+            return c.json(PLUGIN_COMPONENTS, 403);
         }
         const user = c.get('user');
         const current = await issues.require(number);

@@ -34,7 +34,12 @@
         "public-path": "Serves {{path}} without a socio’s envelope",
         "cpus": "Requests {{to, number}} CPUs, up from {{from, number}}",
         "memory": "Requests {{to, number}} MB of memory, up from {{from, number}} MB",
-        "volume": "Keeps data on a new or changed volume {{name}}"
+        "volume": "Keeps data on a new or changed volume {{name}}",
+        "host-issues_read": "Uses this workspace’s issues board as itself (read): it can read every issue, comment and change",
+        "host-issues_write": "Uses this workspace’s issues board as itself (write): it can read every issue, and file new ones into triage and comment under its own name",
+        "host-issues_triage": "Uses this workspace’s issues board as itself (triage): it can read every issue, file and comment under its own name, and change any issue’s status, priority, labels and assignee",
+        "host-issues-raised_write": "Raises its own access to this workspace’s issues board from {{from}} to write: it can read every issue, and file new ones into triage and comment under its own name",
+        "host-issues-raised_triage": "Raises its own access to this workspace’s issues board from {{from}} to triage: it can read every issue, file and comment under its own name, and change any issue’s status, priority, labels and assignee"
     },
     "uninstall": {
         "title": "Uninstall {{name}}?",

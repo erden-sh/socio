@@ -17,11 +17,15 @@ import { DataError } from '@socio/foundation/dataspace/data-error';
 import { allowedHost, originList } from '@socio/foundation/http/allowed-host';
 import type { AppEnv } from '@socio/foundation/http/app-env';
 import { errorBody, errorParamsOf } from '@socio/foundation/http/error-body';
+import { RateLimits } from '@socio/foundation/http/rate-limits';
 import { PLUGIN_IDENTITY_PREFIX } from '@socio/shared/identity-delivery';
 
 import type { AppEdge } from '../../main.js';
+import { hostIssuesAllow, hostIssuesLevelFor } from '../../plugins/host-access.js';
+import { LegacyWorkspace } from '../base.js';
 import { LegacyData } from '../dataspace.js';
 import { LegacyPlugins } from '../plugins.js';
+import { LegacyServiceAccounts } from '../service-accounts.js';
 import { LegacyWorkspaceSecrets } from '../workspace-secrets.js';
 
 /**
@@ -177,6 +181,122 @@ export function mountPluginPersonCalls(app: Hono<AppEnv>, edge: AppEdge | undefi
             c.set('pluginService', { pluginId: identity.pluginId, identity: true, identityVersion: identity.version });
             c.set('user', caller.user);
             await next();
+        });
+    }
+}
+
+/** The host workspace's routes a service plugin may call as itself (`hostAccess`), beside its own. */
+export const PLUGIN_HOST_PATHS = ['/api/issues', '/api/issues/*'];
+
+/** Board calls one plugin may make in a minute, as a service key may. */
+const HOST_CALLS_PER_MINUTE = 300;
+
+/**
+ * A service plugin uses the host workspace's issues board as itself
+ * (`hostAccess.issues` in its installed manifest), over the apps network:
+ * its own identity token (`cbpi_`, never the shared token) and the proof of
+ * its id, for an installed, enabled service plugin. Never for a person: a
+ * call with `x-cb-obo` is refused, and the call acts as the plugin's own
+ * actor (a service account it owns, `svc_plugin_<id>`, named after it), so
+ * the board shows the plugin as the author. Only the routes its level lists
+ * (`plugins/host-access.ts`) pass, each then held to the issues routes' own
+ * rules: `read` and `write` as a member, `triage` as an admin of the
+ * board's fields, for that request only. Rate-limited per plugin; every
+ * write that succeeds is a workspace audit line. A call without a plugin
+ * identity goes on to the service keys and the session as before.
+ */
+export function mountPluginHostCalls(app: Hono<AppEnv>, edge: AppEdge | undefined) {
+    const plugins = edge && Context.get(edge.services, LegacyPlugins);
+    const serviceAccounts = edge && Context.get(edge.services, LegacyServiceAccounts);
+    const workspace = edge && Context.get(edge.services, LegacyWorkspace);
+    const limits = new RateLimits(HOST_CALLS_PER_MINUTE, 60_000);
+    for (const path of PLUGIN_HOST_PATHS) {
+        app.use(path, async function pluginHostCall(c, next) {
+            const header = c.req.header('authorization') ?? '';
+            // Once per request, whichever of the paths matched first.
+            if (c.get('pluginService')) {
+                return next();
+            }
+            if (!plugins || !serviceAccounts || !header.startsWith(`Bearer ${PLUGIN_IDENTITY_PREFIX}`)) {
+                return next();
+            }
+            const identity = plugins.workloadIdentity(header.slice(7).trim(), c.req.header('x-cb-plugin-proof'));
+            if (!identity) {
+                return c.json({ error: 'The plugin identity was refused.', code: 'plugins.identity_refused' }, 401);
+            }
+            c.header('Cache-Control', 'no-store');
+            c.header('X-Content-Type-Options', 'nosniff');
+            const id = identity.pluginId;
+            if (c.req.header('x-cb-obo')) {
+                return c.json(
+                    {
+                        error: 'A plugin uses the issues board as itself, never for a person: send no x-cb-obo.',
+                        code: 'plugins.host_obo_refused',
+                    },
+                    400,
+                );
+            }
+            const level = plugins.hostIssuesLevel(id);
+            if (!level) {
+                return c.json(
+                    {
+                        error: 'This plugin’s manifest doesn’t ask for the issues board (hostAccess.issues).',
+                        code: 'plugins.host_access_undeclared',
+                    },
+                    403,
+                );
+            }
+            if (!hostIssuesAllow(level, c.req.method, c.req.path)) {
+                const needed = hostIssuesLevelFor(c.req.method, c.req.path);
+                return c.json(
+                    needed
+                        ? {
+                              error: `This needs hostAccess.issues ${needed}; the plugin has ${level}.`,
+                              code: 'plugins.host_access_level',
+                              params: { needed, level },
+                          }
+                        : {
+                              error: 'A plugin can’t make this call on the issues board.',
+                              code: 'plugins.host_access_route',
+                          },
+                    403,
+                );
+            }
+            if (!limits.take(id)) {
+                c.header('Retry-After', '60');
+                return c.json(
+                    {
+                        error: 'Too many issues board calls for this plugin. Try again in a minute.',
+                        code: 'plugins.host_rate_limited',
+                    },
+                    429,
+                );
+            }
+            if (
+                !['GET', 'HEAD'].includes(c.req.method) &&
+                !c.req.header('content-type')?.includes('application/json')
+            ) {
+                return c.json({ error: 'Use application/json.', code: 'http.json_required' }, 415);
+            }
+            // Its own actor: made at install; made here if that failed, or
+            // brought back if the plugin was installed again.
+            let actor = serviceAccounts.pluginActor(id);
+            if (!actor || actor.disabledAt) {
+                actor = serviceAccounts.ensurePluginActor(id, plugins.get(id)?.manifest.name ?? id, 'system');
+            }
+            c.set('pluginService', { pluginId: id, identity: true, identityVersion: identity.version });
+            // A member always; an admin of the board's fields for `triage`, on this request only.
+            c.set('user', { ...actor.user, role: level === 'triage' ? 'admin' : 'member' });
+            await next();
+            if (!['GET', 'HEAD'].includes(c.req.method) && c.res.status < 400) {
+                workspace?.audit({
+                    actor: actor.user.id,
+                    action: c.req.method === 'POST' ? 'create' : 'update',
+                    targetKind: 'plugin',
+                    targetId: id,
+                    detail: `${c.req.method} ${c.req.path} on the issues board as the plugin (hostAccess.issues ${level}); status ${c.res.status}`,
+                });
+            }
         });
     }
 }
@@ -357,7 +477,7 @@ export function mountPluginDataTokens(app: Hono<AppEnv>, edge: AppEdge | undefin
     });
 }
 
-/** Plugins' steps, as index.ts orders them: their feeds, identities, data tokens, service calls (their own data and a person's routes) and actor calls. */
+/** Plugins' steps, as index.ts orders them: their feeds, identities, data tokens, service calls (their own data, a person's routes and the host's board) and actor calls. */
 export const pluginsRoutes = {
     feeds: mountPluginFeeds,
     identities: mountPluginIdentities,
@@ -365,6 +485,7 @@ export const pluginsRoutes = {
     serviceCalls: (app: Hono<AppEnv>, edge: AppEdge | undefined) => {
         mountPluginServiceCalls(app, edge);
         mountPluginPersonCalls(app, edge);
+        mountPluginHostCalls(app, edge);
     },
     actorCalls: (app: Hono<AppEnv>, edge: AppEdge | undefined) => {
         mountPluginActorCalls(app, edge);

@@ -78,6 +78,7 @@ import {
     type CatalogRef,
     type InstalledPlugin,
     type PluginBackupsHost,
+    type PluginHostActorsHost,
     type PluginDatasetsHost,
     type PluginHostShape,
     type PluginRuntime,
@@ -461,6 +462,38 @@ export class PluginService implements PluginsShape, PluginHostShape {
      */
     useDatasets(host: PluginDatasetsHost) {
         this.datasets = host;
+    }
+
+    private hostActors?: PluginHostActorsHost;
+    /**
+     * The service accounts' side of `hostAccess` (the composition): each
+     * service plugin that declares it gets its own actor at install and
+     * update, retired at uninstall. Until it is wired, none is made.
+     */
+    useHostActors(host: PluginHostActorsHost) {
+        this.hostActors = host;
+    }
+
+    /**
+     * The issues level a service plugin's installed manifest declares
+     * (`hostAccess.issues`), read as the database has it now, for an
+     * installed, enabled service plugin only.
+     */
+    hostIssuesLevel(id: string) {
+        const row = this.current(id);
+        return row?.enabled && row.mode === 'service' ? row.manifest.hostAccess?.issues : undefined;
+    }
+
+    /** Its actor, made or restored when its manifest declares `hostAccess`. */
+    private ensureHostActor(id: string, manifest: PluginManifest, by: string) {
+        if (!manifest.hostAccess?.issues || !this.hostActors) {
+            return;
+        }
+        try {
+            this.hostActors.ensure(id, manifest.name, by);
+        } catch {
+            this.options.log?.(`Plugins: making ${id}'s own actor failed; its first board call tries again.`);
+        }
     }
 
     private backupsHost?: PluginBackupsHost;
@@ -889,6 +922,7 @@ export class PluginService implements PluginsShape, PluginHostShape {
         }
         this.refresh();
         this.datasetsAdopted(id, next, by);
+        this.ensureHostActor(id, next, by);
         // CB-527: the new version's notes, new to whoever may open it now.
         await this.releaseNotes.record(id, next, from.version);
         // The update is in: settling the service (another runtime's change,
@@ -1259,6 +1293,9 @@ export class PluginService implements PluginsShape, PluginHostShape {
             throw error;
         }
         this.datasetsAdopted(id, manifest);
+        if (!bundled) {
+            this.ensureHostActor(id, manifest, options.by ?? 'system');
+        }
         await this.releaseNotes.record(id, manifest, undefined);
         this.options.log?.(`Plugins: installed ${id}.`);
         return this.get(id)!;
@@ -1285,6 +1322,12 @@ export class PluginService implements PluginsShape, PluginHostShape {
         await this.identities.revoke(id);
         this.revokeDataTokens(id);
         this.unbindDatasets(id, by);
+        // Its own actor stays the author of what it filed, and can't act.
+        try {
+            this.hostActors?.retire(id);
+        } catch {
+            this.options.log?.(`Plugins: retiring ${id}'s own actor failed.`);
+        }
         // What people shared with its pages ends too (step 15), awaited: a reinstall starts with nothing shared.
         await this.datasets?.revokeGrants?.(id, by);
         this.refresh();

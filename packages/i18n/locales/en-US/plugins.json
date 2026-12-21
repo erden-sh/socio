@@ -46,5 +46,10 @@
     "sensitive": {
         "badge": "Sensitive scope",
         "open-any-https": "Open any https link in a new tab, after you confirm each one. Links it lists in its manifest open without asking."
+    },
+    "host-access": {
+        "issues_read": "Uses this workspace’s issues board as itself: it can read every issue, comment and change.",
+        "issues_write": "Uses this workspace’s issues board as itself: it can read every issue, and file new ones into triage and comment under its own name.",
+        "issues_triage": "Uses this workspace’s issues board as itself: it can read every issue, file and comment under its own name, and change any issue’s status, priority, labels and assignee."
     }
 }

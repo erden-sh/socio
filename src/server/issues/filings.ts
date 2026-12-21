@@ -28,7 +28,6 @@ import {
     ISSUE_PRIORITIES,
     ISSUE_AREAS,
     ISSUE_KINDS,
-    type Issue,
     issueKey,
     type DotFiledItem,
     type DotFiling,
@@ -65,7 +64,7 @@ import {
     IssueError,
 } from './contract.js';
 import type { BoardRepositories } from './domain/repositories.js';
-import { PRIORITY_RANKS } from './domain/rules.js';
+import { issueSortOrder } from './domain/rules.js';
 import type { IssuePatch, IssueStore } from './store.js';
 import type { IssueVotes } from './votes.js';
 
@@ -436,14 +435,7 @@ export class DotFilings implements BoardFilings {
         const tags = await this.tagsOf(userId);
         const counts = await this.votes.counts();
         const mine = await this.votes.mine(userId);
-        const order: Record<ListSort, (a: Issue, b: Issue) => number> = {
-            priority: (a, b) => PRIORITY_RANKS[a.priority] - PRIORITY_RANKS[b.priority] || b.updatedAt - a.updatedAt,
-            updated: (a, b) => b.updatedAt - a.updatedAt,
-            newest: (a, b) => b.createdAt - a.createdAt,
-            votes: (a, b) =>
-                (counts.get(b.id) ?? 0) - (counts.get(a.id) ?? 0) ||
-                PRIORITY_RANKS[a.priority] - PRIORITY_RANKS[b.priority],
-        };
+        const order = issueSortOrder(sort, (issue) => counts.get(issue.id) ?? 0);
         const all = (
             await this.issues.list({
                 status: parsed.status,
@@ -453,7 +445,7 @@ export class DotFilings implements BoardFilings {
             })
         )
             .filter((issue) => !parsed.component || !!tags.get(issue.id)?.some((tag) => tag.ref === parsed.component))
-            .sort((a, b) => order[sort](a, b) || b.number - a.number);
+            .sort(order);
         const next = offset + limit < all.length ? offset + limit : null;
         return {
             total: all.length,

@@ -26,6 +26,7 @@ import type { CoreStore } from './core-store.js';
 import { LegacyData } from './dataspace.js';
 import { bindPluginDatasets } from './plugin-datasets.js';
 import { Ports } from './ports.js';
+import { LegacyServiceAccounts } from './service-accounts.js';
 import type { AppWorkspace } from './workspace-parts.js';
 
 /**
@@ -120,6 +121,12 @@ export const pluginsLayers = {
             );
             // Service plugins' dataset needs, bound to workspace datasets (CB-451): the data space is built before.
             bindPluginDatasets(plugins, yield* LegacyData);
+            // A plugin's own actor on the board (`hostAccess`): a service account it owns.
+            const serviceAccounts = yield* LegacyServiceAccounts;
+            plugins.useHostActors({
+                ensure: (pluginId, name, by) => void serviceAccounts.ensurePluginActor(pluginId, name, by),
+                retire: (pluginId) => serviceAccounts.retirePluginActor(pluginId),
+            });
             return pluginsContext(plugins, config).pipe(
                 Context.add(PluginServiceTag, plugins),
                 Context.add(PluginsConfig, config),

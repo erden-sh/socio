@@ -8,7 +8,9 @@ import {
 import {
     PLUGIN_WEBHOOK_BODY_DEFAULT,
     PLUGIN_WEBHOOK_PER_MINUTE_DEFAULT,
+    pluginIssuesAccessRank,
     pluginNeedAccess,
+    type PluginIssuesAccess,
     type PluginManifest,
     type PluginWebhook,
 } from './plugins.js';
@@ -60,7 +62,12 @@ export type PluginUpdateAddition =
     /** More memory, in MB. */
     | { key: string; kind: 'memory'; from: number; to: number }
     /** A volume it didn't have, or one declared differently. */
-    | { key: string; kind: 'volume'; name: string };
+    | { key: string; kind: 'volume'; name: string }
+    /**
+     * The host workspace's issues board as the plugin itself
+     * (`hostAccess.issues`), new or at a higher level (`from`, the installed one).
+     */
+    | { key: string; kind: 'host-issues'; level: PluginIssuesAccess; from?: PluginIssuesAccess };
 
 /**
  * An update's review, as `/api/plugins` lists it on an installed plugin and
@@ -265,6 +272,18 @@ export function pluginUpdateDiff(
         }
     }
 
+    // The host workspace's board as itself: new, or raised. A lower level adds nothing.
+    const issuesBefore = installed.hostAccess?.issues;
+    const issuesAfter = next.hostAccess?.issues;
+    if (issuesAfter && pluginIssuesAccessRank(issuesAfter) > pluginIssuesAccessRank(issuesBefore)) {
+        add({
+            key: `host-access:issues:${issuesAfter}`,
+            kind: 'host-issues',
+            level: issuesAfter,
+            ...(issuesBefore ? { from: issuesBefore } : {}),
+        });
+    }
+
     // Resources.
     const cpus = (manifest: PluginManifest) => manifest.service?.resources?.cpus ?? PLUGIN_DEFAULT_CPUS;
     const memory = (manifest: PluginManifest) => manifest.service?.resources?.memoryMb ?? PLUGIN_DEFAULT_MEMORY_MB;
@@ -334,6 +353,22 @@ export function pluginUpdateAdditionLabel(addition: PluginUpdateAddition): strin
             return `Requests ${addition.to} MB of memory, up from ${addition.from} MB`;
         case 'volume':
             return `Keeps data on a new or changed volume ${addition.name}`;
+        case 'host-issues':
+            return addition.from
+                ? `Raises its own access to this workspace’s issues board from ${addition.from} to ${addition.level}: ${pluginIssuesAccessWords(addition.level)}`
+                : `Uses this workspace’s issues board as itself (${addition.level}): ${pluginIssuesAccessWords(addition.level)}`;
+    }
+}
+
+/** What each `hostAccess.issues` level lets the plugin do, in plain words (the server's English). */
+export function pluginIssuesAccessWords(level: PluginIssuesAccess): string {
+    switch (level) {
+        case 'read':
+            return 'it can read every issue, comment and change';
+        case 'write':
+            return 'it can read every issue, and file new ones into triage and comment under its own name';
+        case 'triage':
+            return 'it can read every issue, file and comment under its own name, and change any issue’s status, priority, labels and assignee';
     }
 }
 

@@ -269,6 +269,8 @@ export function pluginRoutes(plugins: PluginService, actions: PluginRoutesAction
                 permissions: manifest.permissions,
                 // A sensitive scope, shown beside the permissions.
                 openAnyHttps: manifest.bridge?.openAnyHttps === true,
+                // What it may use of this workspace as itself, shown for the admin's consent.
+                ...(manifest.hostAccess ? { hostAccess: manifest.hostAccess } : {}),
                 icon: manifest.icon ?? '',
                 installed: known.has(manifest.id),
                 // CB-458: state on the plugin's own volumes, shown before install.
@@ -289,6 +291,7 @@ export function pluginRoutes(plugins: PluginService, actions: PluginRoutesAction
                     version: row.version,
                     permissions: row.permissions,
                     openAnyHttps: row.manifest.bridge?.openAnyHttps === true,
+                    ...(row.manifest.hostAccess ? { hostAccess: row.manifest.hostAccess } : {}),
                     icon: row.manifest.icon ?? '',
                     enabled: row.enabled,
                     display: row.display,

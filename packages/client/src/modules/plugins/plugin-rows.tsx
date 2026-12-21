@@ -11,7 +11,7 @@ import type {
 } from '@socio/shared/plugins/plugin-backup';
 import type { PluginConfigField } from '@socio/shared/plugins/plugin-config';
 import type { PluginUpdateReview } from '@socio/shared/plugins/plugin-update';
-import { OPEN_ANY_HTTPS_SCOPE } from '@socio/shared/plugins/plugins';
+import { OPEN_ANY_HTTPS_SCOPE, type PluginHostAccess } from '@socio/shared/plugins/plugins';
 
 import { useErrorText } from '../../i18n/error-text';
 
@@ -38,6 +38,8 @@ export interface CatalogRow {
     permissions: string[];
     /** The manifest's `bridge.openAnyHttps`, a sensitive scope. */
     openAnyHttps?: boolean;
+    /** What it may use of this workspace as itself (`hostAccess`), shown for consent. */
+    hostAccess?: PluginHostAccess;
     icon: string;
     installed: boolean;
     /** What its storage asks of the admin before install (CB-458): no backup, private storage. */
@@ -56,6 +58,8 @@ export interface InstalledRow {
     permissions: string[];
     /** The installed manifest's `bridge.openAnyHttps`, a sensitive scope. */
     openAnyHttps?: boolean;
+    /** What it may use of this workspace as itself (`hostAccess`). */
+    hostAccess?: PluginHostAccess;
     icon: string;
     enabled: boolean;
     display: 'tab' | 'embed';
@@ -212,6 +216,27 @@ export function OpenAnyHttpsScope({ as: Tag = 'p' }: { as?: 'p' | 'li' }) {
                 {' · '}
                 {t('plugins:sensitive.open-any-https')}
             </span>
+        </Tag>
+    );
+}
+
+/** The manifest field, shown as itself (a technical name, like a scope's). */
+const HOST_ISSUES_FIELD = 'hostAccess.issues';
+
+/**
+ * What a plugin may use of this workspace as itself (`hostAccess`), as the
+ * install page and the plugin's own page show it; nothing when it asks for none.
+ */
+export function HostAccessLine({ access, as: Tag = 'p' }: { access?: PluginHostAccess; as?: 'p' | 'li' }) {
+    const { t } = useTranslation(['plugins']);
+    if (!access?.issues) {
+        return null;
+    }
+    return (
+        <Tag className="text-sm" data-slot="plugin-host-access" data-level={access.issues}>
+            <span className="font-medium text-foreground">{HOST_ISSUES_FIELD}</span>
+            {' · '}
+            {t('plugins:host-access.issues', { context: access.issues })}
         </Tag>
     );
 }

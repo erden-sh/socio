@@ -25,6 +25,7 @@ import { WorkspacePage } from '../../views/WorkspacePage';
 import {
     BackupBadge,
     managePath,
+    HostAccessLine,
     OpenAnyHttpsScope,
     OpenPlugin,
     PluginMark,
@@ -343,12 +344,13 @@ function CatalogDetail({
             permissions={
                 <ul className="grid gap-1 text-sm text-muted-foreground">
                     {plugin.openAnyHttps && <OpenAnyHttpsScope as="li" />}
+                    <HostAccessLine access={plugin.hostAccess} as="li" />
                     {plugin.storageWarnings?.length ? (
                         <li>
                             <StorageWarnings warnings={plugin.storageWarnings} />
                         </li>
                     ) : null}
-                    {plugin.permissions.length === 0 && !plugin.openAnyHttps ? (
+                    {plugin.permissions.length === 0 && !plugin.openAnyHttps && !plugin.hostAccess?.issues ? (
                         <li>{t('plugins:no-permissions')}</li>
                     ) : (
                         plugin.permissions.map((item) => (

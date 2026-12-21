@@ -47,6 +47,37 @@ export type PluginMode = 'service' | 'bundled';
  */
 export const PLUGIN_PERSON_PERMISSION = 'person:read';
 
+/**
+ * How far a service plugin may use the host workspace's issues board as
+ * itself (`hostAccess.issues`), with its own identity, never as a person:
+ *
+ * - `read`: list the board (filters, `sort`, `limit`, `offset`) and read an
+ *   issue with its comments and history.
+ * - `write`: `read`, and file issues into triage, comment, edit its own
+ *   comments, and edit the title and description of its own issues while
+ *   they are in triage: what a member may do.
+ * - `triage`: `write`, and change any issue's status, resolution, priority,
+ *   kind, area, labels, assignee, title and description, file an issue in
+ *   any status, and list who can be assigned: what an admin may do to an
+ *   issue's fields. Never components (a person's to set), delete, import,
+ *   blocked-by or blocking links, automatic triage, votes, attachments or
+ *   subscriptions.
+ *
+ * Each level includes the ones before it.
+ */
+export const PLUGIN_ISSUES_ACCESS = ['read', 'write', 'triage'] as const;
+export type PluginIssuesAccess = (typeof PLUGIN_ISSUES_ACCESS)[number];
+
+/** What a manifest's `hostAccess` asks of the host workspace. */
+export interface PluginHostAccess {
+    /** The workspace's issues board (`PLUGIN_ISSUES_ACCESS`). */
+    issues?: PluginIssuesAccess;
+}
+
+/** A level's rank, higher reaching more; -1 for none. */
+export const pluginIssuesAccessRank = (level: PluginIssuesAccess | undefined) =>
+    level ? PLUGIN_ISSUES_ACCESS.indexOf(level) : -1;
+
 export interface PluginManifest {
     id: string;
     name: string;
@@ -120,6 +151,15 @@ export interface PluginManifest {
      * `state`). Service plugins only.
      */
     webhooks?: PluginWebhook[];
+    /**
+     * What the plugin may use of the host workspace as itself, with its own
+     * identity (`cbpi_` and `x-cb-plugin-proof`) over the internal address:
+     * today only the issues board (`issues`, see `PLUGIN_ISSUES_ACCESS`).
+     * Its calls act as the plugin's own actor, a workspace user named after
+     * it, never as a person. Shown for the admin's consent at install, and a
+     * new or raised level is an update's addition. Service plugins only.
+     */
+    hostAccess?: PluginHostAccess;
 }
 
 /** What a manifest's `bridge` lets the embed do. */
