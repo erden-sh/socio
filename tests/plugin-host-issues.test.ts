@@ -52,6 +52,7 @@ const caller =
             ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         });
         const text = await response.text();
+        // oxlint-disable-next-line typescript/no-explicit-any -- the board's answers, of several shapes, read field by field
         return { status: response.status, body: (text ? JSON.parse(text) : {}) as Record<string, any> };
     };
 
