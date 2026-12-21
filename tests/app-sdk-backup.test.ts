@@ -403,12 +403,15 @@ describe('the default handler', () => {
         const app = appOf(first);
         const { snapshotId, manifest } = await snapshot(app, served);
         const dir = join(shared, '.socio-snapshots', snapshotId);
+        // The helper's own GET renewed the lease at the real time, in the
+        // background. Let that write land first: left pending, it can finish
+        // after the renewal below and set the directory back to now.
+        await Promise.all(renewals.splice(0));
         const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60_000);
         utimesSync(dir, twoHoursAgo, twoHoursAgo);
         // A minute on, the host's request renews the lease on the volume too.
         const later = Date.now() + 61_000;
         vi.spyOn(Date, 'now').mockReturnValue(later);
-        renewals.length = 0;
         expect((await send(app, 'GET', `/__cb/backup/${snapshotId}`)).status).toBe(200);
         // The request started the renewal; wait for that write itself, however slow the disk is.
         expect(renewals).toHaveLength(1);
