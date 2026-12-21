@@ -6,7 +6,7 @@ import { isAbsolute, resolve, sep } from 'node:path';
 import { RUNTIME_TASK_ID } from '@socio/shared/apps/apps-runtime-types';
 import type { SwarmServiceBody } from '@socio/shared/plugins/plugin-service';
 
-import { REVISION_FIELD, containerRevision } from './revision.js';
+import { EGRESS_ALLOW_FIELD, PROXY_FIELDS, containerRevision } from './revision.js';
 import { RuntimeError } from './supervisor.js';
 
 /**
@@ -58,6 +58,12 @@ export interface DockerServiceRecord {
     replicas: number;
     image: string;
     env: string[];
+    /**
+     * A plugin service's egress allow list as the socket proxy read it from
+     * its `HTTPS_PROXY` (CB-28), for a read through the proxy, which never
+     * shows `env`. Absent on a direct socket.
+     */
+    egress?: string[];
     /** Its current task template's revision (`revision.ts`): what a task of this revision runs. */
     revision?: string;
     /** Volumes this service created. No driver means local disk. */
@@ -196,6 +202,7 @@ function serviceRecord(value: unknown): DockerServiceRecord | undefined {
     const mode = asRecord(asRecord(spec.Mode)?.Replicated);
     const container = asRecord(asRecord(asRecord(spec.TaskTemplate)?.ContainerSpec));
     const mounts = Array.isArray(container?.Mounts) ? container.Mounts : [];
+    const egress = container?.[EGRESS_ALLOW_FIELD];
     return {
         id: row.ID,
         version: Number(version?.Index ?? 0),
@@ -204,6 +211,7 @@ function serviceRecord(value: unknown): DockerServiceRecord | undefined {
         replicas: Number(mode?.Replicas ?? 0),
         image: typeof container?.Image === 'string' ? container.Image : '',
         env: Array.isArray(container?.Env) ? container.Env.map(String) : [],
+        ...(Array.isArray(egress) && egress.every((host) => typeof host === 'string') ? { egress } : {}),
         revision: containerRevision(container),
         volumes: mounts.flatMap((mount) => {
             const row = asRecord(mount);
@@ -394,14 +402,14 @@ export class HttpDockerEngine implements DockerEngine {
             );
         }
         const read = asRecord(current.spec.TaskTemplate) ?? {};
-        // The socket proxy's revision digest is its own field, never part of
-        // the spec sent back (CB-370).
+        // The socket proxy's own fields (its revision digest, CB-370, and a
+        // plugin's allow list, CB-28) are never part of the spec sent back.
         const container = asRecord(read.ContainerSpec);
         const task = container
             ? {
                   ...read,
                   ContainerSpec: Object.fromEntries(
-                      Object.entries(container).filter(([key]) => key !== REVISION_FIELD),
+                      Object.entries(container).filter(([key]) => !PROXY_FIELDS.includes(key)),
                   ),
               }
             : read;

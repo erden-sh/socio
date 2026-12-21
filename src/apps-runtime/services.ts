@@ -22,7 +22,7 @@ import {
     type DockerEngine,
     type DockerServiceRecord,
 } from './docker.js';
-import { egressAllowOf, egressProxyUrl, pluginActorKey, pluginProof, type EgressAnnouncer } from './keys.js';
+import { egressAllowOfEnv, egressProxyUrl, pluginActorKey, pluginProof, type EgressAnnouncer } from './keys.js';
 import { imagePinned, type ImagePins } from './socket-proxy.js';
 import { RuntimeError } from './supervisor.js';
 
@@ -400,10 +400,13 @@ export class PluginServices {
         return run;
     }
 
-    /** The allow list a plugin's service runs with: the one in its `HTTPS_PROXY`. */
+    /**
+     * The allow list a plugin's service runs with: the one in its
+     * `HTTPS_PROXY`. Through the socket proxy, which never shows the
+     * environment, the one it read from there (CB-28).
+     */
     private egressOf(id: string, service: DockerServiceRecord) {
-        const proxy = service.env.findLast((line) => line.startsWith('HTTPS_PROXY='));
-        return (proxy && egressAllowOf(proxy.slice('HTTPS_PROXY='.length), id)) || [];
+        return egressAllowOfEnv(service.env, id) ?? service.egress ?? [];
     }
 
     /**
