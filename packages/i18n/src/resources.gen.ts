@@ -10342,6 +10342,7 @@ export interface EnglishResources {
         'update-to': 'Update to {{version}}';
         meta: '{{author}} · {{version}}';
         meta_removed: '{{author}} · {{version}} · no longer in the catalog';
+        meta_skipped: '{{author}} · {{version}} · its catalog entry was skipped, so it keeps running as installed';
         'no-permissions': 'Asks for no extra permissions.';
         'permission-sentence': '{{permission}}.';
         permissions: {
@@ -10474,6 +10475,14 @@ export interface EnglishResources {
         };
         manage: 'Manage';
         'manage-label': 'Manage {{name}}';
+        skipped: {
+            title_one: 'One catalog entry was skipped';
+            title_other: '{{count}} catalog entries were skipped';
+            body: 'This version of Socio can’t offer them. Everything else in the catalog is offered, and installed extensions keep running as they are.';
+            entry: 'Entry {{entry}} of {{catalog}}';
+            'needs-socio': '{{name}} needs Socio {{version}} or later. Update Socio to offer it.';
+            invalid: '{{name}} can’t be read by this version of Socio: {{reason}}';
+        };
     };
     'plugins.dialogs': {
         update: {

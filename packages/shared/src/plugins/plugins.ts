@@ -160,6 +160,15 @@ export interface PluginManifest {
      * new or raised level is an update's addition. Service plugins only.
      */
     hostAccess?: PluginHostAccess;
+    /**
+     * The oldest Socio release that may offer this plugin, `MAJOR.MINOR.PATCH`
+     * (`"0.69.0"`). A build below it skips the catalog entry with a "needs
+     * Socio X or later" problem, read before any other field, so a manifest
+     * may add fields a later Socio knows as long as it sets this to that
+     * release. Builds before 0.69.0 don't know it: like any field they
+     * don't know, it makes them refuse the whole catalog at boot.
+     */
+    minSocio?: string;
 }
 
 /** What a manifest's `bridge` lets the embed do. */

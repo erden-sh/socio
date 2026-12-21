@@ -316,7 +316,17 @@ export function pluginRoutes(plugins: PluginService, actions: PluginRoutesAction
                 };
             }),
         );
-        return c.json({ catalog, installed: rows });
+        // File catalog entries this build skipped at boot: one a newer Socio
+        // wrote, or one that doesn't parse here. The others are offered.
+        const problems = plugins.catalogProblems().map((problem) => ({
+            catalog: problem.catalog,
+            entry: problem.entry,
+            ...(problem.id ? { id: problem.id } : {}),
+            kind: problem.kind,
+            ...(problem.minSocio ? { minSocio: problem.minSocio } : {}),
+            reason: problem.reason,
+        }));
+        return c.json({ catalog, installed: rows, ...(problems.length ? { catalogProblems: problems } : {}) });
     });
 
     app.post('/plugins/:id/install', async (c) => {

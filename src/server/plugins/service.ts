@@ -71,7 +71,7 @@ import type { ActorsShape } from '../actors/contract.js';
 
 import { PluginActors } from './actor.js';
 import { bundledPlugins, type PluginContext, type PluginToolCall, type PluginToolDefinition } from './bundled.js';
-import { loadCatalog } from './catalog.js';
+import { catalogProblemLine, readCatalog, type CatalogProblem } from './catalog.js';
 import {
     PLUGIN_PERSON_HEADER,
     PLUGIN_TIME_ZONE_HEADER,
@@ -252,6 +252,8 @@ export const PLUGIN_SETTINGS_APPLY_DELAY_MS = 10_000;
 export class PluginService implements PluginsShape, PluginHostShape {
     private repo: SqlitePlugins;
     private catalog: Map<string, PluginManifest>;
+    /** The file catalog entries skipped at boot (`readCatalog`), for the Plugins page. */
+    private problems: CatalogProblem[];
     private installed: InstalledPlugin[] = [];
     /** The database's `data_version` when `installed` was read (see `installs`). */
     private installedStamp = '';
@@ -309,6 +311,11 @@ export class PluginService implements PluginsShape, PluginHostShape {
         private db: DatabaseSync,
         private options: {
             catalogs: readonly CatalogRef[];
+            /**
+             * The running Socio's version: an entry whose `minSocio` is above
+             * it is skipped. Unset (tests), every entry with one is.
+             */
+            socioVersion?: string;
             settings?: AppsSettings;
             runtimeToken?: string;
             ingress?: { host: string; port: number };
@@ -340,7 +347,14 @@ export class PluginService implements PluginsShape, PluginHostShape {
             users: () => this.options.users(),
             log: (line) => this.options.log?.(line),
         });
-        this.catalog = loadCatalog(options.catalogs);
+        // One entry this build can't read is skipped, not the catalog: the
+        // others are offered and installs keep their own manifests.
+        const { offers, problems } = readCatalog(options.catalogs, { socioVersion: options.socioVersion });
+        this.catalog = offers;
+        this.problems = problems;
+        for (const problem of problems) {
+            (options.log ?? ((line: string) => console.warn(line)))(catalogProblemLine(problem));
+        }
         this.refresh();
         options.sync?.();
     }
@@ -726,6 +740,11 @@ export class PluginService implements PluginsShape, PluginHostShape {
 
     catalogEntries() {
         return [...this.catalog.values()];
+    }
+
+    /** The file catalog entries this build skipped at boot, and why (`CatalogProblem`). */
+    catalogProblems() {
+        return this.problems.map((problem) => ({ ...problem }));
     }
 
     /**

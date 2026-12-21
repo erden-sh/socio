@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 
+import { redactAppLog } from '@socio/foundation/apps/log-redact';
 import { COLUMN_TYPES } from '@socio/shared/data-types';
 import { checkFieldSetting } from '@socio/shared/dataset-views/field-settings';
 import {
@@ -230,6 +231,7 @@ const MANIFEST_KEYS = [
     'webhooks',
     'releaseNotes',
     'hostAccess',
+    'minSocio',
 ] as const;
 const SERVICE_KEYS = [
     'image',
@@ -752,10 +754,11 @@ export function parseManifest(
     }
     rejectUnknown(value, MANIFEST_KEYS, from);
     rejectBanned(value, from);
+    const minSocio = manifestMinSocio(value, from);
     const row = value as unknown as Partial<PluginManifest> & {
         service?: Record<string, unknown>;
     };
-    if (!row.id || !PLUGIN_ID.test(row.id)) {
+    if (typeof row.id !== 'string' || !PLUGIN_ID.test(row.id)) {
         throw new Error(`${from} has a plugin id Socio cannot route.`);
     }
     for (const key of ['name', 'version', 'author', 'description'] as const) {
@@ -963,6 +966,7 @@ export function parseManifest(
         ...(webhooks?.length ? { webhooks } : {}),
         ...(releaseNotes ? { releaseNotes } : {}),
         ...(hostAccess ? { hostAccess } : {}),
+        ...(minSocio ? { minSocio } : {}),
     };
 }
 
@@ -1027,9 +1031,84 @@ function parseDelegation(value: unknown, from: string): PluginDelegation {
     };
 }
 
-/** Manifests this instance may install. Bundled ids always use the built-in manifest. */
-export function loadCatalog(refs: readonly CatalogRef[]) {
+/** A Socio release, `MAJOR.MINOR.PATCH`, as `minSocio` and the build's version are written. */
+const SOCIO_RELEASE = /^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$/;
+
+/** -1, 0 or 1: how release `a` compares to release `b` (both `SOCIO_RELEASE`). */
+function compareReleases(a: string, b: string) {
+    const left = a.split('.').map(Number);
+    const right = b.split('.').map(Number);
+    for (let i = 0; i < 3; i++) {
+        if (left[i] !== right[i]) {
+            return left[i]! < right[i]! ? -1 : 1;
+        }
+    }
+    return 0;
+}
+
+/**
+ * A manifest's `minSocio`, read from the raw entry: the oldest Socio
+ * release that may offer it, `MAJOR.MINOR.PATCH` (`"0.69.0"`). Undefined
+ * when it sets none; throws when it isn't a release.
+ */
+function manifestMinSocio(value: Record<string, unknown>, from: string) {
+    const minSocio = value.minSocio;
+    if (minSocio === undefined) {
+        return undefined;
+    }
+    if (typeof minSocio !== 'string' || !SOCIO_RELEASE.test(minSocio)) {
+        throw new Error(`${from} minSocio must be a Socio release such as 0.69.0.`);
+    }
+    return minSocio;
+}
+
+/**
+ * Why a file catalog's entry is not offered (`readCatalog`): it needs a
+ * newer Socio (`needs_socio`, from its `minSocio`), or it doesn't parse on
+ * this build (`invalid`: an unknown or banned field, a bad value). Shown on
+ * the Plugins page and logged once at boot; never a secret.
+ */
+export interface CatalogProblem {
+    /** The catalog file. */
+    catalog: string;
+    /** The entry's place in the file's `plugins`, from 1. */
+    entry: number;
+    /** Its plugin id, when it has one Socio can route. */
+    id?: string;
+    kind: 'needs_socio' | 'invalid';
+    /** `needs_socio`: the release it needs. */
+    minSocio?: string;
+    /** In English, for the log and the page. */
+    reason: string;
+}
+
+/** A problem's reason as the log and the page get it: redacted, at most 300 characters. */
+const problemReason = (text: string) => redactAppLog(text).slice(0, 300);
+
+/** What `readCatalog` hears: the running build's version (`releases.json`, else package.json). */
+export interface CatalogOptions {
+    /**
+     * The running Socio's version. An entry with a `minSocio` above it is
+     * skipped; unknown (or not a release), every entry with a `minSocio` is.
+     */
+    socioVersion?: string;
+}
+
+/**
+ * The manifests this instance may offer, and the file entries it skips.
+ * Bundled ids always use the built-in manifest. A file that can't be read,
+ * isn't JSON or has no `plugins` list still refuses to boot, as does an
+ * entry for a plugin this build ships: those are the deployment's mistakes,
+ * the same on every build. One entry a newer Socio wrote is not: it is
+ * skipped with a problem, and the rest are offered. Its `minSocio` is read
+ * first, before any other field is checked, so a build too old for an entry
+ * says so instead of naming a field it doesn't know. A skipped entry is
+ * never offered, so a banned field is never accepted that way.
+ */
+export function readCatalog(refs: readonly CatalogRef[], options: CatalogOptions = {}) {
     const offers = new Map<string, PluginManifest>();
+    const problems: CatalogProblem[] = [];
+    const build = options.socioVersion && SOCIO_RELEASE.test(options.socioVersion) ? options.socioVersion : undefined;
     for (const ref of refs) {
         if (ref.kind === 'bundled') {
             const plugin = bundledPlugins[ref.id];
@@ -1044,32 +1123,67 @@ export function loadCatalog(refs: readonly CatalogRef[]) {
         } catch {
             throw new Error(`Could not read the plugin catalog ${ref.path}.`);
         }
-        const plugins = (parsed as { plugins?: unknown }).plugins;
+        const plugins = (parsed as { plugins?: unknown } | null)?.plugins;
         if (!Array.isArray(plugins)) {
             throw new Error(`${ref.path} must be { plugins: [...] }.`);
         }
-        for (const item of plugins) {
-            const manifest = parseManifest(item, ref.path);
-            if (bundledPlugins[manifest.id]) {
-                throw new Error(
-                    `${ref.path} lists ${manifest.id}, which this build already ships. Use bundled:${manifest.id}.`,
-                );
+        plugins.forEach((item: unknown, index) => {
+            const raw = isRecord(item) ? item : undefined;
+            const id = typeof raw?.id === 'string' && PLUGIN_ID.test(raw.id) ? raw.id : undefined;
+            // Checked before the entry's own: listing a plugin this build
+            // ships is the deployment's mistake whatever the entry says.
+            if (id && Object.hasOwn(bundledPlugins, id)) {
+                throw new Error(`${ref.path} lists ${id}, which this build already ships. Use bundled:${id}.`);
+            }
+            const problem = { catalog: ref.path, entry: index + 1, ...(id ? { id } : {}) };
+            let manifest: PluginManifest;
+            try {
+                const minSocio = raw && manifestMinSocio(raw, ref.path);
+                if (minSocio && (!build || compareReleases(build, minSocio) < 0)) {
+                    problems.push({
+                        ...problem,
+                        kind: 'needs_socio',
+                        minSocio,
+                        reason: problemReason(
+                            `Entry ${index + 1}${id ? ` (${id})` : ''} of ${ref.path} needs Socio ${minSocio} or later; this build is ${build ?? 'of an unknown version'}.`,
+                        ),
+                    });
+                    return;
+                }
+                manifest = parseManifest(item, ref.path);
+            } catch (error) {
+                const why = error instanceof Error ? error.message : 'it is not a plugin manifest.';
+                problems.push({
+                    ...problem,
+                    kind: 'invalid',
+                    reason: problemReason(`Entry ${index + 1}${id ? ` (${id})` : ''}: ${why}`),
+                });
+                return;
             }
             offers.set(manifest.id, manifest);
-        }
+        });
     }
-    return offers;
+    return { offers, problems };
 }
+
+/** `readCatalog`'s offers only: what this instance may install. */
+export function loadCatalog(refs: readonly CatalogRef[], options: CatalogOptions = {}) {
+    return readCatalog(refs, options).offers;
+}
+
+/** One log line for a skipped catalog entry. */
+export const catalogProblemLine = (problem: CatalogProblem) =>
+    `Plugins: skipped a catalog entry. ${problem.reason}${problem.kind === 'invalid' ? ' It may need a newer Socio; the plugin should set minSocio.' : ''}`;
 
 /**
  * The per-plugin connected-agent scopes this instance may grant
  * (`plugins:<id>:read|write`, one per kind of tool), with plain words for
  * the consent screen: its catalog's. Fixed at boot, like the catalog.
  */
-export function pluginOAuthScopes(refs: readonly CatalogRef[]) {
+export function pluginOAuthScopes(refs: readonly CatalogRef[], options: CatalogOptions = {}) {
     const scopes: string[] = [];
     const labels: Record<string, string> = {};
-    for (const manifest of loadCatalog(refs).values()) {
+    for (const manifest of loadCatalog(refs, options).values()) {
         for (const tool of manifest.mcp?.tools ?? []) {
             const scope = pluginScope(manifest.id, tool.scope);
             if (labels[scope]) {

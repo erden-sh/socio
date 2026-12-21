@@ -38,6 +38,7 @@ interface PluginManifest {
     datasets?: { name: string; access?: 'read' | 'write'; description?: string; tables?: unknown[] }[]; // dataset needs, service plugins only (CB-451)
     releaseNotes?: { version: string; date: string; title?: string; notes: string }[]; // newest first, see Release notes below (CB-527)
     hostAccess?: { issues?: 'read' | 'write' | 'triage' }; // the host workspace's board as the plugin itself, service plugins only; see Using the host's issues board
+    minSocio?: string; // the oldest Socio release that may offer it, MAJOR.MINOR.PATCH such as "0.69.0"; see Manifests for newer Socio below
     delegation?: {
         // socio access (CB-232), service plugins only
         contract: 1;
@@ -181,6 +182,14 @@ An empty value means "not set": it is left out of `PLUGIN_CONFIG`, so the plugin
 `permissions` may include `person:read` (see [Who the plugin sees](#who-the-plugin-sees)).
 
 `delegation` is a service plugin's socio-access contract (see [Socios](#socios-acting-for-a-person)). Its actions are named by the plugin and given a tier: `read`, `write`, `consequential` (each call approved by the person, once) or `admin` (never a socio's). Names starting with `data:` are reserved for Socio's data operations and refused, as are any other keys (no scopes of its own, no `ownerColumn`). A bundled plugin needs none: its tools are its actions, which keep their read and write tiers.
+
+### Manifests for newer Socio
+
+A build checks every field of a manifest and refuses one it doesn't know, so a manifest written for a newer Socio can't be read by an older one. Since 0.69.0 such an entry is skipped, not the whole catalog: the app starts, the catalog's other entries are offered, and a plugin already installed from that entry keeps running on the manifest it was installed with (it shows as "its catalog entry was skipped" under **Plugins → Installed**, with no update offered until the build reads the entry). Each skipped entry is logged once at boot (`Plugins: skipped a catalog entry.`, with the file, the entry's place, its plugin id when it has a valid one, and the reason) and listed at the top of the **Plugins** page. A banned field (`privileged`, `networkMode`, `devices` and the like) still skips its entry, so it is never accepted. A catalog file that can't be read, isn't JSON or has no `plugins` list, and a file entry for a plugin this build ships, still refuse to boot: those are the deployment's mistakes, the same on every build, and an instance that started without its catalog would hide them.
+
+`minSocio` names the oldest Socio release that may offer the entry, as `MAJOR.MINOR.PATCH` (`"0.69.0"`; no range, no `v`, no pre-release). It is read from the entry before any other field, so a build below it skips the entry with "needs Socio 0.70.0 or later" instead of naming a field it doesn't know. A build compares it with its own version (`releases.json`, else `package.json`); a build of unknown version skips every entry that sets one. A build from `main` reports the last release's version until the next release, so it skips entries that need that release.
+
+**A plugin that adds a manifest field must set `minSocio`** to the first release that knows the field. Builds before 0.69.0 don't know `minSocio` itself: like any field they don't know, it makes them refuse the whole catalog at boot. Give a catalog that sets `minSocio` only to instances on 0.69.0 or later.
 
 ### Release notes
 

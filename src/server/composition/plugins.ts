@@ -17,6 +17,7 @@ import { PluginsConfig, PluginsInApps, type PluginsConfigShape, type PluginsInAp
 import { makePlugins, pluginsContext, PluginsHost, type PluginsHostShape } from '../plugins/layer.js';
 import type { PluginService } from '../plugins/service.js';
 import { PluginServiceTag } from '../plugins/tags.js';
+import { releaseData } from '../updates/releases.js';
 import { Secrets, type WorkspaceSecretsShape } from '../workspace-secrets/contract.js';
 
 import { LegacyApps } from './apps.js';
@@ -39,6 +40,8 @@ export function pluginsConfigOf(
 ): PluginsConfigShape {
     return {
         catalogs: config.plugins?.catalogs ?? [],
+        // What catalog entries' `minSocio` is held against.
+        socioVersion: releaseData().version,
         serviceToken: config.plugins?.serviceToken,
         runtime: config.plugins?.runtime,
         apps: config.apps,
