@@ -149,25 +149,35 @@ it('counts silence only while the heartbeat stops, and starts over after the who
     expect(frozen.state.changedAt).toBe(61_000);
 });
 
-function deps(overrides: Partial<EscalateDeps> = {}) {
+function deps(overrides: Partial<EscalateDeps> = {}, files: Record<string, string> = {}) {
     const lines: string[] = [];
     const kills: [number, string][] = [];
-    const reader = fakeProc({ '/proc/42/task/42/stat': stat('D', 7) });
+    const reports: object[] = [];
+    const reader = fakeProc({ '/proc/42/task/42/stat': stat('D', 7), ...files });
     const all: EscalateDeps = {
-        log: (line) => lines.push(line),
+        log: async (line) => {
+            lines.push(line);
+        },
         kill: (pid, signal) => kills.push([pid, signal]),
-        sleep: async () => {},
-        reader,
+        sleep: (ms) => new Promise((resolve) => setTimeout(resolve, Math.min(ms, 50))),
+        readFile: async (path) => reader.read(path),
+        readDir: async (path) => reader.list(path),
+        writeReport: async (dir, report, at) => {
+            reports.push(report);
+            return writeHungReport(dir, report, at);
+        },
         beats: () => 9,
         ...overrides,
     };
-    return { lines, kills, deps: all };
+    return { lines, kills, reports, deps: all };
 }
+
+const data = { pid: 42, samples: 3, sampleMs: 1, reportMs: 3000 };
 
 it('writes the report, logs the line and ends the process with SIGKILL', async () => {
     const dir = scratch();
     const { lines, kills, deps: all } = deps();
-    expect(await escalate({ pid: 42, reportDir: dir, samples: 3, sampleMs: 1 }, 121_000, all)).toBe(true);
+    expect(await escalate({ ...data, reportDir: dir }, 121_000, all)).toBe(true);
     expect(kills).toEqual([[42, 'SIGKILL']]);
     const [name] = readdirSync(dir);
     expect(name).toMatch(/^hung-.*\.json$/);
@@ -180,29 +190,76 @@ it('writes the report, logs the line and ends the process with SIGKILL', async (
     ]);
 });
 
-it('ends nothing when the thread ran again while it was sampled', async () => {
+it('reads the whole process through the same async reads', async () => {
+    const { reports, deps: all } = deps(
+        {},
+        {
+            '/proc/1/task/1/stat': stat('S', 40),
+            '/proc/1/task/12/stat': stat('R', 900, 'V8 DefaultWorke'),
+            '/proc/1/status': 'VmRSS:\t  812345 kB\n',
+        },
+    );
+    await escalate({ ...data, pid: 1, reportDir: scratch() }, 120_000, all);
+    expect(reports[0]).toMatchObject({
+        native: {
+            status: { VmRSS: '812345 kB' },
+            threads: [
+                { tid: 1, state: 'S' },
+                { tid: 12, name: 'V8 DefaultWorke', state: 'R' },
+            ],
+        },
+    });
+});
+
+it('still kills on time when the disk holds the report, the line and the reads', async () => {
+    const never = () => new Promise<never>(() => {});
+    const { kills, deps: all } = deps({
+        readFile: never,
+        readDir: never,
+        writeReport: never,
+        log: never,
+        sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    });
+    const started = Date.now();
+    expect(await escalate({ ...data, reportDir: '/stuck', reportMs: 200 }, 120_000, all)).toBe(true);
+    expect(kills).toEqual([[42, 'SIGKILL']]);
+    expect(Date.now() - started).toBeLessThan(2000);
+});
+
+it('ends nothing when the thread ran again, while sampling or while reporting', async () => {
     let beats = 0;
-    const { lines, kills, deps: all } = deps({ beats: () => beats++ });
-    expect(await escalate({ pid: 42, samples: 2, sampleMs: 1 }, 120_000, all)).toBe(false);
-    expect(kills).toEqual([]);
-    expect(lines[0]).toMatch(/ran again after 120 s/);
+    const sampling = deps({ beats: () => beats++ });
+    expect(await escalate(data, 120_000, sampling.deps)).toBe(false);
+    expect(sampling.kills).toEqual([]);
+    expect(sampling.lines.at(-1)).toMatch(/ran again after 120 s/);
+    // The heartbeat moves only while the report is written: still no kill.
+    let reported = false;
+    const reporting = deps({
+        beats: () => (reported ? 10 : 9),
+        writeReport: async () => {
+            reported = true;
+            return undefined;
+        },
+    });
+    expect(await escalate({ ...data, reportDir: scratch() }, 120_000, reporting.deps)).toBe(false);
+    expect(reporting.kills).toEqual([]);
 });
 
 it('as PID 1 it reports and says it cannot exit, since the kernel drops the SIGKILL', async () => {
-    const { lines, kills, deps: all } = deps({ reader: fakeProc({ '/proc/1/task/1/stat': stat('S', 1) }) });
-    expect(await escalate({ pid: 1, samples: 1, sampleMs: 1 }, 120_000, all)).toBe(true);
+    const { lines, kills, deps: all } = deps({}, { '/proc/1/task/1/stat': stat('S', 1) });
+    expect(await escalate({ ...data, pid: 1, samples: 1 }, 120_000, all)).toBe(true);
     expect(kills).toEqual([]);
     expect(lines[0]).toMatch(/PID 1.*tini/);
 });
 
-it('keeps the newest five reports', () => {
+it('keeps the newest five reports', async () => {
     const dir = scratch();
     for (let index = 0; index < 6; index++) {
         const path = join(dir, `hung-old-${index}.json`);
         writeFileSync(path, '{}');
         utimesSync(path, new Date(1000 * index), new Date(1000 * index));
     }
-    writeHungReport(dir, { at: 'now' }, new Date('2026-12-21T06:17:46.000Z'));
+    await writeHungReport(dir, { at: 'now' }, new Date('2026-12-21T06:17:46.000Z'));
     expect(readdirSync(dir).sort()).toEqual([
         'hung-2026-12-21T06-17-46-000Z.json',
         'hung-old-2.json',

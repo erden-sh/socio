@@ -36,7 +36,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ### Upgrading
 
-- **The app image runs the server under tini (PID 1).** The analytics and updater images, built on it, do too. tini forwards every signal to the server and exits with its status; a stack that sets `init: true` keeps working (Docker's init, then tini, then the server). A stack that overrides the image's `entrypoint` leaves the server as PID 1, where the kernel ignores the watchdog's SIGKILL: it then only writes the report and says so. New setting `HUNG_EXIT_SECONDS` (0, or 30 to 3600; a bad value stops the start).
+- **The app image runs the server under tini (PID 1).** The analytics and updater images, built on it, do too. tini forwards every signal to the server and exits with its status; a stack that sets `init: true` keeps working (Docker's init, then tini, then the server; the healthcheck finds the server by its entry under either). A stack that overrides the image's `entrypoint` leaves the server as PID 1, where the kernel ignores the watchdog's SIGKILL: it then only writes the report and says so. New setting `HUNG_EXIT_SECONDS` (0, or 30 to 3600; a bad value stops the start).
 
 ## v0.68.3 (2026-12-20)
 

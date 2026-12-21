@@ -37,7 +37,7 @@
  *   node dist/server/server/healthcheck.js
  */
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
 import { startSampling, type NativeFacts, type ProcReader } from './runtime/hung-watchdog.js';
@@ -77,39 +77,63 @@ const proc: ProcReader = { read: readText, list: (path) => readdirSync(path) };
 
 const isNode = (cmdline: string) => /^node(?:js)?\d*$/.test(basename(cmdline.split('\0')[0] ?? ''));
 
+const args = (cmdline: string) => cmdline.split('\0').filter(Boolean);
+
 /**
- * The server's PID: 1 when Node is PID 1, else PID 1's Node child (under
- * tini or Docker's `init`). 1 when neither can be read.
+ * The server's PID, read from /proc so it holds under any init: PID 1 when
+ * the server is, else the lowest-numbered Node process running the
+ * server's entry (`…/server/index.js`) under tini, Docker's `init`, or
+ * both. Never a healthcheck's own Node (this one, or a capture helper that
+ * tini inherited when its parent exited), and never this process. 1 when
+ * nothing matches.
  */
-export function serverPid(reader: ProcReader = proc): number {
+export function serverPid(reader: ProcReader = proc, self = process.pid): number {
+    let fallback: number | undefined;
     try {
-        if (isNode(reader.read('/proc/1/cmdline'))) {
-            return 1;
-        }
-        for (const entry of reader.list('/proc')) {
-            const pid = Number(entry);
-            if (!Number.isInteger(pid) || pid <= 1) {
+        const pids = reader
+            .list('/proc')
+            .filter((entry) => /^\d+$/.test(entry))
+            .map(Number)
+            .filter((pid) => pid !== self)
+            .sort((a, b) => a - b);
+        for (const pid of pids) {
+            let argv: string[];
+            try {
+                argv = args(reader.read(`/proc/${pid}/cmdline`));
+            } catch {
+                continue; // Gone meanwhile, or not ours to read.
+            }
+            if (!isNode(argv.join('\0')) || argv.some((arg) => arg.endsWith('healthcheck.js'))) {
                 continue;
             }
-            try {
-                const stat = reader.read(`/proc/${pid}/stat`);
-                const ppid = Number(
-                    stat
-                        .slice(stat.lastIndexOf(')') + 1)
-                        .trim()
-                        .split(/\s+/)[1],
-                );
-                if (ppid === 1 && isNode(reader.read(`/proc/${pid}/cmdline`))) {
-                    return pid;
-                }
-            } catch {
-                // Gone meanwhile, or not ours to read.
+            if (argv.some((arg) => /(?:^|\/)server\/index\.js$/.test(arg))) {
+                return pid;
             }
+            fallback ??= pid;
         }
     } catch {
-        // Fall through.
+        // No /proc listing: fall through.
     }
-    return 1;
+    return fallback ?? 1;
+}
+
+/** Whether a capture helper (`healthcheck.js --capture`) is running now: from /proc, not the report volume. */
+export function captureRunning(reader: ProcReader = proc, self = process.pid): boolean {
+    try {
+        return reader.list('/proc').some((entry) => {
+            if (!/^\d+$/.test(entry) || Number(entry) === self) {
+                return false;
+            }
+            try {
+                const argv = args(reader.read(`/proc/${entry}/cmdline`));
+                return argv.some((arg) => arg.endsWith('healthcheck.js')) && argv.includes('--capture');
+            } catch {
+                return false;
+            }
+        });
+    } catch {
+        return false;
+    }
 }
 
 /**
@@ -286,18 +310,15 @@ export async function closeInspector(inspector: number, waitMs = 1500): Promise<
     return true;
 }
 
-/** Whether a capture is under way: a placeholder young enough to count. */
-export function captureUnderWay(existing: { path: string; mtime: number }[], now: number) {
-    return existing.some((file) => file.path.endsWith('-pending.json') && now - file.mtime < CAPTURE_EVERY_MS);
-}
-
 const stamp = (at: Date) => at.toISOString().replace(/[:.]/g, '-');
 
 /**
  * The capture helper: the stack, or the error and the thread's native-side
  * facts over the attempt, in `stall-<time>.json`. The check's placeholder
  * (`pending`) stays until that file is written, so no second capture starts
- * meanwhile, and is removed after it, whatever happened.
+ * meanwhile, and is removed only once it is: if the result can't be written
+ * (a full volume), the placeholder stays and its ten minutes govern the
+ * next attempt.
  */
 export async function runCapture(options: {
     dir: string;
@@ -307,6 +328,7 @@ export async function runCapture(options: {
     now?: () => Date;
     stack?: (inspector: number, pid: number) => Promise<Frame[]>;
     sample?: (pid: number) => { stop(): NativeFacts };
+    write?: (path: string, text: string) => void;
 }): Promise<string> {
     const now = options.now ?? (() => new Date());
     const pid = options.pid ?? serverPid();
@@ -331,67 +353,104 @@ export async function runCapture(options: {
         result = { at: at.toISOString(), error: String(error) };
     }
     const path = join(options.dir, `stall-${stamp(at)}.json`);
-    try {
-        writeFileSync(path, `${JSON.stringify(result, null, 2)}\n`);
-    } finally {
-        if (options.pending) {
-            try {
-                unlinkSync(options.pending);
-            } catch {
-                // Rotated away meanwhile.
-            }
+    (options.write ?? ((target, text) => writeFileSync(target, text)))(path, `${JSON.stringify(result, null, 2)}\n`);
+    if (options.pending) {
+        try {
+            unlinkSync(options.pending);
+        } catch {
+            // Rotated away meanwhile.
         }
     }
     return path;
 }
 
-async function check() {
+/** What `check` does to the world; tests pass fakes. */
+export interface CheckDeps {
+    health: (signal: AbortSignal) => Promise<Response>;
+    now: () => number;
+    /** The server's inspector port, if it has one. */
+    inspector: () => number | undefined;
+    captureRunning: () => boolean;
+    closeInspector: (inspector: number, waitMs: number) => Promise<boolean>;
+    /** A timed-out check: the placeholder and the detached helper. */
+    startCapture: () => void;
+}
+
+/** Docker's check gives 5 s: the request and the inspector's close share this much of it. */
+export const CHECK_BUDGET_MS = 4300;
+const HEALTH_MS = 4000;
+/** Less than this left after the answer: the inspector waits for the next passing check. */
+const CLOSE_MIN_MS = 300;
+
+/**
+ * One check: 0 when `/healthz` answers in time with 2xx, else 1. A pass
+ * also closes the inspector a failed pause left open (see `captureStack`),
+ * within what is left of `CHECK_BUDGET_MS` and only while no capture helper
+ * runs; whether one runs comes from /proc, so a slow report volume can't
+ * fail a passing check. A timeout starts a capture.
+ */
+export async function check(deps: CheckDeps): Promise<number> {
+    const started = deps.now();
+    let response: Response;
     try {
-        const response = await fetch(`http://127.0.0.1:${port}/healthz`, {
-            signal: AbortSignal.timeout(4000),
-        });
-        if (response.ok) {
-            // A capture whose pause failed leaves the inspector open (see
-            // `captureStack`); the thread answers again, so close it now,
-            // unless a capture is still using it. Nothing listening: refused at once.
-            try {
-                const inspector = existsSync(dir) && inspectPort(readText, serverPid());
-                if (inspector && !captureUnderWay(captures(dir), Date.now())) {
-                    await closeInspector(inspector);
-                }
-            } catch {
-                // The check's answer is the pass.
-            }
-        }
-        process.exit(response.ok ? 0 : 1);
+        response = await deps.health(AbortSignal.timeout(HEALTH_MS));
     } catch (error) {
-        if (!shouldCapture(error)) {
-            process.exit(1);
-        }
-        try {
-            mkdirSync(dir, { recursive: true });
-            const plan = capturePlan(captures(dir), Date.now());
-            for (const file of plan.remove) {
-                unlinkSync(file.path);
+        if (shouldCapture(error)) {
+            try {
+                deps.startCapture();
+            } catch {
+                // The capture is a bonus; the check's answer is the failure.
             }
-            if (plan.capture && inspectPort(readText, serverPid())) {
-                // A placeholder now, so the next failed check doesn't start
-                // another; the helper removes it once its result is written.
-                const pending = join(dir, `stall-${stamp(new Date())}-pending.json`);
-                writeFileSync(pending, '{}\n');
-                spawn(process.execPath, [process.argv[1]!, '--capture', pending], {
-                    detached: true,
-                    stdio: 'ignore',
-                }).unref();
+        }
+        return 1;
+    }
+    if (!response.ok) {
+        return 1;
+    }
+    const left = CHECK_BUDGET_MS - (deps.now() - started);
+    if (left >= CLOSE_MIN_MS) {
+        try {
+            const inspector = deps.inspector();
+            if (inspector && !deps.captureRunning()) {
+                await deps.closeInspector(inspector, left);
             }
         } catch {
-            // The capture is a bonus; the check's answer is the failure.
+            // The check's answer is the pass.
         }
-        process.exit(1);
+    }
+    return 0;
+}
+
+function startCapture() {
+    mkdirSync(dir, { recursive: true });
+    const plan = capturePlan(captures(dir), Date.now());
+    for (const file of plan.remove) {
+        unlinkSync(file.path);
+    }
+    if (plan.capture && inspectPort(readText, serverPid())) {
+        // A placeholder now, so the next failed check doesn't start
+        // another; the helper removes it once its result is written.
+        const pending = join(dir, `stall-${stamp(new Date())}-pending.json`);
+        writeFileSync(pending, '{}\n');
+        spawn(process.execPath, [process.argv[1]!, '--capture', pending], {
+            detached: true,
+            stdio: 'ignore',
+        }).unref();
     }
 }
 
 if (process.argv[1]?.endsWith('healthcheck.js')) {
     const flag = process.argv.indexOf('--capture');
-    void (flag >= 0 ? runCapture({ dir, pending: process.argv[flag + 1] }).catch(() => undefined) : check());
+    if (flag >= 0) {
+        void runCapture({ dir, pending: process.argv[flag + 1] }).catch(() => undefined);
+    } else {
+        void check({
+            health: (signal) => fetch(`http://127.0.0.1:${port}/healthz`, { signal }),
+            now: Date.now,
+            inspector: () => inspectPort(readText, serverPid()),
+            captureRunning: () => captureRunning(),
+            closeInspector,
+            startCapture,
+        }).then((code) => process.exit(code));
+    }
 }

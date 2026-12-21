@@ -34,7 +34,8 @@
  * it. Run as PID 1 anyway (an `entrypoint` override), it still writes the
  * report and the line, and says it can't exit.
  */
-import { mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
+import { readdirSync, readFileSync, write } from 'node:fs';
+import { mkdir, readdir, readFile, stat, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isMainThread, Worker, workerData } from 'node:worker_threads';
 
@@ -345,19 +346,22 @@ export function watchStep(
 
 const KEEP = 5;
 
-/** Writes `hung-<time>.json` and keeps the newest `KEEP`; the path, or undefined. */
-export function writeHungReport(dir: string, report: object, now = new Date()): string | undefined {
+/**
+ * Writes `hung-<time>.json` and keeps the newest `KEEP`; the path, or
+ * undefined. Asynchronous: the disk may be what holds the main thread, and
+ * the watchdog's own loop must stay free to end the process on time.
+ */
+export async function writeHungReport(dir: string, report: object, now = new Date()): Promise<string | undefined> {
     try {
-        mkdirSync(dir, { recursive: true });
+        await mkdir(dir, { recursive: true });
         const path = join(dir, `hung-${now.toISOString().replace(/[:.]/g, '-')}.json`);
-        writeFileSync(path, `${JSON.stringify(report, null, 2)}\n`);
-        const old = readdirSync(dir)
-            .filter((name) => name.startsWith('hung-') && name.endsWith('.json'))
-            .map((name) => ({ path: join(dir, name), mtime: statSync(join(dir, name)).mtimeMs }))
-            .sort((a, b) => b.mtime - a.mtime)
-            .slice(KEEP);
-        for (const file of old) {
-            unlinkSync(file.path);
+        await writeFile(path, `${JSON.stringify(report, null, 2)}\n`);
+        const named = (await readdir(dir)).filter((name) => name.startsWith('hung-') && name.endsWith('.json'));
+        const dated = await Promise.all(
+            named.map(async (name) => ({ path: join(dir, name), mtime: (await stat(join(dir, name))).mtimeMs })),
+        );
+        for (const file of dated.sort((a, b) => b.mtime - a.mtime).slice(KEEP)) {
+            await unlink(file.path);
         }
         return path;
     } catch {
@@ -374,55 +378,154 @@ interface WatchData {
     /** Samples before acting, `sampleMs` apart. */
     samples: number;
     sampleMs: number;
+    /** How long reading /proc, the report and the line may take in all before the kill goes ahead without them. */
+    reportMs: number;
 }
 
+/** What `escalate` does to the world; the worker's are real, tests pass fakes. */
 export interface EscalateDeps {
-    log: (line: string) => void;
+    log: (line: string) => Promise<void>;
     kill: (pid: number, signal: NodeJS.Signals) => void;
     sleep: (ms: number) => Promise<void>;
-    reader: ProcReader;
-    /** The heartbeat counter now: a change while sampling means the thread came back. */
+    readFile: (path: string) => Promise<string>;
+    readDir: (path: string) => Promise<string[]>;
+    writeReport: (dir: string, report: object, at: Date) => Promise<string | undefined>;
+    /** The heartbeat counter now: a change means the thread came back. */
     beats: () => number;
 }
 
 const seconds = (ms: number) => `${Math.round(ms / 1000)} s`;
 
+const THREAD_FILES = ['stat', 'wchan', 'syscall'];
+const PROCESS_FILES = [
+    ...PRESSURE.map((kind) => `/proc/pressure/${kind}`),
+    ...PRESSURE.map((kind) => `/sys/fs/cgroup/${kind}.pressure`),
+    '/sys/fs/cgroup/memory.current',
+    '/sys/fs/cgroup/memory.max',
+];
+
+/**
+ * Reads the given files (and directories) without blocking the caller's
+ * loop, each bounded by `deadline`, into a `ProcReader` over what came back:
+ * the facts' functions then run on it as on /proc itself.
+ */
+async function snapshot(
+    deps: Pick<EscalateDeps, 'readFile' | 'readDir'>,
+    files: string[],
+    dirs: string[],
+    deadline: Promise<void>,
+): Promise<ProcReader> {
+    const texts = new Map<string, string>();
+    const lists = new Map<string, string[]>();
+    const missed = Symbol('missed');
+    const bounded = <T>(work: Promise<T>) =>
+        Promise.race([work.catch(() => missed), deadline.then(() => missed)]) as Promise<T | typeof missed>;
+    await Promise.all([
+        ...files.map(async (path) => {
+            const text = await bounded(deps.readFile(path));
+            if (text !== missed) {
+                texts.set(path, text);
+            }
+        }),
+        ...dirs.map(async (path) => {
+            const names = await bounded(deps.readDir(path));
+            if (names !== missed) {
+                lists.set(path, names);
+            }
+        }),
+    ]);
+    const known = <T>(map: Map<string, T>, path: string) => {
+        if (!map.has(path)) {
+            throw new Error(`unread ${path}`);
+        }
+        return map.get(path)!;
+    };
+    return { read: (path) => known(texts, path), list: (path) => known(lists, path) };
+}
+
 /**
  * Samples the main thread, writes the report and the log line, then ends
  * the process with SIGKILL (the drain can't run: the thread that would run
- * it is the one stuck). Returns false, ending nothing, when the heartbeat
- * came back meanwhile, so watching goes on.
+ * it is the one stuck). Every read and write is asynchronous and the whole
+ * of them is bounded by `reportMs`, so a stuck disk delays the kill by that
+ * much at most. The heartbeat is checked last, right before the kill: when
+ * the thread came back meanwhile it returns false, ending nothing, and
+ * watching goes on.
  */
 export async function escalate(
-    data: Pick<WatchData, 'pid' | 'reportDir' | 'samples' | 'sampleMs'>,
+    data: Pick<WatchData, 'pid' | 'reportDir' | 'samples' | 'sampleMs' | 'reportMs'>,
     hungMs: number,
     deps: EscalateDeps,
 ): Promise<boolean> {
     const before = deps.beats();
+    const deadline = deps.sleep(data.reportMs);
+    let late = false;
+    void deadline.then(() => (late = true));
+    const base = `/proc/${data.pid}/task/${data.pid}`;
     const samples: ThreadSample[] = [];
-    for (let index = 0; index < data.samples; index++) {
+    for (let index = 0; index < data.samples && !late; index++) {
         if (index) {
-            await deps.sleep(data.sampleMs);
+            await Promise.race([deps.sleep(data.sampleMs), deadline]);
         }
-        samples.push(threadSample(data.pid, data.pid, deps.reader));
+        const reader = await snapshot(
+            deps,
+            THREAD_FILES.map((file) => `${base}/${file}`),
+            [],
+            deadline,
+        );
+        samples.push(threadSample(data.pid, data.pid, reader));
     }
-    if (deps.beats() !== before) {
-        deps.log(`Hung: the main thread ran again after ${seconds(hungMs)}; the watchdog keeps watching.`);
-        return false;
+    let facts: NativeFacts = { pid: data.pid, arch: process.arch, samples };
+    if (!late) {
+        const tasks = await snapshot(deps, [], [`/proc/${data.pid}/task`], deadline);
+        let tids: string[] = [];
+        try {
+            tids = tasks.list(`/proc/${data.pid}/task`);
+        } catch {
+            // Left out.
+        }
+        const reader = await snapshot(
+            deps,
+            [
+                `/proc/${data.pid}/status`,
+                ...PROCESS_FILES,
+                ...tids.filter((tid) => /^\d+$/.test(tid)).map((tid) => `/proc/${data.pid}/task/${tid}/stat`),
+            ],
+            [],
+            deadline,
+        );
+        facts = {
+            ...facts,
+            ...processFacts(data.pid, { read: reader.read, list: (path) => tasks.list(path) }),
+        };
     }
-    const facts: NativeFacts = { pid: data.pid, arch: process.arch, samples, ...processFacts(data.pid, deps.reader) };
     const at = new Date();
     const path = data.reportDir
-        ? writeHungReport(data.reportDir, { at: at.toISOString(), silentMs: hungMs, native: facts }, at)
+        ? join(data.reportDir, `hung-${at.toISOString().replace(/[:.]/g, '-')}.json`)
         : undefined;
     const pid1 = data.pid === 1;
-    deps.log(
+    const line =
         `Hung: the main thread has not run for ${seconds(hungMs)} (${nativeSummary(facts)})` +
-            (path ? `; report ${path}` : '') +
-            (pid1
-                ? '; this process is PID 1, which the kernel lets no one inside the container kill: run it under an init (the image has tini).'
-                : '; exiting with SIGKILL.'),
-    );
+        (path ? `; report ${path}` : '') +
+        (pid1
+            ? '; this process is PID 1, which the kernel lets no one inside the container kill: run it under an init (the image has tini).'
+            : '; exiting with SIGKILL.');
+    await Promise.race([
+        Promise.allSettled([
+            data.reportDir
+                ? deps.writeReport(data.reportDir, { at: at.toISOString(), silentMs: hungMs, native: facts }, at)
+                : undefined,
+            deps.log(line),
+        ]),
+        deadline,
+    ]);
+    // Right before the kill: the thread may have come back while all that ran.
+    if (deps.beats() !== before) {
+        void deps
+            .log(`Hung: the main thread ran again after ${seconds(hungMs)}; the watchdog keeps watching.`)
+            .catch(() => undefined);
+        return false;
+    }
     if (!pid1) {
         deps.kill(data.pid, 'SIGKILL');
     }
@@ -437,17 +540,17 @@ function watch(data: WatchData) {
     let state: WatchState = { beats: beats(), changedAt: start, polledAt: start };
     let busy = false;
     const deps: EscalateDeps = {
-        // Straight to stderr: a worker's console goes through the main thread, which is stuck.
-        log: (line) => {
-            try {
-                writeSync(2, `${line}\n`);
-            } catch {
-                // Nowhere to say it.
-            }
-        },
+        // Straight to stderr, off this thread (a full pipe can't hold the
+        // kill): a worker's console goes through the main thread, which is stuck.
+        log: (line) =>
+            new Promise((resolve) => {
+                write(2, `${line}\n`, () => resolve());
+            }),
         kill: (pid, signal) => process.kill(pid, signal),
         sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-        reader: proc,
+        readFile: (path) => readFile(path, 'utf8'),
+        readDir: (path) => readdir(path),
+        writeReport: writeHungReport,
         beats,
     };
     setInterval(() => {
@@ -492,6 +595,7 @@ export function startHungWatchdog(options: {
     pollMs?: number;
     samples?: number;
     sampleMs?: number;
+    reportMs?: number;
     onError?: (error: Error) => void;
 }): HungWatchdog | undefined {
     if (!(options.thresholdMs > 0)) {
@@ -509,6 +613,7 @@ export function startHungWatchdog(options: {
         reportDir: options.reportDir,
         samples: options.samples ?? 5,
         sampleMs: options.sampleMs ?? 200,
+        reportMs: options.reportMs ?? 3000,
     };
     // This same file, as the worker (built JS, or the source where Node strips its types).
     const worker = new Worker(new URL(import.meta.url), {
