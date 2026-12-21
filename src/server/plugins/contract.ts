@@ -392,6 +392,8 @@ export interface PluginCatalogShape {
  */
 export interface PluginsConfigShape {
     catalogs: readonly CatalogRef[];
+    /** The running Socio's version, which catalog entries' `minSocio` is held against. */
+    socioVersion?: string;
     /** `PLUGIN_SERVICE_TOKEN`, deprecated by per-plugin identity tokens. */
     serviceToken?: string;
     /** Set by tests; production uses the apps runtime. */

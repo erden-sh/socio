@@ -22,6 +22,7 @@ import { authSetupFromEnv, type AuthOptions } from '../auth/config.js';
 import { AuthConfig, type AuthConfigShape, type AuthSetup } from '../auth/contract.js';
 import { AuthServicesLive, CodeAccessLive } from '../auth/layer.js';
 import { catalogsFromEnv, pluginOAuthScopes } from '../plugins/catalog.js';
+import { releaseData } from '../updates/releases.js';
 
 import { LegacyConfig } from './base.js';
 import type { PlatformConfig } from './config.js';
@@ -58,7 +59,7 @@ export function authFromEnv(
     return authSetupFromEnv(env, host, {
         ...rest,
         agents: agentAuthorization(cimd),
-        pluginScopes: (vars) => pluginOAuthScopes(catalogsFromEnv(vars)),
+        pluginScopes: (vars) => pluginOAuthScopes(catalogsFromEnv(vars), { socioVersion: releaseData().version }),
         // Account email before the workspace is open (`mountSignIn` adds the
         // people's saved languages): the request's language, else en-US.
         text: serverText(() => null),

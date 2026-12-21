@@ -32,6 +32,11 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 ### New
 
 - **A plugin can use its workspace's issues board as itself.** A service plugin's manifest may declare `hostAccess: { "issues": "read" | "write" | "triage" }`. The plugin then lists, reads, files, comments on and (with `triage`) changes the status, priority, labels and assignee of the issues on the workspace it is installed on, with its own identity token and proof over the internal address, and no setting, service key or OAuth connection. Its calls act as the plugin's own actor, a workspace user named after it that is never one of the admins or a person, so the board shows the plugin as the author; uninstalling keeps it as the author of what it did. Only the routes its level lists pass, rate-limited per plugin, and every write is a workspace audit line. The install page and the plugin's page show the level, and an update that adds or raises it waits for the admin's acknowledgment. `GET /api/issues` also takes `sort`, `limit` and `offset`, and a page of it answers `total` and `next`. See docs/PLUGINS.md, "Using the host's issues board".
+- **A plugin manifest can say which Socio it needs.** `minSocio: "0.69.0"` is read before any other field: a build below it skips the entry with "needs Socio 0.69.0 or later". A plugin that adds a manifest field should set it. Builds before this release don't know `minSocio` either, so give a catalog that sets it only to instances on this release or later. See docs/PLUGINS.md, "Manifests for newer Socio".
+
+### Fixed
+
+- **A catalog entry written for a newer Socio no longer stops the app from starting.** Every file catalog entry was checked strictly, so one field this build doesn't know (Factory 0.17.0's `hostAccess` on v0.68.5) refused the whole catalog, and the app exited at boot. Now that entry is skipped: the app starts, the catalog's other plugins are offered, and a plugin installed from that entry keeps running as it was installed. The **Plugins** page lists each skipped entry and why, and the log names it once at boot. A banned field still skips its entry; a catalog file that isn't JSON or has no `plugins` list still refuses to boot.
 
 ### Upgrading
 

@@ -31,5 +31,10 @@
     "empty-installed.title": "Shown on the Installed tab when nothing is installed.",
     "empty-installed.body": "Text under it.",
     "manage": "Link from an installed extension's row to its admin page.",
-    "manage-label": "Accessible name of that link. {{name}} is the extension's name."
+    "manage-label": "Accessible name of that link. {{name}} is the extension's name.",
+    "skipped.title": "Heading of a warning box on the Extensions page when the server skipped catalog entries it could not offer; {{count}} is how many.",
+    "skipped.body": "Text under that heading. Socio is the product's name. The catalog is the list of extensions this instance may install.",
+    "skipped.entry": "Names a skipped entry that has no readable id: {{entry}} is its position (a number) in the catalog file, {{catalog}} the file's path on the server; keep the path as is.",
+    "skipped.needs-socio": "One line in the warning box: {{name}} is the extension's id (or the entry's position), {{version}} a Socio release number such as 0.69.0. Socio is the product's name.",
+    "skipped.invalid": "One line in the warning box: {{name}} is the extension's id (or the entry's position), {{reason}} the server's explanation in English, not translated. Socio is the product's name."
 }

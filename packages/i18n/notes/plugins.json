@@ -5,7 +5,7 @@
     "load-failed": "Error toast when the list of extensions could not load.",
     "update-failed": "Error toast when installing, enabling, disabling or changing an extension failed.",
     "update-to": "Badge or button: a newer version of the extension is in the catalog. {{version}} is its version, like 1.3.0.",
-    "meta": "Line under an extension's name: {{author}} is who made it, {{version}} its version. The \"removed\" form adds that the catalog no longer lists it.",
+    "meta": "Line under an extension's name: {{author}} is who made it, {{version}} its version. The \"removed\" form adds that the catalog no longer lists it; the \"skipped\" form that this Socio skipped its catalog entry (it needs a newer Socio, or can't be read), so the installed version keeps running.",
     "no-permissions": "What an extension asks for when it asks for no permissions.",
     "permission-sentence": "One permission as a sentence, in a line of them. {{permission}} is one of the permissions (permissions.*), or a scope's technical name.",
     "permissions.social-read": "What the extension permission social:read lets it do.",

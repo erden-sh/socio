@@ -68,6 +68,7 @@ export class PluginsHost extends Context.Service<PluginsHost, PluginsHostShape>(
 export function pluginService(db: DatabaseSync, config: PluginsConfigShape, host: PluginsHostShape): PluginService {
     const service = new PluginService(db, {
         catalogs: config.catalogs,
+        socioVersion: config.socioVersion,
         settings: config.apps,
         runtimeToken: config.runtimeToken,
         ingress: config.ingress,
@@ -97,13 +98,15 @@ export const makePlugins = (db: DatabaseSync) =>
     });
 
 /** The catalog's connected-agent scopes, read from the catalog on first use. */
-export function pluginCatalog(config: Pick<PluginsConfigShape, 'catalogs'>): PluginCatalogShape {
+export function pluginCatalog(config: Pick<PluginsConfigShape, 'catalogs' | 'socioVersion'>): PluginCatalogShape {
     let scopes: ReturnType<typeof pluginOAuthScopes> | undefined;
-    return { oauthScopes: () => (scopes ??= pluginOAuthScopes(config.catalogs)) };
+    return {
+        oauthScopes: () => (scopes ??= pluginOAuthScopes(config.catalogs, { socioVersion: config.socioVersion })),
+    };
 }
 
 /** The service as `Plugins`, with the catalog's scopes (`PluginCatalog`). */
-export const pluginsContext = (plugins: PluginService, config: Pick<PluginsConfigShape, 'catalogs'>) =>
+export const pluginsContext = (plugins: PluginService, config: Pick<PluginsConfigShape, 'catalogs' | 'socioVersion'>) =>
     Context.make(Plugins, plugins).pipe(Context.add(PluginCatalog, pluginCatalog(config)));
 
 /**

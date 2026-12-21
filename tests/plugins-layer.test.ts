@@ -17,6 +17,7 @@ import {
 } from '../src/server/plugins/contract.js';
 import { PluginsHost, PluginsLive, type PluginsHostShape } from '../src/server/plugins/layer.js';
 import { PluginService } from '../src/server/plugins/service.js';
+import { releaseData } from '../src/server/updates/releases.js';
 
 import './fixtures/agenda-plugin.js';
 import { testDatabase } from './helpers/test-database.js';
@@ -98,8 +99,12 @@ it('builds PluginsConfig from the supplied startup configuration', () => {
         appsRuntime: { url: 'http://runtime:4330', token: 'runtime-token', ingress: { host: 'runtime', port: 4331 } },
         appOrigin: 'https://socio.example',
     } as unknown as PlatformConfig;
+    // The running build's version, which catalog entries' `minSocio` is held against.
+    const socioVersion = releaseData().version;
+    expect(socioVersion).toMatch(/^\d+\.\d+\.\d+$/);
     expect(pluginsConfigOf(config)).toEqual({
         catalogs,
+        socioVersion,
         serviceToken: 'shared-token',
         runtime: undefined,
         apps: { host: 'apps.socio.example' },
@@ -109,6 +114,7 @@ it('builds PluginsConfig from the supplied startup configuration', () => {
     });
     expect(pluginsConfigOf({} as PlatformConfig)).toEqual({
         catalogs: [],
+        socioVersion,
         serviceToken: undefined,
         runtime: undefined,
         apps: undefined,

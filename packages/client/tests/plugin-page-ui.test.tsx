@@ -284,6 +284,50 @@ it('lists the catalog once on Discover, installed first and then by name, and na
     await until(() => document.body.textContent!.includes('Alpha for the team.') && !slot('plugin-catalog'), 'details');
 });
 
+it('lists the catalog entries the server skipped, on both tabs, and marks an installed one as kept', async () => {
+    list = {
+        catalog: [],
+        installed: [planner()],
+        catalogProblems: [
+            {
+                catalog: '/run/catalog.json',
+                entry: 1,
+                id: 'events',
+                kind: 'needs_socio',
+                minSocio: '0.70.0',
+                reason: 'Entry 1 (events) of /run/catalog.json needs Socio 0.70.0 or later; this build is 0.69.0.',
+            },
+            {
+                catalog: '/run/catalog.json',
+                entry: 2,
+                kind: 'invalid',
+                reason: 'Entry 2: /run/catalog.json field futureField is not allowed.',
+            },
+        ],
+    };
+    open('/plugins');
+    await until(() => !!slot('plugin-catalog-problems'), 'the skipped entries');
+    const box = slot('plugin-catalog-problems')!;
+    expect(box.querySelector('h2')?.textContent).toBe('2 catalog entries were skipped');
+    expect([...box.querySelectorAll('[data-slot="plugin-catalog-problem"]')].map((row) => row.textContent)).toEqual([
+        'events needs Socio 0.70.0 or later. Update Socio to offer it.',
+        'Entry 2 of /run/catalog.json can’t be read by this version of Socio: Entry 2: /run/catalog.json field futureField is not allowed.',
+    ]);
+    // The rest of the page still works: the empty catalog says so.
+    expect(document.body.textContent).toContain('No extensions in the catalog');
+
+    act(() => root.unmount());
+    root = createRoot(host);
+    open('/plugins?tab=installed');
+    await until(() => !!slot('plugin-installed'), 'the overview');
+    expect(slot('plugin-catalog-problems')).not.toBeNull();
+    // The installed plugin whose entry was skipped keeps running as installed.
+    expect(slot('plugin-row')!.textContent).toContain(
+        'its catalog entry was skipped, so it keeps running as installed',
+    );
+    expect(slot('plugin-row')!.textContent).not.toContain('no longer in the catalog');
+});
+
 it('sorts Discover again in the new language when the language changes', async () => {
     const entry = (id: string, name: string) => ({
         id,

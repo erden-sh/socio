@@ -1,4 +1,4 @@
-import { ChevronRight, Search } from 'lucide-react';
+import { ChevronRight, Search, TriangleAlert } from 'lucide-react';
 /**
  * Extensions catalog layout adapted from calcom/cal.diy (MIT),
  * apps/web/modules/apps and packages/app-store: app cards, an app detail
@@ -32,6 +32,7 @@ import {
     StorageWarnings,
     useFailed,
     usePluginWords,
+    type CatalogProblemRow,
     type CatalogRow,
     type InstalledRow,
     type PluginList,
@@ -108,6 +109,7 @@ export function PluginsPage() {
     };
     const installedById = new Map(data?.installed.map((row) => [row.id, row]));
     const catalogIds = new Set(data?.catalog.map((row) => row.id));
+    const skippedIds = new Set(data?.catalogProblems?.flatMap((problem) => (problem.id ? [problem.id] : [])));
     const setTab = (next: string) => {
         const copy = new URLSearchParams(params);
         if (next === 'discover') {
@@ -164,6 +166,7 @@ export function PluginsPage() {
                     <TabsTrigger value="installed">{t('plugins.catalog:tabs.installed')}</TabsTrigger>
                 </TabsList>
             </Tabs>
+            {data?.catalogProblems?.length && !detail ? <CatalogProblems problems={data.catalogProblems} /> : null}
             {!data ? (
                 <div className="grid gap-4" aria-busy="true" aria-label={t('plugins.catalog:loading')}>
                     <Skeleton className="h-40" />
@@ -187,6 +190,7 @@ export function PluginsPage() {
                         needle ? `${row.name} ${row.description}`.toLowerCase().includes(needle) : true,
                     )}
                     catalogIds={catalogIds}
+                    skippedIds={skippedIds}
                 />
             ) : (
                 <Discover catalog={data.catalog} visible={visible} onOpen={openApp} />
@@ -206,6 +210,46 @@ export function PluginsPage() {
                 />
             )}
         </WorkspacePage>
+    );
+}
+
+/**
+ * The catalog entries the server skipped at boot, and why: one this Socio
+ * is too old for, or one it can't read. Shown on both tabs, since the other
+ * entries are offered and installs keep running as they are.
+ */
+function CatalogProblems({ problems }: { problems: CatalogProblemRow[] }) {
+    const { t } = useTranslation(['plugins.catalog']);
+    return (
+        <section
+            className="grid gap-2 rounded-xl border border-amber-500/40 bg-amber-500/5 p-4 text-sm"
+            data-slot="plugin-catalog-problems"
+            aria-labelledby="plugin-catalog-problems-title"
+        >
+            <h2 id="plugin-catalog-problems-title" className="flex items-center gap-2 font-medium">
+                <TriangleAlert className="size-4 text-amber-600" aria-hidden="true" />
+                {t('plugins.catalog:skipped.title', { count: problems.length })}
+            </h2>
+            <p className="text-muted-foreground">{t('plugins.catalog:skipped.body')}</p>
+            <ul className="grid gap-1">
+                {problems.map((problem) => {
+                    const name =
+                        problem.id ??
+                        t('plugins.catalog:skipped.entry', { entry: problem.entry, catalog: problem.catalog });
+                    return (
+                        <li
+                            key={`${problem.catalog}:${problem.entry}`}
+                            data-slot="plugin-catalog-problem"
+                            data-kind={problem.kind}
+                        >
+                            {problem.kind === 'needs_socio' && problem.minSocio
+                                ? t('plugins.catalog:skipped.needs-socio', { name, version: problem.minSocio })
+                                : t('plugins.catalog:skipped.invalid', { name, reason: problem.reason })}
+                        </li>
+                    );
+                })}
+            </ul>
+        </section>
     );
 }
 
@@ -381,7 +425,16 @@ function CatalogDetail({
  * each linking to the plugin's own page, where its settings, who can use it
  * and Uninstall are.
  */
-function InstalledList({ rows, catalogIds }: { rows: InstalledRow[]; catalogIds: Set<string> }) {
+function InstalledList({
+    rows,
+    catalogIds,
+    skippedIds,
+}: {
+    rows: InstalledRow[];
+    catalogIds: Set<string>;
+    /** Installed plugins whose catalog entry this Socio skipped: they keep running as installed. */
+    skippedIds: Set<string>;
+}) {
     const { t } = useTranslation(['plugins', 'plugins.catalog']);
     const words = usePluginWords();
     if (rows.length === 0) {
@@ -417,7 +470,11 @@ function InstalledList({ rows, catalogIds }: { rows: InstalledRow[]; catalogIds:
                             {t('plugins:meta', {
                                 author: plugin.author,
                                 version: plugin.version,
-                                context: catalogIds.has(plugin.id) ? undefined : 'removed',
+                                context: catalogIds.has(plugin.id)
+                                    ? undefined
+                                    : skippedIds.has(plugin.id)
+                                      ? 'skipped'
+                                      : 'removed',
                             })}
                         </p>
                     </div>

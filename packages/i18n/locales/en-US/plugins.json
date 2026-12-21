@@ -7,6 +7,7 @@
     "update-to": "Update to {{version}}",
     "meta": "{{author}} · {{version}}",
     "meta_removed": "{{author}} · {{version}} · no longer in the catalog",
+    "meta_skipped": "{{author}} · {{version}} · its catalog entry was skipped, so it keeps running as installed",
     "no-permissions": "Asks for no extra permissions.",
     "permission-sentence": "{{permission}}.",
     "permissions": {

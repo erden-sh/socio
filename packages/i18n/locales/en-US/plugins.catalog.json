@@ -52,5 +52,13 @@
         "body": "Install one from the catalog on this instance. It stays off everywhere else."
     },
     "manage": "Manage",
-    "manage-label": "Manage {{name}}"
+    "manage-label": "Manage {{name}}",
+    "skipped": {
+        "title_one": "One catalog entry was skipped",
+        "title_other": "{{count}} catalog entries were skipped",
+        "body": "This version of Socio can’t offer them. Everything else in the catalog is offered, and installed extensions keep running as they are.",
+        "entry": "Entry {{entry}} of {{catalog}}",
+        "needs-socio": "{{name}} needs Socio {{version}} or later. Update Socio to offer it.",
+        "invalid": "{{name}} can’t be read by this version of Socio: {{reason}}"
+    }
 }
