@@ -114,6 +114,7 @@
     "compact_failed": "Compacting a dataset’s file failed in the database. The server’s English adds the database’s own message, which can’t be translated; this is the generic text other languages show. Seen in Data and by socios.",
     "compact_timeout": "Compacting a dataset’s file (to reclaim space) took too long and was undone. Seen in Data and by socios. {{seconds}}: the time limit in seconds.",
     "cursor_invalid": "A request for a table’s changes sent a `cursor` the server didn’t give. Seen by apps and developers syncing a table. Keep cursor and next as they are.",
+    "database_busy": "The app’s database was locked for a moment by another process (a backup copy, say) and the request was not carried out. Seen by plugin and script developers calling the data API, who should send it again.",
     "database_error": "The dataset’s database refused a request; the server’s English is the database’s own message, which can’t be translated, and this is the generic text other languages show. Seen in Data and by socios.",
     "dataset_changed_while_staged": "The dataset changed during a bulk append to an analytical table, so the append wasn’t saved. Seen by socios and developers.",
     "dataset_file_missing": "A dataset’s file isn’t on the server’s disk (after a move, say). Seen in Data and by socios; an admin must restore the file.",

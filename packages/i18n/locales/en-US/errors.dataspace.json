@@ -114,6 +114,7 @@
     "compact_failed": "Compacting failed.",
     "compact_timeout": "Compacting ran longer than {{seconds, number}} s and was stopped; the file is as it was.",
     "cursor_invalid": "cursor is not one this changes read answered; send its next as it was.",
+    "database_busy": "The database was busy for a moment and nothing was changed. Try again.",
     "database_error": "The dataset’s database refused this.",
     "dataset_changed_while_staged": "The dataset changed while the rows were staged: append again.",
     "dataset_file_missing": "This dataset's file is missing on the server, so it can't be read or written. Ask an admin to restore it.",

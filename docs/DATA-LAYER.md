@@ -9,7 +9,7 @@ A unit's body awaits, so other async work ready in the same turn of the event lo
 On the shared connection, every write from an async path (a route, a tool, a listener, a timer, a background run) goes through one of:
 
 - **`transaction(db, label, work)`**: the writes as one transaction, at once when the connection is free, else queued behind the open unit. Await it. Use it whenever the caller reads the result back, or the writes must stay together (read, check, write).
-- **`writeSoon(db, label, work)`**: for a record nothing reads back at once (an audit row, a usage stamp, an outcome). It runs at once when it can, else queues in order without making the caller wait; a queued one that fails is logged.
+- **`writeSoon(db, label, work)`**: for a record nothing reads back at once (an audit row, a usage stamp, an outcome). It runs at once when it can, else queues in order without making the caller wait; a queued one that fails is logged. It runs in a transaction of its own, never as a bare statement: on the server's shared connection a bare write that met another process's write lock (Litestream's checkpoint) failed at once with SQLITE_BUSY, and with it the request that only wanted to record it. A repository's `soon` uses `writeSoonOn` on its unit of work, and `writeNowOrQueue` is the same for a caller that awaits the write.
 - **a repository inside `uow.run`**, for code on the new data layer.
 
 Never a bare `.prepare('INSERT …').run()` (or `UPDATE`, `DELETE`) on an async path. `transactionSync` is for callers that can't wait; it throws while another chain's unit is open instead of joining it.

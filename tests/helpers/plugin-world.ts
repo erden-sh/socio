@@ -59,6 +59,8 @@ export async function world(
     limits: Record<string, number> = {},
     extra: unknown[] = [],
     flags: Record<string, boolean> = {},
+    /** The app's database on disk (a path), for tests that need another connection to it. */
+    database?: string,
 ) {
     const dir = mkdtempSync(join(tmpdir(), 'socio-plugin-datasets-'));
     cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
@@ -116,6 +118,7 @@ export async function world(
         platform,
         dispose,
     } = await makeTestRuntime({
+        ...(database ? { database } : {}),
         config: {
             sessionSecret: SESSION,
             data: { userDataDir: dir, limits },
