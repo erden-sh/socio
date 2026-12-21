@@ -1,5 +1,5 @@
 {
-    "release": "v0.68.5",
+    "release": "v0.69.0",
     "checksums": {
         "actors 1": "9fc7cb2d0be2e471",
         "agent-grants 1": "a35fe99c70199332",
@@ -228,6 +228,7 @@
         "workspace 19": "0ac9bc631a8c9afd",
         "workspace 20": "a69b0f50125626c9",
         "workspace 21": "516071394b9bd45b",
+        "workspace 22": "3cf534dd1e277ae1",
         "workspace-secrets 1": "b40a9c7a29e79653",
         "workspace-secrets 2": "c21bd344981a5b4a"
     }
