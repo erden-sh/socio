@@ -2,7 +2,7 @@ import type { DatabaseSync } from 'node:sqlite';
 
 import { lt } from 'drizzle-orm';
 
-import { sqliteData } from '@socio/data/open';
+import { sqliteData, writeNowOrQueue } from '@socio/data/open';
 import type { DataQueryRun } from '@socio/shared/operations/operations-data-sources';
 
 import { dataQueryRuns } from './schema.js';
@@ -19,7 +19,7 @@ export class SqliteDataQueryRuns {
 
     /**
      * At once when the connection is free, else queued behind the open unit
-     * of work (like `writeSoon`). The promise settles when the rows are
+     * of work or another process's write lock (`writeNowOrQueue`). The promise settles when the rows are
      * written or the write failed, so the recorder can count them until then.
      */
     append(rows: readonly DataQueryRunRow[]): Promise<void> {
@@ -53,11 +53,9 @@ export class SqliteDataQueryRuns {
                     .run();
             }
         };
-        if (uow.writable) {
-            work();
-            return Promise.resolve();
-        }
-        return uow.transact(work, { label: 'data query runs' }).then(() => undefined);
+        // One transaction, never bare statements: one that met another
+        // process's write lock would fail at once (writeNowOrQueue).
+        return writeNowOrQueue(uow, 'data query runs', work);
     }
 
     /** Drops rows started before `before`: the ETL read them long ago. */

@@ -1,4 +1,4 @@
-import type { SqliteData } from '@socio/data/open';
+import { type SqliteData, writeSoonOn } from '@socio/data/open';
 
 /**
  * What service accounts' SQLite repositories share: the connection's data
@@ -23,13 +23,8 @@ export abstract class SqliteRepository {
      * is logged.
      */
     protected soon(label: string, work: () => void) {
-        const { uow } = this.data;
-        if (uow.writable) {
-            work();
-            return;
-        }
-        uow.transact(work, { label }).catch((error: unknown) =>
-            console.error(`A queued write failed (${label}): ${error instanceof Error ? error.name : 'unknown'}`),
-        );
+        // In a transaction of its own, never a bare statement: one that met
+        // another process's write lock would fail at once (writeNowOrQueue).
+        writeSoonOn(this.data.uow, label, work);
     }
 }

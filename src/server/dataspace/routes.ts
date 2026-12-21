@@ -8,6 +8,7 @@ import { Hono, type Context, type Handler, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z, ZodError } from 'zod';
 
+import { isBusyFailure } from '@socio/data/sqlite-errors';
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import { requireFlag, type FlagGate } from '@socio/foundation/flags/guard';
 import type { AppEnv, DataTokenScope } from '@socio/foundation/http/app-env';
@@ -26,7 +27,7 @@ import {
     intakeRowsBody,
     intakeTokenCreateBody,
 } from '@socio/shared/dataspace/intake-tokens';
-import { type DataApiOperation } from '@socio/shared/dataspace/operations';
+import { operationTier, type DataApiOperation } from '@socio/shared/dataspace/operations';
 import { ISSUE_ATTACHMENT_MAX_BYTES } from '@socio/shared/issues/issue-types';
 import { UPLOAD_HEADER } from '@socio/shared/media-types';
 import { isAdmin } from '@socio/shared/roles';
@@ -47,10 +48,20 @@ import { ViewRefusal } from './table-views.js';
 import { DatasetViews } from './views.js';
 
 /**
+ * The pauses before a busy read is tried again (`run` in the data routes),
+ * each jittered to between half and all of it so runtimes that met the
+ * same lock don't come back together: about half a second in all, past a
+ * brief hold such as Litestream's checkpoint.
+ */
+export const BUSY_RETRY_PAUSES_MS = [25, 75, 150, 250] as const;
+const jittered = (ms: number) => Math.round(ms / 2 + Math.random() * (ms / 2));
+
+/**
  * What the data routes are given: the data space, socio access, and the
  * workspace's pages and Space reads. The consume-once approvals are actors'
  * `ActorActions` (`consumeAppAction`), from the module's services.
  */
+
 export type DataRoutesPlatform = {
     readonly data: DataSpace;
     readonly actors: ActorsShape;
@@ -492,14 +503,51 @@ export function dataRoutes(
             }
             let status = 500;
             try {
-                const response = await run(c, work);
+                const read = ['GET', 'HEAD'].includes(c.req.method) || (!!op && operationTier(op) === 'read');
+                const response = await run(c, work, read);
                 status = response.status;
                 return response;
             } finally {
                 gate.after?.(status);
             }
         };
-    const run = async (c: Context<AppEnv>, work: (c: Context<AppEnv>) => unknown): Promise<Response> => {
+    /**
+     * `work`'s answer. A read that met another process's lock on the app's
+     * database (SQLITE_BUSY: Litestream's checkpoint holds the write lock
+     * for a moment about once a second, and the shared connection has no
+     * busy timeout once it serves, `stopLockWaits`) is tried again, off the
+     * thread, a few times within about half a second, charged against the
+     * operation budget once (`chargedOnce`). Writes are not: a statement
+     * may have taken effect before the one that failed, so a write's
+     * failure stays the last-resort 500. A read still busy then answers
+     * 503 `dataspace.database_busy` with Retry-After, so the caller tries
+     * again.
+     */
+    const run = async (c: Context<AppEnv>, work: (c: Context<AppEnv>) => unknown, read = false): Promise<Response> => {
+        const once = space.chargedOnce();
+        for (let attempt = 0; ; attempt++) {
+            try {
+                return await once(() => answer(c, work));
+            } catch (error) {
+                if (!read || !isBusyFailure(error)) {
+                    throw error;
+                }
+                if (attempt < BUSY_RETRY_PAUSES_MS.length) {
+                    await new Promise((resolve) => setTimeout(resolve, jittered(BUSY_RETRY_PAUSES_MS[attempt]!)));
+                    continue;
+                }
+                c.header('Retry-After', '1');
+                return c.json(
+                    {
+                        error: 'The database was busy for a moment, so this read didn’t run. Try again.',
+                        code: 'dataspace.database_busy',
+                    },
+                    503,
+                );
+            }
+        }
+    };
+    const answer = async (c: Context<AppEnv>, work: (c: Context<AppEnv>) => unknown): Promise<Response> => {
         try {
             const result = await work(c);
             if (result instanceof Response) {

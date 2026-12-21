@@ -6,7 +6,9 @@
  */
 import type { Hono, MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
+import { routePath } from 'hono/route';
 
+import { causeChain, sqliteFailureOf, statementShapeOf } from '@socio/data/sqlite-errors';
 import { allowedHost, originList } from '@socio/foundation/http/allowed-host';
 import type { AppEnv } from '@socio/foundation/http/app-env';
 import { compression } from '@socio/foundation/http/compression';
@@ -195,10 +197,40 @@ export function mountChatLimit(app: Hono<AppEnv>, limit: MiddlewareHandler<AppEn
     );
 }
 
+/**
+ * The last-resort answer's log line: the method, the route's pattern (never
+ * the URL, which carries ids and queries), the error's names down its
+ * `cause` chain, the SQLite result code if there is one, and a failed
+ * Drizzle statement's verb and table. Never a message, the SQL text or a
+ * parameter: a `DrizzleQueryError`'s message carries the values.
+ */
+export function describeFailedRequest(method: string, route: string, error: unknown): string {
+    const names = causeChain(error)
+        .map((link) => (link instanceof Error ? link.name : typeof link))
+        .join(' < ');
+    const sqlite = sqliteFailureOf(error);
+    const statement = statementShapeOf(error);
+    return [
+        `${method} ${route || '(no route)'}`,
+        names,
+        ...(sqlite ? [`${sqlite.name} (${sqlite.errcode})`] : []),
+        ...(statement ? [`statement: ${statement}`] : []),
+    ].join(': ');
+}
+
+/** The route pattern that was answering, as registered (`/api/data/datasets/:id/query`). */
+function patternOf(c: Parameters<Parameters<Hono<AppEnv>['onError']>[0]>[1]) {
+    try {
+        return routePath(c);
+    } catch {
+        return '';
+    }
+}
+
 /** The last-resort answer: a logged 500 with no detail. */
 export function mountErrorAnswer(app: Hono<AppEnv>) {
     app.onError((error, c) => {
-        console.error('API request failed:', error.name);
+        console.error('API request failed:', describeFailedRequest(c.req.method, patternOf(c), error));
         return c.json(
             {
                 error: 'The server could not complete this request. Check server logs and database access.',

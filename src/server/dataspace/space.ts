@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { hkdfSync, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
 import { access } from 'node:fs/promises';
@@ -447,6 +448,16 @@ export const ownFolder = (dotId: string) => `dots/${dotId}/`;
  * the scoped tokens computers use. Every operation by a Dot or a token is
  * rate-limited, size-checked and audited, bypass policies included.
  */
+/** One request's budget charges across its tries (`DataSpace.chargedOnce`). */
+interface RateScope {
+    /** The charges its first try made, by budget key. */
+    charged: Map<string, number>;
+    /** Those a later try has passed over so far. */
+    used: Map<string, number>;
+    /** A later try: it is not charged again for what the first one paid. */
+    replaying: boolean;
+}
+
 export class DataSpace implements DataSpaceShape {
     /** The limits in force: an admin's, over the environment's, over the defaults. */
     get limits(): DataLimits {
@@ -471,6 +482,8 @@ export class DataSpace implements DataSpaceShape {
     private runner = new QueryRunner();
     private box: SecretBox;
     private rate = new Map<string, number[]>();
+    /** A retried request's budget charges (`chargedOnce`). */
+    private rateScope = new AsyncLocalStorage<RateScope>();
     private appGrants?: (appId: string) => Array<{ datasetId: string; access: GrantAccess; ref: string }>;
     private appDelegation?: AppDataDelegation;
     private conversationReads?: (userId: string, path: string, threadId: string) => Promise<boolean>;
@@ -2641,6 +2654,21 @@ export class DataSpace implements DataSpaceShape {
      * its own. A plugin's token has its plugin's budget (CB-473): an admin's
      * override for it, else `pluginStatementsPerMinute`.
      */
+    /**
+     * Runs one request's work, perhaps several times (the data routes try
+     * a read again after a busy database), charging the operation budget
+     * only for the first try: a later try is not charged for the charges
+     * the first one made, so a retried read is one operation. Call the
+     * answer's `attempt` for each try, in order.
+     */
+    chargedOnce() {
+        const scope: RateScope = { charged: new Map(), used: new Map(), replaying: false };
+        return <T>(work: () => Promise<T>): Promise<T> => {
+            scope.replaying = scope.charged.size > 0;
+            scope.used = new Map();
+            return this.rateScope.run(scope, work);
+        };
+    }
     private limitRate(actor: AgentActor, statements = 1) {
         const plugin = pluginToken(actor) ? actor.pluginId : undefined;
         // A data API token has its own budget, set when it was made.
@@ -2655,6 +2683,15 @@ export class DataSpace implements DataSpaceShape {
             : api
               ? Math.min(api.statementsPerMinute, PLUGIN_BUDGET_MAX)
               : this.limits.statementsPerMinute;
+        // A try of a request whose first try paid for this already (`chargedOnce`).
+        const scope = this.rateScope.getStore();
+        if (scope?.replaying) {
+            const used = scope.used.get(key) ?? 0;
+            if (used < (scope.charged.get(key) ?? 0)) {
+                scope.used.set(key, used + 1);
+                return;
+            }
+        }
         const now = Date.now();
         const recent = (this.rate.get(key) ?? []).filter((at) => at > now - 60_000);
         // A write batch counts as its statements; a read batch as one.
@@ -2685,6 +2722,9 @@ export class DataSpace implements DataSpaceShape {
             recent.push(now);
         }
         this.rate.set(key, recent);
+        if (scope && !scope.replaying) {
+            scope.charged.set(key, (scope.charged.get(key) ?? 0) + 1);
+        }
     }
     /** What counts against the quota: live datasets and files only (CB-64). */
     usage(userId: string): DataUsageView {
