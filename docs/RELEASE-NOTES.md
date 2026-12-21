@@ -29,13 +29,20 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+## v0.68.5 (2026-12-21)
+
+This release fixes plugins that stopped answering after v0.68.4 when the catalog offered a newer version than the one installed. A site can now allow both versions of a plugin at once, so the installed one keeps serving until an admin updates it.
+
+- Plugins installed at an older version than the catalog's answer again after v0.68.4
+- A site can allow more than one version of each plugin to run
+
 ### Fixed
 
 - **An installed plugin keeps serving while the catalog offers a newer digest.** `APPS_RUNTIME_IMAGE_PINS` and `SOCKET_PROXY_IMAGE_PINS` held one digest per plugin, so a site that pinned the catalog's newer digest before an admin tapped **Update** could no longer provision the installed one. Nothing changed while the service's install revision still matched, but v0.68.4 changed every revision (the origins), so the plugins tick tried to set each service up again, the runtime refused the installed digest, and the plugin's public webhook paths answered `502` from then on, since the service never got the new revision. Both pin lists now take several digests per plugin: a repeated `<plugin id>=` entry adds one. A digest on neither list still never runs, and the refusal now names the digest that isn't pinned.
 
 ### Upgrading
 
-- **Pin the installed digest beside the catalog's.** While the catalog is ahead of an install, list both in `APPS_RUNTIME_IMAGE_PINS` and `SOCKET_PROXY_IMAGE_PINS` (the same string), such as `factory=<name>@sha256:<installed>,factory=<name>@sha256:<catalog>`, and drop the installed one once the admin has updated. Deploy this release's app and apps images before (or with) a list that repeats an id: an older runtime or socket proxy keeps only the last entry of an id, so put the catalog's digest last, and it behaves as it did before. A plugin image named by repository only (the bundled planner) needs exactly one pin.
+- **Pin the installed digest beside the catalog's.** While the catalog is ahead of an install, list both in `APPS_RUNTIME_IMAGE_PINS` and `SOCKET_PROXY_IMAGE_PINS` (the same string), such as `factory=<name>@sha256:<installed>,factory=<name>@sha256:<catalog>`, and drop the installed one once the admin has updated. Deploy this release's app and apps images before (or with) a list that repeats an id: an older runtime or socket proxy keeps only the last entry of an id, so put the catalog's digest last, and it behaves as it did before. A plugin image named by repository only (the bundled planner) needs exactly one pin. No migrations, and no new settings.
 
 ## v0.68.4 (2026-12-21)
 
