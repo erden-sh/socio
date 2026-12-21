@@ -157,9 +157,10 @@ async function world(options: { registryAuth?: string } = {}) {
     /**
      * The operator moves a plugin's image in the catalog and the runtime's
      * allowlist and pins with it (a registry move), and Socio restarts with
-     * the new catalog.
+     * the new catalog. `pins`: the digests the operator pins for it, the
+     * catalog's alone by default.
      */
-    const moveImage = (id: string, image: string, allow: string[]) => {
+    const moveImage = (id: string, image: string, allow: string[], pins?: string[]) => {
         const listed = JSON.parse(readFileSync(catalog, 'utf8')) as {
             plugins: Array<{ id: string; service: { image: string } }>;
         };
@@ -168,9 +169,9 @@ async function world(options: { registryAuth?: string } = {}) {
         (w.platform.plugins as unknown as { catalog: unknown }).catalog = loadCatalog([
             { kind: 'file', path: catalog },
         ]);
-        const config = (services as unknown as { config: { allow: string[]; pins?: Map<string, string> } }).config;
+        const config = (services as unknown as { config: { allow: string[]; pins?: Map<string, Set<string>> } }).config;
         config.allow = allow;
-        config.pins = new Map([[id, image]]);
+        config.pins = new Map([[id, new Set(pins ?? [image])]]);
     };
     const image = (id: string) => engine.specNamed(pluginServiceName(id))?.TaskTemplate.ContainerSpec.Image;
     const installedImage = (id: string) => w.platform.plugins.get(id)?.manifest.service?.image;
@@ -181,7 +182,7 @@ async function world(options: { registryAuth?: string } = {}) {
         delete record!.labels['socio.registry'];
     };
     const w = { platform, workspace, engine, admin, network, pullLogin, label, audit, logs, provisions, repairs };
-    return { ...w, moveImage, image, installedImage, unlabel, outage };
+    return { ...w, services, moveImage, image, installedImage, unlabel, outage };
 }
 
 it('joins the infra services to every enabled plugin network again after a stack update drops them', async () => {
@@ -533,6 +534,63 @@ it("leaves another digest to an admin's Update, and logs the runtime's refusal",
     const updated = await w.admin('POST', '/plugins/events/update');
     expect(updated.status).toBe(200);
     expect(w.image('events')).toBe(other);
+});
+
+it('keeps an installed plugin serving when the catalog is ahead of it and its revision changes', async () => {
+    const w = await world();
+    await w.platform.plugins.install('events');
+    const installed = `ghcr.io/acme/events${DIGEST}`;
+    const catalog = `ghcr.io/acme/events@sha256:${'b'.repeat(64)}`;
+    const allow = ['company-brain-plugin-', 'ghcr.io/acme/'];
+    // The catalog offers a newer digest; nobody has tapped Update yet.
+    w.moveImage('events', catalog, allow);
+    // A release changed what goes into the install revision (the origins,
+    // #309): the running service's label is the old one.
+    const record = await w.engine.findService(pluginServiceName('events'));
+    record!.labels['socio.plugin.revision'] = 'f'.repeat(64);
+    const revision = () => w.platform.plugins.get('events')!.revision!;
+    // A webhook asks for the install's revision, which the service doesn't
+    // say it runs: no task answers until it is provisioned again.
+    expect(await w.services.targets('events', revision())).toEqual([]);
+
+    // Pinned to the catalog's digest alone, the installed one can't be
+    // provisioned again: the service is left as it was, and still closed.
+    await w.platform.plugins.reconcileAll();
+    expect(w.image('events')).toBe(installed);
+    expect(await w.services.targets('events', revision())).toEqual([]);
+    expect(w.logs.some((line) => line.includes(`${installed} is not pinned for events`))).toBe(true);
+
+    // Pinned to both, the next check provisions the installed digest with
+    // the new revision, and the service serves again.
+    w.moveImage('events', catalog, allow, [installed, catalog]);
+    const provisioned = w.provisions.length;
+    await w.platform.plugins.reconcileAll();
+    expect(w.provisions.length).toBe(provisioned + 1);
+    expect(w.image('events')).toBe(installed);
+    expect(w.installedImage('events')).toBe(installed);
+    expect(w.engine.specNamed(pluginServiceName('events'))?.Labels['socio.plugin.revision']).toBe(revision());
+    expect(await w.services.targets('events', revision())).toEqual([{ host: '10.8.0.1', port: 8080 }]);
+
+    // An admin's Update then moves it to the catalog's digest.
+    const updated = await w.admin('POST', '/plugins/events/update');
+    expect(updated.status).toBe(200);
+    expect(w.image('events')).toBe(catalog);
+    expect(await w.services.targets('events', revision())).toEqual([{ host: '10.8.0.1', port: 8080 }]);
+});
+
+it('refuses a digest that was never pinned, with several pins for the plugin', async () => {
+    const w = await world();
+    await w.platform.plugins.install('events');
+    const installed = `ghcr.io/acme/events${DIGEST}`;
+    const pinned = `ghcr.io/acme/events@sha256:${'b'.repeat(64)}`;
+    const never = `ghcr.io/acme/events@sha256:${'c'.repeat(64)}`;
+    // The catalog offers a digest the operator never pinned.
+    w.moveImage('events', never, ['company-brain-plugin-', 'ghcr.io/acme/'], [installed, pinned]);
+    const updated = await w.admin('POST', '/plugins/events/update');
+    expect(updated.status).toBe(409);
+    expect(updated.text).toContain(`${never} is not pinned for events`);
+    expect(w.image('events')).toBe(installed);
+    expect(w.installedImage('events')).toBe(installed);
 });
 
 it('gives a service without a revision label the current registry login, once per login', async () => {

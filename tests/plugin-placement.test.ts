@@ -18,7 +18,7 @@ import {
 import { socialStrategyManifest } from '../src/server/plugins/planner/manifest.js';
 
 const IMAGE = `company-brain-plugin-social-strategy@sha256:${'ab'.repeat(32)}`;
-const PINS = new Map([['social-strategy', IMAGE]]);
+const PINS = new Map([['social-strategy', new Set([IMAGE])]]);
 const PINNED = ['node.hostname == node-1', 'node.platform.arch == x86_64'];
 
 function network(target: string): PluginNetworkInfo | undefined {

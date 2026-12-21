@@ -23,6 +23,7 @@ import {
     type DockerServiceRecord,
 } from './docker.js';
 import { egressAllowOf, egressProxyUrl, pluginActorKey, pluginProof, type EgressAnnouncer } from './keys.js';
+import { imagePinned, type ImagePins } from './socket-proxy.js';
 import { RuntimeError } from './supervisor.js';
 
 /**
@@ -43,10 +44,11 @@ export interface PluginServiceConfig {
     buildRoot?: string;
     imageTag?: string;
     /**
-     * `<plugin id>=name@sha256:…`, the same list the socket proxy enforces.
-     * When the Docker host is the proxy, an image that is not pinned is refused.
+     * `<plugin id>=name@sha256:…`, the same list the socket proxy enforces:
+     * each id's digests, such as the installed one and the catalog's. When
+     * the Docker host is the proxy, an image that is not pinned is refused.
      */
-    pins?: ReadonlyMap<string, string>;
+    pins?: ImagePins;
     requireDigest?: boolean;
     /**
      * `APPS_RUNTIME_PLUGIN_CONSTRAINTS`: the Swarm placement constraints set
@@ -232,17 +234,40 @@ export class PluginServices {
         return registry && imageRegistry(image) === registry.registry ? encodeRegistryAuth(registry) : undefined;
     }
 
+    /**
+     * The pinned image a provision runs. A digest is run only when it is one
+     * of the plugin's pins (the installed version's and the catalog's may
+     * both be). A repository name (the bundled planner's) takes the one pin
+     * there is; with several, it doesn't say which, so it is refused.
+     */
+    private pinFor(id: string, image: string | undefined, pinned: ReadonlySet<string>) {
+        if (image?.includes('@')) {
+            if (!imagePinned(this.config.pins, id, image)) {
+                throw new RuntimeError(
+                    `The plugin image digest does not match APPS_RUNTIME_IMAGE_PINS (${image} is not pinned for ${id}).`,
+                    400,
+                );
+            }
+            return image;
+        }
+        if (pinned.size > 1) {
+            throw new RuntimeError(
+                `APPS_RUNTIME_IMAGE_PINS lists several digests for ${id}, and its image names none of them.`,
+                400,
+            );
+        }
+        return [...pinned][0];
+    }
+
     private async imageFor(id: string, spec: PluginServiceSpec, registry?: RegistryGrant) {
         const checked = checkServiceSpec(spec, {
             maxReplicas: this.config.maxReplicas,
             imageTag: this.config.imageTag,
         });
         let image = checked.image;
-        const pin = this.config.pins?.get(id);
+        const pinned = this.config.pins?.get(id);
+        const pin = pinned?.size ? this.pinFor(id, image, pinned) : undefined;
         if (pin) {
-            if (image?.includes('@') && image !== pin) {
-                throw new RuntimeError('The plugin image digest does not match APPS_RUNTIME_IMAGE_PINS.', 400);
-            }
             if (!imageAllowed(pin, this.config.allow)) {
                 throw new RuntimeError('The pinned image is outside APPS_RUNTIME_IMAGE_ALLOW.', 400);
             }

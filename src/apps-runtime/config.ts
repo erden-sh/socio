@@ -1,6 +1,6 @@
 import { bundleLimitsFromEnv, type BundleLimits } from '@socio/foundation/apps/bundle';
 
-import { parseImagePins, parsePluginConstraints, parseSecretNames } from './socket-proxy.js';
+import { parseImagePins, parsePluginConstraints, parseSecretNames, type ImagePins } from './socket-proxy.js';
 
 /** The workspace app runtime's settings (`runtimeConfigFromEnv`). */
 export interface RuntimeConfig {
@@ -56,7 +56,7 @@ export interface DockerServicesConfig {
     pull: boolean;
     buildRoot?: string;
     imageTag?: string;
-    pins: ReadonlyMap<string, string>;
+    pins: ImagePins;
     /** True when the engine is the socket proxy: images must be digest-pinned. */
     requireDigest: boolean;
     /**
@@ -160,7 +160,7 @@ export function dockerServicesFromEnv(env: Record<string, string | undefined>): 
             'APPS_RUNTIME_DOCKER_PROXY=on refuses a direct Docker socket. Point APPS_RUNTIME_DOCKER_HOST at the socket proxy (tcp:// or http://).',
         );
     }
-    let pins: ReadonlyMap<string, string>;
+    let pins: ImagePins;
     try {
         pins = parseImagePins(env.APPS_RUNTIME_IMAGE_PINS);
     } catch (error) {
