@@ -95,6 +95,7 @@ function routes(role: 'admin' | 'member', backups?: PluginBackupsHost) {
         list: () => [row, plain],
         get: (id: string) => [row, plain].find((r) => r.id === id),
         catalogEntries: () => [],
+        catalogProblems: () => [],
         status: async () => ({ running: 1, state: 'running' }),
         origin: () => '',
         egress: () => ({ hosts: [], settings: [] }),

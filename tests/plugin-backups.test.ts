@@ -484,6 +484,7 @@ it('gives the Plugins page each catalog entry’s storage warnings and each inst
     const plugins = {
         list: () => [row(withState), row(stateless)],
         catalogEntries: () => [withState, declared, stateless],
+        catalogProblems: () => [],
         status: async () => ({ running: 1, state: 'running' }),
         origin: () => '',
         egress: () => ({ hosts: [], settings: [] }),
