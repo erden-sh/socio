@@ -217,6 +217,10 @@ describe('the board, as the plugin itself', () => {
         expect(assignees.status).toBe(200);
         expect((await call('/issues/2', 'PATCH', { assigneeId: 'bob' })).body.issue.assigneeId).toBe('bob');
         expect((await call('/issues', 'POST', { title: 'Already planned', status: 'open' })).status).toBe(201);
+        // A run is a person's: never linked from a plugin's filing, admin rights or not.
+        expect((await call('/issues', 'POST', { title: 'From a run', runId: 'run-1' })).body.code).toBe(
+            'issues.run_not_found',
+        );
         expect((await call('/issues/2', 'DELETE')).body.code).toBe('plugins.host_access_route');
         expect((await call('/issues/2/vote', 'POST', {})).body.code).toBe('plugins.host_access_route');
         expect((await call('/issues/import', 'POST', { markdown: '# x' })).body.code).toBe('plugins.host_access_route');

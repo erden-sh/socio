@@ -288,6 +288,10 @@ export function issueRoutes(platform: IssueRoutesPlatform, runs: IssueRunTracesS
             return c.json({ error: refused, code: REFUSAL_CODES[refused] }, 403);
         }
         const { components, ...input } = parsed.data;
+        // A run is a person's (Runs): a plugin filing as itself names none.
+        if (c.get('pluginService') && runId !== undefined && runId !== null) {
+            return c.json({ error: 'Run not found.', code: 'issues.run_not_found' }, 404);
+        }
         if (runId === undefined || runId === null) {
             return c.json(
                 await detail(c, await fileWith(components, user.id, () => issues.create(input, user.id))),
