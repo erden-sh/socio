@@ -862,7 +862,7 @@ export function parseManifest(
             }
             rejectUnknown(
                 field,
-                ['description', 'default', 'type', 'options', 'required', 'min', 'max', 'pattern'],
+                ['description', 'default', 'type', 'options', 'required', 'min', 'max', 'pattern', 'defaultFrom'],
                 `${from} config ${key}`,
             );
             const problem = pluginConfigFieldError(field);

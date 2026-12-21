@@ -9,7 +9,15 @@
 
 import type { DeliveredIdentity } from '../identity-delivery.js';
 
-import { configType, type PluginConfigField } from './plugin-config.js';
+import {
+    configType,
+    derivedConfigValue,
+    originOf,
+    PLUGIN_CONFIG_DEFAULT_FROM,
+    type PluginConfigDefaultFrom,
+    type PluginConfigField,
+    type PluginOrigins,
+} from './plugin-config.js';
 
 export class PluginSpecError extends Error {}
 
@@ -193,8 +201,9 @@ export interface PluginServiceSpec {
     port: number;
     /**
      * Plain environment. `CB_*` and `PORT` are the runtime's: it injects
-     * `CB_PLUGIN_ID`, `CB_PLUGIN_PROOF`, `CB_ACTOR_KEY`, `CB_APP_ID` and
-     * `PORT`. `SOCIO_*` is the plugin's.
+     * `CB_PLUGIN_ID`, `CB_PLUGIN_PROOF`, `CB_ACTOR_KEY`, `CB_APP_ID`,
+     * `CB_PLUGIN_ORIGIN`, `CB_SITE_ORIGIN` and `PORT`. `SOCIO_*` is the
+     * plugin's.
      */
     env?: Record<string, string>;
     secrets?: PluginSecretRef[];
@@ -222,6 +231,13 @@ export interface PluginServiceSpec {
      * it only to a task of a service that runs exactly that one.
      */
     revision?: string;
+    /**
+     * Set by Socio, never by a catalog: the plugin's own public app origin
+     * and the host site's (`PluginOrigins`), from Socio's configuration,
+     * never a request's headers. The runtime gives them to the service as
+     * `CB_PLUGIN_ORIGIN` and `CB_SITE_ORIGIN`.
+     */
+    origins?: PluginOrigins;
 }
 
 /**
@@ -362,18 +378,29 @@ export interface ResolvedEgressSetting {
     host?: string;
     /** Why nothing was added (an empty or unusable value). */
     problem?: string;
+    /** Set when the value is the origin the setting's `defaultFrom` names, not a saved or fixed one. */
+    derived?: PluginConfigDefaultFrom;
 }
+
+/** What a derived value is, for the plugin page's reason when it adds no host. */
+const DERIVED_FROM: Record<PluginConfigDefaultFrom, string> = {
+    pluginOrigin: "the plugin's own address",
+    siteOrigin: "the workspace's address (APP_ORIGIN)",
+};
 
 /**
  * A manifest's egress as the runtime gets it (CB-441): its hostnames, and
- * each `fromConfig` entry's host from the installed setting, or the field's
- * default when that is empty. An empty or unusable value adds nothing; the
- * plugin's page says why. Duplicates are dropped, first one kept.
+ * each `fromConfig` entry's host from the installed setting, else the
+ * field's default, else the origin its `defaultFrom` names in `origins`.
+ * An empty or unusable value adds nothing; the plugin's page says why (a
+ * derived origin on a local name, for one). Duplicates are dropped, first
+ * one kept.
  */
 export function resolvePluginEgress(
     egress: readonly PluginEgressEntry[] | undefined,
     fields: Readonly<Record<string, PluginConfigField>> | undefined,
     config: Readonly<Record<string, string>>,
+    origins?: PluginOrigins,
 ): { hosts: string[]; settings: ResolvedEgressSetting[] } {
     const hosts: string[] = [];
     const settings: ResolvedEgressSetting[] = [];
@@ -389,14 +416,25 @@ export function resolvePluginEgress(
         }
         const field = entry.fromConfig;
         const saved = Object.hasOwn(config, field) ? (config[field] ?? '') : '';
-        const value =
-            saved.trim() !== ''
-                ? saved
-                : ((fields && Object.hasOwn(fields, field) ? fields[field]?.default : '') ?? '');
+        const declared = fields && Object.hasOwn(fields, field) ? fields[field] : undefined;
+        const fixed = declared?.default ?? '';
+        const from = saved.trim() === '' && fixed === '' ? declared?.defaultFrom : undefined;
+        const value = saved.trim() !== '' ? saved : fixed !== '' ? fixed : derivedConfigValue(declared, origins);
         const result = egressHostFromUrl(value);
+        const derived = from && (PLUGIN_CONFIG_DEFAULT_FROM as readonly string[]).includes(from) ? from : undefined;
         if ('host' in result) {
             add(result.host);
-            settings.push({ field, host: result.host });
+            settings.push({
+                field,
+                host: result.host,
+                ...(derived ? { derived } : {}),
+            });
+        } else if (derived) {
+            const problem =
+                value === ''
+                    ? `it is empty, and ${DERIVED_FROM[derived]} is not known`
+                    : `${result.problem}; the value is ${DERIVED_FROM[derived]}`;
+            settings.push({ field, problem, derived });
         } else {
             settings.push({ field, problem: result.problem });
         }
@@ -547,6 +585,20 @@ export function checkServiceSpec(
         (!Number.isInteger(resources.memoryMb) || resources.memoryMb < 16 || resources.memoryMb > 8192)
     ) {
         fail('Plugin memory must be from 16 to 8192 MB.');
+    }
+    if (spec.origins !== undefined) {
+        const origins = spec.origins as unknown;
+        if (!origins || typeof origins !== 'object' || Array.isArray(origins)) {
+            fail('Plugin origins are { pluginOrigin, siteOrigin }.');
+        }
+        for (const [key, value] of Object.entries(origins as Record<string, unknown>)) {
+            if (!(PLUGIN_CONFIG_DEFAULT_FROM as readonly string[]).includes(key)) {
+                fail(`Plugin origins take only ${PLUGIN_CONFIG_DEFAULT_FROM.join(' and ')}.`);
+            }
+            if (typeof value !== 'string' || originOf(value) !== value) {
+                fail(`Plugin origin ${key} must be an http or https origin, such as https://example.com.`);
+            }
+        }
     }
     if (spec.egress !== undefined && !Array.isArray(spec.egress)) {
         fail('Plugin egress is a list.');
@@ -718,6 +770,10 @@ export function swarmServiceBody(input: {
         `CB_PLUGIN_ID=${input.id}`,
         `CB_PLUGIN_PROOF=${input.proof}`,
         ...(input.actorKey ? [`CB_ACTOR_KEY=${input.actorKey}`, `CB_APP_ID=plugin:${input.id}`] : []),
+        // Socio's own origins (checked above), so a plugin builds its links
+        // and callbacks without a setting or a request's Host header.
+        ...(input.spec.origins?.pluginOrigin ? [`CB_PLUGIN_ORIGIN=${input.spec.origins.pluginOrigin}`] : []),
+        ...(input.spec.origins?.siteOrigin ? [`CB_SITE_ORIGIN=${input.spec.origins.siteOrigin}`] : []),
         `PORT=${checked.port}`,
         'HOME=/tmp',
         ...(input.identity ? [`${IDENTITY_FILE_ENV}=${input.identity.path}`] : []),

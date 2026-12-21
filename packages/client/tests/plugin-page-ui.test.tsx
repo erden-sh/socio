@@ -1208,3 +1208,41 @@ it('confirms an update that adds nothing without an acknowledgment', async () =>
         method: 'POST',
     });
 });
+
+it('shows a defaultFrom setting’s derived origin as its default, so the field never looks empty', async () => {
+    list.installed.push(
+        planner({
+            id: 'factory',
+            name: 'Factory',
+            config: {},
+            configFields: {
+                PUBLIC_URL: {
+                    description: 'Its public address.',
+                    type: 'url',
+                    defaultFrom: 'pluginOrigin',
+                },
+                ING_SITE_URL: {
+                    description: 'The site.',
+                    type: 'url',
+                    defaultFrom: 'siteOrigin',
+                    required: true,
+                },
+            },
+            configDerived: {
+                PUBLIC_URL: 'https://factory.apps.example',
+                ING_SITE_URL: 'https://brain.example',
+            },
+        }),
+    );
+    open('/settings/plugins/factory');
+    await until(() => !!document.querySelector('[data-slot="plugin-setting"][data-key="PUBLIC_URL"]'), 'the settings');
+    const input = setting('PUBLIC_URL').querySelector('input')!;
+    expect(input.value).toBe('');
+    expect(input.placeholder).toBe('https://factory.apps.example');
+    expect(setting('PUBLIC_URL').textContent).toContain('Default: https://factory.apps.example.');
+    // A required one its origin fills isn't shown as missing.
+    const site = setting('ING_SITE_URL');
+    expect(site.querySelector('input')!.placeholder).toBe('https://brain.example');
+    expect(site.textContent).not.toContain('Required.');
+    expect(site.querySelector('[data-slot="plugin-setting-error"]')).toBeNull();
+});

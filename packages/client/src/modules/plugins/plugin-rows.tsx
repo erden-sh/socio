@@ -74,6 +74,11 @@ export interface InstalledRow {
     /** The manifest's settings, when it has any (descriptions, defaults, types). */
     configFields?: Record<string, ConfigField>;
     /**
+     * What each `defaultFrom` setting is with nothing saved (the plugin's or
+     * the workspace's origin), by key, when the server knows it.
+     */
+    configDerived?: Record<string, string>;
+    /**
      * A service plugin's outbound hosts as its stored settings give them
      * (CB-441): `hosts` is the allow list; each `fromConfig` setting says
      * which host it added, or why none.

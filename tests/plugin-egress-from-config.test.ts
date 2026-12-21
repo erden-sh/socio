@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import type { IncomingMessage } from 'node:http';
 import { connect, createServer, type AddressInfo, type Server } from 'node:net';
@@ -34,6 +35,7 @@ import { DEFAULT_MOCK_USERS } from '../src/server/auth/config.js';
 import { MockAuthProvider } from '../src/server/auth/mock.js';
 import { loadCatalog, parseManifest } from '../src/server/plugins/catalog.js';
 import type { PluginRuntime } from '../src/server/plugins/contract.js';
+import { installRevision } from '../src/server/plugins/service.js';
 
 import { makeTestRuntime } from './helpers/test-runtime.js';
 
@@ -161,6 +163,273 @@ it('resolves the installed setting over its default, and adds nothing for an emp
     ]);
 });
 
+// A url setting may default to an origin Socio knows (`defaultFrom`): the
+// plugin's own app origin or the host site's (APP_ORIGIN), never a header.
+
+const origins = {
+    pluginOrigin: 'https://forms.apps.example',
+    siteOrigin: 'https://brain.example',
+};
+
+it('resolves a defaultFrom setting after the saved value and the fixed default', () => {
+    const egress = [{ fromConfig: 'SITE_URL' }];
+    const site = {
+        SITE_URL: {
+            description: 'The site.',
+            type: 'url' as const,
+            defaultFrom: 'siteOrigin' as const,
+        },
+    };
+    expect(resolvePluginEgress(egress, site, {}, origins)).toEqual({
+        hosts: ['brain.example'],
+        settings: [{ field: 'SITE_URL', host: 'brain.example', derived: 'siteOrigin' }],
+    });
+    // A saved value wins, then the fixed default, then the origin.
+    expect(resolvePluginEgress(egress, site, { SITE_URL: 'https://saved.example.com' }, origins).settings).toEqual([
+        { field: 'SITE_URL', host: 'saved.example.com' },
+    ]);
+    expect(resolvePluginEgress(egress, site, { SITE_URL: '  ' }, origins).hosts).toEqual(['brain.example']);
+    const fixed = {
+        SITE_URL: { ...site.SITE_URL, default: 'https://fixed.example.com' },
+    };
+    expect(resolvePluginEgress(egress, fixed, {}, origins).settings).toEqual([
+        { field: 'SITE_URL', host: 'fixed.example.com' },
+    ]);
+    const own = {
+        SITE_URL: { ...site.SITE_URL, defaultFrom: 'pluginOrigin' as const },
+    };
+    expect(resolvePluginEgress(egress, own, {}, origins).hosts).toEqual(['forms.apps.example']);
+    // No origins (or not this one): nothing is added, and the reason says so.
+    expect(resolvePluginEgress(egress, site, {})).toEqual({
+        hosts: [],
+        settings: [
+            {
+                field: 'SITE_URL',
+                problem: "it is empty, and the workspace's address (APP_ORIGIN) is not known",
+                derived: 'siteOrigin',
+            },
+        ],
+    });
+    // A derived origin still passes the egress host rules: https only, no local names.
+    expect(resolvePluginEgress(egress, site, {}, { siteOrigin: 'https://socio.beastie.local' })).toEqual({
+        hosts: [],
+        settings: [
+            {
+                field: 'SITE_URL',
+                problem: "socio.beastie.local is not a public host; the value is the workspace's address (APP_ORIGIN)",
+                derived: 'siteOrigin',
+            },
+        ],
+    });
+    expect(resolvePluginEgress(egress, own, {}, { pluginOrigin: 'http://forms.apps.lan:8080' }).settings).toEqual([
+        {
+            field: 'SITE_URL',
+            problem: "only https addresses are allowed; the value is the plugin's own address",
+            derived: 'pluginOrigin',
+        },
+    ]);
+});
+
+it('carries Socio’s origins to the service as CB_PLUGIN_ORIGIN and CB_SITE_ORIGIN, and only Socio sets them', () => {
+    const spec = (extra: Record<string, unknown>) =>
+        ({
+            image: 'company-brain-plugin-forms',
+            port: 8080,
+            ...extra,
+        }) as Parameters<typeof checkServiceSpec>[0];
+    const body = swarmServiceBody({
+        id: 'forms',
+        image: IMAGE,
+        spec: spec({ origins }),
+        replicas: 1,
+        networkId: 'net',
+        proof: 'proof',
+    });
+    const env = body.TaskTemplate.ContainerSpec.Env;
+    expect(env).toContain('CB_PLUGIN_ORIGIN=https://forms.apps.example');
+    expect(env).toContain('CB_SITE_ORIGIN=https://brain.example');
+    // One of them unknown: only the other is set.
+    const one = swarmServiceBody({
+        id: 'forms',
+        image: IMAGE,
+        spec: spec({ origins: { siteOrigin: 'https://brain.example' } }),
+        replicas: 1,
+        networkId: 'net',
+        proof: 'proof',
+    }).TaskTemplate.ContainerSpec.Env;
+    expect(one.filter((line) => line.startsWith('CB_') && line.includes('ORIGIN'))).toEqual([
+        'CB_SITE_ORIGIN=https://brain.example',
+    ]);
+    for (const origins of [
+        'https://brain.example',
+        ['https://brain.example'],
+        { siteOrigin: 'https://brain.example/path' },
+        { siteOrigin: 'https://brain.example/' },
+        { siteOrigin: 'ftp://brain.example' },
+        { siteOrigin: 7 },
+        { otherOrigin: 'https://brain.example' },
+    ]) {
+        expect(() => checkServiceSpec(spec({ origins })), JSON.stringify(origins)).toThrow(PluginSpecError);
+    }
+    // A manifest can't set them itself: CB_* is the runtime's.
+    for (const key of ['CB_PLUGIN_ORIGIN', 'CB_SITE_ORIGIN']) {
+        expect(() => checkServiceSpec(spec({ env: { [key]: 'https://evil.example' } }))).toThrow(/CB_\*/);
+    }
+    // And the catalog refuses `origins` in a manifest's service.
+    expect(() =>
+        parseManifest({ ...formsManifest(), service: { ...formsManifest().service, origins } }, 'catalog'),
+    ).toThrow(/origins/);
+});
+
+/** The Factory plugin's shape: its own public URL and the host site's, both derived. */
+const originsManifest = (config: Record<string, unknown> = {}) =>
+    formsManifest({
+        egress: [{ fromConfig: 'ING_SITE_URL' }],
+        config: {
+            PUBLIC_URL: {
+                description: 'Its public address.',
+                type: 'url',
+                defaultFrom: 'pluginOrigin',
+            },
+            ING_SITE_URL: {
+                description: 'The site it reports to.',
+                type: 'url',
+                defaultFrom: 'siteOrigin',
+                required: true,
+            },
+            ...config,
+        },
+    });
+
+it('gives a plugin its derived settings, CB_* origins and egress with no admin form', async () => {
+    const w = await world({ appOrigin: 'https://brain.example' });
+    w.setCatalog(originsManifest());
+    await w.platform.plugins.install('forms');
+    const env = w.env();
+    expect(JSON.parse(env.PLUGIN_CONFIG!)).toEqual({
+        PUBLIC_URL: 'https://forms.apps.example',
+        ING_SITE_URL: 'https://brain.example',
+    });
+    expect(env.CB_PLUGIN_ORIGIN).toBe('https://forms.apps.example');
+    expect(env.CB_SITE_ORIGIN).toBe('https://brain.example');
+    expect(w.allowed()).toEqual(['brain.example:443']);
+
+    // The settings form gets the derived values, so the fields don't look empty,
+    // and nothing is stored for them.
+    const list = await w.admin('GET', '/plugins');
+    const row = (list.body.installed as Array<Record<string, unknown>>).find((item) => item.id === 'forms');
+    expect(row?.config).toEqual({});
+    expect(row?.configDerived).toEqual({
+        PUBLIC_URL: 'https://forms.apps.example',
+        ING_SITE_URL: 'https://brain.example',
+    });
+    expect(row?.egress).toEqual({
+        hosts: ['brain.example'],
+        settings: [{ field: 'ING_SITE_URL', host: 'brain.example', derived: 'siteOrigin' }],
+    });
+
+    // A saved value wins over the origin, in PLUGIN_CONFIG and in the egress.
+    await w.platform.plugins.configure('forms', { ING_SITE_URL: 'https://site.other.example' }, { apply: 'now' });
+    expect(JSON.parse(w.env().PLUGIN_CONFIG!)).toEqual({
+        PUBLIC_URL: 'https://forms.apps.example',
+        ING_SITE_URL: 'https://site.other.example',
+    });
+    expect(w.allowed()).toEqual(['site.other.example:443']);
+    // Clearing a required setting its origin fills is allowed: the origin is back.
+    const cleared = await w.admin('PUT', '/plugins/forms/config', { config: {} });
+    expect(cleared.status).toBe(200);
+    await w.platform.plugins.applySettings('forms');
+    expect(JSON.parse(w.env().PLUGIN_CONFIG!).ING_SITE_URL).toBe('https://brain.example');
+    expect(w.allowed()).toEqual(['brain.example:443']);
+});
+
+it('refuses clearing a required defaultFrom setting whose origin is unknown', async () => {
+    // No APP_ORIGIN: the site's origin is unknown here.
+    const w = await world();
+    w.setCatalog(originsManifest());
+    await w.platform.plugins.install('forms', {
+        ING_SITE_URL: 'https://brain.example',
+    });
+    expect(w.env().CB_SITE_ORIGIN).toBeUndefined();
+    expect(w.env().CB_PLUGIN_ORIGIN).toBe('https://forms.apps.example');
+    const cleared = await w.admin('PUT', '/plugins/forms/config', { config: {} });
+    expect(cleared.status).toBe(400);
+    expect(String(cleared.body.error)).toMatch(/ING_SITE_URL: This setting is required/);
+});
+
+it('adds no egress for a derived origin on a local name, and the page says why', async () => {
+    const w = await world({
+        appOrigin: 'https://socio.beastie.local',
+        appsHost: 'apps.beastie.local',
+    });
+    w.setCatalog(originsManifest());
+    await w.platform.plugins.install('forms');
+    // The plugin still reads both origins; only the egress refuses the local host.
+    expect(JSON.parse(w.env().PLUGIN_CONFIG!)).toEqual({
+        PUBLIC_URL: 'https://forms.apps.beastie.local',
+        ING_SITE_URL: 'https://socio.beastie.local',
+    });
+    expect(w.allowed()).toBeUndefined();
+    const list = await w.admin('GET', '/plugins');
+    const row = (list.body.installed as Array<Record<string, unknown>>).find((item) => item.id === 'forms');
+    expect(row?.egress).toEqual({
+        hosts: [],
+        settings: [
+            {
+                field: 'ING_SITE_URL',
+                problem: "socio.beastie.local is not a public host; the value is the workspace's address (APP_ORIGIN)",
+                derived: 'siteOrigin',
+            },
+        ],
+    });
+});
+
+it('provisions again when an origin a setting derives from changes', async () => {
+    const w = await world({ appOrigin: 'https://brain.example' });
+    w.setCatalog(originsManifest());
+    await w.platform.plugins.install('forms');
+    const revision = w.platform.plugins.get('forms')!.revision;
+    // Without origins and defaultFrom settings, a revision is what it was.
+    const plain = formsManifest() as unknown as Parameters<typeof installRevision>[0];
+    expect(installRevision(plain, { WORKER_URL: 'https://x.example' })).toBe(
+        createHash('sha256')
+            .update(`{"config":{"WORKER_URL":"https://x.example"},"manifest":${stableJsonOf(plain)}}`)
+            .digest('hex'),
+    );
+    // APP_ORIGIN changes (a restart reads it again): the installed revision
+    // follows, so the service is provisioned with the new origin.
+    const plugins = w.platform.plugins as unknown as {
+        options: { parentOrigin: string };
+        refresh: () => void;
+    };
+    plugins.options.parentOrigin = 'https://socio.example';
+    plugins.refresh();
+    expect(w.platform.plugins.get('forms')!.revision).not.toBe(revision);
+    const before = w.provisions();
+    await w.platform.plugins.reconcileAll();
+    expect(w.provisions()).toBe(before + 1);
+    expect(JSON.parse(w.env().PLUGIN_CONFIG!).ING_SITE_URL).toBe('https://socio.example');
+    expect(w.env().CB_SITE_ORIGIN).toBe('https://socio.example');
+    expect(w.allowed()).toEqual(['socio.example:443']);
+    // Settled: the next check leaves it alone.
+    await w.platform.plugins.reconcileAll();
+    expect(w.provisions()).toBe(before + 1);
+});
+
+/** JSON with sorted keys, as `installRevision` hashes it. */
+function stableJsonOf(value: unknown): string {
+    if (Array.isArray(value)) {
+        return `[${value.map(stableJsonOf).join(',')}]`;
+    }
+    if (value && typeof value === 'object') {
+        return `{${Object.keys(value)
+            .sort()
+            .map((key) => `${JSON.stringify(key)}:${stableJsonOf((value as Record<string, unknown>)[key])}`)
+            .join(',')}}`;
+    }
+    return JSON.stringify(value) ?? 'null';
+}
+
 const listen = async (server: Server) => {
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     cleanup.push(() => new Promise((resolve) => server.close(resolve)));
@@ -212,7 +481,7 @@ function tunnel(proxyUrl: string, target: string) {
     });
 }
 
-async function world(options: { proxy?: string } = {}) {
+async function world(options: { proxy?: string; appOrigin?: string; appsHost?: string } = {}) {
     const dir = mkdtempSync(join(tmpdir(), 'socio-plugin-egress-'));
     cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
     const catalog = join(dir, 'catalog.json');
@@ -252,8 +521,13 @@ async function world(options: { proxy?: string } = {}) {
         config: {
             sessionSecret: SESSION,
             data: { userDataDir: dir },
-            apps: appsSettingsFromEnv({ APPS_HOST: 'apps.example' }, 'https://brain.example'),
-            appsRuntime: { url: 'http://127.0.0.1:9', token: SECRET, ingress: { host: '127.0.0.1', port: 9 } },
+            apps: appsSettingsFromEnv({ APPS_HOST: options.appsHost ?? 'apps.example' }, 'https://brain.example'),
+            ...(options.appOrigin ? { appOrigin: options.appOrigin } : {}),
+            appsRuntime: {
+                url: 'http://127.0.0.1:9',
+                token: SECRET,
+                ingress: { host: '127.0.0.1', port: 9 },
+            },
             plugins: { catalogs: [{ kind: 'file', path: catalog }], runtime },
         },
         app: {
@@ -307,7 +581,26 @@ async function world(options: { proxy?: string } = {}) {
         writeFileSync(catalog, JSON.stringify({ plugins: [manifest] }));
         (platform.plugins as unknown as { catalog: unknown }).catalog = loadCatalog([{ kind: 'file', path: catalog }]);
     };
-    return { platform, engine, services, admin, allowed, proxyUrl, repairs, setCatalog, provisions: () => provisions };
+    /** The running service's environment, as `KEY` → value. */
+    const env = () =>
+        Object.fromEntries(
+            (engine.specNamed(pluginServiceName('forms'))?.TaskTemplate.ContainerSpec.Env ?? []).map((line) => {
+                const eq = line.indexOf('=');
+                return [line.slice(0, eq), line.slice(eq + 1)];
+            }),
+        );
+    return {
+        platform,
+        engine,
+        services,
+        admin,
+        allowed,
+        proxyUrl,
+        env,
+        repairs,
+        setCatalog,
+        provisions: () => provisions,
+    };
 }
 
 it('adds the url setting’s host to the signed allow list, and follows the setting when it changes', async () => {

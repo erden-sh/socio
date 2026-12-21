@@ -23,7 +23,15 @@ import {
     type RuntimeServiceStatus,
 } from '@socio/shared/apps/apps-runtime-types';
 import type { PluginBindingChoice, PluginBindingChoices, PluginBindingPlan } from '@socio/shared/plugins/bindings';
-import { configValueError, PLUGIN_CONFIG_VALUE_MAX } from '@socio/shared/plugins/plugin-config';
+import {
+    configValueError,
+    derivedConfig,
+    derivedConfigValue,
+    effectivePluginConfig,
+    PLUGIN_CONFIG_VALUE_MAX,
+    pluginOrigins,
+    type PluginOrigins,
+} from '@socio/shared/plugins/plugin-config';
 import {
     checkServiceSpec,
     PLUGIN_ID,
@@ -206,10 +214,23 @@ function stableJson(value: unknown): string {
 
 /**
  * An install revision (CB-370): a SHA-256 of the manifest and settings a
- * plugin's service is provisioned from (`PluginServiceSpec.revision`).
+ * plugin's service is provisioned from (`PluginServiceSpec.revision`). The
+ * settings are the effective ones (`effectivePluginConfig`) and the origins
+ * are the service's `CB_PLUGIN_ORIGIN` and `CB_SITE_ORIGIN`, so a changed
+ * origin (`APP_ORIGIN`, `APPS_HOST`) provisions the service again.
  */
-export function installRevision(manifest: PluginManifest, config: Record<string, string>) {
-    return createHash('sha256').update(stableJson({ manifest, config })).digest('hex');
+export function installRevision(manifest: PluginManifest, config: Record<string, string>, origins?: PluginOrigins) {
+    const effective = effectivePluginConfig(manifest.config, config, origins);
+    const known = pluginOrigins(origins);
+    return createHash('sha256')
+        .update(
+            stableJson({
+                manifest,
+                config: effective,
+                ...(Object.keys(known).length ? { origins: known } : {}),
+            }),
+        )
+        .digest('hex');
 }
 
 /**
@@ -346,7 +367,7 @@ export class PluginService implements PluginsShape, PluginHostShape {
                 replicas: row.replicas,
                 audience: row.audience === 'members' ? 'members' : 'admins',
                 mode: pluginMode(manifest),
-                revision: installRevision(manifest, json(row.config, {})),
+                revision: installRevision(manifest, json(row.config, {}), this.originsFor(row.id, manifest)),
                 ...(typeof row.installedAt === 'number' ? { installedAt: row.installedAt } : {}),
             };
         });
@@ -641,6 +662,25 @@ export class PluginService implements PluginsShape, PluginHostShape {
         return this.options.parentOrigin;
     }
 
+    /**
+     * The origins a plugin's `defaultFrom` settings derive from, and its
+     * service's `CB_PLUGIN_ORIGIN` and `CB_SITE_ORIGIN`: its own app origin
+     * (`origin`, from `APPS_HOST`; none for a bundled plugin, which runs on
+     * Socio's) and the host site's (`parentOrigin`, from `APP_ORIGIN`). Only
+     * Socio's configuration, never a request's headers.
+     */
+    originsFor(id: string, manifest: PluginManifest): PluginOrigins {
+        return pluginOrigins({
+            ...(pluginMode(manifest) === 'service' ? { pluginOrigin: this.origin(id) } : {}),
+            siteOrigin: this.options.parentOrigin,
+        });
+    }
+
+    /** Each `defaultFrom` setting's derived value, for the settings form to show (`derivedConfig`). */
+    derivedConfig(row: Pick<InstalledPlugin, 'id' | 'manifest'>) {
+        return derivedConfig(row.manifest.config, this.originsFor(row.id, row.manifest));
+    }
+
     list() {
         return this.installs().map((row) => ({ ...row }));
     }
@@ -681,8 +721,18 @@ export class PluginService implements PluginsShape, PluginHostShape {
         return row && next ? this.reviewOf(row, next) : undefined;
     }
 
-    private reviewOf(row: Pick<InstalledPlugin, 'manifest' | 'config'>, next: PluginManifest): PluginUpdateReview {
-        const { additions, removedSettings } = pluginUpdateDiff(row.manifest, next, row.config);
+    private reviewOf(
+        row: Pick<InstalledPlugin, 'id' | 'manifest' | 'config'>,
+        next: PluginManifest,
+    ): PluginUpdateReview {
+        // Both versions are a service on the same origins: a host derived
+        // from them that the installed version already reaches is no addition.
+        const { additions, removedSettings } = pluginUpdateDiff(
+            row.manifest,
+            next,
+            row.config,
+            this.originsFor(row.id, next),
+        );
         const openAnyHttps = next.bridge?.openAnyHttps === true;
         return {
             version: next.version,
@@ -759,7 +809,7 @@ export class PluginService implements PluginsShape, PluginHostShape {
         // Kept as they are: a value the new version types differently is
         // shown with its error on the plugin's page, not a refused update.
         this.checkConfig(next, config, 'adopt');
-        const spec = this.specFor(next, config, row.replicas || next.service?.replicas || 1);
+        const spec = this.specFor(id, next, config, row.replicas || next.service?.replicas || 1);
         if (row.enabled) {
             // Staged (CB-451): only what it adds, until the manifest is adopted.
             this.ensureDatasets(id, next, undefined, by, true);
@@ -800,7 +850,12 @@ export class PluginService implements PluginsShape, PluginHostShape {
                     if (now !== JSON.stringify(row.manifest) && now !== JSON.stringify(next)) {
                         return false;
                     }
-                    const keys = pluginUpdateDiff(row.manifest, next, settings).additions.map((a) => a.key);
+                    const keys = pluginUpdateDiff(
+                        row.manifest,
+                        next,
+                        settings,
+                        this.originsFor(id, next),
+                    ).additions.map((a) => a.key);
                     const reviewed = new Set(review.additions.map((addition) => addition.key));
                     return keys.length === reviewed.size && keys.every((key) => reviewed.has(key));
                 },
@@ -944,7 +999,13 @@ export class PluginService implements PluginsShape, PluginHostShape {
         return {
             db: this.db,
             id,
-            config: () => ({ ...this.get(id)?.config }),
+            // The saved settings, and each `defaultFrom` one's derived origin.
+            config: () => {
+                const row = this.get(id);
+                return row
+                    ? effectivePluginConfig(row.manifest.config, row.config, this.originsFor(id, row.manifest))
+                    : {};
+            },
             users: () => this.options.users(),
             mayUse: (person) => this.mayUse(this.get(id), person),
             workspaceTimeZone: () => this.workspaceTimeZone(),
@@ -973,23 +1034,28 @@ export class PluginService implements PluginsShape, PluginHostShape {
         return this.options.runtime;
     }
 
-    private specFor(manifest: PluginManifest, config: Record<string, string>, replicas: number) {
+    private specFor(id: string, manifest: PluginManifest, config: Record<string, string>, replicas: number) {
         if (!manifest.service) {
             throw new PluginError('This plugin runs inside Socio.', 400, 'plugins.bundled_no_service');
         }
+        const origins = this.originsFor(id, manifest);
         // `fromConfig` entries become the hosts of their settings now (CB-441):
         // a settings change changes the revision, so it provisions again.
-        const { hosts } = resolvePluginEgress(manifest.service.egress, manifest.config, config);
+        const { hosts } = resolvePluginEgress(manifest.service.egress, manifest.config, config, origins);
+        // A `defaultFrom` setting with nothing saved reads as its origin, the
+        // same way as a saved value.
+        const effective = effectivePluginConfig(manifest.config, config, origins);
         const spec: PluginServiceSpec = {
             ...manifest.service,
             egress: hosts,
             // What the service runs, as Socio installed it (CB-370).
-            revision: installRevision(manifest, config),
+            revision: installRevision(manifest, config, origins),
             replicas,
             env: {
                 ...manifest.service.env,
-                ...(Object.keys(config).length ? { PLUGIN_CONFIG: JSON.stringify(config) } : {}),
+                ...(Object.keys(effective).length ? { PLUGIN_CONFIG: JSON.stringify(effective) } : {}),
             },
+            ...(Object.keys(origins).length ? { origins } : {}),
         };
         if (manifest.service.egress === undefined) {
             delete spec.egress;
@@ -1075,7 +1141,7 @@ export class PluginService implements PluginsShape, PluginHostShape {
             );
         }
         const runtime = this.requireRuntime();
-        await this.provision(runtime, id, this.specFor(row.manifest, row.config, row.replicas));
+        await this.provision(runtime, id, this.specFor(id, row.manifest, row.config, row.replicas));
         await this.settle(id);
         this.options.log?.(`Plugins: rotated ${id}'s identity (version ${this.identities.current(id)}).`);
         return { version: this.identities.current(id) };
@@ -1106,7 +1172,7 @@ export class PluginService implements PluginsShape, PluginHostShape {
                 await this.provisionCall(
                     runtime,
                     row.id,
-                    this.specFor(row.manifest, row.config, row.replicas),
+                    this.specFor(row.id, row.manifest, row.config, row.replicas),
                     identity,
                 );
                 given++;
@@ -1147,7 +1213,7 @@ export class PluginService implements PluginsShape, PluginHostShape {
             );
         }
         const runtime = bundled ? undefined : this.requireRuntime();
-        const spec = bundled ? undefined : this.specFor(manifest, config, manifest.service?.replicas ?? 1);
+        const spec = bundled ? undefined : this.specFor(id, manifest, config, manifest.service?.replicas ?? 1);
         // Its datasets first: bound (CB-451) before it runs, as the admin chose.
         this.ensureDatasets(id, manifest, options.bindings, options.by);
         try {
@@ -1251,7 +1317,7 @@ export class PluginService implements PluginsShape, PluginHostShape {
         const replicas = enabled ? row.replicas || row.manifest.service?.replicas || 1 : 0;
         if (enabled) {
             this.ensureDatasets(id, row.manifest);
-            await this.provision(runtime, id, this.specFor(row.manifest, row.config, replicas));
+            await this.provision(runtime, id, this.specFor(id, row.manifest, row.config, replicas));
         } else {
             await runtime.scaleService(id, 0);
         }
@@ -1275,8 +1341,13 @@ export class PluginService implements PluginsShape, PluginHostShape {
      * provision sends, and what the running service has once the settings
      * apply.
      */
-    egress(row: Pick<InstalledPlugin, 'manifest' | 'config'>) {
-        return resolvePluginEgress(row.manifest.service?.egress, row.manifest.config, row.config);
+    egress(row: Pick<InstalledPlugin, 'id' | 'manifest' | 'config'>) {
+        return resolvePluginEgress(
+            row.manifest.service?.egress,
+            row.manifest.config,
+            row.config,
+            this.originsFor(row.id, row.manifest),
+        );
     }
 
     async scale(id: string, replicas: number) {
@@ -1312,7 +1383,7 @@ export class PluginService implements PluginsShape, PluginHostShape {
         if (!row) {
             throw new PluginError('That plugin is not installed.', 404, 'plugins.not_installed');
         }
-        this.checkConfig(row.manifest, config, 'save', row.config);
+        this.checkConfig(row.manifest, config, 'save', row.config, this.originsFor(id, row.manifest));
         if (row.mode !== 'service') {
             // A bundled plugin runs the manifest this build ships, checked above.
             await this.repo.update(id, { config, updatedAt: Date.now() });
@@ -1321,7 +1392,7 @@ export class PluginService implements PluginsShape, PluginHostShape {
         }
         // What the service would be given is checked before it is stored.
         this.requireRuntime();
-        this.specFor(row.manifest, config, row.replicas);
+        this.specFor(id, row.manifest, config, row.replicas);
         // Only the settings the manifest in the row now declares (CB-370).
         const saved = await savePluginConfig(this.db, id, config, Date.now());
         this.refresh();
@@ -1332,7 +1403,7 @@ export class PluginService implements PluginsShape, PluginHostShape {
             // The hosts these settings give, for the plugin's page, when a
             // setting decides one (CB-441).
             const fromConfig = (row.manifest.service?.egress ?? []).some((entry) => typeof entry !== 'string');
-            const egress = fromConfig ? { egress: this.egress({ manifest: row.manifest, config }) } : {};
+            const egress = fromConfig ? { egress: this.egress({ id, manifest: row.manifest, config }) } : {};
             if (!row.enabled) {
                 // Enabling provisions what is stored.
                 return { ok: true, ...egress };
@@ -1452,7 +1523,7 @@ export class PluginService implements PluginsShape, PluginHostShape {
                 await settle();
                 return;
             }
-            await this.provision(runtime, id, this.specFor(row.manifest, row.config, row.replicas));
+            await this.provision(runtime, id, this.specFor(id, row.manifest, row.config, row.replicas));
             await settle();
         } catch (error) {
             // Not applied: the next apply tries again.
@@ -1560,7 +1631,7 @@ export class PluginService implements PluginsShape, PluginHostShape {
             await this.provision(
                 runtime,
                 id,
-                this.specFor(row.manifest, row.config, row.replicas || row.manifest.service?.replicas || 1),
+                this.specFor(id, row.manifest, row.config, row.replicas || row.manifest.service?.replicas || 1),
             );
             if (unlabeled) {
                 this.unlabeledRegistry.set(id, fingerprint ?? '');
@@ -1689,12 +1760,15 @@ export class PluginService implements PluginsShape, PluginHostShape {
      * (one a newer version typed differently, until an admin fixes it), and a
      * required setting that wasn't set yet may stay unset while others save.
      * Clearing a required setting, or a new value that doesn't fit, is refused.
+     * A required `defaultFrom` setting is satisfied by its origin when
+     * `origins` has it.
      */
     private checkConfig(
         manifest: PluginManifest,
         config: Record<string, string>,
         mode: 'save' | 'install' | 'adopt',
         saved: Record<string, string> = {},
+        origins: PluginOrigins = {},
     ) {
         const fields = manifest.config ?? {};
         const kept = (key: string, value: string) => Object.hasOwn(saved, key) && saved[key] === value;
@@ -1723,7 +1797,7 @@ export class PluginService implements PluginsShape, PluginHostShape {
             const unset = (Object.hasOwn(config, key) ? config[key] : '') === '';
             const wasSet = Object.hasOwn(saved, key) && saved[key] !== '';
             if (unset && wasSet) {
-                const problem = configValueError(field, '');
+                const problem = configValueError(field, '', derivedConfigValue(field, origins));
                 if (problem) {
                     throw new PluginError(`${key}: ${problem}`, 400, 'plugins.setting_invalid', { key, problem });
                 }

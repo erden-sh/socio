@@ -300,6 +300,9 @@ export function pluginRoutes(plugins: PluginService, actions: PluginRoutesAction
                     origin: row.mode === 'bundled' ? '' : (plugins.origin(row.id) ?? ''),
                     config: row.config,
                     configFields: row.manifest.config ?? {},
+                    // What each `defaultFrom` setting is with nothing saved: the
+                    // form shows it, so the field doesn't look empty.
+                    configDerived: plugins.derivedConfig(row),
                     // The hosts its service may reach, a url setting's included (CB-441).
                     ...(row.mode === 'service' ? { egress: plugins.egress(row) } : {}),
                     // Whether its own volumes are backed up (CB-458); only plugins with state.

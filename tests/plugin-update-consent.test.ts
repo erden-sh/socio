@@ -275,3 +275,53 @@ it('refuses an update when a settings save meanwhile makes it reach a host the r
     plugins.checkConfig = check;
     expect((await listed(admin))!.additions.map((addition) => addition.key)).toEqual(['egress:new.example.com']);
 });
+
+it('reviews a defaultFrom host as the service reaches it: no false addition, and a new one listed', async () => {
+    const f = await world();
+    const site = {
+        URL: {
+            description: 'Its own address',
+            type: 'url',
+            defaultFrom: 'pluginOrigin',
+        },
+    };
+    const egress = { ...base.service, egress: [{ fromConfig: 'URL' }] };
+    const plugins = f.platform.plugins as unknown as {
+        db: import('node:sqlite').DatabaseSync;
+    };
+    const admin = await installed_(f);
+    // Installed reaching its own origin through the derived setting.
+    const old = parseManifest({ ...base, config: site, service: egress }, 'catalog');
+    plugins.db
+        .prepare('UPDATE plugin_installs SET manifest=?, config=? WHERE id=?')
+        .run(JSON.stringify(old), '{}', 'plain');
+    expect(f.platform.plugins.egress(f.platform.plugins.current('plain')!).hosts).toEqual(['plain.apps.example']);
+    // A new version with the same egress reaches nothing new: nothing to acknowledge.
+    offer(f, { version: '1.1.0', config: site, service: egress });
+    expect((await listed(admin))!.additions).toEqual([]);
+    // The pure diff agrees, given the origins the service runs with.
+    const next = parseManifest({ ...base, version: '1.1.0', config: site, service: egress }, 'catalog');
+    expect(pluginUpdateDiff(old, next, {}, { pluginOrigin: 'https://plain.apps.example' }).additions).toEqual([]);
+    // A new derived entry is listed with the host it resolves to.
+    const more = {
+        ...site,
+        HOME_URL: {
+            description: 'Its own address again',
+            type: 'url',
+            defaultFrom: 'pluginOrigin',
+        },
+    };
+    offer(f, {
+        version: '1.2.0',
+        config: more,
+        service: { ...base.service, egress: [{ fromConfig: 'HOME_URL' }] },
+    });
+    expect((await listed(admin))!.additions).toEqual([
+        {
+            key: 'egress-setting:HOME_URL',
+            kind: 'egress-setting',
+            field: 'HOME_URL',
+            host: 'plain.apps.example',
+        },
+    ]);
+});
