@@ -13,11 +13,32 @@ import { sha256Hex, signRequest, uriEncode } from './sigv4.js';
 const EMPTY = new Uint8Array();
 const EMPTY_HASH = sha256Hex(EMPTY);
 const PAGE = 1000;
-/**
- * Node's largest timer delay (about 24.8 days): a longer one fires after
- * 1 ms, so a deadline is never set past it.
- */
+/** Node's largest timer delay (about 24.8 days): a longer one fires after 1 ms. */
 const MAX_TIMER_MS = 2_147_483_647;
+
+/** Calls `fire` after `ms`, in timers of at most MAX_TIMER_MS, so no length of deadline fires early. */
+function deadline(ms: number, fire: () => void) {
+    let timer: ReturnType<typeof setTimeout>;
+    let unref = false;
+    const step = (left: number) => {
+        timer = setTimeout(
+            () => (left > MAX_TIMER_MS ? step(left - MAX_TIMER_MS) : fire()),
+            Math.min(left, MAX_TIMER_MS),
+        );
+        if (unref) {
+            timer.unref?.();
+        }
+    };
+    step(ms);
+    return {
+        clear: () => clearTimeout(timer),
+        /** It no longer keeps the process alive. */
+        unref: () => {
+            unref = true;
+            timer.unref?.();
+        },
+    };
+}
 
 /** A request body read from a file as it is sent (CB-378): its size and SHA-256 are known first. */
 interface FileBody {
@@ -129,8 +150,7 @@ export class S3ObjectStore implements S3ObjectStoreShape {
             const controller = new AbortController();
             const expire = () =>
                 controller.abort(new DOMException('The request took longer than its time.', 'TimeoutError'));
-            const arm = (ms: number) => setTimeout(expire, Math.min(ms, MAX_TIMER_MS));
-            let timer = arm(base + sendTime(length));
+            let timer = deadline(base + sendTime(length), expire);
             // Cleared on every way out but a returned answer, whose body is still to be read.
             let answered = false;
             try {
@@ -151,11 +171,11 @@ export class S3ObjectStore implements S3ObjectStoreShape {
                     // snapshot): it gets the time its Content-Length needs.
                     const answer = method === 'HEAD' ? 0 : Number(response.headers.get('content-length'));
                     if (answer > 0) {
-                        clearTimeout(timer);
-                        timer = arm(base + sendTime(answer));
+                        timer.clear();
+                        timer = deadline(base + sendTime(answer), expire);
                     }
                     // Once the body is read the timer has nothing left to cut off.
-                    timer.unref?.();
+                    timer.unref();
                     answered = true;
                     return response;
                 }
@@ -166,7 +186,7 @@ export class S3ObjectStore implements S3ObjectStoreShape {
                 failure = error instanceof Error && error.name === 'TimeoutError' ? 'timed out' : 'unreachable';
             } finally {
                 if (!answered) {
-                    clearTimeout(timer);
+                    timer.clear();
                 }
                 stream?.destroy();
             }
