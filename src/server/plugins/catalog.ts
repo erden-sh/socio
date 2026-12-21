@@ -1082,6 +1082,9 @@ export interface CatalogProblem {
     reason: string;
 }
 
+/** A problem's reason as the log and the page get it: redacted, at most 300 characters. */
+const problemReason = (text: string) => redactAppLog(text).slice(0, 300);
+
 /** What `readCatalog` hears: the running build's version (`releases.json`, else package.json). */
 export interface CatalogOptions {
     /**
@@ -1127,6 +1130,11 @@ export function readCatalog(refs: readonly CatalogRef[], options: CatalogOptions
         plugins.forEach((item: unknown, index) => {
             const raw = isRecord(item) ? item : undefined;
             const id = typeof raw?.id === 'string' && PLUGIN_ID.test(raw.id) ? raw.id : undefined;
+            // Checked before the entry's own: listing a plugin this build
+            // ships is the deployment's mistake whatever the entry says.
+            if (id && bundledPlugins[id]) {
+                throw new Error(`${ref.path} lists ${id}, which this build already ships. Use bundled:${id}.`);
+            }
             const problem = { catalog: ref.path, entry: index + 1, ...(id ? { id } : {}) };
             let manifest: PluginManifest;
             try {
@@ -1136,7 +1144,9 @@ export function readCatalog(refs: readonly CatalogRef[], options: CatalogOptions
                         ...problem,
                         kind: 'needs_socio',
                         minSocio,
-                        reason: `Entry ${index + 1}${id ? ` (${id})` : ''} of ${ref.path} needs Socio ${minSocio} or later; this build is ${build ?? 'of an unknown version'}.`,
+                        reason: problemReason(
+                            `Entry ${index + 1}${id ? ` (${id})` : ''} of ${ref.path} needs Socio ${minSocio} or later; this build is ${build ?? 'of an unknown version'}.`,
+                        ),
                     });
                     return;
                 }
@@ -1146,14 +1156,9 @@ export function readCatalog(refs: readonly CatalogRef[], options: CatalogOptions
                 problems.push({
                     ...problem,
                     kind: 'invalid',
-                    reason: redactAppLog(`Entry ${index + 1}${id ? ` (${id})` : ''}: ${why}`).slice(0, 300),
+                    reason: problemReason(`Entry ${index + 1}${id ? ` (${id})` : ''}: ${why}`),
                 });
                 return;
-            }
-            if (bundledPlugins[manifest.id]) {
-                throw new Error(
-                    `${ref.path} lists ${manifest.id}, which this build already ships. Use bundled:${manifest.id}.`,
-                );
             }
             offers.set(manifest.id, manifest);
         });

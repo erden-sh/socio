@@ -1,7 +1,7 @@
 // A file catalog written for a newer Socio: one entry this build can't read
 // is skipped with a problem, never the whole catalog at boot; `minSocio` says
 // which release an entry needs, read before any other field.
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -220,6 +220,28 @@ it('still refuses to boot on a catalog file that is not JSON or has no plugins l
         const path = join(dir, name);
         writeFileSync(path, body);
         expect(() => readCatalog([{ kind: 'file', path }])).toThrow(/must be \{ plugins: \[\.\.\.\] \}/);
+    }
+});
+
+it('still refuses to boot on a file entry for a plugin this build ships, even one it would skip', () => {
+    for (const patch of [{}, { futureField: true }, { minSocio: '0.69' }, { minSocio: '9.0.0' }]) {
+        const path = catalogFile([entry('ok'), entry('social-strategy', patch)]);
+        expect(() => readCatalog([{ kind: 'file', path }], { socioVersion: '0.69.0' })).toThrow(
+            /lists social-strategy, which this build already ships/,
+        );
+    }
+});
+
+it('keeps every problem reason short, whatever its kind', () => {
+    const dir = join(mkdtempSync(join(tmpdir(), 'cb-catalog-compat-')), 'd'.repeat(200), 'e'.repeat(200));
+    mkdirSync(dir, { recursive: true });
+    const path = join(dir, 'catalog.json');
+    writeFileSync(path, JSON.stringify({ plugins: [entry('later', { minSocio: '9.0.0' }), entry('odd', { x: 1 })] }));
+    const { problems } = readCatalog([{ kind: 'file', path }], { socioVersion: '0.69.0' });
+    expect(problems.map((problem) => problem.kind)).toEqual(['needs_socio', 'invalid']);
+    for (const problem of problems) {
+        expect(problem.reason.length).toBeLessThanOrEqual(300);
+        expect(problem.reason).toMatch(/^Entry /);
     }
 });
 
