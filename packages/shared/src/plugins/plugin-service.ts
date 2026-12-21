@@ -14,6 +14,7 @@ import {
     derivedConfigValue,
     originOf,
     PLUGIN_CONFIG_DEFAULT_FROM,
+    PLUGIN_CONFIG_ENV_MAX,
     type PluginConfigDefaultFrom,
     type PluginConfigField,
     type PluginOrigins,
@@ -516,8 +517,11 @@ export function checkServiceSpec(
                 `Plugin env ${key} is not allowed. CB_*, PORT, ${IDENTITY_FILE_ENV}, HOME and loader paths belong to the runtime.`,
             );
         }
-        if (typeof value !== 'string' || value.length > 2000) {
-            fail(`Plugin env ${key} must be a string of at most 2000 characters.`);
+        // PLUGIN_CONFIG carries the saved settings (at most 2000 characters,
+        // checked where Socio builds it) and the origins `defaultFrom` ones derive.
+        const max = key === 'PLUGIN_CONFIG' ? PLUGIN_CONFIG_ENV_MAX : 2000;
+        if (typeof value !== 'string' || value.length > max) {
+            fail(`Plugin env ${key} must be a string of at most ${max} characters.`);
         }
     }
     for (const secret of spec.secrets ?? []) {

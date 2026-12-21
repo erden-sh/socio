@@ -28,6 +28,7 @@ import {
     derivedConfig,
     derivedConfigValue,
     effectivePluginConfig,
+    PLUGIN_CONFIG_SAVED_MAX,
     PLUGIN_CONFIG_VALUE_MAX,
     pluginOrigins,
     type PluginOrigins,
@@ -35,6 +36,7 @@ import {
 import {
     checkServiceSpec,
     PLUGIN_ID,
+    PluginSpecError,
     resolvePluginEgress,
     type PluginServiceSpec,
 } from '@socio/shared/plugins/plugin-service';
@@ -1045,6 +1047,13 @@ export class PluginService implements PluginsShape, PluginHostShape {
         // A `defaultFrom` setting with nothing saved reads as its origin, the
         // same way as a saved value.
         const effective = effectivePluginConfig(manifest.config, config, origins);
+        // The saved part keeps the limit it always had; the derived origins
+        // fit in what `PLUGIN_CONFIG_ENV_MAX` adds (the catalog bounds them).
+        if (Object.keys(config).length && JSON.stringify(config).length > PLUGIN_CONFIG_SAVED_MAX) {
+            throw new PluginSpecError(
+                `Plugin env PLUGIN_CONFIG must be a string of at most ${PLUGIN_CONFIG_SAVED_MAX} characters.`,
+            );
+        }
         const spec: PluginServiceSpec = {
             ...manifest.service,
             egress: hosts,

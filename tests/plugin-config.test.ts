@@ -209,6 +209,13 @@ describe('typed plugin settings (CB-395)', () => {
                 'catalog',
             ),
         ).toThrow(/config URL: defaultFrom must be one of pluginOrigin, siteOrigin/);
+        // Bounded, so the derived origins always fit in PLUGIN_CONFIG.
+        const url = { description: 'x', type: 'url', defaultFrom: 'siteOrigin' };
+        expect(() => parseManifest(manifest({ ['K'.repeat(65)]: url }), 'catalog')).toThrow(/at most 64 characters/);
+        expect(() => parseManifest(manifest({ A: url, B: url, C: url, D: url }), 'catalog')).not.toThrow();
+        expect(() => parseManifest(manifest({ A: url, B: url, C: url, D: url, E: url }), 'catalog')).toThrow(
+            /at most 4 settings may declare defaultFrom/,
+        );
     });
 
     it('treats a required defaultFrom setting as set when its origin is known', () => {
@@ -241,19 +248,15 @@ describe('typed plugin settings (CB-395)', () => {
             }),
             PLAIN: field({ default: 'plain' }),
         };
-        expect(derivedConfig(fields, origins)).toEqual({
-            PUBLIC_URL: 'https://factory.apps.example',
-            FIXED: 'https://factory.apps.example',
-        });
-        // Only defaultFrom settings are filled in; others keep the plugin's own defaults.
-        expect(effectivePluginConfig(fields, {}, origins)).toEqual({
-            PUBLIC_URL: 'https://factory.apps.example',
-            FIXED: 'https://fixed.example.com',
-        });
+        // A fixed default comes first: nothing is derived for FIXED.
+        expect(derivedConfig(fields, origins)).toEqual({ PUBLIC_URL: 'https://factory.apps.example' });
+        // Only derived origins are filled in; a fixed default stays the plugin's, as for any setting.
+        expect(effectivePluginConfig(fields, {}, origins)).toEqual({ PUBLIC_URL: 'https://factory.apps.example' });
         expect(effectivePluginConfig(fields, { PUBLIC_URL: 'https://mine.example.com', OTHER: 'x' }, origins)).toEqual({
             PUBLIC_URL: 'https://mine.example.com',
-            FIXED: 'https://fixed.example.com',
             OTHER: 'x',
         });
+        // An origin longer than any DNS name allows is never derived.
+        expect(pluginOrigins({ siteOrigin: `https://${'a'.repeat(300)}.example` })).toEqual({});
     });
 });

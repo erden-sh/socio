@@ -12,8 +12,9 @@ export type PluginConfigType = (typeof PLUGIN_CONFIG_TYPES)[number];
 /**
  * The origins Socio itself knows, which a `url` setting may default to
  * (`defaultFrom`): `pluginOrigin` is the plugin's own public app origin
- * (`https://<plugin>.<APPS_HOST>`), and `siteOrigin` is the host site's
- * (`APP_ORIGIN`). Both come from Socio's configuration, never from a
+ * (`<scheme>://<APPS_LABEL_PREFIX><plugin>.<APPS_HOST><:port>`, with the
+ * scheme and port of `APP_ORIGIN`: foundation's `appOrigin`), and
+ * `siteOrigin` is the host site's (`APP_ORIGIN`). Both come from Socio's configuration, never from a
  * request's headers.
  */
 export const PLUGIN_CONFIG_DEFAULT_FROM = ['pluginOrigin', 'siteOrigin'] as const;
@@ -47,6 +48,25 @@ export interface PluginConfigField {
 /** The most characters a value may have. */
 export const PLUGIN_CONFIG_VALUE_MAX = 2000;
 
+/** The most characters the saved settings may have as JSON, as before `defaultFrom`. */
+export const PLUGIN_CONFIG_SAVED_MAX = 2000;
+
+/**
+ * The most characters `PLUGIN_CONFIG` may have with the derived origins.
+ * The saved part stays within `PLUGIN_CONFIG_SAVED_MAX`, and the derived
+ * part within `PLUGIN_CONFIG_DEFAULT_FROM_FIELDS` × (key + origin + quotes),
+ * so a configuration that was valid stays valid. The socket proxy takes an
+ * env entry of up to 4100 characters.
+ */
+export const PLUGIN_CONFIG_ENV_MAX = 4000;
+
+/** The most `defaultFrom` settings a manifest may declare, and the longest name one may have. */
+export const PLUGIN_CONFIG_DEFAULT_FROM_FIELDS = 4;
+export const PLUGIN_CONFIG_DEFAULT_FROM_KEY_MAX = 64;
+
+/** The longest origin a setting derives (a DNS name is at most 253 characters). */
+export const PLUGIN_ORIGIN_MAX = 300;
+
 /**
  * `value` as an origin (`https://host[:port]`), or undefined when it isn't
  * an http or https URL. Socio's configured origins pass through here, so a
@@ -58,7 +78,11 @@ export function originOf(value: string | undefined): string | undefined {
     }
     try {
         const url = new URL(value.trim());
-        return (url.protocol === 'https:' || url.protocol === 'http:') && url.hostname ? url.origin : undefined;
+        return (url.protocol === 'https:' || url.protocol === 'http:') &&
+            url.hostname &&
+            url.origin.length <= PLUGIN_ORIGIN_MAX
+            ? url.origin
+            : undefined;
     } catch {
         return undefined;
     }
@@ -87,14 +111,14 @@ export function derivedConfigValue(
     return originOf(origins?.[field.defaultFrom]) ?? '';
 }
 
-/** Each `defaultFrom` field's derived value, by key, when its origin is known. */
+/** Each `defaultFrom` field's derived value, by key, when its origin is known and it has no fixed `default`. */
 export function derivedConfig(
     fields: Readonly<Record<string, PluginConfigField>> | undefined,
     origins: PluginOrigins | undefined,
 ): Record<string, string> {
     const derived: Record<string, string> = {};
     for (const [key, field] of Object.entries(fields ?? {})) {
-        const value = derivedConfigValue(field, origins);
+        const value = field.default ? '' : derivedConfigValue(field, origins);
         if (value !== '') {
             derived[key] = value;
         }
@@ -103,29 +127,12 @@ export function derivedConfig(
 }
 
 /**
- * The value a setting has: the saved one when it isn't blank, else the
- * field's fixed `default`, else the origin its `defaultFrom` names, else ''.
- */
-export function effectiveConfigValue(
-    field: PluginConfigField | undefined,
-    saved: string | undefined,
-    origins: PluginOrigins | undefined,
-): string {
-    if (typeof saved === 'string' && saved.trim() !== '') {
-        return saved;
-    }
-    if (field?.default) {
-        return field.default;
-    }
-    return derivedConfigValue(field, origins);
-}
-
-/**
  * The settings a plugin reads (`PLUGIN_CONFIG`, a bundled plugin's
- * `config()`): the saved ones, and each `defaultFrom` field's effective
- * value (`effectiveConfigValue`) when nothing is saved, so the plugin reads
- * a derived origin the same way as a saved one. Other unsaved fields stay
- * out, as before: the plugin applies its own defaults.
+ * `config()`): the saved ones, and each `defaultFrom` field's derived
+ * origin when nothing is saved and it has no fixed `default`, so the plugin
+ * reads a derived origin the same way as a saved one. Other unsaved fields
+ * (a fixed default included) stay out, as before: the plugin applies its
+ * own defaults.
  */
 export function effectivePluginConfig(
     fields: Readonly<Record<string, PluginConfigField>> | undefined,
@@ -134,10 +141,11 @@ export function effectivePluginConfig(
 ): Record<string, string> {
     const effective: Record<string, string> = { ...config };
     for (const [key, field] of Object.entries(fields ?? {})) {
-        if (!field.defaultFrom) {
+        const saved = Object.hasOwn(config, key) ? (config[key] ?? '') : '';
+        if (!field.defaultFrom || field.default || saved.trim() !== '') {
             continue;
         }
-        const value = effectiveConfigValue(field, Object.hasOwn(config, key) ? config[key] : undefined, origins);
+        const value = derivedConfigValue(field, origins);
         if (value !== '') {
             effective[key] = value;
         }

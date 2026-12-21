@@ -8,7 +8,12 @@ import {
     ANALYTICAL_RETAIN_DAYS_MAX,
 } from '@socio/shared/dataspace/analytics';
 import { pluginStorageWarnings } from '@socio/shared/plugins/plugin-backup';
-import { pluginConfigFieldError, type PluginConfigField } from '@socio/shared/plugins/plugin-config';
+import {
+    PLUGIN_CONFIG_DEFAULT_FROM_FIELDS,
+    PLUGIN_CONFIG_DEFAULT_FROM_KEY_MAX,
+    pluginConfigFieldError,
+    type PluginConfigField,
+} from '@socio/shared/plugins/plugin-config';
 import { parsePluginReleaseNotes } from '@socio/shared/plugins/plugin-release-notes';
 import {
     PINNED_IMAGE,
@@ -856,9 +861,24 @@ export function parseManifest(
         if (!isRecord(row.config)) {
             throw new Error(`${from} config must be an object.`);
         }
+        let derived = 0;
         for (const [key, field] of Object.entries(row.config)) {
             if (!isRecord(field)) {
                 throw new Error(`${from} config ${key} is not an object.`);
+            }
+            // Bounded, so the origins they derive always fit in PLUGIN_CONFIG.
+            if (field.defaultFrom !== undefined) {
+                derived += 1;
+                if (key.length > PLUGIN_CONFIG_DEFAULT_FROM_KEY_MAX) {
+                    throw new Error(
+                        `${from} config ${key}: a defaultFrom setting's name is at most ${PLUGIN_CONFIG_DEFAULT_FROM_KEY_MAX} characters.`,
+                    );
+                }
+                if (derived > PLUGIN_CONFIG_DEFAULT_FROM_FIELDS) {
+                    throw new Error(
+                        `${from} config: at most ${PLUGIN_CONFIG_DEFAULT_FROM_FIELDS} settings may declare defaultFrom.`,
+                    );
+                }
             }
             rejectUnknown(
                 field,

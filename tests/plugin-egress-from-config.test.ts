@@ -343,6 +343,26 @@ it('gives a plugin its derived settings, CB_* origins and egress with no admin f
     expect(w.allowed()).toEqual(['brain.example:443']);
 });
 
+it('keeps a saved configuration near the old PLUGIN_CONFIG limit valid once origins are derived', async () => {
+    const w = await world({ appOrigin: 'https://brain.example' });
+    w.setCatalog(originsManifest({ TEMPLATE: { description: 'A long template.' } }));
+    // 1965 characters of saved JSON: valid before, and still valid with the derived origins added.
+    const template = 'x'.repeat(1950);
+    expect(JSON.stringify({ TEMPLATE: template }).length).toBe(1965);
+    await w.platform.plugins.install('forms', { TEMPLATE: template });
+    const config = w.env().PLUGIN_CONFIG!;
+    expect(config.length).toBeGreaterThan(2000);
+    expect(JSON.parse(config)).toEqual({
+        TEMPLATE: template,
+        PUBLIC_URL: 'https://forms.apps.example',
+        ING_SITE_URL: 'https://brain.example',
+    });
+    // The saved settings keep the limit they always had.
+    await expect(
+        w.platform.plugins.configure('forms', { TEMPLATE: 'x'.repeat(1990) }, { apply: 'now' }),
+    ).rejects.toThrow(/PLUGIN_CONFIG must be a string of at most 2000 characters/);
+});
+
 it('refuses clearing a required defaultFrom setting whose origin is unknown', async () => {
     // No APP_ORIGIN: the site's origin is unknown here.
     const w = await world();
