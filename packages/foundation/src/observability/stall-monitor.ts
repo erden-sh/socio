@@ -7,10 +7,12 @@
  * log instead of nothing. The worst recent stall and the event loop's
  * delay percentiles feed the shutdown log and Health.
  *
- * The heartbeat can only measure a stall after it ends; a stall that never
- * ends is caught by the healthcheck, which asks Node for a diagnostic
- * report (the blocked thread's stack) before it gives up (Dockerfile,
- * `--report-on-signal`).
+ * The heartbeat can only measure a stall after it ends. A stall that never
+ * ends is caught by the healthcheck, which captures the blocked thread's
+ * stack through the inspector, or its native-side state when it can't
+ * pause (src/server/healthcheck.ts), and by the server's hung watchdog,
+ * which ends the process once the thread has not run for
+ * `HUNG_EXIT_SECONDS` (src/server/runtime/hung-watchdog.ts).
  */
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 

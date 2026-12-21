@@ -29,6 +29,15 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### Fixed
+
+- **A hung server ends itself instead of waiting out the grace period.** When the app's main thread stopped running for good (stuck in native code), its shutdown drain could never start, and the task held on until the stack's SIGKILL 330 s after SIGTERM. A watchdog thread now ends the process once the main thread has not run for `HUNG_EXIT_SECONDS` (120 s by default in the image, `0` turns it off), after writing `hung-<time>.json` to the reports folder with what the kernel says the thread was doing (running, waiting on the disk or sleeping on a lock, its CPU time, memory and pressure). A slow drain keeps the loop turning and is never ended.
+- **The healthcheck's stall capture.** A capture removed its own placeholder as it started, so the next failing check started a second one; the placeholder now stays until the result is written. A capture that can't pause the thread records the same native-side facts instead of only "No pause". The inspector such a capture leaves open is closed by the next passing check.
+
+### Upgrading
+
+- **The app image runs the server under tini (PID 1).** The analytics and updater images, built on it, do too. tini forwards every signal to the server and exits with its status; a stack that sets `init: true` keeps working (Docker's init, then tini, then the server). A stack that overrides the image's `entrypoint` leaves the server as PID 1, where the kernel ignores the watchdog's SIGKILL: it then only writes the report and says so. New setting `HUNG_EXIT_SECONDS` (0, or 30 to 3600; a bad value stops the start).
+
 ## v0.68.3 (2026-12-20)
 
 This release fixes off-site backups and restores of large databases, which timed out once a database grew past what an upload could send in 30 seconds. A plugin can also no longer open new connections to a host that was removed from its allowed list.
