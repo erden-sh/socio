@@ -41,11 +41,12 @@ export type { S3Settings, StorageSettings } from '@socio/data/storage/settings';
 
 export interface S3StoreOptions {
     /**
-     * Per request; 30 s. A request with a body gets more: the time to send it
-     * at `minBytesPerSecond`, so a large file has time to go out.
+     * Per request; 30 s. A body gets more: the time to send it at
+     * `minBytesPerSecond`, and an answer's body (its Content-Length) the
+     * same once its headers arrive, so a large file has time to go and come.
      */
     timeoutMs?: number;
-    /** The slowest upload a PUT waits for before it times out; 1 MiB/s. */
+    /** The slowest transfer a request waits for before it times out; 1 MiB/s. */
     minBytesPerSecond?: number;
     /** Extra attempts after a network error or a 5xx; 2. */
     retries?: number;

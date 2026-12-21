@@ -96,10 +96,10 @@ export class S3ObjectStore implements S3ObjectStoreShape {
         const length = file ? file.size : (body as Uint8Array).length;
         const bodyHash = file ? file.hash : length ? sha256Hex(body as Uint8Array) : EMPTY_HASH;
         // A fixed limit cut off a 430 MB snapshot on a 13 MB/s uplink: it was
-        // retried and failed the whole off-site copy. A body adds its send time.
-        const timeoutMs =
-            (this.options.timeoutMs ?? 30_000) +
-            Math.ceil((length / (this.options.minBytesPerSecond ?? 1024 * 1024)) * 1000);
+        // retried and failed the whole off-site copy. A body, sent or answered,
+        // adds its time at the slowest rate waited for.
+        const base = this.options.timeoutMs ?? 30_000;
+        const sendTime = (bytes: number) => Math.ceil((bytes / (this.options.minBytesPerSecond ?? 1024 * 1024)) * 1000);
         let failure = 'no answer';
         for (let attempt = 0; attempt <= retries; attempt++) {
             if (attempt) {
@@ -121,6 +121,10 @@ export class S3ObjectStore implements S3ObjectStoreShape {
                 // A stream has no length of its own; S3 wants one.
                 headers['content-length'] = String(length);
             }
+            const controller = new AbortController();
+            const expire = () =>
+                controller.abort(new DOMException('The request took longer than its time.', 'TimeoutError'));
+            let timer = setTimeout(expire, base + sendTime(length));
             try {
                 const response = await this.fetch(url, {
                     method,
@@ -132,14 +136,25 @@ export class S3ObjectStore implements S3ObjectStoreShape {
                           ? (body as Uint8Array<ArrayBuffer>)
                           : undefined,
                     ...(stream ? { duplex: 'half' } : {}),
-                    signal: AbortSignal.timeout(timeoutMs),
+                    signal: controller.signal,
                 } as RequestInit);
                 if (response.status < 500) {
+                    // The answer's body is read after this returns (a restore's
+                    // snapshot): it gets the time its Content-Length needs.
+                    const answer = method === 'HEAD' ? 0 : Number(response.headers.get('content-length'));
+                    if (answer > 0) {
+                        clearTimeout(timer);
+                        timer = setTimeout(expire, base + sendTime(answer));
+                    }
+                    // Once the body is read the timer has nothing left to cut off.
+                    timer.unref?.();
                     return response;
                 }
+                clearTimeout(timer);
                 failure = `HTTP ${response.status}`;
                 await response.arrayBuffer().catch(() => undefined);
             } catch (error) {
+                clearTimeout(timer);
                 failure = error instanceof Error && error.name === 'TimeoutError' ? 'timed out' : 'unreachable';
             } finally {
                 stream?.destroy();
