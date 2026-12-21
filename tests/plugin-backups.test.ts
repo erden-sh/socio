@@ -487,6 +487,7 @@ it('gives the Plugins page each catalog entry’s storage warnings and each inst
         status: async () => ({ running: 1, state: 'running' }),
         origin: () => '',
         egress: () => ({ hosts: [], settings: [] }),
+        derivedConfig: () => ({}),
         catalogUpdate: () => undefined,
         updateReview: () => undefined,
     } as unknown as PluginService;
