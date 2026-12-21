@@ -65,5 +65,6 @@
     "title_length": "An issue's title is too short or too long. Shown in the Report issue dialog or an issue's page.",
     "triage_first": "A member tried to file an issue with a status other than triage. Triage is the board's first column. Shown in the Report issue dialog.",
     "unknown_field": "The request named fields the board doesn't have; {{fields}} lists their names, don't translate them. Rarely seen.",
-    "unknown_value": "A field's value isn't one the board knows. {{field}} is the field's name in the request (status, priority, kind…), not translated. Shown on the board or an issue's page."
+    "unknown_value": "A field's value isn't one the board knows. {{field}} is the field's name in the request (status, priority, kind…), not translated. Shown on the board or an issue's page.",
+    "plugin_components": "An extension filing or changing an issue under its own name tried to set the issue's components (the extensions and apps an issue is tagged with); only people set them. Seen by developers rather than people."
 }

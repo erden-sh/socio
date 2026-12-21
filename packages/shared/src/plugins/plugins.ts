@@ -57,10 +57,11 @@ export const PLUGIN_PERSON_PERMISSION = 'person:read';
  *   comments, and edit the title and description of its own issues while
  *   they are in triage: what a member may do.
  * - `triage`: `write`, and change any issue's status, resolution, priority,
- *   kind, area, labels, assignee and components, file an issue in any
- *   status, and list who can be assigned: what an admin may do to an issue's
- *   fields. Never delete, import, blocked-by or blocking links, automatic
- *   triage, votes, attachments or subscriptions.
+ *   kind, area, labels, assignee, title and description, file an issue in
+ *   any status, and list who can be assigned: what an admin may do to an
+ *   issue's fields. Never components (a person's to set), delete, import,
+ *   blocked-by or blocking links, automatic triage, votes, attachments or
+ *   subscriptions.
  *
  * Each level includes the ones before it.
  */

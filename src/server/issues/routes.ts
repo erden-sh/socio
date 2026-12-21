@@ -111,6 +111,16 @@ const requireAdmin: MiddlewareHandler<AppEnv> = async (c, next) => {
     await next();
 };
 
+/**
+ * A plugin acting as itself (`hostAccess.issues`) sets no components: who
+ * may tag what is decided by the stored role and options, never a
+ * request's level, so they stay a person's to set.
+ */
+const PLUGIN_COMPONENTS: ApiErrorBody = {
+    error: 'A plugin acting as itself can’t set an issue’s components.',
+    code: 'issues.plugin_components',
+};
+
 /** Each typed failure's status: the edge's table, not the domain's. */
 const ISSUE_STATUS = {
     IssueInvalid: 400,
@@ -282,6 +292,9 @@ export function issueRoutes(platform: IssueRoutesPlatform, runs: IssueRunTracesS
         if (!parsed.success) {
             return c.json(invalid(parsed.error), 400);
         }
+        if (c.get('pluginService') && parsed.data.components !== undefined) {
+            return c.json(PLUGIN_COMPONENTS, 403);
+        }
         const user = c.get('user');
         const refused = createRefusal(user, parsed.data);
         if (refused) {
@@ -436,6 +449,9 @@ export function issueRoutes(platform: IssueRoutesPlatform, runs: IssueRunTracesS
         const parsed = issuePatch.safeParse(await body(c));
         if (!parsed.success) {
             return c.json(invalid(parsed.error), 400);
+        }
+        if (c.get('pluginService') && parsed.data.components !== undefined) {
+            return c.json(PLUGIN_COMPONENTS, 403);
         }
         const user = c.get('user');
         const current = await issues.require(number);

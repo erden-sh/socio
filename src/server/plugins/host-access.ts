@@ -26,8 +26,9 @@ const ROUTES: Record<PluginIssuesAccess, [method: string, path: RegExp][]> = {
         ['PATCH', path(`/${ISSUE}/comments/[^/]+`)],
         ['PATCH', path(`/${ISSUE}`)],
     ],
-    // An admin's fields of an issue (the same PATCH and POST, as an admin),
-    // and who can be assigned.
+    // An admin's fields of an issue (the same PATCH and POST, as an admin;
+    // never components, which the issues routes refuse a plugin), and who
+    // can be assigned.
     triage: [['GET', path('/assignees')]],
 };
 

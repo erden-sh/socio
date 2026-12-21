@@ -218,6 +218,18 @@ describe('the board, as the plugin itself', () => {
         expect(assignees.status).toBe(200);
         expect((await call('/issues/2', 'PATCH', { assigneeId: 'bob' })).body.issue.assigneeId).toBe('bob');
         expect((await call('/issues', 'POST', { title: 'Already planned', status: 'open' })).status).toBe(201);
+        // Components follow the stored role and options: a person's to set, at every level.
+        expect(await call('/issues/2', 'PATCH', { components: [] })).toMatchObject({
+            status: 403,
+            body: { code: 'issues.plugin_components' },
+        });
+        expect((await call('/issues', 'POST', { title: 'Tagged one', components: ['plugins:*'] })).body.code).toBe(
+            'issues.plugin_components',
+        );
+        expect(
+            (await caller(f, 'boardwrite')('/issues', 'POST', { title: 'Tagged two', components: ['plugins:*'] })).body
+                .code,
+        ).toBe('issues.plugin_components');
         // A run is a person's: never linked from a plugin's filing, admin rights or not.
         expect((await call('/issues', 'POST', { title: 'From a run', runId: 'run-1' })).body.code).toBe(
             'issues.run_not_found',

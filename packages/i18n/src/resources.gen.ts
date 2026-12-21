@@ -5875,6 +5875,7 @@ export interface EnglishResources {
         notice_ids: 'That request doesn’t name the notices to mark as seen.';
         invalid_json: 'That request couldn’t be read. Reload and try again.';
         failed: 'The issue tracker could not complete this request.';
+        plugin_components: 'A plugin acting as itself can’t set an issue’s components.';
     };
     'errors.learning': {
         invalid_scope: 'Choose a scope ID of 1–64 lowercase letters, numbers and single hyphens, or leave it blank.';
