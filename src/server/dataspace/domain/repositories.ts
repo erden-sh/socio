@@ -425,6 +425,8 @@ export interface StoredView {
     updatedBy: string;
     createdAt: number;
     updatedAt: number;
+    /** The agent or socio that made it (`agent:<grantId>`, `socio:<dotId>`); none for a person's own. */
+    createdVia?: string | null;
 }
 
 /** A person's draft of a view (CB-451), `default` included. */
@@ -436,6 +438,8 @@ export interface StoredDraft {
     definition: ViewDefinition;
     baseVersion: number;
     updatedAt: number;
+    /** The agent or socio that wrote it; none for the person's own. */
+    via?: string | null;
 }
 
 /**
@@ -449,6 +453,12 @@ export interface ViewRepository {
     get(datasetId: string, table: string, id: string): StoredView | undefined;
     insertNow(view: StoredView): void;
     /**
+     * `insertNow` for a view an agent or a socio made: the count of what
+     * agents hold for its owner (`countAgentMade`) and the insert are one
+     * transaction. False, nothing written, when that is `limit` already.
+     */
+    insertCappedNow(view: StoredView, limit: number): boolean;
+    /**
      * Saves a view's definition if it is still at `baseVersion`, at
      * `baseVersion + 1`; whether it saved. Never overwrites a newer one.
      */
@@ -459,9 +469,22 @@ export interface ViewRepository {
     ): boolean;
     /** Soft-deletes a dataset's views with it. */
     deleteForDatasetNow(datasetId: string, stamp: DeletedStamp): void;
+    /**
+     * What agents and socios hold for a person on live datasets: views they
+     * made (not deleted) plus drafts they wrote and the person hasn't replaced.
+     */
+    countAgentMade(userId: string): number;
     /** A person's drafts on a table. */
     draftsOf(datasetId: string, table: string, userId: string): StoredDraft[];
     saveDraftNow(draft: StoredDraft): void;
+    /**
+     * `saveDraftNow` for a draft an agent or a socio writes: one transaction
+     * counts what agents hold for the person and writes. A draft that already
+     * counts (agent-written) is replaced freely; any other (the person's own,
+     * or none) takes a new place, so false, nothing written, when the limit
+     * is reached.
+     */
+    saveDraftCappedNow(draft: StoredDraft, limit: number): boolean;
     /** Whether there was one. */
     deleteDraftNow(datasetId: string, table: string, viewId: string, userId: string): boolean;
     /** The view a person last opened on a table. */

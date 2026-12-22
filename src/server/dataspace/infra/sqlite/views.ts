@@ -1,10 +1,10 @@
-import { and, asc, eq, isNull } from 'drizzle-orm';
+import { and, asc, count, eq, isNotNull, isNull } from 'drizzle-orm';
 
 import type { DeletedStamp } from '../../contract.js';
 import type { DeclaredViewRecord, StoredDraft, StoredView, ViewRepository } from '../../domain/repositories.js';
 
 import { SqliteRepository } from './base.js';
-import { dataPluginViews, dataViewDrafts, dataViewRecent, dataViews } from './schema.js';
+import { dataDatasets, dataPluginViews, dataViewDrafts, dataViewRecent, dataViews } from './schema.js';
 
 const v = dataViews;
 const d = dataViewDrafts;
@@ -45,6 +45,19 @@ export class SqliteViews extends SqliteRepository implements ViewRepository {
         this.db.insert(v).values(view).run();
     }
 
+    insertCappedNow(view: StoredView, limit: number) {
+        return this.data.uow.transactSync(
+            () => {
+                if (this.countAgentMade(view.ownerUserId) >= limit) {
+                    return false;
+                }
+                this.insertNow(view);
+                return true;
+            },
+            { label: 'insert agent view' },
+        );
+    }
+
     saveNow(
         id: string,
         change: Pick<StoredView, 'definition' | 'visibility' | 'updatedBy' | 'updatedAt'>,
@@ -66,6 +79,23 @@ export class SqliteViews extends SqliteRepository implements ViewRepository {
             .run();
     }
 
+    countAgentMade(userId: string) {
+        const live = isNull(dataDatasets.deletedAt);
+        const views = this.db
+            .select({ n: count() })
+            .from(v)
+            .innerJoin(dataDatasets, eq(dataDatasets.id, v.datasetId))
+            .where(and(live, isNull(v.deletedAt), eq(v.ownerUserId, userId), isNotNull(v.createdVia)))
+            .get();
+        const drafts = this.db
+            .select({ n: count() })
+            .from(d)
+            .innerJoin(dataDatasets, eq(dataDatasets.id, d.datasetId))
+            .where(and(live, eq(d.userId, userId), isNotNull(d.via)))
+            .get();
+        return Number(views?.n ?? 0) + Number(drafts?.n ?? 0);
+    }
+
     draftsOf(datasetId: string, table: string, userId: string): StoredDraft[] {
         return this.db
             .select()
@@ -80,9 +110,40 @@ export class SqliteViews extends SqliteRepository implements ViewRepository {
             .values(draft)
             .onConflictDoUpdate({
                 target: [d.datasetId, d.tableName, d.viewId, d.userId],
-                set: { definition: draft.definition, baseVersion: draft.baseVersion, updatedAt: draft.updatedAt },
+                set: {
+                    definition: draft.definition,
+                    baseVersion: draft.baseVersion,
+                    updatedAt: draft.updatedAt,
+                    via: draft.via ?? null,
+                },
             })
             .run();
+    }
+
+    saveDraftCappedNow(draft: StoredDraft, limit: number) {
+        return this.data.uow.transactSync(
+            () => {
+                const counted =
+                    this.db
+                        .select({ via: d.via })
+                        .from(d)
+                        .where(
+                            and(
+                                eq(d.datasetId, draft.datasetId),
+                                eq(d.tableName, draft.tableName),
+                                eq(d.viewId, draft.viewId),
+                                eq(d.userId, draft.userId),
+                            ),
+                        )
+                        .get()?.via != null;
+                if (!counted && this.countAgentMade(draft.userId) >= limit) {
+                    return false;
+                }
+                this.saveDraftNow(draft);
+                return true;
+            },
+            { label: 'save agent view draft' },
+        );
     }
 
     deleteDraftNow(datasetId: string, table: string, viewId: string, userId: string) {
