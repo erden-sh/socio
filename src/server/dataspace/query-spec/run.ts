@@ -108,9 +108,13 @@ export interface SpecRunOptions {
     perMinute?: number;
     /** Of those, runs a minute per viewer on analytical tables (DuckDB); 30 by default. */
     analyticalPerMinute?: number;
+    /** Of a dashboard's runs a minute per viewer (they have a budget of their own); 600 by default. */
+    dashboardPerMinute?: number;
     maxEntries?: number;
     maxBytes?: number;
     now?: () => number;
+    /** The per-person rate, shared with other surfaces (`sharedQueryBudget`); its own when absent. */
+    budget?: QueryBudget;
     /** Each query, run or cached: a later change records them. */
     onQuery?: (timing: SpecQueryTiming) => void;
 }
@@ -189,21 +193,74 @@ const runners = new WeakMap<SpecRunSources, SpecRunner>();
 export function sharedSpecRunner(sources: SpecRunSources): SpecRunner {
     let runner = runners.get(sources);
     if (!runner) {
-        runner = new SpecRunner(sources);
+        runner = new SpecRunner(sources, { budget: sharedQueryBudget(sources) });
         runners.set(sources, runner);
     }
     return runner;
 }
 
+/**
+ * One person's queries a minute that reach the database, across every
+ * surface that spends them: spec runs, view reads (rows, indexes, lookups,
+ * export pages) and view totals. A cache hit costs nothing.
+ */
+export class QueryBudget {
+    private rate = new Map<string, number[]>();
+    private analyticalRate = new Map<string, number[]>();
+    private dashboardRate = new Map<string, number[]>();
+    constructor(
+        readonly perMinute = 120,
+        readonly analyticalPerMinute = 30,
+        /**
+         * A dashboard run asks one query per block and check, so its runs
+         * have a minute of their own: a few parameter changes on a big
+         * dashboard can't spend what views, plugin pages and agents need.
+         */
+        readonly dashboardPerMinute = 600,
+    ) {}
+    chargeDashboard(userId: string, now: number = Date.now()) {
+        this.limit(this.dashboardRate, this.dashboardPerMinute, userId, now);
+    }
+    /** Spends one of `userId`'s queries this minute, or throws the 429. */
+    charge(userId: string, now: number = Date.now()) {
+        this.limit(this.rate, this.perMinute, userId, now);
+    }
+    chargeAnalytical(userId: string, now: number = Date.now()) {
+        this.limit(this.analyticalRate, this.analyticalPerMinute, userId, now);
+    }
+    private limit(rate: Map<string, number[]>, max: number, viewer: string, now: number) {
+        const recent = (rate.get(viewer) ?? []).filter((at) => at > now - 60_000);
+        if (recent.length >= max) {
+            rate.set(viewer, recent);
+            throw new DataError(
+                `Too many queries: at most ${max} a minute. Wait a minute, or refresh less often.`,
+                429,
+                'dataspace.query_rate_limited',
+                { max },
+            );
+        }
+        recent.push(now);
+        rate.set(viewer, recent);
+    }
+}
+
+const budgets = new WeakMap<object, QueryBudget>();
+/** The one budget of a data space's surfaces (keyed by the space). */
+export function sharedQueryBudget(space: object): QueryBudget {
+    let budget = budgets.get(space);
+    if (!budget) {
+        budget = new QueryBudget();
+        budgets.set(space, budget);
+    }
+    return budget;
+}
+
 export class SpecRunner {
     private cache = new Map<string, Entry>();
     private running = new Map<string, Promise<Entry>>();
-    private rate = new Map<string, number[]>();
-    private analyticalRate = new Map<string, number[]>();
+    private budget: QueryBudget;
     private bytes = 0;
     private ttl: number;
-    private perMinute: number;
-    private analyticalPerMinute: number;
     private maxEntries: number;
     private maxBytes: number;
     private now: () => number;
@@ -213,8 +270,13 @@ export class SpecRunner {
         private options: SpecRunOptions = {},
     ) {
         this.ttl = options.cacheTtlMs ?? 15_000;
-        this.perMinute = options.perMinute ?? 120;
-        this.analyticalPerMinute = options.analyticalPerMinute ?? 30;
+        this.budget =
+            options.budget ??
+            new QueryBudget(
+                options.perMinute ?? 120,
+                options.analyticalPerMinute ?? 30,
+                options.dashboardPerMinute ?? 600,
+            );
         this.maxEntries = options.maxEntries ?? 200;
         this.maxBytes = options.maxBytes ?? 16 * 1024 * 1024;
         this.now = options.now ?? Date.now;
@@ -374,9 +436,13 @@ export class SpecRunner {
             );
             return reused(entry.result, 'shared spec run');
         }
-        this.limit(this.rate, this.perMinute, userId, started);
+        if (surface === 'dashboard') {
+            this.budget.chargeDashboard(userId, started);
+        } else {
+            this.budget.charge(userId, started);
+        }
         if (engine === 'duckdb') {
-            this.limit(this.analyticalRate, this.analyticalPerMinute, userId, started);
+            this.budget.chargeAnalytical(userId, started);
         }
         const read =
             engine === 'duckdb'
@@ -415,21 +481,6 @@ export class SpecRunner {
         this.running.set(key, run);
         const entry = await run;
         return { ...entry.result, cached: false };
-    }
-
-    private limit(rate: Map<string, number[]>, max: number, viewer: string, now: number) {
-        const recent = (rate.get(viewer) ?? []).filter((at) => at > now - 60_000);
-        if (recent.length >= max) {
-            rate.set(viewer, recent);
-            throw new DataError(
-                `Too many queries: at most ${max} a minute. Wait a minute, or refresh less often.`,
-                429,
-                'dataspace.query_rate_limited',
-                { max },
-            );
-        }
-        recent.push(now);
-        rate.set(viewer, recent);
     }
 
     private store(key: string, entry: Entry) {

@@ -18,6 +18,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 
 import { DataError } from '@socio/foundation/dataspace/data-error';
+import { RateLimits } from '@socio/foundation/http/rate-limits';
 import {
     AGENT_DRAFT_LIMITS,
     DASHBOARD_AGENT_CODES,
@@ -40,6 +41,7 @@ import {
 } from '@socio/shared/dashboards/api';
 import {
     checkDashboardDefinition,
+    DASHBOARD_LIMITS,
     DASHBOARDS_SCHEMA,
     checkSides,
     readDashboardDefinition,
@@ -123,6 +125,7 @@ const forWhom = (d: StoredDashboard) => d.createdFor ?? d.ownerUserId;
 export class Dashboards {
     private now: () => number;
     private runs: DashboardRuns;
+    private validations = new RateLimits(DASHBOARD_LIMITS.validationsPerMinute, 60_000);
 
     constructor(private ports: DashboardsPorts) {
         this.now = ports.now ?? (() => Date.now());
@@ -267,6 +270,15 @@ export class Dashboards {
 
     /** `POST /dashboards/validate`: a definition's problems, shape and live fields, for the reader asking. */
     validate(who: string | DataReader, input: unknown): DashboardValidation {
+        // Each check runs every spec of the definition on the event loop: a person asks a few a minute.
+        if (!this.validations.take(readerOf(who).userId)) {
+            throw new DataError(
+                `Too many dashboard checks: at most ${DASHBOARD_LIMITS.validationsPerMinute} a minute. Wait a minute, then try again.`,
+                429,
+                'dataspace.query_rate_limited',
+                { max: DASHBOARD_LIMITS.validationsPerMinute },
+            );
+        }
         const problems = this.problems(who, input);
         return { ok: !problems.length, problems };
     }
@@ -306,9 +318,15 @@ export class Dashboards {
 
         const problems: SpecProblem[] = [];
         const unreadable = new Set<string>();
+        // One spec checked once: the same spec from another block or switch value answers from here.
+        const checkedSpecs = new Map<string, ReturnType<DashboardsPorts['specs']['validate']>>();
+        let capped = false;
         // Each block query's answer columns, for every parameter value that changes them.
         const answers = new Map<string, QueryAnswer[]>();
         for (const { query, path, own = (p: string) => p, whole } of queries) {
+            if (capped) {
+                break;
+            }
             const source = Object.hasOwn(def.sources, query.source) ? def.sources[query.source] : undefined;
             if (!source || !('dataset' in source)) {
                 continue;
@@ -331,7 +349,16 @@ export class Dashboards {
                     let time: boolean | undefined;
                     // Checked as it runs: a check side without its bucket.
                     for (const spec of runSpecs(whole ? wholeWindow(resolved.spec) : resolved.spec)) {
-                        const checked = this.ports.specs.validate(who, { spec });
+                        const memo = JSON.stringify(spec);
+                        let checked = checkedSpecs.get(memo);
+                        if (!checked) {
+                            if (checkedSpecs.size >= DASHBOARD_LIMITS.liveChecks) {
+                                capped = true;
+                                break;
+                            }
+                            checked = this.ports.specs.validate(who, { spec });
+                            checkedSpecs.set(memo, checked);
+                        }
                         for (const p of checked.problems) {
                             problems.push({ path: own(at + p.path.slice(1)), message: p.message });
                         }
@@ -340,6 +367,9 @@ export class Dashboards {
                         }
                         checked.columns?.forEach((c) => columns.add(c));
                         time ??= checked.timeColumn !== undefined;
+                    }
+                    if (capped) {
+                        break;
                     }
                     if (answered) {
                         const key = path.join('.');
@@ -358,6 +388,13 @@ export class Dashboards {
                     }
                 }
             }
+        }
+        if (capped) {
+            problems.push({
+                path: '$',
+                message: `This dashboard needs more than ${DASHBOARD_LIMITS.liveChecks} different queries checked (blocks, tables, checks and switch values together). Remove some blocks, checks or switch values.`,
+            });
+            return uniqueProblems(problems);
         }
         problems.push(...columnProblems(def, answers));
         return uniqueProblems(problems);

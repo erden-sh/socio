@@ -1949,7 +1949,7 @@ export class DatasetEngine {
         path: string,
         sql: string,
         params: Array<string | number | boolean | null>,
-        caps: { maxRows: number; maxBytes: number; timeoutMs: number },
+        caps: { maxRows: number; maxBytes: number; timeoutMs: number; signal?: AbortSignal },
     ): Promise<QueryResult> {
         const statement = singleQuery(sql);
         this.existing(path);
@@ -1962,6 +1962,7 @@ export class DatasetEngine {
                 maxBytes: caps.maxBytes,
             },
             caps.timeoutMs,
+            caps.signal,
         );
     }
     /**

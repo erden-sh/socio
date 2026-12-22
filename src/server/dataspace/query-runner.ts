@@ -355,6 +355,9 @@ process.on('message', (job) => {
 });
 `;
 
+const canceled = () =>
+    new DataError('The request was canceled, so its query was stopped.', 409, 'dataspace.query_canceled');
+
 type Reply = ({ ok: true } & QueryResult) | { ok: false; error: string };
 
 /**
@@ -368,7 +371,59 @@ export class QueryRunner {
     private busy = new Set<ChildProcess>();
     private waiting: Array<() => void> = [];
     private closed = false;
-    constructor(private options: { maxIdle?: number; maxConcurrent?: number } = {}) {}
+    constructor(private options: { maxIdle?: number; maxConcurrent?: number; maxQueued?: number } = {}) {}
+    /**
+     * Waits for a free process until `deadline` (a `performance.now()` time,
+     * so waiting counts in the job's time limit). At most `maxQueued` (64)
+     * jobs wait: the next is refused at once. A job whose `signal` aborts
+     * leaves the queue.
+     */
+    private async slot(deadline: number, signal: AbortSignal | undefined, timedOut: () => DataError) {
+        let queued = false;
+        while (this.busy.size >= (this.options.maxConcurrent ?? 4)) {
+            if (signal?.aborted) {
+                throw canceled();
+            }
+            if (!queued && this.waiting.length >= (this.options.maxQueued ?? 64)) {
+                throw new DataError(
+                    'The data space is busy with other queries. Try again in a moment.',
+                    503,
+                    'dataspace.query_busy',
+                );
+            }
+            await new Promise<void>((resolve, reject) => {
+                const cleanup = () => {
+                    clearTimeout(timer);
+                    signal?.removeEventListener('abort', onAbort);
+                };
+                const wake = () => {
+                    cleanup();
+                    resolve();
+                };
+                const leave = (error: DataError) => {
+                    const at = this.waiting.indexOf(wake);
+                    if (at >= 0) {
+                        this.waiting.splice(at, 1);
+                    }
+                    cleanup();
+                    reject(error);
+                };
+                const onAbort = () => leave(canceled());
+                const timer = setTimeout(() => leave(timedOut()), Math.max(0, deadline - performance.now()));
+                signal?.addEventListener('abort', onAbort, { once: true });
+                // One that was woken and lost the race goes back to the front.
+                if (queued) {
+                    this.waiting.unshift(wake);
+                } else {
+                    this.waiting.push(wake);
+                }
+            });
+            queued = true;
+            if (this.closed) {
+                throw new DataError('The data space is shutting down.', 409, 'dataspace.shutting_down');
+            }
+        }
+    }
     private spawn() {
         const child = spawn(process.execPath, ['--no-warnings', '--input-type=module', '-e', CHILD], {
             stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
@@ -395,13 +450,15 @@ export class QueryRunner {
      * busy (`readBatch`; `run` and `batch` take theirs inline, so a free
      * process starts their job before they first yield).
      */
-    private async take(): Promise<ChildProcess> {
+    private async take(
+        deadline: number,
+        signal: AbortSignal | undefined,
+        timedOut: () => DataError,
+    ): Promise<ChildProcess> {
         if (this.closed) {
             throw new DataError('The data space is shutting down.', 409, 'dataspace.shutting_down');
         }
-        while (this.busy.size >= (this.options.maxConcurrent ?? 4)) {
-            await new Promise<void>((resolve) => this.waiting.push(resolve));
-        }
+        await this.slot(deadline, signal, timedOut);
         let reused = this.idle.pop();
         while (reused && (!reused.connected || reused.exitCode !== null)) {
             reused = this.idle.pop();
@@ -412,13 +469,28 @@ export class QueryRunner {
         (child.channel as { ref?: () => void } | undefined)?.ref?.();
         return child;
     }
-    async run(job: QueryJob, timeoutMs: number): Promise<QueryResult> {
+    async run(job: QueryJob, totalMs: number, signal?: AbortSignal): Promise<QueryResult> {
         if (this.closed) {
             throw new DataError('The data space is shutting down.', 409, 'dataspace.shutting_down');
         }
-        while (this.busy.size >= (this.options.maxConcurrent ?? 4)) {
-            await new Promise<void>((resolve) => this.waiting.push(resolve));
+        // The time limit counts the wait for a free process too.
+        const deadline = performance.now() + totalMs;
+        const queryTimeout = () => {
+            const seconds = Math.round(totalMs / 100) / 10;
+            return new DataError(
+                `The query ran longer than ${seconds} s and was stopped. Narrow it (WHERE, LIMIT) or aggregate less.`,
+                504,
+                'dataspace.query_timeout',
+                { seconds },
+            );
+        };
+        if (this.busy.size >= (this.options.maxConcurrent ?? 4)) {
+            await this.slot(deadline, signal, queryTimeout);
         }
+        if (signal?.aborted) {
+            throw canceled();
+        }
+        const timeoutMs = Math.max(1, deadline - performance.now());
         let reused = this.idle.pop();
         while (reused && (!reused.connected || reused.exitCode !== null)) {
             reused = this.idle.pop();
@@ -432,6 +504,7 @@ export class QueryRunner {
             const finish = (park: boolean) => {
                 settled = true;
                 clearTimeout(timer);
+                signal?.removeEventListener('abort', onAbort);
                 child.off('message', onMessage);
                 child.off('exit', onExit);
                 if (park) {
@@ -447,15 +520,16 @@ export class QueryRunner {
                     return;
                 }
                 finish(false);
-                reject(
-                    new DataError(
-                        `The query ran longer than ${Math.round(timeoutMs / 100) / 10} s and was stopped. Narrow it (WHERE, LIMIT) or aggregate less.`,
-                        504,
-                        'dataspace.query_timeout',
-                        { seconds: Math.round(timeoutMs / 100) / 10 },
-                    ),
-                );
+                reject(queryTimeout());
             }, timeoutMs);
+            // An abandoned request stops its query: the process is killed.
+            const onAbort = () => {
+                if (!settled) {
+                    finish(false);
+                    reject(canceled());
+                }
+            };
+            signal?.addEventListener('abort', onAbort, { once: true });
             const onMessage = (reply: Reply) => {
                 if (settled) {
                     return;
@@ -501,8 +575,16 @@ export class QueryRunner {
         if (this.closed) {
             throw new DataError('The data space is shutting down.', 409, 'dataspace.shutting_down');
         }
-        while (this.busy.size >= (this.options.maxConcurrent ?? 4)) {
-            await new Promise<void>((resolve) => this.waiting.push(resolve));
+        if (this.busy.size >= (this.options.maxConcurrent ?? 4)) {
+            await this.slot(performance.now() + timeoutMs, undefined, () => {
+                const seconds = Math.round(timeoutMs / 100) / 10;
+                return new DataError(
+                    `The batch ran longer than ${seconds} s and was stopped; nothing it did was kept. Split it, or narrow its statements.`,
+                    504,
+                    'dataspace.batch_timeout',
+                    { seconds },
+                );
+            });
         }
         let reused = this.idle.pop();
         while (reused && (!reused.connected || reused.exitCode !== null)) {
@@ -601,8 +683,22 @@ export class QueryRunner {
      * back, and the whole batch `totalTimeoutMs`; past either the process is
      * killed, which ends its transaction.
      */
-    async readBatch(job: ReadBatchJob, timeoutMs: number, totalTimeoutMs: number): Promise<QueryResult[]> {
-        const child = await this.take();
+    async readBatch(
+        job: ReadBatchJob,
+        timeoutMs: number,
+        totalTimeoutMs: number,
+        signal?: AbortSignal,
+    ): Promise<QueryResult[]> {
+        const deadline = performance.now() + totalTimeoutMs;
+        const child = await this.take(deadline, signal, () => {
+            const seconds = Math.round(totalTimeoutMs / 100) / 10;
+            return new DataError(
+                `The read batch ran longer than ${seconds} s and was stopped. Send fewer statements, or narrow them.`,
+                504,
+                'dataspace.read_batch_timeout',
+                { seconds },
+            );
+        });
         return new Promise<QueryResult[]>((resolve, reject) => {
             const results: QueryResult[] = [];
             let settled = false;
@@ -646,7 +742,7 @@ export class QueryRunner {
                         'dataspace.read_batch_timeout',
                         { seconds: Math.round(totalTimeoutMs / 100) / 10 },
                     ),
-                totalTimeoutMs,
+                Math.max(1, deadline - performance.now()),
             );
             const onMessage = (reply: ReadBatchReply) => {
                 if (settled) {

@@ -170,7 +170,7 @@ import { IntakeTokens, type IntakeCardFiler, type IntakeTokenAuditLine } from '.
 import { directoryPage, lookupPeople, type ViewPerson } from './people-directory.js';
 import { QueryRunner } from './query-runner.js';
 import { isJsonArray } from './query-spec/duckdb.js';
-import { SpecRunner } from './query-spec/run.js';
+import { sharedQueryBudget, SpecRunner } from './query-spec/run.js';
 import type { CellEditOutcome, RowCreateOutcome } from './row-edits.js';
 import { identifier } from './sql.js';
 import { newViewId, TableViews, ViewRefusal, type TableViewSources, type ViewTable } from './table-views.js';
@@ -560,17 +560,25 @@ export class DataSpace implements DataSpaceShape {
         });
         this.tokens.useIntakeTokens(this.intakeTokens);
         // Totals and group counts run as specs (`POST /api/data/specs/run`'s runner).
-        const aggregates = new SpecRunner({
-            detailFor: (userId, id) => this.detailFor(userId, id),
-            datasetVersion: (userId, id) => this.datasetVersion(userId, id),
-            fieldSettings: (id, table) => this.fieldSettings(id, table),
-            specPeople: () => this.specPeople(),
-            query: (actor, id, sql, params) => this.query(actor, id, sql, params),
-        });
+        const budget = sharedQueryBudget(this);
+        const aggregates = new SpecRunner(
+            {
+                detailFor: (userId, id) => this.detailFor(userId, id),
+                datasetVersion: (userId, id) => this.datasetVersion(userId, id),
+                fieldSettings: (id, table) => this.fieldSettings(id, table),
+                specPeople: () => this.specPeople(),
+                query: (actor, id, sql, params) => this.query(actor, id, sql, params),
+            },
+            { budget },
+        );
         const legacy = typeof options.secret === 'string' ? options.secret : options.secret.legacy;
         this.tableViews = new TableViews(this.repos.views, {
             table: (userId, id, table) => this.viewTable(userId, id, table),
-            query: (userId, id, sql, params, maxRows) => this.query({ kind: 'user', userId }, id, sql, params, maxRows),
+            query: (userId, id, sql, params, maxRows, signal) => {
+                // Rows, indexes, lookups and export pages spend the person's one budget (CB-451).
+                budget.charge(userId);
+                return this.query({ kind: 'user', userId }, id, sql, params, maxRows, signal);
+            },
             stamps: (id, table, keys) => this.engine.rowStamps(this.datasetPath(this.row(id)!), table, keys),
             aggregate: async (userId, spec, timeZone, at) => {
                 const answer = await aggregates.run(userId, { spec, timeZone }, 'view', 'person', at);
@@ -4738,6 +4746,8 @@ export class DataSpace implements DataSpaceShape {
         sql: string,
         params: Array<string | number | boolean | null> = [],
         maxRows?: number,
+        /** Stops the query (and its wait for a runner) when the request is abandoned. */
+        signal?: AbortSignal,
     ): Promise<QueryResult & { dataset: string; datasetId: string }> {
         let row: DatasetRow;
         if (actor.kind === 'user') {
@@ -4755,6 +4765,7 @@ export class DataSpace implements DataSpaceShape {
                 maxRows: Math.min(maxRows ?? caps.maxRows, caps.maxRows),
                 maxBytes: caps.maxBytes,
                 timeoutMs: this.limits.queryTimeoutMs,
+                ...(signal ? { signal } : {}),
             });
             this.audit(actor, 'query', 'ok', {
                 datasetId: row.id,
