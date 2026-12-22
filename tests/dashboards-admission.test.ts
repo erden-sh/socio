@@ -69,10 +69,13 @@ async function fixture() {
     });
     const real = Context.get(edge.services, DataSpecs);
     const counts = { validate: 0, run: 0 };
+    /** Every spec the service asked to validate, as JSON. */
+    const validated: string[] = [];
     const specs = {
         ...real,
         validate: (...args: Parameters<typeof real.validate>) => {
             counts.validate++;
+            validated.push(JSON.stringify(args[1].spec));
             return real.validate(...args);
         },
     };
@@ -87,7 +90,7 @@ async function fixture() {
         specs,
         workspaceTimeZone: () => 'UTC',
     });
-    return { service, counts, dataset: made.id, data };
+    return { service, counts, validated, dataset: made.id, data };
 }
 
 /** `blocks` tiles, each its own measure, filtered by one choice switch of eight values. */
@@ -228,6 +231,9 @@ it('counts the probes of table details to the cap: segment rules and switches to
     expect(f.counts.validate).toBeLessThanOrEqual(DASHBOARD_LIMITS.liveChecks);
     // Inside the cap, every probe is checked once, however many switch values repeat it.
     f.counts.validate = 0;
+    f.validated.length = 0;
     expect(f.service.validate('alice', segmented(f.dataset, 2, 10, 4))).toEqual({ ok: true, problems: [] });
-    expect(f.counts.validate).toBeLessThanOrEqual(DASHBOARD_LIMITS.liveChecks);
+    // Per table: its query at each of 4 switch values and one probe per rule (the same at every value); the one detail both tables share.
+    expect(f.counts.validate).toBe(2 * (4 + 10) + 1);
+    expect(new Set(f.validated).size).toBe(f.validated.length);
 });
