@@ -11,10 +11,11 @@ import {
     chartGeometry,
     COMPARISON_DASH,
     DASHBOARD_CHART_HEIGHT,
+    scaleFraction,
     seriesLook,
     sparkGeometry,
     STATUS_COLORS,
-    scaleFraction,
+    tickLabels,
 } from '../../src/shell/dashboard-chart';
 
 // A dashboard chart's geometry (CB-452) and its colors: the web's new chart
@@ -175,6 +176,105 @@ describe('the chart’s geometry', () => {
         expect(geometry.unverified).toHaveLength(2);
         expect(geometry.unverified[0]).toBeLessThan(geometry.unverified[1]!);
         expect(chartGeometry({ ...model, unverified: [] }, 'bar', true, 360).unverified).toEqual([]);
+    });
+});
+
+describe('the y axis’ labels', () => {
+    const line = (values: number[]) => {
+        const { comparison: _, ...rest } = model;
+        return {
+            ...rest,
+            series: [{ ...model.series[0]!, values }],
+            labels: values.map((_, i) => `m${i}`),
+            partial: values.map(() => false),
+        };
+    };
+
+    it('are the web’s compact labels where they read apart', () => {
+        expect(tickLabels([0, 50_000, 100_000], undefined)).toEqual(['0', '50K', '100K']);
+        expect(tickLabels([0, 0.5, 1], undefined)).toEqual(['0', '0.5', '1']);
+    });
+
+    it('take the digits it takes to tell ticks apart in a narrow range', () => {
+        expect(tickLabels([1_000_000, 1_000_010], undefined)).toEqual(['1M', '1.00001M']);
+        const narrow = tickLabels([-8.9e22, -8.899999999999999e22], undefined);
+        expect(new Set(narrow).size).toBe(2);
+        expect(narrow.every((label) => label.endsWith('E22'))).toBe(true);
+    });
+
+    it('go scientific past compact’s units, never hundreds of digits', () => {
+        expect(tickLabels([-1.7e308, 1.7e308], undefined)).toEqual(['-1.7E308', '1.7E308']);
+        expect(tickLabels([0, 5e15, 1e16], undefined)).toEqual(['0', '5E15', '1E16']);
+        for (const label of tickLabels([-Number.MAX_VALUE, Number.MAX_VALUE], undefined)) {
+            expect(label.length).toBeLessThan(12);
+        }
+    });
+
+    it('keep a currency column’s symbol and minor units', () => {
+        const cents = { kind: 'currency', currency: 'USD', minorUnits: true } as const;
+        expect(tickLabels([0, 5_000_000], cents)).toEqual(['$0', '$50K']);
+        expect(tickLabels([0, 1e20], cents)).toEqual(['$0', '$1E18']);
+    });
+
+    const USD = { kind: 'currency', currency: 'USD', minorUnits: true } as const;
+    const PERCENT = { kind: 'percent' } as const;
+
+    it('write tiny values in scientific notation, short, for number, currency and percent columns', () => {
+        expect(tickLabels([0, 1e-100, 2e-100], undefined)).toEqual(['0', '1E-100', '2E-100']);
+        expect(tickLabels([0, 1e-100, 2e-100], USD)).toEqual(['$0', '$1E-102', '$2E-102']);
+        expect(tickLabels([0, 1e-100, 2e-100], PERCENT)).toEqual(['0%', '1E-98%', '2E-98%']);
+        // Small but readable stays compact.
+        expect(tickLabels([0, 0.0025, 0.005], undefined)).toEqual(['0', '0.0025', '0.005']);
+    });
+
+    it('never collapse distinct ticks in a currency’s minor units: rounding or underflow', () => {
+        expect(tickLabels([-1000000000000000300, -1000000000000000100], USD)).toEqual([
+            '-$1.0000000000000003E16',
+            '-$1.0000000000000001E16',
+        ]);
+        const subnormal = tickLabels([0, 5e-324, 1e-323], USD);
+        expect(subnormal).toEqual(['$0', '$4.9E-326', '$9.9E-326']);
+        expect(tickLabels([-Number.MAX_VALUE, Number.MAX_VALUE], PERCENT)).toEqual(['-1.8E310%', '1.8E310%']);
+    });
+
+    for (const [name, column] of [
+        ['number', undefined],
+        ['currency', USD],
+        ['percent', PERCENT],
+    ] as const) {
+        it(`fit a ${name} column's tiny, subnormal and huge ticks in the chart, each its own`, () => {
+            for (const values of [
+                [1e-100, 2e-100],
+                [5e-324, 1e-323, 1.5e-323],
+                [-1000000000000000300, -1000000000000000100],
+                [-1.7e308, 1.7e308],
+            ]) {
+                const geometry = chartGeometry({ ...line(values), column: column as never }, 'line', false, 360);
+                const labels = geometry.ticks.map((tick) => tick.label);
+                expect(new Set(labels).size, labels.join(' ')).toBe(labels.length);
+                const longest = Math.max(...labels.map((label) => label.length));
+                expect(longest, labels.join(' ')).toBeLessThanOrEqual(24);
+                expect(geometry.left).toBeGreaterThanOrEqual(longest * 6 + 8);
+                expect(geometry.left).toBeLessThan(180);
+            }
+        });
+    }
+
+    it('gets each tick label a distinct text and the room it needs, in the chart', () => {
+        for (const values of [
+            [-8.9e22, -8.899999999999999e22, -8.9e22, -8.899999999999999e22],
+            [-1.7e308, -1.7e308],
+            [1_000_000, 1_000_001, 1_000_002],
+            [10, 20, 30],
+        ]) {
+            const geometry = chartGeometry(line(values), 'line', false, 360);
+            const labels = geometry.ticks.map((tick) => tick.label);
+            expect(new Set(labels).size, labels.join(' ')).toBe(labels.length);
+            const longest = Math.max(...labels.map((label) => label.length));
+            expect(geometry.left).toBeGreaterThanOrEqual(longest * 6 + 8);
+            expect(geometry.left).toBeLessThanOrEqual(180);
+        }
+        expect(chartGeometry(line([10, 20, 30]), 'line', false, 360).left).toBe(48);
     });
 });
 

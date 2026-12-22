@@ -1,0 +1,14 @@
+{
+    "too-long": "Use at most {{max}} characters.",
+    "required": "This setting is required.",
+    "not-boolean": "Use true or false.",
+    "not-number": "Enter a number.",
+    "not-integer": "Enter a whole number.",
+    "out-of-range": "Use a number from {{min}} to {{max}}.",
+    "below-min": "Use {{min}} or more.",
+    "above-max": "Use {{max}} or less.",
+    "not-a-choice": "Choose one of: {{options}}.",
+    "not-cron": "Enter a cron expression, such as 0 9 * * 1-5 (minute hour day month weekday).",
+    "not-url": "Enter a full http or https address, such as https://example.com.",
+    "no-match": "This value doesn’t have the expected format."
+}
