@@ -33,10 +33,10 @@ import {
 } from '@socio/shared/dashboards/resolve';
 import { bucketsOf } from '@socio/shared/dataset-query/dates';
 import type { SpecCell, SpecColumn, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
-import { specSegments, type DateBucket, type QuerySpec } from '@socio/shared/dataset-query/spec';
+import { specSegments, type DateBucket, type ExactGroup, type QuerySpec } from '@socio/shared/dataset-query/spec';
 import { ianaTimeZone } from '@socio/shared/time-zone';
 
-import type { DataReader, DataSpecsShape, ExactGroup } from '../dataspace/contract.js';
+import type { DataReader, DataSpecsShape } from '../dataspace/contract.js';
 
 /** How many of one run's queries go to the runner at once. */
 const PARALLEL = 4;

@@ -66,6 +66,7 @@ import type { FilterOp } from '@socio/shared/dataset-query/operators';
 import {
     specSegments,
     type DateBucket,
+    type ExactGroup,
     type FilterNode,
     type FilterValue,
     type MeasureExpr,
@@ -136,23 +137,7 @@ export interface CompileInput {
     dialect?: Dialect;
 }
 
-/**
- * A group's value, as a result holds it: the rows that have it.
- * - `field` (with `bucket`: the date's bucket start or the number's step
- *   floor, as the grouping computes it): rows whose grouping value is `value`.
- * - `time`: the rows whose day, the first non-empty of these date fields
- *   in the query's zone, falls in the time bucket that starts on `value`.
- * - `segment`: the rows a segment puts in the rules at these places (a
- *   rule's place, or `rules.length` for the rest), by its own rules.
- */
-export type ExactGroup =
-    | {
-          field: string;
-          value: string | number | boolean | null;
-          bucket?: DateBucket | { step: number };
-      }
-    | { time: string[]; bucket: DateBucket; value: string }
-    | { segment: QuerySegment; places: number[] };
+export type { ExactGroup };
 
 /** Why `exact` can't narrow this table: a field it doesn't have, or can't group on. */
 export function exactProblems(exact: ReadonlyArray<ExactGroup>, fields: Map<string, SpecField>): SpecProblem[] {
