@@ -334,6 +334,9 @@ export const specSegments = (spec: Pick<QuerySpec, 'segments'>): QuerySegment[] 
 export interface SpecProblem {
     path: string;
     message: string;
+    /** A problem the client has words for: its error code (`errors.<feature>`), and the values those words place. */
+    code?: string;
+    params?: Readonly<Record<string, string | number>>;
 }
 
 /** The answer of `POST /api/data/specs/validate`. */

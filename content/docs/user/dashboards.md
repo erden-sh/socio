@@ -1,0 +1,56 @@
+---
+title: 'Dashboards'
+description: 'Read tiles, charts, tables and checks over your datasets, change what they show, and share them in a Space.'
+---
+
+A **dashboard** is a page of figures drawn from your datasets: tiles with the key numbers, bar and line charts, tables you can open row by row, and checks that say whether the data can be trusted. Open **Dashboards** in the sidebar to see the ones you can read.
+
+Dashboards need the **Dashboards** feature. If the item is missing from the sidebar, an admin hasn't turned it on for you.
+
+## What a dashboard holds
+
+| Block                            | Shows                                                                                                          |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| **Tiles**                        | A few figures, each with an optional comparison (for example against the previous year) and a small trend line |
+| **Bar chart**                    | Figures by month, region or another grouping, optionally stacked                                               |
+| **Line chart**                   | A trend over time                                                                                              |
+| **Table**                        | Rows of figures with totals; a row can open to show its detail                                                 |
+| **Checks**                       | Each check as passed, failed or unable to run, with its figures, and any known gaps                            |
+| **Status**                       | One line summarizing the checks, such as "All checks pass" or "2 checks failing"                               |
+| **Text**, **Callout**, **Notes** | Written explanation. Text can include live figures. A callout can appear only when a check fails               |
+
+Every figure is computed from the dataset when you open the dashboard, as you. **Refresh** reads the data again; otherwise recent answers may come from a short-lived cache.
+
+A figure that includes rows not yet verified is marked **Unverified**, and a bucket that is still filling (this month, say) is marked **Partial**, so a half-finished month doesn't read as a drop.
+
+A block that reads a dataset you can't read shows its title and says you can't read its data, and the rest of the dashboard still runs. Seeing a dashboard never gives you its data.
+
+## Settings
+
+A dashboard may offer **Dashboard settings**: a choice such as Cash or Accrual, a period such as Year to date or Trailing 12 months, or a range of dates. A period can also be **Custom** (a **From** and **To**, or **Last** a number of days, weeks, months, quarters or years).
+
+A setting is remembered for you, on any device, unless the dashboard keeps it in the link instead. A setting kept in the link lets you send a colleague the dashboard as you see it. Everyone starts from the dashboard's defaults; your choice doesn't change what others see.
+
+Times are read in the workspace's time zone unless the dashboard sets its own.
+
+## Drafts and publishing
+
+A new dashboard starts as a **draft**: "only you can see it until you publish it". Open it, check the figures, and choose **Publish**. A published dashboard in a Space is visible to everyone who can read that Space.
+
+A personal dashboard, one that isn't in any Space, is only ever yours, published or not.
+
+Dashboards made by an agent you connected are drafts too. An agent only makes drafts for you; it never publishes, never shares, and never changes a dashboard that is already published (it makes a draft copy instead). A draft an agent made for you shows in your list with the **Draft** label, and only you see it. Review the figures against the data, read the text it wrote, and publish only what you would sign. See [Connected agents](/docs/connected-agents).
+
+## Make and change a dashboard
+
+Choose **New dashboard**, then **Where**: **Personal**, or a Space you edit. Today a dashboard is written as its definition in JSON in the editor. **Check** lists every problem with its place in the definition, and compares each query with the live tables, as you. **Create** (or **Save**, when editing) saves it, and a save with problems is refused.
+
+A definition has at most 40 blocks, 10 data sources, 10 settings and 40 checks, and is at most 256 KB. The format, with an example, is in [Data and dashboards for agents](/docs/data-for-agents); it is the same one an agent writes.
+
+If someone saved the dashboard while you were editing, the editor says so, with the version number, and offers **Load their version** or **Save mine over it**. Each save is kept as a version.
+
+You edit a dashboard when you may edit it: your own, or one in a Space you edit. A draft is edited only by the person it is for.
+
+## On your phone
+
+Socio Mobile opens the dashboards you can see, with the same settings, and keeps the last run to show offline. Dashboards are made on the web.

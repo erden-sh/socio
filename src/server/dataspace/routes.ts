@@ -44,7 +44,7 @@ import { BatchExpectationError } from './query-runner.js';
 import { sharedSpecRunner } from './query-spec/run.js';
 import { validateSpec } from './query-spec/validate.js';
 import type { DataSpace } from './space.js';
-import { ViewRefusal } from './table-views.js';
+import { readAbort, ViewRefusal } from './table-views.js';
 import { DatasetViews } from './views.js';
 
 /**
@@ -823,7 +823,7 @@ export function dataRoutes(
         handle(
             async (c) => {
                 const input = await body(c, readBatchBody);
-                return space.readBatch(actorOf(c), param(c, 'id'), input.statements, input.maxRows);
+                return space.readBatch(actorOf(c), param(c, 'id'), input.statements, input.maxRows, c.req.raw.signal);
             },
             { op: 'query', dataset: datasetParam },
         ),
@@ -941,12 +941,20 @@ export function dataRoutes(
     app.post(
         `${tablePath}/views/:viewId/rows`,
         viewBody,
-        handle(async (c) => tableViews.rows(...ids(c), param(c, 'viewId'), await json(c), zone(c))),
+        handle(async (c) =>
+            readAbort.run(c.req.raw.signal, async () =>
+                tableViews.rows(...ids(c), param(c, 'viewId'), await json(c), zone(c)),
+            ),
+        ),
     );
     app.post(
         `${tablePath}/views/:viewId/index`,
         viewBody,
-        handle(async (c) => tableViews.index(...ids(c), param(c, 'viewId'), await json(c), zone(c))),
+        handle(async (c) =>
+            readAbort.run(c.req.raw.signal, async () =>
+                tableViews.index(...ids(c), param(c, 'viewId'), await json(c), zone(c)),
+            ),
+        ),
     );
     app.put(
         `${tablePath}/views/:viewId/draft`,
@@ -960,7 +968,7 @@ export function dataRoutes(
     app.post(
         `${tablePath}/rows/lookup`,
         viewBody,
-        handle(async (c) => tableViews.lookup(...ids(c), await json(c))),
+        handle(async (c) => readAbort.run(c.req.raw.signal, async () => tableViews.lookup(...ids(c), await json(c)))),
     );
     // Row writes (CB-451, build step 9): a cell's compare-and-set by a
     // person, and (below) a person's new row; both behind `dataset-views`.
@@ -975,11 +983,13 @@ export function dataRoutes(
     app.get(
         `${tablePath}/views/:viewId/export.csv`,
         handle(async (c) => {
-            const { name, body } = await tableViews.exportCsv(
-                ...ids(c),
-                param(c, 'viewId'),
-                { schema: c.req.query('schema'), useDraft: c.req.query('useDraft') },
-                zone(c),
+            const { name, body } = await readAbort.run(c.req.raw.signal, async () =>
+                tableViews.exportCsv(
+                    ...ids(c),
+                    param(c, 'viewId'),
+                    { schema: c.req.query('schema'), useDraft: c.req.query('useDraft') },
+                    zone(c),
+                ),
             );
             return new Response(body, {
                 headers: {

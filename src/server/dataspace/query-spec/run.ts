@@ -42,7 +42,7 @@ import { DUCKDB } from './duckdb.js';
 /** What the runner reads, as the person asking. */
 export interface SpecRunSources {
     /** The dataset and its tables, through the person's own read access (404 otherwise). */
-    detailFor(userId: string, datasetId: string): DatasetDetail;
+    detailFor(userId: string, datasetId: string, options?: { counts?: boolean }): DatasetDetail;
     /** The dataset's version, for the cache: it changes with every write; through the same access. */
     datasetVersion(userId: string, datasetId: string): number | string;
     /** The table's field settings; none without it. */
@@ -77,6 +77,10 @@ export interface SpecRunSources {
         datasetId: string,
         sql: string,
         params: Array<string | number | null>,
+        /** The row cap, when narrower than the data space's. */
+        maxRows?: number,
+        /** Stops the query (and its wait for a runner) once nobody wants its answer. */
+        signal?: AbortSignal,
     ): Promise<QueryResult & { datasetId: string }>;
     /**
      * A compiled spec's DuckDB statement on an analytical table, as the
@@ -108,9 +112,13 @@ export interface SpecRunOptions {
     perMinute?: number;
     /** Of those, runs a minute per viewer on analytical tables (DuckDB); 30 by default. */
     analyticalPerMinute?: number;
+    /** Of a dashboard's runs a minute per viewer (they have a budget of their own); 600 by default. */
+    dashboardPerMinute?: number;
     maxEntries?: number;
     maxBytes?: number;
     now?: () => number;
+    /** The per-person rate, shared with other surfaces (`sharedQueryBudget`); its own when absent. */
+    budget?: QueryBudget;
     /** Each query, run or cached: a later change records them. */
     onQuery?: (timing: SpecQueryTiming) => void;
 }
@@ -162,6 +170,8 @@ export function readerDetail(
     sources: Pick<SpecRunSources, 'detailFor' | 'socioReach' | 'pluginReach'>,
     reader: DataReader,
     datasetId: string,
+    /** Row counts scan every table: only a reader that shows them asks. */
+    counts = false,
 ): DatasetDetail {
     if (reader.kind !== 'dot') {
         if (reader.plugin !== undefined) {
@@ -170,13 +180,13 @@ export function readerDetail(
             }
             sources.pluginReach(reader.plugin, reader.userId, datasetId);
         }
-        return sources.detailFor(reader.userId, datasetId);
+        return sources.detailFor(reader.userId, datasetId, { counts });
     }
     if (!sources.socioReach) {
         throw new DataError('Dataset not found.', 404, 'dataspace.dataset_not_found');
     }
     sources.socioReach(reader, datasetId);
-    const detail = sources.detailFor(reader.userId, datasetId);
+    const detail = sources.detailFor(reader.userId, datasetId, { counts });
     return { ...detail, tables: detail.tables.filter((table) => table.kind !== 'analytical') };
 }
 
@@ -189,21 +199,76 @@ const runners = new WeakMap<SpecRunSources, SpecRunner>();
 export function sharedSpecRunner(sources: SpecRunSources): SpecRunner {
     let runner = runners.get(sources);
     if (!runner) {
-        runner = new SpecRunner(sources);
+        runner = new SpecRunner(sources, { budget: sharedQueryBudget(sources) });
         runners.set(sources, runner);
     }
     return runner;
 }
 
-export class SpecRunner {
-    private cache = new Map<string, Entry>();
-    private running = new Map<string, Promise<Entry>>();
+/**
+ * One person's queries a minute that reach the database, across every
+ * surface that spends them: spec runs, view reads (rows, indexes, lookups,
+ * export pages) and view totals. A cache hit costs nothing.
+ */
+export class QueryBudget {
     private rate = new Map<string, number[]>();
     private analyticalRate = new Map<string, number[]>();
+    private dashboardRate = new Map<string, number[]>();
+    constructor(
+        readonly perMinute = 120,
+        readonly analyticalPerMinute = 30,
+        /**
+         * A dashboard run asks one query per block and check, so its live
+         * queries have a minute of their own: a few parameter changes on a
+         * big dashboard can't spend what views, plugin pages and agents
+         * need. Analytical (DuckDB) queries of a dashboard still spend the
+         * one analytical minute, shared with every other surface.
+         */
+        readonly dashboardPerMinute = 600,
+    ) {}
+    chargeDashboard(userId: string, now: number = Date.now()) {
+        this.limit(this.dashboardRate, this.dashboardPerMinute, userId, now);
+    }
+    /** Spends one of `userId`'s queries this minute, or throws the 429. */
+    charge(userId: string, now: number = Date.now()) {
+        this.limit(this.rate, this.perMinute, userId, now);
+    }
+    chargeAnalytical(userId: string, now: number = Date.now()) {
+        this.limit(this.analyticalRate, this.analyticalPerMinute, userId, now);
+    }
+    private limit(rate: Map<string, number[]>, max: number, viewer: string, now: number) {
+        const recent = (rate.get(viewer) ?? []).filter((at) => at > now - 60_000);
+        if (recent.length >= max) {
+            rate.set(viewer, recent);
+            throw new DataError(
+                `Too many queries: at most ${max} a minute. Wait a minute, or refresh less often.`,
+                429,
+                'dataspace.query_rate_limited',
+                { max },
+            );
+        }
+        recent.push(now);
+        rate.set(viewer, recent);
+    }
+}
+
+const budgets = new WeakMap<object, QueryBudget>();
+/** The one budget of a data space's surfaces (keyed by the space). */
+export function sharedQueryBudget(space: object): QueryBudget {
+    let budget = budgets.get(space);
+    if (!budget) {
+        budget = new QueryBudget();
+        budgets.set(space, budget);
+    }
+    return budget;
+}
+
+export class SpecRunner {
+    private cache = new Map<string, Entry>();
+    private running = new Map<string, { run: Promise<Entry>; abort: AbortController; waiters: number }>();
+    private budget: QueryBudget;
     private bytes = 0;
     private ttl: number;
-    private perMinute: number;
-    private analyticalPerMinute: number;
     private maxEntries: number;
     private maxBytes: number;
     private now: () => number;
@@ -213,8 +278,13 @@ export class SpecRunner {
         private options: SpecRunOptions = {},
     ) {
         this.ttl = options.cacheTtlMs ?? 15_000;
-        this.perMinute = options.perMinute ?? 120;
-        this.analyticalPerMinute = options.analyticalPerMinute ?? 30;
+        this.budget =
+            options.budget ??
+            new QueryBudget(
+                options.perMinute ?? 120,
+                options.analyticalPerMinute ?? 30,
+                options.dashboardPerMinute ?? 600,
+            );
         this.maxEntries = options.maxEntries ?? 200;
         this.maxBytes = options.maxBytes ?? 16 * 1024 * 1024;
         this.now = options.now ?? Date.now;
@@ -240,7 +310,12 @@ export class SpecRunner {
         at?: number,
         /** Only the rows of one group (`CompileInput.exact`): a dashboard table row's detail. */
         exact?: ReadonlyArray<ExactGroup>,
+        /** The caller's request: when it is abandoned, a query nobody else shares stops. */
+        signal?: AbortSignal,
     ): Promise<SpecResult | SpecRunRefusal> {
+        if (signal?.aborted) {
+            throw new DataError('The request was canceled, so its query was stopped.', 409, 'dataspace.query_canceled');
+        }
         const started = this.now();
         const reader = readerOf(who);
         const { userId } = reader;
@@ -367,17 +442,23 @@ export class SpecRunner {
         }
         const pending = this.running.get(key);
         if (pending) {
-            const entry = await pending;
+            const entry = await this.join(pending, signal);
             timing(
                 { readMs: 0, rows: entry.result.rows.length, bytes: entry.bytes, truncated: entry.result.truncated },
                 true,
             );
             return reused(entry.result, 'shared spec run');
         }
-        this.limit(this.rate, this.perMinute, userId, started);
-        if (engine === 'duckdb') {
-            this.limit(this.analyticalRate, this.analyticalPerMinute, userId, started);
+        if (surface === 'dashboard') {
+            this.budget.chargeDashboard(userId, started);
+        } else {
+            this.budget.charge(userId, started);
         }
+        if (engine === 'duckdb') {
+            this.budget.chargeAnalytical(userId, started);
+        }
+        // One query, shared by whoever asks for it meanwhile: it stops when every one of them has gone.
+        const abort = new AbortController();
         const read =
             engine === 'duckdb'
                 ? analyticsQuery!(userId, source.dataset, compiled.sql, compiled.params, plugin)
@@ -388,6 +469,8 @@ export class SpecRunner {
                       source.dataset,
                       compiled.sql,
                       compiled.params,
+                      undefined,
+                      abort.signal,
                   );
         const run = read
             .then((raw): Entry => {
@@ -412,24 +495,38 @@ export class SpecRunner {
                 throw error;
             })
             .finally(() => this.running.delete(key));
-        this.running.set(key, run);
-        const entry = await run;
+        const shared = { run, abort, waiters: 0 };
+        this.running.set(key, shared);
+        const entry = await this.join(shared, signal);
         return { ...entry.result, cached: false };
     }
 
-    private limit(rate: Map<string, number[]>, max: number, viewer: string, now: number) {
-        const recent = (rate.get(viewer) ?? []).filter((at) => at > now - 60_000);
-        if (recent.length >= max) {
-            rate.set(viewer, recent);
-            throw new DataError(
-                `Too many queries: at most ${max} a minute. Wait a minute, or refresh less often.`,
-                429,
-                'dataspace.query_rate_limited',
-                { max },
-            );
+    /** Waits for a shared run; a caller that is abandoned leaves it, and the last one to leave stops it. */
+    private join(shared: { run: Promise<Entry>; abort: AbortController; waiters: number }, signal?: AbortSignal) {
+        shared.waiters++;
+        if (!signal) {
+            return shared.run;
         }
-        recent.push(now);
-        rate.set(viewer, recent);
+        return new Promise<Entry>((resolve, reject) => {
+            const leave = () => {
+                if (--shared.waiters <= 0) {
+                    shared.abort.abort();
+                }
+                reject(
+                    new DataError(
+                        'The request was canceled, so its query was stopped.',
+                        409,
+                        'dataspace.query_canceled',
+                    ),
+                );
+            };
+            if (signal.aborted) {
+                leave();
+                return;
+            }
+            signal.addEventListener('abort', leave, { once: true });
+            shared.run.then(resolve, reject).finally(() => signal.removeEventListener('abort', leave));
+        });
     }
 
     private store(key: string, entry: Entry) {

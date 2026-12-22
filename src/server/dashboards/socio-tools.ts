@@ -4,11 +4,12 @@ import { defineTool, type ToolDefinition } from '@copilotkit/runtime/v2';
 import { z } from 'zod';
 
 import type { DotTurn } from '@socio/foundation/turns/turn';
+import { DASHBOARD_AGENT_CODES } from '@socio/shared/dashboards/api';
 import { paramValues } from '@socio/shared/dashboards/params';
 
 import type { DataReader, DataWriter } from '../dataspace/contract.js';
 
-import type { DataReads } from './agent-read.js';
+import { refusal, type DataReads } from './agent-read.js';
 import type { DataWrites } from './agent-write.js';
 
 /** The socios' read-only data tools (CB-452, step 13c), in the order the capability lists them. */
@@ -168,7 +169,7 @@ export function dashboardTools(
             execute: ({ id: dashboard, definition, params }) =>
                 run(async () =>
                     (dashboard === undefined) === (definition === undefined)
-                        ? { outcome: 'error', message: 'Give either id or definition.' }
+                        ? refusal(DASHBOARD_AGENT_CODES.invalidArguments, 'Give either id or definition.')
                         : reads.previewDashboard(
                               reader,
                               dashboard !== undefined ? { id: dashboard } : { definition },
