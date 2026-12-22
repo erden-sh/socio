@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull, or } from 'drizzle-orm';
+import { and, asc, count, desc, eq, inArray, isNull, or } from 'drizzle-orm';
 
 import type { SqliteData } from '@socio/data/open';
 import type { DashboardState } from '@socio/shared/dashboards/api';
@@ -59,8 +59,24 @@ export class SqliteDashboards implements DashboardRepository {
             .all()) as StoredDashboard[];
     }
 
-    insert(dashboard: StoredDashboard) {
+    async countAgentDrafts(userId: string) {
+        const row = await this.db
+            .select({ n: count() })
+            .from(d)
+            .where(and(isNull(d.deletedAt), eq(d.status, 'draft'), eq(d.createdFor, userId)))
+            .get();
+        return Number(row?.n ?? 0);
+    }
+
+    insert(dashboard: StoredDashboard, { agentDraftLimit }: { agentDraftLimit?: number } = {}) {
         return this.write('insert dashboard', async () => {
+            if (
+                agentDraftLimit !== undefined &&
+                dashboard.createdFor !== null &&
+                (await this.countAgentDrafts(dashboard.createdFor)) >= agentDraftLimit
+            ) {
+                return false;
+            }
             await this.db.insert(d).values(dashboard).run();
             await this.db
                 .insert(dashboardVersions)
@@ -74,6 +90,7 @@ export class SqliteDashboards implements DashboardRepository {
                     savedVia: dashboard.updatedVia,
                 })
                 .run();
+            return true;
         });
     }
 

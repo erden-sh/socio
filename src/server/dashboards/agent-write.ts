@@ -42,16 +42,17 @@ const dashboardOf = (d: DashboardSummary) => ({
 
 /** A refusal with its code, for an agent to act on: conflicts say what is there now. */
 function refusalOf(error: unknown) {
-    if (error instanceof DashboardError && [403, 409, 413].includes(error.status)) {
+    if (error instanceof DashboardError && [403, 409, 413, 429].includes(error.status)) {
         const current = error.extra.current as DashboardSummary | undefined;
         return {
             outcome: error.status === 409 ? ('conflict' as const) : ('error' as const),
             code: error.code,
             message: error.message,
+            ...(typeof error.extra.max === 'number' ? { max: error.extra.max } : {}),
             ...(current ? { current: dashboardOf(current) } : {}),
         };
     }
-    if (error instanceof DataError && [403, 409, 413].includes(error.status)) {
+    if (error instanceof DataError && [403, 409, 413, 429].includes(error.status)) {
         // A view's conflict carries the view as saved now (`ViewConflict`).
         const body = (error as { body?: { current?: { version?: number }; savedAt?: number } }).body;
         return {
