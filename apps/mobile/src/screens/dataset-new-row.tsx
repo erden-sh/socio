@@ -13,6 +13,7 @@ import type { ViewDefinition } from '@socio/shared/dataset-views/definition';
 import { formatCell, isChecked } from '@socio/shared/dataset-views/format';
 import { MODULE_IDS } from '@socio/shared/modules';
 
+import { useSay } from '../i18n/use-t';
 import { useHasWorkspaceScope } from '../live';
 import { useNativeBar } from '../navigation/native-bar';
 import { randomId } from '../platform/crypto';
@@ -78,6 +79,7 @@ interface Loaded {
 
 function DatasetNewRow({ params }: { params: Params }) {
     const navigation = useNavigation();
+    const say = useSay();
     const preview = params.preview === true;
     const source = useViewSource(preview);
     const { format } = datasetFormat(preview);
@@ -163,8 +165,8 @@ function DatasetNewRow({ params }: { params: Params }) {
         }
         if (result.outcome === 'invalid') {
             const { fields, other } = problemsByField(result.invalid);
-            setErrors(fields);
-            setBanner(other.length > 0 ? other.join(' ') : REFUSAL_COPY.invalid);
+            setErrors(Object.fromEntries(Object.entries(fields).map(([field, words]) => [field, say(words)])));
+            setBanner(other.length > 0 ? other.map((words) => say(words)).join(' ') : REFUSAL_COPY.invalid);
             return;
         }
         if (result.code === VIEW_WRITE_CODES.keyTaken) {
