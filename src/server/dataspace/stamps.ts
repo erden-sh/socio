@@ -152,21 +152,24 @@ export function stampBackfillPending(db: DatabaseSync): string[] {
 /** Where a table's backfill goes on from: the last ordering values it stamped. */
 export type BackfillCursor = Array<bigint | number | string | Uint8Array> | undefined;
 
+/** Serialized key bytes one backfill batch takes at most (it may stamp fewer than the chunk's rows). */
+export const STAMP_BATCH_KEY_BYTES = 1024 * 1024;
 /**
- * What a stamped row of a key `keyBytes` long takes on disk at most: the key sits in
- * the stamp table and in both its indexes, each entry with a header and a cell
- * pointer, and the journal or the WAL may hold the new pages once more.
+ * A batch needs free space of this many times its serialized key bytes: a safety
+ * margin, not an upper bound. The key sits in the stamp table and both indexes, and
+ * page splits, overflow pages and the rollback journal add to that.
  */
-export const stampRowCost = (keyBytes: number) => (3 * keyBytes + 96) * 2;
+export const STAMP_BATCH_MARGIN = 32;
 
 /**
  * Stamps up to `limit` live rows of `table` after `cursor`, in the caller's
  * write transaction, ordered by `rowid` (the alias `order`) or, for a
  * WITHOUT ROWID table (no alias), by primary key. A row that already has a
  * stamp (a write made it since the install) keeps it. `done`: the table has
- * no more rows, and is unlisted. `budget` is the bytes the batch may take:
- * it stamps only as many rows as `stampRowCost` fits in it, and none (with
- * `noSpace`) when not even the first row fits.
+ * no more rows, and is unlisted. A batch takes rows until their serialized
+ * keys reach `STAMP_BATCH_KEY_BYTES` (at least one). `room` is the free space
+ * past the reserve: a batch runs only when it holds `STAMP_BATCH_MARGIN` times
+ * the batch's key bytes, else `noSpace` and nothing is written.
  */
 export function backfillBatch(
     db: DatabaseSync,
@@ -174,7 +177,7 @@ export function backfillBatch(
     order: string | undefined,
     cursor: BackfillCursor,
     limit: number,
-    budget?: () => number,
+    room?: () => number,
 ): { rows: number; next: BackfillCursor; done: boolean; noSpace?: boolean } {
     const keys = keyColumns(db, table);
     const finish = () => {
@@ -197,23 +200,20 @@ export function backfillBatch(
         return finish();
     }
     let batch = fetched;
-    if (budget) {
-        // Shrink the batch to the rows the free space can hold; none fit: stop.
-        const room = budget();
-        let spent = 0;
-        let fits = 0;
-        for (const row of fetched) {
-            spent += stampRowCost(Number(row.at(-1)));
-            if (spent > room) {
-                break;
-            }
-            fits++;
+    let bytes = 0;
+    let fits = 0;
+    for (const row of fetched) {
+        const next = bytes + Number(row.at(-1));
+        if (fits && next > STAMP_BATCH_KEY_BYTES) {
+            break;
         }
-        if (!fits) {
-            return { rows: 0, next: cursor, done: false, noSpace: true };
-        }
-        batch = fetched.slice(0, fits);
+        bytes = next;
+        fits++;
     }
+    if (room && bytes * STAMP_BATCH_MARGIN > room()) {
+        return { rows: 0, next: cursor, done: false, noSpace: true };
+    }
+    batch = fetched.slice(0, fits);
     batch = batch.map((row) => row.slice(0, names.length));
     const last = batch.at(-1)!;
     const range = `${cursor ? `${tuple('r.')} > (${marks}) AND ` : ''}${tuple('r.')} <= (${marks})`;

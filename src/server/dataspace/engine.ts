@@ -227,10 +227,10 @@ const unmeasured = (): WriteOptions => ({ maintenance: true });
 export const STAMP_BACKFILL_CHUNK = 2_000;
 /** Rows a table's count reads at most before the job stops counting it. */
 const STAMP_COUNT_CAP = 1_000_000;
-/** Bytes of new pages a stamped file takes at most, per byte of the file in use. */
+/** A safety margin for the start check: new pages a stamped file takes, per byte of the file in use. */
 const STAMP_SPACE_FACTOR = 3;
 /** Free space the backfill leaves: it stops with `stamps_no_space` below it. */
-const STAMP_SPACE_RESERVE = 16 * 1024 * 1024;
+const STAMP_SPACE_RESERVE = 64 * 1024 * 1024;
 /** A file's stamp backfill: how far it is, or why it stopped. */
 interface StampBackfill {
     done: number;
@@ -1572,9 +1572,9 @@ export class DatasetEngine {
                     job.total += counted;
                     job.exact &&= counted < STAMP_COUNT_CAP;
                 }
-                // The file's pages in use, from two pragmas: a stamped row holds its key
-                // twice (its table and its index) and a stamp, so three times the data
-                // bounds the new pages whatever the keys' length or the table's kind.
+                // The file's pages in use, from two pragmas. Three times the data is a
+                // safety margin for a quick refusal, not a bound; each batch is held to
+                // its own margin (`STAMP_BATCH_MARGIN`) before it runs.
                 const pages = (name: string) =>
                     Number((db.prepare(`PRAGMA ${name}`).get() as Record<string, number>)[name]);
                 used = (pages('page_count') - pages('freelist_count')) * pages('page_size');
@@ -1600,7 +1600,7 @@ export class DatasetEngine {
                                 orders.get(table),
                                 at,
                                 STAMP_BACKFILL_CHUNK,
-                                // This batch's own estimate must fit in what the reserve leaves.
+                                // What the reserve leaves: the batch's margin must fit in it.
                                 () => this.freeBytes(dirname(path)) - STAMP_SPACE_RESERVE,
                             ),
                         unmeasured(),
@@ -1618,9 +1618,11 @@ export class DatasetEngine {
                 }
                 job.tablesDone++;
             }
-        } catch {
-            // A deleted file or a busy one: the next read starts it again.
-            job.failed = 'error';
+        } catch (error) {
+            // The disk filled during a batch: its transaction was rolled back, so
+            // nothing is half-written. Else a deleted file or a busy one: the next
+            // read starts it again.
+            job.failed = error instanceof DataError && error.code === 'dataspace.quota_full' ? 'no_space' : 'error';
         } finally {
             job.settled = true;
         }

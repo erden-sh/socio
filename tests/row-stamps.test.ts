@@ -58,6 +58,8 @@ const changes = (path: string, since: string, options: { cursor?: string; limit?
     return page;
 };
 
+const RESERVE = 64 * MB;
+
 /** Free space that falls as the file (and its journal) grows: `room` bytes at the start. */
 function diskModel(path: string, room: number, elsewhere = 0) {
     const size = () =>
@@ -78,6 +80,57 @@ function diskModel(path: string, room: number, elsewhere = 0) {
         },
         lowest: () => lowest,
         now,
+    };
+}
+
+/**
+ * Watches each backfill transaction of `path`: the file, its journal and its WAL
+ * as they stand right before COMMIT (the journal's peak), less what the file held at BEGIN.
+ * `failOn`: the nth stamp insert (1-based) throws SQLite's disk-full error.
+ */
+function watchBatches(path: string, failOn = 0) {
+    const proto = DatabaseSync.prototype as unknown as {
+        exec: (sql: string) => unknown;
+        prepare: (sql: string) => { run: (...args: unknown[]) => unknown };
+    };
+    const exec = proto.exec;
+    const prepare = proto.prepare;
+    const bytes = () =>
+        [path, `${path}-wal`, `${path}-journal`].reduce(
+            (sum, name) => sum + (existsSync(name) ? statSync(name).size : 0),
+            0,
+        );
+    let began = 0;
+    let inserts = 0;
+    const peaks: number[] = [];
+    proto.exec = function (this: DatabaseSync, sql: string) {
+        if (sql === 'BEGIN IMMEDIATE') {
+            began = bytes();
+        }
+        if (sql === 'COMMIT' && began) {
+            peaks.push(bytes() - began);
+        }
+        return exec.call(this, sql);
+    };
+    proto.prepare = function (this: DatabaseSync, sql: string) {
+        const statement = prepare.call(this, sql);
+        if (failOn && sql.includes('INSERT INTO "_stamps_wide"') && sql.includes('DO NOTHING')) {
+            const run = statement.run.bind(statement);
+            statement.run = (...args: unknown[]) => {
+                if (++inserts === failOn) {
+                    throw new Error('SQLITE_FULL: database or disk is full');
+                }
+                return run(...args);
+            };
+        }
+        return statement;
+    };
+    return {
+        peaks,
+        stop: () => {
+            proto.exec = exec;
+            proto.prepare = prepare;
+        },
     };
 }
 
@@ -770,7 +823,7 @@ describe('generations', () => {
         db.close();
         // Free space falls as the file grows: the estimate before each batch ends the job.
         const free = engine.freeBytes;
-        const model = diskModel(path, 30 * MB, 2 * MB);
+        const model = diskModel(path, RESERVE + 60 * MB, 15 * MB);
         engine.freeBytes = model.free;
         try {
             engine.stampToken(path);
@@ -813,22 +866,94 @@ describe('generations', () => {
         db.close();
         // The start check passes, but the JSON-escaped keys (in the table and both indexes) need more.
         const free = engine.freeBytes;
-        const model = diskModel(path, 249_602_048);
+        const model = diskModel(path, 400 * MB);
         engine.freeBytes = model.free;
+        const watch = watchBatches(path);
         try {
             engine.stampToken(path);
             await engine.stampsReady(path);
+            watch.stop();
+            // Each batch's peak (file, journal and WAL before COMMIT) stayed within its admitted margin: 32 MiB for 1 MiB of keys.
+            expect(watch.peaks.length).toBeGreaterThan(1);
+            expect(Math.max(...watch.peaks)).toBeLessThanOrEqual(32 * MB);
             expect(() => engine.rowStamps(path, 'wide', [['005999' + '"'.repeat(10_000)]])).toThrowError(
                 expect.objectContaining({ status: 503, code: 'dataspace.stamps_no_space' }),
             );
             // No batch ran past what the free space held, the reserve included.
-            expect(model.lowest()).toBeGreaterThanOrEqual(16 * MB);
-            expect(model.now()).toBeGreaterThanOrEqual(16 * MB);
+            expect(model.lowest()).toBeGreaterThanOrEqual(RESERVE);
+            expect(model.now()).toBeGreaterThanOrEqual(RESERVE);
             expect(stampsCount(path, 'wide')).toBeLessThan(6000);
         } finally {
+            watch.stop();
             engine.freeBytes = free;
         }
     }, 120_000);
+
+    it('keeps each batch within its margin for 16,000 out-of-order 1,010-byte keys', async () => {
+        const path = join(dir, `d${++n}.sqlite`);
+        engine.create(path);
+        const db = new DatabaseSync(path);
+        db.exec('CREATE TABLE wide (k TEXT PRIMARY KEY, v TEXT)');
+        db.exec('BEGIN');
+        const insert = db.prepare('INSERT INTO wide (k, v) VALUES (?, ?)');
+        for (let i = 0; i < 16_000; i++) {
+            // Out of key order: the stamp indexes split pages all over.
+            insert.run(`${String((i * 7919) % 16_000).padStart(6, '0')}${'x'.repeat(1000)}`, 'v');
+        }
+        db.exec('COMMIT');
+        db.close();
+        const free = engine.freeBytes;
+        const model = diskModel(path, 1024 * MB);
+        engine.freeBytes = model.free;
+        const watch = watchBatches(path);
+        try {
+            engine.stampToken(path);
+            await engine.stampsReady(path);
+            watch.stop();
+            expect(stampsCount(path, 'wide')).toBe(16_000);
+            expect(watch.peaks.length).toBeGreaterThan(10);
+            expect(Math.max(...watch.peaks)).toBeLessThanOrEqual(32 * MB);
+            expect(model.lowest()).toBeGreaterThanOrEqual(RESERVE);
+        } finally {
+            watch.stop();
+            engine.freeBytes = free;
+        }
+    }, 120_000);
+
+    it('rolls a batch back and stops with no_space when SQLite reports the disk full, then goes on', async () => {
+        const path = join(dir, `d${++n}.sqlite`);
+        engine.create(path);
+        const db = new DatabaseSync(path);
+        db.exec('CREATE TABLE wide (k TEXT PRIMARY KEY, v TEXT) WITHOUT ROWID');
+        db.exec('BEGIN');
+        const insert = db.prepare('INSERT INTO wide (k, v) VALUES (?, ?)');
+        for (let i = 0; i < STAMP_BACKFILL_CHUNK * 2 + 5; i++) {
+            insert.run(`${String(i).padStart(6, '0')}-key`, 'v');
+        }
+        db.exec('COMMIT');
+        db.close();
+        const free = engine.freeBytes;
+        engine.freeBytes = () => 1024 ** 3;
+        const watch = watchBatches(path, 2);
+        try {
+            engine.stampToken(path);
+            await engine.stampsReady(path);
+            watch.stop();
+            // The first batch is committed, the second rolled back whole.
+            expect(stampsCount(path, 'wide')).toBe(STAMP_BACKFILL_CHUNK);
+            expect(
+                (engine as unknown as { backfills: Map<string, { failed?: string }> }).backfills.get(path)?.failed,
+            ).toBe('no_space');
+        } finally {
+            watch.stop();
+        }
+        try {
+            await engine.stampsReady(path);
+            expect(stampsCount(path, 'wide')).toBe(STAMP_BACKFILL_CHUNK * 2 + 5);
+        } finally {
+            engine.freeBytes = free;
+        }
+    });
 
     it('refuses to build stamps without disk space for them, tells why, and goes on when there is room', async () => {
         const path = beforeStamps(1000);
