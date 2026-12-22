@@ -89,12 +89,20 @@ it('says the palette entries’ freshness in en-XA, listed and found by text', a
     expect(found.commands.map((command) => command.note)).toEqual([used]);
 });
 
-it('says the English line, never a key, under a t without spaces.nav', async () => {
+it('says the English line, never a key, under a t whose spaces.nav lacks the freshness words', async () => {
     const english = (ns: string) => JSON.parse(readFileSync(join(locales, `${ns}.json`), 'utf8')) as Dictionary;
+    const { fresh: _fresh, ...withoutFresh } = english('spaces.nav');
     const bare = createI18n({
         locale: 'en-US',
-        resources: { 'en-US': { modules: english('modules'), 'modules.details': english('modules.details') } },
-        namespaces: ['modules', 'modules.details'],
+        resources: {
+            'en-US': {
+                modules: english('modules'),
+                'modules.details': english('modules.details'),
+                // An older copy of the namespace, from before the fresh.* keys.
+                'spaces.nav': withoutFresh,
+            },
+        },
+        namespaces: ['modules', 'modules.details', 'spaces.nav'],
     });
     const context = { t: bare.getFixedT('en-US'), workspace } as unknown as ModuleContext;
     const listed = await spacesModule.loadCommands!(context, new AbortController().signal);
