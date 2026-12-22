@@ -57,6 +57,7 @@ const NOTHING: ViewReadState = {
     reconciled: null,
     column: null,
     columnRead: null,
+    stamps: { first: null, more: null, columns: {} },
 };
 
 /**

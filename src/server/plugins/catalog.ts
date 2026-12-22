@@ -12,8 +12,11 @@ import { pluginStorageWarnings } from '@socio/shared/plugins/plugin-backup';
 import {
     PLUGIN_CONFIG_DEFAULT_FROM_FIELDS,
     PLUGIN_CONFIG_DEFAULT_FROM_KEY_MAX,
-    pluginConfigFieldError,
+    pluginConfigFieldProblem,
     type PluginConfigField,
+    type PluginConfigFieldProblemCode,
+    type PluginConfigProblemCode,
+    type PluginConfigProblemParams,
 } from '@socio/shared/plugins/plugin-config';
 import { parsePluginReleaseNotes } from '@socio/shared/plugins/plugin-release-notes';
 import {
@@ -912,9 +915,14 @@ export function parseManifest(
                 ['description', 'default', 'type', 'options', 'required', 'min', 'max', 'pattern', 'defaultFrom'],
                 `${from} config ${key}`,
             );
-            const problem = pluginConfigFieldError(field);
+            const problem = pluginConfigFieldProblem(field);
             if (problem) {
-                throw new Error(`${from} config ${key}: ${problem}`);
+                throw new ManifestSettingError(`${from} config ${key}: ${problem.message}`, {
+                    key,
+                    code: problem.code,
+                    params: problem.params,
+                    ...(problem.value ? { value: { code: problem.value.code, params: problem.value.params } } : {}),
+                });
             }
         }
     }
@@ -1080,6 +1088,35 @@ export interface CatalogProblem {
     minSocio?: string;
     /** In English, for the log and the page. */
     reason: string;
+    /**
+     * `invalid` for one of its settings: that setting's problem by code, for
+     * the page to translate. Only when `reason` came out whole (nothing
+     * redacted or cut), so it names nothing `reason` doesn't.
+     */
+    setting?: CatalogSettingProblem;
+}
+
+/**
+ * A skipped entry's setting that isn't well formed (`pluginConfigFieldProblem`):
+ * its key, and what is wrong with it by code, so the Plugins page says it in
+ * the reader's language (`plugins.config:manifest.<code>`).
+ */
+export interface CatalogSettingProblem {
+    key: string;
+    code: PluginConfigFieldProblemCode;
+    params: PluginConfigProblemParams;
+    /** `default-does-not-fit`: why the default doesn't fit its own type. */
+    value?: { code: PluginConfigProblemCode; params: PluginConfigProblemParams };
+}
+
+/** A manifest refused for one of its settings: the English, and the setting's problem by code. */
+export class ManifestSettingError extends Error {
+    constructor(
+        message: string,
+        readonly setting: CatalogSettingProblem,
+    ) {
+        super(message);
+    }
 }
 
 /** A problem's reason as the log and the page get it: redacted, at most 300 characters. */
@@ -1153,10 +1190,13 @@ export function readCatalog(refs: readonly CatalogRef[], options: CatalogOptions
                 manifest = parseManifest(item, ref.path);
             } catch (error) {
                 const why = error instanceof Error ? error.message : 'it is not a plugin manifest.';
+                const text = `Entry ${index + 1}${id ? ` (${id})` : ''}: ${why}`;
+                const reason = problemReason(text);
                 problems.push({
                     ...problem,
                     kind: 'invalid',
-                    reason: problemReason(`Entry ${index + 1}${id ? ` (${id})` : ''}: ${why}`),
+                    reason,
+                    ...(error instanceof ManifestSettingError && reason === text ? { setting: error.setting } : {}),
                 });
                 return;
             }

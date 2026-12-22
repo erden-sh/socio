@@ -228,6 +228,23 @@ const LIST: PluginList = {
             backup: { state: 'not_backed_up', declared: false, volumes: ['data'] },
         }),
     ],
+    // A catalog entry skipped for a setting whose default doesn't fit: its
+    // problem by code (socio-95), so it reads in en-XA, not the server's English.
+    catalogProblems: [
+        {
+            catalog: '/catalog.json',
+            entry: 4,
+            id: 'rho',
+            kind: 'invalid',
+            reason: 'Entry 4 (rho): /catalog.json config LIMIT: default does not fit: Use a number from 1 to 5.',
+            setting: {
+                key: 'LIMIT',
+                code: 'default-does-not-fit',
+                params: { problem: 'Use a number from 1 to 5.' },
+                value: { code: 'out-of-range', params: { min: 1, max: 5 } },
+            },
+        },
+    ],
 };
 const BINDINGS: PluginBindingPlan = {
     pluginId: 'social-strategy',
@@ -551,6 +568,7 @@ const FIXTURE_TEXT = [
     'SYNC',
     'MODE',
     'LEVEL',
+    'LIMIT',
     'API_KEY',
     'API_SECRET',
     'THEME',
@@ -772,8 +790,6 @@ const click = async (element: Element) => {
 
 // The header's slots hold other modules' buttons (Ask a socio, Report issue).
 const HEADER_SKIP = ['[data-slot="header-actions"]'];
-// A setting's error is shared's check (@socio/shared/plugins/plugin-config), not this module's words.
-const PAGE_SKIP = ['[data-slot="plugin-setting-error"]'];
 
 /** Every dialog open now reads in en-XA. */
 function dialogsRead() {
@@ -789,8 +805,14 @@ it('inlines each Plugins and Apps route’s words, and loads the rest on demand'
         .map((name) => name.slice(0, -'.json'.length))
         .filter((ns) => /^(plugins|apps)(\.|$)/.test(ns));
     expect(own.filter((ns) => !inlined.has(ns)).sort()).toEqual(ON_DEMAND);
-    expect(routes['plugins']).toEqual(['plugins', 'plugins.catalog']);
-    expect(routes['plugins:manage']).toEqual(['plugins', 'plugins.manage', 'plugins.settings', 'plugins.bindings']);
+    expect(routes['plugins']).toEqual(['plugins', 'plugins.catalog', 'plugins.config']);
+    expect(routes['plugins:manage']).toEqual([
+        'plugins',
+        'plugins.manage',
+        'plugins.settings',
+        'plugins.config',
+        'plugins.bindings',
+    ]);
     expect(routes['plugins:frame']).toEqual(['plugins.frame']);
     expect(routes['apps']).toEqual(['apps']);
     expect(routes['apps:open']).toEqual(['apps.open']);
@@ -806,6 +828,9 @@ it('renders the Plugins catalog, a plugin’s details and the Installed tab in e
     expect(document.querySelectorAll('[data-slot="plugin-catalog-card"]').length).toBeGreaterThan(0);
     expect(untranslated(readable($('[data-slot="app-header"]'), HEADER_SKIP))).toEqual([]);
     expect(untranslated(readable($('[data-slot="plugins-page"]')))).toEqual([]);
+    // The skipped entry's setting problem is the client's words, not the server's reason.
+    expect($('[data-slot="plugin-catalog-problem"]').textContent).not.toContain('Entry 4');
+    expect($('[data-slot="plugin-catalog-problem"]').textContent).toContain('LIMIT');
     await act(async () => router.navigate('/plugins?app=social-strategy'));
     await settle();
     await until(() => !!document.querySelector('[data-slot="plugin-storage-warnings"]'), 'the details');
@@ -838,13 +863,17 @@ it('renders a plugin’s admin page in en-XA: overview, access, settings, networ
     await until(() => !!document.querySelector('[data-slot="plugin-data-budget"]'), 'the data budget');
     await until(() => !!document.querySelector('[data-slot="plugin-datasets"]'), 'the datasets');
     expect(untranslated(readable($('[data-slot="app-header"]'), HEADER_SKIP))).toEqual([]);
-    expect(untranslated(readable($('[data-slot="plugin-page"]'), PAGE_SKIP))).toEqual([]);
+    expect(untranslated(readable($('[data-slot="plugin-page"]')))).toEqual([]);
+    // Omega's saved MODE is no longer a choice and its required LEVEL is unset: both errors are en-XA.
+    const errors = [...document.querySelectorAll('[data-slot="plugin-setting-error"]')].map((node) => node.textContent);
+    const words = pseudo('plugins.config') as Record<string, string>;
+    expect(errors).toEqual([words['not-a-choice']!.replace('{{options}}', 'pit, oauth'), words['required']]);
 });
 
 it.each(['eta', 'theta', 'missing'])('renders the admin page of plugin %s in en-XA', async (id) => {
     await open(`/settings/plugins/${id}`);
     await until(() => !document.querySelector('[aria-busy="true"]'), 'the page');
-    expect(untranslated(readable($('[data-slot="plugin-page"]'), PAGE_SKIP))).toEqual([]);
+    expect(untranslated(readable($('[data-slot="plugin-page"]')))).toEqual([]);
 });
 
 it('opens the update review and Uninstall in en-XA, their words loaded on demand', async () => {

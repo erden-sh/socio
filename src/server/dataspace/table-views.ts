@@ -41,13 +41,15 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 
+import type { ZodError } from 'zod';
+
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import { AGENT_DRAFT_LIMITS } from '@socio/shared/dashboards/api';
 import type { CellValue, ColumnInfo, QueryResult, TableInfo } from '@socio/shared/data-types';
 import { baseColumnType, NUMBER_KINDS, type FieldKind, type FieldSetting } from '@socio/shared/dataset-query/kinds';
 import type { SpecResult } from '@socio/shared/dataset-query/result';
 import type { FilterNode, QueryMeasure, QuerySort, QuerySpec, SpecProblem } from '@socio/shared/dataset-query/spec';
-import { QUERY_SPEC_LIMITS, specPath, zodProblem } from '@socio/shared/dataset-query/spec';
+import { QUERY_SPEC_LIMITS, specPath, zodProblems } from '@socio/shared/dataset-query/spec';
 import {
     cellEditRequest,
     diffViews,
@@ -262,9 +264,7 @@ function refuseTooDeep(raw: unknown, path = '$'): void {
 }
 
 /** Zod's issues as problems with JSON paths, under `prefix` (`$.definition`). */
-const issues = (error: {
-    issues: ReadonlyArray<{ path: PropertyKey[]; code: string; message: string }>;
-}): SpecProblem[] => error.issues.map((issue) => zodProblem(issue.path, issue));
+const issues = (error: ZodError, input: unknown): SpecProblem[] => zodProblems(error, input);
 const under = (prefix: string, problems: SpecProblem[]) =>
     problems.map((p) => ({ ...p, path: `${prefix}${p.path.slice(1)}` }));
 
@@ -677,7 +677,7 @@ export class TableViews {
     ): Promise<ViewRowsPage> {
         const parsed = viewRowsRequest.safeParse(raw);
         if (!parsed.success) {
-            throw invalid(issues(parsed.error));
+            throw invalid(issues(parsed.error, raw));
         }
         const body = parsed.data;
         const read = this.prepare(userId, datasetId, table, viewId, body, timeZone);
@@ -759,7 +759,7 @@ export class TableViews {
     ): Promise<ViewIndexPage> {
         const parsed = viewIndexRequest.safeParse(raw);
         if (!parsed.success) {
-            throw invalid(issues(parsed.error));
+            throw invalid(issues(parsed.error, raw));
         }
         const body = parsed.data;
         const read = this.prepare(userId, datasetId, table, viewId, body, timeZone);
@@ -801,7 +801,7 @@ export class TableViews {
     async lookup(userId: string, datasetId: string, table: string, raw: unknown): Promise<RowLookup> {
         const parsed = rowLookupRequest.safeParse(raw);
         if (!parsed.success) {
-            throw invalid(issues(parsed.error));
+            throw invalid(issues(parsed.error, raw));
         }
         const t = this.sources.table(userId, datasetId, table);
         this.requireTransactional(t);
@@ -901,7 +901,7 @@ export class TableViews {
     editCell(userId: string, datasetId: string, table: string, key: string, raw: unknown): RowWritten {
         const parsed = cellEditRequest.safeParse(raw);
         if (!parsed.success) {
-            throw invalid(issues(parsed.error));
+            throw invalid(issues(parsed.error, raw));
         }
         const body = parsed.data;
         const t = this.sources.table(userId, datasetId, table);
@@ -964,7 +964,7 @@ export class TableViews {
     createRow(userId: string, datasetId: string, table: string, raw: unknown): { status: 200 | 201; body: RowWritten } {
         const parsed = rowCreateRequest.safeParse(raw);
         if (!parsed.success) {
-            throw invalid(issues(parsed.error));
+            throw invalid(issues(parsed.error, raw));
         }
         const body = parsed.data;
         const t = this.sources.table(userId, datasetId, table);
@@ -1091,7 +1091,7 @@ export class TableViews {
     ): Promise<{ name: string; body: ReadableStream<Uint8Array> }> {
         const parsed = viewExportQuery.safeParse(query);
         if (!parsed.success) {
-            throw invalid(issues(parsed.error));
+            throw invalid(issues(parsed.error, query));
         }
         const useDraft = parsed.data.useDraft !== 'false';
         // Every row the filter keeps, whatever the layout (a board's every column, a calendar's every date).
@@ -1279,7 +1279,7 @@ export class TableViews {
         refuseTooDeep(raw);
         const parsed = viewDraftRequest.safeParse(raw);
         if (!parsed.success) {
-            throw invalid(issues(parsed.error));
+            throw invalid(issues(parsed.error, raw));
         }
         const t = this.tableFor(writerReader(writer), datasetId, table);
         const { draft: before } = this.resolve(t, userId, viewId);
@@ -1346,7 +1346,7 @@ export class TableViews {
         refuseTooDeep(raw);
         const parsed = viewCreateRequest.safeParse(raw);
         if (!parsed.success) {
-            throw invalid(issues(parsed.error));
+            throw invalid(issues(parsed.error, raw));
         }
         const t = this.tableFor(writerReader(writer), datasetId, table);
         const id = newViewId();
@@ -1449,7 +1449,7 @@ export class TableViews {
         refuseTooDeep(raw);
         const parsed = viewSaveRequest.safeParse(raw);
         if (!parsed.success) {
-            throw invalid(issues(parsed.error));
+            throw invalid(issues(parsed.error, raw));
         }
         const t = this.tableFor(writerReader(writer), datasetId, table);
         const { stored } = this.resolve(t, userId, viewId);
@@ -1609,7 +1609,7 @@ export class TableViews {
         refuseTooDeep(input, '$.definition');
         const shape = viewDefinition.safeParse(input);
         if (!shape.success) {
-            throw invalid(under('$.definition', issues(shape.error)));
+            throw invalid(under('$.definition', issues(shape.error, input)));
         }
         const view = shape.data as ViewDefinition;
         // The rules between its parts, and below, how it fits the table: every problem at once.
