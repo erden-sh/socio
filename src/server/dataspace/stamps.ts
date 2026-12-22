@@ -159,7 +159,9 @@ export const STAMP_BATCH_KEY_BYTES = 1024 * 1024;
  * margin, not an upper bound. The key sits in the stamp table and both indexes, and
  * page splits, overflow pages and the rollback journal add to that.
  */
-export const STAMP_BATCH_MARGIN = 32;
+export const STAMP_BATCH_MARGIN = 64;
+/** And this many bytes more per batch, so a tiny batch's journal and header pages are covered too. */
+export const STAMP_BATCH_FIXED = 4 * 1024 * 1024;
 
 /**
  * Stamps up to `limit` live rows of `table` after `cursor`, in the caller's
@@ -169,7 +171,7 @@ export const STAMP_BATCH_MARGIN = 32;
  * no more rows, and is unlisted. A batch takes rows until their serialized
  * keys reach `STAMP_BATCH_KEY_BYTES` (at least one). `room` is the free space
  * past the reserve: a batch runs only when it holds `STAMP_BATCH_MARGIN` times
- * the batch's key bytes, else `noSpace` and nothing is written.
+ * the batch's key bytes plus `STAMP_BATCH_FIXED`, else `noSpace` and nothing is written.
  */
 export function backfillBatch(
     db: DatabaseSync,
@@ -210,7 +212,7 @@ export function backfillBatch(
         bytes = next;
         fits++;
     }
-    if (room && bytes * STAMP_BATCH_MARGIN > room()) {
+    if (room && bytes * STAMP_BATCH_MARGIN + STAMP_BATCH_FIXED > room()) {
         return { rows: 0, next: cursor, done: false, noSpace: true };
     }
     batch = fetched.slice(0, fits);

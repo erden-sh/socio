@@ -1538,7 +1538,8 @@ export class DatasetEngine {
             running: undefined,
             settled: false,
         };
-        delete job.failed;
+        // `failed` stays until a batch makes progress: a read that retries the job
+        // keeps answering why it stopped.
         job.done = 0;
         job.settled = false;
         this.backfills.set(path, job);
@@ -1610,6 +1611,9 @@ export class DatasetEngine {
                         return;
                     }
                     job.done += step.rows;
+                    if (step.rows) {
+                        delete job.failed;
+                    }
                     if (step.done) {
                         break;
                     }
