@@ -10,6 +10,7 @@ import {
     pageMore,
     READ_CODE_COPY,
     readErrorCopy,
+    stampWaitCopy,
     storedLine,
     tableNote,
     unavailableCopy,
@@ -155,6 +156,35 @@ describe('a read in words', () => {
         );
         expect(storedLine({ ...read, opening: true }, 'UTC')).toBeNull();
         expect(storedLine({ ...read, from: 'live' }, 'UTC')).toBeNull();
+    });
+
+    it('says a dataset being prepared for views, or the server short of disk space, in the web’s words', () => {
+        expect(en(stampWaitCopy({ state: 'preparing', percent: 30 }))).toBe(
+            'Getting this dataset ready for views (30% done). This only happens once and can take a while for a large dataset.',
+        );
+        // No progress sent (`stamps_not_ready`, or params missing): 0%, as the web shows it.
+        expect(en(stampWaitCopy({ state: 'preparing', percent: null }))).toMatch(/\(0% done\)/);
+        expect(en(stampWaitCopy({ state: 'no-space', percent: 30 }))).toBe(
+            "This dataset can't be prepared for views: the server is low on disk space.",
+        );
+        for (const kind of ['preparing', 'no-space'] as const) {
+            const line = en(stampWaitCopy({ state: kind, percent: 5 }));
+            expect(line).not.toContain('server text');
+            expect(line).not.toMatch(/\{\{|:stamps|:preparing/);
+        }
+    });
+
+    it('keeps a stored copy’s time up while its stamps are prepared, the reason in a banner of its own', () => {
+        const at = Date.UTC(2026, 11, 2, 15, 4);
+        const preparing = new ViewSourceError('preparing', 'server text', 503, 'dataspace.stamps_preparing', {
+            percent: 40,
+        });
+        const read = { from: 'stored' as const, storedAt: at, opening: false, error: preparing };
+        expect(storedLine(read, 'UTC')).toBe('Showing this view as of Dec 2, 3:04 PM.');
+        // Read again by itself: still up.
+        expect(storedLine({ ...read, opening: true }, 'UTC')).toBe('Showing this view as of Dec 2, 3:04 PM.');
+        const noSpace = new ViewSourceError('no-space', 'server text', 503, 'dataspace.stamps_no_space');
+        expect(storedLine({ ...read, error: noSpace }, 'UTC')).toBe('Showing this view as of Dec 2, 3:04 PM.');
     });
 
     it('says the next page in the footer', () => {
