@@ -11,21 +11,6 @@ export const SUGGESTED_ACCOUNTS = ['acme', 'example_co'] as const;
 
 export const PLANNER_ZONE = 'America/New_York';
 
-export const POST_STATUS_LABEL: Record<PostStatus, string> = {
-    idea: 'Idea',
-    draft: 'Draft',
-    ready: 'Ready',
-    'scheduled-for-manual-posting': 'Scheduled for manual posting',
-    posted: 'Posted',
-    skipped: 'Skipped',
-};
-
-export const REPLY_STATUS_LABEL: Record<ReplyStatus, string> = {
-    todo: 'To do',
-    replied: 'Replied',
-    skip: 'Skip',
-};
-
 const LOCAL = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/;
 
 /** Wall-clock parts of an instant in the planner's zone. */

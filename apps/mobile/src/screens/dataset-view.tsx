@@ -24,6 +24,7 @@ import { useHasWorkspaceScope } from '../live';
 import { useNativeBar } from '../navigation/native-bar';
 import { datasetFieldsAction, datasetNewRowAction } from '../navigation/tabs';
 import { shareCsv } from '../platform/share-file';
+import { firstProblem } from '../shell/dataset-problems';
 import {
     datasetWebPath,
     footerLine,
@@ -31,6 +32,7 @@ import {
     pageMore,
     type PageMore,
     readErrorCopy,
+    stampWaitCopy,
     storedLine,
     unavailableCopy,
 } from '../shell/dataset-reads';
@@ -69,8 +71,9 @@ import {
     withFile,
 } from '../shell/dataset-writes';
 import { moduleEntry, moduleTitleLine } from '../shell/modules';
-import type { ViewReadState } from '../sync/view-reader';
+import { focusReader, shownStamps, type ViewReadState } from '../sync/view-reader';
 import { type Refused, type TableRef, type ViewSource, ViewSourceError } from '../sync/view-source';
+import { stampWaitOf } from '../sync/view-stamps';
 import { AppSymbol, Banner, Button, Screen, Text, usePullToRefresh } from '../ui';
 import { cx } from '../ui/cx';
 import { EmptyState } from '../ui/empty-state';
@@ -187,7 +190,18 @@ function DatasetView({ params }: { params: Params }) {
     const { column, columnRead } = read;
     const viewId = read.viewId ?? pickedView;
     const stored = storedLine(read, format.timeZone);
-    const error = sheetError ?? (read.page === null && read.unavailable === null ? readError(read) : null);
+    // The dataset's stamps being prepared (read again by itself) or refused for lack of disk space:
+    // the web's words, by the code and its progress, never the server's text.
+    const stamps = stampWaitOf(shownStamps(read));
+    const stampLine = stamps === null ? null : say(stampWaitCopy(stamps));
+    const preparing = stamps?.state === 'preparing' && read.page === null && read.unavailable === null;
+    const error =
+        sheetError ??
+        (read.page === null && read.unavailable === null && !preparing
+            ? stamps?.state === 'no-space' && !read.opening
+                ? stampLine
+                : readError(read)
+            : null);
     const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
     const [asList, setAsList] = useState(false);
     const [sheet, setSheet] = useState<'views' | 'options' | null>(null);
@@ -218,13 +232,16 @@ function DatasetView({ params }: { params: Params }) {
     useEffect(
         () =>
             navigation.addListener('focus', () => {
-                if (focused.current) {
-                    void reader?.open();
+                if (reader !== null) {
+                    focusReader(reader, focused.current);
                 }
                 focused.current = true;
             }),
         [navigation, reader],
     );
+    // Out of view (another tab, a page pushed over it), the screen stays mounted: a view whose
+    // stamps are being prepared isn't read again by itself until it is back.
+    useEffect(() => navigation.addListener('blur', () => reader?.pause()), [navigation, reader]);
     /** The definition and the first page again (a draft, a save, a reset): pages read before are stale. */
     const readAgain = () => {
         setError(null);
@@ -371,7 +388,8 @@ function DatasetView({ params }: { params: Params }) {
             pendingTheirs.current = takeTheirs;
             return;
         }
-        const message = problemLine(result) ?? refusalCopy(result);
+        const problem = result.code === VIEW_WRITE_CODES.invalid ? firstProblem(result.body) : null;
+        const message = problem === null ? refusalCopy(result) : say(problem);
         if (recordKey === key) {
             setEdit({ kind: 'refused', field, message });
         } else {
@@ -795,20 +813,37 @@ function DatasetView({ params }: { params: Params }) {
                         }}
                         testID="dataset-view-unavailable"
                     />
+                ) : preparing ? (
+                    <Text
+                        variant="subheadline"
+                        tone="muted"
+                        className="py-8 text-center"
+                        accessibilityRole="text"
+                        accessibilityLiveRegion="polite"
+                        testID="dataset-view-preparing"
+                    >
+                        {stampLine}
+                    </Text>
                 ) : opened === null || shownPage === null || list === null || view === null ? (
                     <Text variant="subheadline" tone="muted" className="py-8 text-center">
                         Opening the view…
                     </Text>
                 ) : (
                     <>
+                        {stampLine === null ? null : (
+                            <Banner tone="info" testID="dataset-view-stamps">
+                                {stampLine}
+                            </Banner>
+                        )}
                         {stored === null ? null : (
                             <Banner tone="info" testID="dataset-view-stored">
                                 {stored}
                             </Banner>
                         )}
-                        {opened.notes.map((note) => (
-                            <Banner key={note} tone="info" testID="dataset-view-note">
-                                {note}
+                        {opened.notes.map((note, at) => (
+                            // oxlint-disable-next-line react/no-array-index-key -- the notes have no id; two may read the same
+                            <Banner key={at} tone="info" testID="dataset-view-note">
+                                {say(note)}
                             </Banner>
                         ))}
                         {notice === null ? null : (
@@ -949,16 +984,6 @@ async function exportAndShare(source: ViewSource, ref: TableRef, viewId: string,
         console.warn('[datasets] the export was not shared', failure);
         Alert.alert('Not exported', 'The file couldn’t be written on this phone. Try again.');
     }
-}
-
-/** A 400's first problem, which names the value's trouble ("…is not an option of Status."). */
-function problemLine(refused: Refused): string | null {
-    if (refused.code !== VIEW_WRITE_CODES.invalid) {
-        return null;
-    }
-    const problems = (refused.body as { problems?: unknown } | null)?.problems;
-    const first = Array.isArray(problems) ? (problems[0] as { message?: unknown } | undefined) : undefined;
-    return typeof first?.message === 'string' ? first.message : null;
 }
 
 function wordError(error: unknown): string {

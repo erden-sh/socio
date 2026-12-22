@@ -9,6 +9,7 @@ import { dotAvatarPath } from '@socio/shared/mascot';
 import {
     channelPreference,
     DEFAULT_NOTIFICATION_LIMITS,
+    type InAppNotice,
     type NotificationChannelView,
     type NotificationDailyLimits,
 } from '@socio/shared/notifications';
@@ -44,6 +45,7 @@ import { resolveImage, type ImageReader } from './images.js';
 import { sqliteNotificationRepositories } from './infra/sqlite/index.js';
 import { PresenceTracker } from './presence.js';
 import { PushChannel } from './push.js';
+import { noticeText, parseWords, storedWords } from './words.js';
 
 /** A notice's text for its recipient (`NoticeText`): as it is, or written by their `t`. */
 const textOf = (text: NoticeText, t: ServerT) => (typeof text === 'string' ? text : text(t));
@@ -161,12 +163,16 @@ export class NotificationService
             if (signal?.aborted) {
                 break;
             }
+            // The English for clients that don't know the code.
+            const coded = typeof note === 'object' ? note : undefined;
+            const text = typeof note === 'object' ? note.text : note;
             views.push({
                 id: channel.id,
                 label: channel.label,
                 ...channelPreference(preferences, channel.id),
                 targets,
-                ...(note ? { note } : {}),
+                ...(text ? { note: text } : {}),
+                ...(text && coded ? { noteCode: coded.code } : {}),
             });
         }
         return views;
@@ -313,7 +319,12 @@ export class NotificationService
      * every channel they turned on. Dots' daily limits don't count it.
      */
     async notifyFromApp(input: AppNotice) {
-        const { userId, title, message, path } = input;
+        const { userId, path } = input;
+        // The recipient's words now, for the record and their channels. The
+        // in-app notice keeps them too, with the words by key, which are
+        // written again in the reader's language when it is shown.
+        const t = this.textFor(userId);
+        const { title, message } = noticeText(input, t);
         const presence = this.presence.judge(userId);
         const id = randomUUID();
         const now = Date.now();
@@ -337,6 +348,7 @@ export class NotificationService
                         title,
                         body: message,
                         link: path,
+                        words: storedWords(input.words),
                     });
                 }
             },
@@ -351,7 +363,7 @@ export class NotificationService
             userId,
             views.map((view) => view.id),
             {
-                from: this.textFor(userId)('notifications:app.from'),
+                from: t('notifications:app.from'),
                 title,
                 message,
                 path,
@@ -427,10 +439,18 @@ export class NotificationService
         return { presence, channels };
     }
 
-    /** A trusted durable outbox's notice. Caller claims its stable id in this same unit. */
+    /**
+     * A trusted durable outbox's notice. Caller claims its stable id in this
+     * same unit. Written once, in the recipient's language now: the record,
+     * the in-app fallback (written again in the reader's language when
+     * shown) and the external attempt right after commit all say the same.
+     */
     async queueFromApp(input: QueuedAppNotice) {
         const presence = this.presence.judge(input.userId);
         const now = Date.now();
+        const t = this.textFor(input.userId);
+        const recorded = noticeText(input, t);
+        const from = t('notifications:app.from');
         await this.uow.run(
             async () => {
                 await this.record(input.id, now, {
@@ -439,17 +459,18 @@ export class NotificationService
                     threadId: null,
                     trigger: input.trigger,
                     causeId: null,
-                    title: input.title,
-                    message: input.message,
+                    title: recorded.title,
+                    message: recorded.message,
                     link: input.path,
                     imageToken: null,
                     presence,
                 });
                 // Keep an in-app fallback even if the one external delivery attempt is interrupted.
                 await this.showInApp(input.userId, input.id, now, {
-                    title: input.title,
-                    body: input.message,
+                    title: recorded.title,
+                    body: recorded.message,
                     link: input.path,
+                    words: storedWords(input.words),
                 });
                 this.uow.afterCommit(() => {
                     if (presence !== 'away') {
@@ -469,9 +490,9 @@ export class NotificationService
                             input.userId,
                             views.map((view) => view.id),
                             {
-                                from: this.textFor(input.userId)('notifications:app.from'),
-                                title: input.title,
-                                message: input.message,
+                                from,
+                                title: recorded.title,
+                                message: recorded.message,
                                 path: input.path,
                                 icon: '/icons/icon-192.png',
                             },
@@ -611,7 +632,7 @@ export class NotificationService
         userId: string,
         notificationId: string,
         now: number,
-        notice: { title: string; body: string; link: string },
+        notice: { title: string; body: string; link: string; words?: string | null },
     ) {
         return this.repos.inApp.insert({
             id: randomUUID(),
@@ -636,9 +657,26 @@ export class NotificationService
 
     // --- In the app, images, pruning -------------------------------------
 
-    /** The person's unseen notices of the last day, oldest first (`/api/state`). */
-    inApp(userId: string, now = Date.now()) {
-        return this.repos.inApp.unseen(userId, now - IN_APP_MS, IN_APP_SHOWN);
+    /**
+     * The person's unseen notices of the last day, oldest first
+     * (`/api/state`). One kept with its words (a notice from the app) is
+     * written now, in the person's language as it is now; one without (a
+     * socio's, a room's, one an older build kept) is shown as it was kept.
+     */
+    async inApp(userId: string, now = Date.now()): Promise<InAppNotice[]> {
+        const rows = await this.repos.inApp.unseen(userId, now - IN_APP_MS, IN_APP_SHOWN);
+        let t: ServerT | undefined;
+        return rows.map(({ words, ...notice }) => {
+            const parsed = parseWords(words);
+            if (!parsed) {
+                return notice;
+            }
+            const { title, message } = noticeText(
+                { title: notice.title, message: notice.body, words: parsed },
+                (t ??= this.textFor(userId)),
+            );
+            return { ...notice, title, body: message };
+        });
     }
     seenInApp(userId: string, ids: readonly string[], now = Date.now()) {
         return this.repos.inApp.markSeen(userId, ids, now);

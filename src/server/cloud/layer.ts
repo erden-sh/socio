@@ -15,6 +15,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { Context, Effect, Layer } from 'effect';
 
 import type { SecretBox } from '@socio/foundation/keys/secret-box';
+import type { AppNoticeWords } from '@socio/shared/notifications';
 
 import {
     SecretSettings,
@@ -44,8 +45,10 @@ import { CloudSocial } from './social.js';
 /** A notice to the admins (`AdminNotices.notifyAdmins`). */
 export interface AdminNotice {
     trigger: string;
+    /** In English; `words` holds the same by key, written in each reader's language. */
     title: string;
     message: string;
+    words?: AppNoticeWords;
     path: string;
 }
 

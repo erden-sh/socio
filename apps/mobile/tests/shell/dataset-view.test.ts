@@ -58,6 +58,7 @@ import {
     withQuery,
 } from '../../src/shell/dataset-view';
 import { createFixtureViewSource, FIXTURE_REF } from '../../src/sync/fixture-source';
+import { en } from '../helpers/words';
 
 // A dataset view on the phone (CB-469), held to the shared contract fixtures
 // (CB-451): every fixture opens in the phone's layout with its note,
@@ -136,6 +137,35 @@ describe('every contract fixture on the phone', () => {
             }
         });
     }
+});
+
+describe('a stored view’s skipped parts', () => {
+    it('says them under the web’s line, worded by their code, never the server’s English', () => {
+        const list = { ...TABLE_FIXTURE.list, rights: { ...TABLE_FIXTURE.list.rights, saveShared: true } };
+        const skipped = [
+            {
+                path: '$.query.sort[0]',
+                message: 'SERVER-ENGLISH: no segment',
+                code: 'no_segment',
+                params: { name: 'Q3' },
+            },
+            { path: '$.fields[2]', message: 'SERVER-ENGLISH: something new', code: 'brand_new' },
+            { path: '$.query', message: 'SERVER-ENGLISH: no code' },
+        ];
+        const notes = openView(list, TABLE_FIXTURE.definition.view, TABLE_FIXTURE.page, skipped).notes.map((note) =>
+            en(note),
+        );
+        expect(notes).toEqual([
+            'Parts of this view no longer fit the table and are skipped:',
+            'No segment “Q3” in this view’s query.',
+            'Not valid here.',
+            'Not valid here.',
+        ]);
+        expect(notes.join(' ')).not.toContain('SERVER-ENGLISH');
+        // Someone who can't save the view for everyone isn't told.
+        const reader = { ...list, rights: { ...list.rights, saveShared: false } };
+        expect(openView(reader, TABLE_FIXTURE.definition.view, TABLE_FIXTURE.page, skipped).notes).toEqual([]);
+    });
 });
 
 describe('the table', () => {

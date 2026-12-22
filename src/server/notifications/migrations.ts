@@ -10,7 +10,9 @@ import { MODULE_IDS } from '@socio/shared/modules';
  *   server judged: the person was looking at the chat, elsewhere in the
  *   brain, or away.
  * - `notification_deliveries`: per channel and target, how it went.
- * - `notification_in_app`: shown as a toast while the person is in the app.
+ * - `notification_in_app`: shown as a toast while the person is in the app;
+ *   `words` (4) holds a notice from the app's words by key, written in the
+ *   reader's language when it is shown.
  * - `notification_images`: an image's bytes behind a random token, for
  *   7 days.
  * - `notification_settings`: the sealed Web Push key pair.
@@ -53,6 +55,16 @@ export const notificationsSchema: SchemaSet = {
             phase: 'expand',
             up: `CREATE TABLE notification_approval_pushes(approvalId TEXT PRIMARY KEY CHECK(length(approvalId) > 0), userId TEXT NOT NULL CHECK(length(userId) > 0), createdAt INTEGER NOT NULL, pushedAt INTEGER, resolution TEXT CHECK(resolution IN ('approved','denied','expired')), resolvedAt INTEGER);
         CREATE INDEX notification_approval_pushes_time ON notification_approval_pushes(createdAt);`,
+        },
+        {
+            // A notice from the app keeps its words by key (`words.ts`), so it
+            // is written in its reader's language when shown.
+            version: 4,
+            name: 'in-app notice words',
+            phase: 'expand',
+            compatible:
+                'It adds a nullable column: an older build never reads it and still shows title and body, which the newer one keeps writing in the recipient’s language at the time.',
+            up: `ALTER TABLE notification_in_app ADD COLUMN words TEXT;`,
         },
     ],
 };
