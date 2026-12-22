@@ -93,6 +93,8 @@ const MIN_POINT_GAP = 12;
 
 /** The most fraction digits an axis tries to tell its neighboring ticks apart. */
 const MAX_TICK_DIGITS = 8;
+/** The widest the value axis' labels may make the left margin. */
+const MAX_AXIS_ROOM = 160;
 
 /**
  * The axis' tick labels, all different: where neighbors format the same (a narrow
@@ -219,8 +221,23 @@ export function SeriesChart(props: PointsProps | ModelProps) {
     }
     const values = series.flatMap((s) => s.values).filter((value): value is number => value !== null);
 
+    const ticks = niceTicks(Math.min(0, ...extent), Math.max(0, ...extent), 4, block ? BLOCK_STEPS : PAGE_STEPS);
+    const lo = ticks[0];
+    const hi = ticks[ticks.length - 1];
+    const tickLabels = tickLabelsOf(ticks, formatTick);
+
     const height = block ? 260 : 240;
-    const margin = { top: 12, right: block && kind === 'line' ? 56 : 16, bottom: 30, left: 52 };
+    // The left margin holds the longest tick label (11px text, about 6.5px a character, an
+    // 8px gap and 4px to spare), so a long label (a sign, many digits, a currency) isn't clipped.
+    const margin = {
+        top: 12,
+        right: block && kind === 'line' ? 56 : 16,
+        bottom: 30,
+        left: Math.min(
+            MAX_AXIS_ROOM,
+            Math.max(52, Math.ceil(Math.max(0, ...tickLabels.map((l) => l.length)) * 6.5) + 12),
+        ),
+    };
     const groups = stacked ? 1 : series.length;
     const perBand = groups + (comparison ? 1 : 0);
     // A block fits its box and thins its labels; it scrolls sideways only when a
@@ -233,10 +250,6 @@ export function SeriesChart(props: PointsProps | ModelProps) {
         w: Math.max(40, drawn - margin.left - margin.right),
         h: height - margin.top - margin.bottom,
     };
-    const ticks = niceTicks(Math.min(0, ...extent), Math.max(0, ...extent), 4, block ? BLOCK_STEPS : PAGE_STEPS);
-    const lo = ticks[0];
-    const hi = ticks[ticks.length - 1];
-    const tickLabels = tickLabelsOf(ticks, formatTick);
     const sy = (v: number) => margin.top + inner.h - ((v - lo) / (hi - lo || 1)) * inner.h;
     const band = inner.w / Math.max(1, count);
     const cx = (i: number) =>

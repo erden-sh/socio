@@ -74,4 +74,29 @@ describe('SeriesChart tick labels', () => {
         expect(formatFigure(0.0004, undefined, 'short')).toBe('0');
         expect(formatFigure(0.0004, undefined, 'short', 4)).toBe('0.0004');
     });
+
+    describe('room for the labels', () => {
+        const fits = (view: HTMLElement) => {
+            const texts = [...view.querySelectorAll<SVGTextElement>('.grid text')].filter((text) => text.textContent);
+            expect(texts.length).toBeGreaterThanOrEqual(2);
+            for (const text of texts) {
+                // Right-aligned at x: the label's estimated width (6.5px a character) stays inside the chart.
+                expect(Number(text.getAttribute('x'))).toBeGreaterThanOrEqual(text.textContent!.length * 6.5);
+            }
+            return texts;
+        };
+
+        for (const [name, values] of [
+            ['negative', [-0.00000004, -0.00000001, -0.00000003]],
+            ['positive', [0.00000001, 0.00000004, 0.00000003]],
+            ['ordinary', [10, 40, 30]],
+        ] as const) {
+            for (const kind of ['bar', 'line'] as const) {
+                it(`reserves the width of the longest ${name} label (${kind})`, () => {
+                    const texts = fits(chart([...values], kind));
+                    expect(texts.some((text) => text.textContent!.length > 6) || name === 'ordinary').toBe(true);
+                });
+            }
+        }
+    });
 });
