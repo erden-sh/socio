@@ -26,6 +26,8 @@ import { writePrivate } from '@socio/data/backup';
 import type { PluginBackupStatus, PluginSnapshotReason } from '@socio/shared/plugins/plugin-backup';
 import { PLUGIN_MANIFEST_MAX_BYTES, PluginSnapshotError } from '@socio/shared/plugins/plugin-snapshot';
 
+import type { ServerNoticeWords } from '../notifications/contract.js';
+
 import { httpSnapshotSource } from './plugin-source.js';
 import {
     PLUGIN_END_TIME_MS,
@@ -401,8 +403,10 @@ export function withSnapshots(
 export interface PluginSnapshotNotice {
     id: string;
     kind: 'failing' | 'stale' | 'recovered';
+    /** In English; `words` the same by key, written in each admin's language. */
     title: string;
     message: string;
+    words: ServerNoticeWords;
     path: string;
 }
 
@@ -428,23 +432,49 @@ export function observeSnapshotNotices(
             if (noticed?.state === status.state && now - noticed.at < PLUGIN_NOTICE_EVERY_MS) {
                 continue;
             }
-            const last = status.lastSuccessAt
-                ? `Its last good backup is from ${new Date(status.lastSuccessAt).toISOString().slice(0, 16).replace('T', ' ')} UTC.`
-                : 'It has no good backup yet.';
+            const when = status.lastSuccessAt
+                ? new Date(status.lastSuccessAt).toISOString().slice(0, 16).replace('T', ' ')
+                : undefined;
+            const last = when ? `Its last good backup is from ${when} UTC.` : 'It has no good backup yet.';
+            const lastWords: ServerNoticeWords['message'] = when
+                ? { key: 'notifications:app.backup.plugin.lastGood', values: { when } }
+                : { key: 'notifications:app.backup.plugin.noGood' };
+            const plugin = status.name;
             notices.push(
                 status.state === 'failing'
                     ? {
                           id: status.id,
                           kind: 'failing',
-                          title: `Plugin backup failed: ${status.name}`,
-                          message: `The workspace couldn’t back up ${status.name}: ${status.lastError ?? 'unknown reason'} ${last} The workspace’s own backup is not affected, and it tries again with the next backup.`,
+                          title: `Plugin backup failed: ${plugin}`,
+                          message: `The workspace couldn’t back up ${plugin}: ${status.lastError ?? 'unknown reason'} ${last} The workspace’s own backup is not affected, and it tries again with the next backup.`,
+                          words: {
+                              title: { key: 'notifications:app.backup.plugin.failing.title', values: { plugin } },
+                              message: {
+                                  key: 'notifications:app.backup.plugin.failing.message',
+                                  values: {
+                                      plugin,
+                                      // The system's own English, kept as it is.
+                                      error: status.lastError ?? {
+                                          key: 'notifications:app.backup.plugin.failing.unknown',
+                                      },
+                                      last: lastWords,
+                                  },
+                              },
+                          },
                           path,
                       }
                     : {
                           id: status.id,
                           kind: 'stale',
-                          title: `Plugin backup out of date: ${status.name}`,
-                          message: `${status.name} hasn’t been backed up for more than two backup intervals. ${last}`,
+                          title: `Plugin backup out of date: ${plugin}`,
+                          message: `${plugin} hasn’t been backed up for more than two backup intervals. ${last}`,
+                          words: {
+                              title: { key: 'notifications:app.backup.plugin.stale.title', values: { plugin } },
+                              message: {
+                                  key: 'notifications:app.backup.plugin.stale.message',
+                                  values: { plugin, last: lastWords },
+                              },
+                          },
                           path,
                       },
             );
@@ -454,6 +484,13 @@ export function observeSnapshotNotices(
                 kind: 'recovered',
                 title: `Plugin backup working again: ${status.name}`,
                 message: `${status.name} was backed up again.`,
+                words: {
+                    title: { key: 'notifications:app.backup.plugin.recovered.title', values: { plugin: status.name } },
+                    message: {
+                        key: 'notifications:app.backup.plugin.recovered.message',
+                        values: { plugin: status.name },
+                    },
+                },
                 path,
             });
         }

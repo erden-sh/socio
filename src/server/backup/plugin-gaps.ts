@@ -15,6 +15,8 @@ import { join } from 'node:path';
 import { writePrivate } from '@socio/data/backup';
 import type { PluginBackupStatus } from '@socio/shared/plugins/plugin-backup';
 
+import type { ServerNoticeWords } from '../notifications/contract.js';
+
 /** A reminder while a plugin stays flagged: weekly. */
 export const PLUGIN_GAP_REMINDER_MS = 7 * 24 * 3_600_000;
 
@@ -34,8 +36,10 @@ export type PluginGapFile = Record<string, PluginGapRecord>;
 export interface PluginGapNotice {
     id: string;
     reminder: boolean;
+    /** In English; `words` the same by key, written in each admin's language. */
     title: string;
     message: string;
+    words: ServerNoticeWords;
     /** The plugin's own page. */
     path: string;
 }
@@ -112,6 +116,18 @@ function gapNotice(status: PluginBackupStatus, reminder: boolean): PluginGapNoti
         reminder,
         title: reminder ? `Still not backed up: ${status.name}` : `Not backed up: ${status.name}`,
         message: `${status.name} keeps data on its own storage (${volumes}), and the installed version doesn’t declare backups, so the workspace’s backups don’t include it. It keeps running. Ask whoever maintains the plugin catalog to add service.backup, then apply the plugin’s Update; a later release refuses to install or update it without one.`,
+        words: {
+            title: {
+                key: reminder
+                    ? 'notifications:app.backup.plugin.gap.reminder'
+                    : 'notifications:app.backup.plugin.gap.title',
+                values: { plugin: status.name },
+            },
+            message: {
+                key: 'notifications:app.backup.plugin.gap.message',
+                values: { plugin: status.name, volumes: status.volumes },
+            },
+        },
         path: `/settings/plugins/${encodeURIComponent(status.id)}`,
     };
 }

@@ -15,7 +15,9 @@
 import { createHash, createPublicKey, randomUUID, type KeyObject } from 'node:crypto';
 
 import type { SealState, SecretBox } from '@socio/foundation/keys/secret-box';
+import type { AppNoticeWords } from '@socio/shared/notifications';
 
+import type { AppNotice, ServerNoticeWords } from '../notifications/contract.js';
 import type { SecretSetting } from '../settings/contract.js';
 
 import {
@@ -107,7 +109,13 @@ export interface CloudServiceOptions {
     /** The running build's version. */
     version: () => string;
     /** Tells every active admin. */
-    notifyAdmins: (notice: { trigger: string; title: string; message: string; path: string }) => Promise<unknown>;
+    notifyAdmins: (notice: {
+        trigger: string;
+        title: string;
+        message: string;
+        words?: AppNoticeWords;
+        path: string;
+    }) => Promise<unknown>;
     /** Operational lines only: never a token, a key or an answer's body. */
     log: (line: string) => void;
     /** The issuer's transport (tests: a fake issuer). */
@@ -398,15 +406,7 @@ export class CloudService implements CloudShape {
                 this.options.log(
                     'Cloud connection revoked: the issuer refused this deployment’s key. Nothing more is sent.',
                 );
-                await this.options
-                    .notifyAdmins({
-                        trigger: 'cloud_revoked',
-                        title: 'Cloud connection revoked',
-                        message:
-                            'The cloud services no longer accept this server’s key, so the server has stopped calling them. What depends on them is off until the server is enrolled again.',
-                        path: '/settings',
-                    })
-                    .catch(() => undefined);
+                await this.options.notifyAdmins(cloudRevokedNotice()).catch(() => undefined);
                 return;
             }
         }
@@ -666,4 +666,19 @@ export class CloudService implements CloudShape {
         }
         return result;
     }
+}
+
+/** What admins are told when the issuer refused this server's key: the English, and the same by key. */
+export function cloudRevokedNotice(): Omit<AppNotice, 'userId'> {
+    return {
+        trigger: 'cloud_revoked',
+        title: 'Cloud connection revoked',
+        message:
+            'The cloud services no longer accept this server’s key, so the server has stopped calling them. What depends on them is off until the server is enrolled again.',
+        words: {
+            title: { key: 'notifications:app.cloud.revoked.title' },
+            message: { key: 'notifications:app.cloud.revoked.message' },
+        } satisfies ServerNoticeWords,
+        path: '/settings',
+    };
 }

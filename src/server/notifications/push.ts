@@ -195,7 +195,10 @@ export class PushChannel implements NotificationChannel, PushKeysShape {
     async note(userId: string) {
         return (await this.subscriptions(userId)).length
             ? undefined
-            : 'Turn it on in each browser or installed app you want them in.';
+            : ({
+                  code: 'push.no_devices',
+                  text: 'Turn it on in each browser or installed app you want them in.',
+              } as const);
     }
 
     /**
