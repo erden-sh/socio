@@ -34,6 +34,11 @@ describe('scale', () => {
             [Number.NEGATIVE_INFINITY, 5],
             [1e17, 1e17 + 16],
             [10, -10],
+            [0, 1e301],
+            [-1e301, 0],
+            [-1e305, 3e305],
+            [1e300, 1.5e308],
+            [-Number.MAX_VALUE, -1e307],
         ];
         for (const [min, max] of cases) {
             for (const steps of [PAGE_STEPS, BLOCK_STEPS]) {
@@ -41,6 +46,10 @@ describe('scale', () => {
                 expect(ticks.length).toBeGreaterThan(0);
                 expect(ticks.length).toBeLessThanOrEqual(101);
                 expect(ticks.every(Number.isFinite)).toBe(true);
+                if (Number.isFinite(min) && Number.isFinite(max)) {
+                    expect(ticks[0]).toBeLessThanOrEqual(Math.min(min, max));
+                    expect(ticks[ticks.length - 1]).toBeGreaterThanOrEqual(Math.max(min, max));
+                }
             }
         }
         expect(niceTicks(10, -10)).toEqual(niceTicks(-10, 10));
