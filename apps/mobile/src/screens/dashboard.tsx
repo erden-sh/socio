@@ -3,29 +3,20 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Pressable, View } from 'react-native';
 
 import type { ParamValue } from '@socio/shared/dashboards/resolve';
-import { QUERY_SPEC_LIMITS } from '@socio/shared/dataset-query/spec';
 import { MODULE_IDS } from '@socio/shared/modules';
 
 import { useSay } from '../i18n/use-t';
-import { dashboards, webDashboards } from '../i18n/words';
+import { dashboards } from '../i18n/words';
 import { useHasWorkspaceScope, useWorkspaceScope } from '../live';
 import { useNativeBar } from '../navigation/native-bar';
-import {
-    type CustomWindowRow,
-    dashboardBlocks,
-    type ParamRow,
-    paramRows,
-    runLine,
-    sourceErrorLine,
-    WINDOW_UNITS,
-    windowPick,
-} from '../shell/dashboards';
+import { dashboardBlocks, type ParamRow, paramRows, runLine, sourceErrorLine, windowPick } from '../shell/dashboards';
 import { moduleEntry, moduleTitleLine } from '../shell/modules';
 import { createDashboardReader, type DashboardReader, type DashboardReadState } from '../sync/dashboard-reader';
 import { createLiveDashboardSource } from '../sync/dashboard-source';
-import { AppSymbol, Banner, Button, Field, Screen, Text, usePullToRefresh } from '../ui';
+import { AppSymbol, Banner, Button, Screen, Text, usePullToRefresh } from '../ui';
 
 import { DashboardBlock } from './dashboard-blocks';
+import { CustomWindow } from './dashboard-window';
 import { DateField } from './dataset-date-field';
 import { useOpenLink } from './open-link';
 import { useRouteSheet } from './route-sheet';
@@ -313,103 +304,6 @@ function Settings({ rows, choose }: { rows: readonly ParamRow[]; choose: (name: 
                     </View>
                 ),
             )}
-        </View>
-    );
-}
-
-/** A window the person sets themself, under its entry: two dates, or a count and a unit (the web's ParamBar). */
-function CustomWindow({
-    name,
-    custom,
-    choose,
-}: {
-    name: string;
-    custom: CustomWindowRow;
-    choose: (name: string, value: ParamValue) => void;
-}) {
-    const say = useSay();
-    const [count, setCount] = useState(custom.kind === 'last' ? String(custom.count) : '');
-    useEffect(() => {
-        if (custom.kind === 'last') {
-            setCount(String(custom.count));
-        }
-    }, [custom]);
-    if (custom.kind === 'dates') {
-        const { from, to } = custom;
-        return (
-            <View className="gap-2 pt-1" testID={`dashboard-param-${name}-dates`}>
-                <DateField
-                    label={say(dashboards('window.from'))}
-                    text={from}
-                    value={from}
-                    time={false}
-                    timeZone="UTC"
-                    testID={`dashboard-param-${name}-from`}
-                    onChange={(next) => {
-                        if (typeof next === 'string' && next <= to) {
-                            choose(name, { between: [next, to] } as ParamValue);
-                        }
-                    }}
-                />
-                <DateField
-                    label={say(dashboards('window.to'))}
-                    text={to}
-                    value={to}
-                    time={false}
-                    timeZone="UTC"
-                    testID={`dashboard-param-${name}-to`}
-                    onChange={(next) => {
-                        if (typeof next === 'string' && next >= from) {
-                            choose(name, { between: [from, next] } as ParamValue);
-                        }
-                    }}
-                />
-            </View>
-        );
-    }
-    const { unit } = custom;
-    const commit = () => {
-        const next = Number(count);
-        if (Number.isInteger(next) && next >= 1 && next <= QUERY_SPEC_LIMITS.relativeCount) {
-            if (next !== custom.count) {
-                choose(name, { last_n: { count: next, unit } } as ParamValue);
-            }
-        } else {
-            setCount(String(custom.count));
-        }
-    };
-    return (
-        <View className="gap-2 pt-1" testID={`dashboard-param-${name}-last`}>
-            <Field
-                label={say(webDashboards('window.count'))}
-                value={count}
-                onChangeText={setCount}
-                onEndEditing={commit}
-                onSubmitEditing={commit}
-                keyboardType="number-pad"
-                returnKeyType="done"
-                maxLength={String(QUERY_SPEC_LIMITS.relativeCount).length}
-                testID={`dashboard-param-${name}-count`}
-            />
-            <View accessibilityRole="radiogroup" accessibilityLabel={say(webDashboards('window.unit-label'))}>
-                {WINDOW_UNITS.map((option) => (
-                    <Pressable
-                        key={option.value}
-                        testID={`dashboard-param-${name}-unit-${option.value}`}
-                        accessibilityRole="radio"
-                        accessibilityState={{ checked: option.value === unit }}
-                        onPress={() =>
-                            option.value === unit
-                                ? undefined
-                                : choose(name, { last_n: { count: custom.count, unit: option.value } } as ParamValue)
-                        }
-                        className="min-h-11 flex-row items-center gap-3 py-2 active:opacity-70"
-                    >
-                        <Text className="min-w-0 flex-1">{say(option.label)}</Text>
-                        {option.value === unit ? <AppSymbol name="check" color="primary" /> : null}
-                    </Pressable>
-                ))}
-            </View>
         </View>
     );
 }
