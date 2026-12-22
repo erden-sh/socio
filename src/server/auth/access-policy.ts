@@ -27,6 +27,8 @@ import {
 import { normalizeRole } from '@socio/shared/roles';
 import type { User } from '@socio/shared/types';
 
+import type { AppNotice, ServerNoticeWords } from '../notifications/contract.js';
+
 import { appendPolicyAudit, policyAudit, readStoredPolicy, writeStoredPolicy } from './access-policy-store.js';
 import type { AuthProvider, StepUpSession } from './contract.js';
 
@@ -52,7 +54,7 @@ export interface AccessPolicyDependencies {
         countOutside(mayRunCode: (personId: string) => Promise<boolean>): Promise<number>;
         stopOutside(by: string): Promise<number>;
     };
-    notifyAdmins(notice: { trigger: string; title: string; message: string; path: string }): Promise<void>;
+    notifyAdmins(notice: Omit<AppNotice, 'userId'>): Promise<void>;
     log(line: string): void;
     /**
      * After a saved change: what follows a role it took away (data API
@@ -539,14 +541,7 @@ export class AccessPolicyService {
         this.deps.log(
             `Access policy: changed by user=${user.id} (step-up ${proof.method}): ${summary}; ${impact.sessionsEnded} session(s) ended, ${impact.codeRunsStopped} code run(s) stopped.`,
         );
-        await this.deps
-            .notifyAdmins({
-                trigger: 'access_policy',
-                title: 'Access policy changed',
-                message: `${user.name} changed sign-in: ${summary}.${impact.sessionsEnded ? ` ${impact.sessionsEnded} session(s) ended.` : ''}${impact.codeRunsStopped ? ` ${impact.codeRunsStopped} code run(s) stopped.` : ''}`,
-                path: ACCESS_POLICY_PATH,
-            })
-            .catch(() => undefined);
+        await this.deps.notifyAdmins(policyChangedNotice(user.name, outcome.counted, impact)).catch(() => undefined);
         return { view: this.view(), impact };
     }
 
@@ -565,13 +560,63 @@ export class AccessPolicyService {
             return;
         }
         this.deps.log(`Access policy: step-up locked for user=${user.id} after repeated failures.`);
-        await this.deps
-            .notifyAdmins({
-                trigger: 'access_policy',
-                title: 'Access policy: confirmations failing',
-                message: `Changes to sign-in were confirmed wrongly several times in a row as ${user.name}. Confirming is locked for 15 minutes. If that wasn't them, sign them out everywhere (People).`,
-                path: ACCESS_POLICY_PATH,
-            })
-            .catch(() => undefined);
+        await this.deps.notifyAdmins(policyLockedNotice(user.name)).catch(() => undefined);
     }
+}
+
+/**
+ * What admins are told when the access policy changed: who changed it,
+ * what changed (`counted`, the audit's English lines, kept as they are) and
+ * what it ended. The English, and the same by key for each admin's language.
+ */
+export function policyChangedNotice(
+    name: string,
+    counted: readonly string[],
+    impact: { sessionsEnded: number; codeRunsStopped: number },
+): Omit<AppNotice, 'userId'> {
+    const summary = counted.join('; ');
+    let message = `${name} changed sign-in: ${summary || 'no change in force'}.`;
+    let words: ServerNoticeWords['message'] = {
+        key: 'notifications:app.access.changed.message',
+        values: { person: name, summary: summary || { key: 'notifications:app.access.changed.noChange' } },
+    };
+    const then = (english: string, next: ServerNoticeWords['message']) => {
+        message = `${message} ${english}`;
+        words = { key: 'notifications:app.then', values: { first: words, next } };
+    };
+    if (impact.sessionsEnded) {
+        const count = impact.sessionsEnded;
+        then(`${count} ${count === 1 ? 'session' : 'sessions'} ended.`, {
+            key: 'notifications:app.access.changed.sessions',
+            values: { count },
+        });
+    }
+    if (impact.codeRunsStopped) {
+        const count = impact.codeRunsStopped;
+        then(`${count} ${count === 1 ? 'code run' : 'code runs'} stopped.`, {
+            key: 'notifications:app.access.changed.codeRuns',
+            values: { count },
+        });
+    }
+    return {
+        trigger: 'access_policy',
+        title: 'Access policy changed',
+        message,
+        words: { title: { key: 'notifications:app.access.changed.title' }, message: words },
+        path: ACCESS_POLICY_PATH,
+    };
+}
+
+/** What admins are told when confirmations of policy changes kept failing and confirming locked. */
+export function policyLockedNotice(name: string): Omit<AppNotice, 'userId'> {
+    return {
+        trigger: 'access_policy',
+        title: 'Access policy: confirmations failing',
+        message: `Changes to sign-in were confirmed wrongly several times in a row as ${name}. Confirming is locked for 15 minutes. If that wasn't them, sign them out everywhere (People).`,
+        words: {
+            title: { key: 'notifications:app.access.locked.title' },
+            message: { key: 'notifications:app.access.locked.message', values: { person: name } },
+        } satisfies ServerNoticeWords,
+        path: ACCESS_POLICY_PATH,
+    };
 }

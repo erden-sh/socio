@@ -15,6 +15,7 @@ export class SqliteInAppNotices extends SqliteRepository implements InAppNoticeR
             body: notificationInApp.body,
             link: notificationInApp.link,
             createdAt: notificationInApp.createdAt,
+            words: notificationInApp.words,
         })
         .from(notificationInApp)
         .where(
@@ -35,6 +36,7 @@ export class SqliteInAppNotices extends SqliteRepository implements InAppNoticeR
         title: string;
         body: string;
         link: string;
+        words?: string | null;
         createdAt: number;
     }) {
         return this.write('show notification in app', async () => {

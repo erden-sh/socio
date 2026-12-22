@@ -19,7 +19,6 @@ await build({
         alias: {
             '@': fileURLToPath(new URL('../packages/client/src', import.meta.url)),
             '@socio/shared': fileURLToPath(new URL('../packages/shared/src', import.meta.url)),
-            // @socio/plugin-ui's own words: the en-US source strings, before the package's source.
             '@socio/i18n/locales': fileURLToPath(new URL('../packages/i18n/locales', import.meta.url)),
             '@socio/i18n': fileURLToPath(new URL('../packages/i18n/src', import.meta.url)),
         },

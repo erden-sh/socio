@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
+import type { AppNoticeWords } from '@socio/shared/notifications';
 import {
     FLAG_LOOKBACK_MS,
     parseWorkloadKey,
@@ -14,6 +15,8 @@ import {
     STALE_IDENTITY_MIN,
     type SecretFlagRule,
 } from '@socio/shared/workspace-secrets';
+
+import type { AppNotice, ServerNoticeWords } from '../notifications/contract.js';
 
 import type { SecretAuditLines, StoredFlag } from './infra/sqlite/audit-lines.js';
 
@@ -34,7 +37,13 @@ export interface ReadFlagDeps {
     workloadName(key: string): string;
     secretName(id: string): string;
     /** Every active admin, from the app (`AdminNotices.notifyAdmins`). */
-    notifyAdmins?(notice: { trigger: string; title: string; message: string; path: string }): Promise<unknown>;
+    notifyAdmins?(notice: {
+        trigger: string;
+        title: string;
+        message: string;
+        words?: AppNoticeWords;
+        path: string;
+    }): Promise<unknown>;
 }
 
 /** The marker a read's audit line carries when made with a stale plugin identity. */
@@ -210,14 +219,8 @@ export class SecretReadFlags {
             return created;
         });
         if (opened.length && this.deps.notifyAdmins) {
-            const more = opened.length > 1 ? ` (and ${opened.length - 1} more)` : '';
             await this.deps
-                .notifyAdmins({
-                    trigger: 'workspace_secret_flag',
-                    title: opened.length > 1 ? `Secrets: ${opened.length} unusual reads` : 'Secrets: unusual reads',
-                    message: `${opened[0]!.explanation}${more} See Settings → Secrets.`,
-                    path: '/settings/secrets',
-                })
+                .notifyAdmins(secretFlagNotice(opened[0]!.explanation, opened.length))
                 .catch(() => undefined);
             await this.deps.write('workspace secret flags notified', () =>
                 this.deps.lines.notified(
@@ -228,4 +231,26 @@ export class SecretReadFlags {
         }
         return opened;
     }
+}
+
+/**
+ * What admins are told of new unusual reads: the first one's explanation
+ * (stored, and shown on the Secrets page, in English) and how many more.
+ * The English, and the same by key for each admin's language.
+ */
+export function secretFlagNotice(explanation: string, count: number): Omit<AppNotice, 'userId'> {
+    const more = count > 1 ? ` (and ${count - 1} more)` : '';
+    return {
+        trigger: 'workspace_secret_flag',
+        title: count > 1 ? `Secrets: ${count} unusual reads` : 'Secrets: unusual reads',
+        message: `${explanation}${more} See Settings → Secrets.`,
+        words: {
+            title: { key: 'notifications:app.secrets.flag.title', values: { count } },
+            message:
+                count > 1
+                    ? { key: 'notifications:app.secrets.flag.messageMore', values: { explanation, count: count - 1 } }
+                    : { key: 'notifications:app.secrets.flag.message', values: { explanation } },
+        } satisfies ServerNoticeWords,
+        path: '/settings/secrets',
+    };
 }
