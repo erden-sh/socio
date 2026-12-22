@@ -272,3 +272,44 @@ it('exports CSV with formulas written as text, in text and in bytes, and numbers
             "plain,,'+/+/\r\n",
     );
 });
+
+it('looks the schema up without counting rows, caches it by schema version, and counts one table alone', () => {
+    const path = join(dir, 'schema.sqlite');
+    engine.create(path);
+    engine.createTable(
+        path,
+        {
+            table: 'prices',
+            columns: [
+                { name: 'sku', type: 'TEXT', primaryKey: true },
+                { name: 'price', type: 'REAL' },
+                { name: 'seen', type: 'DATETIME' },
+            ],
+        },
+        10 * MB,
+    );
+    engine.insert(
+        path,
+        'prices',
+        Array.from({ length: 40 }, (_, n) => ({ sku: `s${n}`, price: n, seen: '2026-10-08' })),
+        10 * MB,
+    );
+    const [bare] = engine.tables(path, { counts: false });
+    expect(bare!.name).toBe('prices');
+    expect(Number.isNaN(bare!.rowCount)).toBe(true);
+    expect(bare!.columns.map((c) => c.name)).toEqual(['sku', 'price', 'seen']);
+    // Counts stay the default, and they are fresh even when the schema is cached.
+    expect(engine.tables(path)[0]!.rowCount).toBe(40);
+    engine.insert(path, 'prices', [{ sku: 'extra', price: 1, seen: '2026-10-08' }], 10 * MB);
+    expect(engine.tables(path)[0]!.rowCount).toBe(41);
+    // A caller can't change the cached schema.
+    bare!.columns.length = 0;
+    expect(engine.tables(path, { counts: false })[0]!.columns).toHaveLength(3);
+    // A schema change shows at once.
+    engine.createTable(path, { table: 'later', columns: [{ name: 'id', type: 'TEXT', primaryKey: true }] }, 10 * MB);
+    expect(engine.tables(path, { counts: false }).map((t) => t.name)).toEqual(['later', 'prices']);
+    // One table's count, exact or capped.
+    expect(engine.rowCount(path, 'prices')).toBe(41);
+    expect(engine.rowCount(path, 'prices', 10)).toBe(10);
+    expect(() => engine.rowCount(path, 'nope')).toThrow(DataError);
+});

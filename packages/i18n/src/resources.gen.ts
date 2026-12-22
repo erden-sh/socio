@@ -5333,6 +5333,7 @@ export interface EnglishResources {
     };
     'errors.dashboards': {
         bad_request: 'This request isn’t in the shape this route takes.';
+        check_limit: 'This dashboard needs more than {{max, number}} different queries checked (blocks, tables, checks and switch values together). Remove some blocks, checks or switch values.';
         conflict: 'Someone saved this dashboard since you opened it. Keep yours, take theirs, or save yours as a new dashboard.';
         draft_limit: 'You already have {{max, number}} draft dashboards made by agents. Delete or publish some drafts first, then try again.';
         drafts_only: 'Agents change drafts only: this dashboard is published. Make a draft copy of it instead.';
@@ -5563,6 +5564,8 @@ export interface EnglishResources {
         plugin_token_no_files: 'A plugin’s data token reaches the datasets it declares, not files.';
         plugin_writes_dataset: 'Written by {{plugin}}: only that plugin writes “{{dataset}}”. Read it through grants and Space sharing.';
         query_analytical_table: '"{{table}}" is an analytical table: query it with POST /api/data/datasets/:id/analytics/query (DuckDB SQL), which reads both kinds of table.';
+        query_busy: 'The data space is busy with other queries. Try again in a moment.';
+        query_canceled: 'The request was canceled, so its query was stopped.';
         query_crashed: 'The query stopped unexpectedly (out of memory?).';
         query_failed: 'The query failed.';
         query_not_allowed: 'Not allowed: data_query may only SELECT from this dataset’s tables (no PRAGMA, ATTACH, writes, or file and extension functions).';

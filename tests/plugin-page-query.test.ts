@@ -210,12 +210,15 @@ it('answers a dataset the plugin doesn’t reach exactly as one that doesn’t e
     expect(unbound.status).toBe(404);
     expect(unbound).toEqual(missing);
     expect(unbound.body.code).toBe('dataspace.dataset_not_found');
-    // A dashboard on it: the same problem as on a dataset that isn't there.
+    // A dashboard on it: its blocks answer `no_access`, as on a dataset that isn't there.
     const board = await query(w.alice, { kind: 'dashboard', definition: dashboard(w.own) });
     const none = await query(w.alice, { kind: 'dashboard', definition: dashboard('no-such-dataset') });
-    expect(board.status).toBe(400);
-    expect(board.body.code).toBe('dashboards.invalid');
-    expect(board).toEqual(none);
+    expect(board.status).toBe(200);
+    expect(Object.values(board.body.blocks as Record<string, { status: string }>).map((b) => b.status)).toEqual([
+        'no_access',
+        'no_access',
+    ]);
+    expect({ ...board, body: { ...board.body, at: 0 } }).toEqual({ ...none, body: { ...none.body, at: 0 } });
     expect(audit(w.f, w.own)).toEqual([]);
 });
 
@@ -316,6 +319,36 @@ it('runs an inline dashboard and a row’s detail, and saves nothing', async () 
         'dashboards.no_detail',
     );
     expect(w.f.workspace.db.prepare('SELECT COUNT(*) AS n FROM dashboards').get()).toEqual({ n: 0 });
+});
+
+it('runs the blocks of other sources when one source’s grant is revoked, and a detail on them', async () => {
+    const w = await chartsWorld();
+    const grant = await w.data.grantPlugin('alice', 'charts', w.own);
+    const base = dashboard(w.bound);
+    const definition = {
+        ...base,
+        sources: { ...base.sources, ledger: { dataset: w.own, table: 'events' } },
+        layout: { rows: [{ blocks: ['kpis', 'by_kind', 'ledger_kpis'] }] },
+        blocks: {
+            ...base.blocks,
+            ledger_kpis: {
+                ...base.blocks.kpis,
+                query: { source: 'ledger', measures: [{ name: 'total', op: 'sum', field: 'amount' }] },
+            },
+        },
+    };
+    const both = await query(w.alice, { kind: 'dashboard', definition });
+    expect(both.status).toBe(200);
+    const statuses = (body: Record<string, unknown>) =>
+        Object.values(body.blocks as Record<string, { status: string }>).map((b) => b.status);
+    expect(statuses(both.body)).toEqual(['ok', 'ok', 'ok']);
+    expect(await w.data.revokePluginGrant('alice', grant.id)).toBe(true);
+    const run = await query(w.alice, { kind: 'dashboard', definition });
+    expect(run.status).toBe(200);
+    expect(statuses(run.body)).toEqual(['ok', 'ok', 'no_access']);
+    const detail = await query(w.alice, { kind: 'detail', definition, block: 'by_kind', row: '["card"]' });
+    expect(detail.status).toBe(200);
+    expect(detail.body.answer).toMatchObject({ status: 'ok' });
 });
 
 it('refuses a body out of shape, and anything but a session', async () => {

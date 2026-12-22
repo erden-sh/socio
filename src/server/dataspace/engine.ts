@@ -899,18 +899,60 @@ export class DatasetEngine {
             }))
             .sort((a, b) => a.name.localeCompare(b.name));
     }
-    tables(path: string): TableInfo[] {
+    /**
+     * The dataset's tables. Row counts scan each table, so they are opt-out
+     * (`counts: false` leaves `rowCount` NaN: unknown); the schema (columns,
+     * indexes, history) is cached by the file's identity and schema version.
+     */
+    tables(path: string, options: { counts?: boolean } = {}): TableInfo[] {
+        const counts = options.counts !== false;
         return this.read(path, (db) =>
-            this.tableNames(db).map((name) => ({
-                name,
-                columns: this.columnsOf(db, name),
-                rowCount: Number(
-                    (db.prepare(`SELECT count(*) AS n FROM ${identifier(name)}`).get() as { n: number }).n,
-                ),
-                indexes: this.indexesOf(db, name),
-                history: this.keepsHistory(db, name),
+            this.schemaOf(db, path).map((table) => ({
+                ...table,
+                columns: table.columns.map((column) => ({ ...column })),
+                indexes: table.indexes?.map((index) => ({ ...index, columns: [...index.columns] })),
+                rowCount: counts ? this.countOf(db, table.name) : Number.NaN,
             })),
         );
+    }
+    private schemas = new Map<string, { ino: number; version: number; tables: TableInfo[] }>();
+    private schemaOf(db: DatabaseSync, path: string): TableInfo[] {
+        const version = Number(
+            (db.prepare('PRAGMA schema_version').get() as { schema_version: number }).schema_version,
+        );
+        const ino = statSync(path).ino;
+        const cached = this.schemas.get(path);
+        if (cached && cached.ino === ino && cached.version === version) {
+            return cached.tables;
+        }
+        const tables: TableInfo[] = this.tableNames(db).map((name) => ({
+            name,
+            columns: this.columnsOf(db, name),
+            rowCount: Number.NaN,
+            indexes: this.indexesOf(db, name),
+            history: this.keepsHistory(db, name),
+        }));
+        this.schemas.delete(path);
+        this.schemas.set(path, { ino, version, tables });
+        while (this.schemas.size > 256) {
+            this.schemas.delete(this.schemas.keys().next().value as string);
+        }
+        return tables;
+    }
+    private countOf(db: DatabaseSync, table: string, upTo?: number) {
+        const name = identifier(table, 'table name');
+        const sql =
+            upTo === undefined
+                ? `SELECT count(*) AS n FROM ${name}`
+                : `SELECT count(*) AS n FROM (SELECT 1 FROM ${name} LIMIT ${Math.trunc(upTo)})`;
+        return Number((db.prepare(sql).get() as { n: number }).n);
+    }
+    /** One table's row count alone: exact, or capped at `upTo`. */
+    rowCount(path: string, table: string, upTo?: number): number {
+        return this.read(path, (db) => {
+            this.requireTable(db, table);
+            return this.countOf(db, table, upTo);
+        });
     }
     /** Its tables of both kinds, as the Data page counts them. */
     tableCount(path: string) {
@@ -2163,7 +2205,7 @@ export class DatasetEngine {
         path: string,
         sql: string,
         params: Array<string | number | boolean | null>,
-        caps: { maxRows: number; maxBytes: number; timeoutMs: number },
+        caps: { maxRows: number; maxBytes: number; timeoutMs: number; signal?: AbortSignal },
     ): Promise<QueryResult> {
         const statement = singleQuery(sql);
         this.existing(path);
@@ -2176,6 +2218,7 @@ export class DatasetEngine {
                 maxBytes: caps.maxBytes,
             },
             caps.timeoutMs,
+            caps.signal,
         );
     }
     /**
@@ -2186,7 +2229,14 @@ export class DatasetEngine {
     async readBatch(
         path: string,
         statements: ReadonlyArray<{ sql: string; params?: Array<string | number | boolean | null> }>,
-        caps: { maxRows: number; maxBytes: number; maxTotalBytes: number; timeoutMs: number; totalTimeoutMs: number },
+        caps: {
+            maxRows: number;
+            maxBytes: number;
+            maxTotalBytes: number;
+            timeoutMs: number;
+            totalTimeoutMs: number;
+            signal?: AbortSignal;
+        },
     ): Promise<QueryResult[]> {
         const checked = statements.map((statement, index) => {
             try {
@@ -2216,6 +2266,7 @@ export class DatasetEngine {
             },
             caps.timeoutMs,
             caps.totalTimeoutMs,
+            caps.signal,
         );
     }
     /**

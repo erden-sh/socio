@@ -18,9 +18,11 @@
 import { createHash, randomBytes } from 'node:crypto';
 
 import { DataError } from '@socio/foundation/dataspace/data-error';
+import { RateLimits } from '@socio/foundation/http/rate-limits';
 import {
     AGENT_DRAFT_LIMITS,
     DASHBOARD_AGENT_CODES,
+    DASHBOARD_PROBLEM_CODES,
     DASHBOARD_ROUTE_CODES,
     type CreateDashboardBody,
     type DashboardDetailBody,
@@ -40,6 +42,7 @@ import {
 } from '@socio/shared/dashboards/api';
 import {
     checkDashboardDefinition,
+    DASHBOARD_LIMITS,
     DASHBOARDS_SCHEMA,
     checkSides,
     readDashboardDefinition,
@@ -73,7 +76,12 @@ import {
 } from '../dataspace/contract.js';
 
 import { columnProblems, type QueryAnswer } from './columns.js';
-import { viaOf, type DashboardRepository, type StoredDashboard } from './domain/repositories.js';
+import {
+    viaOf,
+    type DashboardRepository,
+    type StoredDashboard,
+    type StoredDashboardSummary,
+} from './domain/repositories.js';
 import { DashboardRuns } from './runs.js';
 
 /** A refused request, answered as `{ error, code, … }` with `status`. */
@@ -118,11 +126,12 @@ export interface DashboardsPorts {
 }
 
 /** The person a dashboard is for while it is a draft. */
-const forWhom = (d: StoredDashboard) => d.createdFor ?? d.ownerUserId;
+const forWhom = (d: StoredDashboardSummary) => d.createdFor ?? d.ownerUserId;
 
 export class Dashboards {
     private now: () => number;
     private runs: DashboardRuns;
+    private validations = new RateLimits(DASHBOARD_LIMITS.validationsPerMinute, 60_000);
 
     constructor(private ports: DashboardsPorts) {
         this.now = ports.now ?? (() => Date.now());
@@ -137,7 +146,7 @@ export class Dashboards {
      * personal dashboards and those of Spaces the socio may use in that chat,
      * as its page tools read Spaces (step 13).
      */
-    sees(who: string | DataReader, d: StoredDashboard): boolean {
+    sees(who: string | DataReader, d: StoredDashboardSummary): boolean {
         const reader = readerOf(who);
         const userId = reader.userId;
         const space = d.spaceId;
@@ -158,7 +167,7 @@ export class Dashboards {
         );
     }
 
-    edits(who: string | DataReader, d: StoredDashboard): boolean {
+    edits(who: string | DataReader, d: StoredDashboardSummary): boolean {
         const userId = readerOf(who).userId;
         if (!this.sees(who, d)) {
             return false;
@@ -170,7 +179,7 @@ export class Dashboards {
         return space === null ? d.ownerUserId === userId : this.ports.spaces.editsSpace(userId, space);
     }
 
-    private summary(who: string | DataReader, d: StoredDashboard): DashboardSummary {
+    private summary(who: string | DataReader, d: StoredDashboardSummary): DashboardSummary {
         const canEdit = this.edits(who, d);
         return {
             id: d.id,
@@ -267,6 +276,15 @@ export class Dashboards {
 
     /** `POST /dashboards/validate`: a definition's problems, shape and live fields, for the reader asking. */
     validate(who: string | DataReader, input: unknown): DashboardValidation {
+        // Each check runs every spec of the definition on the event loop: a person asks a few a minute.
+        if (!this.validations.take(readerOf(who).userId)) {
+            throw new DataError(
+                `Too many dashboard checks: at most ${DASHBOARD_LIMITS.validationsPerMinute} a minute. Wait a minute, then try again.`,
+                429,
+                'dataspace.query_rate_limited',
+                { max: DASHBOARD_LIMITS.validationsPerMinute },
+            );
+        }
         const problems = this.problems(who, input);
         return { ok: !problems.length, problems };
     }
@@ -284,7 +302,12 @@ export class Dashboards {
      * Plugin sources aren't checked: this server doesn't read them yet, and
      * their blocks answer `dashboards.source_unavailable` when run.
      */
-    private liveProblems(who: string | DataReader, def: DashboardDefinition): SpecProblem[] {
+    private liveProblems(
+        who: string | DataReader,
+        def: DashboardDefinition,
+        /** An unsaved run: a source the reader can't read isn't a problem; its blocks answer `no_access`. */
+        tolerateUnreadable = false,
+    ): SpecProblem[] {
         const queries: Array<{
             query: SourceQuery;
             path: Array<string | number>;
@@ -306,9 +329,17 @@ export class Dashboards {
 
         const problems: SpecProblem[] = [];
         const unreadable = new Set<string>();
+        // One spec checked once: the same spec from another block or switch value answers from here.
+        // A spec that is refused (a source the reader can't read) is remembered too, and counts to the cap.
+        type Checked = { done: ReturnType<DashboardsPorts['specs']['validate']> } | { failed: unknown };
+        const checkedSpecs = new Map<string, Checked>();
+        let capped = false;
         // Each block query's answer columns, for every parameter value that changes them.
         const answers = new Map<string, QueryAnswer[]>();
         for (const { query, path, own = (p: string) => p, whole } of queries) {
+            if (capped) {
+                break;
+            }
             const source = Object.hasOwn(def.sources, query.source) ? def.sources[query.source] : undefined;
             if (!source || !('dataset' in source)) {
                 continue;
@@ -331,7 +362,24 @@ export class Dashboards {
                     let time: boolean | undefined;
                     // Checked as it runs: a check side without its bucket.
                     for (const spec of runSpecs(whole ? wholeWindow(resolved.spec) : resolved.spec)) {
-                        const checked = this.ports.specs.validate(who, { spec });
+                        const memo = JSON.stringify(spec);
+                        let attempt = checkedSpecs.get(memo);
+                        if (!attempt) {
+                            if (checkedSpecs.size >= DASHBOARD_LIMITS.liveChecks) {
+                                capped = true;
+                                break;
+                            }
+                            try {
+                                attempt = { done: this.ports.specs.validate(who, { spec }) };
+                            } catch (error) {
+                                attempt = { failed: error };
+                            }
+                            checkedSpecs.set(memo, attempt);
+                        }
+                        if ('failed' in attempt) {
+                            throw attempt.failed;
+                        }
+                        const checked = attempt.done;
                         for (const p of checked.problems) {
                             problems.push({ path: own(at + p.path.slice(1)), message: p.message });
                         }
@@ -341,6 +389,9 @@ export class Dashboards {
                         checked.columns?.forEach((c) => columns.add(c));
                         time ??= checked.timeColumn !== undefined;
                     }
+                    if (capped) {
+                        break;
+                    }
                     if (answered) {
                         const key = path.join('.');
                         answers.set(key, [...(answers.get(key) ?? []), { values, columns, time: time === true }]);
@@ -349,7 +400,7 @@ export class Dashboards {
                     if (!(error instanceof DataError && error.status === 404)) {
                         throw error;
                     }
-                    if (!unreadable.has(`${at}`)) {
+                    if (!tolerateUnreadable && !unreadable.has(`${at}`)) {
                         unreadable.add(`${at}`);
                         problems.push({
                             path: own(`${at}.source`),
@@ -358,6 +409,15 @@ export class Dashboards {
                     }
                 }
             }
+        }
+        if (capped) {
+            problems.push({
+                path: '$',
+                code: DASHBOARD_PROBLEM_CODES.checkLimit,
+                params: { max: DASHBOARD_LIMITS.liveChecks },
+                message: `This dashboard needs more than ${DASHBOARD_LIMITS.liveChecks} different queries checked (blocks, tables, checks and switch values together). Remove some blocks, checks or switch values.`,
+            });
+            return uniqueProblems(problems);
         }
         problems.push(...columnProblems(def, answers));
         return uniqueProblems(problems);
@@ -623,16 +683,17 @@ export class Dashboards {
      * would be (`400 dashboards.invalid` with its problems), then run past
      * the result cache with its defaults and `params`. Saves nothing,
      * remembers no parameter values; the same caps and rate as a run.
-     * A plugin's page (step 15) passes `how`: only some blocks, and the
-     * cache unless it asks for a fresh read.
+     * A plugin's page (step 15) passes `how`: only some blocks, the
+     * cache unless it asks for a fresh read, and `unreadable: 'blocks'`: a
+     * source it can't read isn't a problem, its blocks answer `no_access`.
      */
     async preview(
         who: string | DataReader,
         input: unknown,
         params?: DashboardRunBody['params'],
-        how: { blocks?: readonly string[]; fresh?: boolean } = { fresh: true },
+        how: { blocks?: readonly string[]; fresh?: boolean; unreadable?: 'blocks' } = { fresh: true },
     ): Promise<Omit<DashboardRunResponse, 'version'>> {
-        const def = this.inline(who, input);
+        const def = this.inline(who, input, how.unreadable === 'blocks');
         const unknown = (how.blocks ?? []).find((name) => !Object.hasOwn(def.blocks, name));
         if (unknown !== undefined) {
             throw new DashboardError(
@@ -661,20 +722,22 @@ export class Dashboards {
         who: string | DataReader,
         input: unknown,
         body: DashboardDetailBody,
+        unreadable?: 'blocks',
     ): Promise<Omit<DashboardDetailResponse, 'version'>> {
-        const def = this.inline(who, input);
+        const def = this.inline(who, input, unreadable === 'blocks');
         const values = resolveParams(def, undefined, body.params);
         const ctx = { workspaceTimeZone: this.ports.workspaceTimeZone() };
         return { schema: DASHBOARDS_SCHEMA, answer: await this.rowDetail(who, def, values, ctx, body) };
     }
 
     /** An unsaved definition checked as a save would check it, as the reader reads its sources. */
-    private inline(who: string | DataReader, input: unknown) {
+    private inline(who: string | DataReader, input: unknown, tolerateUnreadable: boolean) {
         const checked = checkDashboardDefinition(input);
         if (!checked.ok) {
             throw invalid(checked.problems);
         }
-        const live = this.liveProblems(who, checked.definition);
+        // Save-time authorization stays strict; a plugin's page asks for an unreadable source to fail only its own blocks.
+        const live = this.liveProblems(who, checked.definition, tolerateUnreadable);
         if (live.length) {
             throw invalid(live);
         }

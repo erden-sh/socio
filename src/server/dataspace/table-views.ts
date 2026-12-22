@@ -38,6 +38,7 @@
  *   edit. A calendar reads the rows of one range (`range`, dates in the
  *   viewer's zone, as filters read them) whose dates meet it.
  */
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 
 import { DataError } from '@socio/foundation/dataspace/data-error';
@@ -125,6 +126,12 @@ import type { CellEdit, CellEditOutcome, RowCreate, RowCreateOutcome, RowRef, St
 import { identifier } from './sql.js';
 import { checkWriteCell, exportCell, sameCell, type WriteRefs } from './view-writes.js';
 
+/**
+ * The signal of the request that is reading: a route runs a view read in
+ * it, so a read whose request was abandoned stops its query.
+ */
+export const readAbort = new AsyncLocalStorage<AbortSignal>();
+
 /** A stored view's new id. */
 export const newViewId = () => `v_${randomBytes(12).toString('base64url')}`;
 
@@ -147,8 +154,18 @@ export interface ViewTable {
 export interface TableViewSources {
     /** The table, through `DataSpace.readable` (the data space's own 404 otherwise). */
     table(userId: string, datasetId: string, table: string): ViewTable;
+    /** The table's rows, counted up to `upTo` (one table's scan, bounded). */
+    rowCount(datasetId: string, table: string, upTo: number): number;
     /** The data space's read-only query as the person, capped at `maxRows` (and its own caps). */
-    query(userId: string, datasetId: string, sql: string, params: SqlParam[], maxRows: number): Promise<QueryResult>;
+    query(
+        userId: string,
+        datasetId: string,
+        sql: string,
+        params: SqlParam[],
+        maxRows: number,
+        /** `signal`: stops the query when the request is abandoned. `free`: not charged to the person's query budget (an export's later pages). */
+        options?: { signal?: AbortSignal; free?: boolean },
+    ): Promise<QueryResult>;
     /** Some live rows' stamps by wire key, and the sync token they were read at. */
     stamps(
         datasetId: string,
@@ -828,7 +845,9 @@ export class TableViews {
             // The key values' types last: an integer past 2^53 reads back as text.
             const types = keyCols.map((k) => `typeof(${identifier(k, 'column')})`);
             const sql = `SELECT ${[...keySelect, ...columns.map((c) => identifier(c, 'column')), ...types].join(', ')} FROM ${identifier(t.table.name, 'table')} WHERE ${where.join(' OR ')}`;
-            const result = await this.sources.query(userId, t.dataset.id, sql, params, VIEW_READ_LIMITS.lookupKeys);
+            const result = await this.sources.query(userId, t.dataset.id, sql, params, VIEW_READ_LIMITS.lookupKeys, {
+                signal: readAbort.getStore(),
+            });
             if (result.truncated) {
                 if (part.length === 1) {
                     throw new DataError(
@@ -1104,8 +1123,14 @@ export class TableViews {
             `view ${read.view.id}; ${rows} row(s)`,
         );
         const encoder = new TextEncoder();
+        // The stream's pulls run outside the request's context: keep its signal.
+        const abort = readAbort.getStore();
         let started = false;
         let sent = 0;
+        // An export spends one query of the person's budget, on its first page: its
+        // pages follow one another as the reader takes them, and a large one would
+        // otherwise spend the whole minute.
+        let pages = 0;
         const body = new ReadableStream<Uint8Array>({
             pull: async (controller) => {
                 try {
@@ -1115,7 +1140,9 @@ export class TableViews {
                         controller.enqueue(encoder.encode(`﻿${csvRow(shown.map((f) => f.label))}\r\n`));
                         return;
                     }
-                    const page = await this.page(read, EXPORT_PAGE_ROWS, false);
+                    const page = await (abort
+                        ? readAbort.run(abort, () => this.page(read, EXPORT_PAGE_ROWS, false, { free: pages++ > 0 }))
+                        : this.page(read, EXPORT_PAGE_ROWS, false, { free: pages++ > 0 }));
                     sent += page.rows.length;
                     if (sent > limit) {
                         // Rows added since the count: an export cut here would read as whole.
@@ -2176,7 +2203,7 @@ export class TableViews {
         read: Read,
         limit: number,
         keysOnly: boolean,
-        extra: { within?: FilterNode; skip?: FilterNode } = {},
+        extra: { within?: FilterNode; skip?: FilterNode; free?: boolean } = {},
     ) {
         const { t, effective, userId } = read;
         const within =
@@ -2211,7 +2238,10 @@ export class TableViews {
             throw stale();
         }
         const compiled = compile(read.after);
-        const result = await this.sources.query(userId, t.dataset.id, compiled.sql, compiled.params, limit + 1);
+        const result = await this.sources.query(userId, t.dataset.id, compiled.sql, compiled.params, limit + 1, {
+            signal: readAbort.getStore(),
+            free: extra.free === true,
+        });
         const plan = compiled.plan;
         const keyCount = Math.max(plan.keys.length, 1);
         const fields = keysOnly ? [] : plan.fields;
@@ -2357,6 +2387,17 @@ export class TableViews {
     }
 
     /**
+     * The table's row count, capped just past `VIEW_READ_LIMITS.countRows`
+     * (the schema lookup doesn't count rows: it would scan every table).
+     */
+    private rowsUpTo(read: Read): number {
+        const known = read.t.table.rowCount;
+        return Number.isNaN(known)
+            ? this.sources.rowCount(read.t.dataset.id, read.t.table.name, VIEW_READ_LIMITS.countRows + 1)
+            : known;
+    }
+
+    /**
      * A first page's `total`, the rows its filter matches, when it is cheap
      * (`ViewRowsPage.total`): the page holds them all, the view has no
      * filter (the table's row count, already read), a `count` total gives
@@ -2378,14 +2419,15 @@ export class TableViews {
             return page.rows.length;
         }
         if (query.filter === undefined) {
-            return read.t.table.rowCount;
+            const rows = this.rowsUpTo(read);
+            return rows > VIEW_READ_LIMITS.countRows ? undefined : rows;
         }
         const counted = read.effective.totals.find(([, op]) => op === 'count');
         const value = counted && totals?.[counted[0]];
         if (typeof value === 'number') {
             return value;
         }
-        if (read.t.table.rowCount > VIEW_READ_LIMITS.countRows) {
+        if (this.rowsUpTo(read) > VIEW_READ_LIMITS.countRows) {
             return undefined;
         }
         const name = freeName('n', query);
