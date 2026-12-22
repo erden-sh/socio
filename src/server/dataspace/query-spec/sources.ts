@@ -42,31 +42,46 @@ const summary = (dataset: DatasetView, userId: string): DataSourceSummary => ({
 
 /** The datasets the reader reads, by name. */
 export function readerSources(sources: ReaderSources, reader: DataReader): DataSourceSummary[] {
-    const datasets =
-        reader.kind === 'dot'
-            ? sources.list(reader).flatMap(({ id }) => {
-                  try {
-                      return [readerDetail(sources, reader, id).dataset];
-                  } catch {
-                      // A dataset the socio reaches but the person can't read.
-                      return [];
-                  }
-              })
-            : sources.datasetsFor(reader.userId).filter(({ id }) => {
-                  if (reader.plugin === undefined) {
-                      return true;
-                  }
-                  try {
-                      readerDetail(sources, reader, id);
-                      return true;
-                  } catch {
-                      // A dataset the person reads but the plugin doesn't reach.
-                      return false;
-                  }
-              });
-    return datasets
+    return readerDatasets(sources, reader)
         .map((dataset) => summary(dataset, reader.userId))
         .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+}
+
+/**
+ * Whether a socio reads nothing but its own scratch dataset (CB-645):
+ * another socio's scratch dataset granted to it counts as another dataset.
+ */
+export function ownScratchOnly(sources: ReaderSources, reader: DataReader): boolean {
+    return (
+        reader.kind === 'dot' &&
+        readerDatasets(sources, reader).every(
+            (dataset) => dataset.kind === 'scratch' && dataset.scratchForDotId === reader.dotId,
+        )
+    );
+}
+
+function readerDatasets(sources: ReaderSources, reader: DataReader): DatasetView[] {
+    return reader.kind === 'dot'
+        ? sources.list(reader).flatMap(({ id }) => {
+              try {
+                  return [readerDetail(sources, reader, id).dataset];
+              } catch {
+                  // A dataset the socio reaches but the person can't read.
+                  return [];
+              }
+          })
+        : sources.datasetsFor(reader.userId).filter(({ id }) => {
+              if (reader.plugin === undefined) {
+                  return true;
+              }
+              try {
+                  readerDetail(sources, reader, id);
+                  return true;
+              } catch {
+                  // A dataset the person reads but the plugin doesn't reach.
+                  return false;
+              }
+          });
 }
 
 /** One dataset's tables, columns, kinds and settings as the reader reads them. Throws the data space's 404. */

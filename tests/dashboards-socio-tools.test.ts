@@ -86,7 +86,16 @@ async function fixture(flags: Record<string, boolean> = { dashboards: true, 'dat
     }>;
     const call = (name: string, input: Record<string, unknown> = {}) =>
         tools.find((tool) => tool.name === name)!.execute(input);
-    return { platform, tools, call, dataset, dashboards: dashboardsService(context), spaceId: dot.spaceId! };
+    return {
+        platform,
+        workspace,
+        dot,
+        tools,
+        call,
+        dataset,
+        dashboards: dashboardsService(context),
+        spaceId: dot.spaceId!,
+    };
 }
 
 it('offers the data tools only while the dashboards flag is on, the view tools only with dataset views too, and lists them as a capability', async () => {
@@ -169,11 +178,24 @@ it('reads for the turn’s person only within the socio’s grants and the chat�
 it('tells a socio with only its scratch dataset how others reach it, and names sources by id (CB-645)', async () => {
     const f = await fixture();
     const alone = await f.call('list_data_sources');
-    expect((alone.sources as Array<{ owner: string }>).every((s) => s.owner === 'socio')).toBe(true);
+    const [own] = alone.sources as Array<{ id: string; owner: string }>;
+    expect(alone.sources).toEqual([expect.objectContaining({ owner: 'socio' })]);
     expect(alone.hint).toMatch(/grants it to you/);
     expect(alone.hint).toMatch(/data_request_access/);
     expect(alone.hint).toMatch(/plugin’s dataset .* needs an admin’s grant/);
     expect(alone.hint).toMatch(/by its id from this list, not its name/);
+
+    // Another socio's scratch dataset granted to this one is another dataset: no hint.
+    const other = f.workspace.createDot(f.dot.spaceId, 'Other', '', false, false);
+    const theirs = f.platform.data.scratch('alice', other.id)!;
+    const grant = f.platform.data.setGrant('alice', { dotId: f.dot.id, datasetId: theirs.id, access: 'read' });
+    const both = await f.call('list_data_sources');
+    expect((both.sources as Array<{ id: string; owner: string }>).map((s) => `${s.owner}:${s.id}`).sort()).toEqual(
+        [`socio:${own!.id}`, `socio:${theirs.id}`].sort(),
+    );
+    expect(both).not.toHaveProperty('hint');
+    await f.platform.data.revokeGrant('alice', grant.id);
+    expect(await f.call('list_data_sources')).toHaveProperty('hint');
 
     const granted = await f.dataset('Acme sales', true);
     const listed = await f.call('list_data_sources');

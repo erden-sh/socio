@@ -309,8 +309,8 @@ export function dataReads({ specs, dashboards }: { specs: DataSpecsShape; dashbo
         listSources: (reader: DataReader) =>
             guarded(() => {
                 const sources = specs.sources(reader);
-                // A socio with nothing but its scratch dataset (CB-645): say how others reach it.
-                const onlyScratch = reader.kind === 'dot' && sources.every((source) => source.owner === 'socio');
+                // A socio with nothing but its own scratch dataset (CB-645): say how others reach it.
+                const onlyScratch = specs.ownScratchOnly(reader);
                 return { sources, ...(onlyScratch ? { hint: SCRATCH_ONLY_HINT } : {}), untrusted: DATA_UNTRUSTED };
             }),
         describeSource: (reader: DataReader, source: string) =>
