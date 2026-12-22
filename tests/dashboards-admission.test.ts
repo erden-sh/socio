@@ -184,3 +184,50 @@ it('counts the specs of an unreadable source to the cap, and checks each once', 
     expect(f.counts.validate).toBe(2);
     expect(small.problems.map((p) => p.message).join()).toContain('can’t read the source');
 });
+
+/** `tables` tables, each grouped by its own segment of `rules` rules and opening to a detail: probes are checks too. */
+const segmented = (dataset: string, tables: number, rules: number, choices: number) => ({
+    ...wide(dataset, 1, choices),
+    layout: { rows: Array.from({ length: tables }, (_, i) => ({ blocks: [`t${i}`] })) },
+    blocks: Object.fromEntries(
+        Array.from({ length: tables }, (_, i) => [
+            `t${i}`,
+            {
+                type: 'table',
+                title: `Table ${i}`,
+                query: {
+                    source: 'payments',
+                    filter: { field: 'kind', op: 'is', value: { $param: 'kind' } },
+                    groupBy: [{ segment: `s${i}` }],
+                    segments: {
+                        name: `s${i}`,
+                        rules: Array.from({ length: rules }, (_, r) => ({
+                            label: `R${r}`,
+                            when: { field: 'amount', op: 'gt', value: r + i * 100 },
+                        })),
+                        other: 'Rest',
+                    },
+                    measures: [{ name: 'total', op: 'sum', field: 'amount' }],
+                },
+                label: { column: `s${i}`, label: 'Size' },
+                columns: [{ column: 'total', label: 'Total' }],
+                detail: { query: { source: 'payments', groupBy: [{ field: 'id' }] } },
+            },
+        ]),
+    ),
+});
+
+it('counts the probes of table details to the cap: segment rules and switches together', async () => {
+    const f = await fixture();
+    // Five tables of 50 rules: the rules alone are 250 distinct checks.
+    const answer = f.service.validate('alice', segmented(f.dataset, 5, 50, 2));
+    expect(answer.ok).toBe(false);
+    expect(answer.problems).toContainEqual(
+        expect.objectContaining({ code: 'dashboards.check_limit', params: { max: DASHBOARD_LIMITS.liveChecks } }),
+    );
+    expect(f.counts.validate).toBeLessThanOrEqual(DASHBOARD_LIMITS.liveChecks);
+    // Inside the cap, every probe is checked once, however many switch values repeat it.
+    f.counts.validate = 0;
+    expect(f.service.validate('alice', segmented(f.dataset, 2, 10, 4))).toEqual({ ok: true, problems: [] });
+    expect(f.counts.validate).toBeLessThanOrEqual(DASHBOARD_LIMITS.liveChecks);
+});
