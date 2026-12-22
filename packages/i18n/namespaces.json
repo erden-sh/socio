@@ -703,6 +703,10 @@
         "label": "Extensions · Extensions page",
         "where": "The admin-only Extensions page: the catalog of extensions to install, one list with its search, an extension's details with its permissions and Install or Manage, and the Installed tab listing what is installed."
     },
+    "plugins.config": {
+        "label": "Extensions · Setting checks",
+        "where": "The error under one of an extension's settings on its admin page when a value doesn't fit, such as a missing required value or a number out of range. The same words follow a setting's name when a save is refused, and in the Extensions page's warning when a setting's default doesn't fit."
+    },
     "plugins.dialogs": {
         "label": "Extensions · Update and uninstall dialogs",
         "where": "Dialogs on an extension's admin page: the review of an update, listing in plain words what the new version may do that the installed one can't, and uninstalling an extension after typing its name."

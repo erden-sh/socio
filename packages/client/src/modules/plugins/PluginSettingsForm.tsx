@@ -2,13 +2,13 @@ import { Redo2, Undo2 } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 
 import { Trans, useTranslation } from '@socio/i18n/react';
-import { configErrors, configType, type PluginConfigField } from '@socio/shared/plugins/plugin-config';
+import { configErrors, configProblems, configType, type PluginConfigField } from '@socio/shared/plugins/plugin-config';
 
 import { nativeSelect } from '../../components/form-fields';
-import { useErrorText } from '../../i18n/error-text';
 import { SaveError, SaveStatusNote, type SaveStatus } from '../settings/autosave';
 
 import type { InstalledRow } from './plugin-rows';
+import { useSettingProblemText, useSettingsErrorText } from './setting-problems';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -123,7 +123,8 @@ export function PluginSettingsForm({
     // The latest t, for callbacks and effects that shouldn't run again when the language changes.
     const latestT = useRef(t);
     latestT.current = t;
-    const errorText = useErrorText(['plugins']);
+    const errorText = useSettingsErrorText();
+    const problemText = useSettingProblemText();
     const fields = plugin.configFields ?? {};
     const derived = plugin.configDerived ?? {};
     const initial = plugin.config ?? {};
@@ -357,7 +358,7 @@ export function PluginSettingsForm({
         return () => window.removeEventListener('pagehide', onHide);
     }, []);
 
-    const errors = configErrors(fields, storedConfig(values), derived);
+    const problems = configProblems(fields, storedConfig(values), derived);
     const canUndo = history.index > 0;
     const canRedo = history.index < history.entries.length - 1;
     return (
@@ -413,7 +414,11 @@ export function PluginSettingsForm({
                     derived={Object.hasOwn(derived, key) ? derived[key] : undefined}
                     value={values[key] ?? ''}
                     disabled={stepping > 0}
-                    error={touched.has(key) ? errors[key] : undefined}
+                    error={
+                        touched.has(key) && problems[key]
+                            ? (problemText(problems[key]) ?? problems[key].message)
+                            : undefined
+                    }
                     onChange={(value) => edit(key, value)}
                     onBlur={() => {
                         setTouched((current) => new Set(current).add(key));

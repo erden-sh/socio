@@ -15,6 +15,8 @@ import { OPEN_ANY_HTTPS_SCOPE, type PluginHostAccess } from '@socio/shared/plugi
 
 import { useErrorText } from '../../i18n/error-text';
 
+import type { CatalogSettingProblemRow } from './setting-problems';
+
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -186,6 +188,8 @@ export interface CatalogProblemRow {
     minSocio?: string;
     /** The server's words, in English. */
     reason: string;
+    /** `invalid` for one of its settings: that setting's problem by code, for the page to translate. */
+    setting?: CatalogSettingProblemRow;
 }
 
 export interface PluginList {
