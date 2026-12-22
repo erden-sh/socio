@@ -86,11 +86,17 @@ it('reaches a linked person only while the bot is online, and says why not', asy
     expect(f.notify).toMatchObject({ id: 'telegram', label: 'Telegram' });
     // Not linked.
     expect(await f.notify.targets('alice')).toEqual([]);
-    expect(await f.notify.note!('alice')).toBe('Link your Telegram account first (Settings → Telegram).');
+    expect(await f.notify.note!('alice')).toEqual({
+        code: 'telegram.not_linked',
+        text: 'Link your Telegram account first (Settings → Telegram).',
+    });
     // Linked, but the bot isn't online yet.
     expect((await f.link('alice', ALICE_TG, 'alice_tg')).ok).toBe(true);
     expect(await f.notify.targets('alice')).toEqual([]);
-    expect(await f.notify.note!('alice')).toBe('Telegram is not connected right now.');
+    expect(await f.notify.note!('alice')).toEqual({
+        code: 'telegram.offline',
+        text: 'Telegram is not connected right now.',
+    });
     await f.channel.start();
     expect(f.channel.status).toBe('online');
     const linkedAt = (await f.workspace.telegram.linkFor('alice'))!.linkedAt;
@@ -98,10 +104,12 @@ it('reaches a linked person only while the bot is online, and says why not', asy
         { id: String(ALICE_TG), label: '@alice_tg', createdAt: linkedAt },
     ]);
     expect(await f.notify.note!('alice')).toBeUndefined();
-    // No username: the channel's name.
+    // No username: the channel's name, with its code for the client's words.
     f.workspace.recordUser({ id: 'bob', name: 'Bob', role: 'member' });
     await f.link('bob', 5151);
-    expect(await f.notify.targets('bob')).toMatchObject([{ id: '5151', label: 'Telegram' }]);
+    expect(await f.notify.targets('bob')).toMatchObject([
+        { id: '5151', label: 'Telegram', labelCode: 'telegram.unnamed' },
+    ]);
 });
 
 it('sends the title, body and link as a direct message, without logging it', async () => {
@@ -228,6 +236,7 @@ it('registers the channel with the platform, even without Telegram, until it sto
         enabled: false,
         targets: [],
         note: 'Link your Telegram account first (Settings → Telegram).',
+        noteCode: 'telegram.not_linked',
     });
     await platform.stop();
     expect(await telegramView()).toBeUndefined();
