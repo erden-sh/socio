@@ -387,7 +387,7 @@ it('tells the frame which embeds may query: the launcher entry’s `query` (step
 });
 
 it('answers as absent while the dashboards flag is off', async () => {
-    const w = await chartsWorld({});
+    const w = await chartsWorld({ dashboards: false });
     const answer = await query(w.alice, spec(w.bound));
     expect([answer.status, answer.body.code]).toEqual([404, 'flags.unavailable']);
 });
@@ -593,7 +593,7 @@ it('shares a dataset from its page with a plugin the person may use, and only th
 });
 
 it('answers the sharing routes as absent while the dashboards flag is off', async () => {
-    const w = await chartsWorld({});
+    const w = await chartsWorld({ dashboards: false });
     for (const [method, sub] of [
         ['GET', ''],
         ['PUT', '/charts'],
@@ -637,7 +637,7 @@ it('lists for a page’s picker exactly the datasets the person may share with t
 });
 
 it('answers the picker’s list as absent while the dashboards flag is off', async () => {
-    const w = await chartsWorld({});
+    const w = await chartsWorld({ dashboards: false });
     const answer = await w.alice('/data/plugins/charts/shareable-datasets');
     expect([answer.status, answer.body.code]).toEqual([404, 'flags.unavailable']);
 });

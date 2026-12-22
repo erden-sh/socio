@@ -161,7 +161,7 @@ it("offers a member's run only content tools, never admin-only operations", asyn
     expect(names.length).toBeGreaterThan(0);
     for (const name of names) {
         expect(name, name).toMatch(
-            /^(computer_(?!human_)[a-z_]+|[a-z_]*space[a-z_]*|[a-z_]*page[a-z_]*|search_web|read_public_page|request_capability|http_get|http_json|capabilities|recall|format_chart|notify_user|propose_memory|search_episodes|end_skill|insert_dataset_view|unfurl_link|unfurl_recursive|list_links|backlinks|(attachments|data|files|goal|job|schedule)_[a-z_]+)$/,
+            /^(computer_(?!human_)[a-z_]+|[a-z_]*space[a-z_]*|[a-z_]*page[a-z_]*|search_web|read_public_page|request_capability|http_get|http_json|capabilities|recall|format_chart|notify_user|propose_memory|search_episodes|end_skill|insert_dataset_view|list_data_sources|describe_source|preview_query|(list|read|validate|preview|create|update)_(dashboards?|views?)|unfurl_link|unfurl_recursive|list_links|backlinks|(attachments|data|files|goal|job|schedule)_[a-z_]+)$/,
         );
     }
     // create_space is a member's too since CB-271: a private Space for
