@@ -2,9 +2,10 @@ import { useContext, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 
 import { useTranslation } from '@socio/i18n/react';
-import type { DataSpaceState } from '@socio/shared/data-types';
+import type { DataSpaceState, DatasetView, GrantView } from '@socio/shared/data-types';
 import { MODULE_IDS } from '@socio/shared/modules';
 
+import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 import { CurrentUser } from '../../shell/current-user';
 import { useShell } from '../../shell/shell-context';
@@ -31,7 +32,13 @@ export function AskSocio() {
     const userId = useContext(CurrentUser)?.id;
     const socios = workspace.dots.filter((dot) => !dot.archivedAt);
     const [chosenId, setSocioId] = useState<string>();
-    const [datasets, setDatasets] = useState<Array<{ id: string; name: string }>>([]);
+    const [datasets, setDatasets] = useState<DatasetView[]>([]);
+    const [grants, setGrants] = useState<GrantView[]>([]);
+    const [giving, setGiving] = useState(false);
+    // The socio and dataset access was just given for, to confirm it.
+    const [given, setGiven] = useState<string>();
+    const [failed, setFailed] = useState<string>();
+    const message = useErrorText(['dataspace', 'common']);
     const [datasetId, setDatasetId] = useState(NONE);
     // Set once the person types: a later pick of a dataset no longer rewrites the text.
     const [typed, setTyped] = useState<string>();
@@ -39,7 +46,12 @@ export function AskSocio() {
     useEffect(() => {
         let live = true;
         api<DataSpaceState>('/data?files=false').then(
-            (state) => live && setDatasets(state.datasets.map(({ id, name }) => ({ id, name }))),
+            (state) => {
+                if (live) {
+                    setDatasets(state.datasets);
+                    setGrants(state.grants);
+                }
+            },
             () => {},
         );
         return () => {
@@ -54,6 +66,31 @@ export function AskSocio() {
     const socio =
         socios.find((dot) => dot.id === chosenId) ?? socios.find((dot) => dot.id === homeDot?.id) ?? socios[0];
     const socioId = socio?.id ?? '';
+    // A socio reads a dataset it was given (or its own scratch dataset). Others it has to ask for in the chat.
+    const reaches =
+        !dataset ||
+        !socio ||
+        dataset.scratchForDotId === socio.id ||
+        grants.some((grant) => grant.dotId === socio.id && grant.datasetId === dataset.id);
+    const canGive = dataset?.access === 'owner';
+
+    const give = async () => {
+        if (!dataset || !socio) {
+            return;
+        }
+        setGiving(true);
+        setFailed(undefined);
+        try {
+            await api('/data/grants', 'PUT', { dotId: socio.id, datasetId: dataset.id, access: 'read' });
+            const state = await api<DataSpaceState>('/data?files=false');
+            setGrants(state.grants);
+            setGiven(`${socio.id}:${dataset.id}`);
+        } catch (e) {
+            setFailed(message(e, t('dashboards:ask.give', { socio: socio.name })));
+        } finally {
+            setGiving(false);
+        }
+    };
 
     const ask = () => {
         if (!socio) {
@@ -93,6 +130,30 @@ export function AskSocio() {
                             </SelectContent>
                         </Select>
                     </label>
+                )}
+                {dataset && socio && !reaches && (
+                    <div className="grid gap-2 text-sm" data-slot="dashboard-ask-reach" role="status">
+                        <p>{t('dashboards:ask.no-reach', { socio: socio.name, dataset: dataset.name })}</p>
+                        {canGive ? (
+                            <div>
+                                <Button variant="outline" size="sm" disabled={giving} onClick={() => void give()}>
+                                    {giving
+                                        ? t('dashboards:ask.giving')
+                                        : t('dashboards:ask.give', { socio: socio.name })}
+                                </Button>
+                            </div>
+                        ) : (
+                            <p className="text-muted-foreground">
+                                {t('dashboards:ask.ask-owner', { socio: socio.name })}
+                            </p>
+                        )}
+                        {failed && <p className="text-destructive">{failed}</p>}
+                    </div>
+                )}
+                {dataset && socio && reaches && given === `${socio.id}:${dataset.id}` && (
+                    <p className="text-sm text-muted-foreground" data-slot="dashboard-ask-given" role="status">
+                        {t('dashboards:ask.given', { socio: socio.name, dataset: dataset.name })}
+                    </p>
                 )}
                 <label className="grid gap-1">
                     <span className="text-xs text-muted-foreground">{t('dashboards:ask.request')}</span>

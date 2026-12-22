@@ -32,14 +32,26 @@ const shell = {
 
 let host: HTMLDivElement;
 let root: Root;
-let datasets: Array<{ id: string; name: string }>;
+let datasets: Array<{ id: string; name: string; access?: string; scratchForDotId?: string | null }>;
+let grants: Array<{ id: string; dotId: string; datasetId: string | null; access: string }>;
+let puts: unknown[];
 
 beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
     Element.prototype.scrollIntoView ??= () => {};
     Element.prototype.hasPointerCapture ??= () => false;
-    datasets = [{ id: 'ds1', name: 'Acme sales' }];
-    vi.stubGlobal('fetch', async () => Response.json({ datasets, grants: [], usage: {} }));
+    datasets = [{ id: 'ds1', name: 'Acme sales', access: 'owner' }];
+    grants = [{ id: 'g1', dotId: 'd-ada', datasetId: 'ds1', access: 'read' }];
+    puts = [];
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+        if (String(url).endsWith('/data/grants') && init?.method === 'PUT') {
+            const body = JSON.parse(String(init.body)) as { dotId: string; datasetId: string; access: string };
+            puts.push(body);
+            grants = [...grants, { id: `g${grants.length + 1}`, ...body }];
+            return Response.json({ ok: true });
+        }
+        return Response.json({ datasets, grants, usage: {} });
+    });
     host = document.createElement('div');
     document.body.append(host);
     root = createRoot(host);
@@ -173,4 +185,38 @@ it('falls back to the home socio when the chosen one is archived', async () => {
     expect(main().disabled).toBe(false);
     await act(async () => main().click());
     await until(() => router.state.location.pathname === '/dots/d-ada/new', 'the new chat');
+});
+
+const reach = () => document.querySelector('[data-slot="dashboard-ask-reach"]');
+
+it("says when the chosen socio can't read the dataset, and gives it read access", async () => {
+    open();
+    await until(() => !!document.querySelector('[data-slot="dashboard-ask-dataset"]'), 'the dataset picker');
+    await pick('dashboard-ask-dataset', 'Acme sales');
+    await until(() => text().value === 'Build me a dashboard of Acme sales: ', 'the prefilled text');
+    expect(reach()).toBeNull();
+    await pick('dashboard-ask-socio', 'Bob');
+    await until(() => !!reach(), 'the access note');
+    expect(reach()!.textContent).toContain('Bob can’t read Acme sales yet.');
+    const give = [...reach()!.querySelectorAll('button')].find((b) => b.textContent === 'Give Bob read access')!;
+    await act(async () => give.click());
+    await until(() => !reach(), 'the note to go');
+    expect(puts).toEqual([{ dotId: 'd-bob', datasetId: 'ds1', access: 'read' }]);
+    expect(document.querySelector('[data-slot="dashboard-ask-given"]')!.textContent).toBe(
+        'Bob can now read Acme sales.',
+    );
+    await pick('dashboard-ask-socio', 'Ada');
+    await until(() => !document.querySelector('[data-slot="dashboard-ask-given"]'), 'the confirmation to go');
+});
+
+it("tells a person who can't give access that the socio will ask", async () => {
+    datasets = [{ id: 'ds1', name: 'Acme sales', access: 'read' }];
+    grants = [];
+    open();
+    await until(() => !!document.querySelector('[data-slot="dashboard-ask-dataset"]'), 'the dataset picker');
+    await pick('dashboard-ask-dataset', 'Acme sales');
+    await until(() => !!reach(), 'the access note');
+    expect(reach()!.querySelector('button')).toBeNull();
+    expect(reach()!.textContent).toContain('Ada will ask for it in the chat.');
+    expect(main().disabled).toBe(false);
 });

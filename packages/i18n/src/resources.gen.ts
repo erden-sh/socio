@@ -3971,6 +3971,11 @@ export interface EnglishResources {
             socio: 'Socio';
             prompt: 'Build me a dashboard: ';
             'prompt-dataset': 'Build me a dashboard of {{dataset}}: ';
+            'no-reach': '{{socio}} can’t read {{dataset}} yet.';
+            give: 'Give {{socio}} read access';
+            giving: 'Giving access…';
+            given: '{{socio}} can now read {{dataset}}.';
+            'ask-owner': 'Only the dataset’s owner or an admin can give access. {{socio}} will ask for it in the chat.';
             submit: 'Ask a socio';
             advanced: 'Advanced: write the definition';
         };
