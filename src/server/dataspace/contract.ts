@@ -65,6 +65,10 @@ import type { User } from '@socio/shared/types';
 import type { ApprovalOutcome } from '../approvals/contract.js';
 import type { LocalMigrationResult, ResealResult } from '../storage/contract.js';
 
+import type { ExactGroup } from './query-spec/compile.js';
+
+export type { ExactGroup };
+
 // ── Limits and settings ──────────────────────────────────────────────────
 
 export { DEFAULT_DATA_LIMITS, type DataLimits } from '@socio/shared/dataspace/limits';
@@ -984,7 +988,7 @@ export interface DataSpecsShape {
         body: SpecRunBody,
         surface: DataQueryRun['surface'],
         at?: number,
-        exact?: ReadonlyArray<{ field: string; value: string | number | boolean | null }>,
+        exact?: ReadonlyArray<ExactGroup>,
     ): Promise<SpecResult | { ok: false; problems: SpecProblem[] }>;
 }
 

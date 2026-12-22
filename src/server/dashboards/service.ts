@@ -74,7 +74,7 @@ import {
 
 import { columnProblems, type QueryAnswer } from './columns.js';
 import { viaOf, type DashboardRepository, type StoredDashboard } from './domain/repositories.js';
-import { DashboardRuns } from './runs.js';
+import { DashboardRuns, detailProbe, detailProblems } from './runs.js';
 
 /** A refused request, answered as `{ error, code, … }` with `status`. */
 export class DashboardError extends Error {
@@ -360,7 +360,67 @@ export class Dashboards {
             }
         }
         problems.push(...columnProblems(def, answers));
+        problems.push(...this.detailProblems(who, def));
         return uniqueProblems(problems);
+    }
+
+    /**
+     * A table's detail must open for every row its table can show: the
+     * two queries (for every value their switches take) are held to what a
+     * row's groups can narrow (`detailProblems`), and the detail's table
+     * to having the grouped fields (`detailProbe`). A definition that
+     * saves never answers `dashboards.no_detail` for its own rows.
+     */
+    private detailProblems(who: string | DataReader, def: DashboardDefinition): SpecProblem[] {
+        const problems: SpecProblem[] = [];
+        for (const [name, block] of Object.entries(def.blocks)) {
+            if (block.type !== 'table' || !block.detail || !('source' in block.query)) {
+                continue;
+            }
+            const parentQuery = block.query as SourceQuery;
+            const detailQuery = block.detail.query as SourceQuery;
+            const bothDatasets = [parentQuery, detailQuery].every((q) => {
+                const source = Object.hasOwn(def.sources, q.source) ? def.sources[q.source] : undefined;
+                return !!source && 'dataset' in source;
+            });
+            if (!bothDatasets) {
+                continue;
+            }
+            const at = specPath(['blocks', name, 'detail', 'query']);
+            const { combos } = queryCombos(def, {
+                source: parentQuery.source,
+                parent: parentQuery,
+                detail: detailQuery,
+            });
+            for (const values of combos) {
+                const parent = resolveBlockQuery(def, parentQuery, values, undefined);
+                const detail = resolveBlockQuery(def, detailQuery, values, undefined);
+                // Their own problems are reported with their queries.
+                if (!parent.ok || !detail.ok) {
+                    continue;
+                }
+                const found = detailProblems(parent.spec, detail.spec);
+                problems.push(...found.map((message) => ({ path: at, message })));
+                if (found.length) {
+                    continue;
+                }
+                try {
+                    const checked = this.ports.specs.validate(who, { spec: detailProbe(parent.spec, detail.spec) });
+                    for (const p of checked.problems) {
+                        problems.push({
+                            path: at,
+                            message: `The detail can't be narrowed to a row of the table: ${p.message}`,
+                        });
+                    }
+                } catch (error) {
+                    // A source they can't read is reported with its query.
+                    if (!(error instanceof DataError && error.status === 404)) {
+                        throw error;
+                    }
+                }
+            }
+        }
+        return problems;
     }
 
     // Writes -------------------------------------------------------------------

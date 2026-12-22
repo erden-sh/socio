@@ -170,7 +170,7 @@ it('runs only the asked blocks, the blocks they read and the checks they show', 
     expect(needed(def, ['note'])).toEqual({ blocks: new Set(['note', 'kpis']), checks: new Set(['matches']) });
 });
 
-it('narrows to a row by its groups, and finds no detail for a row placed by a time bucket', () => {
+it('narrows to a row by its groups, buckets, time bucket and segments', () => {
     const grouped = result(
         [
             ['region', 'group'],
@@ -179,12 +179,25 @@ it('narrows to a row by its groups, and finds no detail for a row placed by a ti
         [],
     );
     grouped.columns[0]!.field = 'region';
-    expect(rowConditions(grouped, { values: { region: 'West', net: 1 } })).toEqual([
+    const byRegion = { groupBy: [{ field: 'region' }] };
+    expect(rowConditions(grouped, { values: { region: 'West', net: 1 } }, byRegion)).toEqual([
         { field: 'region', value: 'West' },
     ]);
-    expect(rowConditions(grouped, { values: { region: null, net: 1 } })).toEqual([{ field: 'region', value: null }]);
-    // A field grouped in buckets has no one value to narrow by.
-    expect(rowConditions(grouped, { values: { region: 'West', net: 1 } }, new Set(['region']))).toBeNull();
+    expect(rowConditions(grouped, { values: { region: null, net: 1 } }, byRegion)).toEqual([
+        { field: 'region', value: null },
+    ]);
+    // A field grouped in buckets narrows to its bucket.
+    expect(
+        rowConditions(
+            grouped,
+            { values: { region: '2026-01-01', net: 1 } },
+            { groupBy: [{ field: 'region', bucket: 'month' }] },
+        ),
+    ).toEqual([{ field: 'region', value: '2026-01-01', bucket: 'month' }]);
+    // A column the spec doesn't explain places the row by nothing the detail can read.
+    expect(
+        rowConditions(grouped, { values: { region: 'West', net: 1 } }, { groupBy: [{ field: 'other' }] }),
+    ).toBeNull();
     const bucketed = result(
         [
             ['paid_on', 'time'],
@@ -192,7 +205,30 @@ it('narrows to a row by its groups, and finds no detail for a row placed by a ti
         ],
         [],
     );
+    const time = { field: 'paid_on', bucket: 'month' as const };
+    expect(rowConditions(bucketed, { values: { paid_on: '2026-01-01', net: 1 } }, { time })).toEqual([
+        { time: ['paid_on'], bucket: 'month', value: '2026-01-01' },
+    ]);
     expect(rowConditions(bucketed, { values: { paid_on: '2026-01-01', net: 1 } })).toBeNull();
+    const segmented = result(
+        [
+            ['size', 'segment'],
+            ['net', 'measure'],
+        ],
+        [],
+    );
+    const size = {
+        name: 'size',
+        rules: [{ label: 'Large', when: { field: 'net', op: 'gt' as const, value: 5 } }],
+        other: 'Small',
+    };
+    expect(
+        rowConditions(
+            segmented,
+            { values: { size: 'Small', net: 1 } },
+            { groupBy: [{ segment: 'size' }], segments: size },
+        ),
+    ).toEqual([{ segment: size, places: [1] }]);
 });
 
 it('merges a window’s answer and its comparisons’ by group, totals and subtotals too', () => {
