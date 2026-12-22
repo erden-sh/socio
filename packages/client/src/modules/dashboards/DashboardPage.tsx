@@ -21,7 +21,7 @@ import { WorkspacePage } from '../../views/WorkspacePage';
 
 import { DashboardBlocks } from './DashboardBlocks';
 import { ago } from './format';
-import { noteOpened } from './list-prefs';
+import { listPrefsSession, noteOpened } from './list-prefs';
 import { ParamBar } from './ParamBar';
 import './dashboards.css';
 
@@ -96,13 +96,26 @@ export function DashboardPage({ id }: { id: string }) {
     const answeredKey = useRef<string | undefined>(undefined);
     const personRef = useRef(person);
     personRef.current = person;
+    const mounted = useRef(false);
+    useEffect(() => {
+        mounted.current = true;
+        return () => {
+            mounted.current = false;
+        };
+    }, []);
 
     const load = useCallback(() => {
+        // The person and sign-in the dashboard was opened in: its "Recently viewed" entry is theirs.
+        const askedBy = personRef.current;
+        const askedIn = listPrefsSession();
         api<DashboardResponse>(`/dashboards/${encodeURIComponent(id)}`).then(
             (answer) => {
+                // First in the list's "Recently viewed", only while the page is open for the person
+                // who opened it, in the same sign-in: never after a sign-out or under the next person.
+                if (mounted.current && personRef.current === askedBy && listPrefsSession() === askedIn) {
+                    noteOpened(askedBy, answer.dashboard.id);
+                }
                 shownVersion.current = answer.dashboard.version;
-                // First in the list's "Recently viewed" for this person.
-                noteOpened(personRef.current, answer.dashboard.id);
                 setLoadError(undefined);
                 setLoaded(answer);
                 setOpen(answer.state?.open ?? {});

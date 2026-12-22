@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { DashboardListItem } from '@socio/shared/dashboards/api';
 
 import { DashboardList } from '../src/modules/dashboards/DashboardList';
+import { DashboardPreview } from '../src/modules/dashboards/DashboardPreview';
 import { forgetListPrefs, noteOpened, readListView, readRecent } from '../src/modules/dashboards/list-prefs';
 import { ShellContext, type Shell } from '../src/shell/shell-context';
 
@@ -102,7 +103,7 @@ async function until(check: () => boolean, what: string) {
     throw new Error(`Timed out waiting for ${what}: ${document.body.textContent}`);
 }
 
-function open() {
+function open(as: Shell = shell) {
     const router = createMemoryRouter(
         [
             { path: '/dashboards', element: <DashboardList /> },
@@ -111,14 +112,16 @@ function open() {
         ],
         { initialEntries: ['/dashboards'] },
     );
-    act(() =>
-        root.render(
-            <ShellContext.Provider value={shell}>
-                <RouterProvider router={router} />
-            </ShellContext.Provider>,
-        ),
-    );
-    return router;
+    const show = (value: Shell) =>
+        act(() =>
+            root.render(
+                <ShellContext.Provider value={value}>
+                    <RouterProvider router={router} />
+                </ShellContext.Provider>,
+            ),
+        );
+    show(as);
+    return Object.assign(router, { show });
 }
 
 const $ = (selector: string) => document.querySelector<HTMLElement>(selector);
@@ -249,4 +252,118 @@ it('explains dashboards and offers ways to start when there are none', async () 
     await act(async () => $('[data-part="dashboard-empty-ask"]')!.click());
     await until(() => router.state.location.pathname === '/dashboards/new', 'the ask screen');
     expect(router.state.location.search).toBe('');
+});
+
+it('starts over for another person in the shell, dropping what was asked for the one before', async () => {
+    // Every request waits until the test answers it, with what the person who asked may see.
+    const waiting: Array<{ url: string; answer: (body: unknown) => void }> = [];
+    vi.stubGlobal(
+        'fetch',
+        (input: RequestInfo | URL) =>
+            new Promise<Response>((resolve) =>
+                waiting.push({ url: String(input), answer: (body) => resolve(Response.json(body)) }),
+            ),
+    );
+    const answerAll = (list: DashboardListItem[], datasets: Array<{ id: string; name: string }>) =>
+        act(async () => {
+            for (const { url, answer } of waiting.splice(0)) {
+                answer(url.includes('/data') ? { datasets, grants: [], usage: {} } : { schema: 1, dashboards: list });
+            }
+        });
+    const router = open();
+    await until(() => waiting.length === 2, "Ada's requests");
+    const adas = waiting.splice(0);
+    const bob = {
+        ...shell,
+        workspace: { ...shell.workspace, user: { id: 'u-bob', name: 'Bob', role: 'member' } },
+    } as unknown as Shell;
+    router.show(bob);
+    await until(() => waiting.length === 2, "Bob's requests");
+    // Bob's answers first, then Ada's late ones: only Bob's count.
+    await answerAll([item({ id: 'db-bob', title: 'Bob board', ownerUserId: 'u-bob', datasets: ['ds-orders'] })], []);
+    await act(async () => {
+        for (const { url, answer } of adas) {
+            answer(
+                url.includes('/data')
+                    ? { datasets: [{ id: 'ds-orders', name: 'Orders' }], grants: [], usage: {} }
+                    : { schema: 1, dashboards },
+            );
+        }
+    });
+    await until(() => titles().length === 1, "Bob's card");
+    expect(titles()).toEqual(['Bob board']);
+    // Ada reads Orders; Bob doesn't, so his card names no dataset.
+    expect($('[data-slot="dashboard-datasets"]')).toBeNull();
+});
+
+it('switches after showing one person’s names: the next person sees none of them', async () => {
+    const router = open();
+    await until(() => !!cardOf('db-rev')?.querySelector('[data-slot="dashboard-datasets"]'), "Ada's names");
+    dashboards = [item({ id: 'db-rev', title: 'Revenue', datasets: ['ds-orders'] })];
+    let bobsData!: (body: unknown) => void;
+    vi.stubGlobal('fetch', (input: RequestInfo | URL) =>
+        String(input).includes('/data')
+            ? new Promise<Response>((resolve) => (bobsData = (body) => resolve(Response.json(body))))
+            : Promise.resolve(Response.json({ schema: 1, dashboards })),
+    );
+    router.show({
+        ...shell,
+        workspace: { ...shell.workspace, user: { id: 'u-bob', name: 'Bob', role: 'member' } },
+    } as unknown as Shell);
+    await until(() => titles().length === 1, "Bob's list");
+    // Bob's dataset names haven't come yet: Ada's are gone, not shown under his card.
+    expect($('[data-slot="dashboard-datasets"]')).toBeNull();
+    await act(async () => bobsData({ datasets: [], grants: [], usage: {} }));
+    expect($('[data-slot="dashboard-datasets"]')).toBeNull();
+});
+
+it('draws every block of a row at any valid widths, never a negative shape', () => {
+    for (const widths of [
+        [1, 12, 12, 12],
+        [12, 12, 12, 1],
+        [12, 1],
+        [1, 1, 1, 1],
+    ]) {
+        const types = ['line', 'checks', 'tiles', 'callout'].slice(0, widths.length);
+        act(() =>
+            root.render(
+                <DashboardPreview
+                    outline={[
+                        { blocks: types, widths },
+                        { blocks: ['bar', 'table', 'status', 'text'].slice(0, widths.length), widths },
+                    ]}
+                />,
+            ),
+        );
+        for (const rect of document.querySelectorAll('rect')) {
+            expect(Number(rect.getAttribute('width')), `${widths} rect width`).toBeGreaterThanOrEqual(0);
+            expect(Number(rect.getAttribute('height')), `${widths} rect height`).toBeGreaterThanOrEqual(0);
+        }
+        for (const circle of document.querySelectorAll('circle')) {
+            expect(Number(circle.getAttribute('r')), `${widths} circle`).toBeGreaterThanOrEqual(0);
+        }
+        for (const line of document.querySelectorAll('polyline')) {
+            const xs = line
+                .getAttribute('points')!
+                .split(' ')
+                .map((point) => Number(point.split(',')[0]));
+            expect(
+                xs.every((x, i) => i === 0 || x >= xs[i - 1]!),
+                `${widths} line runs left to right`,
+            ).toBe(true);
+        }
+        // Each shape stays inside its block's box.
+        for (const block of document.querySelectorAll('[data-block]')) {
+            const box = block.firstElementChild!;
+            const left = Number(box.getAttribute('x'));
+            const right = left + Number(box.getAttribute('width'));
+            for (const rect of block.querySelectorAll('rect')) {
+                const x = Number(rect.getAttribute('x'));
+                expect(x, `${widths} shape inside`).toBeGreaterThanOrEqual(left - 0.01);
+                expect(x + Number(rect.getAttribute('width')), `${widths} shape inside`).toBeLessThanOrEqual(
+                    right + 0.01,
+                );
+            }
+        }
+    }
 });

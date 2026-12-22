@@ -60,13 +60,18 @@ export function DashboardList() {
     const [sort, setSort] = useState<Sort>('recent');
     const [view, setView] = useState<DashboardListView>(() => readListView(person));
     const [recentIds, setRecentIds] = useState<string[]>(() => readRecent(person));
-    useEffect(() => {
-        setView(readListView(person));
-        setRecentIds(readRecent(person));
-    }, [person]);
-
+    // Everything on the page is the person's: another person in the shell (the shell can switch
+    // without unmounting the page) starts from nothing, and an answer asked for the one before is dropped.
     useEffect(() => {
         let live = true;
+        setView(readListView(person));
+        setRecentIds(readRecent(person));
+        setList(undefined);
+        setError(undefined);
+        setDatasetNames(new Map());
+        setQuery('');
+        setWhere(EVERYWHERE);
+        setStatus('all');
         api<DashboardListResponse>('/dashboards').then(
             (answer) => live && setList(answer.dashboards),
             (failure: unknown) => live && setError(failure),
@@ -79,7 +84,7 @@ export function DashboardList() {
         return () => {
             live = false;
         };
-    }, []);
+    }, [person]);
 
     const spaceName = (id: string | null) =>
         id ? (workspace.spaces.find((space) => space.id === id)?.name ?? id) : t('dashboards:list.personal');

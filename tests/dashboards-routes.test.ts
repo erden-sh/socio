@@ -278,13 +278,23 @@ it('lists a stored definition it can’t fully read with what it can, never fail
     // As a newer server might have saved it: a block type this one doesn't know, odd widths, a plugin source.
     const stored = definitionOf(f.dataset.id, {
         description: '   ',
-        sources: { payments: { dataset: f.dataset.id, table: 'payments' }, crm: { plugin: 'crm', source: 'deals' } },
-        layout: { rows: [{ blocks: ['kpis', 'map'], widths: [3] }, { blocks: [] }, 'row'] },
-        blocks: { ...definitionOf(f.dataset.id).blocks, map: { type: 'map', title: 'Map' } },
+        // Scalar entries too: json_each answers them as raw values, not JSON text.
+        sources: {
+            payments: { dataset: f.dataset.id, table: 'payments' },
+            crm: { plugin: 'crm', source: 'deals' },
+            old: 'external',
+            count: 3,
+            none: null,
+        },
+        layout: { rows: [{ blocks: ['kpis', 'map'], widths: [3] }, { blocks: ['note', 'n'] }, { blocks: [] }, 'row'] },
+        blocks: { ...definitionOf(f.dataset.id).blocks, map: { type: 'map', title: 'Map' }, note: 'text', n: 7 },
     });
     f.db.prepare('UPDATE dashboards SET definition = ? WHERE id = ?').run(JSON.stringify(stored), made.dashboard.id);
     const [listed] = (await json<DashboardListResponse>(f.alice('/dashboards'))).dashboards;
-    expect(listed).toMatchObject({ outline: [{ blocks: ['tiles', 'unsupported'] }], datasets: [f.dataset.id] });
+    expect(listed).toMatchObject({
+        outline: [{ blocks: ['tiles', 'unsupported'] }, { blocks: ['unsupported', 'unsupported'] }],
+        datasets: [f.dataset.id],
+    });
     expect(listed).not.toHaveProperty('description');
     expect(listed!.outline![0]).not.toHaveProperty('widths');
     // A definition without blocks or sources objects at all.

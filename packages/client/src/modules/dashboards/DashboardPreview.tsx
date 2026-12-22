@@ -28,7 +28,10 @@ const muted = { fill: 'var(--muted-foreground)', opacity: 0.35 };
 
 /** One block's schematic in its box: shapes for its type, never its data. */
 function BlockShape({ type, x, y, w, h }: { type: string; x: number; y: number; w: number; h: number }) {
-    const inner = { x: x + 2.5, y: y + 2.5, w: w - 5, h: h - 5 };
+    // The padding shrinks with a narrow box (a 1-of-37 width), so no shape is ever drawn negative.
+    const padX = Math.min(2.5, w * 0.15);
+    const padY = Math.min(2.5, h * 0.15);
+    const inner = { x: x + padX, y: y + padY, w: Math.max(0, w - 2 * padX), h: Math.max(0, h - 2 * padY) };
     let shape: ReactNode = null;
     switch (type) {
         case 'tiles': {
@@ -124,11 +127,16 @@ function BlockShape({ type, x, y, w, h }: { type: string; x: number; y: number; 
             const lines = Math.max(1, Math.floor(inner.h / 4.5));
             shape = Array.from({ length: lines }, (_, i) => (
                 <g key={i}>
-                    <circle cx={inner.x + 1.3} cy={inner.y + i * 4.5 + 1.3} r={1.3} style={chart(i === 1 ? 2 : 1)} />
+                    <circle
+                        cx={inner.x + Math.min(1.3, inner.w / 2)}
+                        cy={inner.y + i * 4.5 + 1.3}
+                        r={Math.min(1.3, inner.w / 2)}
+                        style={chart(i === 1 ? 2 : 1)}
+                    />
                     <rect
-                        x={inner.x + 4}
+                        x={inner.x + Math.min(4, inner.w)}
                         y={inner.y + i * 4.5 + 0.4}
-                        width={inner.w * 0.6}
+                        width={Math.max(0, Math.min(inner.w * 0.6, inner.w - 4))}
                         height={1.8}
                         rx={0.9}
                         style={muted}
@@ -143,7 +151,7 @@ function BlockShape({ type, x, y, w, h }: { type: string; x: number; y: number; 
             const lines = Math.max(1, Math.floor(inner.h / 3.6));
             shape = (
                 <>
-                    {type === 'callout' && <rect x={x} y={y} width={1.4} height={h} style={chart(2)} />}
+                    {type === 'callout' && <rect x={x} y={y} width={Math.min(1.4, w)} height={h} style={chart(2)} />}
                     {Array.from({ length: lines }, (_, i) => (
                         <rect
                             key={i}

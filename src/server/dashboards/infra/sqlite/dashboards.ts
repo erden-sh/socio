@@ -38,11 +38,15 @@ const columns = { ...summaryColumns, definition: d.definition };
 const outlineColumns = {
     description: sql<unknown>`json_extract(${d.definition}, '$.description')`,
     layout: sql<unknown>`json_extract(${d.definition}, '$.layout.rows')`,
-    blockTypes: sql<unknown>`(SELECT json_group_object(b.key, json_extract(b.value, '$.type'))
+    // A block or source that isn't an object (a string, a number) has no type or dataset: json_each
+    // answers it as its raw value, which isn't JSON text, so only an object's value is read.
+    blockTypes: sql<unknown>`(SELECT json_group_object(b.key, CASE WHEN b.type = 'object' THEN json_extract(b.value, '$.type') END)
         FROM json_each(${d.definition}, '$.blocks') AS b WHERE json_type(${d.definition}, '$.blocks') = 'object')`,
-    datasets: sql<unknown>`(SELECT json_group_array(DISTINCT json_extract(s.value, '$.dataset'))
-        FROM json_each(${d.definition}, '$.sources') AS s
-        WHERE json_type(${d.definition}, '$.sources') = 'object' AND json_type(s.value, '$.dataset') = 'text')`,
+    datasets: sql<unknown>`(SELECT json_group_array(DISTINCT dataset) FROM (
+        SELECT CASE WHEN s.type = 'object' AND json_type(CASE WHEN s.type = 'object' THEN s.value END, '$.dataset') = 'text'
+            THEN json_extract(CASE WHEN s.type = 'object' THEN s.value END, '$.dataset') END AS dataset
+        FROM json_each(${d.definition}, '$.sources') AS s WHERE json_type(${d.definition}, '$.sources') = 'object'
+    ) WHERE dataset IS NOT NULL)`,
 };
 
 /**

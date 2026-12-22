@@ -67,8 +67,14 @@ export function noteOpened(userId: string, id: string) {
     write(keyOf(userId, 'recent'), JSON.stringify(ids));
 }
 
+/** Bumped by every sign-out: a write asked for before one is never made after it. */
+let session = 0;
+/** The sign-in a write is asked in (`listPrefsSession`), compared again when it lands. */
+export const listPrefsSession = () => session;
+
 /** Forgets every person's choices in this browser (sign-out). */
 export function forgetListPrefs() {
+    session++;
     const store = storage();
     if (!store) {
         return;
