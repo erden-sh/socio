@@ -29,6 +29,10 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### Fixed
+
+- **Charts:** bars and lines no longer vanish when values are near the largest a number can hold (CB-452); a stack too large to add up says so instead of drawing nothing
+
 ## v0.70.0 (2026-12-22)
 
 This release brings dataset views and dashboards to every site. Save filtered, sorted and grouped views of a dataset's rows, and build dashboards of tiles, charts, tables and checks over your datasets, for yourself or shared in a Space.
