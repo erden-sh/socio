@@ -1,9 +1,11 @@
+import { useTranslation } from '@socio/i18n/react';
 import { X_POST_LIMIT, weightedLength } from '@socio/shared/x-post';
 
 import { cn } from '@/lib/utils';
 
 /** Weighted length against the account limit, as a ring and a number. */
 export function CountRing({ text, limit = X_POST_LIMIT }: { text: string; limit?: number }) {
+    const { t } = useTranslation(['planner']);
     const count = weightedLength(text);
     const over = count > limit;
     const portion = Math.min(1, count / limit);
@@ -26,7 +28,7 @@ export function CountRing({ text, limit = X_POST_LIMIT }: { text: string; limit?
                 />
             </svg>
             <span className={cn('text-xs tabular-nums text-muted-foreground', over && 'font-medium text-destructive')}>
-                <span className="sr-only">Characters </span>
+                <span className="sr-only">{t('planner:count')} </span>
                 {count} / {limit}
             </span>
         </div>
