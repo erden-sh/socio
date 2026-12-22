@@ -1,10 +1,10 @@
-import { and, asc, eq, isNull } from 'drizzle-orm';
+import { and, asc, count, eq, isNotNull, isNull } from 'drizzle-orm';
 
 import type { DeletedStamp } from '../../contract.js';
 import type { DeclaredViewRecord, StoredDraft, StoredView, ViewRepository } from '../../domain/repositories.js';
 
 import { SqliteRepository } from './base.js';
-import { dataPluginViews, dataViewDrafts, dataViewRecent, dataViews } from './schema.js';
+import { dataDatasets, dataPluginViews, dataViewDrafts, dataViewRecent, dataViews } from './schema.js';
 
 const v = dataViews;
 const d = dataViewDrafts;
@@ -66,6 +66,23 @@ export class SqliteViews extends SqliteRepository implements ViewRepository {
             .run();
     }
 
+    countAgentMade(userId: string) {
+        const live = isNull(dataDatasets.deletedAt);
+        const views = this.db
+            .select({ n: count() })
+            .from(v)
+            .innerJoin(dataDatasets, eq(dataDatasets.id, v.datasetId))
+            .where(and(live, isNull(v.deletedAt), eq(v.ownerUserId, userId), isNotNull(v.createdVia)))
+            .get();
+        const drafts = this.db
+            .select({ n: count() })
+            .from(d)
+            .innerJoin(dataDatasets, eq(dataDatasets.id, d.datasetId))
+            .where(and(live, eq(d.userId, userId), isNotNull(d.via)))
+            .get();
+        return Number(views?.n ?? 0) + Number(drafts?.n ?? 0);
+    }
+
     draftsOf(datasetId: string, table: string, userId: string): StoredDraft[] {
         return this.db
             .select()
@@ -80,7 +97,12 @@ export class SqliteViews extends SqliteRepository implements ViewRepository {
             .values(draft)
             .onConflictDoUpdate({
                 target: [d.datasetId, d.tableName, d.viewId, d.userId],
-                set: { definition: draft.definition, baseVersion: draft.baseVersion, updatedAt: draft.updatedAt },
+                set: {
+                    definition: draft.definition,
+                    baseVersion: draft.baseVersion,
+                    updatedAt: draft.updatedAt,
+                    via: draft.via ?? null,
+                },
             })
             .run();
     }

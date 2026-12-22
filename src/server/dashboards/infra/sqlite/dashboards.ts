@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull, or } from 'drizzle-orm';
+import { and, asc, count, desc, eq, inArray, isNull, or } from 'drizzle-orm';
 
 import type { SqliteData } from '@socio/data/open';
 import type { DashboardState } from '@socio/shared/dashboards/api';
@@ -57,6 +57,15 @@ export class SqliteDashboards implements DashboardRepository {
             .where(and(isNull(d.deletedAt), mine))
             .orderBy(asc(d.title), asc(d.id))
             .all()) as StoredDashboard[];
+    }
+
+    async countAgentDrafts(userId: string) {
+        const row = await this.db
+            .select({ n: count() })
+            .from(d)
+            .where(and(isNull(d.deletedAt), eq(d.status, 'draft'), eq(d.createdFor, userId)))
+            .get();
+        return Number(row?.n ?? 0);
     }
 
     insert(dashboard: StoredDashboard) {

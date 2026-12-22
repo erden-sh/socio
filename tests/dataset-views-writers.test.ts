@@ -11,6 +11,8 @@ import { join } from 'node:path';
 
 import { afterEach, expect, it } from 'vitest';
 
+import { AGENT_DRAFT_LIMITS } from '@socio/shared/dashboards/api';
+
 import { DEFAULT_MOCK_USERS } from '../src/server/auth/config.js';
 import type { DataWriter } from '../src/server/dataspace/contract.js';
 import type { DataSpace } from '../src/server/dataspace/space.js';
@@ -195,4 +197,49 @@ it('lets a socio list and write views only on datasets it reaches', async () => 
     // The person reaches it.
     expect(f.create('alice', f.ungranted, 'Alice’s view').visibility).toBe('personal');
     expect(f.audit(f.granted)).toEqual([`view_create ok personal; through socio:${f.dotId}`]);
+});
+
+it('caps the views and drafts agents hold for a person, never the person’s own', async () => {
+    const f = await fixture();
+    const max = AGENT_DRAFT_LIMITS.views;
+    // The person's own are unlimited and uncounted.
+    for (let i = 0; i < max + 1; i++) {
+        f.create('alice', f.granted, `Mine ${i}`);
+    }
+    const shared = f.create('alice', f.granted, 'Shared', 'dataset');
+    const draft = (name: string) => ({
+        schema: 1,
+        definition: { ...f.definition(f.granted, name, 'dataset'), id: shared.id, version: 1 },
+        baseVersion: 1,
+    });
+    // One agent draft, then views up to the limit.
+    const first = f.views.saveDraft(f.agent, f.granted, 'payments', shared.id, draft('Idea'));
+    const made: string[] = [];
+    for (let i = 0; i < max - 1; i++) {
+        made.push(f.create(f.agent, f.granted, `Agent ${i}`).id);
+    }
+    const refused = (work: () => unknown) => {
+        try {
+            work();
+        } catch (error) {
+            return error;
+        }
+        return undefined;
+    };
+    const expected = { status: 429, code: 'dataspace.view_draft_limit' };
+    expect(refused(() => f.create(f.agent, f.granted, 'One too many'))).toMatchObject(expected);
+    // A socio acting for the same person counts against the same limit.
+    expect(refused(() => f.create(f.socio, f.granted, 'Socio too many'))).toMatchObject(expected);
+    // A new draft is refused too, but replacing the agent's own draft is not.
+    expect(refused(() => f.views.saveDraft(f.agent, f.granted, 'payments', 'default', draft('Default')))).toMatchObject(
+        expected,
+    );
+    f.views.saveDraft(f.agent, f.granted, 'payments', shared.id, draft('Idea 2'), {
+        draftUpdatedAt: first.draft.updatedAt,
+    });
+    // The person can still make their own.
+    expect(() => f.create('alice', f.granted, 'Alice again')).not.toThrow();
+    // Deleting the person's draft of it frees the room: the person's replacement is theirs.
+    f.views.saveDraft('alice', f.granted, 'payments', shared.id, draft('Alice took it'));
+    expect(() => f.create(f.agent, f.granted, 'Room again')).not.toThrow();
 });

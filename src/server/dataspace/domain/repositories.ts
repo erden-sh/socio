@@ -425,6 +425,8 @@ export interface StoredView {
     updatedBy: string;
     createdAt: number;
     updatedAt: number;
+    /** The agent or socio that made it (`agent:<grantId>`, `socio:<dotId>`); none for a person's own. */
+    createdVia?: string | null;
 }
 
 /** A person's draft of a view (CB-451), `default` included. */
@@ -436,6 +438,8 @@ export interface StoredDraft {
     definition: ViewDefinition;
     baseVersion: number;
     updatedAt: number;
+    /** The agent or socio that wrote it; none for the person's own. */
+    via?: string | null;
 }
 
 /**
@@ -459,6 +463,11 @@ export interface ViewRepository {
     ): boolean;
     /** Soft-deletes a dataset's views with it. */
     deleteForDatasetNow(datasetId: string, stamp: DeletedStamp): void;
+    /**
+     * What agents and socios hold for a person on live datasets: views they
+     * made (not deleted) plus drafts they wrote and the person hasn't replaced.
+     */
+    countAgentMade(userId: string): number;
     /** A person's drafts on a table. */
     draftsOf(datasetId: string, table: string, userId: string): StoredDraft[];
     saveDraftNow(draft: StoredDraft): void;

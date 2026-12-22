@@ -14,6 +14,7 @@ import { Context } from 'effect';
 import { afterEach, expect, it } from 'vitest';
 
 import { sqliteData } from '@socio/data/open';
+import { AGENT_DRAFT_LIMITS } from '@socio/shared/dashboards/api';
 
 import { DEFAULT_MOCK_USERS } from '../src/server/auth/config.js';
 import { SqliteDashboards } from '../src/server/dashboards/infra/sqlite/dashboards.js';
@@ -202,4 +203,30 @@ it('checks a socio’s definition as the socio reads: a source it can’t reach 
     });
     // The person reaches it.
     expect((await f.service.create('alice', { definition: definitionOf(f.ungranted) })).dashboard.status).toBe('draft');
+});
+
+it('caps the draft dashboards agents hold for a person, never the person’s own', async () => {
+    const f = await fixture();
+    const max = AGENT_DRAFT_LIMITS.dashboards;
+    const made: string[] = [];
+    for (let i = 0; i < max; i++) {
+        const writer = i % 2 ? f.agent : f.socio;
+        made.push((await f.service.create(writer, { definition: definitionOf(f.granted, `A${i}`) })).dashboard.id);
+    }
+    // The person's own drafts are not counted, and not limited.
+    await f.service.create('alice', { definition: definitionOf(f.granted, 'Mine') });
+    const expected = { status: 429, code: 'dashboards.draft_limit', extra: { max } };
+    await expect(f.service.create(f.agent, { definition: definitionOf(f.granted) })).rejects.toMatchObject(expected);
+    await expect(f.service.create(f.socio, { definition: definitionOf(f.granted) })).rejects.toMatchObject(expected);
+    // Changing a draft it has is not a new one.
+    await f.service.update(f.agent, made[1]!, { baseVersion: 1, definition: definitionOf(f.granted, 'Changed') });
+    // Another person's agent is not held to Alice's count.
+    expect(await f.repo.countAgentDrafts('bob')).toBe(0);
+    expect(await f.repo.countAgentDrafts('alice')).toBe(max);
+    // Publishing one frees room; so does deleting one.
+    await f.service.publish('alice', made[0]!);
+    await f.service.create(f.agent, { definition: definitionOf(f.granted, 'Room') });
+    await expect(f.service.create(f.agent, { definition: definitionOf(f.granted) })).rejects.toMatchObject(expected);
+    await f.service.remove('alice', made[1]!);
+    await f.service.create(f.agent, { definition: definitionOf(f.granted, 'Room 2') });
 });

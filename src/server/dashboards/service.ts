@@ -19,6 +19,7 @@ import { createHash, randomBytes } from 'node:crypto';
 
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import {
+    AGENT_DRAFT_LIMITS,
     DASHBOARD_AGENT_CODES,
     DASHBOARD_ROUTE_CODES,
     type CreateDashboardBody,
@@ -79,7 +80,7 @@ import { DashboardRuns } from './runs.js';
 export class DashboardError extends Error {
     constructor(
         message: string,
-        readonly status: 400 | 403 | 404 | 409 | 413,
+        readonly status: 400 | 403 | 404 | 409 | 413 | 429,
         readonly code: DashboardRouteCode | DashboardAgentCode,
         readonly extra: Record<string, unknown> = {},
     ) {
@@ -394,6 +395,14 @@ export class Dashboards {
         const live = this.liveProblems(reader, checked.definition);
         if (live.length) {
             throw invalid(live);
+        }
+        if (draftsOnly(writer) && (await this.ports.repo.countAgentDrafts(userId)) >= AGENT_DRAFT_LIMITS.dashboards) {
+            throw new DashboardError(
+                `You already have ${AGENT_DRAFT_LIMITS.dashboards} draft dashboards made by agents. Delete or publish some drafts first, then try again.`,
+                429,
+                DASHBOARD_AGENT_CODES.draftLimit,
+                { max: AGENT_DRAFT_LIMITS.dashboards },
+            );
         }
         const at = this.now();
         const d: StoredDashboard = {
