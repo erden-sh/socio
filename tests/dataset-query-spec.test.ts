@@ -893,9 +893,17 @@ describe('the whole check', () => {
                 ],
             },
         });
-        expect(result.problems).toMatchObject([{ path: '$.filter.all[1].op', message: expect.any(String) }]);
+        expect(result.problems).toEqual([
+            {
+                path: '$.filter.all[1].op',
+                code: 'invalid_value',
+                params: { values: expect.stringMatching(/^is, is_not, contains, .*, is_any_of, /) },
+                message: expect.any(String),
+            },
+        ]);
         refused({ filter: { all: [{ field: 'title' }] } }, '$.filter.all[0].op');
-        expect(checkSpec({}, { table }).problems).toMatchObject([{ path: '$.source', message: expect.any(String) }]);
+        // The checker's own messages have no code yet: they show the generic line with the English as detail.
+        expect(checkSpec({}, { table }).problems).toEqual([{ path: '$.source', message: expect.any(String) }]);
         expect(checkSpec({ source: { dataset: 'ds_1' } }, { table }).problems[0].path).toMatch(/^\$\.source/);
     });
 

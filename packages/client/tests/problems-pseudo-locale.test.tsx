@@ -14,7 +14,8 @@ import { ChecksCard } from '@socio/plugin-ui/blocks';
 import type { CheckResult } from '@socio/shared/dashboards/blocks';
 import { checkDashboardDefinition } from '@socio/shared/dashboards/definition';
 import { salesDashboard } from '@socio/shared/dashboards/definition-fixtures';
-import { checkViewDefinition } from '@socio/shared/dataset-views/definition';
+import { checkViewDefinition, type ViewDefinition } from '@socio/shared/dataset-views/definition';
+import { BOARD_FIXTURE } from '@socio/shared/dataset-views/fixtures/board';
 import { setActiveLocale } from '@socio/shared/locale';
 
 import { useProblemText, type ProblemNamespace, type ServerProblem } from '../src/i18n/problem-text';
@@ -95,22 +96,42 @@ it('words a dashboard’s problems in en-XA from their codes, never the server�
     expect(lines.join(' ')).toContain('nope');
 });
 
-it('words a view’s problems in en-XA from their codes', () => {
+it('words a view’s problems in en-XA from their codes, params and all', () => {
+    // A complete board whose parts disagree: a field listed twice, and no group field.
+    const board = JSON.parse(JSON.stringify(BOARD_FIXTURE.definition.view)) as ViewDefinition;
     const checked = checkViewDefinition({
-        schema: 1,
-        layout: 'board',
-        fields: [{ field: 'a' }, { field: 'a' }],
+        ...board,
+        fields: [{ field: 'title' }, { field: 'title' }],
         options: {},
-        query: {},
     });
+    expect(checked.ok).toBe(false);
     const problems = checked.problems as ServerProblem[];
-    expect(problems.length).toBeGreaterThan(0);
-    const lines = shown(<Problems ns="dataspace.views" problems={problems} />);
-    lines.forEach((line, i) => {
-        expect(problems[i]!.code, problems[i]!.message).toBeTruthy();
-        expect(line, line).toMatch(/^\[/);
-        expect(line).not.toContain(problems[i]!.message);
-    });
+    expect(problems.map(({ path, code, params }) => ({ path, code, params }))).toEqual([
+        { path: '$.fields[1].field', code: 'field_twice', params: { name: 'title', first: 0 } },
+        { path: '$.options.groupField', code: 'board_group_field', params: undefined },
+    ]);
+    const english = (read('dataspace.views') as unknown as { problems: Record<string, string> }).problems;
+    const pseudo = (code: string) => pseudoDictionary({ v: english[code]! } as Dictionary).v as string;
+    expect(shown(<Problems ns="dataspace.views" problems={problems} />)).toEqual([
+        pseudo('field_twice').replace('{{name}}', 'title').replace('{{first, number}}', '0'),
+        pseudo('board_group_field'),
+    ]);
+});
+
+it('names the block a shared query chains through, in en-XA', () => {
+    const chained = JSON.parse(JSON.stringify(salesDashboard)) as typeof salesDashboard & {
+        blocks: Record<string, { query?: unknown }>;
+    };
+    chained.blocks.by_region!.query = { block: 'trend' };
+    const checked = checkDashboardDefinition(chained);
+    const problems = checked.problems as ServerProblem[];
+    expect(problems.map(({ code, params }) => ({ code, params }))).toEqual([
+        { code: 'shared_chain', params: { name: 'trend' } },
+    ]);
+    const english = (read('dashboards') as unknown as { problems: Record<string, string> }).problems;
+    expect(shown(<Problems ns="dashboards" problems={problems} />)).toEqual([
+        (pseudoDictionary({ v: english.shared_chain! } as Dictionary).v as string).replace('{{name}}', 'trend'),
+    ]);
 });
 
 it('says a problem has no words yet, with the server’s English as detail', () => {

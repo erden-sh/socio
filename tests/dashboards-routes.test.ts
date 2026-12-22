@@ -607,8 +607,12 @@ it('checks a window and its comparison windows as the two specs they run as', as
     const twice = await json<DashboardValidation>(
         f.alice('/dashboards/validate', 'POST', { definition: withWindows([{ $param: 'period' }, 'previous_year']) }),
     );
-    expect(twice.problems.map(({ path, message }) => ({ path, message }))).toEqual([
-        { path: '$.blocks.by_kind.query.windows[1]', message: 'This window is listed twice.' },
+    expect(twice.problems).toEqual([
+        {
+            path: '$.blocks.by_kind.query.windows[1]',
+            code: 'window_twice',
+            message: 'This window is listed twice.',
+        },
     ]);
 });
 

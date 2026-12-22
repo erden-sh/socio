@@ -700,6 +700,7 @@ export function definitionProblems(def: DashboardDefinition): SpecProblem[] {
                         [...at, 'query', 'block'],
                         'shared_chain',
                         `"${shared}" reads another block's query; name that block instead.`,
+                        { name: shared },
                     );
                 }
             } else {
