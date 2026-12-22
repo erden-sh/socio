@@ -5,8 +5,10 @@
 // running joins that one, so nothing is skipped and nothing runs twice at once.
 //
 // The status is what src/app.tsx draws in place of the root stack: 'signing-out' while any runs,
-// then, once the queue is empty, 'failed' for the last workspace whose sign-out failed and wasn't
-// done since (its Try again), else 'idle'.
+// then, once the queue is empty, 'failed' while any workspace's sign-out failed and wasn't done
+// since, else 'idle'. Failures are kept per workspace, in the order they failed: the screen shows
+// the oldest, its Try again runs that one, and the next comes up until none is left. A marked wipe
+// left behind is also finished by launch's `resumeWipes` on the next start.
 
 export type SignOutStatus =
     | { readonly kind: 'idle' }
@@ -27,21 +29,25 @@ export function createSignOutQueue(
 ): SignOutQueue {
     const queued = new Map<string, Promise<void>>();
     let tail: Promise<void> = Promise.resolve();
-    let failure: { readonly workspaceId: string; readonly error: unknown } | null = null;
+    // Failed and not done since, by workspace, oldest first (a failure again keeps its place).
+    const failures = new Map<string, unknown>();
 
     const turn = async (id: string) => {
         onStatus({ kind: 'signing-out', workspaceId: id });
         try {
             await run(id);
-            if (failure?.workspaceId === id) {
-                failure = null;
-            }
+            failures.delete(id);
         } catch (error) {
-            failure = { workspaceId: id, error };
+            failures.set(id, error);
         } finally {
             queued.delete(id);
             if (queued.size === 0) {
-                onStatus(failure === null ? { kind: 'idle' } : { kind: 'failed', ...failure });
+                const oldest = failures.entries().next();
+                onStatus(
+                    oldest.done === true
+                        ? { kind: 'idle' }
+                        : { kind: 'failed', workspaceId: oldest.value[0], error: oldest.value[1] },
+                );
             }
         }
     };

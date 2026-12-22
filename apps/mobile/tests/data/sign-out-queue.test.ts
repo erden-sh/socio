@@ -85,4 +85,43 @@ describe('the sign-out queue', () => {
         await again;
         expect(statuses.at(-1)).toEqual({ kind: 'idle' });
     });
+
+    it('keeps every failure: retrying one leaves the others failed until each is done', async () => {
+        const fail = new Set(['a', 'b']);
+        const { queue, statuses, release } = harness(fail);
+        const a = queue.signOut('a');
+        const b = queue.signOut('b');
+        await release('a');
+        await release('b');
+        await Promise.all([a, b]);
+        // The oldest failure shows first.
+        expect(statuses.at(-1)).toMatchObject({ kind: 'failed', workspaceId: 'a' });
+
+        fail.delete('b');
+        const retryB = queue.signOut('b');
+        await release('b');
+        await retryB;
+        // B is done, A's copy is still on the phone: still failed, for A.
+        expect(statuses.at(-1)).toMatchObject({ kind: 'failed', workspaceId: 'a' });
+
+        fail.delete('a');
+        const retryA = queue.signOut('a');
+        await release('a');
+        await retryA;
+        expect(statuses.at(-1)).toEqual({ kind: 'idle' });
+    });
+
+    it('shows the next failure once the one shown is done', async () => {
+        const fail = new Set(['a', 'b']);
+        const { queue, statuses, release } = harness(fail);
+        const both = [queue.signOut('a'), queue.signOut('b')];
+        await release('a');
+        await release('b');
+        await Promise.all(both);
+        fail.delete('a');
+        const retryA = queue.signOut('a');
+        await release('a');
+        await retryA;
+        expect(statuses.at(-1)).toMatchObject({ kind: 'failed', workspaceId: 'b' });
+    });
 });

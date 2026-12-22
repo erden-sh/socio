@@ -736,7 +736,10 @@ Signing out is `src/data/sign-out.ts` under Node, bound in `src/platform/sign-ou
   request (the account sheet, Remove from this device, Leave workspace, Sign out everywhere, Try
   again) joins one queue, and its promise settles once that workspace's sign-out finished or failed;
   a request for a workspace waiting or running joins that one. The signing-out screen shows while any
-  runs, then the last failure not done since (Try again), else the app. `tests/data/sign-out-queue.test.ts`.
+  runs, then while any sign-out failed and wasn't done since: failures are kept per workspace, the
+  oldest shown, its Try again running that one, then the next (launch's `resumeWipes` also finishes a
+  marked wipe on the next start); else the app. `tests/data/sign-out-queue.test.ts`,
+  `tests/shell/signing-out-render.test.ts`.
 - **Leave workspace** (CB-383; shared's `leave-workspace.ts`, the web's Settings → Account → Profile →
   Leave workspace) is `src/data/leave-workspace.ts` under Node, bound as `leave` in
   `src/platform/sign-out.ts`, a destructive row under Sign out (`screens/account.tsx`). The sheet asks
