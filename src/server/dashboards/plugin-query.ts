@@ -105,11 +105,12 @@ export function pluginQueryRoutes({ dashboards, specs, plugins, flags }: PluginQ
                         await dashboards.preview(reader, body.definition, body.params, {
                             ...(body.blocks ? { blocks: body.blocks } : {}),
                             fresh: body.fresh ?? false,
+                            unreadable: 'blocks',
                         }),
                     );
                 }
                 const { kind: _, definition, ...detail } = body;
-                return c.json(await dashboards.previewDetail(reader, definition, detail));
+                return c.json(await dashboards.previewDetail(reader, definition, detail, 'blocks'));
             } catch (error) {
                 return refused(c, error);
             }
