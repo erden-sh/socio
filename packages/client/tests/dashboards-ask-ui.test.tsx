@@ -82,7 +82,7 @@ function open(entry = '/dashboards/new') {
     return router;
 }
 const text = () => document.querySelector<HTMLTextAreaElement>('[data-slot="dashboard-ask-text"]')!;
-const main = () => document.querySelector<HTMLButtonElement>('[data-slot="dashboard-ask-submit"]')!;
+const main = () => document.querySelector<HTMLButtonElement>('[data-slot="dashboard-ask-actions"] button')!;
 
 it('shows the pickers and the text prefilled', async () => {
     open();

@@ -115,8 +115,8 @@ export function AskSocio() {
                         </Select>
                     </label>
                 )}
-                <div className="flex flex-wrap items-center gap-4">
-                    <Button disabled={!socio} onClick={ask} data-slot="dashboard-ask-submit">
+                <div className="flex flex-wrap items-center gap-4" data-slot="dashboard-ask-actions">
+                    <Button disabled={!socio} onClick={ask}>
                         {t('dashboards:ask.submit')}
                     </Button>
                     <Link
