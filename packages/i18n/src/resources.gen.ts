@@ -4308,6 +4308,12 @@ export interface EnglishResources {
             invalid_value: 'Use one of: {{values}}.';
             unrecognized_keys: 'Not recognized here: {{keys}}.';
             unknown: 'Not valid here. The server said: {{message}}';
+            field_kind_unknown: '“{{kind}}” is not a field kind; use one of {{kinds}}.';
+            field_key_only: 'Column “{{column}}” is not the table’s key, so it can’t be an id field.';
+            field_kind_fit: 'Column “{{column}}” is stored as {{type}}, which can’t hold a {{kind}} field; {{type}} takes {{fits}}.';
+            label_length: 'A label is 1 to 100 characters.';
+            settings_object: 'Settings are an object.';
+            minor_units: 'Column “{{column}}” is stored as {{type}}; minor units (cents) need an INTEGER column.';
         };
     };
     'dataspace.page': {
