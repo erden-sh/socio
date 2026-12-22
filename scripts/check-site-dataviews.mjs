@@ -191,15 +191,22 @@ export async function runChecks({ site, session, mcpToken, expectVersion, expect
                         const unknown = answers.filter(
                             (a) => !isObject(a) || !['ok', 'no_access', 'error'].includes(a.status),
                         );
-                        if (errors.length > 0 || unknown.length > 0) {
+                        // A check answers `pass`, `fail` (a business rule: the data says so, not the
+                        // site) or `unknown` (its query didn't run). Unknown or unrecognized isn't coverage.
+                        const checks = run.json.checks;
+                        const notRun = checks.filter((c) => isObject(c) && c.status === 'unknown');
+                        const oddChecks = checks.filter(
+                            (c) => !isObject(c) || !['pass', 'fail', 'unknown'].includes(c.status),
+                        );
+                        if (errors.length > 0 || unknown.length > 0 || notRun.length > 0 || oddChecks.length > 0) {
                             const codes = [
                                 ...new Set(errors.map((a) => (/^[\w.]{1,64}$/.test(a.code) ? a.code : 'error'))),
                             ];
                             problems.push(
-                                `run a dashboard: ${errors.length} blocks failed${codes.length ? ` (${codes.join(', ')})` : ''}${unknown.length ? `, ${unknown.length} unrecognized` : ''}`,
+                                `run a dashboard: ${errors.length} blocks failed${codes.length ? ` (${codes.join(', ')})` : ''}${unknown.length + oddChecks.length ? `, ${unknown.length + oddChecks.length} unrecognized` : ''}${notRun.length ? `, ${notRun.length} checks didn't run` : ''}`,
                             );
                         } else {
-                            notes.push(`ran one dashboard (${answers.length} blocks)`);
+                            notes.push(`ran one dashboard (${answers.length} blocks, ${checks.length} checks)`);
                         }
                     }
                 }

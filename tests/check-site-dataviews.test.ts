@@ -249,3 +249,26 @@ it('sends the Accept header the MCP transport needs and fails a tool error', asy
             : on(m, p, b, h);
     expect(await verdict(toolError)).toMatchObject({ mcp: 'fail' });
 });
+
+it('fails a dashboard whose checks did not run, and keeps a business-rule fail', async () => {
+    const ran =
+        (checks: unknown[]): Handler =>
+        (m, p, b, h) =>
+            p === '/api/dashboards/d1/run' ? [200, { blocks: {}, checks }] : on(m, p, b, h);
+    const didNotRun = [{ name: 'c', status: 'unknown', reason: 'Its query didn’t run.' }];
+    const out = await run({ ...base, fetchImpl: site(ran(didNotRun)) });
+    expect(out.results.find((r) => r.name === 'smoke')).toMatchObject({ status: 'fail' });
+    expect(out.results.find((r) => r.name === 'smoke')?.detail).toContain('didn');
+    expect(await verdict(ran([{ name: 'c', status: 'weird' }]))).toMatchObject({ smoke: 'fail' });
+    // The data failing its own rule says nothing against the site.
+    expect(
+        await verdict(
+            ran([
+                { name: 'c', status: 'fail' },
+                { name: 'd', status: 'pass' },
+            ]),
+        ),
+    ).toMatchObject({
+        smoke: 'pass',
+    });
+});
