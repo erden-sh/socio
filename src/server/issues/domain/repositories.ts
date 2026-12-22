@@ -378,6 +378,8 @@ export interface IssueWatchOutbox {
     userId: string;
     title: string;
     message: string;
+    /** The same by key, as JSON (`ServerNoticeWords`); null in a row an older build wrote. */
+    words?: string | null;
     path: string;
     createdAt: number;
     claimedAt: number | null;

@@ -173,12 +173,26 @@ it('tells admins of a failed drill through BackupHost, and logs there', async ()
             trigger: 'restore_drill',
             title: 'Restore drill failed',
             message: 'The restored database failed its integrity check. See Service setup.',
+            words: {
+                title: { key: 'notifications:app.backup.drill.title' },
+                message: {
+                    key: 'notifications:app.backup.drill.message',
+                    values: { error: 'The restored database failed its integrity check.' },
+                },
+            },
             path: '/settings/workspace',
         },
         {
             trigger: 'restore_drill',
             title: 'Restore drill failed',
             message: 'A restore from the continuous copy failed. See Service setup.',
+            words: {
+                title: { key: 'notifications:app.backup.drill.title' },
+                message: {
+                    key: 'notifications:app.backup.drill.message',
+                    values: { error: { key: 'notifications:app.backup.drill.unknown' } },
+                },
+            },
             path: '/settings/workspace',
         },
     ]);

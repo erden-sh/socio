@@ -161,7 +161,22 @@ it('tells operators once per newer release, and warns instead when the server is
         trigger: 'update_stale',
         title: 'Socio is 120 days behind v1.2.0',
         message:
-            'This server runs 1.0.0, released 120 days before v1.2.0 (the warning comes after 90). Read the notes and Upgrading steps on the Platform page and update.',
+            'This server runs 1.0.0, released 120 days before v1.2.0 (the warning comes after 90 days). Read the notes and Upgrading steps on the Platform page and update.',
+        words: {
+            title: {
+                key: 'notifications:app.update.behind.title',
+                values: { days: { key: 'notifications:app.update.days', values: { count: 120 } }, newest: 'v1.2.0' },
+            },
+            message: {
+                key: 'notifications:app.update.behind.message',
+                values: {
+                    version: '1.0.0',
+                    days: { key: 'notifications:app.update.days', values: { count: 120 } },
+                    newest: 'v1.2.0',
+                    window: { key: 'notifications:app.update.days', values: { count: 90 } },
+                },
+            },
+        },
         path: '/settings/operator',
     });
     expect(saved()).toMatchObject({ notified: '1.2.0', staleNotified: '1.2.0' });
@@ -209,6 +224,13 @@ it('warns right away about a security release, and dates the running one from th
             title: 'Socio v1.0.1 is a security update',
             message:
                 'This server runs 1.0.0, and v1.0.1 is a security release. Read the notes and Upgrading steps on the Platform page and update.',
+            words: {
+                title: { key: 'notifications:app.update.security.title', values: { release: 'v1.0.1' } },
+                message: {
+                    key: 'notifications:app.update.security.message',
+                    values: { version: '1.0.0', releases: ['v1.0.1'], count: 1 },
+                },
+            },
             path: '/settings/operator',
         },
     ]);

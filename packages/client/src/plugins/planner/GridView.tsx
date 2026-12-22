@@ -1,4 +1,5 @@
-import { POST_STATUS_LABEL, formatZonedLabel } from '@socio/shared/planner';
+import { useTranslation } from '@socio/i18n/react';
+import { formatZonedLabel } from '@socio/shared/planner';
 
 import { accountColor } from './dates';
 import type { PlannedPost } from './types';
@@ -7,15 +8,16 @@ import { Badge } from '@/components/ui/badge';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 
 export function GridView({ posts, onOpen }: { posts: PlannedPost[]; onOpen: (post: PlannedPost) => void }) {
+    const { t } = useTranslation(['planner']);
     return (
         <Table>
             <TableHeader>
                 <TableRow>
-                    <TableHead>When</TableHead>
-                    <TableHead>Account</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead>Tag</TableHead>
-                    <TableHead>Post</TableHead>
+                    <TableHead>{t('planner:grid.when')}</TableHead>
+                    <TableHead>{t('planner:grid.account')}</TableHead>
+                    <TableHead>{t('planner:grid.status')}</TableHead>
+                    <TableHead>{t('planner:grid.tag')}</TableHead>
+                    <TableHead>{t('planner:grid.post')}</TableHead>
                 </TableRow>
             </TableHeader>
             <TableBody>
@@ -44,7 +46,7 @@ export function GridView({ posts, onOpen }: { posts: PlannedPost[]; onOpen: (pos
                             </span>
                         </TableCell>
                         <TableCell>
-                            <Badge variant="outline">{POST_STATUS_LABEL[post.status]}</Badge>
+                            <Badge variant="outline">{t(`planner:post-status.${post.status}`)}</Badge>
                         </TableCell>
                         <TableCell className="max-w-32 truncate">{post.topic}</TableCell>
                         <TableCell className="max-w-sm whitespace-normal">

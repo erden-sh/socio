@@ -14,10 +14,10 @@ import { CalendarClock, ExternalLink, ListPlus, Plus, Trash2 } from 'lucide-reac
  */
 import { useState, type MouseEvent, type ReactNode } from 'react';
 
+import { useTranslation } from '@socio/i18n/react';
 import { AvatarChoices, EditorShell, openInHost } from '@socio/plugin-ui';
 import {
     POST_STATUSES,
-    POST_STATUS_LABEL,
     SUGGESTED_ACCOUNTS,
     formatZonedLocal,
     parseZonedLocal,
@@ -72,6 +72,7 @@ export function Editor({
     onClose: () => void;
     onSaved: (state: PlannerState, id?: string) => void;
 }) {
+    const { t } = useTranslation(['planner']);
     const [draft, setDraft] = useState(() => draftFrom(post, plannedLocal));
     const [active, setActive] = useState(0);
     const [autoSplit, setAutoSplit] = useState(true);
@@ -96,11 +97,11 @@ export function Editor({
         const next = { ...draft, ...override };
         const plannedAt = parseZonedLocal(next.plannedLocal);
         if (plannedAt === undefined) {
-            setError('Enter a date and time.');
+            setError(t('planner:editor.missing-time'));
             return;
         }
         if (!next.account.trim()) {
-            setError('Enter an account.');
+            setError(t('planner:editor.missing-account'));
             return;
         }
         const parts = autoSplit ? expandParts(next.parts, limit) : next.parts;
@@ -130,7 +131,7 @@ export function Editor({
                 setDraft({ ...next, parts });
             }
         } catch (reason) {
-            setError(reason instanceof Error ? reason.message : 'Could not save.');
+            setError(reason instanceof Error ? reason.message : t('planner:editor.save-failed'));
         } finally {
             setBusy(false);
         }
@@ -157,9 +158,9 @@ export function Editor({
 
     return (
         <EditorShell
-            title={draft.id ? 'Your post' : 'New post'}
-            description="Socio keeps the draft. Open in X hands the text to you to publish."
-            status={draft.status === 'draft' ? 'Draft' : POST_STATUS_LABEL[draft.status]}
+            title={draft.id ? t('planner:editor.title-saved') : t('planner:editor.title-new')}
+            description={t('planner:editor.description')}
+            status={t(`planner:post-status.${draft.status}`)}
             onClose={onClose}
             error={error}
             accounts={
@@ -173,7 +174,7 @@ export function Editor({
                         value={draft.account}
                         list="planner-accounts"
                         maxLength={40}
-                        aria-label="Account handle"
+                        aria-label={t('planner:editor.account')}
                         className="h-8 w-40"
                         onChange={(event) => patch({ account: event.target.value.replace(/^@+/, '') })}
                     />
@@ -186,7 +187,7 @@ export function Editor({
             }
             previewMeta={
                 <span className="text-xs text-muted-foreground">
-                    {visible.length} {visible.length === 1 ? 'post' : 'posts'}
+                    {t('planner:editor.posts', { count: visible.length })}
                 </span>
             }
             preview={
@@ -203,13 +204,13 @@ export function Editor({
                             value={draft.status}
                             onValueChange={(status) => patch({ status: status as PostStatus })}
                         >
-                            <SelectTrigger className="h-8 w-52" aria-label="Status">
+                            <SelectTrigger className="h-8 w-52" aria-label={t('planner:editor.status')}>
                                 <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
                                 {POST_STATUSES.map((status) => (
                                     <SelectItem key={status} value={status}>
-                                        {POST_STATUS_LABEL[status]}
+                                        {t(`planner:post-status.${status}`)}
                                     </SelectItem>
                                 ))}
                             </SelectContent>
@@ -217,8 +218,8 @@ export function Editor({
                         <Input
                             value={draft.topic}
                             maxLength={80}
-                            placeholder="Product tag"
-                            aria-label="Product tag"
+                            placeholder={t('planner:editor.tag')}
+                            aria-label={t('planner:editor.tag')}
                             className="h-8 w-40"
                             onChange={(event) => patch({ topic: event.target.value })}
                         />
@@ -228,7 +229,7 @@ export function Editor({
                                 checked={autoSplit}
                                 onChange={(event) => setAutoSplit(event.target.checked)}
                             />
-                            Auto-split at {limit}
+                            {t('planner:editor.auto-split', { limit })}
                         </label>
                         <Button
                             type="button"
@@ -236,27 +237,28 @@ export function Editor({
                             size="sm"
                             onClick={() => patch({ parts: expandParts(draft.parts, limit) })}
                         >
-                            Split thread
+                            {t('planner:editor.split')}
                         </Button>
                     </div>
                     {visible.length > draft.parts.length && (
                         <p className="text-xs text-muted-foreground">
-                            This draft becomes {visible.length} posts on X. Split thread writes those parts into the
-                            editor.
+                            {t('planner:editor.becomes', { count: visible.length })}
                         </p>
                     )}
                     {draft.parts.map((part, partIndex) => (
                         <div key={partIndex} className="grid gap-2">
                             <div className="flex items-center justify-between gap-2">
                                 <span className="text-xs font-medium text-muted-foreground">
-                                    {draft.parts.length > 1 ? `Part ${partIndex + 1}` : 'Post'}
+                                    {draft.parts.length > 1
+                                        ? t('planner:editor.part', { number: partIndex + 1 })
+                                        : t('planner:editor.post')}
                                 </span>
                                 <CountRing text={part.text} limit={limit} />
                             </div>
                             <Textarea
                                 value={part.text}
-                                aria-label={`Part ${partIndex + 1}`}
-                                placeholder="Write something…"
+                                aria-label={t('planner:editor.part', { number: partIndex + 1 })}
+                                placeholder={t('planner:editor.placeholder')}
                                 className="min-h-32"
                                 onFocus={() => setActive(partIndex)}
                                 onChange={(event) => {
@@ -270,8 +272,8 @@ export function Editor({
                                 <Input
                                     value={part.xId}
                                     maxLength={40}
-                                    placeholder="X id, after you post it"
-                                    aria-label={`X id for part ${partIndex + 1}`}
+                                    placeholder={t('planner:editor.x-id-placeholder')}
+                                    aria-label={t('planner:editor.x-id', { number: partIndex + 1 })}
                                     className="h-8 max-w-xs"
                                     onChange={(event) => {
                                         const parts = draft.parts.slice();
@@ -290,7 +292,7 @@ export function Editor({
                                             })
                                         }
                                     >
-                                        <Trash2 /> Remove
+                                        <Trash2 /> {t('planner:editor.remove')}
                                     </Button>
                                 )}
                             </div>
@@ -303,10 +305,10 @@ export function Editor({
                             size="sm"
                             onClick={() => patch({ parts: [...draft.parts, { text: '', xId: '' }] })}
                         >
-                            <Plus /> Add to thread
+                            <Plus /> {t('planner:editor.add-part')}
                         </Button>
                     </div>
-                    <Field label="Notes">
+                    <Field label={t('planner:editor.notes')}>
                         <Textarea value={draft.notes} onChange={(event) => patch({ notes: event.target.value })} />
                     </Field>
                 </>
@@ -317,15 +319,15 @@ export function Editor({
                         <Popover>
                             <PopoverTrigger asChild>
                                 <Button type="button" variant="outline" size="sm">
-                                    <CalendarClock /> Pick time
+                                    <CalendarClock /> {t('planner:editor.pick-time')}
                                 </Button>
                             </PopoverTrigger>
                             <PopoverContent align="start" className="grid gap-2">
-                                <p className="text-sm font-medium">When (New York)</p>
+                                <p className="text-sm font-medium">{t('planner:editor.when')}</p>
                                 <Input
                                     type="datetime-local"
                                     value={draft.plannedLocal}
-                                    aria-label="When (New York)"
+                                    aria-label={t('planner:editor.when')}
                                     onChange={(event) => patch({ plannedLocal: event.target.value })}
                                 />
                             </PopoverContent>
@@ -342,12 +344,12 @@ export function Editor({
                             }
                         />
                         <Button type="button" variant="outline" size="sm" disabled={busy} onClick={queue}>
-                            <ListPlus /> Queue
+                            <ListPlus /> {t('planner:editor.queue')}
                         </Button>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                         <Button type="button" variant="outline" disabled={busy} onClick={() => void persist()}>
-                            Save draft
+                            {t('planner:editor.save')}
                         </Button>
                         {openUrl ? (
                             <Button asChild>
@@ -357,12 +359,12 @@ export function Editor({
                                     rel="noopener noreferrer"
                                     onClick={(event) => openInX(openUrl, event)}
                                 >
-                                    <ExternalLink /> Open in X
+                                    <ExternalLink /> {t('planner:open-in-x')}
                                 </a>
                             </Button>
                         ) : (
                             <Button type="button" disabled>
-                                <ExternalLink /> Open in X
+                                <ExternalLink /> {t('planner:open-in-x')}
                             </Button>
                         )}
                     </div>
@@ -383,6 +385,7 @@ function QueueMenu({
     selfId?: string;
     onPick: (slot: string) => void;
 }) {
+    const { t } = useTranslation(['planner']);
     const taken = new Set(
         posts
             .filter((item) => dayKey(item.plannedAt) === day && item.id !== selfId)
@@ -397,14 +400,12 @@ function QueueMenu({
         <Popover>
             <PopoverTrigger asChild>
                 <Button type="button" variant="ghost" size="sm">
-                    Queue slots
+                    {t('planner:queue.button')}
                 </Button>
             </PopoverTrigger>
             <PopoverContent align="start" className="grid max-h-72 gap-1 overflow-y-auto">
-                <p className="text-sm font-medium">Queue slots</p>
-                <p className="mb-1 text-xs text-muted-foreground">
-                    Half hours from 9:00 to 17:30, New York. Picking one schedules the draft for you to post by hand.
-                </p>
+                <p className="text-sm font-medium">{t('planner:queue.title')}</p>
+                <p className="mb-1 text-xs text-muted-foreground">{t('planner:queue.help')}</p>
                 {slots.map((slot) => {
                     const used = taken.has(slot);
                     return (
@@ -416,7 +417,9 @@ function QueueMenu({
                             className="flex items-center justify-between rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted disabled:opacity-40"
                         >
                             <span className="tabular-nums">{slot.slice(11)}</span>
-                            <span className="text-xs text-muted-foreground">{used ? 'Taken' : 'Open'}</span>
+                            <span className="text-xs text-muted-foreground">
+                                {used ? t('planner:queue.taken') : t('planner:queue.open')}
+                            </span>
                         </button>
                     );
                 })}
