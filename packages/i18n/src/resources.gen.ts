@@ -876,6 +876,9 @@ export interface EnglishResources {
             'add-file': 'Add file';
             uploading: 'Uploading…';
         };
+        problems: {
+            unknown: 'Not valid here.';
+        };
     };
     'app.getting-in': {
         actions: {
