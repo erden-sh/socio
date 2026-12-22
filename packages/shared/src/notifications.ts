@@ -42,7 +42,21 @@ export interface NotificationTarget {
     id: string;
     label: string;
     createdAt?: number;
+    /**
+     * Set when `label` is the server's own words rather than a name (a
+     * Telegram account without a username): the client shows its words for
+     * the code, and `label` where it has none.
+     */
+    labelCode?: NotificationTargetLabelCode;
 }
+
+/** `NotificationTarget.labelCode`: a target the server names in its own words. */
+export const NOTIFICATION_TARGET_LABEL_CODES = ['telegram.unnamed'] as const;
+export type NotificationTargetLabelCode = (typeof NOTIFICATION_TARGET_LABEL_CODES)[number];
+
+/** `NotificationChannelView.noteCode`: why a channel reaches nowhere, by code. */
+export const NOTIFICATION_NOTE_CODES = ['push.no_devices', 'telegram.not_linked', 'telegram.offline'] as const;
+export type NotificationNoteCode = (typeof NOTIFICATION_NOTE_CODES)[number];
 
 /** `GET /api/notifications/channels`: what Account → Notifications shows. */
 export interface NotificationChannelView {
@@ -51,8 +65,33 @@ export interface NotificationChannelView {
     enabled: boolean;
     content: NotificationContent;
     targets: NotificationTarget[];
-    /** Why it reaches nowhere yet (no device, Telegram not linked). */
+    /** Why it reaches nowhere yet (no device, Telegram not linked), in English. */
     note?: string;
+    /**
+     * `note`'s code, for a client to show its own words for it; `note`
+     * stays for a client that doesn't know the code (and older clients).
+     */
+    noteCode?: NotificationNoteCode;
+}
+
+/**
+ * Words a notice is written in, by key and variables, for the server to
+ * write in each reader's language: when it sends, or when it is shown
+ * later (a stored in-app notice, an outbox row). Plain JSON, so it can be
+ * stored. A variable that is itself `NoticeWords` is written first, in the
+ * same language (a status name, a sentence inside another). `K` is the
+ * key's type: the server narrows it to the keys its dictionaries have.
+ */
+export interface NoticeWords<K extends string = string> {
+    readonly key: K;
+    readonly values?: Readonly<Record<string, NoticeWordsValue<K>>>;
+}
+export type NoticeWordsValue<K extends string = string> = string | number | readonly string[] | NoticeWords<K>;
+
+/** A notice's title and message as `NoticeWords`. */
+export interface AppNoticeWords<K extends string = string> {
+    readonly title: NoticeWords<K>;
+    readonly message: NoticeWords<K>;
 }
 
 /**

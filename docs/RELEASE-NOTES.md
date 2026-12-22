@@ -29,6 +29,10 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### Changed
+
+- **New dashboard:** opens on asking a socio to build a draft, with the JSON editor behind Advanced (CB-452)
+
 ### Fixed
 
 - **Socios can read the help docs.** A socio now has the help articles (a new Help docs capability: `list_docs`, `search_docs`, `read_docs`, filtered by the role of the person it acts for), so it can build dashboards and views from a request and answer how-to questions. Its dashboard and view tools point to the format reference, and a refusal says what was expected at each path instead of "Invalid input" (CB-452)

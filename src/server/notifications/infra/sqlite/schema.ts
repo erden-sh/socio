@@ -55,6 +55,7 @@ export const notificationInApp = sqliteTable('notification_in_app', {
     link: str().notNull(),
     createdAt: ms().notNull(),
     seenAt: ms(),
+    words: str(),
 });
 
 export const notificationImages = sqliteTable('notification_images', {
