@@ -14,6 +14,7 @@ import {
     seriesLook,
     sparkGeometry,
     STATUS_COLORS,
+    scaleFraction,
 } from '../../src/shell/dashboard-chart';
 
 // A dashboard chart's geometry (CB-452) and its colors: the web's new chart
@@ -174,5 +175,122 @@ describe('the chart’s geometry', () => {
         expect(geometry.unverified).toHaveLength(2);
         expect(geometry.unverified[0]).toBeLessThan(geometry.unverified[1]!);
         expect(chartGeometry({ ...model, unverified: [] }, 'bar', true, 360).unverified).toEqual([]);
+    });
+});
+
+describe('a chart over extreme values', () => {
+    /** The model with these series (and comparison, if given) over as many columns as values. */
+    const over = (values: (number | null)[][], comparison?: (number | null)[]) => {
+        const { comparison: _, ...rest } = model;
+        return {
+            ...rest,
+            series: values.map((v, i) => ({ ...model.series[i % model.series.length]!, values: v })),
+            ...(comparison ? { comparison: { ...model.comparison!, values: comparison } } : {}),
+            labels: values[0]!.map((_, i) => `m${i}`),
+            partial: values[0]!.map(() => false),
+            unverified: values[0]!.map((_, i) => i === 0),
+        };
+    };
+
+    /** Every number and path string the SVG would get. */
+    function emitted(geometry: ReturnType<typeof chartGeometry>) {
+        const numbers = [
+            geometry.zero,
+            ...geometry.ticks.map((tick) => tick.y),
+            ...geometry.labels.map((label) => label.x),
+            ...geometry.unverified,
+            ...geometry.lines.flatMap((line) => line.dots.flatMap((dot) => [dot.x, dot.y])),
+        ];
+        const paths = [...geometry.bars.map((bar) => bar.path), ...geometry.lines.map((line) => line.path)];
+        if (geometry.comparison?.kind === 'line') {
+            paths.push(geometry.comparison.path);
+            numbers.push(...geometry.comparison.dots.flatMap((dot) => [dot.x, dot.y]));
+        } else if (geometry.comparison?.kind === 'marks') {
+            numbers.push(...geometry.comparison.marks.flatMap((mark) => [mark.x1, mark.x2, mark.y]));
+        }
+        return { numbers, paths };
+    }
+
+    const cases: [string, (number | null)[][], (number | null)[] | undefined][] = [
+        ['±1.7e308', [[-1.7e308, 1.7e308, -1.7e308, 1.7e308]], undefined],
+        ['±Number.MAX_VALUE', [[-Number.MAX_VALUE, Number.MAX_VALUE, null, Number.MAX_VALUE]], undefined],
+        [
+            '±Number.MAX_VALUE with ±1e308 on the same chart',
+            [
+                [-Number.MAX_VALUE, Number.MAX_VALUE, -1e308, 1e308],
+                [1e308, -1e308, Number.MAX_VALUE, -Number.MAX_VALUE],
+            ],
+            [1e308, -Number.MAX_VALUE, null, 1e308],
+        ],
+        ['huge and small mixed', [[1.7e308, 1, -2, 0.001, -1.7e308]], [3, 1e308, -1e-300, null, 5]],
+        ['all equal', [[7, 7, 7, 7]], [7, 7, 7, 7]],
+        ['all equal and huge', [[1.7e308, 1.7e308, 1.7e308]], undefined],
+        ['all zero', [[0, 0, 0]], undefined],
+        ['tiny', [[5e-324, -5e-324, 1e-320]], undefined],
+        ['a narrow range near -8.9e22', [[-8.9e22, -8.899999999999999e22, -8.9e22]], undefined],
+    ];
+
+    for (const [name, values, comparison] of cases) {
+        it(`draws ${name} with no NaN or Infinity in any coordinate or path, in every kind`, () => {
+            for (const [kind, stacked] of [
+                ['bar', false],
+                ['bar', true],
+                ['line', false],
+            ] as const) {
+                const geometry = chartGeometry(over(values, comparison), kind, stacked, 360);
+                const { numbers, paths } = emitted(geometry);
+                expect(numbers.every(Number.isFinite), `${kind} ${stacked}`).toBe(true);
+                for (const path of paths) {
+                    expect(path, `${kind} ${stacked}`).not.toMatch(/NaN|Infinity/);
+                }
+                // Stacking ±MAX_VALUE and ±1e308 adds up past the largest number: that one may refuse to draw.
+                if (!(stacked && name.includes('same chart'))) {
+                    expect(geometry.drawable, `${kind} ${stacked}`).toBe(true);
+                    for (const tick of geometry.ticks) {
+                        expect(tick.y).toBeGreaterThanOrEqual(geometry.top);
+                        expect(tick.y).toBeLessThanOrEqual(geometry.bottom);
+                    }
+                }
+            }
+        });
+    }
+
+    it('puts ±1.7e308 bars at the axis’ ends, zero in the middle', () => {
+        const geometry = chartGeometry(over([[-1.7e308, 1.7e308]]), 'bar', false, 360);
+        expect(geometry.drawable).toBe(true);
+        expect(geometry.zero).toBeCloseTo((geometry.top + geometry.bottom) / 2, 5);
+        expect(geometry.bars).toHaveLength(2);
+        expect(geometry.ticks.map((tick) => tick.y)).toEqual([geometry.bottom, geometry.top]);
+    });
+
+    it('says it can’t draw stacked values that add up past the largest number', () => {
+        const geometry = chartGeometry(
+            over([
+                [Number.MAX_VALUE, 1],
+                [Number.MAX_VALUE, 2],
+            ]),
+            'bar',
+            true,
+            360,
+        );
+        expect(geometry.drawable).toBe(false);
+        expect(geometry.bars).toEqual([]);
+        expect(geometry.ticks).toEqual([]);
+        expect(geometry.comparison).toBeNull();
+    });
+
+    it('scales by halves when the axis span overflows', () => {
+        expect(scaleFraction(Number.MAX_VALUE, -Number.MAX_VALUE, Number.MAX_VALUE)).toBe(1);
+        expect(scaleFraction(-Number.MAX_VALUE, -Number.MAX_VALUE, Number.MAX_VALUE)).toBe(0);
+        expect(scaleFraction(0, -1.7e308, 1.7e308)).toBe(0.5);
+        expect(scaleFraction(5, 0, 10)).toBe(0.5);
+        expect(scaleFraction(3, 3, 3)).toBe(0);
+    });
+
+    it('draws a sparkline over ±Number.MAX_VALUE, finite', () => {
+        const spark = sparkGeometry([-Number.MAX_VALUE, Number.MAX_VALUE, 1e308, null, -1e308], 96, 28)!;
+        expect(spark.path).not.toMatch(/NaN|Infinity/);
+        expect(Number.isFinite(spark.last.x) && Number.isFinite(spark.last.y)).toBe(true);
+        expect(sparkGeometry([7, 7, 7], 96, 28)!.path).not.toMatch(/NaN|Infinity/);
     });
 });
