@@ -578,7 +578,8 @@ export class TableViews {
     /**
      * The table as a reader opens it: a person's through the data space; a
      * socio's only within its reach too (its scratch dataset or a grant),
-     * and never an analytical table, as its specs read (step 13).
+     * every table of it, analytical ones too, as its specs read (step 13,
+     * CB-652).
      */
     private tableFor(who: string | DataReader, datasetId: string, table: string): ViewTable {
         const reader = readerOf(who);
@@ -588,11 +589,7 @@ export class TableViews {
             }
             this.sources.socioReach(reader, datasetId);
         }
-        const t = this.sources.table(reader.userId, datasetId, table);
-        if (reader.kind === 'dot' && t.table.kind === 'analytical') {
-            throw notFound();
-        }
-        return t;
+        return this.sources.table(reader.userId, datasetId, table);
     }
 
     /** The audit's detail for a write: what it came through, when an agent or a socio made it. */

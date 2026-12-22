@@ -142,7 +142,7 @@ export type AgentActor = Exclude<DataActor, { kind: 'user' }>;
  * connected agent acting for one (`agent`, with the person's access); or
  * one of their socios in a turn, which reads only what both the person and
  * its own grants reach (its scratch dataset and the datasets granted to
- * it), and no analytical tables yet; or a plugin's page asking for the
+ * it), analytical tables included (CB-652); or a plugin's page asking for the
  * person (`plugin`, step 15), which reads only what both the person reads
  * and the plugin reaches: a live binding its installed manifest declares,
  * or a dataset the person shared with it. Query timings keep only the kind.
@@ -167,7 +167,7 @@ export interface DataSourceDescription extends Omit<DataSourceSummary, 'tables'>
     tables: Array<{
         name: string;
         rows: number;
-        /** An analytical table (DuckDB); a socio doesn't see these yet. */
+        /** An analytical table (DuckDB): specs read it, a socio's too; SQLite queries (`data_query`) don't. */
         analytical: boolean;
         fields: Array<{
             name: string;

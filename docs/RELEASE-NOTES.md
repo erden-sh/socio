@@ -32,6 +32,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 ### Changed
 
 - **New dashboard:** opens on asking a socio to build a draft, with the JSON editor behind Advanced (CB-452)
+- **Socios read analytical tables through query specs.** A socio now sees a plugin's analytical tables (its append-only history) in `describe_source` and reads them with `preview_query`, its dashboards and its views, in the datasets granted to it that its person may read, under the same per-query limits as people; its SQL (`data_query`) points to `preview_query` for them, and the DuckDB SQL route stays closed to socios (CB-652)
 
 ### Fixed
 

@@ -42,7 +42,7 @@ An answer is JSON, also in `structuredContent`. A missing item (`outcome: "not_f
 
 **`list_data_sources`** takes nothing. It answers `{ sources: [{ id, name, description, owner, spaceId, tables }] }`. `owner` is `person`, `space`, `socio` or `workspace`; `tables` is the number of tables.
 
-**`describe_source`** takes `source`, a dataset id. It answers the same summary with `tables: [{ name, rows, analytical, fields: [{ name, type, kind, key?, label?, settings? }] }]`, and never rows. `kind` is what a query's operators follow (see [Fields and operators](#fields-and-operators)); `key` marks a primary key; `analytical` marks a table kept for analytics.
+**`describe_source`** takes `source`, a dataset id. It answers the same summary with `tables: [{ name, rows, analytical, fields: [{ name, type, kind, key?, label?, settings? }] }]`, and never rows. `kind` is what a query's operators follow (see [Fields and operators](#fields-and-operators)); `key` marks a primary key; `analytical` marks a table kept for analytics: a socio sees it too, and reads it with query specs only, as `data_query`'s SQL doesn't read it.
 
 **`preview_query`** takes `spec` (a query spec, below) and optionally `timeZone` (an IANA zone, for a spec without one). It answers `{ columns, rows, rowsShown, totals, timeZone, truncated }`, plus `window`, `windows`, `coverage` or `users` when the query has them, `unverifiedRows` and `partialRows` (positions of rows whose figures aren't settled), and `excluded`. A spec with problems answers `{ ok: false, problems }`. Each column has `name`, `kind` and `role` (`field`, `group`, `time`, `segment`, `measure` or `period`); a currency column also has `currency` and `minorUnits`: when `minorUnits` is true, 12345 means 123.45.
 
