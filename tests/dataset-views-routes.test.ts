@@ -166,7 +166,7 @@ async function readAll(
 }
 
 it('answers as absent while the dataset-views flag is off', async () => {
-    const f = await fixture({});
+    const f = await fixture({ 'dataset-views': false });
     for (const [path, method, body] of [
         [f.routes.views, 'GET'],
         [f.routes.view('default'), 'GET'],

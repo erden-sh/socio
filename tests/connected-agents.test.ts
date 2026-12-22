@@ -1316,14 +1316,14 @@ it('offers data:read only while the dashboards flag is on for the person, and it
         return consent.scopes;
     };
     // Off: the consent screen leaves it out, and so does the grant.
-    const off = await brain();
+    const off = await brain({ flags: { dashboards: false } });
     const ada = await off.person('ada@example.com', 'Ada');
     expect(await consentScopes(off, ada.jar)).toEqual(['pages:read']);
     const offTokens = await connect(off, ada.jar, { scope: 'data:read pages:read' });
     expect((await off.platform.agentGrants.resolve(offTokens.access_token, MCP))?.scopes).toEqual(['pages:read']);
 
     // On: granted, and its tools read the person's datasets.
-    const on = await brain({ flags: { dashboards: true } });
+    const on = await brain({ flags: { dashboards: true, 'dataset-views': false } });
     const bea = await on.person('bea@example.com', 'Bea');
     expect(await consentScopes(on, bea.jar)).toEqual(['data:read', 'pages:read']);
     const tokens = await connect(on, bea.jar, { scope: 'data:read' });

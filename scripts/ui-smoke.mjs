@@ -3876,6 +3876,8 @@ try {
                 'activity',
                 'memories',
                 'data',
+                // Dashboards: on by default since they left development (CB-452).
+                'dashboards',
                 'media',
                 'approvals',
                 'apps',

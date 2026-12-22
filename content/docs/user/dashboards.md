@@ -5,7 +5,7 @@ description: 'Read tiles, charts, tables and checks over your datasets, change w
 
 A **dashboard** is a page of figures drawn from your datasets: tiles with the key numbers, bar and line charts, tables you can open row by row, and checks that say whether the data can be trusted. Open **Dashboards** in the sidebar to see the ones you can read.
 
-Dashboards need the **Dashboards** feature. If the item is missing from the sidebar, an admin hasn't turned it on for you.
+Dashboards come with the **Dashboards** feature, which is on unless an admin has turned it off. If the item is missing from the sidebar, ask an admin.
 
 ## What a dashboard holds
 

@@ -154,7 +154,7 @@ const json = async <T>(response: Response | Promise<Response>, status = 200): Pr
 };
 
 it('answers as absent while the flag is off, and leaves the token batch insert as it was', async () => {
-    const f = await fixture({});
+    const f = await fixture({ 'dataset-views': false });
     expect((await f.alice(f.routes.row('1'), 'PATCH', { schema: 1, field: 'title', from: 'x', to: 'y' })).status).toBe(
         404,
     );

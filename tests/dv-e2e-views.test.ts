@@ -418,7 +418,7 @@ it('refuses people outside a Space and views of a table that isn’t theirs', as
 });
 
 it('answers every view route as absent while the flag is off, and leaves the dataset alone', async () => {
-    const { w, dataset, routes } = await tasksWorld({ dashboards: true });
+    const { w, dataset, routes } = await tasksWorld({ dashboards: true, 'dataset-views': false });
     for (const [path, method, body] of [
         [routes.views, 'GET'],
         [routes.views, 'POST', { schema: 1, definition: definition(dataset.id) }],

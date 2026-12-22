@@ -95,12 +95,12 @@ it('offers the data tools only while the dashboards flag is on, the view tools o
     for (const name of DASHBOARD_TOOL_NAMES) {
         expect(on.platform.flags.toolsOff('alice').has(name)).toBe(false);
     }
-    const off = await fixture({});
+    const off = await fixture({ dashboards: false, 'dataset-views': false });
     for (const name of DASHBOARD_TOOL_NAMES) {
         expect(off.platform.flags.toolsOff('alice').has(name)).toBe(true);
     }
     // The view tools (step 14c) also need dataset views on.
-    const noViews = await fixture({ dashboards: true });
+    const noViews = await fixture({ dashboards: true, 'dataset-views': false });
     expect(noViews.tools.map((tool) => tool.name)).toEqual(
         DASHBOARD_TOOL_NAMES.filter((name) => !['list_views', 'create_view', 'update_view'].includes(name)),
     );

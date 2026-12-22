@@ -23,6 +23,9 @@ import {
 
 import { BOTH_FLAGS, json, makeWorld, type World } from './helpers/dv-e2e.js';
 
+// The old build: neither feature is there yet.
+const OFF = { 'dataset-views': false, dashboards: false };
+
 const worlds: World[] = [];
 const dirs: string[] = [];
 afterEach(async () => {
@@ -104,7 +107,7 @@ it('opens datasets from before stamps with both flags on, and keeps every row, v
     const database = join(root, 'app.sqlite');
 
     // The old workspace: no flags, a dataset with rows people have used for a while.
-    const old = await makeWorld({ flags: {}, dataDir, database });
+    const old = await makeWorld({ flags: OFF, dataDir, database });
     await old.table(
         'orders',
         [
@@ -219,7 +222,7 @@ it('turns the flags on for a database that never had a dataset: nothing to migra
     const dataDir = join(root, 'data');
     mkdirSync(dataDir);
     const database = join(root, 'app.sqlite');
-    const before = await makeWorld({ flags: {}, dataDir, database });
+    const before = await makeWorld({ flags: OFF, dataDir, database });
     await before.dispose();
     const w = await makeWorld({ flags: BOTH_FLAGS, dataDir, database });
     worlds.push(w);
@@ -239,7 +242,7 @@ it('stamps an old file on a person’s first edit too, when nothing read it firs
     const dataDir = join(root, 'data');
     mkdirSync(dataDir);
     const database = join(root, 'app.sqlite');
-    const old = await makeWorld({ flags: {}, dataDir, database });
+    const old = await makeWorld({ flags: OFF, dataDir, database });
     await old.table(
         'orders',
         [

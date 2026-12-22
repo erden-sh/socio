@@ -29,6 +29,15 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### New
+
+- **Dataset views:** save filtered, sorted and grouped views of a dataset's rows, for yourself or for everyone who reads it (CB-451)
+- **Dashboards:** tiles, charts, tables and checks over your datasets, kept for yourself or shared in a Space (CB-452)
+
+### Upgrading
+
+- **Dataset views and dashboards are on by default.** On first use of an existing dataset, views prepare its rows in the background and show progress, and they need free disk space (about 64 MiB plus a margin). An admin can turn either feature off under Settings → Optional features (CB-451, CB-452).
+
 ## v0.69.0 (2026-12-21)
 
 This release lets plugins reach their allowed hosts again: since v0.68.3, every outbound request from a plugin was refused. A plugin can also now use its workspace's issues board as itself, and a catalog entry written for a newer Socio is skipped instead of stopping the app from starting.
