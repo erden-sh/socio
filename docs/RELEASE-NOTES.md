@@ -29,6 +29,14 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+## v0.70.0 (2026-12-22)
+
+This release brings dataset views and dashboards to every site. Save filtered, sorted and grouped views of a dataset's rows, and build dashboards of tiles, charts, tables and checks over your datasets, for yourself or shared in a Space.
+
+- Saved views of a dataset's rows, for yourself or for everyone who reads it (CB-451)
+- Dashboards over your datasets, kept for yourself or shared in a Space (CB-452)
+- Both are on by default, and an admin can turn either one off
+
 ### New
 
 - **Dataset views:** save filtered, sorted and grouped views of a dataset's rows, for yourself or for everyone who reads it (CB-451)
@@ -37,6 +45,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 ### Upgrading
 
 - **Dataset views and dashboards are on by default.** On first use of an existing dataset, views prepare its rows in the background and show progress, and they need free disk space (about 64 MiB plus a margin). An admin can turn either feature off under Settings → Optional features (CB-451, CB-452).
+- **Two migrations, expand only:** `data_views` gets a `createdVia` column and `data_view_drafts` a `via` column (the agent or socio a view or draft came through), and `dashboard_versions` gets a `savedEvent` column (a publish's history entry). An older build during a deploy (or after a rollback) ignores them. No new settings.
 
 ## v0.69.0 (2026-12-21)
 
