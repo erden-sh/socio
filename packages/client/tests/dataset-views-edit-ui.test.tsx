@@ -1366,24 +1366,40 @@ describe('a draft the server never got', () => {
             <TableView datasetId="d1" table="deals" />
         </CurrentUser.Provider>
     );
-    const puts = () => calls.filter((c) => c.method === 'PUT' && c.path === `${ROWS}/views/v1/draft`);
-    const saved = (definition: unknown) => ({
+    const DRAFT = `${ROWS}/views/v1/draft`;
+    const puts = () => calls.filter((c) => c.method === 'PUT' && c.path === DRAFT);
+    const viewPuts = () => calls.filter((c) => c.method === 'PUT' && c.path === `${ROWS}/views/v1`);
+    const saved = (definition: unknown, baseVersion = 3) => ({
         status: 200,
-        body: { schema: 1, draft: { definition, baseVersion: 3, updatedAt: 1 } },
+        body: { schema: 1, draft: { definition, baseVersion, updatedAt: 1 } },
     });
     const viewReads = () => calls.filter((c) => c.method === 'GET' && c.path === `${ROWS}/views/v1`).length;
+    const bar = () => host.querySelector('[data-slot="draft-unsaved"]');
+    const down = { status: 500, body: { error: 'Down.' } };
 
-    /** Opens the view as `person` and moves a field, with the draft write refused. */
-    async function failedChange(person: User) {
+    beforeEach(() => forgetSessionMemory());
+
+    /** Opens the view as `person`. */
+    async function openAs(person: User) {
         stubRoutes();
         render(asPerson(person));
         await until(() => !!host.querySelector('tbody tr[data-key]'), 'rows');
-        replies[`PUT ${ROWS}/views/v1/draft`] = [{ status: 500, body: { error: 'Down.' } }];
-        click(button('Fields', host)!);
-        await until(() => !!document.querySelector('[data-slot="fields-editor"]'), 'the fields editor');
-        click(button('Move Stage up')!);
+    }
+    /** Moves the Stage field in the fields editor (which opens if it isn't). */
+    async function move(direction: 'up' | 'down') {
+        if (!document.querySelector('[data-slot="fields-editor"]')) {
+            click(button('Fields', host)!);
+            await until(() => !!document.querySelector('[data-slot="fields-editor"]'), 'the fields editor');
+        }
+        click(button(`Move Stage ${direction}`)!);
+    }
+    /** Opens the view as `person` and moves a field, with the draft write refused. */
+    async function failedChange(person: User) {
+        await openAs(person);
+        replies[`PUT ${DRAFT}`.replace('PUT ', 'PUT ')] = [down];
+        await move('up');
         await until(() => puts().length === 1, 'the draft');
-        await until(() => !!host.querySelector('[data-slot="draft-unsaved"]'), 'the unsaved bar');
+        await until(() => !!bar(), 'the unsaved bar');
     }
     async function reopen(person: User, expectReads: number) {
         render(<></>);
@@ -1392,41 +1408,31 @@ describe('a draft the server never got', () => {
         await until(() => !!host.querySelector('tbody tr[data-key]'), 'rows');
     }
 
-    it('puts a change the save refused back on reopening, and sends it again', async () => {
+    it('puts a change the save refused back on reopening, without sending it', async () => {
         await failedChange(ada);
-        const first = puts()[0]!.body!.definition;
-        replies[`PUT ${ROWS}/views/v1/draft`] = [saved(first)];
         await reopen(ada, 2);
-        await until(() => puts().length === 2, 'the second send');
-        expect(puts()[1]!.body!.definition).toEqual(first);
-        await until(() => !host.querySelector('[data-slot="draft-unsaved"]'), 'the bar gone');
-    });
-
-    it('keeps it, with a try again and a discard, while the save keeps failing', async () => {
-        await failedChange(ada);
-        const first = puts()[0]!.body!.definition;
-        await reopen(ada, 2);
-        await until(() => puts().length === 2, 'the second send');
-        await until(() => !!host.querySelector('[data-slot="draft-unsaved"]'), 'still unsaved');
-        replies[`PUT ${ROWS}/views/v1/draft`] = [saved(first)];
+        await until(() => !!bar(), 'restored');
+        await settle();
+        expect(puts()).toHaveLength(1);
+        const first = puts()[0]!.body!;
+        replies[`PUT ${DRAFT}`] = [saved(first.definition)];
         click(button('Try again', host)!);
-        await until(() => puts().length === 3, 'the retry');
-        expect(puts()[2]!.body!.definition).toEqual(first);
-        await until(() => !host.querySelector('[data-slot="draft-unsaved"]'), 'the bar gone');
+        await until(() => puts().length === 2, 'the retry');
+        expect(puts()[1]!.body).toEqual(first);
+        await until(() => !bar(), 'the bar gone');
     });
 
     it('replaces it with the server copy only after an explicit discard', async () => {
         await failedChange(ada);
-        replies[`PUT ${ROWS}/views/v1/draft`] = [{ status: 500, body: { error: 'Down.' } }];
         await reopen(ada, 2);
-        await until(() => !!host.querySelector('[data-slot="draft-unsaved"]'), 'still unsaved');
+        await until(() => !!bar(), 'restored');
         click(button('Discard my change', host)!);
         await until(() => viewReads() === 3, 'the server copy');
-        await until(() => !host.querySelector('[data-slot="draft-unsaved"]'), 'the bar gone');
-        const sends = puts().length;
+        await until(() => !bar(), 'the bar gone');
         await reopen(ada, 4);
         await settle();
-        expect(puts()).toHaveLength(sends);
+        expect(bar()).toBeNull();
+        expect(puts()).toHaveLength(1);
     });
 
     it('never sends or shows it after a sign-out', async () => {
@@ -1434,62 +1440,80 @@ describe('a draft the server never got', () => {
         forgetSessionMemory();
         await reopen(ada, 2);
         await settle();
-        expect(puts()).toHaveLength(1);
-        expect(host.querySelector('[data-slot="draft-unsaved"]')).toBeNull();
+        expect(bar()).toBeNull();
     });
 
     it('never sends or shows it to another person', async () => {
         await failedChange(ada);
         await reopen(bob, 2);
         await settle();
-        expect(puts()).toHaveLength(1);
-        expect(host.querySelector('[data-slot="draft-unsaved"]')).toBeNull();
-    });
-    it('keeps the restored draft’s base version for further edits and for Save', async () => {
-        await failedChange(ada);
-        // Someone saved version 4 in the meantime.
-        const newer = { ...view(), version: 4 };
-        replies[`GET ${ROWS}/views/v1`] = [
-            { status: 200, body: { schema: 1, view: newer, skipped: [], fields: FIELDS } },
-        ];
-        replies[`POST ${ROWS}/views/v1/rows`] = [{ status: 200, body: { ...page([row(1), row(2)]), viewVersion: 4 } }];
-        render(<></>);
-        render(asPerson(ada));
-        await until(() => puts().length === 2, 'the resend');
-        expect(puts()[1]!.body!.baseVersion).toBe(3);
-        await until(() => !!host.querySelector('tbody tr[data-key]'), 'rows');
-        click(button('Fields', host)!);
-        await until(() => !!document.querySelector('[data-slot="fields-editor"]'), 'the fields editor');
-        click(button('Move Stage down')!);
-        await until(() => puts().length === 3, 'the edit');
-        expect(puts()[2]!.body!.baseVersion).toBe(3);
-        click(button('Save for everyone', host)!);
-        await until(() => calls.some((c) => c.method === 'PUT' && c.path === `${ROWS}/views/v1`), 'the save');
-        expect(calls.find((c) => c.method === 'PUT' && c.path === `${ROWS}/views/v1`)!.body!.baseVersion).toBe(3);
+        expect(bar()).toBeNull();
     });
 
-    it('never resends the older draft over a newer edit while the rows are still loading', async () => {
+    it('saves a restored draft over its own base version, even with a delayed autosave ahead of the save', async () => {
+        await failedChange(ada);
+        replies[`GET ${ROWS}/views/v1`] = [
+            { status: 200, body: { schema: 1, view: { ...view(), version: 4 }, skipped: [], fields: FIELDS } },
+        ];
+        replies[`POST ${ROWS}/views/v1/rows`] = [{ status: 200, body: { ...page([row(1), row(2)]), viewVersion: 4 } }];
+        await reopen(ada, 2);
+        await until(() => !!bar(), 'restored');
+        let release = () => {};
+        held[`PUT ${DRAFT}`] = new Promise((resolve) => (release = resolve));
+        replies[`PUT ${DRAFT}`] = [saved(view(), 3)];
+        await move('down');
+        await until(() => puts().length === 2, 'the autosave');
+        expect(puts()[1]!.body!.baseVersion).toBe(3);
+        click(button('Save for everyone', host)!);
+        delete held[`PUT ${DRAFT}`];
+        release();
+        await until(() => viewPuts().length === 1, 'the save');
+        expect(viewPuts()[0]!.body!.baseVersion).toBe(3);
+    });
+
+    it('sends nothing for a restored draft until the person saves, whatever the rows do', async () => {
         await failedChange(ada);
         let release = () => {};
         held[`POST ${ROWS}/views/v1/rows`] = new Promise((resolve) => (release = resolve));
         render(<></>);
         render(asPerson(ada));
-        await until(() => puts().length === 2, 'the resend');
-        await until(() => !!host.querySelector('[data-slot="draft-unsaved"]'), 'restored');
-        click(button('Fields', host)!);
-        await until(() => !!document.querySelector('[data-slot="fields-editor"]'), 'the fields editor');
-        click(button('Move Stage down')!);
-        await until(() => puts().length === 3, 'the newer edit');
-        const newest = puts()[2]!.body!.definition;
+        await until(() => viewReads() === 2, 'reopened');
+        await until(() => !!bar(), 'restored');
+        await move('down');
+        await until(() => puts().length === 2, 'the newer edit');
         delete held[`POST ${ROWS}/views/v1/rows`];
         release();
         await settle();
         await settle();
-        expect(puts()).toHaveLength(3);
-        // Reopened again, the newest change is what comes back.
-        await reopen(ada, 3);
-        await until(() => puts().length === 4, 'the resend');
-        expect(puts()[3]!.body!.definition).toEqual(newest);
+        expect(puts()).toHaveLength(2);
+    });
+
+    it('does not resend a reset change when the view is reopened during a slow reset', async () => {
+        await failedChange(ada);
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        try {
+            let release = () => {};
+            held[`DELETE ${DRAFT}`] = new Promise((resolve) => (release = resolve));
+            click(button('Reset', host)!);
+            await until(() => calls.some((c) => c.method === 'DELETE'), 'the reset');
+            render(<></>);
+            render(asPerson(ada));
+            await until(() => calls.filter((c) => c.path === `${ROWS}/views`).length === 2, 'the list');
+            // The reopening gives up waiting for the reset after its limit.
+            await settle();
+            await act(async () => void vi.advanceTimersByTime(10_000));
+            await until(() => viewReads() === 2, 'reopened');
+            await until(() => !!bar(), 'restored');
+            delete held[`DELETE ${DRAFT}`];
+            release();
+            await until(() => viewReads() === 3, 'read again after the reset');
+            await until(() => !bar(), 'the bar gone');
+            await settle();
+            expect(puts()).toHaveLength(1);
+            expect(viewPuts()).toHaveLength(0);
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     describe('after leaving before the answer', () => {
@@ -1508,11 +1532,11 @@ describe('a draft the server never got', () => {
             await until(() => !!host.querySelector('tbody tr[data-key]'), 'rows');
             await settle();
             expect(puts()).toHaveLength(1);
-            expect(host.querySelector('[data-slot="draft-unsaved"]')).toBeNull();
+            expect(bar()).toBeNull();
         }
 
         it('forgets the change after a reset that worked', async () => {
-            await leaveBefore(`DELETE ${ROWS}/views/v1/draft`, () => click(button('Reset', host)!));
+            await leaveBefore(`DELETE ${DRAFT}`, () => click(button('Reset', host)!));
         });
 
         it('forgets the change after a save that worked', async () => {
@@ -1530,6 +1554,55 @@ describe('a draft the server never got', () => {
                 type(dialog.querySelector<HTMLInputElement>('input')!, 'Mine');
                 click(button('Save view', dialog)!);
             });
+        });
+    });
+
+    describe('answers from an ended session', () => {
+        it('a save answered after a sign-out and sign-in leaves the new change alone', async () => {
+            await failedChange(ada);
+            replies[`PUT ${ROWS}/views/v1`] = [{ status: 200, body: { schema: 1, view: { ...view(), version: 4 } } }];
+            let release = () => {};
+            held[`PUT ${ROWS}/views/v1`] = new Promise((resolve) => (release = resolve));
+            click(button('Save for everyone', host)!);
+            await until(() => viewPuts().length === 1, 'the save');
+            forgetSessionMemory();
+            render(<></>);
+            render(asPerson(ada));
+            await until(() => !!host.querySelector('tbody tr[data-key]'), 'rows');
+            await move('down');
+            await until(() => puts().length === 2, 'the new change');
+            await until(() => !!bar(), 'its bar');
+            delete held[`PUT ${ROWS}/views/v1`];
+            release();
+            await settle();
+            await settle();
+            await reopen(ada, 3);
+            await until(() => !!bar(), 'the new change is still kept');
+        });
+
+        it('an old autosave failing late does not replace the newer kept change', async () => {
+            await openAs(ada);
+            let release = () => {};
+            held[`PUT ${DRAFT}`] = new Promise((resolve) => (release = resolve));
+            replies[`PUT ${DRAFT}`] = [down];
+            await move('up');
+            await until(() => puts().length === 1, 'the old autosave');
+            forgetSessionMemory();
+            delete held[`PUT ${DRAFT}`];
+            render(<></>);
+            render(asPerson(ada));
+            await until(() => !!host.querySelector('tbody tr[data-key]'), 'rows');
+            await move('down');
+            await until(() => puts().length === 2 && !!bar(), 'the newer failure');
+            release();
+            await settle();
+            await settle();
+            await reopen(ada, 3);
+            await until(() => !!bar(), 'restored');
+            replies[`PUT ${DRAFT}`] = [saved(view())];
+            click(button('Try again', host)!);
+            await until(() => puts().length === 3, 'the retry');
+            expect(puts()[2]!.body!.definition).toEqual(puts()[1]!.body!.definition);
         });
     });
 });

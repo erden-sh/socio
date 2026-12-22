@@ -96,12 +96,20 @@ const draftSeqs = new Map<string, number>();
 const draftsUnsaved = new Set<string>();
 /**
  * Draft definitions the server refused or never got (a failed autosave), the only copy of
- * the change: by person, dataset, table and view. Reopening the view puts one back and
- * sends it again; it is dropped only by a save that worked or the person's own discard.
+ * the change: by person, dataset, table and view. Reopening the view puts one back on
+ * screen, marked unsaved, and sends nothing: only the person's next Save, or the autosave
+ * after their next edit, does, always with the record's own base version. Each record has
+ * its own id, never reused: a write that worked drops the record only if it is still the
+ * one that write began with, so a late answer never deletes or replaces a newer failure.
  * Kept in memory for the visit, and forgotten at sign-out, so another person never
  * sees or sends it.
  */
-const keptDrafts = new Map<string, { definition: ViewDefinition; baseVersion: number }>();
+const keptDrafts = new Map<string, { id: string; definition: ViewDefinition; baseVersion: number }>();
+/** Screens showing a restored draft, told when a write that worked consumed it: they show the saved copy. */
+const keptListeners = new Set<() => void>();
+let keptCount = 0;
+const newKeptId = () =>
+    `${Date.now().toString(36)}-${(++keptCount).toString(36)}-${Math.random().toString(36).slice(2)}`;
 
 /**
  * Each signed-in session: a write queued in one is never sent in the next (another
@@ -417,7 +425,12 @@ export const TableView = onDemand(
         }, [flushDraft]);
         const keyOf = useCallback((id: string) => `${datasetId}/${table}/${id}`, [datasetId, table]);
         // The view on screen holds a change the server hasn't got (kept, to try again or discard).
-        const [unsaved, setUnsaved] = useState(false);
+        const [unsaved, setUnsavedState] = useState(false);
+        const unsavedNow = useRef(false);
+        const setUnsaved = (value: boolean) => {
+            unsavedNow.current = value;
+            setUnsavedState(value);
+        };
         /** The kept-draft key: per person, so another person's never shows. Without a person, nothing is kept. */
         const keptKey = useCallback(
             (id: string) => (personId ? `${encodeURIComponent(personId)}|${keyOf(id)}` : undefined),
@@ -426,15 +439,16 @@ export const TableView = onDemand(
         const keepDraft = (id: string, definition: ViewDefinition, baseVersion: number) => {
             const key = keptKey(id);
             if (key) {
-                keptDrafts.set(key, { definition, baseVersion });
+                keptDrafts.set(key, { id: newKeptId(), definition, baseVersion });
             }
         };
-        /** The change was saved, or discarded: nothing is kept for the view any more. */
-        const forgetKept = (id: string, atSeq?: number) => {
-            // A newer edit's write came after the operation that worked: its draft is not this one's.
-            if (atSeq !== undefined && draftSeqs.get(keyOf(id)) !== atSeq) {
-                return;
-            }
+        /** The id of the draft kept for view `id` right now, if any. */
+        const keptIdOf = (id: string) => {
+            const key = keptKey(id);
+            return key ? keptDrafts.get(key)?.id : undefined;
+        };
+        /** The person's own discard: nothing is kept for the view any more. */
+        const forgetKept = (id: string) => {
             const key = keptKey(id);
             if (key) {
                 keptDrafts.delete(key);
@@ -444,18 +458,42 @@ export const TableView = onDemand(
                 restoredBase.current = undefined;
             }
         };
-        /** A write that worked took the person's change: nothing is kept for it, wherever the person is now. */
-        const settledKept = (id: string, atSeq: number | undefined) => {
-            if (draftSeqs.get(keyOf(id)) === atSeq) {
-                draftsUnsaved.delete(keyOf(id));
-                forgetKept(id, atSeq);
+        /**
+         * A write that worked took the change `sentId` was (the draft kept when the write
+         * went out): drops it if it is still the one kept, and nothing else, and never
+         * for a session that has ended. Where it left the view on screen holding that
+         * change, the view is read again.
+         */
+        const consume = (id: string, sentId: string | undefined, gen: number, epoch: number) => {
+            if (gen !== session || keptIdOf(id) !== sentId) {
+                return;
+            }
+            const key = keptKey(id);
+            if (key) {
+                keptDrafts.delete(key);
+            }
+            draftsUnsaved.delete(keyOf(id));
+            if (showing.current === id && opened.current === epoch) {
+                setUnsaved(false);
+            }
+            // Any screen that restored the change (this view reopened since) shows the saved copy.
+            for (const listener of keptListeners) {
+                listener();
             }
         };
+        useEffect(() => {
+            const check = () => {
+                const id = showing.current;
+                if (id && unsavedNow.current && keptIdOf(id) === undefined) {
+                    void reopen.current?.(id);
+                }
+            };
+            keptListeners.add(check);
+            return () => void keptListeners.delete(check);
+        });
         // The conflict-check version of a restored draft, until its save or an explicit resolution.
         const restoredBase = useRef<number>(undefined);
         const baseOf = (d: ViewDefinitionResponse) => restoredBase.current ?? d.draft?.baseVersion ?? d.view.version;
-        // `queueDraft`, for `open` (it is defined after it).
-        const sendDraft = useRef<(id: string, next: ViewDefinition, baseVersion: number) => void>(undefined);
         /**
          * Before a reset or take theirs of view `id`, which drop the draft: forgets a
          * waiting edit (only ever the view on screen's) and makes that view's draft writes
@@ -702,10 +740,8 @@ export const TableView = onDemand(
                 restoredBase.current = kept?.baseVersion;
                 readBy.current = shownDef;
                 if (kept) {
-                    // Sent again at once, before anything else can be edited: a later edit
-                    // replaces it in the queue; one that fails stays kept, to try again or discard.
+                    // Not sent on its own: the person's Save or next edit does, or Try again.
                     draftsUnsaved.add(keyOf(id));
-                    sendDraft.current?.(id, kept.definition, kept.baseVersion);
                 }
                 fromTop.current = false;
                 calendarNow.current = shownDef.layout === 'calendar' ? calendarFor(shownDef) : undefined;
@@ -783,27 +819,35 @@ export const TableView = onDemand(
             const key = keyOf(id);
             const seq = bumpDraft(key);
             const epoch = opened.current;
+            const gen = session;
             // Draft writes go one after another, so the server takes them in order; one a
             // later edit, a reset or a save has replaced before its turn isn't sent at all.
             const write = async () => {
-                if (seq !== draftSeqs.get(key)) {
+                if (seq !== draftSeqs.get(key) || gen !== session) {
                     return;
                 }
+                // The change kept when this write goes out: the one it takes if it works.
+                const sentId = keptIdOf(id);
                 const { status, data } = await send<ViewDraftSaved>(routes.draft(id), 'PUT', {
                     schema: DATASET_VIEWS_SCHEMA,
                     definition: next,
                     baseVersion,
                 });
                 // A reset or a save came after it: theirs is what counts.
-                if (seq !== draftSeqs.get(key)) {
+                if (seq !== draftSeqs.get(key) || gen !== session) {
                     return;
                 }
                 if (status === 200) {
                     markDraft(id, true);
-                    draftsUnsaved.delete(key);
-                    forgetKept(id);
-                    if (showing.current === id) {
-                        restoredBase.current = undefined;
+                    if (keptIdOf(id) === sentId) {
+                        draftsUnsaved.delete(key);
+                        const kept = keptKey(id);
+                        if (kept) {
+                            keptDrafts.delete(kept);
+                        }
+                        if (showing.current === id) {
+                            setUnsaved(false);
+                        }
                     }
                 } else {
                     draftsUnsaved.add(key);
@@ -826,7 +870,7 @@ export const TableView = onDemand(
                 void readRows(id);
             };
             void queueWrite(key, write).catch((error: unknown) => {
-                if (!ended(error)) {
+                if (!ended(error) && gen === session) {
                     if (seq === draftSeqs.get(key)) {
                         draftsUnsaved.add(key);
                         keepDraft(id, next, baseVersion);
@@ -838,7 +882,6 @@ export const TableView = onDemand(
                 }
             });
         };
-        sendDraft.current = queueDraft;
         const edit = (next: ViewDefinition) => {
             if (!viewId || !definition || busyNow.current) {
                 return;
@@ -892,13 +935,18 @@ export const TableView = onDemand(
             const baseVersion = baseOf(definition);
             const unsent = !!pendingDraft.current || viewWrites.has(keyOf(id));
             settleDrafts(id);
-            const atSeq = draftSeqs.get(keyOf(id));
+            const gen = session;
+            let sentId: string | undefined;
             // A connection that fails reads as a refusal.
-            const { status, data } = await queueWrite(keyOf(id), () =>
-                send(routes.draft(id), 'DELETE').catch(() => OFFLINE),
-            );
+            const { status, data } = await queueWrite(keyOf(id), () => {
+                sentId = keptIdOf(id);
+                return send(routes.draft(id), 'DELETE').catch(() => OFFLINE);
+            });
+            if (gen !== session) {
+                return;
+            }
             if (status === 200) {
-                settledKept(id, atSeq);
+                consume(id, sentId, gen, epoch);
             }
             if (status !== 200) {
                 // The draft still stands: the edit made just before goes to it after all.
@@ -929,17 +977,26 @@ export const TableView = onDemand(
             // (a conflict, say), the edit is still kept; one that works removes the draft.
             flushDraft();
             const id = viewId;
-            const atSeq = draftSeqs.get(keyOf(id));
-            const { status, data } = await queueWrite(keyOf(viewId), () =>
-                send<ViewSaved | ViewConflict>(routes.view(viewId), 'PUT', {
+            const gen = session;
+            // What the person saves, and the version it was made over, fixed now: a draft write
+            // still ahead of this one in the queue may change what the screen holds.
+            const sending = working;
+            const baseVersion = over ? over.version : baseOf(definition);
+            let sentId: string | undefined;
+            const { status, data } = await queueWrite(keyOf(viewId), () => {
+                sentId = keptIdOf(id);
+                return send<ViewSaved | ViewConflict>(routes.view(id), 'PUT', {
                     schema: DATASET_VIEWS_SCHEMA,
-                    definition: working,
-                    baseVersion: over ? over.version : baseOf(definition),
+                    definition: sending,
+                    baseVersion,
                     ...(over ? { overwrite: true } : {}),
-                }),
-            );
+                });
+            });
+            if (gen !== session) {
+                return;
+            }
             if (status === 200) {
-                settledKept(id, atSeq);
+                consume(id, sentId, gen, epoch);
             }
             if (opened.current !== epoch) {
                 // Saved, or refused, for a view the person has left: only the list changes.
@@ -955,6 +1012,7 @@ export const TableView = onDemand(
                 return;
             }
             const saved = (data as ViewSaved).view;
+            restoredBase.current = undefined;
             setConflict(undefined);
             setDefinition({ ...definition, view: saved, draft: undefined });
             setWorking(saved);
@@ -977,13 +1035,18 @@ export const TableView = onDemand(
             setConflict(undefined);
             settleDrafts(viewId);
             const id = viewId;
-            const atSeq = draftSeqs.get(keyOf(id));
+            const gen = session;
+            let sentId: string | undefined;
             // A connection that fails reads as a refusal: the choice comes back.
-            const { status, data } = await queueWrite(keyOf(viewId), () =>
-                send(routes.draft(viewId), 'DELETE').catch(() => OFFLINE),
-            );
+            const { status, data } = await queueWrite(keyOf(viewId), () => {
+                sentId = keptIdOf(id);
+                return send(routes.draft(id), 'DELETE').catch(() => OFFLINE);
+            });
+            if (gen !== session) {
+                return;
+            }
             if (status === 200) {
-                settledKept(id, atSeq);
+                consume(id, sentId, gen, epoch);
             }
             if (opened.current !== epoch) {
                 return;
@@ -1010,18 +1073,24 @@ export const TableView = onDemand(
             flushDraft();
             // In the source view's queue: it removes that view's draft.
             const id = viewId;
-            const atSeq = draftSeqs.get(keyOf(id));
-            const { status, data } = await queueWrite(keyOf(viewId), () =>
-                send<ViewSaved>(routes.views, 'POST', {
+            const gen = session;
+            const sending = asNewView(working, name, visibility);
+            let sentId: string | undefined;
+            const { status, data } = await queueWrite(keyOf(viewId), () => {
+                sentId = keptIdOf(id);
+                return send<ViewSaved>(routes.views, 'POST', {
                     schema: DATASET_VIEWS_SCHEMA,
-                    definition: asNewView(working, name, visibility),
+                    definition: sending,
                     // Always: a draft write still out when the dialog opened may have left a
                     // draft no state here shows, and removing none is harmless.
-                    fromDraft: viewId,
-                }),
-            );
+                    fromDraft: id,
+                });
+            });
+            if (gen !== session) {
+                return;
+            }
             if (status === 201 || status === 200) {
-                settledKept(id, atSeq);
+                consume(id, sentId, gen, epoch);
             }
             if (opened.current !== epoch) {
                 // Saved, or refused, after the person left the view (or the dataset): stay where they are.
