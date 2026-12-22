@@ -56,6 +56,8 @@ export const MODULE_IDS = {
     chatNames: 'chat-names',
     // CB-452: dashboards (build step 12); the web's Dashboards section comes with 12d.
     dashboards: 'dashboards',
+    // CB-452: the socios' help-docs tools, server only (no tables, no screen).
+    helpDocs: 'help-docs',
 } as const;
 
 export type ModuleId = (typeof MODULE_IDS)[keyof typeof MODULE_IDS];
