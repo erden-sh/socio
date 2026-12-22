@@ -33,7 +33,7 @@ import {
 } from '@socio/shared/dashboards/resolve';
 import { bucketsOf } from '@socio/shared/dataset-query/dates';
 import type { SpecCell, SpecColumn, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
-import type { DateBucket } from '@socio/shared/dataset-query/spec';
+import { specSegments, type DateBucket, type ExactGroup, type QuerySpec } from '@socio/shared/dataset-query/spec';
 import { ianaTimeZone } from '@socio/shared/time-zone';
 
 import type { DataReader, DataSpecsShape } from '../dataspace/contract.js';
@@ -192,35 +192,137 @@ export function mergeResults(main: SpecResult, comparisons: SpecResult, bucket?:
     };
 }
 
-/** A group's value that narrows a query to a row: its field, and the value exactly. */
-export interface RowGroup {
-    field: string;
-    value: string | number | boolean | null;
-}
+/** What narrows a query to a row: a group's value, a time bucket, or a segment's rules (`ExactGroup`). */
+export type RowGroup = ExactGroup;
+
+/** The part of a query that places its rows: what `rowConditions` reads besides the result. */
+export type RowSpec = Pick<QuerySpec, 'groupBy' | 'time' | 'segments'>;
 
 /**
  * The groups that narrow a query to a row: each group's field and its
- * value, compared exactly as the grouping computed it. Null when a
- * column that places the row reads no one field's value (a time bucket,
- * a segment, a period, a field grouped in buckets, `bucketed`): such a
- * row has no detail.
+ * value, compared exactly as the grouping computed it; a field grouped in
+ * buckets (a date's month, a number's steps) as the bucket; the time
+ * bucket as the range of days it covers; a segment as its rules. Null
+ * when a column places the row by something else (a comparison's
+ * `period`, a column the spec doesn't explain): such a row has no detail.
  */
 export function rowConditions(
     parent: Pick<SpecResult, 'columns'>,
     row: SpecRow,
-    bucketed: ReadonlySet<string> = new Set(),
+    spec: RowSpec = {},
 ): RowGroup[] | null {
     const groups: RowGroup[] = [];
+    // The grouping columns come in the order of `groupBy`.
+    const grouped = [...(spec.groupBy ?? [])];
     for (const column of parent.columns) {
         if (column.role === 'measure') {
             continue;
         }
-        if (column.role !== 'group' || !column.field || bucketed.has(column.field)) {
+        const value = row.values[column.name] ?? null;
+        if (column.role === 'time') {
+            const fields = timeFieldsOf(spec);
+            if (!fields || !spec.time?.bucket || typeof value !== 'string') {
+                return null;
+            }
+            groups.push({ time: fields, bucket: spec.time.bucket, value });
+        } else if (column.role === 'segment') {
+            const group = grouped.shift();
+            const segment =
+                group && 'segment' in group
+                    ? specSegments(spec).find((x) => x.name === group.segment && x.name === column.name)
+                    : undefined;
+            if (!segment || typeof value !== 'string') {
+                return null;
+            }
+            // Rules may share a label: the row stands for them all.
+            const labels = [...segment.rules.map((r) => r.label), segment.other];
+            const places = labels.flatMap((label, i) => (label === value ? [i] : []));
+            if (!places.length) {
+                return null;
+            }
+            groups.push({ segment, places });
+        } else if (column.role === 'group' && column.field) {
+            const group = grouped.shift();
+            if (!group || !('field' in group) || group.field !== column.field) {
+                return null;
+            }
+            groups.push({
+                field: group.field,
+                value,
+                ...(group.bucket !== undefined ? { bucket: group.bucket } : {}),
+            });
+        } else {
             return null;
         }
-        groups.push({ field: column.field, value: row.values[column.name] ?? null });
     }
     return groups.length ? groups : null;
+}
+
+/** The date fields the time bucket reads, in fallback order. */
+const timeFieldsOf = (spec: Pick<QuerySpec, 'time'>): string[] | undefined =>
+    !spec.time ? undefined : typeof spec.time.field === 'string' ? [spec.time.field] : spec.time.field.coalesce;
+
+/**
+ * Why a table's rows can't open to this detail query, from the two
+ * resolved queries alone (a save checks these; the fields are checked
+ * against the detail's table by `detailProbe`). Empty when they can.
+ */
+export function detailProblems(parent: QuerySpec, detail: QuerySpec): string[] {
+    const problems: string[] = [];
+    const groups = parent.groupBy ?? [];
+    const timed = !!parent.time?.bucket;
+    if (!parent.measures?.length && !timed && !parent.windows?.length) {
+        problems.push('The table lists rows rather than figures, so a row has no detail to open: add a measure.');
+    } else if (!groups.length && !timed) {
+        problems.push('The table groups its rows by nothing, so a row has no detail to open: add a grouping.');
+    }
+    if (timed && parent.windows?.length) {
+        problems.push(
+            'Rows by time bucket in comparison windows are one row per window: the table can’t open a detail.',
+        );
+    }
+    // A day, week or month is a stretch of days in the table's zone; a detail in another zone can't be narrowed to it.
+    if (groups.length || timed) {
+        const zone = (spec: QuerySpec) => (spec.timeZone && ianaTimeZone(spec.timeZone)) || 'UTC';
+        if (zone(parent) !== zone(detail)) {
+            problems.push('The detail reads days in another time zone than the table: give both the same zone.');
+        }
+    }
+    return problems;
+}
+
+/**
+ * The specs that read the detail's table as the table's rows are grouped,
+ * so their check reports a group the detail can't narrow by: one over
+ * the grouped fields and the time bucket (its one measure named so that
+ * nothing it groups by can share it), and one filter per rule of each
+ * grouped segment, as narrowing reads only those.
+ */
+export function detailProbes(parent: QuerySpec, detail: QuerySpec): QuerySpec[] {
+    const zone = detail.timeZone ? { timeZone: detail.timeZone } : {};
+    const fields = (parent.groupBy ?? []).filter((g) => 'field' in g);
+    const probes: QuerySpec[] = [];
+    if (fields.length || parent.time?.bucket) {
+        const taken = new Set([...fields.map((g) => g.field), ...(timeFieldsOf(parent) ?? [])]);
+        let measure = 'probe_rows';
+        for (let n = 2; taken.has(measure); n++) {
+            measure = `probe_rows_${n}`;
+        }
+        probes.push({
+            source: detail.source,
+            groupBy: fields,
+            ...(parent.time?.bucket ? { time: parent.time } : {}),
+            measures: [{ name: measure, op: 'count' }],
+            ...zone,
+        });
+    }
+    const grouped = new Set((parent.groupBy ?? []).flatMap((g) => ('segment' in g ? [g.segment] : [])));
+    for (const segment of specSegments(parent).filter((x) => grouped.has(x.name))) {
+        for (const rule of segment.rules) {
+            probes.push({ source: detail.source, filter: rule.when, ...zone });
+        }
+    }
+    return probes;
 }
 
 /** What a set of blocks needs: those blocks, the blocks they read figures or queries from, and the checks they show. */
@@ -465,21 +567,18 @@ export class DashboardRuns {
         if (!found) {
             return 'row_not_found';
         }
-        // The fields the block groups in buckets (a date's month, a number's steps): no one value to narrow by.
         const resolved = resolveBlockQuery(def as DashboardDefinition, block.query, values, ctx);
-        const bucketed = new Set(
-            (resolved.ok ? (resolved.spec.groupBy ?? []) : []).flatMap((g) =>
-                'field' in g && g.bucket !== undefined ? [g.field] : [],
-            ),
-        );
-        const conditions = rowConditions(parent.result, found, bucketed);
+        const conditions = resolved.ok ? rowConditions(parent.result, found, resolved.spec) : null;
         if (!conditions) {
             return 'no_detail';
         }
         // A day group is a day in the table's zone: a detail reading days in another can't be narrowed to it.
         const detail = resolveBlockQuery(def as DashboardDefinition, block.detail, values, ctx);
         const zone = detail.ok ? (detail.spec.timeZone && ianaTimeZone(detail.spec.timeZone)) || 'UTC' : undefined;
-        const days = parent.result.columns.some((c) => c.role === 'group' && c.kind === 'date');
+        // A segment's rules may read dates as well.
+        const days = parent.result.columns.some(
+            (c) => c.role === 'segment' || ((c.role === 'group' || c.role === 'time') && c.kind === 'date'),
+        );
         if (days && zone !== undefined && zone !== parent.result.timeZone) {
             return 'no_detail';
         }

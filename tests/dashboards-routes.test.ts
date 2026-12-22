@@ -724,6 +724,12 @@ it('keeps the open rows of the tables a state save doesn’t name, and closes th
 
 // Runs (build step 12c) -------------------------------------------------------
 
+/** A table block as these tests edit it. */
+interface TableBlock {
+    query: Record<string, unknown>;
+    label: unknown;
+    detail: { query: unknown };
+}
 const YEAR = new Date().getUTCFullYear();
 const PAYMENTS = [
     { id: 'p1', amount: 10, kind: 'card', paid_on: `${YEAR}-01-10` },
@@ -924,6 +930,13 @@ it('matches a bucketed window’s rows to its comparisons by their place in the 
     d.blocks.by_kind.label = { column: 'paid_on', label: 'Month' };
     // The chart reading it names its new column too, or the save is refused.
     Object.assign((d.blocks as Record<string, object>).chart!, { x: 'paid_on' });
+    // Rows placed by a time bucket in two windows have no one row to open: a save refuses the detail.
+    const withDetail = await json<{ code: string; problems: Array<{ path: string }> }>(
+        f.alice('/dashboards', 'POST', { definition: d }),
+        400,
+    );
+    expect(withDetail.problems.map((p) => p.path)).toEqual(['$.blocks.by_kind.detail.query']);
+    delete (d.blocks.by_kind as { detail?: unknown }).detail;
     const made = await json<DashboardResponse>(f.alice('/dashboards', 'POST', { definition: d }), 201);
     const run = await json<Run>(f.alice(`/dashboards/${made.dashboard.id}/run`, 'POST', { blocks: ['by_kind'] }));
     const answer = run.blocks.by_kind;
@@ -1055,27 +1068,189 @@ it('checks a side over its whole window, whatever bucket it names', async () => 
     });
 });
 
-it('has no detail for a day group when the detail reads days in another zone', async () => {
+it('refuses a day group whose detail reads days in another zone, and narrows it in the same zone', async () => {
     const f = await fixture();
     await f.seed(PAYMENTS);
     const d = runnable(f.dataset.id);
     Object.assign(d.blocks.by_kind.query, { groupBy: [{ field: 'paid_on' }], timeZone: 'America/New_York' });
     d.blocks.by_kind.label = { column: 'paid_on', label: 'Day' };
     Object.assign((d.blocks as Record<string, object>).chart!, { x: 'paid_on' });
-    const made = await json<DashboardResponse>(f.alice('/dashboards', 'POST', { definition: d }), 201);
-    const id = made.dashboard.id;
-    const refused = await json<{ code: string }>(
-        f.alice(`/dashboards/${id}/detail`, 'POST', { block: 'by_kind', row: `["${YEAR}-01-10"]` }),
+    // A save refuses it: the detail's days aren't the table's.
+    const refused = await json<{ code: string; problems: Array<{ path: string }> }>(
+        f.alice('/dashboards', 'POST', { definition: d }),
         400,
     );
-    expect(refused.code).toBe('dashboards.no_detail');
+    expect(refused.problems.map((p) => p.path)).toEqual(['$.blocks.by_kind.detail.query']);
     // In the same zone it narrows to that day.
     Object.assign(d.blocks.by_kind.detail.query, { timeZone: 'America/New_York' });
-    const same = await json<DashboardResponse>(f.alice(`/dashboards/${id}`, 'PUT', { baseVersion: 1, definition: d }));
-    expect(same.dashboard.version).toBe(2);
+    const made = await json<DashboardResponse>(f.alice('/dashboards', 'POST', { definition: d }), 201);
+    const id = made.dashboard.id;
     const detail = await json<Detail>(
         f.alice(`/dashboards/${id}/detail`, 'POST', { block: 'by_kind', row: `["${YEAR}-01-10"]` }),
     );
     // p2 (midnight UTC on the 11th) is the 10th in New York; p1 is the 9th there.
     expect(valuesOf(detail.answer)).toEqual([{ id: 'p2', total: 20 }]);
+});
+
+it('opens monthly rows to their detail, and bucketed and segment groups to theirs', async () => {
+    const f = await fixture();
+    await f.seed([
+        ...PAYMENTS,
+        { id: 'p7', amount: 8, kind: 'cash', paid_on: `${YEAR}-02-03` },
+        { id: 'p8', amount: 1, kind: 'card', paid_on: `${YEAR}-02-28` },
+        { id: 'p9', amount: 2, kind: 'cash', paid_on: null },
+    ]);
+    const d = runnable(f.dataset.id);
+    const table = d.blocks.by_kind as unknown as TableBlock;
+    // Months: the table's rows are by time bucket, each opening to its payments by kind.
+    Object.assign(table.query, {
+        groupBy: [],
+        time: { field: 'paid_on', bucket: 'month' },
+        window: { between: [`${YEAR}-01-01`, `${YEAR}-02-28`] },
+    });
+    table.label = { column: 'paid_on', label: 'Month' };
+    table.detail.query = {
+        source: 'payments',
+        groupBy: [{ field: 'kind' }],
+        measures: [{ name: 'total', op: 'sum', field: 'amount' }],
+    };
+    Object.assign((d.blocks as Record<string, object>).chart!, { x: 'paid_on' });
+    const made = await json<DashboardResponse>(f.alice('/dashboards', 'POST', { definition: d }), 201);
+    const id = made.dashboard.id;
+    const open = async (row: string) =>
+        (
+            (valuesOf(
+                (await json<Detail>(f.alice(`/dashboards/${id}/detail`, 'POST', { block: 'by_kind', row }))).answer,
+            ) as Array<{ kind: string | null; total: number }>) ?? []
+        ).sort((a, b) => String(a.kind).localeCompare(String(b.kind)));
+    expect(await open(`["${YEAR}-01-01"]`)).toEqual([
+        { kind: 'card', total: 30 },
+        { kind: 'cash', total: 5 },
+        { kind: null, total: 4 },
+    ]);
+    expect(await open(`["${YEAR}-02-01"]`)).toEqual([
+        { kind: 'card', total: 1 },
+        { kind: 'cash', total: 8 },
+    ]);
+
+    // A field grouped in buckets opens to the rows of its bucket.
+    Object.assign(table.query, {
+        time: undefined,
+        window: undefined,
+        groupBy: [{ field: 'paid_on', bucket: 'month' }],
+    });
+    delete table.query.time;
+    delete table.query.window;
+    table.label = { column: 'paid_on', label: 'Month' };
+    const bucketed = await json<DashboardResponse>(
+        f.alice(`/dashboards/${id}`, 'PUT', { baseVersion: 1, definition: d }),
+    );
+    expect(bucketed.dashboard.version).toBe(2);
+    expect(await open(`["${YEAR}-02-01"]`)).toEqual([
+        { kind: 'card', total: 1 },
+        { kind: 'cash', total: 8 },
+    ]);
+
+    // A segment opens to the rows its rules put in it.
+    Object.assign(table.query, {
+        groupBy: [{ segment: 'size' }],
+        segments: {
+            name: 'size',
+            rules: [{ label: 'Large', when: { field: 'amount', op: 'gte', value: 10 } }],
+            other: 'Small',
+        },
+    });
+    table.label = { column: 'size', label: 'Size' };
+    Object.assign((d.blocks as Record<string, object>).chart!, { x: 'size' });
+    const segmented = await json<DashboardResponse>(
+        f.alice(`/dashboards/${id}`, 'PUT', { baseVersion: 2, definition: d }),
+    );
+    expect(segmented.dashboard.version).toBe(3);
+    expect(await open('["Large"]')).toEqual([{ kind: 'card', total: 30 }]);
+    expect(await open('["Small"]')).toEqual([
+        { kind: 'card', total: 8 },
+        { kind: 'cash', total: 15 },
+        { kind: 'check', total: 3 },
+        { kind: null, total: 4 },
+    ]);
+});
+
+it('refuses a detail for a table without groups, and accepts one grouped by a segment', async () => {
+    const f = await fixture();
+    const d = runnable(f.dataset.id);
+    const table = d.blocks.by_kind as unknown as TableBlock;
+    // A table without groups has no one row to open.
+    Object.assign(table.query, { groupBy: [] });
+    const none = await json<{ problems: Array<{ path: string }> }>(
+        f.alice('/dashboards', 'POST', { definition: d }),
+        400,
+    );
+    expect(none.problems.map((p) => p.path)).toContain('$.blocks.by_kind.detail.query');
+    // A group the detail's table can't narrow by.
+    Object.assign(table.query, {
+        groupBy: [{ segment: 'size' }],
+        segments: {
+            name: 'size',
+            rules: [{ label: 'Large', when: { field: 'amount', op: 'gte', value: 10 } }],
+            other: 'Small',
+        },
+    });
+    table.label = { column: 'size', label: 'Size' };
+    Object.assign((d.blocks as Record<string, object>).chart!, { x: 'size' });
+    const ok = await json<DashboardValidation>(f.alice('/dashboards/validate', 'POST', { definition: d }));
+    expect(ok).toEqual({ ok: true, problems: [] });
+});
+
+it('checks the detail of a table sharing another block’s query, as it will run', async () => {
+    const f = await fixture();
+    const d = runnable(f.dataset.id);
+    const blocks = d.blocks as unknown as Record<string, Record<string, unknown>>;
+    blocks.totals = {
+        type: 'table',
+        title: 'Totals',
+        query: { source: 'payments', measures: [{ name: 'total', op: 'sum', field: 'amount' }] },
+        label: { column: 'total', label: 'Total' },
+        columns: [{ column: 'total', label: 'Total' }],
+    };
+    blocks.shared = {
+        ...blocks.totals,
+        title: 'Shared',
+        query: { block: 'totals' },
+        detail: { query: { source: 'payments', groupBy: [{ field: 'id' }] } },
+    };
+    d.layout.rows.push({ blocks: ['totals', 'shared'] });
+    // The shared table groups by nothing: its row has no detail to open.
+    const refused = await json<{ problems: Array<{ path: string }> }>(
+        f.alice('/dashboards', 'POST', { definition: d }),
+        400,
+    );
+    expect(refused.problems.map((p) => p.path)).toEqual(['$.blocks.shared.detail.query']);
+});
+
+it('says so when a table and its detail make too many switch combinations to check', async () => {
+    const f = await fixture();
+    const d = runnable(f.dataset.id);
+    const names = ['a', 'b', 'c', 'd', 'e', 'f', 'g'];
+    for (const name of names) {
+        (d.parameters as unknown[]).push({
+            name,
+            label: name,
+            kind: 'choice',
+            choices: [
+                { value: 'card', label: 'Card' },
+                { value: 'cash', label: 'Cash' },
+            ],
+            default: 'card',
+        });
+    }
+    const is = (name: string) => ({ field: 'kind', op: 'is', value: { $param: name } });
+    const table = d.blocks.by_kind as unknown as TableBlock;
+    Object.assign(table.query, { filter: { all: names.slice(0, 6).map(is) } });
+    Object.assign(table.detail.query as object, { filter: is('g') });
+    const refused = await json<{ problems: Array<{ path: string; message: string }> }>(
+        f.alice('/dashboards', 'POST', { definition: d }),
+        400,
+    );
+    expect(refused.problems.map((p) => p.path)).toEqual(['$.blocks.by_kind.detail.query']);
+    expect(refused.problems[0]!.message).toContain('more than 64 queries');
 });

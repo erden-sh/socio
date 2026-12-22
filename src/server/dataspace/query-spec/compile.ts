@@ -66,6 +66,7 @@ import type { FilterOp } from '@socio/shared/dataset-query/operators';
 import {
     specSegments,
     type DateBucket,
+    type ExactGroup,
     type FilterNode,
     type FilterValue,
     type MeasureExpr,
@@ -136,19 +137,33 @@ export interface CompileInput {
     dialect?: Dialect;
 }
 
-/** A group's value, as a result holds it: rows with exactly that value of the field. */
-export interface ExactGroup {
-    field: string;
-    value: string | number | boolean | null;
-}
+export type { ExactGroup };
 
 /** Why `exact` can't narrow this table: a field it doesn't have, or can't group on. */
 export function exactProblems(exact: ReadonlyArray<ExactGroup>, fields: Map<string, SpecField>): SpecProblem[] {
-    return exact.flatMap(({ field }) => {
-        const f = fields.get(field);
-        return f && f.nameable && GROUPABLE_KINDS.includes(f.kind)
-            ? []
-            : [{ path: '$.filter', message: `The rows can't be narrowed by "${field.slice(0, 80)}" here.` }];
+    const cant = (field: string): SpecProblem => ({
+        path: '$.filter',
+        message: `The rows can't be narrowed by "${field.slice(0, 80)}" here.`,
+    });
+    const kindOf = (f: SpecField) => (f.kind === 'id' ? f.baseKind : f.kind);
+    return exact.flatMap((group) => {
+        if ('segment' in group) {
+            return [];
+        }
+        if ('time' in group) {
+            return group.time.flatMap((name) => {
+                const f = fields.get(name);
+                return f && f.nameable && DATE_KINDS.includes(kindOf(f)) ? [] : [cant(name)];
+            });
+        }
+        const f = fields.get(group.field);
+        if (!f || !f.nameable || !GROUPABLE_KINDS.includes(f.kind)) {
+            return [cant(group.field)];
+        }
+        const bucketFits =
+            group.bucket === undefined ||
+            (typeof group.bucket === 'string' ? DATE_KINDS : NUMBER_KINDS).includes(kindOf(f));
+        return bucketFits ? [] : [cant(group.field)];
     });
 }
 
@@ -685,10 +700,21 @@ class Compiler {
         return `CASE WHEN ${this.d.isBlank(raw, this.refs.typeOf(group.field))} THEN NULL ELSE ${raw} END`;
     }
 
-    /** `exact`'s conditions: each field's grouping value equal to the row's, exactly (`IS NULL` for none). */
+    /** `exact`'s conditions: each group's value equal to the row's, exactly (`IS NULL` for none). */
     private exactConditions(): string[] {
-        return (this.input.exact ?? []).map(({ field, value }) => {
-            const key = this.groupValue({ field });
+        return (this.input.exact ?? []).map((group) => {
+            if ('segment' in group) {
+                const { rules } = group.segment;
+                const place = `CASE ${rules.map((r, i) => `WHEN ${this.filter(r.when)} THEN ${i}`).join(' ')} ELSE ${rules.length} END`;
+                return `(${place}) IN (${group.places.map((p) => this.b.bind(p)).join(', ')})`;
+            }
+            if ('time' in group) {
+                const days = group.time.map((n) => this.refs.localDay(n));
+                const day = days.length === 1 ? days[0]! : `coalesce(${days.join(', ')})`;
+                return `coalesce(${this.d.binary(this.d.bucketOf(day, group.bucket))} = ${this.d.binary(this.b.bind(group.value))}, 0)`;
+            }
+            const { field, value } = group;
+            const key = this.groupValue(group);
             if (value === null) {
                 return `(${key} IS NULL)`;
             }
@@ -832,7 +858,7 @@ class Compiler {
         // A datetime grouping or narrowing (`exact`) reads days outside the window: every offset of the zone.
         return [
             ...(this.spec.groupBy ?? []).flatMap((g) => ('field' in g ? [g.field] : [])),
-            ...(this.input.exact ?? []).map((e) => e.field),
+            ...(this.input.exact ?? []).flatMap((e) => ('field' in e ? [e.field] : 'time' in e ? e.time : [])),
         ].some((name) => this.field(name).kind === 'datetime' && !this.timeFields().includes(name));
     }
 

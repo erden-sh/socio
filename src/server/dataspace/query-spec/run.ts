@@ -378,7 +378,19 @@ export class SpecRunner {
             (body.timeZone && ianaTimeZone(body.timeZone)) ||
             'UTC';
         const fields = specFields(table.columns, settings);
-        const narrowing = exact?.length ? exactProblems(exact, fields) : [];
+        const narrowing = exact?.length
+            ? [
+                  ...exactProblems(exact, fields),
+                  // A segment's rules read this table's fields: each is checked as a filter of it.
+                  ...exact.flatMap((group) =>
+                      'segment' in group
+                          ? group.segment.rules.flatMap(
+                                (r) => checkSpec({ source: spec.source, filter: r.when }, { table, settings }).problems,
+                            )
+                          : [],
+                  ),
+              ]
+            : [];
         if (narrowing.length) {
             return { ok: false, problems: narrowing };
         }
