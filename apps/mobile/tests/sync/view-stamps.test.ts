@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { VIEW_STAMP_CODES, type ViewRowsPage } from '@socio/shared/dataset-views/contract';
+import { VIEW_STAMP_CODES, type ViewRowsPage, type ViewRowsRequest } from '@socio/shared/dataset-views/contract';
 import { TABLE_FIXTURE } from '@socio/shared/dataset-views/fixtures/index';
 
 import { firstRequest } from '../../src/shell/dataset-view';
@@ -134,9 +134,20 @@ function handTimers() {
     };
 }
 
-/** The fixture's table, its rows refused with `refusals` in turn, then read. */
+/** The fixture's first page, with a cursor to a later one when `more`. */
+const FIRST: ViewRowsPage = { ...TABLE_FIXTURE.page, next: 'c.1' };
+const LATER: ViewRowsPage = {
+    ...TABLE_FIXTURE.page,
+    rows: TABLE_FIXTURE.page.rows.map((row) => ({ ...row, key: `${row.key}-later` })),
+    next: null,
+};
+
+/**
+ * The fixture's table: each rows read answers `refusals` in turn while any is left, then a page
+ * (the first, a later one for a cursor, a column's cards for a group). `requests` records them.
+ */
 function stampingSource(refusals: ViewSourceError[]) {
-    let rowsAsked = 0;
+    const requests: ViewRowsRequest[] = [];
     const source = {
         live: true,
         async list() {
@@ -145,16 +156,21 @@ function stampingSource(refusals: ViewSourceError[]) {
         async definition() {
             return TABLE_FIXTURE.definition;
         },
-        async rows(): Promise<ViewRowsPage> {
-            rowsAsked++;
+        async rows(_ref: TableRef, _viewId: string, request: ViewRowsRequest): Promise<ViewRowsPage> {
+            requests.push(request);
             const next = refusals.shift();
             if (next !== undefined) {
                 throw next;
             }
-            return TABLE_FIXTURE.page;
+            return request.cursor === undefined && request.group === undefined ? FIRST : LATER;
         },
     } as unknown as ViewSource;
-    return { source, asked: () => rowsAsked };
+    return {
+        source,
+        refusals,
+        requests,
+        asked: () => requests.length,
+    };
 }
 
 const readers: ViewReader[] = [];
@@ -286,5 +302,152 @@ describe('a view the server lacks the disk space to prepare', () => {
         await made.open();
         expect(made.state()).toMatchObject({ from: 'live', error: null });
         expect(server.asked()).toBe(2);
+    });
+});
+
+/** A reader with its first page read, then `refusals` for the reads after it. */
+async function opened(refusals: ViewSourceError[]) {
+    const hand = handTimers();
+    const server = stampingSource([]);
+    const made = reader(server.source, hand.timers);
+    await made.open();
+    expect(made.state()).toMatchObject({ from: 'live', error: null });
+    server.refusals.push(...refusals);
+    return { hand, server, made };
+}
+
+describe('a later page whose stamps are being prepared', () => {
+    it('reads it again by itself with the progress shown, then clears it once the page comes', async () => {
+        const { hand, server, made } = await opened([
+            refusal(VIEW_STAMP_CODES.preparing, PARAMS),
+            refusal(VIEW_STAMP_CODES.preparing, { ...PARAMS, percent: 60 }),
+        ]);
+        await made.more();
+        expect(made.state()).toMatchObject({ more: 'failed', error: { kind: 'preparing' } });
+        expect(stampWaitOf(made.state().error)).toEqual({ state: 'preparing', percent: 30 });
+        expect(hand.live().map((w) => w.ms)).toEqual([2000]);
+        await hand.fire();
+        expect(stampWaitOf(made.state().error)).toEqual({ state: 'preparing', percent: 60 });
+        expect(hand.live().map((w) => w.ms)).toEqual([4000]);
+        await hand.fire();
+        expect(made.state()).toMatchObject({ more: 'idle', error: null });
+        expect(made.state().page?.rows).toHaveLength(FIRST.rows.length + LATER.rows.length);
+        expect(server.requests.slice(1).map((r) => r.cursor)).toEqual(['c.1', 'c.1', 'c.1']);
+        expect(hand.live()).toEqual([]);
+    });
+
+    it('clears the progress when the person’s own Load more reads the page', async () => {
+        const { hand, made } = await opened([refusal(VIEW_STAMP_CODES.preparing, PARAMS)]);
+        await made.more();
+        expect(hand.live()).toHaveLength(1);
+        await made.more();
+        expect(made.state()).toMatchObject({ more: 'idle', error: null });
+        // The wait the manual read replaced reads nothing.
+        expect(hand.live()).toEqual([]);
+    });
+
+    it('says the disk is short of space and never reads it again by itself', async () => {
+        const { hand, made } = await opened([refusal(VIEW_STAMP_CODES.noSpace, PARAMS)]);
+        await made.more();
+        expect(made.state()).toMatchObject({ more: 'failed', error: { kind: 'no-space' } });
+        expect(hand.waits).toEqual([]);
+        await made.more();
+        expect(made.state()).toMatchObject({ more: 'idle', error: null });
+    });
+});
+
+describe('a board column whose stamps are being prepared', () => {
+    it('shows the progress over the board, reads the column again by itself, then clears it', async () => {
+        const { hand, server, made } = await opened([refusal(VIEW_STAMP_CODES.preparing, PARAMS)]);
+        await made.column('opt_a');
+        expect(made.state()).toMatchObject({
+            columnRead: { key: 'opt_a', state: 'failed' },
+            error: { kind: 'preparing' },
+        });
+        expect(stampWaitOf(made.state().error)).toEqual({ state: 'preparing', percent: 30 });
+        expect(hand.live().map((w) => w.ms)).toEqual([2000]);
+        await hand.fire();
+        expect(made.state()).toMatchObject({ columnRead: null, error: null, column: { key: 'opt_a' } });
+        expect(server.requests.slice(1).map((r) => r.group)).toEqual(['opt_a', 'opt_a']);
+        expect(hand.live()).toEqual([]);
+    });
+
+    it('drops the wait when another column is read', async () => {
+        const { hand, made } = await opened([refusal(VIEW_STAMP_CODES.preparing, PARAMS)]);
+        await made.column('opt_a');
+        expect(hand.live()).toHaveLength(1);
+        await made.column('opt_b');
+        expect(hand.live()).toEqual([]);
+        expect(made.state()).toMatchObject({ columnRead: null, error: null, column: { key: 'opt_b' } });
+    });
+
+    it('says the disk is short of space over the board and never reads it again by itself', async () => {
+        const { hand, made } = await opened([refusal(VIEW_STAMP_CODES.noSpace, PARAMS)]);
+        await made.column('opt_a');
+        expect(made.state()).toMatchObject({
+            columnRead: { key: 'opt_a', state: 'failed' },
+            error: { kind: 'no-space' },
+        });
+        expect(stampWaitOf(made.state().error)).toEqual({ state: 'no-space', percent: 30 });
+        expect(hand.waits).toEqual([]);
+    });
+});
+
+describe('a screen kept mounted out of view', () => {
+    it('reads nothing again while out of view, and reads again as it comes back', async () => {
+        const hand = handTimers();
+        const server = stampingSource([
+            refusal(VIEW_STAMP_CODES.preparing, PARAMS),
+            refusal(VIEW_STAMP_CODES.preparing, PARAMS),
+        ]);
+        const made = reader(server.source, hand.timers);
+        await made.open();
+        expect(hand.live()).toHaveLength(1);
+        const [set] = hand.live();
+        // Another tab, or a page pushed over it: the screen stays mounted, its reader open.
+        made.pause();
+        expect(hand.live()).toEqual([]);
+        set!.run();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(server.asked()).toBe(1);
+        made.resume();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(server.asked()).toBe(2);
+        expect(stampWaitOf(made.state().error)).toEqual({ state: 'preparing', percent: 30 });
+        // In view again, it waits as before (the second in a row).
+        expect(hand.live().map((w) => w.ms)).toEqual([4000]);
+    });
+
+    it('holds a refusal that comes in while out of view until it is back', async () => {
+        const hand = handTimers();
+        let release: () => void = () => {};
+        const held = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        const server = stampingSource([refusal(VIEW_STAMP_CODES.preparing, PARAMS)]);
+        const rows = server.source.rows.bind(server.source);
+        server.source.rows = async (...args) => {
+            await held;
+            return rows(...args);
+        };
+        const made = reader(server.source, hand.timers);
+        const opening = made.open();
+        made.pause();
+        release();
+        await opening;
+        expect(made.state().error).toMatchObject({ kind: 'preparing' });
+        expect(hand.waits).toEqual([]);
+        made.resume();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(made.state()).toMatchObject({ from: 'live', error: null });
+        expect(server.asked()).toBe(2);
+    });
+
+    it('reads nothing on a resume when nothing waited', async () => {
+        const { server, made } = await opened([]);
+        made.pause();
+        made.resume();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(server.asked()).toBe(1);
     });
 });

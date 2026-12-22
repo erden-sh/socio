@@ -231,6 +231,7 @@ function DatasetView({ params }: { params: Params }) {
     useEffect(
         () =>
             navigation.addListener('focus', () => {
+                reader?.resume();
                 if (focused.current) {
                     void reader?.open();
                 }
@@ -238,6 +239,9 @@ function DatasetView({ params }: { params: Params }) {
             }),
         [navigation, reader],
     );
+    // Out of view (another tab, a page pushed over it), the screen stays mounted: a view whose
+    // stamps are being prepared isn't read again by itself until it is back.
+    useEffect(() => navigation.addListener('blur', () => reader?.pause()), [navigation, reader]);
     /** The definition and the first page again (a draft, a save, a reset): pages read before are stale. */
     const readAgain = () => {
         setError(null);

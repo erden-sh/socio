@@ -979,9 +979,13 @@ fake server and a real `cache.db` (`node:sqlite`):
   is `preparing`: the screen says `dataspace.views:preparing` with the percent (0 when none came, as
   the web) and the reader reads again by itself (`view-stamps.ts`: the server's `Retry-After`, else
   2 s doubling to 30 s), keeping the refusal up meanwhile, until it answers otherwise, a pull or
-  another read starts over, or the screen closes the reader. `dataspace.stamps_no_space` is
-  `no-space`: `errors.dataspace:stamps_no_space`, never read again by itself (a pull may succeed
-  once an admin frees space). `tests/sync/view-stamps.test.ts`.
+  another read starts over, or the screen closes the reader. The first page, a later page (`more`)
+  and a board column (`column`) each wait on their own, a column's refusal said over the board, and
+  an answer that comes clears the line. Out of view (another tab, a page pushed over it: the screen
+  stays mounted) the reader is paused (`pause` on blur, `resume` on focus), so nothing is read
+  again until it is back. `dataspace.stamps_no_space` is `no-space`:
+  `errors.dataspace:stamps_no_space`, never read again by itself (a pull may succeed once an admin
+  frees space). `tests/sync/view-stamps.test.ts`.
   A deleted view (`dataspace.view_not_found`) drops its copy; a dataset the person no longer reads (a
   403, or another coded 404 such as `dataspace.dataset_not_found`) drops every view and list of it and
   shows none, on a later page as on the first, with its record. A Space the person lost drops every
