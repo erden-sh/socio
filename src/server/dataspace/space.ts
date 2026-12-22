@@ -574,10 +574,12 @@ export class DataSpace implements DataSpaceShape {
         const legacy = typeof options.secret === 'string' ? options.secret : options.secret.legacy;
         this.tableViews = new TableViews(this.repos.views, {
             table: (userId, id, table) => this.viewTable(userId, id, table),
-            query: (userId, id, sql, params, maxRows, signal) => {
-                // Rows, indexes, lookups and export pages spend the person's one budget (CB-451).
-                budget.charge(userId);
-                return this.query({ kind: 'user', userId }, id, sql, params, maxRows, signal);
+            query: (userId, id, sql, params, maxRows, options) => {
+                // Rows, indexes, lookups and an export's first page spend the person's one budget (CB-451).
+                if (!options?.free) {
+                    budget.charge(userId);
+                }
+                return this.query({ kind: 'user', userId }, id, sql, params, maxRows, options?.signal);
             },
             stamps: (id, table, keys) => this.engine.rowStamps(this.datasetPath(this.row(id)!), table, keys),
             aggregate: async (userId, spec, timeZone, at) => {

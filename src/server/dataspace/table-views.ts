@@ -161,7 +161,8 @@ export interface TableViewSources {
         sql: string,
         params: SqlParam[],
         maxRows: number,
-        signal?: AbortSignal,
+        /** `signal`: stops the query when the request is abandoned. `free`: not charged to the person's query budget (an export's later pages). */
+        options?: { signal?: AbortSignal; free?: boolean },
     ): Promise<QueryResult>;
     /** Some live rows' stamps by wire key, and the sync token they were read at. */
     stamps(
@@ -822,14 +823,9 @@ export class TableViews {
             // The key values' types last: an integer past 2^53 reads back as text.
             const types = keyCols.map((k) => `typeof(${identifier(k, 'column')})`);
             const sql = `SELECT ${[...keySelect, ...columns.map((c) => identifier(c, 'column')), ...types].join(', ')} FROM ${identifier(t.table.name, 'table')} WHERE ${where.join(' OR ')}`;
-            const result = await this.sources.query(
-                userId,
-                t.dataset.id,
-                sql,
-                params,
-                VIEW_READ_LIMITS.lookupKeys,
-                readAbort.getStore(),
-            );
+            const result = await this.sources.query(userId, t.dataset.id, sql, params, VIEW_READ_LIMITS.lookupKeys, {
+                signal: readAbort.getStore(),
+            });
             if (result.truncated) {
                 if (part.length === 1) {
                     throw new DataError(
@@ -1109,6 +1105,10 @@ export class TableViews {
         const abort = readAbort.getStore();
         let started = false;
         let sent = 0;
+        // An export spends one query of the person's budget, on its first page: its
+        // pages follow one another as the reader takes them, and a large one would
+        // otherwise spend the whole minute.
+        let pages = 0;
         const body = new ReadableStream<Uint8Array>({
             pull: async (controller) => {
                 try {
@@ -1119,8 +1119,8 @@ export class TableViews {
                         return;
                     }
                     const page = await (abort
-                        ? readAbort.run(abort, () => this.page(read, EXPORT_PAGE_ROWS, false))
-                        : this.page(read, EXPORT_PAGE_ROWS, false));
+                        ? readAbort.run(abort, () => this.page(read, EXPORT_PAGE_ROWS, false, { free: pages++ > 0 }))
+                        : this.page(read, EXPORT_PAGE_ROWS, false, { free: pages++ > 0 }));
                     sent += page.rows.length;
                     if (sent > limit) {
                         // Rows added since the count: an export cut here would read as whole.
@@ -2177,7 +2177,7 @@ export class TableViews {
         read: Read,
         limit: number,
         keysOnly: boolean,
-        extra: { within?: FilterNode; skip?: FilterNode } = {},
+        extra: { within?: FilterNode; skip?: FilterNode; free?: boolean } = {},
     ) {
         const { t, effective, userId } = read;
         const within =
@@ -2212,14 +2212,10 @@ export class TableViews {
             throw stale();
         }
         const compiled = compile(read.after);
-        const result = await this.sources.query(
-            userId,
-            t.dataset.id,
-            compiled.sql,
-            compiled.params,
-            limit + 1,
-            readAbort.getStore(),
-        );
+        const result = await this.sources.query(userId, t.dataset.id, compiled.sql, compiled.params, limit + 1, {
+            signal: readAbort.getStore(),
+            free: extra.free === true,
+        });
         const plan = compiled.plan;
         const keyCount = Math.max(plan.keys.length, 1);
         const fields = keysOnly ? [] : plan.fields;
