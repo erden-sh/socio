@@ -714,6 +714,7 @@ export interface EnglishResources {
         chart: {
             partial: '* {{label}} is still in progress';
             unverified: '{{labels, list}}: includes figures that aren’t checked yet';
+            undrawable: 'These values are too large to draw as a chart.';
             summary_one: '{{title}}: {{series, list}} by {{x}}, {{count, number}} point';
             summary_other: '{{title}}: {{series, list}} by {{x}}, {{count, number}} points';
         };
@@ -12709,6 +12710,10 @@ export interface EnglishResources {
             goesTo: 'Goes to {{targets, list}}.';
             nowhere: 'It reaches nowhere yet.';
             telegramSettings: 'Telegram settings';
+        };
+        channelName: {
+            push: 'Push notifications';
+            telegram: 'Telegram';
         };
         content: {
             message: 'Show the message';
