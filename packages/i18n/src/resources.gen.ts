@@ -3963,6 +3963,17 @@ export interface EnglishResources {
             'last-year_other': 'the last {{count, number}} years';
             between: '{{from}} to {{to}}';
         };
+        ask: {
+            subtitle: 'A socio builds the dashboard as a draft only you see.';
+            dataset: 'Dataset';
+            'no-dataset': 'None';
+            request: 'Request';
+            socio: 'Socio';
+            prompt: 'Build me a dashboard: ';
+            'prompt-dataset': 'Build me a dashboard of {{dataset}}: ';
+            submit: 'Ask a socio';
+            advanced: 'Advanced: write the definition';
+        };
         editor: {
             'title-new': 'New dashboard';
             title: 'Edit {{title}}';
