@@ -5,7 +5,7 @@ import { TABLE_FIXTURE } from '@socio/shared/dataset-views/fixtures/index';
 
 import { firstRequest } from '../../src/shell/dataset-view';
 import { HttpError } from '../../src/sync/errors';
-import { createViewReader, type ReaderTimers, type ViewReader } from '../../src/sync/view-reader';
+import { createViewReader, focusReader, type ReaderTimers, type ViewReader } from '../../src/sync/view-reader';
 import {
     readErrorOf,
     retryAfterSeconds,
@@ -381,6 +381,42 @@ describe('a board column whose stamps are being prepared', () => {
         expect(made.state()).toMatchObject({ columnRead: null, error: null, column: { key: 'opt_b' } });
     });
 
+    it('drops the progress when the column’s read again fails otherwise', async () => {
+        const { hand, made } = await opened([
+            refusal(VIEW_STAMP_CODES.preparing, PARAMS),
+            new ViewSourceError('offline', 'Network request failed'),
+        ]);
+        await made.column('opt_a');
+        expect(made.state().error).toMatchObject({ kind: 'preparing' });
+        await hand.fire();
+        expect(made.state()).toMatchObject({ columnRead: { key: 'opt_a', state: 'failed' }, error: null });
+        expect(hand.live()).toEqual([]);
+    });
+
+    it('drops the low-disk line when the person’s own read again of the column fails otherwise', async () => {
+        const { made } = await opened([
+            refusal(VIEW_STAMP_CODES.noSpace, PARAMS),
+            new ViewSourceError('failed', 'server text', 500),
+        ]);
+        await made.column('opt_a');
+        expect(made.state().error).toMatchObject({ kind: 'no-space' });
+        await made.column('opt_a');
+        expect(made.state()).toMatchObject({ columnRead: { key: 'opt_a', state: 'failed' }, error: null });
+    });
+
+    it('keeps a later page’s stamp line when a column fails otherwise', async () => {
+        const hand = handTimers();
+        const server = stampingSource([]);
+        const made = reader(server.source, hand.timers);
+        await made.open();
+        server.refusals.push(refusal(VIEW_STAMP_CODES.noSpace, PARAMS));
+        await made.more();
+        expect(made.state().error).toMatchObject({ kind: 'no-space' });
+        server.refusals.push(new ViewSourceError('offline', 'Network request failed'));
+        await made.column('opt_a');
+        expect(made.state().error).toMatchObject({ kind: 'no-space' });
+    });
+
     it('says the disk is short of space over the board and never reads it again by itself', async () => {
         const { hand, made } = await opened([refusal(VIEW_STAMP_CODES.noSpace, PARAMS)]);
         await made.column('opt_a');
@@ -441,6 +477,52 @@ describe('a screen kept mounted out of view', () => {
         await new Promise((resolve) => setTimeout(resolve, 0));
         expect(made.state()).toMatchObject({ from: 'live', error: null });
         expect(server.asked()).toBe(2);
+    });
+
+    it('reads the view once on a return, in place of the read again it held', async () => {
+        const hand = handTimers();
+        const server = stampingSource([refusal(VIEW_STAMP_CODES.preparing, PARAMS)]);
+        const lists: number[] = [];
+        const list = server.source.list.bind(server.source);
+        server.source.list = async (...args) => {
+            lists.push(lists.length);
+            return list(...args);
+        };
+        const made = reader(server.source, hand.timers);
+        await made.open();
+        expect(lists).toHaveLength(1);
+        made.pause();
+        // The screen's focus callback on its return.
+        focusReader(made, true);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(lists).toHaveLength(2);
+        expect(server.asked()).toBe(2);
+        expect(made.state()).toMatchObject({ from: 'live', error: null });
+        expect(hand.live()).toEqual([]);
+    });
+
+    it('drops a held column read on a return: the view’s read replaces it', async () => {
+        const { hand, server, made } = await opened([refusal(VIEW_STAMP_CODES.preparing, PARAMS)]);
+        await made.column('opt_a');
+        made.pause();
+        focusReader(made, true);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        // The first page, the refused column, then the return's first page: no column read again.
+        expect(server.requests.map((r) => r.group ?? null)).toEqual([null, 'opt_a', null]);
+        expect(hand.live()).toEqual([]);
+    });
+
+    it('resumes a held read on a first focus, reporting it', async () => {
+        const hand = handTimers();
+        const server = stampingSource([refusal(VIEW_STAMP_CODES.preparing, PARAMS)]);
+        const made = reader(server.source, hand.timers);
+        await made.open();
+        made.pause();
+        focusReader(made, false);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(server.asked()).toBe(2);
+        made.pause();
+        expect(made.resume()).toBe(false);
     });
 
     it('reads nothing on a resume when nothing waited', async () => {

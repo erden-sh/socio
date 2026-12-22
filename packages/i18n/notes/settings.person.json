@@ -89,7 +89,7 @@
     "assets.schedules.count": "How many schedules (scheduled tasks, saved jobs, goals) the person owns.",
     "assets.schedules.what": "Line under Schedules in the transfer dialog: scheduled tasks, saved jobs and goals move, together with the chats they run in.",
     "assets.socios.title": "Socios (AI agents) the person made for themselves.",
-    "assets.socios.what": "Line under Personal socios in what a person owns, on their page in Settings › People: the socios (AI agents) they made for their own use.",
+    "assets.socios.what": "Line under Personal socios in the transfer dialog, which moves what a person owns to someone else: the socios (AI agents) they made for their own use move.",
     "assets.socios.count": "How many socios (AI agents) the person made for themselves.",
     "assets.spaces.title": "Kind of things a person has that can be transferred: their memberships in Spaces.",
     "assets.spaces.count": "How many Spaces the person is a member or editor of.",
@@ -98,9 +98,9 @@
     "assets.data.count": "How many items of their data space (datasets, files, folders…) the person owns.",
     "assets.data.what": "Line under Data space in the transfer dialog: what moves, namely datasets (private scratch areas too), files and media, folders, embeds, and the access grants the person gave.",
     "assets.conversations.title": "Kind of things a person owns: their own chats, not Rooms.",
-    "assets.conversations.what": "Line under Conversations in what a person owns, on their page in Settings › People: their private chats, which don't include Rooms.",
+    "assets.conversations.what": "Line under Conversations in the transfer dialog: what moves is their own private chats. Rooms (shared chats) don't move.",
     "assets.conversations.count": "How many of their own chats the person owns.",
     "assets.memories.title": "Kind of things a person owns: what socios (AI agents) remember about their work.",
     "assets.memories.count": "How many memories socios (AI agents) keep about the person's work.",
-    "assets.memories.what": "Memories are what socios (AI agents) remember about the person's work."
+    "assets.memories.what": "Line under Memories in the transfer dialog: what socios (AI agents) remember about the person's work moves, and the new owner gets each memory as a proposal to keep or discard."
 }
