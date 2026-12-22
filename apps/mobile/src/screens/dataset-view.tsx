@@ -24,6 +24,7 @@ import { useHasWorkspaceScope } from '../live';
 import { useNativeBar } from '../navigation/native-bar';
 import { datasetFieldsAction, datasetNewRowAction } from '../navigation/tabs';
 import { shareCsv } from '../platform/share-file';
+import { firstProblem } from '../shell/dataset-problems';
 import {
     datasetWebPath,
     footerLine,
@@ -62,7 +63,6 @@ import {
     type CellConflictView,
     conflictLines,
     copyName,
-    firstProblem,
     newViewDefinition,
     refusalCopy,
     saveChoices,
@@ -841,9 +841,10 @@ function DatasetView({ params }: { params: Params }) {
                                 {stored}
                             </Banner>
                         )}
-                        {opened.notes.map((note) => (
-                            <Banner key={note} tone="info" testID="dataset-view-note">
-                                {note}
+                        {opened.notes.map((note, at) => (
+                            // oxlint-disable-next-line react/no-array-index-key -- the notes have no id; two may read the same
+                            <Banner key={at} tone="info" testID="dataset-view-note">
+                                {say(note)}
                             </Banner>
                         ))}
                         {notice === null ? null : (

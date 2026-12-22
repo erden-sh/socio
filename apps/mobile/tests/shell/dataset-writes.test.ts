@@ -10,6 +10,7 @@ import {
 } from '@socio/shared/dataset-views/contract';
 import { ACME_DIFF, ACME_MINE, TABLE_FIXTURE, WRITE_FIXTURES } from '@socio/shared/dataset-views/fixtures/index';
 
+import { firstProblem, PROBLEM_UNKNOWN, problemWords } from '../../src/shell/dataset-problems';
 import {
     conflictLines,
     copyName,
@@ -33,10 +34,7 @@ import {
     mayHaveSaved,
     newRowRefusalCopy,
     personRows,
-    firstProblem,
-    PROBLEM_UNKNOWN,
     problemsByField,
-    problemWords,
     REFUSAL_COPY,
     refusalCopy,
     saveChoices,
@@ -160,7 +158,7 @@ describe('refusals in plain words', () => {
             title: '“Title” can’t be empty.',
             status: '“opt_gone” is not an option of “Status”.',
         });
-        expect(other.map((words) => en(words))).toEqual(['A key can’t be empty.', 'This value can’t be saved here.']);
+        expect(other.map((words) => en(words))).toEqual(['A key can’t be empty.', 'Not valid here.']);
         // The fixture's problems carry no code: each says only that the value can't be saved.
         const fixture = problemsByField(WRITE_FIXTURES.invalidWrite[0]);
         expect(Object.values(fixture.fields)).toEqual([PROBLEM_UNKNOWN, PROBLEM_UNKNOWN]);
@@ -181,7 +179,7 @@ describe('refusals in plain words', () => {
         expect(problemWords({ code: 'cell_empty' })).toBe(PROBLEM_UNKNOWN);
         expect(problemWords({ code: 'cell_empty', params: { other: 'x' } })).toBe(PROBLEM_UNKNOWN);
         expect(problemWords({ code: 'toString' })).toBe(PROBLEM_UNKNOWN);
-        expect(en(PROBLEM_UNKNOWN)).toBe('This value can’t be saved here.');
+        expect(en(PROBLEM_UNKNOWN)).toBe('Not valid here.');
     });
 
     it('words a refused cell edit’s first problem from its body', () => {
