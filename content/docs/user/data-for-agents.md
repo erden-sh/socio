@@ -53,7 +53,7 @@ An answer is JSON, also in `structuredContent`. A missing item (`outcome: "not_f
 
 **`validate_dashboard`** takes `definition` and answers `{ ok, problems }`. It does what the web editor's **Check** does: the shape, the rules between parts, and every query against the live tables, as the person. It saves nothing.
 
-**`preview_dashboard`** takes `id` (a saved dashboard) or `definition` (an unsaved one), not both, and optionally `params`: parameter values by name, with the defaults filling the rest. It answers `{ version?, params, timeZone, blocks, checks, truncated }`. Each block has `name` and a `status`: `ok` (with `rows`, `columns`, `totals`, `sample` rows), `no_access` (the person can't read its source) or `error` (with a `code`, below). Each check has its `status` (`pass`, `fail` or `unknown`) and its figures. An unsaved definition is checked first and, if it has problems, answers `{ outcome: "error", problems }`. Nothing is saved.
+**`preview_dashboard`** takes `id` (a saved dashboard) or `definition` (an unsaved one), not both, and optionally `params`: parameter values by name. For a saved dashboard (`id`) the values are, in order of precedence, the dashboard's defaults, then the person's remembered settings, then your `params`; so if you omit a parameter, you get the person's remembered choice, not the default. An unsaved `definition` has no remembered settings: its defaults, then your `params`. It answers `{ version?, params, timeZone, blocks, checks, truncated }`. Each block has `name` and a `status`: `ok` (with `rows`, `columns`, `totals`, `sample` rows), `no_access` (the person can't read its source) or `error` (with a `code`, below). Each check has its `status` (`pass`, `fail` or `unknown`) and its figures. An unsaved definition is checked first and, if it has problems, answers `{ outcome: "error", problems }`. Nothing is saved.
 
 ### Making dashboards
 
@@ -257,22 +257,22 @@ If someone saved since you read, the answer is:
 }
 ```
 
-Call `read_dashboard`, work from the definition that is there now, and send again with its `version`. A dashboard the person published while you worked is also a conflict, and after that a `dashboards.drafts_only` refusal. The web app keeps every saved version (`GET /api/dashboards/:id/versions` lists them for the person, with the agent each came through); an agent reads only the current one.
+Call `read_dashboard`, work from the definition that is there now, and send again with its `version`. A dashboard that is published (the person published your draft while you worked, say) answers `dashboards.drafts_only` at once, whatever `baseVersion` you send; there is no conflict first. The web app keeps every saved version (`GET /api/dashboards/:id/versions` lists them for the person, with the agent each came through); an agent reads only the current one.
 
-Views follow the same rule: `baseVersion` is the view's version, and a save from an older one answers `outcome: "conflict"`, `code: "view_conflict"` and `currentVersion`.
+Views follow the same rule for the person's **own personal view**: `baseVersion` is the view's version, and a save from an older one answers `outcome: "conflict"`, `code: "view_conflict"` and `currentVersion`. A change to a **shared view** (or `default`) is saved as the person's draft, and that save is not checked against the view's version: the only conflict it can answer is `dataspace.view_draft_exists`. If the shared view moved on meanwhile, the conflict shows when the person saves the draft for everyone, in the web app's **Someone saved this view** dialog.
 
 ## Codes
 
-| `code`                        | Where                                  | Meaning                                                                                                            |
-| ----------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `dashboards.forbidden`        | `create_dashboard`, `update_dashboard` | The person can't do this: a Space they don't edit, or a dashboard they can see but not change. `outcome: "error"`. |
-| `dashboards.drafts_only`      | `update_dashboard`                     | The dashboard is published. Agents change drafts only. `outcome: "error"`.                                         |
-| `dashboards.conflict`         | `update_dashboard`                     | Not at `baseVersion`. `outcome: "conflict"`, with `current`.                                                       |
-| `view_conflict`               | `update_view`                          | The view was saved since `baseVersion`. `outcome: "conflict"`, with `currentVersion`.                              |
-| `dataspace.view_draft_exists` | `update_view`                          | The person has a draft: send its `draftUpdatedAt`. `outcome: "conflict"`.                                          |
-| `dataspace.view_drafts_only`  | `create_view`, `update_view`           | Agents make personal views and drafts only. `outcome: "error"`.                                                    |
-| `read_only`                   | `create_view`, `update_view`           | The person can't do this on that dataset. `outcome: "error"`.                                                      |
-| `insufficient_scope`          | any                                    | The grant lacks the tool's scope. HTTP 403, not a tool answer.                                                     |
+| `code`                        | Where                                  | Meaning                                                                                                                                             |
+| ----------------------------- | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `dashboards.forbidden`        | `create_dashboard`, `update_dashboard` | The person can't do this: a Space they don't edit, or a dashboard they can see but not change. `outcome: "error"`.                                  |
+| `dashboards.drafts_only`      | `update_dashboard`                     | The dashboard is published. Agents change drafts only. `outcome: "error"`.                                                                          |
+| `dashboards.conflict`         | `update_dashboard`                     | Not at `baseVersion`. `outcome: "conflict"`, with `current`.                                                                                        |
+| `view_conflict`               | `update_view`                          | The person's own personal view was saved since `baseVersion`. `outcome: "conflict"`, with `currentVersion`. Not answered for a shared view's draft. |
+| `dataspace.view_draft_exists` | `update_view`                          | The person has a draft: send its `draftUpdatedAt`. `outcome: "conflict"`.                                                                           |
+| `dataspace.view_drafts_only`  | `create_view`, `update_view`           | Agents make personal views and drafts only. `outcome: "error"`.                                                                                     |
+| `read_only`                   | `create_view`, `update_view`           | The person can't do this on that dataset. `outcome: "error"`.                                                                                       |
+| `insufficient_scope`          | any                                    | The grant lacks the tool's scope. HTTP 403, not a tool answer.                                                                                      |
 
 A **block's** `error` status in `preview_dashboard` carries one of these codes:
 
