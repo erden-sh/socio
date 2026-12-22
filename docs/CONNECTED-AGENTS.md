@@ -61,6 +61,8 @@ A **grant** is one person's approval of one agent. Each approval is a grant of i
 | `pages:read`     | read Spaces, their page trees, and search them                                                |
 | `offline_access` | a refresh token, so the agent stays connected without asking again                            |
 
+The consent screen and Settings show each scope in the reader's language: the words are `agents.scopes.*` in `packages/i18n/locales/<locale>/settings.shared.json`, with translator notes.
+
 A scope outside this list is refused (`invalid_scope`), and so is `openid`. Effective access is the grant's scopes, then the person's role: a member's agent can't change an issue's status.
 
 ## The authorization server

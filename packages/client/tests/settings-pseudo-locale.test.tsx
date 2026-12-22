@@ -11,7 +11,7 @@ import type { Dictionary } from '@socio/i18n/keys';
 import { pseudoDictionary } from '@socio/i18n/pseudo';
 import ROUTES from '@socio/i18n/route-namespaces.json';
 import type { AccessPolicyView } from '@socio/shared/access-policy';
-import { AGENT_SCOPE_LABELS, type AgentGrantView } from '@socio/shared/agent-grants';
+import type { AgentGrantView } from '@socio/shared/agent-grants';
 import type { ApprovalsState } from '@socio/shared/approvals';
 import type { RosterPerson } from '@socio/shared/auth';
 import type { ChatSkillView } from '@socio/shared/chat/chat-skills';
@@ -553,13 +553,11 @@ const FIXTURE_TEXT = [
     initials('Bob'),
 ];
 /**
- * Words that aren't Settings': packages/shared's (an agent scope's plain
- * words, an issue status), the data grid's screen-reader header for its
+ * Words that aren't Settings': packages/shared's (an issue status), the data grid's screen-reader header for its
  * row menus (components/data-grid, not translated yet), and the issue keys
  * a placeholder gives as a sample.
  */
 const SHARED_TEXT = [
-    AGENT_SCOPE_LABELS['issues:read']!,
     ...Object.values(STATUS_LABEL),
     'Actions',
     'CB-12, CB-34',
