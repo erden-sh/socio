@@ -63,7 +63,11 @@ export function DashboardChart(props: { name: string; type: 'bar' | 'line'; char
             <View
                 accessible
                 accessibilityRole="image"
-                accessibilityLabel={say(chart.summary)}
+                accessibilityLabel={
+                    geometry?.drawable === false
+                        ? `${say(chart.summary)}. ${say(dashboards('chart.undrawable'))}`
+                        : say(chart.summary)
+                }
                 testID={`dashboard-chart-${props.name}`}
                 style={{ height: DASHBOARD_CHART_HEIGHT }}
                 onLayout={(event) => setWidth(Math.round(event.nativeEvent.layout.width))}
