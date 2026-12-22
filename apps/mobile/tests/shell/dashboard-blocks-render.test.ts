@@ -352,7 +352,10 @@ describe('a table at a phone’s width (#349)', () => {
                     status: 'ready',
                     answer: {
                         status: 'ok',
-                        result: { ...regions, rows: regions.rows.map((row, i) => (i === 1 ? { ...row, unverified: true } : row)) },
+                        result: {
+                            ...regions,
+                            rows: regions.rows.map((row, i) => (i === 1 ? { ...row, unverified: true } : row)),
+                        },
                     },
                 },
             },

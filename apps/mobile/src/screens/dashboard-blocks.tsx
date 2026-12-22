@@ -214,12 +214,7 @@ function UnverifiedTag({ testID }: { testID: string }) {
  * don't wrap either), so a narrow column never breaks a word in the middle; its Unverified tag goes
  * under it, so the tag never squeezes the name (#349).
  */
-function RowLabel(props: {
-    label: string;
-    variant: 'subheadline' | 'footnote';
-    unverified: boolean;
-    testID: string;
-}) {
+function RowLabel(props: { label: string; variant: 'subheadline' | 'footnote'; unverified: boolean; testID: string }) {
     return (
         <View className="min-w-0 flex-1 items-start">
             <Text
