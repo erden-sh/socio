@@ -32,14 +32,20 @@ export function writeWords(words: NoticeWords, t: ServerT, depth = 0): string {
     return t(words.key as ServerKey, values);
 }
 
-/** A notice's title and message for one reader: its words in their language, else its English. */
+/**
+ * A notice's title and message for one reader: its words in their
+ * language, else its English. The words are checked first: a caller may
+ * hand over what a stored row held (an outbox's JSON), so words of the
+ * wrong shape fall back to the English rather than throw.
+ */
 export function noticeText(
     notice: { title: string; message: string; words?: AppNoticeWords | undefined },
     t: ServerT,
 ): { title: string; message: string } {
-    if (notice.words) {
-        const title = writeWords(notice.words.title, t);
-        const message = writeWords(notice.words.message, t);
+    const words = checkWords(notice.words);
+    if (words) {
+        const title = writeWords(words.title, t);
+        const message = writeWords(words.message, t);
         if (title && message) {
             return { title, message };
         }
@@ -72,23 +78,29 @@ function isWords(value: unknown, depth = 0): value is NoticeWords {
     );
 }
 
+/** `value` when it is a notice's words of the right shape, all the way down; else undefined. */
+export function checkWords(value: unknown): AppNoticeWords | undefined {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+        return undefined;
+    }
+    const { title, message } = value as Record<string, unknown>;
+    return isWords(title) && isWords(message) ? { title, message } : undefined;
+}
+
 /** Stored words (a column's JSON), or undefined for none or a value this build can't read. */
 export function parseWords(stored: string | null | undefined): AppNoticeWords | undefined {
     if (!stored) {
         return undefined;
     }
-    let parsed: unknown;
     try {
-        parsed = JSON.parse(stored);
+        return checkWords(JSON.parse(stored));
     } catch {
         return undefined;
     }
-    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-        return undefined;
-    }
-    const { title, message } = parsed as Record<string, unknown>;
-    return isWords(title) && isWords(message) ? { title, message } : undefined;
 }
 
-/** Words as a column stores them; null for none. */
-export const storedWords = (words: AppNoticeWords | undefined) => (words ? JSON.stringify(words) : null);
+/** Words as a column stores them; null for none or words of the wrong shape (shown as their text instead). */
+export const storedWords = (words: AppNoticeWords | undefined) => {
+    const checked = checkWords(words);
+    return checked ? JSON.stringify(checked) : null;
+};

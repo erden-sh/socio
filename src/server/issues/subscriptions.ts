@@ -312,7 +312,7 @@ function parseStoredWords(stored: string | null | undefined): ServerNoticeWords 
     }
     try {
         const parsed = JSON.parse(stored) as unknown;
-        // notifications checks the shape again (words.ts) and falls back to the English.
+        // notifications checks the whole shape (words.ts `checkWords`) and falls back to the English.
         return typeof parsed === 'object' && parsed !== null && 'title' in parsed && 'message' in parsed
             ? (parsed as ServerNoticeWords)
             : undefined;

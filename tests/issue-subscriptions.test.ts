@@ -186,6 +186,66 @@ it('retries an unclaimed durable outbox after restart without repeating a claime
     expect(again.count('notification_in_app')).toBe(1);
 });
 
+it('sends each matched notice in its person’s language, and an outbox row whose words are broken in its English, without holding up the rows after it', async () => {
+    const f = await setup();
+    f.workspace.setPreferences('alice', { locale: 'en-XA' });
+    const issues = [await f.make('First'), await f.make('Second'), await f.make('Third')];
+    for (const issue of issues) {
+        await f.subscriptions.create('alice', { issues: [String(issue.number)] }, source);
+        await f.platform.board.issues.update(issue.number, { status: 'done' }, 'alice');
+    }
+    await f.subscriptions.replay();
+    const rows = f.workspace.db.prepare('SELECT id, words FROM issue_watch_outbox ORDER BY createdAt, id').all() as {
+        id: string;
+        words: string;
+    }[];
+    expect(rows).toHaveLength(3);
+    // The words by key, as the outbox keeps them.
+    expect(JSON.parse(rows[0]!.words)).toMatchObject({
+        title: { key: 'notifications:app.issues.matched.title' },
+        message: {
+            key: 'notifications:app.issues.matched.message',
+            values: { status: { key: 'notifications:app.issues.status.done' } },
+        },
+    });
+    // Two rows a broken or foreign build wrote: a title that isn't words, and a nested variable that is null.
+    const broken = [
+        '{"title":null,"message":{"key":"notifications:app.device.title"}}',
+        '{"title":{"key":"notifications:app.issues.matched.title"},"message":{"key":"notifications:app.issues.matched.message","values":{"status":null}}}',
+    ];
+    const update = f.workspace.db.prepare('UPDATE issue_watch_outbox SET words = ? WHERE id = ?');
+    update.run(broken[0]!, rows[0]!.id);
+    update.run(broken[1]!, rows[1]!.id);
+    await f.subscriptions.flush(f.platform.notifications);
+    expect(await f.platform.notifications.waitForAppDeliveries()).toBe(true);
+    const sent = f.send.mock.calls.map((call) => (call as unknown[])[2] as { title: string; body: string });
+    expect(sent).toHaveLength(3);
+    const bodies = sent.map(({ body }) => body);
+    const keyOf = (n: number) => `CB-${issues[n]!.number}`;
+    expect(bodies).toContain(`All watched issues reached done: ${keyOf(0)}.`);
+    expect(bodies).toContain(`All watched issues reached done: ${keyOf(1)}.`);
+    const pseudo = sent.find(({ body }) => body.includes(keyOf(2)))!;
+    expect(pseudo.body).toMatch(/^\[[\s\S]*\]$/);
+    expect(pseudo.title).toMatch(/^\[.*\]: \[.*\]$/);
+    expect((await f.subscriptions.list('alice')).items.every((watch) => watch.state === 'triggered')).toBe(true);
+});
+
+it('records what the queued notice was sent in, even when the person changes language before it goes', async () => {
+    const f = await setup();
+    const issue = await f.make('Only');
+    await f.subscriptions.create('alice', { issues: [String(issue.number)] }, source);
+    await f.platform.board.issues.update(issue.number, { status: 'done' }, 'alice');
+    await f.subscriptions.replay();
+    await f.subscriptions.flush(f.platform.notifications);
+    // Changed while the external attempt waits for its turn.
+    f.workspace.setPreferences('alice', { locale: 'en-XA' });
+    expect(await f.platform.notifications.waitForAppDeliveries()).toBe(true);
+    const [, , sent] = f.send.mock.calls[0] as unknown as [string, unknown, { title: string; body: string }];
+    const recorded = f.workspace.db.prepare('SELECT title, message FROM notifications').get() as Record<string, string>;
+    expect(sent.title).toBe(`Socio: ${recorded.title}`);
+    expect(sent.body).toBe(recorded.message);
+});
+
 it('rolls back the claim, notification and notice together if recording fails before commit', async () => {
     const f = await setup();
     const issue = await f.make();

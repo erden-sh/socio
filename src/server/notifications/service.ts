@@ -439,12 +439,18 @@ export class NotificationService
         return { presence, channels };
     }
 
-    /** A trusted durable outbox's notice. Caller claims its stable id in this same unit. */
+    /**
+     * A trusted durable outbox's notice. Caller claims its stable id in this
+     * same unit. Written once, in the recipient's language now: the record,
+     * the in-app fallback (written again in the reader's language when
+     * shown) and the external attempt right after commit all say the same.
+     */
     async queueFromApp(input: QueuedAppNotice) {
         const presence = this.presence.judge(input.userId);
         const now = Date.now();
-        // The record keeps the recipient's words as they are now.
-        const recorded = noticeText(input, this.textFor(input.userId));
+        const t = this.textFor(input.userId);
+        const recorded = noticeText(input, t);
+        const from = t('notifications:app.from');
         await this.uow.run(
             async () => {
                 await this.record(input.id, now, {
@@ -479,17 +485,14 @@ export class NotificationService
                         if (signal.aborted) {
                             return;
                         }
-                        // Written when it goes, in the recipient's language then.
-                        const t = this.textFor(input.userId);
-                        const { title, message } = noticeText(input, t);
                         await this.deliver(
                             input.id,
                             input.userId,
                             views.map((view) => view.id),
                             {
-                                from: t('notifications:app.from'),
-                                title,
-                                message,
+                                from,
+                                title: recorded.title,
+                                message: recorded.message,
                                 path: input.path,
                                 icon: '/icons/icon-192.png',
                             },
