@@ -66,7 +66,7 @@ An answer is JSON, also in `structuredContent`. A missing item (`outcome: "not_f
 
 **`list_views`** takes `source` and `table`. It answers `{ table: { name, title }, views: [{ id, name, layout, visibility, version, draftUpdatedAt? }] }`. `visibility` is `personal` or `dataset` (shared). `draftUpdatedAt` is present when the person has a draft of that view. The built-in view has the id `default`.
 
-**`create_view`** takes `source`, `table` and `definition`. It answers `{ view: { id, name, visibility: "personal", version: 1 }, note }`. A view you make is always personal.
+**`create_view`** takes `source`, `table` and `definition`. It answers `{ view: { id, name, visibility: "personal", version: 1 }, note }`. A view you make is always personal, and the person sees it marked as made by a connected agent.
 
 **`update_view`** takes `source`, `table`, `view`, `baseVersion` (the view's `version` from `list_views`), `definition`, and optionally `draftUpdatedAt`. What happens depends on the view:
 

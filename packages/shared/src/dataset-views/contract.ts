@@ -17,6 +17,7 @@
 import { z } from 'zod';
 
 import { isCalendarDate } from '../dataset-query/spec.js';
+import { writeViaWire, type WriteVia } from '../dataspace/write-via.js';
 
 import { viewDefinitionWire, type ViewDefinition, type ViewField } from './definition.js';
 
@@ -256,6 +257,12 @@ export interface ViewSummary extends Open {
     visibility: 'personal' | 'dataset' | (string & {});
     version: number;
     hasDraft: boolean;
+    /**
+     * The connected agent or socio that made the view for the person,
+     * when one did (the same type as a dashboard's `updatedVia`). Absent
+     * for a view a person made, and from servers before it.
+     */
+    createdVia?: WriteVia;
 }
 
 /** The person's rights on the table: `writtenBy` names the plugin that writes it, read-only to people. */
@@ -314,6 +321,7 @@ export const viewListResponse: z.ZodType<ViewListResponse> = z.looseObject({
             visibility: z.string(),
             version: z.number(),
             hasDraft: z.boolean(),
+            createdVia: writeViaWire,
         }),
     ),
     lastUsedViewId: z.string(),
@@ -335,6 +343,8 @@ export interface ViewDefinitionResponse extends Open {
     draft?: { definition: ViewDefinition; baseVersion: number; updatedAt: number } & Open;
     skipped: SkippedPart[];
     fields: FieldDisplay[];
+    /** As the list's `ViewSummary.createdVia`: the agent or socio that made the view, when one did. */
+    createdVia?: WriteVia;
 }
 
 export const viewDefinitionResponse: z.ZodType<ViewDefinitionResponse> = z.looseObject({
@@ -350,6 +360,7 @@ export const viewDefinitionResponse: z.ZodType<ViewDefinitionResponse> = z.loose
         .optional(),
     skipped: z.array(z.looseObject({ path: z.string(), message: z.string() })),
     fields: z.array(fieldDisplay),
+    createdVia: writeViaWire,
 });
 
 // POST …/views/:viewId/rows ---------------------------------------------------

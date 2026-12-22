@@ -29,6 +29,10 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### Fixed
+
+- **Dataset views:** a view a connected agent or a socio made is marked as theirs on its tab and over its rows, and the view routes answer `createdVia` (the same type as a dashboard's `updatedVia`) for it; older clients ignore the new field (CB-451)
+
 ## v0.70.0 (2026-12-22)
 
 This release brings dataset views and dashboards to every site. Save filtered, sorted and grouped views of a dataset's rows, and build dashboards of tiles, charts, tables and checks over your datasets, for yourself or shared in a Space.

@@ -4460,6 +4460,12 @@ export interface EnglishResources {
         yours: 'Yours';
         'personal-mark': '(only you)';
         'draft-mark': 'Changed for you';
+        'made-by': {
+            agent: 'Made by a connected agent.';
+            socio: 'Made by a socio.';
+            'agent-mark': 'Agent';
+            'socio-mark': 'Socio';
+        };
         loading: 'Loading…';
         'no-rows': 'No rows match this view.';
         'no-value': 'No value';

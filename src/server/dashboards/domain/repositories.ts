@@ -1,11 +1,7 @@
-import type { DashboardState, DashboardStatus, DashboardVersion, DashboardVia } from '@socio/shared/dashboards/api';
+import type { DashboardState, DashboardStatus, DashboardVersion } from '@socio/shared/dashboards/api';
 
-/** A stored `via` (`agent:<grantId>`, `socio:<dotId>`) as the API names it; nothing for a person's own save. */
-export function viaOf(stored: string | null | undefined): DashboardVia | undefined {
-    const at = stored?.indexOf(':') ?? -1;
-    const kind = at > 0 ? stored!.slice(0, at) : '';
-    return kind === 'agent' || kind === 'socio' ? { kind, id: stored!.slice(at + 1) } : undefined;
-}
+/** A stored `via` as the API names it (shared with the views' `createdVia`). */
+export { viaOf } from '@socio/shared/dataspace/write-via';
 
 /** A dashboard as stored: its definition is checked before every write, and read leniently. */
 export interface StoredDashboard {
