@@ -3975,6 +3975,12 @@ export interface EnglishResources {
             socio: 'Socio';
             prompt: 'Build me a dashboard: ';
             'prompt-dataset': 'Build me a dashboard of {{dataset}}: ';
+            'no-reach': '{{socio}} can’t read {{dataset}} yet.';
+            give: 'Give {{socio}} read access';
+            giving: 'Giving access…';
+            given: '{{socio}} can now read {{dataset}}.';
+            'ask-owner': 'Only datasets you own can be given to {{socio}} from here. Pick one of yours, or ask the dataset’s owner to make the dashboard.';
+            'old-scratch': 'This is an older private scratch dataset of {{socio}}’s. {{socio}} now keeps its work in a shared scratch dataset and can’t be given this one.';
             submit: 'Ask a socio';
             advanced: 'Advanced: write the definition';
         };
