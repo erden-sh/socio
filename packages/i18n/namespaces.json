@@ -691,6 +691,10 @@
         "label": "Chat · Page review card",
         "where": "The card in a conversation where you approve or decline a page a socio drafted; once approved, the draft is saved as a page in the Space. The phone app's page review card and sheet say its titles, hints and Saving… too."
     },
+    "planner": {
+        "label": "Social strategy · Planner page",
+        "where": "The Social strategy extension's planner for X posts: the week, month, agenda and table views with their filters, the post editor with its preview and queue slots, the replies list, and the voice notes panel."
+    },
     "plugins": {
         "label": "Extensions · Shared words",
         "where": "Words the Extensions page and an extension's admin page share: the page title, badges for how an extension opens and runs and whether its storage is backed up, what each permission lets it do, who can use it, and the Open button."
