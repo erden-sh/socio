@@ -802,6 +802,8 @@ it('renders the Plugins catalog, a plugin’s details and the Installed tab in e
     const router = await open('/plugins', asked);
     expect(asked).toContainEqual(routes['plugins']);
     await until(() => !!document.querySelector('[data-slot="plugin-catalog"]'), 'the catalog');
+    // plugin-ui's cards (AppCard) read in en-XA through the labels the page passes, never their English defaults.
+    expect(document.querySelectorAll('[data-slot="plugin-catalog-card"]').length).toBeGreaterThan(0);
     expect(untranslated(readable($('[data-slot="app-header"]'), HEADER_SKIP))).toEqual([]);
     expect(untranslated(readable($('[data-slot="plugins-page"]')))).toEqual([]);
     await act(async () => router.navigate('/plugins?app=social-strategy'));

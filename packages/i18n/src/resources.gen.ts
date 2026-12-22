@@ -12711,6 +12711,10 @@ export interface EnglishResources {
             nowhere: 'It reaches nowhere yet.';
             telegramSettings: 'Telegram settings';
         };
+        channelName: {
+            push: 'Push notifications';
+            telegram: 'Telegram';
+        };
         content: {
             message: 'Show the message';
             messageNote: 'The socio’s name, its message and, where the device shows one, its image.';

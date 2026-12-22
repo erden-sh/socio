@@ -49,11 +49,18 @@ const temp = (prefix: string) => {
 /** How the next upload goes: a status, stored then the answer lost, or no request reaching the server. */
 type UploadAnswer = number | 'lost' | 'offline';
 
-/** A fake `/api/media`: stores each upload under its name, and lists by `q`. */
+/**
+ * A fake `/api/media`: stores each upload under its name, and lists by `q`.
+ * An upload takes its answer from `answersByName` (once) when its name is
+ * there, else the next of `answers` in the order requests arrive; one named in
+ * `holds` waits for that promise before it is answered.
+ */
 function fakeMedia() {
     const stored: { id: string; name: string; size: number }[] = [];
     const requests: string[] = [];
     const answers: UploadAnswer[] = [];
+    const answersByName = new Map<string, UploadAnswer>();
+    const holds = new Map<string, Promise<void>>();
     const listAnswers: number[] = [];
     const json = (status: number, body: unknown) =>
         new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -61,7 +68,11 @@ function fakeMedia() {
         const url = new URL(input, 'https://acme.example.test');
         requests.push(`${init.upload ? 'POST' : (init.method ?? 'GET')} ${url.pathname}${url.search}`);
         if (url.pathname === '/api/media/uploads') {
-            const next = answers.shift() ?? 201;
+            const name = init.upload!.name;
+            await holds.get(name);
+            const byName = answersByName.get(name);
+            answersByName.delete(name);
+            const next = byName ?? answers.shift() ?? 201;
             if (next === 'offline') {
                 throw new NetworkError('offline');
             }
@@ -94,6 +105,8 @@ function fakeMedia() {
         stored,
         requests,
         answers,
+        answersByName,
+        holds,
         listAnswers,
         uploads: () => requests.filter((request) => request.startsWith('POST /api/media/uploads')),
         lists: () => requests.filter((request) => request.startsWith('GET /api/media?')),
@@ -269,12 +282,23 @@ describe('uploads to the person’s Files', () => {
 
     it('fails a 413 and a 415 with words, never the server’s text, and refuses the write that names them', async () => {
         const s = await setup();
-        s.media.answers.push(413, 415);
+        // Each answer belongs to its upload's name, and a's request is held
+        // until b's is answered, so the server answers b first: each upload
+        // must still get its own error, whatever order the answers come in.
+        let release = () => {};
+        s.media.holds.set('cover-u1.png', new Promise<void>((resolve) => (release = resolve)));
+        s.media.answersByName.set('cover-u1.png', 413);
+        s.media.answersByName.set('cover-u2.png', 415);
         const one = await s.uploads.add(s.pick('a.png'), 'cover');
         const two = await s.uploads.add(s.pick('b.png'), 'cover');
         const a = 'upload' in one ? one.upload.id : '';
         const b = 'upload' in two ? two.upload.id : '';
-        await until(() => settled(s, a)() && settled(s, b)());
+        expect('upload' in one ? one.upload.name : '').toBe('cover-u1.png');
+        expect('upload' in two ? two.upload.name : '').toBe('cover-u2.png');
+        await until(settled(s, b));
+        expect(s.uploads.get(a)?.state).toBe('uploading');
+        release();
+        await until(settled(s, a));
         expect(s.uploads.get(a)).toMatchObject({ state: 'failed', error: 'too-large' });
         expect(s.uploads.get(b)).toMatchObject({ state: 'failed', error: 'type' });
         expect(await s.uploads.prepare(a)).toEqual({ action: 'unsent', reason: 'upload-failed' });
