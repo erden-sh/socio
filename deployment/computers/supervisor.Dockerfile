@@ -13,6 +13,8 @@ COPY deployment/computers/resource-stats.mjs deployment/computers/resource-stats
 COPY deployment/computers/computer-destroy.mjs deployment/computers/computer-destroy.d.mts ./src/
 # The coding sandboxes' fixed-spec API (CB-239), mounted by harden-supervisor.mjs.
 COPY deployment/computers/coding-sandbox.mjs deployment/computers/coding-sandbox.d.mts ./src/
+# The computer image check (CB-644), used by harden-supervisor.mjs.
+COPY deployment/computers/computer-image.mjs deployment/computers/computer-image.d.mts ./src/
 COPY deployment/computers/LICENSE.openbot ./LICENSE.openbot
 # The disk usage proxy (CB-197) runs from this image as its own service.
 COPY deployment/computers/disk-usage-proxy.mjs ./disk-usage-proxy.mjs
