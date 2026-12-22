@@ -54,8 +54,12 @@ export interface DashboardRepository {
         baseVersion: number,
         options?: { draftOnly?: boolean },
     ): Promise<boolean>;
-    /** A draft published by `by` at `at`; false when it isn't a live draft any more. */
-    publish(id: string, by: string, at: number): Promise<boolean>;
+    /**
+     * A draft published by `by` at `at` as version `baseVersion + 1` (a history
+     * entry with the same definition); false when it isn't a live draft at
+     * `baseVersion` any more.
+     */
+    publish(id: string, by: string, at: number, baseVersion: number): Promise<boolean>;
     /** Soft-deleted; false when it was already gone. */
     remove(id: string, by: string, at: number): Promise<boolean>;
     versions(id: string): Promise<DashboardVersion[]>;

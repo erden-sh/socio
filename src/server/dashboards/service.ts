@@ -493,8 +493,26 @@ export class Dashboards {
     /** `POST /dashboards/:id/publish`: the person it is for makes a draft visible to the Space. */
     async publish(userId: string, id: string): Promise<DashboardResponse> {
         const d = await this.editable(userId, id);
-        if (d.status === 'draft' && !(await this.ports.repo.publish(id, userId, this.now()))) {
-            throw notFound();
+        if (d.status === 'draft') {
+            // The same checks as a save, for this person now: a source may have changed since the draft was made.
+            const problems = this.problems(userId, d.definition);
+            if (problems.length) {
+                throw invalid(problems);
+            }
+            if (!(await this.ports.repo.publish(id, userId, this.now(), d.version))) {
+                const now = await this.ports.repo.get(id);
+                if (!now || !this.sees(userId, now)) {
+                    throw notFound();
+                }
+                if (now.status === 'draft') {
+                    throw new DashboardError(
+                        'Someone saved this dashboard since you opened it. Check it, then publish again.',
+                        409,
+                        DASHBOARD_ROUTE_CODES.conflict,
+                        { current: (await this.read(userId, id)).answer.dashboard },
+                    );
+                }
+            }
         }
         return (await this.read(userId, id)).answer;
     }
