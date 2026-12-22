@@ -1,5 +1,5 @@
 import { ArrowUpDown, Columns3, Download, Filter, LayoutGrid, Layers, Plus } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { toast } from 'sonner';
 
 import { useTranslation } from '@socio/i18n/react';
@@ -33,6 +33,8 @@ import { useProblemText } from '../../../i18n/problem-text';
 import { ApiError, UNREADABLE_RESPONSE } from '../../../lib/api';
 import { postWrite } from '../../../lib/change-channel';
 import { forgetOnSignOut } from '../../../shell/auth-channel';
+import { CurrentUser } from '../../../shell/current-user';
+import { isOwner, onOwnerChange, ownerEpoch } from '../../../shell/owner';
 import { fieldClass } from '../format';
 
 import { BoardView, useColumnLabel } from './BoardView';
@@ -94,28 +96,46 @@ const viewWrites = new Map<string, Promise<unknown>>();
 const draftSeqs = new Map<string, number>();
 /** Views whose latest draft write failed: what the server holds is not what is on screen. */
 const draftsUnsaved = new Set<string>();
+/**
+ * Draft definitions the server refused or never got (a failed autosave), the only copy of
+ * the change: by person, dataset, table and view. Reopening the view puts one back on
+ * screen, marked unsaved, and sends nothing: only the person's next Save, or the autosave
+ * after their next edit, does, always with the record's own base version. Each record has
+ * its own id, never reused: a write that worked drops the record only if it is still the
+ * one that write began with, so a late answer never deletes or replaces a newer failure.
+ * Kept in memory for the visit, and forgotten at sign-out, so another person never
+ * sees or sends it.
+ */
+const keptDrafts = new Map<string, { id: string; definition: ViewDefinition; baseVersion: number }>();
+/** Screens showing a restored draft, told when a write that worked consumed it: they show the saved copy. */
+const keptListeners = new Set<() => void>();
+let keptCount = 0;
+const newKeptId = () =>
+    `${Date.now().toString(36)}-${(++keptCount).toString(36)}-${Math.random().toString(36).slice(2)}`;
 
 /**
- * Each signed-in session: a write queued in one is never sent in the next (another
- * person may have signed in, with their own cookie), even one chained behind a write
- * that stalled. The shell forgets the queue on sign-out.
+ * A write queued for one person is never sent for the next (another may have signed in, or
+ * the shell replaced the account, with their own cookie), even one chained behind a write
+ * that stalled: whose it is, is the shell's `owner`, which holds whether a page is mounted
+ * or not. When it changes, every queue is forgotten; the kept drafts are keyed by person and
+ * forgotten only at sign-out.
  */
-let session = 0;
-forgetOnSignOut(() => {
-    session++;
+const session = ownerEpoch;
+onOwnerChange(() => {
     viewWrites.clear();
     draftSeqs.clear();
     draftsUnsaved.clear();
 });
+forgetOnSignOut(() => keptDrafts.clear());
 
 /** A write dropped because the session it was queued in has ended. */
 class SessionEnded extends Error {}
 const ended = (error: unknown) => error instanceof SessionEnded;
 
 function queueWrite<T>(key: string, work: () => Promise<T>): Promise<T> {
-    const queuedIn = session;
+    const queuedIn = session();
     const run = (viewWrites.get(key) ?? Promise.resolve()).then(() => {
-        if (queuedIn !== session) {
+        if (queuedIn !== session()) {
             throw new SessionEnded();
         }
         return work();
@@ -315,6 +335,7 @@ export const TableView = onDemand(
         const { t } = useTranslation(['dataspace.views']);
         const problemWords = useProblemText('dataspace.views');
         const message = useErrorText(['dataspace', 'common']);
+        const personId = useContext(CurrentUser)?.id;
         const latest = useRef({ t, message });
         latest.current = { t, message };
         const routes = useMemo(() => viewRoutes(datasetId, table), [datasetId, table]);
@@ -407,6 +428,76 @@ export const TableView = onDemand(
             showing.current = undefined;
         }, [flushDraft]);
         const keyOf = useCallback((id: string) => `${datasetId}/${table}/${id}`, [datasetId, table]);
+        // The view on screen holds a change the server hasn't got (kept, to try again or discard).
+        const [unsaved, setUnsavedState] = useState(false);
+        const unsavedNow = useRef(false);
+        const setUnsaved = (value: boolean) => {
+            unsavedNow.current = value;
+            setUnsavedState(value);
+        };
+        /** The kept-draft key: per person, so another person's never shows. Without a person, nothing is kept. */
+        const keptKey = useCallback(
+            (id: string) => (personId ? `${encodeURIComponent(personId)}|${keyOf(id)}` : undefined),
+            [personId, keyOf],
+        );
+        const keepDraft = (id: string, definition: ViewDefinition, baseVersion: number) => {
+            const key = keptKey(id);
+            if (key) {
+                keptDrafts.set(key, { id: newKeptId(), definition, baseVersion });
+            }
+        };
+        /** The id of the draft kept for view `id` right now, if any. */
+        const keptIdOf = (id: string) => {
+            const key = keptKey(id);
+            return key ? keptDrafts.get(key)?.id : undefined;
+        };
+        /** The person's own discard: nothing is kept for the view any more. */
+        const forgetKept = (id: string) => {
+            const key = keptKey(id);
+            if (key) {
+                keptDrafts.delete(key);
+            }
+            if (showing.current === id) {
+                setUnsaved(false);
+                restoredBase.current = undefined;
+            }
+        };
+        /**
+         * A write that worked took the change `sentId` was (the draft kept when the write
+         * went out): drops it if it is still the one kept, and nothing else, and never
+         * for a session that has ended. Where it left the view on screen holding that
+         * change, the view is read again.
+         */
+        const consume = (id: string, sentId: string | undefined, gen: number, epoch: number) => {
+            if (gen !== session() || keptIdOf(id) !== sentId) {
+                return;
+            }
+            const key = keptKey(id);
+            if (key) {
+                keptDrafts.delete(key);
+            }
+            draftsUnsaved.delete(keyOf(id));
+            if (showing.current === id && opened.current === epoch) {
+                setUnsaved(false);
+            }
+            // Any screen that restored the change (this view reopened since) shows the saved copy.
+            for (const listener of keptListeners) {
+                listener();
+            }
+        };
+        useEffect(() => {
+            const check = () => {
+                const id = showing.current;
+                if (id && unsavedNow.current && keptIdOf(id) === undefined) {
+                    void reopen.current?.(id);
+                }
+            };
+            keptListeners.add(check);
+            return () => void keptListeners.delete(check);
+        });
+        // The conflict-check version of a restored draft, until its save or an explicit resolution.
+        const restoredBase = useRef<number>(undefined);
+        const baseOf = (d: ViewDefinitionResponse) => restoredBase.current ?? d.draft?.baseVersion ?? d.view.version;
         /**
          * Before a reset or take theirs of view `id`, which drop the draft: forgets a
          * waiting edit (only ever the view on screen's) and makes that view's draft writes
@@ -610,6 +701,8 @@ export const TableView = onDemand(
                 setDefinition(undefined);
                 setWorking(undefined);
                 setRows(undefined);
+                setUnsaved(false);
+                restoredBase.current = undefined;
                 // Its writes still out (from this mount or an earlier one) go first.
                 const queued = viewWrites.get(keyOf(id));
                 if (queued) {
@@ -639,13 +732,21 @@ export const TableView = onDemand(
                 }
                 // What the server holds is now on screen: a change that couldn't be saved earlier
                 // is gone from it, so it no longer stops an export, unless one was made since.
-                if (draftSeqs.get(keyOf(id)) === draftAtRead) {
+                const kept = keptDrafts.get(keptKey(id) ?? '');
+                if (!kept && draftSeqs.get(keyOf(id)) === draftAtRead) {
                     draftsUnsaved.delete(keyOf(id));
                 }
                 setDefinition(parsed.data);
                 const shownDef = parsed.data.draft?.definition ?? parsed.data.view;
-                setWorking(shownDef);
+                // A change that couldn't be saved is put back, not replaced by the server's copy.
+                setWorking(kept?.definition ?? shownDef);
+                setUnsaved(!!kept);
+                restoredBase.current = kept?.baseVersion;
                 readBy.current = shownDef;
+                if (kept) {
+                    // Not sent on its own: the person's Save or next edit does, or Try again.
+                    draftsUnsaved.add(keyOf(id));
+                }
                 fromTop.current = false;
                 calendarNow.current = shownDef.layout === 'calendar' ? calendarFor(shownDef) : undefined;
                 setCalendarAt(calendarNow.current);
@@ -655,7 +756,7 @@ export const TableView = onDemand(
                     retried,
                 });
             },
-            [routes, readRows, fail, flushDraft, keyOf],
+            [routes, readRows, fail, flushDraft, keyOf, keptKey],
         );
         reopen.current = open;
 
@@ -722,31 +823,48 @@ export const TableView = onDemand(
             const key = keyOf(id);
             const seq = bumpDraft(key);
             const epoch = opened.current;
+            if (!isOwner(personId)) {
+                return;
+            }
+            const gen = session();
             // Draft writes go one after another, so the server takes them in order; one a
             // later edit, a reset or a save has replaced before its turn isn't sent at all.
             const write = async () => {
-                if (seq !== draftSeqs.get(key)) {
+                if (seq !== draftSeqs.get(key) || gen !== session() || !isOwner(personId)) {
                     return;
                 }
+                // The change kept when this write goes out: the one it takes if it works.
+                const sentId = keptIdOf(id);
                 const { status, data } = await send<ViewDraftSaved>(routes.draft(id), 'PUT', {
                     schema: DATASET_VIEWS_SCHEMA,
                     definition: next,
                     baseVersion,
                 });
                 // A reset or a save came after it: theirs is what counts.
-                if (seq !== draftSeqs.get(key)) {
+                if (seq !== draftSeqs.get(key) || gen !== session() || !isOwner(personId)) {
                     return;
                 }
                 if (status === 200) {
                     markDraft(id, true);
-                    draftsUnsaved.delete(key);
+                    if (keptIdOf(id) === sentId) {
+                        draftsUnsaved.delete(key);
+                        const kept = keptKey(id);
+                        if (kept) {
+                            keptDrafts.delete(kept);
+                        }
+                        if (showing.current === id) {
+                            setUnsaved(false);
+                        }
+                    }
                 } else {
                     draftsUnsaved.add(key);
+                    keepDraft(id, next, baseVersion);
                 }
                 if (opened.current !== epoch) {
                     return;
                 }
                 if (status !== 200) {
+                    setUnsaved(true);
                     fail(status, data, latest.current.t('dataspace.views:draft-failed'));
                     return;
                 }
@@ -759,9 +877,13 @@ export const TableView = onDemand(
                 void readRows(id);
             };
             void queueWrite(key, write).catch((error: unknown) => {
-                if (!ended(error)) {
+                if (!ended(error) && gen === session()) {
                     if (seq === draftSeqs.get(key)) {
                         draftsUnsaved.add(key);
+                        keepDraft(id, next, baseVersion);
+                        if (opened.current === epoch) {
+                            setUnsaved(true);
+                        }
                     }
                     toast.error(latest.current.t('dataspace.views:draft-failed'));
                 }
@@ -774,11 +896,11 @@ export const TableView = onDemand(
             setWorking(next);
             clearTimeout(draftTimer.current);
             const id = viewId;
-            const baseVersion = definition.draft?.baseVersion ?? definition.view.version;
+            const baseVersion = baseOf(definition);
             // The session it was made in: one still waiting when that session ends is never sent.
-            const madeIn = session;
+            const madeIn = session();
             const run = () => {
-                if (madeIn === session) {
+                if (madeIn === session() && isOwner(personId)) {
                     queueDraft(id, next, baseVersion);
                 }
             };
@@ -787,6 +909,25 @@ export const TableView = onDemand(
                 pendingDraft.current = undefined;
                 run();
             }, DRAFT_DELAY_MS);
+        };
+
+        /** Sends the kept change again. */
+        const retryKept = () => {
+            const kept = viewId ? keptDrafts.get(keptKey(viewId) ?? '') : undefined;
+            if (viewId && kept && working) {
+                flushDraft();
+                queueDraft(viewId, working, kept.baseVersion);
+            }
+        };
+        /** The person's own choice to drop the change the server never got, and show its copy. */
+        const discardKept = async () => {
+            if (!viewId) {
+                return;
+            }
+            settleDrafts(viewId);
+            draftsUnsaved.delete(keyOf(viewId));
+            forgetKept(viewId);
+            await open(viewId);
         };
 
         const resetNow = async () => {
@@ -798,13 +939,25 @@ export const TableView = onDemand(
             // The edit on screen, and whether a write of it is waiting or queued: the reset
             // makes those obsolete, so if it fails the edit is queued again.
             const kept = working;
-            const baseVersion = definition.draft?.baseVersion ?? definition.view.version;
+            const baseVersion = baseOf(definition);
             const unsent = !!pendingDraft.current || viewWrites.has(keyOf(id));
             settleDrafts(id);
+            if (!isOwner(personId)) {
+                return;
+            }
+            const gen = session();
+            let sentId: string | undefined;
             // A connection that fails reads as a refusal.
-            const { status, data } = await queueWrite(keyOf(id), () =>
-                send(routes.draft(id), 'DELETE').catch(() => OFFLINE),
-            );
+            const { status, data } = await queueWrite(keyOf(id), () => {
+                sentId = keptIdOf(id);
+                return send(routes.draft(id), 'DELETE').catch(() => OFFLINE);
+            });
+            if (gen !== session()) {
+                return;
+            }
+            if (status === 200) {
+                consume(id, sentId, gen, epoch);
+            }
             if (status !== 200) {
                 // The draft still stands: the edit made just before goes to it after all.
                 if (unsent && kept) {
@@ -819,7 +972,6 @@ export const TableView = onDemand(
                 return;
             }
             markDraft(viewId, false);
-            draftsUnsaved.delete(keyOf(viewId));
             // Read the view again: someone may have saved it since it was opened, and the
             // editors and the rows must both show it as it is now.
             await open(viewId);
@@ -834,14 +986,31 @@ export const TableView = onDemand(
             // A waiting edit is sent as the draft first, not dropped: if the save is refused
             // (a conflict, say), the edit is still kept; one that works removes the draft.
             flushDraft();
-            const { status, data } = await queueWrite(keyOf(viewId), () =>
-                send<ViewSaved | ViewConflict>(routes.view(viewId), 'PUT', {
+            const id = viewId;
+            if (!isOwner(personId)) {
+                return;
+            }
+            const gen = session();
+            // What the person saves, and the version it was made over, fixed now: a draft write
+            // still ahead of this one in the queue may change what the screen holds.
+            const sending = working;
+            const baseVersion = over ? over.version : baseOf(definition);
+            let sentId: string | undefined;
+            const { status, data } = await queueWrite(keyOf(viewId), () => {
+                sentId = keptIdOf(id);
+                return send<ViewSaved | ViewConflict>(routes.view(id), 'PUT', {
                     schema: DATASET_VIEWS_SCHEMA,
-                    definition: working,
-                    baseVersion: over ? over.version : (definition.draft?.baseVersion ?? definition.view.version),
+                    definition: sending,
+                    baseVersion,
                     ...(over ? { overwrite: true } : {}),
-                }),
-            );
+                });
+            });
+            if (gen !== session()) {
+                return;
+            }
+            if (status === 200) {
+                consume(id, sentId, gen, epoch);
+            }
             if (opened.current !== epoch) {
                 // Saved, or refused, for a view the person has left: only the list changes.
                 void loadList();
@@ -856,7 +1025,7 @@ export const TableView = onDemand(
                 return;
             }
             const saved = (data as ViewSaved).view;
-            draftsUnsaved.delete(keyOf(viewId));
+            restoredBase.current = undefined;
             setConflict(undefined);
             setDefinition({ ...definition, view: saved, draft: undefined });
             setWorking(saved);
@@ -878,10 +1047,23 @@ export const TableView = onDemand(
             const epoch = opened.current;
             setConflict(undefined);
             settleDrafts(viewId);
+            const id = viewId;
+            if (!isOwner(personId)) {
+                return;
+            }
+            const gen = session();
+            let sentId: string | undefined;
             // A connection that fails reads as a refusal: the choice comes back.
-            const { status, data } = await queueWrite(keyOf(viewId), () =>
-                send(routes.draft(viewId), 'DELETE').catch(() => OFFLINE),
-            );
+            const { status, data } = await queueWrite(keyOf(viewId), () => {
+                sentId = keptIdOf(id);
+                return send(routes.draft(id), 'DELETE').catch(() => OFFLINE);
+            });
+            if (gen !== session()) {
+                return;
+            }
+            if (status === 200) {
+                consume(id, sentId, gen, epoch);
+            }
             if (opened.current !== epoch) {
                 return;
             }
@@ -892,7 +1074,6 @@ export const TableView = onDemand(
                 return;
             }
             markDraft(viewId, false);
-            draftsUnsaved.delete(keyOf(viewId));
             // Read the view again rather than take the conflict's copy: it may have been
             // saved again since, and the editors and the rows must both show it as it is now.
             await open(viewId);
@@ -907,15 +1088,29 @@ export const TableView = onDemand(
             // (a conflict, say), the edit is still kept; one that works removes the draft.
             flushDraft();
             // In the source view's queue: it removes that view's draft.
-            const { status, data } = await queueWrite(keyOf(viewId), () =>
-                send<ViewSaved>(routes.views, 'POST', {
+            const id = viewId;
+            if (!isOwner(personId)) {
+                return;
+            }
+            const gen = session();
+            const sending = asNewView(working, name, visibility);
+            let sentId: string | undefined;
+            const { status, data } = await queueWrite(keyOf(viewId), () => {
+                sentId = keptIdOf(id);
+                return send<ViewSaved>(routes.views, 'POST', {
                     schema: DATASET_VIEWS_SCHEMA,
-                    definition: asNewView(working, name, visibility),
+                    definition: sending,
                     // Always: a draft write still out when the dialog opened may have left a
                     // draft no state here shows, and removing none is harmless.
-                    fromDraft: viewId,
-                }),
-            );
+                    fromDraft: id,
+                });
+            });
+            if (gen !== session()) {
+                return;
+            }
+            if (status === 201 || status === 200) {
+                consume(id, sentId, gen, epoch);
+            }
             if (opened.current !== epoch) {
                 // Saved, or refused, after the person left the view (or the dataset): stay where they are.
                 void loadList();
@@ -926,7 +1121,6 @@ export const TableView = onDemand(
                 return;
             }
             setSavingAs(false);
-            draftsUnsaved.delete(keyOf(viewId));
             setConflict(undefined);
             toast.success(latest.current.t('dataspace.views:saved', { name: data.view.name }));
             await loadList();
@@ -1014,17 +1208,17 @@ export const TableView = onDemand(
             from: WriteCell,
             to: WriteCell,
             /** The session the edit was first made in: a try again after a sign-out is dropped. */
-            madeIn = session,
+            madeIn = session(),
         ) => {
             const id = cellId(key, field.field);
-            if (madeIn !== session || !mounted.current) {
+            if (madeIn !== session() || !mounted.current) {
                 return;
             }
             showCell(key, field.field, to);
             editOut(id, to, from);
             const run = (cellChains.current.get(key) ?? Promise.resolve()).then(async () => {
                 const outcome =
-                    madeIn === session
+                    madeIn === session()
                         ? await sendCellEdit(datasetId, table, key, { field: field.field, from, to })
                         : undefined;
                 if (!mounted.current || !outcome) {
@@ -1390,6 +1584,21 @@ export const TableView = onDemand(
                                 <Download /> {t('dataspace.views:export.open')}
                             </Button>
                         </span>
+                    </div>
+                )}
+                {unsaved && (
+                    <div
+                        className="flex flex-wrap items-center gap-2 rounded-md border border-destructive px-3 py-2 text-sm"
+                        data-slot="draft-unsaved"
+                        role="alert"
+                    >
+                        <span>{t('dataspace.views:draft.unsaved')}</span>
+                        <Button size="sm" disabled={busy} onClick={retryKept}>
+                            {t('dataspace.views:draft.retry')}
+                        </Button>
+                        <Button size="sm" variant="outline" disabled={busy} onClick={() => void discardKept()}>
+                            {t('dataspace.views:draft.discard')}
+                        </Button>
                     </div>
                 )}
                 {dirty && (

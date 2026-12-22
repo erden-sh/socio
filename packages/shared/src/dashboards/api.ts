@@ -55,6 +55,11 @@ export const DASHBOARD_ROUTE_CODES = {
     /** 404: a detail for a row the block's result doesn't have (any more). */
     rowNotFound: 'dashboards.row_not_found',
 } as const;
+/** The `code` of a problem in a definition's check that has words of its own (`SpecProblem.code`). */
+export const DASHBOARD_PROBLEM_CODES = {
+    /** The definition needs more different queries checked than a check runs; `max` is the cap. */
+    checkLimit: 'dashboards.check_limit',
+} as const;
 export type DashboardRouteCode = (typeof DASHBOARD_ROUTE_CODES)[keyof typeof DASHBOARD_ROUTE_CODES];
 
 /**
@@ -73,6 +78,14 @@ export const DASHBOARD_AGENT_CODES = {
      * some first. `max` names the limit.
      */
     draftLimit: 'dashboards.draft_limit',
+    /** 400: a tool's arguments don't fit (both or neither of two alternatives given). */
+    invalidArguments: 'dashboards.invalid_arguments',
+    /** 400: a patch isn't a JSON Patch (RFC 6902). */
+    invalidPatch: 'dashboards.invalid_patch',
+    /** 400: a patch's operation can't be applied; `operation` is its position. */
+    patchFailed: 'dashboards.patch_failed',
+    /** 400: an answer is too large to preview, even without rows. */
+    previewTooLarge: 'dashboards.preview_too_large',
 } as const;
 
 /**
@@ -210,6 +223,8 @@ export interface DashboardVersion {
     savedAt: number;
     savedBy: string;
     via?: DashboardVia;
+    /** Set on the version a person's publish of a draft made; its definition is the one published. */
+    event?: 'published';
 }
 export interface DashboardVersionsResponse {
     schema: typeof DASHBOARDS_SCHEMA;

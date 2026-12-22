@@ -335,7 +335,11 @@ export type SpecProblem = {
     path: string;
     /** English, for agents and logs; a person's screen words `code` and `params` (`problems:<code>`). */
     message: string;
-    /** What is wrong, as a key the clients translate; absent on a problem no one coded yet. */
+    /**
+     * What is wrong, as a key the clients translate: a short name (`no_block`) is worded from `problems.<code>` in the
+     * screen's namespace (`useProblemText`); a dotted error code (`dashboards.check_limit`) from `errors.<feature>`.
+     * Absent on a problem no one coded yet.
+     */
     code?: string;
     /** What the translation fills in. */
     params?: Record<string, string | number>;

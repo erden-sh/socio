@@ -267,7 +267,12 @@ export function DashboardEditor({ id }: { id?: string }) {
                                     {problems.map((problem) => (
                                         <li key={`${problem.path} ${problem.code ?? ''} ${problem.message}`}>
                                             <code className="rounded bg-muted px-1 text-xs">{problem.path}</code>{' '}
-                                            {problemWords(problem)}
+                                            {problem.code?.includes('.')
+                                                ? errorText(
+                                                      new ApiError(problem.message, 400, problem.code, problem.params),
+                                                      problem.message,
+                                                  )
+                                                : problemWords(problem)}
                                         </li>
                                     ))}
                                 </ul>

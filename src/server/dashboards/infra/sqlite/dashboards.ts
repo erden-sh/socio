@@ -3,13 +3,18 @@ import { and, asc, count, desc, eq, inArray, isNull, or } from 'drizzle-orm';
 import type { SqliteData } from '@socio/data/open';
 import type { DashboardState } from '@socio/shared/dashboards/api';
 
-import { viaOf, type DashboardRepository, type StoredDashboard } from '../../domain/repositories.js';
+import {
+    viaOf,
+    type DashboardRepository,
+    type StoredDashboard,
+    type StoredDashboardSummary,
+} from '../../domain/repositories.js';
 
 import { dashboards, dashboardState, dashboardVersions } from './schema.js';
 
 const d = dashboards;
 const live = (id: string) => and(eq(d.id, id), isNull(d.deletedAt));
-const columns = {
+const { definition: _definition, ...summaryColumns } = {
     id: d.id,
     ownerUserId: d.ownerUserId,
     spaceId: d.spaceId,
@@ -24,6 +29,7 @@ const columns = {
     updatedVia: d.updatedVia,
     publishedAt: d.publishedAt,
 };
+const columns = { ...summaryColumns, definition: d.definition };
 
 /**
  * Dashboards on the connection's data layer (CB-110): reads on the open
@@ -51,12 +57,13 @@ export class SqliteDashboards implements DashboardRepository {
             eq(d.createdFor, userId),
             ...(spaceIds.length ? [inArray(d.spaceId, [...spaceIds])] : []),
         );
+        // Without the definition: a list only needs the summary columns.
         return (await this.db
-            .select(columns)
+            .select(summaryColumns)
             .from(d)
             .where(and(isNull(d.deletedAt), mine))
             .orderBy(asc(d.title), asc(d.id))
-            .all()) as StoredDashboard[];
+            .all()) as StoredDashboardSummary[];
     }
 
     async countAgentDrafts(userId: string) {
@@ -128,14 +135,32 @@ export class SqliteDashboards implements DashboardRepository {
         });
     }
 
-    publish(id: string, by: string, at: number) {
+    publish(id: string, by: string, at: number, baseVersion: number) {
         return this.write('publish dashboard', async () => {
+            const version = baseVersion + 1;
             const { changes } = await this.db
                 .update(d)
-                .set({ status: 'published', publishedAt: at, updatedAt: at, updatedBy: by, updatedVia: null })
-                .where(and(live(id), eq(d.status, 'draft')))
+                .set({ status: 'published', publishedAt: at, updatedAt: at, updatedBy: by, updatedVia: null, version })
+                .where(and(live(id), eq(d.status, 'draft'), eq(d.version, baseVersion)))
                 .run();
-            return Number(changes) > 0;
+            if (Number(changes) === 0) {
+                return false;
+            }
+            const row = await this.db.select().from(d).where(eq(d.id, id)).get();
+            await this.db
+                .insert(dashboardVersions)
+                .values({
+                    dashboardId: id,
+                    version,
+                    title: row!.title,
+                    definition: row!.definition,
+                    savedBy: by,
+                    savedAt: at,
+                    savedVia: null,
+                    savedEvent: 'published',
+                })
+                .run();
+            return true;
         });
     }
 
@@ -154,14 +179,19 @@ export class SqliteDashboards implements DashboardRepository {
                 savedAt: dashboardVersions.savedAt,
                 savedBy: dashboardVersions.savedBy,
                 savedVia: dashboardVersions.savedVia,
+                savedEvent: dashboardVersions.savedEvent,
             })
             .from(dashboardVersions)
             .where(eq(dashboardVersions.dashboardId, id))
             .orderBy(desc(dashboardVersions.version))
             .all();
-        return rows.map(({ savedVia, ...row }) => {
+        return rows.map(({ savedVia, savedEvent, ...row }) => {
             const via = viaOf(savedVia);
-            return via ? { ...row, via } : row;
+            return {
+                ...row,
+                ...(via ? { via } : {}),
+                ...(savedEvent === 'published' ? { event: 'published' as const } : {}),
+            };
         });
     }
 

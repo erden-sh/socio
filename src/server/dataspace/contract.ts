@@ -615,7 +615,8 @@ export interface DataSpaceShape {
 
     // Datasets
     datasetsFor(userId: string): DatasetView[];
-    detailFor(userId: string, id: string): DatasetDetail;
+    /** `counts: false` skips the row counts (they scan every table): `rowCount` is NaN. */
+    detailFor(userId: string, id: string, options?: { counts?: boolean }): DatasetDetail;
     viewable(
         viewer: string,
         id: string,

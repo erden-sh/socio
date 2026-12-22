@@ -225,7 +225,7 @@ it('makes a personal draft its owner alone sees, edits, publishes and deletes', 
         );
     }
     const published = await json<DashboardResponse>(f.alice(`/dashboards/${id}/publish`, 'POST'));
-    expect(published.dashboard).toMatchObject({ status: 'published', version: 1, canPublish: false });
+    expect(published.dashboard).toMatchObject({ status: 'published', version: 2, canPublish: false });
     expect((await f.bob(`/dashboards/${id}`)).status).toBe(404);
     expect(await json(f.alice(`/dashboards/${id}`, 'DELETE'))).toEqual({ ok: true });
     expect((await f.alice(`/dashboards/${id}`)).status).toBe(404);

@@ -65,6 +65,10 @@ export const DASHBOARD_LIMITS = {
     choices: 8,
     /** A block query's switch combinations checked at save. */
     switchCombinations: 64,
+    /** The different specs one save or check runs against the live tables, all queries and switch values together. */
+    liveChecks: 200,
+    /** Dashboard checks (`POST /dashboards/validate`) a person may ask a minute. */
+    validationsPerMinute: 30,
 } as const;
 
 /** A name in a definition (a block, source, parameter or check): letters, digits and `_`. */

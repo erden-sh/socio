@@ -1,5 +1,6 @@
 {
     "bad_request": "This request isn’t in the shape this route takes.",
+    "check_limit": "This dashboard needs more than {{max, number}} different queries checked (blocks, tables, checks and switch values together). Remove some blocks, checks or switch values.",
     "conflict": "Someone saved this dashboard since you opened it. Keep yours, take theirs, or save yours as a new dashboard.",
     "draft_limit": "You already have {{max, number}} draft dashboards made by agents. Delete or publish some drafts first, then try again.",
     "drafts_only": "Agents change drafts only: this dashboard is published. Make a draft copy of it instead.",
