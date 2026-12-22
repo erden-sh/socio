@@ -917,8 +917,33 @@ class Checker {
                 this.problem([...path, 'field'], `"${g.field}" is already the time bucket; group by another field.`);
                 return;
             }
+            if (g.each) {
+                // By element: a JSON field's arrays, in an aggregate, one such grouping per query.
+                if (field.kind !== 'json') {
+                    this.problem(
+                        [...path, 'each'],
+                        `"each" groups a JSON field by its arrays' elements; "${field.name}" is a ${kindLabel(field.kind)} field.`,
+                    );
+                } else if (!this.aggregate) {
+                    this.problem(
+                        [...path, 'each'],
+                        'Grouping by element ("each") needs a measure: a row would show once per element.',
+                    );
+                } else if (groups.findIndex((x) => 'field' in x && x.each) !== i) {
+                    this.problem([...path, 'each'], 'A query groups by the elements of one field at most.');
+                }
+                if (g.bucket !== undefined) {
+                    this.problem([...path, 'bucket'], 'A grouping by element ("each") takes no bucket.');
+                }
+                return;
+            }
             if (!GROUPABLE_KINDS.includes(field.kind)) {
-                this.problem([...path, 'field'], `${kindLabel(field.kind)} field "${field.name}" can’t be grouped on.`);
+                this.problem(
+                    [...path, 'field'],
+                    field.kind === 'json'
+                        ? `JSON field "${field.name}" can’t be grouped on as a whole; to group by the elements of its arrays, add "each": true.`
+                        : `${kindLabel(field.kind)} field "${field.name}" can’t be grouped on.`,
+                );
                 return;
             }
             const kind = field.kind === 'id' ? field.baseKind : field.kind;

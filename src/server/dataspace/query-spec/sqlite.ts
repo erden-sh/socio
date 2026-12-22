@@ -86,6 +86,16 @@ export const ITEM_TYPES = `type IN ('text', 'integer', 'real')`;
 /** A list cell with no items. */
 export const noItems = (c: string) => `NOT EXISTS (SELECT 1 FROM json_each(${itemsOf(c)}) WHERE ${ITEM_TYPES})`;
 
+/**
+ * Whether a cell is a JSON array of scalars, the only value a grouping by
+ * element (`each`) reads: text that is valid JSON, an array, and holds no
+ * object or array. `json_type` is reached only on valid JSON.
+ */
+export const scalarArray = (c: string) =>
+    `(CASE WHEN typeof(${c}) = 'text' AND json_valid(${c}) THEN json_type(${c}) = 'array' AND NOT EXISTS (SELECT 1 FROM json_each(${c}) WHERE type IN ('object', 'array')) ELSE 0 END)`;
+/** A scalar array's elements for `json_each`, or none. */
+const elementsOf = (c: string) => `CASE WHEN ${scalarArray(c)} THEN ${c} ELSE '[]' END`;
+
 /** A day's bucket start (`bucketStart`). Weeks start on Monday. */
 export function bucketOf(day: string, bucket: DateBucket) {
     switch (bucket) {
@@ -147,6 +157,16 @@ export const SQLITE: Dialect = {
             case 'has_all_of':
                 return `((SELECT count(DISTINCT (${textOf('value')})) ${matching}) = ${wanted.length})`;
         }
+    },
+    eachElement(from, c, _type, alias) {
+        const col = `${from}.${c}`;
+        // The first of equal elements only, so a row counts once under each.
+        const first = `NOT EXISTS (SELECT 1 FROM json_each(${col}) AS p WHERE p.key < e.key AND p.${ITEM_TYPES} AND (${textOf('p.value')}) = (${textOf('e.value')}))`;
+        return `SELECT ${from}.*, CASE WHEN e.key IS NOT NULL THEN ${textOf('e.value')} END AS ${alias} FROM ${from} LEFT JOIN json_each(${elementsOf(col)}) AS e ON e.${ITEM_TYPES} AND ${first}`;
+    },
+    holdsElement(c, _type, p) {
+        const matching = `FROM json_each(${elementsOf(c)}) WHERE ${ITEM_TYPES}${p === null ? '' : ` AND (${textOf('value')}) = ${p}`}`;
+        return p === null ? `NOT EXISTS (SELECT 1 ${matching})` : `EXISTS (SELECT 1 ${matching})`;
     },
     localDay: (ms) => `date((${ms}) / 1000.0, 'unixepoch')`,
     bucketOf,

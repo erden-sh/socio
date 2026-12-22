@@ -81,6 +81,17 @@ function items(c: string, type: string) {
     return `list_transform(${kept}, lambda x: CASE json_type(x) WHEN 'VARCHAR' THEN json_extract_string(x, '$') WHEN 'DOUBLE' THEN ${realText('CAST(x AS DOUBLE)')} ELSE CAST(x AS VARCHAR) END)`;
 }
 
+/**
+ * A grouping by element's (`each`) list: the distinct items of a JSON
+ * array that holds no object or array (`items`, so spelled as filters read
+ * them), else none.
+ */
+function elements(c: string, type: string) {
+    const t = asText(c, type);
+    const nested = `len(list_filter(CAST(json_extract(${t}, '$[*]') AS JSON[]), lambda x: json_type(x) IN ('OBJECT', 'ARRAY'))) = 0`;
+    return `list_distinct(CASE WHEN ${c} IS NOT NULL AND (CASE WHEN ${isJsonArray(t)} THEN ${nested} ELSE false END) THEN ${items(c, type)} ELSE CAST([] AS VARCHAR[]) END)`;
+}
+
 /** How far a calendar of `count` buckets reaches. */
 function span(bucket: DateBucket, count: number) {
     switch (bucket) {
@@ -192,6 +203,12 @@ export const DUCKDB: Dialect = {
                 return `list_has_all(${items(c, type)}, ${list})`;
         }
     },
+    eachElement(from, c, type, alias) {
+        // One row per element, and one with null for a row with none.
+        return `SELECT * EXCLUDE (c_each), unnest(CASE WHEN len(c_each) = 0 THEN CAST([NULL] AS VARCHAR[]) ELSE c_each END) AS ${alias} FROM (SELECT *, ${elements(c, type)} AS c_each FROM ${from})`;
+    },
+    holdsElement: (c, type, p) =>
+        p === null ? `(len(${elements(c, type)}) = 0)` : `list_contains(${elements(c, type)}, CAST(${p} AS VARCHAR))`,
     localDay: (ms) => `strftime(epoch_ms(CAST(floor(${ms}) AS BIGINT)), ${DAY})`,
     bucketOf: (day, bucket) =>
         bucket === 'day' ? day : `strftime(date_trunc('${PART[bucket]}', CAST(${day} AS DATE)), ${DAY})`,

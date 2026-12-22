@@ -29,6 +29,10 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### New
+
+- **Group by the elements of an array.** A query can group a JSON field of arrays by element (`{ "field": "categories", "each": true }`), so a dashboard counts listings per category without copying totals into another dataset. A row counts once under each distinct element, rows with none are in the empty group, and totals still count each row once, on transactional and analytical tables alike (CB-403)
+
 ### Changed
 
 - **New dashboard:** opens on asking a socio to build a draft, with the JSON editor behind Advanced (CB-452)
