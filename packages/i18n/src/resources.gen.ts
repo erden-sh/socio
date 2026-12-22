@@ -4478,6 +4478,7 @@ export interface EnglishResources {
         skipped: 'Parts of this view no longer fit the table and are skipped:';
         'list-failed': 'Could not load this table’s views.';
         'view-failed': 'Could not open the view.';
+        preparing: 'Getting this dataset ready for views ({{percent, number}}% done). This only happens once and can take a while for a large dataset.';
         'rows-failed': 'Could not load the rows.';
         'draft-failed': 'Could not keep your change.';
         'reset-failed': 'Could not reset the view.';
@@ -5731,7 +5732,9 @@ export interface EnglishResources {
         sql_unclosed_bracket: 'The statement has an unclosed [.';
         sql_unclosed_comment: 'The statement has an unclosed comment.';
         sql_unclosed_quote: 'The statement has an unclosed quote.';
+        stamps_no_space: "This dataset can't be prepared for views: the server is low on disk space.";
         stamps_not_ready: "This dataset's row stamps aren't ready; try again.";
+        stamps_preparing: 'This dataset is being prepared for views ({{percent, number}}% done); try again in a moment.';
         statement_timeout: 'Statement {{statement, number}} ran longer than {{seconds, number}} s and was stopped. Narrow it (WHERE, LIMIT) or aggregate less.';
         statement_too_many_rows: 'Send at most {{max, number}} rows per statement.';
         table_changed_while_staged: '"{{table}}" changed while the append was staged; send it again.';

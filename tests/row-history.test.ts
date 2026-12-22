@@ -276,7 +276,7 @@ it('hides history from describe, lists, the Data page, queries, exports and the 
             (
                 file
                     .prepare(
-                        "SELECT sum(pgsize) AS b FROM dbstat WHERE name IN (SELECT name FROM sqlite_master WHERE tbl_name IN ('_history_items', '_writes', '_writer', '_stamps_items', '_stamp_seq', '_stamp_generations'))",
+                        "SELECT sum(pgsize) AS b FROM dbstat WHERE name IN (SELECT name FROM sqlite_master WHERE tbl_name IN ('_history_items', '_writes', '_writer', '_stamps_items', '_stamp_seq', '_stamp_backfill', '_stamp_generations'))",
                     )
                     .get() as { b: number }
             ).b,
@@ -285,7 +285,7 @@ it('hides history from describe, lists, the Data page, queries, exports and the 
             (
                 file
                     .prepare(
-                        "SELECT sum(length(sql)) AS b FROM sqlite_master WHERE type <> 'index' AND name IN ('_history_items', '_writes', '_writer', '_keep_update_items', '_keep_delete_items', '_stamps_items', '_stamp_seq', '_stamp_generations', '_keep_stamp_insert_items', '_keep_stamp_update_items', '_keep_stamp_delete_items')",
+                        "SELECT sum(length(sql)) AS b FROM sqlite_master WHERE type <> 'index' AND name IN ('_history_items', '_writes', '_writer', '_keep_update_items', '_keep_delete_items', '_stamps_items', '_stamp_seq', '_stamp_backfill', '_stamp_generations', '_keep_stamp_insert_items', '_keep_stamp_update_items', '_keep_stamp_delete_items')",
                     )
                     .get() as { b: number }
             ).b,
@@ -406,6 +406,7 @@ it('moves history with its table when a promotion moves tables, and keeps it thr
     const target = open(f.space.datasetPath(f.space.withDeletedDataset(moved.id)!));
     expect(names(target, 'table')).toEqual([
         '_history_items',
+        '_stamp_backfill',
         '_stamp_generations',
         '_stamp_seq',
         '_stamps_items',
@@ -467,6 +468,7 @@ it('gives a dataset from before row history its history on its next write', asyn
     expect(names(db, 'table')).toEqual([
         '_history_log',
         '_history_prices',
+        '_stamp_backfill',
         '_stamp_generations',
         '_stamp_seq',
         '_stamps_prices',

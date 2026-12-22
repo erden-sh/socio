@@ -18,6 +18,7 @@ import {
     type FieldDisplay,
     type RowWritten,
     VIEW_READ_LIMITS,
+    VIEW_STAMP_CODES,
     type ViewRow,
     type ViewSaved,
     type WriteCell,
@@ -157,6 +158,9 @@ function bumpDraft(key: string) {
 }
 
 /** A request the connection failed: read as a failed answer, with the caller's own message. */
+/** How long a read waits before asking again while the dataset is being prepared. */
+const PREPARING_RETRY_MS = 2000;
+
 const OFFLINE = { status: 0, data: undefined as never };
 
 /** A refusal as the error `api()` would throw, for `useErrorText`. */
@@ -347,6 +351,9 @@ export const TableView = onDemand(
         const [working, setWorking] = useState<ViewDefinition>();
         const [rows, setRows] = useState<Rows>();
         const [loading, setLoading] = useState(false);
+        // The dataset's row stamps are being built after an upgrade: how far along (0 to 100).
+        const [preparing, setPreparing] = useState<number>();
+        const prepareTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
         const [conflict, setConflict] = useState<ViewConflict>();
         const [savingAs, setSavingAs] = useState(false);
         // Row writes (step 9): cell edits still out, by cell, each with the value it sent.
@@ -376,6 +383,7 @@ export const TableView = onDemand(
             mounted.current = true;
             return () => {
                 mounted.current = false;
+                clearTimeout(prepareTimer.current);
             };
         }, []);
         // A save, a reset or take theirs is out: its answer sets the definition, so no edit
@@ -535,6 +543,16 @@ export const TableView = onDemand(
 
         // `open`, for a rows read that finds the view changed (it is defined after `readRows`).
         const reopen = useRef<(id: string, retried?: boolean) => Promise<void>>(undefined);
+        // `readRows`, for a read told to come back (it is defined after itself).
+        const readAgain =
+            useRef<
+                (
+                    id: string,
+                    cursor?: string,
+                    shown?: { version: number; draft: boolean; retried?: boolean },
+                    group?: string | null,
+                ) => Promise<void>
+            >(undefined);
         // The definition the server reads rows by (the stored view, or the person's draft once it is
         // saved): its layout says what a read sends (a calendar's range, a board column's group).
         const readBy = useRef<ViewDefinition>(undefined);
@@ -591,6 +609,20 @@ export const TableView = onDemand(
                     return;
                 }
                 setLoading(false);
+                // The server is still stamping the dataset's rows after an upgrade: say how far
+                // it is and ask again shortly (a refusal for lack of disk space is told below).
+                if (status === 503 && codeOf(data) === VIEW_STAMP_CODES.preparing) {
+                    const percent = readApiErrorBody(data)?.params?.percent;
+                    setPreparing(typeof percent === 'number' ? Math.max(0, Math.min(100, Math.round(percent))) : 0);
+                    clearTimeout(prepareTimer.current);
+                    prepareTimer.current = setTimeout(() => {
+                        if (mounted.current) {
+                            void readAgain.current?.(id, cursor, shown, group);
+                        }
+                    }, PREPARING_RETRY_MS);
+                    return;
+                }
+                setPreparing(undefined);
                 if (status === 409 && codeOf(data) === 'cursor_stale') {
                     // The view changed since the first page: open it again, its definition with
                     // its rows, so the editors show what the rows were read by (a waiting edit
@@ -697,6 +729,8 @@ export const TableView = onDemand(
                 // A rows read still out for the view left is dropped when it comes.
                 turn.current++;
                 setLoading(false);
+                setPreparing(undefined);
+                clearTimeout(prepareTimer.current);
                 setViewId(id);
                 setDefinition(undefined);
                 setWorking(undefined);
@@ -759,6 +793,7 @@ export const TableView = onDemand(
             [routes, readRows, fail, flushDraft, keyOf, keptKey],
         );
         reopen.current = open;
+        readAgain.current = readRows;
 
         useEffect(() => {
             setList(undefined);
@@ -1627,6 +1662,11 @@ export const TableView = onDemand(
                         </Button>
                     </div>
                 )}
+                {preparing !== undefined && (
+                    <p className="text-sm text-muted-foreground" role="status" data-slot="rows-preparing">
+                        {t('dataspace.views:preparing', { percent: preparing })}
+                    </p>
+                )}
                 {readOnlyNote && (
                     <p className="text-sm text-muted-foreground" data-slot="rows-read-only">
                         {readOnlyNote}
@@ -1645,56 +1685,57 @@ export const TableView = onDemand(
                         </ul>
                     </div>
                 )}
-                {layout === 'list' ? (
-                    <ListView label={rowsLabel} {...layoutRows} />
-                ) : layout === 'gallery' ? (
-                    <GalleryView
-                        label={rowsLabel}
-                        {...layoutRows}
-                        cover={rows?.by?.options.cardCover}
-                        fileUrl={(id, thumb) => routes.file(id, { thumb })}
-                    />
-                ) : layout === 'board' && boardField ? (
-                    <BoardView
-                        label={rowsLabel}
-                        {...layoutRows}
-                        groupField={boardField}
-                        groups={rows?.page.groups ?? []}
-                        columnNext={rows?.columns ?? {}}
-                        sumField={sumField}
-                        read={rows?.read ?? {}}
-                        loading={loading}
-                        onLoadColumn={(key, cursor) => void readRows(viewId, cursor, undefined, key)}
-                    />
-                ) : layout === 'calendar' && dateField && calendarAt ? (
-                    <CalendarView
-                        label={rowsLabel}
-                        {...layoutRows}
-                        dateField={dateField}
-                        endField={fields.find((f) => !f.missing && f.field === rows?.page.range?.endField)}
-                        span={calendarAt.span}
-                        anchor={calendarAt.anchor}
-                        today={todayIn(viewerTimeZone())}
-                        timeZone={viewerTimeZone()}
-                        firstDay={weekStart()}
-                        onNavigate={navigateCalendar}
-                    />
-                ) : (
-                    <ViewTable
-                        datasetId={datasetId}
-                        label={rowsLabel}
-                        fields={rows?.page.fields ?? []}
-                        entries={entries}
-                        rows={rows?.rows ?? []}
-                        groups={rows?.page.groups}
-                        totals={rows?.page.totals}
-                        totalOps={working?.totals}
-                        users={rows?.page.users ?? {}}
-                        files={rows?.page.files ?? {}}
-                        busy={loading}
-                        editing={editing}
-                    />
-                )}
+                {preparing === undefined &&
+                    (layout === 'list' ? (
+                        <ListView label={rowsLabel} {...layoutRows} />
+                    ) : layout === 'gallery' ? (
+                        <GalleryView
+                            label={rowsLabel}
+                            {...layoutRows}
+                            cover={rows?.by?.options.cardCover}
+                            fileUrl={(id, thumb) => routes.file(id, { thumb })}
+                        />
+                    ) : layout === 'board' && boardField ? (
+                        <BoardView
+                            label={rowsLabel}
+                            {...layoutRows}
+                            groupField={boardField}
+                            groups={rows?.page.groups ?? []}
+                            columnNext={rows?.columns ?? {}}
+                            sumField={sumField}
+                            read={rows?.read ?? {}}
+                            loading={loading}
+                            onLoadColumn={(key, cursor) => void readRows(viewId, cursor, undefined, key)}
+                        />
+                    ) : layout === 'calendar' && dateField && calendarAt ? (
+                        <CalendarView
+                            label={rowsLabel}
+                            {...layoutRows}
+                            dateField={dateField}
+                            endField={fields.find((f) => !f.missing && f.field === rows?.page.range?.endField)}
+                            span={calendarAt.span}
+                            anchor={calendarAt.anchor}
+                            today={todayIn(viewerTimeZone())}
+                            timeZone={viewerTimeZone()}
+                            firstDay={weekStart()}
+                            onNavigate={navigateCalendar}
+                        />
+                    ) : (
+                        <ViewTable
+                            datasetId={datasetId}
+                            label={rowsLabel}
+                            fields={rows?.page.fields ?? []}
+                            entries={entries}
+                            rows={rows?.rows ?? []}
+                            groups={rows?.page.groups}
+                            totals={rows?.page.totals}
+                            totalOps={working?.totals}
+                            users={rows?.page.users ?? {}}
+                            files={rows?.page.files ?? {}}
+                            busy={loading}
+                            editing={editing}
+                        />
+                    ))}
                 <p className="sr-only" aria-live="polite" data-slot="edit-status">
                     {said}
                 </p>
