@@ -29,6 +29,10 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### Fixed
+
+- Huge dashboard tile values now show in short form instead of every digit (CB-452)
+
 ## v0.70.0 (2026-12-22)
 
 This release brings dataset views and dashboards to every site. Save filtered, sorted and grouped views of a dataset's rows, and build dashboards of tiles, charts, tables and checks over your datasets, for yourself or shared in a Space.
