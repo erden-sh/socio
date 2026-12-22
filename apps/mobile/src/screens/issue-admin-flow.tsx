@@ -1,10 +1,10 @@
 import { useNavigation } from '@react-navigation/native';
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { AccessibilityInfo } from 'react-native';
 
 import { useSay } from '../i18n/use-t';
 import type { Line } from '../i18n/words';
-import { useSyncStatus, useWorkspaceScope } from '../live';
+import { useWorkspaceScope } from '../live';
 import { tabAction } from '../navigation/tabs';
 import { network } from '../platform/network';
 import { deleteFileQuestion, deleteIssueQuestion, type IssueAdminAction, issueAdminNotice } from '../shell/issue-admin';
@@ -62,12 +62,8 @@ export function useIssueAdmin(props: { issueKey: string; number: number | null; 
     const navigation = useNavigation();
     const scope = useWorkspaceScope();
     const say = useSay();
-    const { reconnecting } = useSyncStatus();
     // Read when a button is tapped, which may be long after the render that showed it.
-    const reconnectingNow = useRef(reconnecting);
-    useEffect(() => {
-        reconnectingNow.current = reconnecting;
-    }, [reconnecting]);
+    const reconnecting = () => scope.scheduler.status().reconnecting;
     const [busy, setBusy] = useState(false);
     const [notice, setNotice] = useState<IssueAdmin['notice']>(null);
     const [asking, setAsking] = useState<Asking | null>(null);
@@ -86,7 +82,7 @@ export function useIssueAdmin(props: { issueKey: string; number: number | null; 
     ) => {
         setBusy(true);
         setNotice(null);
-        void online(reconnectingNow.current)
+        void online(reconnecting())
             .then((connected) =>
                 send({
                     fetch: scope.fetch,
@@ -157,7 +153,7 @@ export function useIssueAdmin(props: { issueKey: string; number: number | null; 
     /** Offline the question isn't asked: "Needs a connection" in its place. */
     const ask = (place: AdminPlace, next: Asking) => {
         setNotice(null);
-        void online(reconnectingNow.current).then((connected) => {
+        void online(reconnecting()).then((connected) => {
             if (connected === false) {
                 show(place, issueAdminNotice({ kind: 'delete-file' }, { outcome: 'offline' }));
                 return;

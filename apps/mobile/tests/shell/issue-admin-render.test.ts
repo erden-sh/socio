@@ -62,10 +62,10 @@ const scope = {
     },
     cache: { confirm: vi.fn(async () => {}) },
     issueDetails: { put: vi.fn(async () => {}), peek: () => undefined, refreshKnown: vi.fn(async () => null) },
+    scheduler: { status: () => ({ reconnecting: false }) },
 };
 vi.mock('../../src/live', () => ({
     useWorkspaceScope: () => scope,
-    useSyncStatus: () => ({ reconnecting: false }),
 }));
 
 const { ConfirmBody, confirmSheet, DecideButtons, DeleteIssueButton, FileDeleteButton } =
