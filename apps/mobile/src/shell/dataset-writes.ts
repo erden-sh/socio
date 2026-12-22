@@ -21,6 +21,8 @@ import {
 import type { ViewDefinition, ViewField } from '@socio/shared/dataset-views/definition';
 import { cellItems } from '@socio/shared/dataset-views/format';
 
+import { BUNDLED } from '../i18n/bundled';
+import { datasets, type Words } from '../i18n/words';
 import { isReadCode, LOCAL_WRITE_CODES, type Refused } from '../sync/view-source';
 
 import { READ_CODE_COPY } from './dataset-reads';
@@ -151,19 +153,71 @@ export function optionsInUseCopy(inUse: readonly { label: string; rows: number }
     };
 }
 
-/** A 400's problems by field (`$.values.title` → `title`), the first message each, and the rest. */
+/** A 400's problem as the server sends it: its `code` and `params` are worded, its English `message` never shown. */
+export type WriteProblem = InvalidWrite['problems'][number];
+
+/** The web's words for a problem's code (`dataspace.views:problems.<code>`), en-US's being every code's. */
+const PROBLEM_WORDS = (BUNDLED['en-US']?.['dataspace.views'] as { problems?: Record<string, unknown> } | undefined)
+    ?.problems;
+
+/** A problem with no code, or one this build has no words for (a newer server's). */
+export const PROBLEM_UNKNOWN: Words = datasets('problems.unknown');
+
+/**
+ * A problem in the reader's words, as the web says it: `dataspace.views:problems.<code>` with its
+ * params. A problem with no code, a code this build doesn't know, or params missing what its words
+ * name says only that the value can't be saved (`PROBLEM_UNKNOWN`), never the server's English.
+ */
+export function problemWords(problem: Pick<WriteProblem, 'code' | 'params'>): Words {
+    const code = problem.code;
+    const template = typeof code === 'string' && PROBLEM_WORDS !== undefined ? PROBLEM_WORDS[code] : undefined;
+    if (typeof code !== 'string' || typeof template !== 'string') {
+        return PROBLEM_UNKNOWN;
+    }
+    const values: Record<string, string | number> = {};
+    for (const [name, value] of Object.entries(problem.params ?? {})) {
+        if (typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value))) {
+            values[name] = value;
+        }
+    }
+    for (const [, name] of template.matchAll(/\{\{\s*([A-Za-z0-9_]+)/g)) {
+        if (name !== undefined && !(name in values)) {
+            return PROBLEM_UNKNOWN;
+        }
+    }
+    const key = `dataspace.views:problems.${code}`;
+    return Object.keys(values).length === 0 ? { key } : { key, values };
+}
+
+/** A 400's first problem in words (a refused cell edit); null when it sent none. */
+export function firstProblem(body: unknown): Words | null {
+    const problems = (body as { problems?: unknown } | null)?.problems;
+    const first: unknown = Array.isArray(problems) ? problems[0] : undefined;
+    if (first === null || typeof first !== 'object') {
+        return null;
+    }
+    const { code, params } = first as { code?: unknown; params?: unknown };
+    return problemWords({
+        ...(typeof code === 'string' ? { code } : {}),
+        ...(params !== null && typeof params === 'object' && !Array.isArray(params)
+            ? { params: params as Record<string, string | number> }
+            : {}),
+    });
+}
+
+/** A 400's problems by field (`$.values.title` → `title`), the first one each, and the rest, in words. */
 export function problemsByField(invalid: Pick<InvalidWrite, 'problems'>): {
-    fields: Record<string, string>;
-    other: string[];
+    fields: Record<string, Words>;
+    other: Words[];
 } {
-    const fields: Record<string, string> = {};
-    const other: string[] = [];
+    const fields: Record<string, Words> = {};
+    const other: Words[] = [];
     for (const problem of invalid.problems) {
         const match = /^\$\.values\.([^.[\]]+)/.exec(problem.path);
         if (match?.[1] !== undefined) {
-            fields[match[1]] ??= problem.message;
+            fields[match[1]] ??= problemWords(problem);
         } else {
-            other.push(problem.message);
+            other.push(problemWords(problem));
         }
     }
     return { fields, other };

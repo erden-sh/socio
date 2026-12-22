@@ -62,6 +62,7 @@ import {
     type CellConflictView,
     conflictLines,
     copyName,
+    firstProblem,
     newViewDefinition,
     refusalCopy,
     saveChoices,
@@ -388,7 +389,8 @@ function DatasetView({ params }: { params: Params }) {
             pendingTheirs.current = takeTheirs;
             return;
         }
-        const message = problemLine(result) ?? refusalCopy(result);
+        const problem = result.code === VIEW_WRITE_CODES.invalid ? firstProblem(result.body) : null;
+        const message = problem === null ? refusalCopy(result) : say(problem);
         if (recordKey === key) {
             setEdit({ kind: 'refused', field, message });
         } else {
@@ -982,16 +984,6 @@ async function exportAndShare(source: ViewSource, ref: TableRef, viewId: string,
         console.warn('[datasets] the export was not shared', failure);
         Alert.alert('Not exported', 'The file couldn’t be written on this phone. Try again.');
     }
-}
-
-/** A 400's first problem, which names the value's trouble ("…is not an option of Status."). */
-function problemLine(refused: Refused): string | null {
-    if (refused.code !== VIEW_WRITE_CODES.invalid) {
-        return null;
-    }
-    const problems = (refused.body as { problems?: unknown } | null)?.problems;
-    const first = Array.isArray(problems) ? (problems[0] as { message?: unknown } | undefined) : undefined;
-    return typeof first?.message === 'string' ? first.message : null;
 }
 
 function wordError(error: unknown): string {

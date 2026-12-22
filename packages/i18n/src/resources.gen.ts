@@ -875,6 +875,9 @@ export interface EnglishResources {
             'add-file': 'Add file';
             uploading: 'Uploading…';
         };
+        problems: {
+            unknown: 'This value can’t be saved here.';
+        };
     };
     'app.getting-in': {
         actions: {
