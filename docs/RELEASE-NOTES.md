@@ -37,6 +37,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 - **Socios can read the help docs.** A socio now has the help articles (a new Help docs capability: `list_docs`, `search_docs`, `read_docs`, filtered by the role of the person it acts for), so it can build dashboards and views from a request and answer how-to questions. Its dashboard and view tools point to the format reference, and a refusal says what was expected at each path instead of "Invalid input" (CB-452)
 - Huge dashboard tile values now show in short form instead of every digit (CB-452)
+- **A missing computer image is named.** When the image computers start from is not on the server, the computer supervisor says so in one line at start-up and in its health check, and a computer start answers "The computer image … is not on this server" with the code `computer_image_missing` instead of a bare "could not reach Docker" (CB-644)
 
 ## v0.70.0 (2026-12-22)
 
