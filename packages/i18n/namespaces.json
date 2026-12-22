@@ -197,7 +197,7 @@
     },
     "dashboards": {
         "label": "Dashboards · Pages and editor",
-        "where": "The Dashboards section: the list of dashboards, a dashboard's page with its row of settings (period, basis …) above the blocks, and the editor where advanced users write a dashboard's definition as JSON."
+        "where": "The Dashboards section: the list of dashboards, a dashboard's page with its row of settings (period, basis …) above the blocks, and the editor where advanced users write a dashboard's definition as JSON. The phone app says some too: a period setting's Dates and Last, with its count and unit."
     },
     "dataspace": {
         "label": "Data · Shared words",
