@@ -974,6 +974,20 @@ fake server and a real `cache.db` (`node:sqlite`):
   so does the server's 409 `cursor_stale` on a reconcile's later index page.
   A written row (a cell edit, Take theirs) shows at once, then the view is read again as a pull does
   (`ViewReader.written`): whether it still matches the filter, its place and the totals are the server's.
+  A read refused while the server builds the dataset's row stamps after an upgrade (503
+  `dataspace.stamps_preparing` with `done`, `total` and `percent`, or `dataspace.stamps_not_ready`)
+  is `preparing`: the screen says `dataspace.views:preparing` with the percent (0 when none came, as
+  the web) and the reader reads again by itself (`view-stamps.ts`: the server's `Retry-After`, else
+  2 s doubling to 30 s), keeping the refusal up meanwhile, until it answers otherwise, a pull or
+  another read starts over, or the screen closes the reader. The first page, a later page (`more`)
+  and a board column (`column`) each wait on their own, and each holds its own refusal
+  (`ViewReadState.stamps`: `first`, `more`, `columns` by group): a read's answer, or another failure
+  of it, clears only its own slot, and the screen says `shownStamps` (the first page's, then the later
+  pages', then the column's). Only the first page's is the reader's `error`. Out of view (another tab, a page pushed over it: the screen
+  stays mounted) the reader is paused (`pause` on blur, `resume` on focus), so nothing is read
+  again until it is back. `dataspace.stamps_no_space` is `no-space`:
+  `errors.dataspace:stamps_no_space`, never read again by itself (a pull may succeed once an admin
+  frees space). `tests/sync/view-stamps.test.ts`.
   A deleted view (`dataspace.view_not_found`) drops its copy; a dataset the person no longer reads (a
   403, or another coded 404 such as `dataspace.dataset_not_found`) drops every view and list of it and
   shows none, on a later page as on the first, with its record. A Space the person lost drops every
@@ -1026,7 +1040,12 @@ fake server and a real `cache.db` (`node:sqlite`):
   (`VIEW_READ_CODES`, `VIEW_WRITE_CODES`), never written by hand: `READ_CODE_KINDS` (view-source.ts)
   places each read code, `READ_CODE_COPY` (`src/shell/dataset-reads.ts`) and `REFUSAL_COPY`
   (`dataset-writes.ts`) word every read and write code, each a `Record` over the codes, so a code
-  shared adds fails the typecheck until it is placed and worded. New row sends a `createId` made once
+  shared adds fails the typecheck until it is placed and worded. A 400 `invalid`'s problems (a
+  refused cell edit's or file upload's first one, a new row's under their fields) and a stored
+  view's `skipped` parts (under the web's `dataspace.views:skipped`) are worded by their `code` and
+  `params` with the web's `dataspace.views:problems.<code>` (`problemWords`, `dataset-problems.ts`);
+  no code, a code this build doesn't know, or params missing what its words name say
+  `app.datasets:problems.unknown`, never the server's `message`. New row sends a `createId` made once
   per form: a 200 replay is success, a replay's `row_gone` and `key_taken` have their own lines
   (`newRowRefusalCopy`). `tests/sync/view-reader.test.ts`, and `tests/contract/dataset-views.test.ts`
   against servers.mjs `--datasets` (a list "All bookings", a board "By room" with West hidden, a gallery

@@ -8,6 +8,7 @@ import type {
     NotificationChannelView,
     NotificationContent,
     NotificationPreferences,
+    NotificationTarget,
 } from '@socio/shared/notifications';
 
 import { useErrorText } from '../../i18n/error-text';
@@ -69,6 +70,35 @@ function useChannelName() {
     const { t } = useTranslation(['settings.notifications']);
     return (channel: Pick<NotificationChannelView, 'id' | 'label'>) =>
         knownChannel(channel.id) ? t(CHANNEL_NAMES[channel.id]) : channel.label;
+}
+
+/**
+ * Why a channel reaches nowhere, by the server's code (`noteCode`): this
+ * client's words for a code it knows, else the server's English `note`.
+ */
+const CHANNEL_NOTES = {
+    'push.no_devices': 'settings.notifications:channelNote.noDevices',
+    'telegram.not_linked': 'settings.notifications:channelNote.telegramNotLinked',
+    'telegram.offline': 'settings.notifications:channelNote.telegramOffline',
+} as const;
+/** A target the server names in its own words (`labelCode`), by code. */
+const TARGET_LABELS = {
+    'telegram.unnamed': 'settings.notifications:targetName.telegramUnnamed',
+} as const;
+
+/** A channel's note and its targets' names in the reader's language, where this client has the words. */
+function useChannelWords() {
+    const { t } = useTranslation(['settings.notifications']);
+    return {
+        note: (channel: Pick<NotificationChannelView, 'note' | 'noteCode'>) =>
+            channel.noteCode && Object.hasOwn(CHANNEL_NOTES, channel.noteCode)
+                ? t(CHANNEL_NOTES[channel.noteCode])
+                : channel.note,
+        target: (target: NotificationTarget) =>
+            target.labelCode && Object.hasOwn(TARGET_LABELS, target.labelCode)
+                ? t(TARGET_LABELS[target.labelCode])
+                : target.label,
+    };
 }
 
 /** Where push can't be turned on here, and why; `ready` where it can. */
@@ -481,6 +511,7 @@ function PushDevices({
     onRemove: (id: string) => void;
 }) {
     const { t } = useTranslation(['settings.notifications']);
+    const words = useChannelWords();
     return (
         <div className="grid gap-2" data-slot="push-devices">
             <h4 className="font-medium">{t('settings.notifications:push.devices')}</h4>
@@ -502,7 +533,7 @@ function PushDevices({
                     ))}
                 </ul>
             ) : (
-                channel.note && <p className="text-muted-foreground">{channel.note}</p>
+                channel.note && <p className="text-muted-foreground">{words.note(channel)}</p>
             )}
             {support === undefined ? null : support !== 'ready' ? (
                 <p
@@ -537,16 +568,17 @@ function PushDevices({
 /** Another channel's targets, or why it reaches nowhere yet. */
 function Targets({ channel, telegram }: { channel: NotificationChannelView; telegram: boolean }) {
     const { t } = useTranslation(['settings.notifications']);
+    const words = useChannelWords();
     if (channel.targets.length) {
         return (
             <p className="text-muted-foreground">
-                {t('settings.notifications:channel.goesTo', { targets: channel.targets.map((target) => target.label) })}
+                {t('settings.notifications:channel.goesTo', { targets: channel.targets.map(words.target) })}
             </p>
         );
     }
     return (
         <p className="text-muted-foreground" data-slot="channel-note">
-            {channel.note ?? t('settings.notifications:channel.nowhere')}
+            {words.note(channel) ?? t('settings.notifications:channel.nowhere')}
             {channel.id === 'telegram' && telegram && (
                 <>
                     {' '}

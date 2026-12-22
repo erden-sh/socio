@@ -2,7 +2,13 @@ import { File } from 'expo-file-system';
 import { useEffect, useState } from 'react';
 import { Pressable, View } from 'react-native';
 
-import type { DirectoryPerson, ViewFile, ViewUser, WriteCell } from '@socio/shared/dataset-views/contract';
+import {
+    type DirectoryPerson,
+    VIEW_WRITE_CODES,
+    type ViewFile,
+    type ViewUser,
+    type WriteCell,
+} from '@socio/shared/dataset-views/contract';
 import { cellItems } from '@socio/shared/dataset-views/format';
 
 import { fileUrl, type PickSource } from '../chat/attachment-tray';
@@ -28,6 +34,7 @@ import {
     UPLOAD_COPY,
     UPLOADING,
 } from '../shell/dataset-pickers';
+import { firstProblem } from '../shell/dataset-problems';
 import {
     datasetTakes,
     offersFileAdd,
@@ -221,7 +228,9 @@ async function pickAndUpload(
             bytes: file.bytes,
         });
         if (answer.outcome === 'refused') {
-            return { ok: false, message: refusalCopy(answer) };
+            // A 400's first problem in words, by its code (never the server's English); else the refusal's.
+            const problem = answer.code === VIEW_WRITE_CODES.invalid ? firstProblem(answer.body) : null;
+            return { ok: false, message: problem === null ? refusalCopy(answer) : say(problem) };
         }
         const { id, ...entry } = answer.uploaded.file;
         return { ok: true, id, file: entry };

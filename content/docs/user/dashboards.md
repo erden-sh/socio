@@ -43,7 +43,9 @@ Dashboards made by an agent you connected are drafts too. An agent only makes dr
 
 ## Make and change a dashboard
 
-Choose **New dashboard**, then **Where**: **Personal**, or a Space you edit. Today a dashboard is written as its definition in JSON in the editor. **Check** lists every problem with its place in the definition, and compares each query with the live tables, as you. **Create** (or **Save**, when editing) saves it, and a save with problems is refused.
+Choose **New dashboard**, then **Ask a socio**. A socio builds the dashboard as a draft only you see. Pick a dataset if the dashboard is about one (the datasets you can read, as **Data** lists them), pick the socio if you have several, and finish the request in the text box. The button opens a new chat with that socio and your request in the box, not sent: add what you want and send it. Review the draft, then publish it.
+
+To write the dashboard yourself, choose **Advanced: write the definition** on that screen. The editor takes the definition as JSON. Choose **Where**: **Personal**, or a Space you edit. **Check** lists every problem with its place in the definition, and compares each query with the live tables, as you. **Create** (or **Save**, when editing) saves it, and a save with problems is refused.
 
 A definition has at most 40 blocks, 10 data sources, 10 settings and 40 checks, and is at most 256 KB. The format, with an example, is in [Data and dashboards for agents](/docs/data-for-agents); it is the same one an agent writes.
 

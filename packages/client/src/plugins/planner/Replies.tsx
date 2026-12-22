@@ -1,8 +1,9 @@
 import { ExternalLink } from 'lucide-react';
 import { useState, type MouseEvent } from 'react';
 
+import { useTranslation } from '@socio/i18n/react';
 import { openInHost } from '@socio/plugin-ui';
-import { REPLY_STATUSES, REPLY_STATUS_LABEL, type ReplyStatus } from '@socio/shared/planner';
+import { REPLY_STATUSES, type ReplyStatus } from '@socio/shared/planner';
 import { intentUrl } from '@socio/shared/x-post';
 
 import { plannerCall } from './api';
@@ -14,6 +15,9 @@ import { Button } from '@/components/ui/button';
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
+
+/** An example of the address a source post has; a link, never words to translate. */
+const SOURCE_URL_EXAMPLE = 'https://x.com/someone/status/1';
 
 function openInX(url: string, event: MouseEvent<HTMLAnchorElement>) {
     if (openInHost(url)) {
@@ -30,21 +34,19 @@ export function Replies({
     onChange: (state: PlannerState) => void;
     onError: (message: string) => void;
 }) {
+    const { t } = useTranslation(['planner']);
     const [adding, setAdding] = useState(false);
     return (
         <div className="grid gap-3">
             {replies.length === 0 && !adding && (
                 <Card>
                     <CardHeader>
-                        <CardTitle>Nothing waiting on a reply</CardTitle>
-                        <CardDescription>
-                            Add a post worth answering. The draft stays here until you open it in X and publish it
-                            yourself.
-                        </CardDescription>
+                        <CardTitle>{t('planner:replies.empty-title')}</CardTitle>
+                        <CardDescription>{t('planner:replies.empty-text')}</CardDescription>
                     </CardHeader>
                     <CardContent>
                         <Button type="button" onClick={() => setAdding(true)}>
-                            Add a reply
+                            {t('planner:replies.start')}
                         </Button>
                     </CardContent>
                 </Card>
@@ -66,6 +68,7 @@ function ReplyCard({
     onChange: (state: PlannerState) => void;
     onError: (message: string) => void;
 }) {
+    const { t } = useTranslation(['planner']);
     const [draft, setDraft] = useState(reply.draft);
     const [busy, setBusy] = useState(false);
     const url = intentUrl(draft, reply.sourceId);
@@ -79,7 +82,7 @@ function ReplyCard({
                 }),
             );
         } catch (reason) {
-            onError(reason instanceof Error ? reason.message : 'Could not save the reply.');
+            onError(reason instanceof Error ? reason.message : t('planner:replies.save-failed'));
         } finally {
             setBusy(false);
         }
@@ -102,32 +105,32 @@ function ReplyCard({
                             target="_blank"
                             rel="noopener noreferrer"
                         >
-                            View source post
+                            {t('planner:replies.source')}
                         </a>
                     </div>
                 </div>
                 <CardAction>
                     <Badge variant={reply.status === 'todo' ? 'default' : 'outline'}>
-                        {REPLY_STATUS_LABEL[reply.status]}
+                        {t(`planner:reply-status.${reply.status}`)}
                     </Badge>
                 </CardAction>
             </CardHeader>
             <CardContent className="grid gap-3">
                 <blockquote className="border-l-2 border-border pl-3 text-sm text-muted-foreground">
-                    {reply.excerpt.trim() || 'No excerpt saved for this post.'}
+                    {reply.excerpt.trim() || t('planner:replies.no-excerpt')}
                 </blockquote>
                 <div className="grid gap-1">
-                    <p className="text-xs font-medium text-muted-foreground">Why it matters</p>
-                    <p className="text-sm">{reply.why.trim() || 'No note on why it matters yet.'}</p>
+                    <p className="text-xs font-medium text-muted-foreground">{t('planner:replies.why')}</p>
+                    <p className="text-sm">{reply.why.trim() || t('planner:replies.no-why')}</p>
                 </div>
                 <Textarea
                     value={draft}
-                    aria-label={`Draft reply to @${reply.author}`}
+                    aria-label={t('planner:replies.draft-label', { author: reply.author })}
                     onChange={(event) => setDraft(event.target.value)}
                 />
                 <div className="flex flex-wrap items-center justify-between gap-2">
                     <CountRing text={draft} />
-                    <div className="flex flex-wrap gap-2" role="group" aria-label="Reply status">
+                    <div className="flex flex-wrap gap-2" role="group" aria-label={t('planner:replies.status')}>
                         {REPLY_STATUSES.map((status) => (
                             <Button
                                 key={status}
@@ -137,7 +140,7 @@ function ReplyCard({
                                 disabled={busy}
                                 onClick={() => void save(status)}
                             >
-                                {REPLY_STATUS_LABEL[status]}
+                                {t(`planner:reply-status.${status}`)}
                             </Button>
                         ))}
                         {draft.trim() ? (
@@ -148,12 +151,12 @@ function ReplyCard({
                                     rel="noopener noreferrer"
                                     onClick={(event) => openInX(url, event)}
                                 >
-                                    <ExternalLink /> Open in X
+                                    <ExternalLink /> {t('planner:open-in-x')}
                                 </a>
                             </Button>
                         ) : (
                             <Button size="sm" type="button" disabled>
-                                <ExternalLink /> Open in X
+                                <ExternalLink /> {t('planner:open-in-x')}
                             </Button>
                         )}
                     </div>
@@ -170,6 +173,7 @@ function NewReply({
     onChange: (state: PlannerState) => void;
     onError: (message: string) => void;
 }) {
+    const { t } = useTranslation(['planner']);
     const [sourceUrl, setSourceUrl] = useState('');
     const [sourceId, setSourceId] = useState('');
     const [author, setAuthor] = useState('');
@@ -197,7 +201,7 @@ function NewReply({
             setWhy('');
             setDraft('');
         } catch (reason) {
-            onError(reason instanceof Error ? reason.message : 'Could not add the reply.');
+            onError(reason instanceof Error ? reason.message : t('planner:new-reply.add-failed'));
         } finally {
             setBusy(false);
         }
@@ -205,53 +209,53 @@ function NewReply({
     return (
         <Card>
             <CardHeader>
-                <CardTitle>Add a reply</CardTitle>
-                <CardDescription>The source post, why it is worth answering, and the draft.</CardDescription>
+                <CardTitle>{t('planner:new-reply.title')}</CardTitle>
+                <CardDescription>{t('planner:new-reply.description')}</CardDescription>
             </CardHeader>
             <CardContent className="grid gap-3">
                 <div className="grid gap-3 sm:grid-cols-2">
                     <label className="grid gap-1.5 text-sm font-medium">
-                        Source URL
+                        {t('planner:new-reply.source-url')}
                         <Input
                             type="url"
                             value={sourceUrl}
-                            placeholder="https://x.com/someone/status/1"
+                            placeholder={SOURCE_URL_EXAMPLE}
                             onChange={(event) => setSourceUrl(event.target.value)}
                         />
                     </label>
                     <label className="grid gap-1.5 text-sm font-medium">
-                        Source post id
+                        {t('planner:new-reply.source-id')}
                         <Input value={sourceId} maxLength={40} onChange={(event) => setSourceId(event.target.value)} />
                     </label>
                     <label className="grid gap-1.5 text-sm font-medium">
-                        Author
+                        {t('planner:new-reply.author')}
                         <Input
                             value={author}
                             maxLength={40}
-                            placeholder="handle"
+                            placeholder={t('planner:new-reply.author-placeholder')}
                             onChange={(event) => setAuthor(event.target.value)}
                         />
                     </label>
                 </div>
                 <label className="grid gap-1.5 text-sm font-medium">
-                    Excerpt
+                    {t('planner:new-reply.excerpt')}
                     <Textarea
                         value={excerpt}
-                        placeholder="The part of their post you are answering"
+                        placeholder={t('planner:new-reply.excerpt-placeholder')}
                         onChange={(event) => setExcerpt(event.target.value)}
                     />
                 </label>
                 <label className="grid gap-1.5 text-sm font-medium">
-                    Why it matters
+                    {t('planner:new-reply.why')}
                     <Textarea value={why} onChange={(event) => setWhy(event.target.value)} />
                 </label>
                 <label className="grid gap-1.5 text-sm font-medium">
-                    Draft
+                    {t('planner:new-reply.draft')}
                     <Textarea value={draft} onChange={(event) => setDraft(event.target.value)} />
                 </label>
                 <CountRing text={draft} />
                 <Button type="button" className="justify-self-start" disabled={busy} onClick={() => void add()}>
-                    Add reply
+                    {t('planner:new-reply.add')}
                 </Button>
             </CardContent>
         </Card>

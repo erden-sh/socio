@@ -1,8 +1,9 @@
 import { ChevronLeft, ChevronRight, Moon, Plus, Sun } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
+import { useTranslation } from '@socio/i18n/react';
 import { AvatarFilter, Calendar, MiniMonth, PluginPage, markedDayKeys, type CalendarEvent } from '@socio/plugin-ui';
-import { POST_STATUSES, POST_STATUS_LABEL, SUGGESTED_ACCOUNTS } from '@socio/shared/planner';
+import { POST_STATUSES, SUGGESTED_ACCOUNTS } from '@socio/shared/planner';
 
 import { loadState, plannerCall } from './api';
 import {
@@ -34,20 +35,18 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 
-const VIEWS: { id: PlannerView; label: string }[] = [
-    { id: 'week', label: 'Week' },
-    { id: 'month', label: 'Month' },
-    { id: 'agenda', label: 'Agenda' },
-    { id: 'grid', label: 'Grid' },
-    { id: 'replies', label: 'Replies' },
-];
+const VIEWS: readonly PlannerView[] = ['week', 'month', 'agenda', 'grid', 'replies'];
 
 function readView(): PlannerView {
     const value = new URLSearchParams(location.search).get('view');
-    return VIEWS.some((item) => item.id === value) ? (value as PlannerView) : 'week';
+    return VIEWS.some((item) => item === value) ? (value as PlannerView) : 'week';
 }
 
 export function App({ initial }: { initial?: PlannerState }) {
+    const { t } = useTranslation(['planner']);
+    // The latest t, for the first load's error, which shouldn't load again when the language changes.
+    const latestT = useRef(t);
+    latestT.current = t;
     const [state, setState] = useState(initial);
     const [loading, setLoading] = useState(!initial);
     const [notice, setNotice] = useState<string>();
@@ -83,7 +82,7 @@ export function App({ initial }: { initial?: PlannerState }) {
                     return;
                 }
                 setLoading(false);
-                setError(reason instanceof Error ? reason.message : 'The plan could not be loaded.');
+                setError(reason instanceof Error ? reason.message : latestT.current('planner:errors.load'));
             });
         return () => {
             cancelled = true;
@@ -100,7 +99,18 @@ export function App({ initial }: { initial?: PlannerState }) {
         }
         return [...found];
     }, [state]);
-    const events = useMemo(() => posts.map(toEvent), [posts]);
+    const events = useMemo(
+        () =>
+            posts.map((post) => {
+                const status = t(`planner:post-status.${post.status}`);
+                return toEvent(post, {
+                    untitled: t('planner:event.untitled'),
+                    status,
+                    hint: t('planner:event.hint', { time: formatClock(post.plannedAt), account: post.account, status }),
+                });
+            }),
+        [posts, t],
+    );
     const filterAccounts = useMemo(
         () =>
             accounts.map((id) => ({
@@ -160,12 +170,12 @@ export function App({ initial }: { initial?: PlannerState }) {
         }
         try {
             apply(await plannerCall<PlannerState>('PATCH', `/api/posts/${encodeURIComponent(post.id)}`, { plannedAt }));
-            setNotice(`Moved to ${formatDayKey(key)}.`);
+            setNotice(t('planner:notice.moved', { day: formatDayKey(key) }));
         } catch (reason) {
             if (previous) {
                 setState(previous);
             }
-            fail(reason instanceof Error ? reason.message : 'Could not reschedule.');
+            fail(reason instanceof Error ? reason.message : t('planner:errors.reschedule'));
         }
     };
 
@@ -183,10 +193,7 @@ export function App({ initial }: { initial?: PlannerState }) {
                         time={plannerTime}
                         onPick={setAnchor}
                     />
-                    <p className="text-xs leading-relaxed text-muted-foreground">
-                        Times are America/New_York. Drag a post between days or onto a time. Click an empty slot to
-                        draft one.
-                    </p>
+                    <p className="text-xs leading-relaxed text-muted-foreground">{t('planner:hint')}</p>
                 </aside>
             )}
             <div className="flex min-w-0 flex-1 flex-col">
@@ -199,7 +206,11 @@ export function App({ initial }: { initial?: PlannerState }) {
                                         type="button"
                                         variant="outline"
                                         size="icon-sm"
-                                        aria-label={nav === 'week' ? 'Previous week' : 'Previous month'}
+                                        aria-label={
+                                            nav === 'week'
+                                                ? t('planner:nav.previous-week')
+                                                : t('planner:nav.previous-month')
+                                        }
                                         onClick={() => setAnchor((value) => shiftAnchor(value, nav, -1))}
                                     >
                                         <ChevronLeft />
@@ -210,13 +221,15 @@ export function App({ initial }: { initial?: PlannerState }) {
                                         size="sm"
                                         onClick={() => setAnchor(state?.now ?? Date.now())}
                                     >
-                                        Today
+                                        {t('planner:nav.today')}
                                     </Button>
                                     <Button
                                         type="button"
                                         variant="outline"
                                         size="icon-sm"
-                                        aria-label={nav === 'week' ? 'Next week' : 'Next month'}
+                                        aria-label={
+                                            nav === 'week' ? t('planner:nav.next-week') : t('planner:nav.next-month')
+                                        }
                                         onClick={() => setAnchor((value) => shiftAnchor(value, nav, 1))}
                                     >
                                         <ChevronRight />
@@ -225,23 +238,23 @@ export function App({ initial }: { initial?: PlannerState }) {
                             )}
                             <div>
                                 <p className="text-[12px] font-semibold tracking-[1.7px] text-[#999ca8] dark:text-[#9ea1ad]">
-                                    PLANNER
+                                    {t('planner:eyebrow')}
                                 </p>
                                 <h1 className="text-lg font-semibold tracking-tight">{title}</h1>
                             </div>
                         </div>
                         <div className="flex flex-wrap items-center gap-2">
                             <Tabs value={view} onValueChange={(value) => chooseView(value as PlannerView)}>
-                                <TabsList aria-label="Planner views">
+                                <TabsList aria-label={t('planner:views.label')}>
                                     {VIEWS.map((item) => (
-                                        <TabsTrigger key={item.id} value={item.id}>
-                                            {item.label}
+                                        <TabsTrigger key={item} value={item}>
+                                            {t(`planner:views.${item}`)}
                                         </TabsTrigger>
                                     ))}
                                 </TabsList>
                             </Tabs>
                             <Button type="button" size="sm" onClick={() => startNew(dayKey(anchor), 9, 30)}>
-                                <Plus /> New post
+                                <Plus /> {t('planner:new-post')}
                             </Button>
                             <Button
                                 type="button"
@@ -250,14 +263,14 @@ export function App({ initial }: { initial?: PlannerState }) {
                                 className="lg:hidden"
                                 onClick={() => setVoiceSheet(true)}
                             >
-                                Voice
+                                {t('planner:open-voice')}
                             </Button>
                             {!embedded && (
                                 <Button
                                     type="button"
                                     variant="ghost"
                                     size="icon-sm"
-                                    aria-label={dark ? 'Switch to light' : 'Switch to dark'}
+                                    aria-label={dark ? t('planner:theme.light') : t('planner:theme.dark')}
                                     onClick={() => {
                                         const next = !dark;
                                         document.documentElement.classList.toggle('dark', next);
@@ -274,14 +287,14 @@ export function App({ initial }: { initial?: PlannerState }) {
                         <div className="flex flex-wrap items-center gap-2">
                             <AvatarFilter accounts={filterAccounts} value={account} onChange={setAccount} />
                             <Select value={status} onValueChange={setStatus}>
-                                <SelectTrigger className="w-44" aria-label="Status">
-                                    <SelectValue placeholder="Status" />
+                                <SelectTrigger className="w-44" aria-label={t('planner:filters.status')}>
+                                    <SelectValue placeholder={t('planner:filters.status')} />
                                 </SelectTrigger>
                                 <SelectContent>
-                                    <SelectItem value="all">All statuses</SelectItem>
+                                    <SelectItem value="all">{t('planner:filters.all-statuses')}</SelectItem>
                                     {POST_STATUSES.map((item) => (
                                         <SelectItem key={item} value={item}>
-                                            {POST_STATUS_LABEL[item]}
+                                            {t(`planner:post-status.${item}`)}
                                         </SelectItem>
                                     ))}
                                 </SelectContent>
@@ -289,12 +302,16 @@ export function App({ initial }: { initial?: PlannerState }) {
                             <Input
                                 value={topic}
                                 onChange={(event) => setTopic(event.target.value)}
-                                placeholder="Product tag"
-                                aria-label="Product tag"
+                                placeholder={t('planner:filters.tag')}
+                                aria-label={t('planner:filters.tag')}
                                 className="w-40"
                             />
                             {calendarView && (
-                                <div className="flex items-center gap-1" role="group" aria-label="Badge style">
+                                <div
+                                    className="flex items-center gap-1"
+                                    role="group"
+                                    aria-label={t('planner:filters.badge-style')}
+                                >
                                     {(['colored', 'dot'] as const).map((item) => (
                                         <Button
                                             key={item}
@@ -303,7 +320,9 @@ export function App({ initial }: { initial?: PlannerState }) {
                                             variant={badge === item ? 'default' : 'outline'}
                                             onClick={() => setBadge(item)}
                                         >
-                                            {item === 'colored' ? 'Color' : 'Marker'}
+                                            {item === 'colored'
+                                                ? t('planner:filters.color')
+                                                : t('planner:filters.marker')}
                                         </Button>
                                     ))}
                                 </div>
@@ -326,7 +345,7 @@ export function App({ initial }: { initial?: PlannerState }) {
                     <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
                         <Replies
                             replies={state.replies}
-                            onChange={(next) => apply(next, 'Reply saved.')}
+                            onChange={(next) => apply(next, t('planner:notice.reply-saved'))}
                             onError={fail}
                         />
                     </div>
@@ -352,8 +371,7 @@ export function App({ initial }: { initial?: PlannerState }) {
                     <>
                         {state.posts.length === 0 && (
                             <p className="px-4 pt-3 text-sm text-muted-foreground">
-                                Nothing planned yet. Click a time slot, or add a post. It stays a draft until you open
-                                it in X.
+                                {t('planner:calendar.nothing-planned')}
                             </p>
                         )}
                         <Calendar
@@ -365,8 +383,8 @@ export function App({ initial }: { initial?: PlannerState }) {
                             now={state.now}
                             variant={badge}
                             time={plannerTime}
-                            addLabel="Add post"
-                            emptyLabel="No posts"
+                            addLabel={t('planner:calendar.add')}
+                            emptyLabel={t('planner:calendar.empty')}
                             onOpen={(event) => {
                                 const post = posts.find((item) => item.id === event.id);
                                 if (post) {
@@ -388,14 +406,14 @@ export function App({ initial }: { initial?: PlannerState }) {
                 notes={state?.voice.notes ?? ''}
                 open={voiceOpen}
                 onOpenChange={setVoiceOpen}
-                onSaved={(next) => apply(next, 'Voice saved.')}
+                onSaved={(next) => apply(next, t('planner:notice.voice-saved'))}
                 onError={fail}
             />
             <VoiceSheet
                 notes={state?.voice.notes ?? ''}
                 open={voiceSheet}
                 onOpenChange={setVoiceSheet}
-                onSaved={(next) => apply(next, 'Voice saved.')}
+                onSaved={(next) => apply(next, t('planner:notice.voice-saved'))}
                 onError={fail}
             />
             {editing && state && (
@@ -406,7 +424,7 @@ export function App({ initial }: { initial?: PlannerState }) {
                     plannedLocal={seed ?? defaultLocal(anchor)}
                     onClose={() => setEditing(undefined)}
                     onSaved={(next) => {
-                        apply(next, 'Post saved.');
+                        apply(next, t('planner:notice.post-saved'));
                         const created =
                             editing === 'new'
                                 ? next.posts.find((post) => !state.posts.some((item) => item.id === post.id))
@@ -421,37 +439,37 @@ export function App({ initial }: { initial?: PlannerState }) {
     );
 }
 
-function toEvent(post: PlannedPost): CalendarEvent {
-    const title = post.parts.find((part) => part.text.trim())?.text.trim() || post.topic || 'Untitled';
+/** A post on the calendar, with its words in the reader's language. */
+function toEvent(post: PlannedPost, words: { untitled: string; status: string; hint: string }): CalendarEvent {
+    const title = post.parts.find((part) => part.text.trim())?.text.trim() || post.topic || words.untitled;
     return {
         id: post.id,
         title,
         start: post.plannedAt,
         color: accountColor(post.account),
-        hint: `${formatClock(post.plannedAt)} · @${post.account} · ${POST_STATUS_LABEL[post.status]}`,
-        detail: POST_STATUS_LABEL[post.status],
+        hint: words.hint,
+        detail: words.status,
         meta: `@${post.account}`,
     };
 }
 
 function EmptyPlan({ filtered, onNew, onClear }: { filtered: boolean; onNew: () => void; onClear: () => void }) {
+    const { t } = useTranslation(['planner']);
     return (
         <div className="mx-auto grid max-w-md justify-items-center gap-2 py-16 text-center">
             <p className="text-base font-semibold">
-                {filtered ? 'No posts match these filters' : 'Nothing planned yet'}
+                {filtered ? t('planner:empty.filtered-title') : t('planner:empty.title')}
             </p>
             <p className="text-sm text-muted-foreground">
-                {filtered
-                    ? 'Clear a filter to see the rest of the plan.'
-                    : 'Add a post for the week. It stays a draft until you open it in X.'}
+                {filtered ? t('planner:empty.filtered-text') : t('planner:empty.text')}
             </p>
             {filtered ? (
                 <Button type="button" variant="outline" onClick={onClear}>
-                    Clear filters
+                    {t('planner:empty.clear')}
                 </Button>
             ) : (
                 <Button type="button" onClick={onNew}>
-                    <Plus /> New post
+                    <Plus /> {t('planner:new-post')}
                 </Button>
             )}
         </div>
@@ -459,16 +477,17 @@ function EmptyPlan({ filtered, onNew, onClear }: { filtered: boolean; onNew: () 
 }
 
 function Loading({ view }: { view: PlannerView }) {
+    const { t } = useTranslation(['planner']);
     if (view === 'replies' || view === 'grid') {
         return (
-            <div className="grid gap-3 px-4 py-4" aria-busy="true" aria-label="Loading the plan">
+            <div className="grid gap-3 px-4 py-4" aria-busy="true" aria-label={t('planner:loading')}>
                 <Skeleton className="h-28" />
                 <Skeleton className="h-28" />
             </div>
         );
     }
     return (
-        <div className="grid flex-1 grid-cols-7 gap-2 px-4 py-4" aria-busy="true" aria-label="Loading the plan">
+        <div className="grid flex-1 grid-cols-7 gap-2 px-4 py-4" aria-busy="true" aria-label={t('planner:loading')}>
             {Array.from({ length: view === 'week' ? 7 : 14 }, (_, index) => (
                 <Skeleton key={index} className="h-36" />
             ))}
