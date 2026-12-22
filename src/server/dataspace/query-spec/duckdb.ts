@@ -70,7 +70,9 @@ export const isJsonArray = (t: string) => `CASE WHEN json_valid(${t}) THEN json_
 
 /**
  * `cellItems` as a VARCHAR list: a JSON array's text and number items, or
- * one item for any other non-empty value, each as SQLite's `textOf` spells it.
+ * one item for any other non-empty value, each as SQLite's `textOf` spells
+ * it: integers in BIGINT's range as digits, every other number as SQLite
+ * spells a REAL (`1.5`, `100` for `1e2`, `1.0e+19`).
  */
 function items(c: string, type: string) {
     const t = asText(c, type);
@@ -78,7 +80,10 @@ function items(c: string, type: string) {
     const one = `json_array(${TEXTUAL.has(type) ? t : c})`;
     const json = `CASE WHEN ${c} IS NULL OR ${t} = '' THEN '[]' WHEN ${isJsonArray(t)} THEN ${t} ELSE CAST(${one} AS VARCHAR) END`;
     const kept = `list_filter(CAST(json_extract(${json}, '$[*]') AS JSON[]), lambda x: json_type(x) IN ('VARCHAR', 'BIGINT', 'UBIGINT', 'DOUBLE'))`;
-    return `list_transform(${kept}, lambda x: CASE json_type(x) WHEN 'VARCHAR' THEN json_extract_string(x, '$') WHEN 'DOUBLE' THEN ${realText('CAST(x AS DOUBLE)')} ELSE CAST(x AS VARCHAR) END)`;
+    // DuckDB reads a non-negative integer as UBIGINT; one past BIGINT is a REAL to SQLite's
+    // JSON reader, so it is spelled as one (`1.0e+19`), as every DOUBLE is.
+    const integer = `json_type(x) = 'BIGINT' OR (json_type(x) = 'UBIGINT' AND CAST(x AS UBIGINT) <= 9223372036854775807)`;
+    return `list_transform(${kept}, lambda x: CASE WHEN json_type(x) = 'VARCHAR' THEN json_extract_string(x, '$') WHEN ${integer} THEN CAST(x AS VARCHAR) ELSE ${realText('CAST(x AS DOUBLE)')} END)`;
 }
 
 /**

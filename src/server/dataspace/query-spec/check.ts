@@ -927,7 +927,7 @@ class Checker {
                 } else if (!this.aggregate) {
                     this.problem(
                         [...path, 'each'],
-                        'Grouping by element ("each") needs a measure: a row would show once per element.',
+                        'Grouping by element ("each") needs an aggregate (a measure, a time bucket or comparison windows): a row would show once per element.',
                     );
                 } else if (groups.findIndex((x) => 'field' in x && x.each) !== i) {
                     this.problem([...path, 'each'], 'A query groups by the elements of one field at most.');

@@ -36,6 +36,7 @@ const TABLE = (rows: Array<Record<string, unknown>>): SpecTable => ({
         { name: 'title', type: 'TEXT' },
         { name: 'price', type: 'INTEGER' },
         { name: 'categories', type: 'JSON' },
+        { name: 'tags', type: 'JSON' },
     ],
     rows: rows.map((r, i) => ({ id: i + 1, ...r })),
 });
@@ -126,6 +127,12 @@ describe('grouping by the elements of a JSON array', () => {
         });
         expect(r.totals?.n).toBe(2);
         expect(r.rows.filter((row) => row.values.categories === 'outdoor')).toHaveLength(2);
+        const totals = (rows: Array<{ values: Record<string, unknown> }>, key: string) =>
+            Object.fromEntries(rows.map((row) => [String(row.values[key]), row.values.n]));
+        // By element: the rows holding it once, whatever the titles.
+        expect(totals(r.subtotals!.categories!, 'categories')).toEqual({ camping: 1, outdoor: 2, sports: 1 });
+        // By title: each row once, not once per element (Tent holds three, one of them twice).
+        expect(totals(r.subtotals!.title!, 'title')).toEqual({ Bike: 1, Tent: 1 });
     });
 
     it('keeps a filter on the same field as before: rows, not elements', async () => {
@@ -172,16 +179,58 @@ describe('grouping by the elements of a JSON array', () => {
         }
     });
 
+    it('spells numbers as filters do, the same on both engines', async () => {
+        const rows = [
+            // Past BIGINT: a REAL to SQLite, so not the same element as its digits as text.
+            { id: 1, categories: '[10000000000000000000, "10000000000000000000"]' },
+            { id: 2, categories: '[1.50, 1e2, -5, -2.5, 2.5e-7, 9007199254740993, 1e300, -10000000000000000000]' },
+            { id: 3, categories: '["1.5", 100, -5.0]' },
+        ];
+        const a = await specFixture([TABLE(rows)], { now: () => NOW });
+        const b = await specFixture([TABLE(rows)], { now: () => NOW }, {}, { engine: 'duckdb' });
+        try {
+            const spec = { groupBy: [byElement], measures: [count] };
+            const [x, y] = [await a.run(spec), await b.run(spec)];
+            expect(comparable(y)).toEqual(comparable(x));
+            expect(groups(x)).toEqual({
+                '1.0e+19': 1,
+                '10000000000000000000': 1,
+                '1.5': 2,
+                '100': 2,
+                '-5': 2,
+                '-2.5': 1,
+                '2.5e-07': 1,
+                '9007199254740993': 1,
+                '1.0e+300': 1,
+                '-1.0e+19': 1,
+            });
+            // A row's detail by an element matches the same rows on both engines.
+            const ids = (r: SpecResult) => r.rows.map((row) => row.values.id).sort();
+            for (const value of ['1.0e+19', '10000000000000000000', '100', '1.5', '-5', '2.5e-07']) {
+                const exact = [{ field: 'categories', value, each: true as const }];
+                expect(ids(await b.run({}, { exact })), value).toEqual(ids(await a.run({}, { exact })));
+            }
+            // A filter reads them the same way.
+            const filter = { all: [{ field: 'categories', op: 'is_not_empty' }] };
+            expect(ids(await b.run({ filter }))).toEqual(ids(await a.run({ filter })));
+        } finally {
+            a.close();
+            b.close();
+        }
+    }, 60_000);
+
     it('refuses "each" on a field that is not JSON, in a view, or twice', async () => {
         const said = async (spec: Record<string, unknown>) =>
             (await sqlite.refusal(spec))?.map((p) => p.message).join(' ') ?? '';
         expect(await said({ groupBy: [{ field: 'title', each: true }], measures: [count] })).toMatch(
             /"each" groups a JSON field/,
         );
-        expect(await said({ groupBy: [byElement] })).toMatch(/needs a measure/);
-        expect(await said({ groupBy: [byElement, { field: 'categories', each: true }], measures: [count] })).toMatch(
-            /listed twice/,
-        );
+        expect(await said({ groupBy: [byElement] })).toMatch(/needs an aggregate/);
+        // A time bucket or comparison windows make it an aggregate too.
+        expect(await said({ groupBy: [byElement], windows: ['ytd'] })).not.toMatch(/needs an aggregate/);
+        const twice = await said({ groupBy: [byElement, { field: 'tags', each: true }], measures: [count] });
+        expect(twice).toMatch(/one field at most/);
+        expect(twice).not.toMatch(/listed twice/);
         expect(
             await said({ groupBy: [{ field: 'categories', each: true, bucket: 'month' }], measures: [count] }),
         ).toMatch(/takes no bucket/);
