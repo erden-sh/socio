@@ -63,6 +63,12 @@ export interface ChartBar {
 }
 
 export interface ChartGeometry {
+    /**
+     * False when a coordinate came out non-finite (stacked values that add up past ±1.7e308): the
+     * chart then has no ticks, bars or lines, and the screen says it can't draw it. react-native-svg
+     * throws on a NaN in a path, on the UI thread, so nothing non-finite may reach it.
+     */
+    readonly drawable: boolean;
     readonly width: number;
     readonly height: number;
     readonly left: number;
@@ -88,6 +94,40 @@ export interface ChartGeometry {
 export interface ChartDot {
     readonly x: number;
     readonly y: number;
+}
+
+/**
+ * Where `v` sits between `min` and `max`, 0 to 1. Halved when `max - min` overflows (an axis from
+ * about -1.7e308 to 1.7e308), so the scale stays finite for any finite axis.
+ */
+export function scaleFraction(v: number, min: number, max: number) {
+    const span = max - min;
+    if (Number.isFinite(span)) {
+        return (v - min) / (span || 1);
+    }
+    return (v / 2 - min / 2) / (max / 2 - min / 2 || 1);
+}
+
+const NON_FINITE = /NaN|Infinity/;
+
+/** Every coordinate a chart's geometry hands the SVG is a finite number. */
+function finiteGeometry(geometry: Omit<ChartGeometry, 'drawable'>) {
+    const numbers = [
+        geometry.zero,
+        ...geometry.ticks.map((tick) => tick.y),
+        ...geometry.labels.map((label) => label.x),
+        ...geometry.unverified,
+        ...geometry.lines.flatMap((line) => line.dots.flatMap((dot) => [dot.x, dot.y])),
+    ];
+    const paths = [...geometry.bars.map((bar) => bar.path), ...geometry.lines.map((line) => line.path)];
+    const comparison = geometry.comparison;
+    if (comparison?.kind === 'line') {
+        paths.push(comparison.path);
+        numbers.push(...comparison.dots.flatMap((dot) => [dot.x, dot.y]));
+    } else if (comparison?.kind === 'marks') {
+        numbers.push(...comparison.marks.flatMap((mark) => [mark.x1, mark.x2, mark.y]));
+    }
+    return numbers.every(Number.isFinite) && !paths.some((path) => NON_FINITE.test(path));
 }
 
 /** The values with no value beside them (one bucket, or gaps on both sides): a path draws nothing for them. */
@@ -162,7 +202,7 @@ export function chartGeometry(
     const right = Math.max(left + 1, width - MARGIN.right);
     const top = MARGIN.top;
     const bottom = height - MARGIN.bottom;
-    const y = (v: number) => bottom - ((v - min) / (max - min || 1)) * (bottom - top);
+    const y = (v: number) => bottom - scaleFraction(v, min, max) * (bottom - top);
     const band = (right - left) / Math.max(1, count);
     const center = (i: number) => left + band * (i + 0.5);
     const every = Math.max(1, Math.ceil(LABEL_WIDTH / band));
@@ -226,7 +266,7 @@ export function chartGeometry(
             comparison = { kind: 'line', path: linePath(values, center, y), dots: isolatedDots(values, center, y) };
         }
     }
-    return {
+    const geometry = {
         width,
         height,
         left,
@@ -241,6 +281,20 @@ export function chartGeometry(
         comparison,
         unverified: model.labels.flatMap((_, i) => (model.unverified?.[i] === true ? [center(i)] : [])),
     };
+    if (finiteGeometry(geometry)) {
+        return { drawable: true, ...geometry };
+    }
+    return {
+        ...geometry,
+        drawable: false,
+        ticks: [],
+        zero: bottom,
+        labels: [],
+        bars: [],
+        lines: [],
+        comparison: null,
+        unverified: [],
+    };
 }
 
 /** A tile's sparkline: one path per run of values, none across a missing bucket; its last point. */
@@ -252,7 +306,12 @@ export function sparkGeometry(values: readonly (number | null)[], width: number,
     const min = Math.min(...points.map(([, v]) => v));
     const max = Math.max(...points.map(([, v]) => v));
     const x = (i: number) => (i / Math.max(1, values.length - 1)) * (width - 4) + 2;
-    const y = (v: number) => height - 3 - ((v - min) / (max - min || 1)) * (height - 6);
+    const y = (v: number) => height - 3 - scaleFraction(v, min, max) * (height - 6);
     const [lastI, lastV] = points.at(-1)!;
-    return { path: linePath(values, x, y), last: { x: x(lastI), y: y(lastV) } };
+    const spark = { path: linePath(values, x, y), last: { x: x(lastI), y: y(lastV) } };
+    // As the chart's: never a non-finite coordinate to the SVG.
+    if (NON_FINITE.test(spark.path) || !Number.isFinite(spark.last.x) || !Number.isFinite(spark.last.y)) {
+        return null;
+    }
+    return spark;
 }

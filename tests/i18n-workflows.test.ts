@@ -256,8 +256,12 @@ describe.each(Object.entries(syncing))('%s', (name, workflow) => {
         for (const step of steps(workflow)) {
             expect(step.run ?? '', step.name).not.toMatch(/secrets\./);
             for (const [key, value] of Object.entries(step.env ?? {})) {
-                if (/secrets\./.test(value)) {
-                    expect(key).toMatch(/^CLIENT_(ID|SECRET)$/);
+                if (/secrets[.[]/.test(value)) {
+                    // HAS_CREDENTIALS is only whether the token is set, never the token.
+                    expect(key).toMatch(/^(CLIENT_(ID|SECRET)|HAS_CREDENTIALS)$/);
+                    if (key === 'HAS_CREDENTIALS') {
+                        expect(value).toMatch(/^\$\{\{ secrets\[[^\]]+\] != '' && secrets\[[^\]]+\] != '' \}\}$/);
+                    }
                 }
             }
         }
@@ -326,8 +330,11 @@ describe('i18n-import.yml', () => {
                 'scripts/lib/i18n-namespaces.mjs',
             ]),
         );
-        // Imports queue; one in progress is never canceled.
-        expect(workflow.concurrency).toEqual({ group: 'i18n-import-prod', 'cancel-in-progress': false });
+        // Imports queue, one queue per translation app; one in progress is never canceled.
+        expect(workflow.concurrency).toEqual({
+            group: "${{ inputs.target == 'staging' && 'i18n-import-staging' || 'i18n-import-prod' }}",
+            'cancel-in-progress': false,
+        });
         expect(job.if).toBe("github.ref == 'refs/heads/main' && github.repository == 'erden-sh/socio'");
     });
 
@@ -337,6 +344,232 @@ describe('i18n-import.yml', () => {
         const build = job.steps.find((step) => step.name === 'Build the import')!;
         expect(build.run).toContain('--commit "$(git rev-parse HEAD)"');
         expect(build.run).not.toContain('GITHUB_SHA');
+    });
+});
+
+describe('i18n-import.yml target', () => {
+    const workflow = syncing['i18n-import.yml'];
+    const job = workflow.jobs.import!;
+    const byName = (name: string) => job.steps.find((step) => step.name === name)!;
+    const config = byName('Check the configuration');
+    const send = byName('Send the import');
+    // The names a target reads, picked by literal name: `cond && secrets.A || secrets.B` would
+    // fall back to production's value when staging's is missing; picking the name never does.
+    const pick = (staging: string, production: string) =>
+        `inputs.target == 'staging' && '${staging}' || '${production}'`;
+
+    it('is chosen by hand only, production by default', () => {
+        const inputs = (workflow.on.workflow_dispatch as { inputs: Record<string, unknown> }).inputs;
+        expect(inputs.target).toMatchObject({
+            type: 'choice',
+            options: ['production', 'staging'],
+            default: 'production',
+        });
+        // A push or the schedule has no inputs, so it is production.
+        for (const step of [config, send, byName('Compare with the last import')]) {
+            expect(step.env!.TARGET, step.name).toBe("${{ inputs.target || 'production' }}");
+        }
+    });
+
+    it("reads only the target's URL and token, never falling back to production's", () => {
+        expect(config.env!.BASE_URL).toBe(`\${{ vars[${pick('TRANSLATE_STAGING_BASE_URL', 'TRANSLATE_BASE_URL')}] }}`);
+        expect(config.env!.PRODUCTION_BASE_URL).toBe('${{ vars.TRANSLATE_BASE_URL }}');
+        expect(send.env!.BASE_URL).toBe('${{ steps.config.outputs.base_url }}');
+        expect(send.env!.CLIENT_ID).toBe(
+            `\${{ secrets[${pick('TRANSLATE_STAGING_IMPORT_CLIENT_ID', 'TRANSLATE_IMPORT_CLIENT_ID')}] }}`,
+        );
+        expect(send.env!.CLIENT_SECRET).toBe(
+            `\${{ secrets[${pick('TRANSLATE_STAGING_IMPORT_CLIENT_SECRET', 'TRANSLATE_IMPORT_CLIENT_SECRET')}] }}`,
+        );
+        expect(config.env!.HAS_CREDENTIALS).toBe(
+            `\${{ secrets[${pick('TRANSLATE_STAGING_IMPORT_CLIENT_ID', 'TRANSLATE_IMPORT_CLIENT_ID')}] != '' && ` +
+                `secrets[${pick('TRANSLATE_STAGING_IMPORT_CLIENT_SECRET', 'TRANSLATE_IMPORT_CLIENT_SECRET')}] != '' }}`,
+        );
+        // Every other secret or variable read in the job is production's, by its plain name.
+        expect(read('i18n-import.yml').match(/(?:secrets|vars)\.[A-Z_]+/g)).toEqual(['vars.TRANSLATE_BASE_URL']);
+        // One environment for both targets, the one only main may deploy to.
+        expect(job.environment).toBe('i18n-sync');
+    });
+
+    describe('the configuration check, run for real', () => {
+        const scratch: string[] = [];
+        afterEach(() => {
+            for (const dir of scratch.splice(0)) {
+                rmSync(dir, { recursive: true, force: true });
+            }
+        });
+        const run = (env: Record<string, string>) => {
+            const dir = mkdtempSync(join(tmpdir(), 'socio-i18n-import-config-'));
+            scratch.push(dir);
+            const output = join(dir, 'output');
+            const summary = join(dir, 'summary');
+            writeFileSync(output, '');
+            writeFileSync(summary, '');
+            const result = spawnSync('bash', ['-e', '-c', config.run!], {
+                encoding: 'utf8',
+                env: { PATH: process.env.PATH, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary, ...env },
+            });
+            return {
+                status: result.status,
+                log: result.stdout + result.stderr,
+                outputs: Object.fromEntries(
+                    readFileSync(output, 'utf8')
+                        .split('\n')
+                        .filter(Boolean)
+                        .map((line) => line.split(/=(.*)/s).slice(0, 2) as [string, string]),
+                ),
+                summary: readFileSync(summary, 'utf8'),
+            };
+        };
+        const production = 'https://translate.example.org';
+        const staging = 'https://translate-staging.example.org';
+
+        it('sends a push or schedule run to production, as before', () => {
+            const result = run({
+                TARGET: 'production',
+                BASE_URL: production,
+                PRODUCTION_BASE_URL: production,
+                HAS_CREDENTIALS: 'true',
+            });
+            expect(result.status).toBe(0);
+            expect(result.log).toContain('Target: production');
+            expect(result.outputs).toMatchObject({ enabled: 'true', base_url: production });
+            expect(result.outputs.target).toMatch(/^[0-9a-f]{16}$/);
+        });
+
+        it('does nothing for production without TRANSLATE_BASE_URL (a fork)', () => {
+            const result = run({
+                TARGET: 'production',
+                BASE_URL: '',
+                PRODUCTION_BASE_URL: '',
+                HAS_CREDENTIALS: 'false',
+            });
+            expect(result.status).toBe(0);
+            expect(result.log).toContain('::notice::TRANSLATE_BASE_URL is not set');
+            expect(result.outputs).toEqual({ enabled: 'false' });
+        });
+
+        it('sends a staging rehearsal to staging, remembered apart from production', () => {
+            const result = run({
+                TARGET: 'staging',
+                BASE_URL: staging,
+                PRODUCTION_BASE_URL: production,
+                HAS_CREDENTIALS: 'true',
+            });
+            expect(result.status).toBe(0);
+            expect(result.log).toContain('Target: staging');
+            expect(result.outputs).toMatchObject({ enabled: 'true', base_url: staging });
+            const prod = run({
+                TARGET: 'production',
+                BASE_URL: production,
+                PRODUCTION_BASE_URL: production,
+                HAS_CREDENTIALS: 'true',
+            });
+            expect(result.outputs.target).not.toBe(prod.outputs.target);
+        });
+
+        it('fails a staging rehearsal at once, naming what is missing', () => {
+            const none = run({
+                TARGET: 'staging',
+                BASE_URL: '',
+                PRODUCTION_BASE_URL: production,
+                HAS_CREDENTIALS: 'false',
+            });
+            expect(none.status).toBe(1);
+            expect(none.log).toContain(
+                "::error::Can't import into staging: set the TRANSLATE_STAGING_BASE_URL variable, and the TRANSLATE_STAGING_IMPORT_CLIENT_ID and TRANSLATE_STAGING_IMPORT_CLIENT_SECRET secrets in the i18n-sync environment.",
+            );
+            expect(none.summary).toContain('**staging** not sent');
+            expect(none.outputs).toEqual({});
+            const token = run({
+                TARGET: 'staging',
+                BASE_URL: staging,
+                PRODUCTION_BASE_URL: production,
+                HAS_CREDENTIALS: 'false',
+            });
+            expect(token.status).toBe(1);
+            expect(token.log).toContain(
+                'TRANSLATE_STAGING_IMPORT_CLIENT_ID and TRANSLATE_STAGING_IMPORT_CLIENT_SECRET',
+            );
+            expect(token.log).not.toContain('TRANSLATE_STAGING_BASE_URL variable');
+            const url = run({
+                TARGET: 'staging',
+                BASE_URL: '',
+                PRODUCTION_BASE_URL: production,
+                HAS_CREDENTIALS: 'true',
+            });
+            expect(url.status).toBe(1);
+            expect(url.log).toContain(
+                "::error::Can't import into staging: set the TRANSLATE_STAGING_BASE_URL variable.",
+            );
+        });
+
+        it("refuses a staging URL on production's host, however it is written", () => {
+            for (const url of [
+                `${production}/`,
+                'https://TRANSLATE.example.org',
+                'https://translate.example.org:443',
+                'https://translate.example.org.',
+                'https://translate.example.org/staging',
+            ]) {
+                const result = run({
+                    TARGET: 'staging',
+                    BASE_URL: url,
+                    PRODUCTION_BASE_URL: production,
+                    HAS_CREDENTIALS: 'true',
+                });
+                expect(result.status, url).toBe(1);
+                expect(result.log, url).toContain("TRANSLATE_STAGING_BASE_URL is on production's host");
+                expect(result.outputs, url).toEqual({});
+            }
+            // The same host and port, written differently, either way round.
+            for (const [staged, prod] of [
+                ['https://translate.example.org.:8443', 'https://translate.example.org:8443'],
+                ['https://translate.example.org:8443', 'https://Translate.Example.org.:8443/'],
+                ['https://translate.example.org:08443', 'https://translate.example.org:8443'],
+                ['https://translate.example.org.:443/x', 'https://translate.example.org'],
+                ['https://translate.example.org', 'https://translate.example.org.:443'],
+            ]) {
+                const result = run({
+                    TARGET: 'staging',
+                    BASE_URL: staged!,
+                    PRODUCTION_BASE_URL: prod!,
+                    HAS_CREDENTIALS: 'true',
+                });
+                expect(result.status, `${staged} vs ${prod}`).toBe(1);
+                expect(result.log).toContain("TRANSLATE_STAGING_BASE_URL is on production's host");
+            }
+            // Another port on the same name is another server.
+            const port = run({
+                TARGET: 'staging',
+                BASE_URL: 'https://translate.example.org:8443',
+                PRODUCTION_BASE_URL: production,
+                HAS_CREDENTIALS: 'true',
+            });
+            expect(port.status).toBe(0);
+        });
+
+        it('refuses an unknown target or a URL that is not https', () => {
+            expect(
+                run({ TARGET: 'qa', BASE_URL: staging, PRODUCTION_BASE_URL: production, HAS_CREDENTIALS: 'true' })
+                    .status,
+            ).toBe(1);
+            const http = run({
+                TARGET: 'staging',
+                BASE_URL: 'http://translate-staging.example.org',
+                PRODUCTION_BASE_URL: production,
+                HAS_CREDENTIALS: 'true',
+            });
+            expect(http.status).toBe(1);
+            expect(http.log).toContain('::error::TRANSLATE_STAGING_BASE_URL must be an https:// URL.');
+        });
+    });
+
+    it('names the target in the log and the job summary', () => {
+        expect(send.run).toContain('echo "Sending the import to $TARGET."');
+        expect(send.run).toContain('Import sent to **$TARGET** (HTTP $status).');
+        expect(send.run).toMatch(/Import into \*\*\$TARGET\*\* failed/);
+        expect(byName('Compare with the last import').run).toContain('Import into **$TARGET** skipped');
     });
 });
 

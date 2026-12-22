@@ -88,9 +88,24 @@ const amountOf = (value: number, column: FigureColumn | undefined) => {
     return value / 10 ** (digits.maximumFractionDigits ?? 2);
 };
 
+/** From here a figure no longer prints as an exact integer (2^53 is about 9e15). */
+const HUGE_FIGURE = 1e15;
+
+/** The longest compact text a huge figure keeps; past it, scientific notation. */
+const HUGE_COMPACT_LENGTH = 10;
+
+/** A huge figure in compact notation, or scientific once compact stays long (past the largest unit). */
+function formatHuge(amount: number, style: Intl.NumberFormatOptions) {
+    const options = { ...style, maximumSignificantDigits: 3 };
+    const compact = numberFormat({ ...options, notation: 'compact' }).format(amount);
+    return compact.length <= HUGE_COMPACT_LENGTH
+        ? compact
+        : numberFormat({ ...options, notation: 'scientific' }).format(amount);
+}
+
 /**
  * A figure as text, by its column's kind: `full` in tiles, tables and
- * tooltips ($142,600; cents only under 1,000, and not on whole amounts), `short` on
+ * tooltips ($142,600; cents only under 1,000, and not on whole amounts; from 1e15 compact, or scientific when that stays long), `short` on
  * axes ($50K).
  */
 export function formatFigure(value: number | null, column: FigureColumn | undefined, size: 'full' | 'short' = 'full') {
@@ -105,6 +120,12 @@ export function formatFigure(value: number | null, column: FigureColumn | undefi
             return numberFormat({ style: 'percent', maximumFractionDigits: 1 }).format(amount);
         }
         return numberFormat(currency ? { ...options, style: 'currency', currency } : options).format(amount);
+    }
+    if (Math.abs(amount) >= HUGE_FIGURE) {
+        return formatHuge(
+            amount,
+            currency ? { style: 'currency', currency } : column?.kind === 'percent' ? { style: 'percent' } : {},
+        );
     }
     if (currency) {
         return numberFormat({
