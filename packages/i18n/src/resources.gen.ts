@@ -10610,6 +10610,168 @@ export interface EnglishResources {
             save: 'Could not save the approved draft.';
         };
     };
+    planner: {
+        eyebrow: 'PLANNER';
+        hint: 'Times are America/New_York. Drag a post between days or onto a time. Click an empty slot to draft one.';
+        views: {
+            label: 'Planner views';
+            week: 'Week';
+            month: 'Month';
+            agenda: 'Agenda';
+            grid: 'Grid';
+            replies: 'Replies';
+        };
+        nav: {
+            'previous-week': 'Previous week';
+            'previous-month': 'Previous month';
+            today: 'Today';
+            'next-week': 'Next week';
+            'next-month': 'Next month';
+        };
+        'new-post': 'New post';
+        'open-voice': 'Voice';
+        theme: {
+            light: 'Switch to light';
+            dark: 'Switch to dark';
+        };
+        filters: {
+            status: 'Status';
+            'all-statuses': 'All statuses';
+            tag: 'Product tag';
+            'badge-style': 'Badge style';
+            color: 'Color';
+            marker: 'Marker';
+        };
+        notice: {
+            moved: 'Moved to {{day}}.';
+            'reply-saved': 'Reply saved.';
+            'voice-saved': 'Voice saved.';
+            'post-saved': 'Post saved.';
+        };
+        errors: {
+            load: 'The plan could not be loaded.';
+            reschedule: 'Could not reschedule.';
+        };
+        calendar: {
+            'nothing-planned': 'Nothing planned yet. Click a time slot, or add a post. It stays a draft until you open it in X.';
+            add: 'Add post';
+            empty: 'No posts';
+        };
+        event: {
+            untitled: 'Untitled';
+            hint: '{{time}} · @{{account}} · {{status}}';
+        };
+        empty: {
+            'filtered-title': 'No posts match these filters';
+            'filtered-text': 'Clear a filter to see the rest of the plan.';
+            clear: 'Clear filters';
+            title: 'Nothing planned yet';
+            text: 'Add a post for the week. It stays a draft until you open it in X.';
+        };
+        loading: 'Loading the plan';
+        'post-status': {
+            idea: 'Idea';
+            draft: 'Draft';
+            ready: 'Ready';
+            'scheduled-for-manual-posting': 'Scheduled for manual posting';
+            posted: 'Posted';
+            skipped: 'Skipped';
+        };
+        'reply-status': {
+            todo: 'To do';
+            replied: 'Replied';
+            skip: 'Skip';
+        };
+        'open-in-x': 'Open in X';
+        grid: {
+            when: 'When';
+            account: 'Account';
+            status: 'Status';
+            tag: 'Tag';
+            post: 'Post';
+        };
+        editor: {
+            'title-new': 'New post';
+            'title-saved': 'Your post';
+            description: 'Socio keeps the draft. Open in X hands the text to you to publish.';
+            account: 'Account handle';
+            posts_one: '{{count}} post';
+            posts_other: '{{count}} posts';
+            status: 'Status';
+            tag: 'Product tag';
+            'auto-split': 'Auto-split at {{limit}}';
+            split: 'Split thread';
+            becomes_one: 'This draft becomes {{count}} post on X. Split thread writes those parts into the editor.';
+            becomes_other: 'This draft becomes {{count}} posts on X. Split thread writes those parts into the editor.';
+            part: 'Part {{number}}';
+            post: 'Post';
+            placeholder: 'Write something…';
+            'x-id': 'X id for part {{number}}';
+            'x-id-placeholder': 'X id, after you post it';
+            remove: 'Remove';
+            'add-part': 'Add to thread';
+            notes: 'Notes';
+            'pick-time': 'Pick time';
+            when: 'When (New York)';
+            queue: 'Queue';
+            save: 'Save draft';
+            'missing-time': 'Enter a date and time.';
+            'missing-account': 'Enter an account.';
+            'save-failed': 'Could not save.';
+        };
+        queue: {
+            button: 'Queue slots';
+            title: 'Queue slots';
+            help: 'Half hours from 9:00 to 17:30, New York. Picking one schedules the draft for you to post by hand.';
+            taken: 'Taken';
+            open: 'Open';
+        };
+        preview: {
+            label: 'Post preview';
+            notice: 'Preview only. Nothing here is sent to X.';
+            account: 'account';
+            unscheduled: 'Unscheduled';
+            'time-in-thread': '{{time}} · {{number}}/{{total}}';
+            empty: 'Your post will show up here.';
+        };
+        count: 'Characters';
+        replies: {
+            'empty-title': 'Nothing waiting on a reply';
+            'empty-text': 'Add a post worth answering. The draft stays here until you open it in X and publish it yourself.';
+            start: 'Add a reply';
+            source: 'View source post';
+            'no-excerpt': 'No excerpt saved for this post.';
+            why: 'Why it matters';
+            'no-why': 'No note on why it matters yet.';
+            'draft-label': 'Draft reply to @{{author}}';
+            status: 'Reply status';
+            'save-failed': 'Could not save the reply.';
+        };
+        'new-reply': {
+            title: 'Add a reply';
+            description: 'The source post, why it is worth answering, and the draft.';
+            'source-url': 'Source URL';
+            'source-id': 'Source post id';
+            author: 'Author';
+            'author-placeholder': 'handle';
+            excerpt: 'Excerpt';
+            'excerpt-placeholder': 'The part of their post you are answering';
+            why: 'Why it matters';
+            draft: 'Draft';
+            add: 'Add reply';
+            'add-failed': 'Could not add the reply.';
+        };
+        voice: {
+            guide: 'Voice guide';
+            title: 'Voice';
+            hide: 'Hide voice guide';
+            show: 'Show voice guide';
+            description: 'Tone notes beside the editor. They stay in Socio.';
+            notes: 'Voice notes';
+            save: 'Save voice';
+            'save-failed': 'Could not save the voice.';
+        };
+    };
     plugins: {
         title: 'Extensions';
         'crumb-fallback': 'Extension';
