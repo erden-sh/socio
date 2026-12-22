@@ -281,7 +281,10 @@ describe('PUT …/tables/:table/fields/:field', () => {
             {
                 path: '$.kind',
                 code: 'field_kind_unknown',
-                params: { kind: 'rating', kinds: expect.stringMatching(/^text, long_text, number, .*, blob$/) },
+                params: {
+                    kind: 'rating',
+                    kinds: 'text, long_text, number, currency, percent, checkbox, date, datetime, select, multi_select, person, people, file, url, email, phone, json, id, blob',
+                },
                 message: expect.stringContaining('not a field kind'),
             },
         ]);

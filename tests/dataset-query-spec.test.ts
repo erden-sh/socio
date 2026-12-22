@@ -897,7 +897,9 @@ describe('the whole check', () => {
             {
                 path: '$.filter.all[1].op',
                 code: 'invalid_value',
-                params: { values: expect.stringMatching(/^is, is_not, contains, .*, is_any_of, /) },
+                params: {
+                    values: 'is, is_not, contains, not_contains, starts_with, ends_with, eq, neq, lt, lte, gt, gte, between, before, after, on_or_before, on_or_after, within, is_any_of, is_none_of, has_any_of, has_all_of, has_none_of, is_empty, is_not_empty',
+                },
                 message: expect.any(String),
             },
         ]);

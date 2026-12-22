@@ -540,9 +540,15 @@ describe('hostile definitions', () => {
                 .replace('"notes":{"type":"notes"', '"__proto__":{"type":"notes"')
                 .replace('"blocks":["notes"]', '"blocks":["__proto__"]'),
         );
-        expect(checkDashboardDefinition(proto)).toMatchObject({
+        expect(checkDashboardDefinition(proto)).toEqual({
             ok: false,
-            problems: [{ path: '$.blocks.__proto__', message: '"__proto__" is a reserved name.' }],
+            problems: [
+                {
+                    path: '$.blocks.__proto__',
+                    code: 'reserved_name',
+                    message: '"__proto__" is a reserved name.',
+                },
+            ],
         });
         expect(readDashboardDefinition(proto)).toBeNull();
         expect(
