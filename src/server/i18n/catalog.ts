@@ -66,13 +66,24 @@ export function readSources(dir: string): Sources {
     return sources;
 }
 
-/** Builds the dictionaries from source, in memory: development and tests, which have no build. */
+/**
+ * Builds the dictionaries from source, in memory: development and tests,
+ * which have no build. Each file is compressed when it is first read, not
+ * here: Brotli at quality 11 over every locale's files takes seconds of
+ * CPU, which every process that starts auth (and its emails' words) would
+ * pay up front for files it mostly never serves.
+ */
 function fromSources(dir: string, release: string) {
     const { manifest, files } = buildCatalog(readSources(dir), release);
-    const byPath = new Map(
-        files.map((file) => {
-            const body = Buffer.from(file.text);
-            const compressed: I18nFile =
+    const texts = new Map<string, string>(files.map((file) => [`${file.locale}/${file.ns}.${file.hash}`, file.text]));
+    const compressed = new Map<string, I18nFile>();
+    const read = (locale: string, ns: string, hash: string) => {
+        const key = `${locale}/${ns}.${hash}`;
+        let file = compressed.get(key);
+        const text = file ? undefined : texts.get(key);
+        if (text !== undefined) {
+            const body = Buffer.from(text);
+            file =
                 body.byteLength < MIN_COMPRESSED
                     ? { body }
                     : {
@@ -80,10 +91,11 @@ function fromSources(dir: string, release: string) {
                           gzip: gzipSync(body, { level: constants.Z_BEST_COMPRESSION }),
                           brotli: brotliCompressSync(body, { params: { [constants.BROTLI_PARAM_QUALITY]: 11 } }),
                       };
-            return [`${file.locale}/${file.ns}.${file.hash}`, compressed] as const;
-        }),
-    );
-    return { manifest, read: (locale: string, ns: string, hash: string) => byPath.get(`${locale}/${ns}.${hash}`) };
+            compressed.set(key, file);
+        }
+        return file;
+    };
+    return { manifest, read };
 }
 
 export interface CatalogLocation {
