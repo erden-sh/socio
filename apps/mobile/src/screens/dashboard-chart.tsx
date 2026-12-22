@@ -3,6 +3,7 @@ import { View } from 'react-native';
 import Svg, { Circle, Defs, G, Line, Path, Pattern, Rect, Text as SvgText } from 'react-native-svg';
 
 import { useSay } from '../i18n/use-t';
+import { dashboards } from '../i18n/words';
 import {
     CHART_COLORS,
     chartGeometry,
@@ -67,7 +68,16 @@ export function DashboardChart(props: { name: string; type: 'bar' | 'line'; char
                 style={{ height: DASHBOARD_CHART_HEIGHT }}
                 onLayout={(event) => setWidth(Math.round(event.nativeEvent.layout.width))}
             >
-                {geometry === null ? null : (
+                {geometry === null ? null : !geometry.drawable ? (
+                    <View
+                        className="flex-1 items-center justify-center px-4"
+                        testID={`dashboard-chart-${props.name}-undrawable`}
+                    >
+                        <Text variant="footnote" tone="muted" className="text-center">
+                            {say(dashboards('chart.undrawable'))}
+                        </Text>
+                    </View>
+                ) : (
                     <Svg width={geometry.width} height={geometry.height}>
                         <Defs>
                             {chart.model.series.map((_, slot) => {
