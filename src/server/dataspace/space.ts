@@ -170,10 +170,10 @@ import { IntakeTokens, type IntakeCardFiler, type IntakeTokenAuditLine } from '.
 import { directoryPage, lookupPeople, type ViewPerson } from './people-directory.js';
 import { QueryRunner } from './query-runner.js';
 import { isJsonArray } from './query-spec/duckdb.js';
-import { SpecRunner } from './query-spec/run.js';
+import { sharedQueryBudget, SpecRunner } from './query-spec/run.js';
 import type { CellEditOutcome, RowCreateOutcome } from './row-edits.js';
 import { identifier } from './sql.js';
-import { newViewId, TableViews, ViewRefusal, type TableViewSources, type ViewTable } from './table-views.js';
+import { newViewId, readAbort, TableViews, ViewRefusal, type TableViewSources, type ViewTable } from './table-views.js';
 import { DataTokens } from './tokens.js';
 import { prepareDataTransfer } from './transfer.js';
 
@@ -560,21 +560,40 @@ export class DataSpace implements DataSpaceShape {
         });
         this.tokens.useIntakeTokens(this.intakeTokens);
         // Totals and group counts run as specs (`POST /api/data/specs/run`'s runner).
-        const aggregates = new SpecRunner({
-            detailFor: (userId, id, options) => this.detailFor(userId, id, options),
-            datasetVersion: (userId, id) => this.datasetVersion(userId, id),
-            fieldSettings: (id, table) => this.fieldSettings(id, table),
-            specPeople: () => this.specPeople(),
-            query: (actor, id, sql, params) => this.query(actor, id, sql, params),
-        });
+        const budget = sharedQueryBudget(this);
+        const aggregates = new SpecRunner(
+            {
+                detailFor: (userId, id, options) => this.detailFor(userId, id, options),
+                datasetVersion: (userId, id) => this.datasetVersion(userId, id),
+                fieldSettings: (id, table) => this.fieldSettings(id, table),
+                specPeople: () => this.specPeople(),
+                query: (actor, id, sql, params, maxRows, signal) => this.query(actor, id, sql, params, maxRows, signal),
+            },
+            { budget },
+        );
         const legacy = typeof options.secret === 'string' ? options.secret : options.secret.legacy;
         this.tableViews = new TableViews(this.repos.views, {
             table: (userId, id, table) => this.viewTable(userId, id, table),
             rowCount: (id, table, upTo) => this.engine.rowCount(this.datasetPath(this.row(id)!), table, upTo),
-            query: (userId, id, sql, params, maxRows) => this.query({ kind: 'user', userId }, id, sql, params, maxRows),
+            query: (userId, id, sql, params, maxRows, options) => {
+                // Rows, indexes, lookups and an export's first page spend the person's one budget (CB-451).
+                if (!options?.free) {
+                    budget.charge(userId);
+                }
+                return this.query({ kind: 'user', userId }, id, sql, params, maxRows, options?.signal);
+            },
             stamps: (id, table, keys) => this.engine.rowStamps(this.datasetPath(this.row(id)!), table, keys),
             aggregate: async (userId, spec, timeZone, at) => {
-                const answer = await aggregates.run(userId, { spec, timeZone }, 'view', 'person', at);
+                // A view read's request, when it is abandoned, stops its counts and totals too.
+                const answer = await aggregates.run(
+                    userId,
+                    { spec, timeZone },
+                    'view',
+                    'person',
+                    at,
+                    undefined,
+                    readAbort.getStore(),
+                );
                 if ('ok' in answer) {
                     throw new DataError(answer.problems[0]?.message ?? 'Invalid view.', 400, 'dataspace.spec_problems');
                 }
@@ -4739,6 +4758,8 @@ export class DataSpace implements DataSpaceShape {
         sql: string,
         params: Array<string | number | boolean | null> = [],
         maxRows?: number,
+        /** Stops the query (and its wait for a runner) when the request is abandoned. */
+        signal?: AbortSignal,
     ): Promise<QueryResult & { dataset: string; datasetId: string }> {
         let row: DatasetRow;
         if (actor.kind === 'user') {
@@ -4756,6 +4777,7 @@ export class DataSpace implements DataSpaceShape {
                 maxRows: Math.min(maxRows ?? caps.maxRows, caps.maxRows),
                 maxBytes: caps.maxBytes,
                 timeoutMs: this.limits.queryTimeoutMs,
+                ...(signal ? { signal } : {}),
             });
             this.audit(actor, 'query', 'ok', {
                 datasetId: row.id,
@@ -4808,6 +4830,8 @@ export class DataSpace implements DataSpaceShape {
         ref: string | undefined,
         statements: DataReadBatchStatement[],
         maxRows?: number,
+        /** Stops the batch (and its wait for a runner) when the request is abandoned. */
+        signal?: AbortSignal,
     ): Promise<DataReadBatchResult> {
         const max = this.limits.batchMaxStatements;
         if (!Array.isArray(statements) || !statements.length || statements.length > max) {
@@ -4837,6 +4861,7 @@ export class DataSpace implements DataSpaceShape {
                 maxTotalBytes: Math.max(caps.maxBytes, READ_BATCH_MAX_BYTES),
                 timeoutMs: this.limits.queryTimeoutMs,
                 totalTimeoutMs: this.limits.batchTimeoutMs,
+                ...(signal ? { signal } : {}),
             });
             const rows = results.reduce((sum, result) => sum + result.rows.length, 0);
             this.audit(actor, 'read_batch', 'ok', {

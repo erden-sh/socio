@@ -97,6 +97,8 @@ async function readAll(viewId: string, limit: number): Promise<ViewRow[]> {
     const rows: ViewRow[] = [];
     let cursor: string | undefined;
     for (let i = 0; i < 100; i++) {
+        // Each page spends the person's query budget: a minute later it is whole again.
+        vi.advanceTimersByTime(61_000);
         const page = await f.space.tableViews.rows(
             ME,
             f.dataset.id,

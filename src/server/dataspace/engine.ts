@@ -1991,7 +1991,7 @@ export class DatasetEngine {
         path: string,
         sql: string,
         params: Array<string | number | boolean | null>,
-        caps: { maxRows: number; maxBytes: number; timeoutMs: number },
+        caps: { maxRows: number; maxBytes: number; timeoutMs: number; signal?: AbortSignal },
     ): Promise<QueryResult> {
         const statement = singleQuery(sql);
         this.existing(path);
@@ -2004,6 +2004,7 @@ export class DatasetEngine {
                 maxBytes: caps.maxBytes,
             },
             caps.timeoutMs,
+            caps.signal,
         );
     }
     /**
@@ -2014,7 +2015,14 @@ export class DatasetEngine {
     async readBatch(
         path: string,
         statements: ReadonlyArray<{ sql: string; params?: Array<string | number | boolean | null> }>,
-        caps: { maxRows: number; maxBytes: number; maxTotalBytes: number; timeoutMs: number; totalTimeoutMs: number },
+        caps: {
+            maxRows: number;
+            maxBytes: number;
+            maxTotalBytes: number;
+            timeoutMs: number;
+            totalTimeoutMs: number;
+            signal?: AbortSignal;
+        },
     ): Promise<QueryResult[]> {
         const checked = statements.map((statement, index) => {
             try {
@@ -2044,6 +2052,7 @@ export class DatasetEngine {
             },
             caps.timeoutMs,
             caps.totalTimeoutMs,
+            caps.signal,
         );
     }
     /**
