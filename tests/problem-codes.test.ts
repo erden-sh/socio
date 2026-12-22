@@ -94,7 +94,7 @@ it('has words and a note for every code the rules can send', () => {
         for (const file of files) {
             const text = read(file);
             // problem(path, 'code', …), this.problem(path, 'code', …), coded(path, 'code', …), why('code', …), twice(…, 'code', …)
-            for (const match of text.matchAll(/\b(?:problem|coded)\((?:\[[^\]]*\]|[^'`\[])*?,\s*'([a-z_]+)',/g)) {
+            for (const match of text.matchAll(/\b(?:problem|coded)\((?:\[[^\]]*\]|[^'`[])*?,\s*'([a-z_]+)',/g)) {
                 codes.add(match[1]!);
             }
             for (const match of text.matchAll(/\bwhy\(\s*(?:'([a-z_]+)'|`cell_\$\{what\}_list`)/g)) {
