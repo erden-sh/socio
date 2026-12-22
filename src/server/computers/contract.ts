@@ -93,6 +93,20 @@ export interface ComputerActivity {
     createdAt: number;
 }
 
+/**
+ * A socio's computer's failed starts in a row (CB-644), after the latest.
+ * The same shape as `ComputerStartStreak` in `integrations/contract.ts`,
+ * which the audit repository returns.
+ */
+export interface ComputerStartStreak {
+    failures: number;
+    firstFailedAt: number;
+    /** What the latest failure said. */
+    cause: string;
+    /** Whether this failure reached the threshold first: the admins are to be told now. */
+    notify: boolean;
+}
+
 /** Where a turn's screenshots are kept: the conversation's attachments. */
 export interface ToolImageStore {
     save(image: { name: string; bytes: Uint8Array; width?: number; height?: number }): Promise<ToolImage>;
@@ -205,6 +219,14 @@ export interface ComputerRecordsShape {
     audit(id: string): Promise<ComputerAudit[]>;
     /** The socio's entries at or before `before`, newest first (its activity). */
     activity(dotId: string, before: number, limit: number): Promise<ComputerActivity[]>;
+    /**
+     * Counts a failed start of the socio's computer (CB-644): the failures
+     * in a row so far, and whether the admins are to be told now (once a
+     * streak reaches `threshold`, never again until a start works).
+     */
+    startFailed(dotId: string, failure: { at: number; cause: string }, threshold: number): Promise<ComputerStartStreak>;
+    /** A start that worked: the failures in a row, if any, end. */
+    startSucceeded(dotId: string): void;
 }
 
 export class ComputerRecords extends Context.Service<ComputerRecords, ComputerRecordsShape>()(

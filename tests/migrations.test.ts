@@ -532,6 +532,8 @@ it('gives a fresh database and a release-1 database the same schema, keeping its
         ['coding_subscription_network', 0],
         // CB-326 step 3: the session host's thread events.
         ['coding_thread_events', 0],
+        // CB-644: a computer's failed starts in a row (computers 3), while they last.
+        ['computer_start_failures', 0],
         ['context_threads', 0],
         // CB-195, CB-196: backends' providers, cost pools and their meter
         // readings, model prices and the price sync's runs (operations 4),

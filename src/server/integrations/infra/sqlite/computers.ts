@@ -2,10 +2,15 @@ import { and, desc, eq, lte } from 'drizzle-orm';
 
 import type { ComputerAudit, ComputerPermissions } from '@socio/shared/computers/computer-types';
 
-import type { ComputerAuditEntry, ComputerAuditRepository, ComputerPermissionRepository } from '../../contract.js';
+import type {
+    ComputerAuditEntry,
+    ComputerAuditRepository,
+    ComputerPermissionRepository,
+    ComputerStartStreak,
+} from '../../contract.js';
 
 import { SqliteRepository } from './base.js';
-import { computerAudit, computerPermissions } from './schema.js';
+import { computerAudit, computerPermissions, computerStartFailures } from './schema.js';
 
 /** Each socio's computer permissions, as one JSON value. */
 export class SqliteComputerPermissions extends SqliteRepository implements ComputerPermissionRepository {
@@ -69,6 +74,37 @@ export class SqliteComputerAudit extends SqliteRepository implements ComputerAud
             .orderBy(desc(computerAudit.createdAt))
             .limit(limit)
             .all();
+    }
+
+    startFailed(dotId: string, failure: { at: number; cause: string }, threshold: number) {
+        return this.write('computer start failure', async (): Promise<ComputerStartStreak> => {
+            const row = await this.db
+                .select()
+                .from(computerStartFailures)
+                .where(eq(computerStartFailures.dotId, dotId))
+                .get();
+            const failures = (row?.failures ?? 0) + 1;
+            const firstFailedAt = row?.firstFailedAt ?? failure.at;
+            const notify = failures >= threshold && row?.notifiedAt == null;
+            const value = {
+                failures,
+                firstFailedAt,
+                lastFailedAt: failure.at,
+                cause: failure.cause,
+                notifiedAt: notify ? failure.at : (row?.notifiedAt ?? null),
+            };
+            await this.db
+                .insert(computerStartFailures)
+                .values({ dotId, ...value })
+                .onConflictDoUpdate({ target: computerStartFailures.dotId, set: value });
+            return { failures, firstFailedAt, cause: failure.cause, notify };
+        });
+    }
+
+    startSucceeded(dotId: string) {
+        this.soon('computer start succeeded', () => {
+            this.db.delete(computerStartFailures).where(eq(computerStartFailures.dotId, dotId)).run();
+        });
     }
 
     async activity(dotId: string, before: number, limit: number) {

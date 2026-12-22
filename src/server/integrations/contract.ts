@@ -250,6 +250,16 @@ export interface ComputerActivity {
     createdAt: number;
 }
 
+/** A socio's computer's failed starts in a row (CB-644), after the latest. */
+export interface ComputerStartStreak {
+    failures: number;
+    firstFailedAt: number;
+    /** What the latest failure said. */
+    cause: string;
+    /** Whether this failure reached the threshold first: the admins are to be told now. */
+    notify: boolean;
+}
+
 /** The computer audit: every entry kept. */
 export interface ComputerAuditRepository {
     /** Whether this person previously used this computer (shared data access). */
@@ -260,6 +270,13 @@ export interface ComputerAuditRepository {
     finish(id: string, outcome: 'succeeded' | 'failed'): void;
     latest(dotId: string, limit: number): Promise<ComputerAudit[]>;
     activity(dotId: string, before: number, limit: number): Promise<ComputerActivity[]>;
+    /**
+     * Counts a failed start (CB-644). The streak's notice is claimed in the
+     * same write, at most once until a start works.
+     */
+    startFailed(dotId: string, failure: { at: number; cause: string }, threshold: number): Promise<ComputerStartStreak>;
+    /** A start that worked: the streak, if any, ends. Written soon. */
+    startSucceeded(dotId: string): void;
 }
 
 // Domains

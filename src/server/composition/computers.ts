@@ -8,6 +8,7 @@ import type { ComputerService } from '../computers/computer-service.js';
 import { ComputerRecords, Computers, ComputersConfig, type ComputersConfigShape } from '../computers/contract.js';
 import { ComputersBoot, computerService, ComputerWorkLive, ScreenshotsLive } from '../computers/layer.js';
 
+import { AdminNotices } from './app/notices.js';
 import { LegacyConfig, LegacyWorkspace } from './base.js';
 import type { PlatformConfig } from './config.js';
 import { LegacyDotExtensions } from './dots.js';
@@ -54,7 +55,12 @@ export const computersLayers = {
     computers: Layer.effectContext(
         Effect.gen(function* () {
             const config = ComputersConfig.of(computersConfig(yield* LegacyConfig));
-            const boot = ComputersBoot.of({ hooks: (yield* LegacyDotExtensions).computer });
+            // A computer that keeps failing to start tells every admin (CB-644).
+            const notices = yield* AdminNotices;
+            const boot = ComputersBoot.of({
+                hooks: (yield* LegacyDotExtensions).computer,
+                notifyAdmins: (notice) => notices.notifyAdmins(notice),
+            });
             const computers = (yield* Ports).computers.fill(
                 yield* computerService.pipe(
                     Effect.provideService(ComputersConfig, config),

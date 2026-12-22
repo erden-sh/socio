@@ -33,6 +33,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 - **Socios can read the help docs.** A socio now has the help articles (a new Help docs capability: `list_docs`, `search_docs`, `read_docs`, filtered by the role of the person it acts for), so it can build dashboards and views from a request and answer how-to questions. Its dashboard and view tools point to the format reference, and a refusal says what was expected at each path instead of "Invalid input" (CB-452)
 - Huge dashboard tile values now show in short form instead of every digit (CB-452)
+- **A computer that keeps failing to start tells the admins, and its panel says why (CB-644).** After 3 failed starts in a row of one socio’s computer, on a schedule or by hand, every admin gets one notice with the socio, the count, when the first failure happened and the cause. They aren’t told again until the computer starts. An admin changes the count in **Settings → General → Computers** (`COMPUTER_START_FAILURES_ALERT`). The Computer panel now explains a failed start or action in plain words instead of “Computer service returned HTTP 503”: a missing computer image says so and that an admin needs to fix it, and any other 503 says the computer service isn’t available right now. A job that starts a computer whose image is missing now fails at once instead of waiting out its start time.
 
 ## v0.70.0 (2026-12-22)
 

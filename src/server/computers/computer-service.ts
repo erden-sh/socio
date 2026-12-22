@@ -34,6 +34,7 @@ import type {
     ComputersShape,
     ComputerTelemetryReading,
 } from './contract.js';
+import type { StartFailureAlerts } from './start-failures.js';
 
 /**
  * What the service reads of the workspace: its socios, and their computers'
@@ -154,6 +155,77 @@ export class ComputerError extends Error {
         withErrorParams(this, params);
     }
 }
+/**
+ * What the computer service said of a failure (CB-644): the supervisor's
+ * own code and message, when its answer had them. Kept apart from the
+ * error's message and fields (a WeakMap, never enumerable or logged), for
+ * the admins' notice of repeated failed starts only: people see the
+ * error's plain message.
+ */
+export interface ServiceFailure {
+    status: number;
+    code?: string;
+    message?: string;
+}
+const serviceFailures = new WeakMap<Error, ServiceFailure>();
+/** What the service said of the failure behind `error`, down its `cause` chain. */
+export function serviceFailureOf(error: unknown): ServiceFailure | undefined {
+    for (let at = error, depth = 0; at instanceof Error && depth < 5; at = at.cause, depth++) {
+        const failure = serviceFailures.get(at);
+        if (failure) {
+            return failure;
+        }
+    }
+    return undefined;
+}
+/** How much of a failed answer's body is read for its code and message. */
+const FAILURE_BODY_BYTES = 8_192;
+/** How long a supervisor's message may be in an admin's notice. */
+const FAILURE_MESSAGE_CHARS = 300;
+/**
+ * The supervisor's codes for a computer image it doesn't have (CB-644): it
+ * can't create the computer at all, so retrying doesn't help.
+ */
+const IMAGE_MISSING_CODES = new Set(['computer_image_missing', 'computers.image_missing']);
+export const COMPUTER_IMAGE_MISSING =
+    'This computer can’t start: its image isn’t on the server. An admin needs to fix the computer image.';
+export const COMPUTER_SERVICE_NOT_AVAILABLE = 'The computer service isn’t available right now.';
+/** Whether the computer can't start because the server lacks its image. */
+export const imageMissing = (error: unknown) =>
+    error instanceof ComputerError && error.code === 'computers.image_missing';
+const shortText = (value: unknown) =>
+    typeof value === 'string' && value.trim()
+        ? value.replace(/\s+/g, ' ').trim().slice(0, FAILURE_MESSAGE_CHARS)
+        : undefined;
+/** A failed answer's `{ error, code }` or `{ error: { code, message } }`. */
+function failureOf(body: unknown): { code?: string; message?: string } | undefined {
+    if (!body || typeof body !== 'object') {
+        return undefined;
+    }
+    const top = body as { error?: unknown; code?: unknown; message?: unknown };
+    const nested =
+        top.error && typeof top.error === 'object' ? (top.error as { code?: unknown; message?: unknown }) : {};
+    const code = shortText(top.code) ?? shortText(nested.code);
+    const message = shortText(top.error) ?? shortText(nested.message) ?? shortText(top.message);
+    return code || message ? { ...(code ? { code } : {}), ...(message ? { message } : {}) } : undefined;
+}
+/**
+ * The error for a failed answer (CB-644): a missing computer image and a
+ * 503 in plain words, with codes of their own; any other status as before.
+ * What the service said goes with it, for the admins' notice only.
+ */
+function failedAnswer(status: number, said: { code?: string; message?: string } | undefined) {
+    const error =
+        said?.code && IMAGE_MISSING_CODES.has(said.code)
+            ? new ComputerError(COMPUTER_IMAGE_MISSING, 'computers.image_missing')
+            : status === 503
+              ? new ComputerError(COMPUTER_SERVICE_NOT_AVAILABLE, 'computers.service_not_available')
+              : new ComputerError(`Computer service returned HTTP ${status}.`, 'computers.service_http_error', {
+                    status,
+                });
+    serviceFailures.set(error, { status, ...said });
+    return error;
+}
 /** A computer refused the per-socio credential (HTTP 401). */
 class ComputerUnauthorized extends ComputerError {
     constructor() {
@@ -201,6 +273,8 @@ export class ComputerService implements ComputersShape {
         // The data space's token for exec, and the end of a computer session.
         private hooks: ComputerHooks = {},
         private browserReadMs = BROWSER_READ_MS,
+        // Repeated failed starts tell the admins (CB-644); the platform's service has them.
+        private startAlerts?: StartFailureAlerts,
     ) {}
     private get stuck() {
         let stuck = stuckBrowsers.get(this.workspace.computers);
@@ -552,12 +626,9 @@ export class ComputerService implements ComputersShape {
                 throw new ComputerUnauthorized();
             }
             if (!response.ok) {
-                throw new ComputerError(
-                    `Computer service returned HTTP ${response.status}.`,
-                    'computers.service_http_error',
-                    {
-                        status: response.status,
-                    },
+                throw failedAnswer(
+                    response.status,
+                    await this.failureBody(response, token, dotId, secrets).catch(() => undefined),
                 );
             }
             if (!response.body) {
@@ -584,23 +655,7 @@ export class ComputerService implements ComputersShape {
                 }
                 chunks.push(value);
             }
-            // Infrastructure secrets must never leave the gateway even if an upstream response reflects one.
-            let text = Buffer.concat(chunks).toString('utf8');
-            for (const secret of [
-                token,
-                this.config.computerToken?.trim(),
-                this.config.computerSupervisorToken?.trim(),
-                ...secrets,
-                // Other commands' live tokens on this computer, as of now (CB-224).
-                ...((dotId && this.hooks.secrets?.(dotId)) || []),
-            ]) {
-                if (secret) {
-                    text = text.split(secret).join('[redacted]');
-                }
-            }
-            // And anything shaped like a Socio credential, live or not, which no
-            // runtime can list by value (CB-232).
-            return JSON.parse(redactSocioTokens(text.replace(DATA_TOKEN, '[redacted]')));
+            return JSON.parse(this.redact(Buffer.concat(chunks).toString('utf8'), token, dotId, secrets));
         } catch (error) {
             if (combined.aborted) {
                 throw new (signal?.aborted ? ComputerError : ComputerTimeout)(
@@ -610,7 +665,10 @@ export class ComputerService implements ComputersShape {
                     { cause: error },
                 );
             }
-            if (error instanceof Error && /^Computer (service returned|response exceeded)/.test(error.message)) {
+            // The answer's own failures (an HTTP error, a conflict, an empty or
+            // oversized body) as they are; anything else (no answer, bad JSON)
+            // is the service being unavailable.
+            if (error instanceof ComputerError) {
                 throw error;
             }
             throw new ComputerError(
@@ -622,6 +680,70 @@ export class ComputerService implements ComputersShape {
         } finally {
             clearTimeout(timeout);
         }
+    }
+    /**
+     * Infrastructure secrets must never leave the gateway even if an upstream
+     * response reflects one: the tokens, the caller's secrets and the
+     * computer's live command tokens, then anything shaped like a Socio
+     * credential.
+     */
+    private redact(text: string, token: string, dotId: string | undefined, secrets: readonly string[]) {
+        for (const secret of [
+            token,
+            this.config.computerToken?.trim(),
+            this.config.computerSupervisorToken?.trim(),
+            ...secrets,
+            // Other commands' live tokens on this computer, as of now (CB-224).
+            ...((dotId && this.hooks.secrets?.(dotId)) || []),
+        ]) {
+            if (secret) {
+                text = text.split(secret).join('[redacted]');
+            }
+        }
+        // And anything shaped like a Socio credential, live or not, which no
+        // runtime can list by value (CB-232).
+        return redactSocioTokens(text.replace(DATA_TOKEN, '[redacted]'));
+    }
+    /**
+     * What a failed answer's body says (CB-644): the supervisor's
+     * `{ error, code }`, or `{ error: { code, message } }`, read up to
+     * FAILURE_BODY_BYTES and redacted like any answer. Undefined when it says
+     * nothing readable.
+     */
+    private async failureBody(
+        response: Response,
+        token: string,
+        dotId: string | undefined,
+        secrets: readonly string[],
+    ): Promise<{ code?: string; message?: string } | undefined> {
+        if (!response.body) {
+            return undefined;
+        }
+        const reader = response.body.getReader();
+        const chunks: Uint8Array[] = [];
+        let size = 0;
+        while (size < FAILURE_BODY_BYTES) {
+            const { done, value } = await reader.read();
+            if (done) {
+                break;
+            }
+            chunks.push(value);
+            size += value.length;
+        }
+        await reader.cancel().catch(() => undefined);
+        const text = this.redact(
+            Buffer.concat(chunks).toString('utf8').slice(0, FAILURE_BODY_BYTES),
+            token,
+            dotId,
+            secrets,
+        );
+        let body: unknown;
+        try {
+            body = JSON.parse(text);
+        } catch {
+            return undefined;
+        }
+        return failureOf(body);
     }
     private supervisor(path: string, body?: unknown, signal?: AbortSignal) {
         return this.json(
@@ -764,6 +886,28 @@ export class ComputerService implements ComputersShape {
         }
     }
     /**
+     * A start of the socio's computer, audited, whose outcome counts toward
+     * the admins' notice of repeated failures (CB-644): a failure adds to the
+     * run, a start that works ends it. A caller that canceled isn't a failure.
+     */
+    private async auditedStart(
+        id: string,
+        actor: 'owner' | 'agent',
+        fn: () => Promise<void>,
+        userId?: string,
+        signal?: AbortSignal,
+    ) {
+        try {
+            await this.audited(id, 'start', actor, fn, userId);
+        } catch (error) {
+            if (!signal?.aborted) {
+                void this.startAlerts?.failed(id, error);
+            }
+            throw error;
+        }
+        this.startAlerts?.succeeded(id);
+    }
+    /**
      * Where a mini app on this Dot's computer listens: the computer's
      * own host on the computers network with the app's port. Containers on
      * that network reach each other on any port; a computer on this machine
@@ -858,9 +1002,8 @@ export class ComputerService implements ComputersShape {
         return this.status(id);
     }
     async start(id: string, userId?: string) {
-        await this.audited(
+        await this.auditedStart(
             id,
-            'start',
             'owner',
             async () => {
                 await this.allowed(id, undefined, 'owner');
@@ -884,9 +1027,8 @@ export class ComputerService implements ComputersShape {
         options: { userId?: string; signal?: AbortSignal; waitMs: number },
     ): Promise<number> {
         const started = Date.now();
-        await this.audited(
+        await this.auditedStart(
             id,
-            'start',
             'agent',
             async () => {
                 await this.allowed(id, 'shell', 'agent');
@@ -898,11 +1040,16 @@ export class ComputerService implements ComputersShape {
                 const deadline = started + options.waitMs;
                 // Started from stopped, so whatever was stuck went with it.
                 this.restarted(id);
+                // Why the ensure failed, if it did: the timeout below names it
+                // as its cause (CB-644).
+                let ensureError: unknown;
                 let state = await this.supervisor(`/computers/${id}/ensure`, {}, options.signal).catch(
                     (error: unknown) => {
-                        if (options.signal?.aborted) {
+                        // A missing image never appears by waiting (CB-644).
+                        if (options.signal?.aborted || imageMissing(error)) {
                             throw error;
                         }
+                        ensureError = error;
                         return undefined;
                     },
                 );
@@ -919,6 +1066,7 @@ export class ComputerService implements ComputersShape {
                             `The computer did not start within ${Math.round(options.waitMs / 1000)} s.`,
                             'computers.start_timed_out',
                             { seconds: Math.round(options.waitMs / 1000) },
+                            ensureError === undefined ? undefined : { cause: ensureError },
                         );
                     }
                     await new Promise((resolve) => setTimeout(resolve, Math.min(2000, deadline - Date.now())));
@@ -928,6 +1076,7 @@ export class ComputerService implements ComputersShape {
                 }
             },
             options.userId,
+            options.signal,
         );
         return Date.now() - started;
     }
