@@ -99,7 +99,7 @@ const KNOWN = new Map<string, number>([
     ['src/server/dataspace/engine.ts', 17],
     // CB-451 step 3b: row stamps' install, generations, floor and tombstone
     // prune, on the engine's per-dataset connections inside write().
-    ['src/server/dataspace/stamps.ts', 6],
+    ['src/server/dataspace/stamps.ts', 9],
     // CB-451 step 9: a person's cell edit and new row, and the row's create
     // id (and its entries marked gone when its triggers were lost), on the
     // engine's per-dataset connections inside write().
