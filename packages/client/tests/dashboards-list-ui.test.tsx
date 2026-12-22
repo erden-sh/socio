@@ -170,10 +170,10 @@ it('shows each dashboard as a card with its layout preview, datasets, where, sta
     await until(() => !!revenue.querySelector('[data-slot="dashboard-datasets"]'), 'the dataset names');
     expect(revenue.querySelector('[data-slot="dashboard-datasets"]')!.textContent).toBe('Reads Orders');
     expect(revenue.textContent).toContain('Sales ·');
-    expect(revenue.querySelector('[data-slot="dashboard-status-badge"]')!.textContent).toBe('Published');
+    expect(revenue.querySelector('[data-part="dashboard-status-badge"]')!.textContent).toBe('Published');
     const ideas = cardOf('db-ideas');
-    expect(ideas.querySelector('[data-slot="dashboard-status-badge"]')!.textContent).toBe('Draft');
-    expect(ideas.querySelector('[data-slot="dashboard-via"]')!.textContent).toBe('Made by Bob');
+    expect(ideas.querySelector('[data-part="dashboard-status-badge"]')!.textContent).toBe('Draft');
+    expect(ideas.querySelector('[data-part="dashboard-via"]')!.textContent).toBe('Made by Bob');
     expect(ideas.textContent).toContain('Personal ·');
     // Without an outline, a plain placeholder.
     expect(cardOf('db-churn').querySelector('[data-slot="dashboard-preview"]')!.hasAttribute('data-empty')).toBe(true);
@@ -203,9 +203,9 @@ it('remembers the grid or list choice for the person', async () => {
     open();
     await until(() => titles().length === 3, 'the cards');
     expect($('[data-slot="dashboard-items"]')!.dataset.layout).toBe('grid');
-    await act(async () => $('[data-slot="dashboard-view-list"]')!.click());
+    await act(async () => $('[data-part="dashboard-view-list"]')!.click());
     expect($('[data-slot="dashboard-items"]')!.dataset.layout).toBe('list');
-    expect($('[data-slot="dashboard-view-list"]')!.getAttribute('aria-pressed')).toBe('true');
+    expect($('[data-part="dashboard-view-list"]')!.getAttribute('aria-pressed')).toBe('true');
     expect(readListView('u-ada')).toBe('list');
     expect(readListView('u-bob')).toBe('grid');
     act(() => root.unmount());
@@ -243,10 +243,10 @@ it('explains dashboards and offers ways to start when there are none', async () 
     const empty = $('[data-slot="dashboard-empty"]')!;
     expect(empty.textContent).toContain('No dashboards yet');
     expect(empty.textContent).toContain('A dashboard puts tiles, charts and tables over your datasets on one page');
-    expect($('[data-slot="dashboard-empty-new"]')!.getAttribute('href')).toBe('/dashboards/new?advanced');
+    expect($('[data-part="dashboard-empty-new"]')!.getAttribute('href')).toBe('/dashboards/new?advanced');
     expect($('[data-slot="dashboard-empty-help"]')!.getAttribute('href')).toBe('/docs/dashboards');
     expect($('[data-slot="dashboard-toolbar"]')).toBeNull();
-    await act(async () => $('[data-slot="dashboard-empty-ask"]')!.click());
+    await act(async () => $('[data-part="dashboard-empty-ask"]')!.click());
     await until(() => router.state.location.pathname === '/dashboards/new', 'the ask screen');
     expect(router.state.location.search).toBe('');
 });

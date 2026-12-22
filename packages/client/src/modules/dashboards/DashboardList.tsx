@@ -254,7 +254,7 @@ export function DashboardList() {
                                     aria-label={label}
                                     title={label}
                                     aria-pressed={view === value}
-                                    data-slot={`dashboard-view-${value}`}
+                                    data-part={`dashboard-view-${value}`}
                                     className="size-8.5 rounded-md p-0 text-muted-foreground aria-pressed:bg-accent aria-pressed:text-foreground max-[700px]:size-10 [&_svg:not([class*='size-'])]:size-[17px]"
                                     onClick={() => chooseView(value)}
                                 >
@@ -403,7 +403,7 @@ function DashboardCard({
                         {!compact && (
                             <Badge
                                 variant={dashboard.status === 'draft' ? 'outline' : 'secondary'}
-                                data-slot="dashboard-status-badge"
+                                data-part="dashboard-status-badge"
                             >
                                 {dashboard.status === 'draft'
                                     ? t('dashboards:list.draft')
@@ -414,7 +414,7 @@ function DashboardCard({
                             <Badge variant="outline">{t('dashboards:list.draft')}</Badge>
                         )}
                         {!compact && via && (
-                            <Badge variant="outline" className="gap-1" data-slot="dashboard-via">
+                            <Badge variant="outline" className="gap-1" data-part="dashboard-via">
                                 <Sparkles className="size-3" aria-hidden />
                                 {via}
                             </Badge>
@@ -454,12 +454,12 @@ function NoDashboards() {
             <p className="max-w-md text-sm text-muted-foreground">{t('dashboards:list.empty-line')}</p>
             <div className="mt-2 flex flex-wrap justify-center gap-2">
                 <Button asChild>
-                    <Link to="/dashboards/new" data-slot="dashboard-empty-ask">
+                    <Link to="/dashboards/new" data-part="dashboard-empty-ask">
                         <Sparkles /> {t('dashboards:list.empty-ask')}
                     </Link>
                 </Button>
                 <Button asChild variant="outline">
-                    <Link to="/dashboards/new?advanced" data-slot="dashboard-empty-new">
+                    <Link to="/dashboards/new?advanced" data-part="dashboard-empty-new">
                         <Plus /> {t('dashboards:list.empty-new')}
                     </Link>
                 </Button>
