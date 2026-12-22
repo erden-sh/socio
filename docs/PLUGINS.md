@@ -368,6 +368,49 @@ The plugin gets no reply. It can't tell which of these happened, because its fra
 
 **Theme and palette.** The host posts `theme` (light or dark), then `palette` (the palette `<html data-theme>` carries in the workspace: the person's own from Settings → Appearance, else the workspace's), every time the frame posts `ready` (so a frame that reloads gets both again, CB-419) and whenever either changes (the person's or the workspace's palette, their light, dark or system choice, or the system's scheme). `installPluginBridge` toggles the `dark` class and `color-scheme` on `<html>` for `theme`, and sets `data-theme` for `palette`, so a plugin built on the client's `globals.css` (which ships every palette) takes the workspace's colors. The palette is its own message on purpose: a plugin built before it parses `theme` with exactly five keys and drops anything with more, so a key added to `theme` would cost those plugins dark mode; they ignore `palette`, a type they don't know, and keep following `theme`. A plugin declaring support in its `ready` instead would not work either way round: a host built before it takes `ready` with exactly `v`, `source` and `type`, so a newer plugin's `ready` would never count there. A palette id the plugin's build doesn't know is dropped, and the plugin keeps the palette it has.
 
+### Reading workspace data from a page
+
+The parts below say how each message works. This is the whole path for a plugin that wants to draw a person's data, in the order a page does it.
+
+1. **Declare it.** Put `"bridge": { "query": true }` in the manifest (an embed only). An update that adds it is an addition the admin acknowledges. The route behind it needs the `dashboards` flag on for the person.
+2. **Get a dataset.** A page reads a dataset only if the plugin reaches it: a service plugin's [dataset need](#datasets) that an admin allocated, or a dataset the person shared with the plugin. A person shares in either of two ways: from the dataset's own page, in the **Extensions** card (**Share with**, choose the extension, **Share**), or when the page asks with `requestDataset`, which opens the workspace's picker ("Share a dataset with <extension>?") listing the datasets they may share. Either way the grant is the same: read-only, the person's own (nobody else's reads change), for the plugin's current install, and the person stops it from the dataset's page (**Stop sharing with <extension>**). Uninstalling the plugin ends every share.
+3. **Query it.** `queryHost` sends the read over the bridge; the workspace runs it as the person.
+4. **Draw it.** Either draw the rows yourself, or give `Dashboard` a definition and let it draw the blocks the workspace's Dashboards page uses.
+
+```tsx
+import { PluginQueryError, queryHost, requestDataset } from '@socio/plugin-ui';
+import { Dashboard } from '@socio/plugin-ui/blocks';
+
+// Ask once; the person may say no.
+const picked = await requestDataset({ need: 'Charts read the dataset you pick.' });
+if (!picked) {
+    return; // null: they canceled. Wait 15 seconds before asking again.
+}
+
+// A query spec: totals by region.
+try {
+    const result = await queryHost({
+        kind: 'spec',
+        spec: {
+            source: { dataset: picked.id, table: 'orders' },
+            groupBy: [{ field: 'region' }],
+            measures: [{ name: 'net', op: 'sum', field: 'net' }],
+        },
+    });
+    show(result);
+} catch (error) {
+    // `bridge.query_busy`, `dataspace.dataset_not_found`, `plugins.query_not_declared`, …
+    if (error instanceof PluginQueryError) {
+        show(error.code, error.message);
+    }
+}
+
+// A whole dashboard over the same dataset: the definition is the one a dashboard saves (schema 1).
+<Dashboard definition={definitionFor(picked.id)} />;
+```
+
+`definitionFor` returns a dashboard definition whose sources name the picked dataset. The definition's format, limits and block types are in the help article `content/docs/user/data-for-agents.md` ("Data and dashboards for agents", `/docs/data-for-agents` in the app), the same format an agent writes. A definition passed to `Dashboard` is run and saved nowhere; `params` sets the viewer's parameter values. Every answer is the person's: a block over a dataset the plugin doesn't reach answers `dataspace.dataset_not_found`, as one that doesn't exist.
+
 ### Plugin page queries
 
 An embed whose manifest has `bridge.query: true` can read workspace data for the person using it (CB-452), without a token of its own: `queryHost(body)` from `@socio/plugin-ui` posts a `query`, the workspace page sends `POST /api/dashboards/plugins/:id/query` with `body` on the person's own session, and posts the answer back as a `result` or an `error` with the same `id`. `body` is one of:
@@ -376,7 +419,7 @@ An embed whose manifest has `bridge.query: true` can read workspace data for the
 - `{ "kind": "dashboard", "definition": …, "params"?, "blocks"?, "fresh"? }`: an inline dashboard, run and saved nowhere;
 - `{ "kind": "detail", "definition": …, "block": …, "row": …, "params"?, "fresh"? }`: one row's detail in an inline dashboard.
 
-The read is the person's, narrowed to what the plugin reaches: a dataset the manifest's dataset needs bind, or one the person shared with the plugin from the dataset's page (**Share with a plugin**, made for the plugin's current install). The person's own access still counts, so the plugin never reads more than they do. Any other dataset is answered exactly as one that doesn't exist (404 `dataspace.dataset_not_found`). Each read is audited as the person's, "through plugin:<id>", cached answers included. The route takes a session only (a data token, a service key or a plugin's own service gets 403 `plugins.query_session_only`), needs the `dashboards` flag, answers 404 `plugins.query_unavailable` for a plugin that isn't installed, enabled and for this person, and 403 `plugins.query_not_declared` without `bridge.query`. Uninstalling the plugin ends every share.
+The read is the person's, narrowed to what the plugin reaches: a dataset the manifest's dataset needs bind, or one the person shared with the plugin from the dataset's page (the **Extensions** card, **Share with**, made for the plugin's current install). The person's own access still counts, so the plugin never reads more than they do. Any other dataset is answered exactly as one that doesn't exist (404 `dataspace.dataset_not_found`). Each read is audited as the person's, "through plugin:<id>", cached answers included. The route takes a session only (a data token, a service key or a plugin's own service gets 403 `plugins.query_session_only`), needs the `dashboards` flag, answers 404 `plugins.query_unavailable` for a plugin that isn't installed, enabled and for this person, and 403 `plugins.query_not_declared` without `bridge.query`. Uninstalling the plugin ends every share.
 
 The host keeps to the same rules as for every bridge message, and more:
 
@@ -391,7 +434,7 @@ A plugin page draws a whole dashboard with `Dashboard` from `@socio/plugin-ui/bl
 
 ### Asking for a dataset
 
-An embed with `bridge.query: true` can ask the person to share one of their datasets with it (CB-452, step 15f): `requestDataset({ need })` from `@socio/plugin-ui` posts a `request-dataset`, and the workspace page, not the plugin, draws a picker. It lists only the datasets the person may share with that plugin now, exactly those **Share with a plugin** on the dataset's page would share (`GET /api/data/plugins/:pluginId/shareable-datasets`, below). Nothing is shared unless the person picks one and presses **Share**, which makes the same read-only grant as the dataset's page (`PUT /api/data/datasets/:id/plugins/:pluginId`, on the person's session), audited as `plugin_grant`, for the plugin's current install, and revocable from the dataset's page. The host then answers `dataset` with the dataset's `id` and `name`; the page queries it by `id`. Cancel (or Escape) answers `dataset-refused` with `bridge.dataset_canceled`, and `requestDataset` resolves with `null`.
+An embed with `bridge.query: true` can ask the person to share one of their datasets with it (CB-452, step 15f): `requestDataset({ need })` from `@socio/plugin-ui` posts a `request-dataset`, and the workspace page, not the plugin, draws a picker. It lists only the datasets the person may share with that plugin now, exactly those **Share with** in the **Extensions** card on the dataset's page would share (`GET /api/data/plugins/:pluginId/shareable-datasets`, below). Nothing is shared unless the person picks one and presses **Share**, which makes the same read-only grant as the dataset's page (`PUT /api/data/datasets/:id/plugins/:pluginId`, on the person's session), audited as `plugin_grant`, for the plugin's current install, and revocable from the dataset's page. The host then answers `dataset` with the dataset's `id` and `name`; the page queries it by `id`. Cancel (or Escape) answers `dataset-refused` with `bridge.dataset_canceled`, and `requestDataset` resolves with `null`.
 
 - **Drawn outside the frame.** The picker is the workspace's own dialog, like the link confirmation: the frame can neither draw nor press it. Cancel has the focus, and **Share** stays off for half a second after it appears (and until a dataset is picked), so a click meant for the plugin can't land on it.
 - **One at a time.** A frame has at most one picker, never together with the link confirmation: a `request-dataset` while either shows is answered `bridge.dataset_busy`, and an `open` while the picker shows is dropped.
