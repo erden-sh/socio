@@ -24,6 +24,7 @@ import { pollHeartbeat } from './connection-status';
 import { CurrentUser, SignInSetup } from './current-user';
 import { useNoticeText } from './notice-text';
 import { oneTimeLink } from './one-time-link';
+import { setOwner } from './owner';
 import { applyRefreshResult, OFFLINE_NOTICE, visibleNotice, type Notices } from './poll-notice';
 import { presenceHeaders } from './presence';
 import { serverAway } from './reconnect';
@@ -96,6 +97,7 @@ export function App() {
         setLoaded(data);
         setState(next.state);
         setWorkspace(next.workspace);
+        setOwner(next.workspace?.user.id);
         // The warning is about the person it was opened for.
         if (unsent && unsent.owner !== next.workspace?.user.id) {
             setUnsent(undefined);
@@ -119,6 +121,8 @@ export function App() {
     useEffect(() => {
         shownUser.current = userId;
     }, [userId]);
+    // Whose cookie the views' writes carry (before any effect's cleanup can send a waiting one).
+    useLayoutEffect(() => setOwner(userId), [userId]);
     /**
      * The session ended (here, in another tab, or on the server): show
      * sign-in at once and drop what this tab holds for the user. The
@@ -186,6 +190,8 @@ export function App() {
                 tags.set('/state', s.tag);
             }
             if (w !== UNCHANGED) {
+                // Before the screen shows the new person: no write of the last one is sent as them.
+                setOwner(w.data.user.id);
                 setWorkspace(w.data);
                 tags.set('/workspace', w.tag);
             }
