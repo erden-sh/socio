@@ -70,7 +70,7 @@ import {
     withFile,
 } from '../shell/dataset-writes';
 import { moduleEntry, moduleTitleLine } from '../shell/modules';
-import { focusReader, type ViewReadState } from '../sync/view-reader';
+import { focusReader, shownStamps, type ViewReadState } from '../sync/view-reader';
 import { type Refused, type TableRef, type ViewSource, ViewSourceError } from '../sync/view-source';
 import { stampWaitOf } from '../sync/view-stamps';
 import { AppSymbol, Banner, Button, Screen, Text, usePullToRefresh } from '../ui';
@@ -191,7 +191,7 @@ function DatasetView({ params }: { params: Params }) {
     const stored = storedLine(read, format.timeZone);
     // The dataset's stamps being prepared (read again by itself) or refused for lack of disk space:
     // the web's words, by the code and its progress, never the server's text.
-    const stamps = stampWaitOf(read.error);
+    const stamps = stampWaitOf(shownStamps(read));
     const stampLine = stamps === null ? null : say(stampWaitCopy(stamps));
     const preparing = stamps?.state === 'preparing' && read.page === null && read.unavailable === null;
     const error =

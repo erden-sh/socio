@@ -95,6 +95,33 @@ export interface ViewReadState {
     readonly column: ViewColumn | null;
     /** A column's read in flight or refused (try again), by its group; null when none is. */
     readonly columnRead: { readonly key: string | null; readonly state: 'loading' | 'failed' } | null;
+    /**
+     * The stamp refusals (`preparing`, `no-space`) each kind of read holds now: the view's first page,
+     * its later pages and each board column (by `columnSlot`). Each read sets or clears its own slot
+     * only, so one read's answer never hides another's refusal; `shownStamps` picks the one to say.
+     */
+    readonly stamps: StampSlots;
+}
+
+/** The stamp refusals each kind of read holds: see `ViewReadState.stamps`. */
+export interface StampSlots {
+    readonly first: ViewSourceError | null;
+    readonly more: ViewSourceError | null;
+    readonly columns: Readonly<Record<string, ViewSourceError>>;
+}
+
+const NO_STAMPS: StampSlots = { first: null, more: null, columns: {} };
+
+/** A board column's slot in `StampSlots.columns`: its group, as JSON (null apart from "null"). */
+export const columnSlot = (group: string | null) => JSON.stringify(group);
+
+/**
+ * The stamp refusal the screen says: the first page's, then the later pages', then a column's. The
+ * first page's is also the reader's `error` (it decides what shows); the others never are.
+ */
+export function shownStamps(state: Pick<ViewReadState, 'stamps'>): ViewSourceError | null {
+    const { first, more, columns } = state.stamps;
+    return first ?? more ?? Object.values(columns)[0] ?? null;
 }
 
 /** A board column's cards read by its own cursor, with the names and files they mention. */
@@ -210,6 +237,7 @@ const INITIAL: ViewReadState = {
     reconciled: null,
     column: null,
     columnRead: null,
+    stamps: NO_STAMPS,
 };
 
 /** No column's cards held: the state's part every new read of the view starts from. */
@@ -448,8 +476,6 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
     const stampRetries = new Map<StampRead, { handle: unknown; again: () => void }>();
     const stampAttempts = new Map<StampRead, number>();
     let paused = false;
-    /** The stamp refusal a column's read put up as the reader's error, while it is shown. */
-    let columnStampError: ViewSourceError | null = null;
     let state: ViewReadState = { ...INITIAL, viewId: options.viewId };
     let request: ViewRowsRequest | null = null;
     let listTag: string | null = null;
@@ -538,12 +564,15 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
         return true;
     }
 
-    /** A read of `which` kind answered: a stamp refusal it showed goes, and its waits start over. */
-    function stampsRecovered(which: StampRead) {
-        stampAttempts.delete(which);
-        if (stampWaitOf(state.error) !== null && stampRetries.size === 0) {
-            set({ error: null });
-        }
+    /** The slots with `change`: each read touches its own only. */
+    function slots(change: Partial<StampSlots>): { stamps: StampSlots } {
+        return { stamps: { ...state.stamps, ...change } };
+    }
+
+    /** `columns` with this group's slot set to the refusal, or cleared (null). */
+    function columnSlots(group: string | null, refusal: ViewSourceError | null): { stamps: StampSlots } {
+        const { [columnSlot(group)]: _held, ...rest } = state.stamps.columns;
+        return slots({ columns: refusal === null ? rest : { ...rest, [columnSlot(group)]: refusal } });
     }
 
     /** A new run: what an earlier one reads is dropped, and drops count from here. */
@@ -634,7 +663,13 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
         if (change.page !== undefined && change.page !== null) {
             liveAt = now();
         }
-        set({ viewId: head.viewId, list: head.list, definition: head.definition, ...change });
+        set({
+            viewId: head.viewId,
+            list: head.list,
+            definition: head.definition,
+            ...change,
+            ...slots({ first: null }),
+        });
     }
 
     /**
@@ -804,6 +839,8 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
             return;
         }
         const failed = asError(error);
+        // The first page's slot: this refusal when it is one of the stamps', else none.
+        set(slots({ first: stampWaitOf(failed) === null ? null : failed }));
         if (lostDataset(failed)) {
             // The person no longer reads the dataset: every view of it goes, and nothing of it shows.
             pages?.dropDataset(ref.datasetId).catch(onError);
@@ -882,7 +919,7 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
     async function reload() {
         const mine = begin();
         cancelStampRetry(undefined, true);
-        set({ opening: true, more: 'idle', error: null, ...NO_COLUMN });
+        set({ opening: true, more: 'idle', error: null, ...NO_COLUMN, stamps: NO_STAMPS });
         await settle(mine, () => readFresh(mine));
     }
 
@@ -913,7 +950,16 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
             drop.why === 'view'
                 ? { page: null }
                 : { list: null, definition: null, page: null, unavailable: null, reconciled: null };
-        set({ ...cleared, ...NO_COLUMN, from: 'none', storedAt: null, opening: false, more: 'idle', error });
+        set({
+            ...cleared,
+            ...NO_COLUMN,
+            from: 'none',
+            storedAt: null,
+            opening: false,
+            more: 'idle',
+            error,
+            stamps: NO_STAMPS,
+        });
     }
     const unwatch = pages?.watch(ref, dropped) ?? (() => {});
 
@@ -937,7 +983,15 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
         if (!retrying) {
             cancelStampRetry(undefined, true);
         }
-        set({ opening: true, more: 'idle', ...(retrying ? {} : { error: null }), ...NO_COLUMN });
+        // The pages and columns read before go: so do their slots. A read again by itself keeps the
+        // first page's refusal up until its answer replaces it.
+        set({
+            opening: true,
+            more: 'idle',
+            ...(retrying ? {} : { error: null }),
+            ...NO_COLUMN,
+            stamps: { ...NO_STAMPS, first: retrying ? state.stamps.first : null },
+        });
         let stored: StoredViewPages | null = null;
         try {
             if (pages !== null) {
@@ -1009,8 +1063,8 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
                 if (mine !== run || state.page !== page) {
                     return;
                 }
-                set({ page: appendPage(page, next), more: 'idle' });
-                stampsRecovered('more');
+                set({ page: appendPage(page, next), more: 'idle', ...slots({ more: null }) });
+                stampAttempts.delete('more');
                 keep();
             } catch (error) {
                 const failed = asError(error);
@@ -1035,7 +1089,14 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
                     await failedRun(mine, failed);
                     return;
                 }
-                set({ more: 'failed', error: failed });
+                // A stamp refusal goes in the later pages' slot alone; any other failure is the reader's
+                // error, as before, and clears that slot.
+                const stamps = stampWaitOf(failed) !== null;
+                set({
+                    more: 'failed',
+                    ...(stamps ? {} : { error: failed }),
+                    ...slots({ more: stamps ? failed : null }),
+                });
                 // A later page the stamps aren't ready for: read again by itself, as the first page.
                 afterStamps('more', failed, () => {
                     if (mine === run) {
@@ -1054,7 +1115,12 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
             const mine = run;
             const asked = ++columnRun;
             cancelStampRetry('column');
-            set({ columnRead: { key: group, state: 'loading' } });
+            // Only the column read now is shown: another column's slot goes with its read.
+            const own = state.stamps.columns[columnSlot(group)];
+            set({
+                columnRead: { key: group, state: 'loading' },
+                ...slots({ columns: own === undefined ? {} : { [columnSlot(group)]: own } }),
+            });
             try {
                 const answer = await source.rows(ref, viewId, columnRequest(request, group, cursor));
                 // Cards of another version than the board shown are a view the column outlived.
@@ -1074,8 +1140,9 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
                         truncated: answer.truncated,
                     },
                     columnRead: null,
+                    ...columnSlots(group, null),
                 });
-                stampsRecovered('column');
+                stampAttempts.delete('column');
             } catch (error) {
                 const failed = asError(error);
                 if (mine !== run || asked !== columnRun) {
@@ -1098,16 +1165,12 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
                     await failedRun(mine, failed);
                     return;
                 }
-                // A column the stamps aren't ready for says why over the board (the progress, or the
-                // disk short of space), and a `preparing` one is read again by itself.
-                // Any other failure replaces the stamp line a column's earlier read put up: it no longer
-                // says why this column failed, and nothing would read it again to clear it.
-                const stamps = stampWaitOf(failed) !== null;
-                const stale = !stamps && columnStampError !== null && state.error === columnStampError;
-                columnStampError = stamps ? failed : null;
+                // The column's own slot: a stamp refusal, said over the board (the progress, or the disk
+                // short of space), else none, since any other failure replaces what its earlier read
+                // said. A `preparing` one is read again by itself.
                 set({
                     columnRead: { key: group, state: 'failed' },
-                    ...(stamps ? { error: failed } : stale ? { error: null } : {}),
+                    ...columnSlots(group, stampWaitOf(failed) === null ? null : failed),
                 });
                 afterStamps('column', failed, () => {
                     if (mine === run && asked === columnRun) {
