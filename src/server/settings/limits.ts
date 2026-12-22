@@ -1,5 +1,6 @@
 import { DEFAULT_TURN_TIME_LIMIT_SECONDS } from '@socio/foundation/observability/failures';
 import { DEFAULT_STEERING_MAX_QUEUED } from '@socio/shared/chat/steering';
+import { DEFAULT_COMPUTER_START_FAILURES_ALERT } from '@socio/shared/computers/computer-types';
 import { DEFAULT_TURN_RECALL_TOKENS } from '@socio/shared/context-settings';
 import { DEFAULT_COPY_ALERTS } from '@socio/shared/continuous-copy';
 import { DEFAULT_DATA_LIMITS, type DataLimits } from '@socio/shared/dataspace/limits';
@@ -56,6 +57,7 @@ interface LimitFields {
     readonly walWarnMb?: number;
     readonly walCriticalMb?: number;
     readonly pluginBackupMaxGb?: number;
+    readonly computerStartFailuresAlert?: number;
 }
 
 /** The limits as the environment and built-in defaults set them. */
@@ -104,6 +106,7 @@ export function limitDefaults(config: LimitSources): LimitValues {
         walWarnMb: config.walWarnMb ?? DEFAULT_COPY_ALERTS.walWarnMb,
         walCriticalMb: config.walCriticalMb ?? DEFAULT_COPY_ALERTS.walCriticalMb,
         pluginBackupMaxGb: config.pluginBackupMaxGb ?? DEFAULT_PLUGIN_BACKUP_MAX_GB,
+        computerStartFailuresAlert: config.computerStartFailuresAlert ?? DEFAULT_COMPUTER_START_FAILURES_ALERT,
     };
 }
 
