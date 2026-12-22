@@ -213,7 +213,6 @@ const noAccess = (body: Record<string, unknown>) =>
 it('reads a dataset the person shared with the plugin until they revoke it, and never more than they read', async () => {
     const w = await chartsWorld();
     await w.f.platform.plugins.setAudience('charts', 'members');
-    const text = () => host.textContent ?? '';
 
     // Not shared: the plugin's page reaches nothing, as if the dataset didn't exist.
     viewer = w.alice;
