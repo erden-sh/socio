@@ -1445,4 +1445,91 @@ describe('a draft the server never got', () => {
         expect(puts()).toHaveLength(1);
         expect(host.querySelector('[data-slot="draft-unsaved"]')).toBeNull();
     });
+    it('keeps the restored draft’s base version for further edits and for Save', async () => {
+        await failedChange(ada);
+        // Someone saved version 4 in the meantime.
+        const newer = { ...view(), version: 4 };
+        replies[`GET ${ROWS}/views/v1`] = [
+            { status: 200, body: { schema: 1, view: newer, skipped: [], fields: FIELDS } },
+        ];
+        replies[`POST ${ROWS}/views/v1/rows`] = [{ status: 200, body: { ...page([row(1), row(2)]), viewVersion: 4 } }];
+        render(<></>);
+        render(asPerson(ada));
+        await until(() => puts().length === 2, 'the resend');
+        expect(puts()[1]!.body!.baseVersion).toBe(3);
+        await until(() => !!host.querySelector('tbody tr[data-key]'), 'rows');
+        click(button('Fields', host)!);
+        await until(() => !!document.querySelector('[data-slot="fields-editor"]'), 'the fields editor');
+        click(button('Move Stage down')!);
+        await until(() => puts().length === 3, 'the edit');
+        expect(puts()[2]!.body!.baseVersion).toBe(3);
+        click(button('Save for everyone', host)!);
+        await until(() => calls.some((c) => c.method === 'PUT' && c.path === `${ROWS}/views/v1`), 'the save');
+        expect(calls.find((c) => c.method === 'PUT' && c.path === `${ROWS}/views/v1`)!.body!.baseVersion).toBe(3);
+    });
+
+    it('never resends the older draft over a newer edit while the rows are still loading', async () => {
+        await failedChange(ada);
+        let release = () => {};
+        held[`POST ${ROWS}/views/v1/rows`] = new Promise((resolve) => (release = resolve));
+        render(<></>);
+        render(asPerson(ada));
+        await until(() => puts().length === 2, 'the resend');
+        await until(() => !!host.querySelector('[data-slot="draft-unsaved"]'), 'restored');
+        click(button('Fields', host)!);
+        await until(() => !!document.querySelector('[data-slot="fields-editor"]'), 'the fields editor');
+        click(button('Move Stage down')!);
+        await until(() => puts().length === 3, 'the newer edit');
+        const newest = puts()[2]!.body!.definition;
+        delete held[`POST ${ROWS}/views/v1/rows`];
+        release();
+        await settle();
+        await settle();
+        expect(puts()).toHaveLength(3);
+        // Reopened again, the newest change is what comes back.
+        await reopen(ada, 3);
+        await until(() => puts().length === 4, 'the resend');
+        expect(puts()[3]!.body!.definition).toEqual(newest);
+    });
+
+    describe('after leaving before the answer', () => {
+        async function leaveBefore(route: string, act: () => void) {
+            await failedChange(ada);
+            let release = () => {};
+            held[route] = new Promise((resolve) => (release = resolve));
+            act();
+            await until(() => calls.some((c) => `${c.method} ${c.path}` === route), 'the request');
+            render(<></>);
+            delete held[route];
+            release();
+            await settle();
+            await settle();
+            render(asPerson(ada));
+            await until(() => !!host.querySelector('tbody tr[data-key]'), 'rows');
+            await settle();
+            expect(puts()).toHaveLength(1);
+            expect(host.querySelector('[data-slot="draft-unsaved"]')).toBeNull();
+        }
+
+        it('forgets the change after a reset that worked', async () => {
+            await leaveBefore(`DELETE ${ROWS}/views/v1/draft`, () => click(button('Reset', host)!));
+        });
+
+        it('forgets the change after a save that worked', async () => {
+            replies[`PUT ${ROWS}/views/v1`] = [{ status: 200, body: { schema: 1, view: { ...view(), version: 4 } } }];
+            await leaveBefore(`PUT ${ROWS}/views/v1`, () => click(button('Save for everyone', host)!));
+        });
+
+        it('forgets the change after a save as new view that worked', async () => {
+            replies[`POST ${ROWS}/views`] = [
+                { status: 201, body: { schema: 1, view: { ...view(), id: 'v9', name: 'Mine', version: 1 } } },
+            ];
+            await leaveBefore(`POST ${ROWS}/views`, () => {
+                click(button('Save as new view', host.querySelector('[data-slot="draft-bar"]')!)!);
+                const dialog = document.querySelector('[data-slot="save-as-new"]')!;
+                type(dialog.querySelector<HTMLInputElement>('input')!, 'Mine');
+                click(button('Save view', dialog)!);
+            });
+        });
+    });
 });
