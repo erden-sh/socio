@@ -132,11 +132,15 @@ jobs:
             # The host as a server sees it: case, a trailing dot and the default port don't make
             # another app. A rehearsal never goes to production's host, whatever the path.
             host() {
-              local authority="${1#https://}"
+              local authority="${1#https://}" name port=443
               authority="${authority%%/*}"
-              authority="${authority,,}"
-              authority="${authority%:443}"
-              printf '%s' "${authority%.}"
+              name="${authority%%:*}"
+              if [ "$name" != "$authority" ]; then
+                port="${authority#*:}"
+                port="$((10#$port))"
+              fi
+              name="${name,,}"
+              printf '%s:%s' "${name%.}" "$port"
             }
             if [ -n "$PRODUCTION_BASE_URL" ] && [ "$(host "$BASE_URL")" = "$(host "$PRODUCTION_BASE_URL")" ]; then
               echo "::error::TRANSLATE_STAGING_BASE_URL is on production's host (TRANSLATE_BASE_URL); a rehearsal must go to the staging app."

@@ -522,6 +522,23 @@ describe('i18n-import.yml target', () => {
                 expect(result.log, url).toContain("TRANSLATE_STAGING_BASE_URL is on production's host");
                 expect(result.outputs, url).toEqual({});
             }
+            // The same host and port, written differently, either way round.
+            for (const [staged, prod] of [
+                ['https://translate.example.org.:8443', 'https://translate.example.org:8443'],
+                ['https://translate.example.org:8443', 'https://Translate.Example.org.:8443/'],
+                ['https://translate.example.org:08443', 'https://translate.example.org:8443'],
+                ['https://translate.example.org.:443/x', 'https://translate.example.org'],
+                ['https://translate.example.org', 'https://translate.example.org.:443'],
+            ]) {
+                const result = run({
+                    TARGET: 'staging',
+                    BASE_URL: staged!,
+                    PRODUCTION_BASE_URL: prod!,
+                    HAS_CREDENTIALS: 'true',
+                });
+                expect(result.status, `${staged} vs ${prod}`).toBe(1);
+                expect(result.log).toContain("TRANSLATE_STAGING_BASE_URL is on production's host");
+            }
             // Another port on the same name is another server.
             const port = run({
                 TARGET: 'staging',
