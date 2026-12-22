@@ -47,6 +47,8 @@ import { LOCALE_FILES } from './locale-files';
  * socio home words it says as the web does (its sections' titles, Team, Room, a turn's status, the
  * archived banner, Scheduled and Paused). `app.unsent` the Unsent list and page. `dashboards` the web's
  * words a dashboard's settings say as the web's ParamBar does (a window's Dates and Last, its count and unit).
+ * `dataspace.views` and `errors.dataspace` the web's words a dataset view says as the web's does (its
+ * stamps being prepared after an upgrade, or refused for lack of disk space).
  * `settings.devices`, `settings.account` and `settings` the web's Devices card, Sessions card and
  * sign-in providers' words My devices says as the web does (a device's line, Sign out and erase,
  * Sign out everywhere, "Google (app)").
@@ -93,6 +95,8 @@ export const APP_NAMESPACES = [
     'schedules.plans',
     'app.unsent',
     'dashboards',
+    'dataspace.views',
+    'errors.dataspace',
     'settings.devices',
     'settings.account',
     'settings',

@@ -88,5 +88,8 @@
         "add-file-title": "Add a file",
         "add-file": "Add file",
         "uploading": "Uploading…"
+    },
+    "problems": {
+        "unknown": "Not valid here."
     }
 }

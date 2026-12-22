@@ -10,6 +10,7 @@ import {
     VIEW_MOVED,
 } from '../sync/view-reader';
 import { isReadCode, type ViewSourceError } from '../sync/view-source';
+import { type StampWait, stampWaitOf } from '../sync/view-stamps';
 
 // A dataset view's reads on the phone (CB-469 step 8), in words: why a view
 // didn't open (by the read's kind and the server's `code`, never its text),
@@ -84,6 +85,22 @@ export function readErrorCopy(error: Pick<ViewSourceError, 'kind' | 'code'> | nu
     }
 }
 
+/** The web's table views' namespace (`dataspace.views`), for the words a view says as the web's does. */
+export const DATASPACE_VIEWS = 'dataspace.views';
+/** The server's data errors' namespace (`errors.dataspace`), as the web says them by their code. */
+export const DATASPACE_ERRORS = 'errors.dataspace';
+
+/**
+ * A view whose dataset's stamps are being built, in the web's words: `preparing` with how far along
+ * it is (`dataspace.views:preparing`, 0% when the server didn't say, as the web shows it), `no-space`
+ * as the web words the code (`errors.dataspace:stamps_no_space`). Never the server's text.
+ */
+export function stampWaitCopy(wait: StampWait): Words {
+    return wait.state === 'no-space'
+        ? { key: `${DATASPACE_ERRORS}:stamps_no_space` }
+        : { key: `${DATASPACE_VIEWS}:preparing`, values: { percent: wait.percent ?? 0 } };
+}
+
 /** The button a view the phone doesn't show offers: the dataset on the web. */
 export const OPEN_ON_WEB: Words = datasets('web.open');
 
@@ -138,10 +155,18 @@ export function storedLine(
     read: Pick<ViewReadState, 'from' | 'storedAt' | 'error' | 'opening'>,
     timeZone?: string,
 ): string | null {
-    if (read.from !== 'stored' || read.storedAt === null || read.opening || read.error === null) {
+    if (read.from !== 'stored' || read.storedAt === null || read.error === null) {
         return null;
     }
     const saved = when(read.storedAt, timeZone);
+    // The stamps' own line (`stampWaitCopy`) says why, in a banner of its own; it stays up while the
+    // view is read again by itself.
+    if (stampWaitOf(read.error) !== null) {
+        return `Showing this view as of ${saved}.`;
+    }
+    if (read.opening) {
+        return null;
+    }
     return read.error.kind === 'offline'
         ? `Offline. Showing this view as of ${saved}.`
         : `${readErrorCopy(read.error)} Showing this view as of ${saved}.`;

@@ -283,6 +283,8 @@ export async function authCli(
                                 title: notice.title,
                                 body: notice.message,
                                 link: notice.path,
+                                // Written in each admin's language when shown.
+                                words: JSON.stringify(notice.words),
                                 createdAt: now,
                             });
                         }

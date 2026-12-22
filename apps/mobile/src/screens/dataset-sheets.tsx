@@ -20,6 +20,7 @@ import type {
 import type { ViewDefinition } from '@socio/shared/dataset-views/definition';
 
 import type { PickSource } from '../chat/attachment-tray';
+import { useSay } from '../i18n/use-t';
 import {
     type BoardView,
     conditionText,
@@ -166,6 +167,7 @@ export function OptionsSheetBody(props: {
     onDraft: (view: ViewDefinition) => void;
 }) {
     const { opened, tab } = props;
+    const say = useSay();
     return (
         <View className="gap-4">
             <SegmentedControl
@@ -177,7 +179,7 @@ export function OptionsSheetBody(props: {
             />
             {opened.notes.length === 0 ? null : (
                 <Text variant="footnote" tone="muted" testID="dataset-options-note">
-                    {opened.notes.join(' ')}
+                    {opened.notes.map((note) => say(note)).join(' ')}
                 </Text>
             )}
             {tab === 'filter' ? (
