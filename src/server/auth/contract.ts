@@ -5,7 +5,7 @@
  *
  * The route guards (`requireAdmin`, `requireOperator`), `RateLimits` and
  * `localRequest` live in `@socio/foundation/http`, and the sign-in link
- * message in `@socio/foundation/auth/sign-in-links`; `isAdmin` and
+ * type and lifetime in `@socio/foundation/auth/sign-in-links`; `isAdmin` and
  * `isOperator` (an alias of it since CB-390) in `@socio/shared/roles`. `auth/layer.ts` implements the
  * tags; `AuthConfig` is built from the startup configuration by the
  * composition root (`composition/auth.ts`).

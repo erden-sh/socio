@@ -11,8 +11,7 @@ const MINUTES = Math.round(SIGN_IN_LINK_SECONDS / 60);
 
 /**
  * The message a sign-in link travels in, in its person's words: a note
- * and the link, or the code and how to use it (as `signInLinkMessage`
- * words them for email).
+ * and the link, or the code and how to use it.
  */
 export const telegramSignInMessage = (link: SignInLink, t: ServerT) =>
     link.kind === 'code'
