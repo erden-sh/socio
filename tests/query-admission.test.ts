@@ -2,16 +2,20 @@
  * Query admission (CB-451, CB-452): the work a request can start is
  * bounded. The runner's waiting queue is bounded and its deadline counts
  * the wait; an abandoned job leaves; a view's reads (rows, indexes,
- * lookups) spend the person's one query budget; a dashboard's runs have
- * a budget of their own, so they can't starve what other surfaces need.
+ * lookups) spend the person's one query budget; a dashboard's live
+ * (SQLite) runs have a general budget of their own, so they can't spend
+ * what other surfaces' live queries need. Analytical (DuckDB) queries of
+ * a dashboard still share the one analytical budget with every other
+ * surface: that is left as it was.
  */
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { DatasetEngine } from '../src/server/dataspace/engine.js';
 import { QueryRunner } from '../src/server/dataspace/query-runner.js';
 import { sharedQueryBudget, sharedSpecRunner } from '../src/server/dataspace/query-spec/run.js';
 import { readAbort } from '../src/server/dataspace/table-views.js';
@@ -42,7 +46,7 @@ function runner(options: ConstructorParameters<typeof QueryRunner>[0]) {
     return { r, job, path };
 }
 
-const settle = <T>(promise: Promise<T>) =>
+const settle = (promise: Promise<unknown>) =>
     promise.then(
         () => 'ok',
         (error: { code?: string }) => error.code ?? 'error',
@@ -211,27 +215,6 @@ it('hands a slot on when the job that was given it is abandoned first', async ()
     expect(r.workers().used).toBe(0);
 });
 
-it('counts a write batch’s wait in its time limit, and refuses jobs after the runner closes', async () => {
-    const { r, job, path } = runner({ maxConcurrent: 1, maxQueued: 10 });
-    const running = settle(r.run(job(), 300));
-    const started = Date.now();
-    const batch = { path, statements: [], writer: 'tests', maxBytes: 1_000_000, allowDelete: false, marker: 'm' };
-    const queued = await settle(r.batch(batch as never, 600, () => false));
-    void running;
-    // It waited about 300 ms for the process, then had what was left of its 600 ms, not a new 600.
-    expect(['dataspace.batch_timeout', 'dataspace.batch_failed', 'ok']).toContain(queued);
-    expect(Date.now() - started).toBeLessThan(1_000);
-    const waiting = settle(r.run(job(), 5_000));
-    const second = settle(r.run(job(), 5_000));
-    r.close();
-    expect(await second).toBe('dataspace.shutting_down');
-    void waiting;
-    expect(await settle(r.run(job('SELECT 1'), 5_000))).toBe('dataspace.shutting_down');
-    expect(await settle(r.readBatch({ path, statements: [], maxRows: 1, maxBytes: 1, maxTotalBytes: 1 }, 1, 1))).toBe(
-        'dataspace.shutting_down',
-    );
-});
-
 it('stops a read batch that waits or runs when its request is abandoned', async () => {
     const { r, path } = runner({ maxConcurrent: 1, maxQueued: 10 });
     const read = { path, statements: [{ sql: SLOW, params: [] }], maxRows: 1, maxBytes: 1_000, maxTotalBytes: 1_000 };
@@ -245,3 +228,177 @@ it('stops a read batch that waits or runs when its request is abandoned', async 
     expect(await first).toBe('dataspace.query_canceled');
     expect(r.workers()).toEqual({ used: 0, waiting: 0, processes: 0 });
 });
+
+/** A runner over an initialized dataset (one table, no rows), and an engine that batches through it. */
+function datasetRunner(options: ConstructorParameters<typeof QueryRunner>[0]) {
+    const dir = mkdtempSync(join(tmpdir(), 'cb-admission-'));
+    const path = join(dir, 'd.sqlite');
+    const r = new QueryRunner(options);
+    const engine = new DatasetEngine(r);
+    engine.create(path);
+    engine.createTable(
+        path,
+        {
+            table: 'customers',
+            columns: [
+                { name: 'id', type: 'TEXT' as const, primaryKey: true },
+                { name: 'name', type: 'TEXT' as const },
+            ],
+        },
+        10_000_000,
+    );
+    cleanup.push(() => {
+        r.close();
+        rmSync(dir, { recursive: true, force: true });
+    });
+    const insert = (id: string, timeoutMs: number) =>
+        engine.batch(
+            path,
+            [[{ sql: `INSERT INTO customers (id, name) VALUES ('${id}', 'Acme')`, params: [] }]],
+            10_000_000,
+            {
+                writer: 'tests',
+                allowDelete: false,
+                timeoutMs,
+            },
+        );
+    const customers = () => {
+        const db = new DatabaseSync(path, { readOnly: true });
+        try {
+            return (db.prepare('SELECT count(*) AS n FROM customers').get() as { n: number }).n;
+        } finally {
+            db.close();
+        }
+    };
+    return { r, path, insert, customers };
+}
+
+/** Each method, started with a quick job (its own, as the runner takes it), an optional abort signal. */
+const METHODS = {
+    run: {
+        aborts: true,
+        start: (f: ReturnType<typeof datasetRunner>, signal?: AbortSignal) =>
+            f.r.run({ path: f.path, sql: 'SELECT 1', params: [], maxRows: 10, maxBytes: 10_000 }, 20_000, signal),
+    },
+    readBatch: {
+        aborts: true,
+        start: (f: ReturnType<typeof datasetRunner>, signal?: AbortSignal) =>
+            f.r.readBatch(
+                {
+                    path: f.path,
+                    statements: [{ sql: 'SELECT 1', params: [] }],
+                    maxRows: 10,
+                    maxBytes: 10_000,
+                    maxTotalBytes: 10_000,
+                },
+                20_000,
+                20_000,
+                signal,
+            ),
+    },
+    batch: { aborts: false, start: (f: ReturnType<typeof datasetRunner>) => f.insert('late', 20_000) },
+    vacuum: {
+        aborts: false,
+        start: (f: ReturnType<typeof datasetRunner>) => f.r.vacuum({ path: f.path }, 20_000, () => undefined),
+    },
+} as const;
+
+/** A running job that holds the one slot, and the way to end it. */
+const occupy = (f: ReturnType<typeof datasetRunner>) => {
+    const stop = new AbortController();
+    const job = settle(
+        f.r.run({ path: f.path, sql: SLOW, params: [], maxRows: 10, maxBytes: 10_000 }, 20_000, stop.signal),
+    );
+    return { stop, job };
+};
+
+describe.each(Object.entries(METHODS))('a %s that races shutdown and abandonment', (_name, method) => {
+    it('is refused when the runner closes while it waits', async () => {
+        const f = datasetRunner({ maxConcurrent: 1, maxQueued: 10 });
+        occupy(f);
+        const queued = settle(method.start(f));
+        f.r.close();
+        expect(await queued).toBe('dataspace.shutting_down');
+        expect(f.customers()).toBe(0);
+    });
+
+    it('does not start when the runner closes right after its slot is handed over', async () => {
+        const f = datasetRunner({ maxConcurrent: 1, maxQueued: 10 });
+        const first = occupy(f);
+        const queued = settle(method.start(f));
+        // The running job ends and gives its slot to the queued one; the runner closes in the same tick.
+        first.stop.abort();
+        f.r.close();
+        expect(await queued).toBe('dataspace.shutting_down');
+        await first.job;
+        expect(f.customers()).toBe(0);
+        expect(f.r.workers().processes).toBe(0);
+    });
+
+    it('never works beside a job that already holds the only slot (compaction with waiters)', async () => {
+        const f = datasetRunner({ maxConcurrent: 1, maxQueued: 10 });
+        const first = occupy(f);
+        const queued = [settle(method.start(f)), settle(method.start(f))];
+        let most = 0;
+        const watch = setInterval(() => {
+            most = Math.max(most, f.r.workers().processes);
+        }, 2);
+        first.stop.abort();
+        await first.job;
+        await Promise.all(queued);
+        clearInterval(watch);
+        expect(most).toBeLessThanOrEqual(1);
+        expect(f.r.workers()).toEqual({ used: 0, waiting: 0, processes: 0 });
+    });
+
+    it.runIf(method.aborts)('stops for a request abandoned before, while and just after admission', async () => {
+        const f = datasetRunner({ maxConcurrent: 1, maxQueued: 10 });
+        // Before: nothing is admitted.
+        const before = new AbortController();
+        before.abort();
+        expect(await settle(method.start(f, before.signal))).toBe('dataspace.query_canceled');
+        expect(f.r.workers()).toEqual({ used: 0, waiting: 0, processes: 0 });
+        // While it waits.
+        const first = occupy(f);
+        const waiting = new AbortController();
+        const queued = settle(method.start(f, waiting.signal));
+        waiting.abort();
+        expect(await queued).toBe('dataspace.query_canceled');
+        // Just after: its slot is handed over, and it is abandoned in the same tick.
+        const late = new AbortController();
+        const handed = settle(method.start(f, late.signal));
+        first.stop.abort();
+        late.abort();
+        expect(await handed).toBe('dataspace.query_canceled');
+        await first.job;
+        expect(f.r.workers()).toEqual({ used: 0, waiting: 0, processes: 0 });
+    });
+});
+
+it('stops a write batch at its own deadline, the wait included', async () => {
+    const many = JSON.stringify(Array.from({ length: 3000 }, (_, i) => i));
+    const f = datasetRunner({ maxConcurrent: 1, maxQueued: 10 });
+    // A slow insert of an initialized dataset, behind a query that holds the slot for about 300 ms.
+    const first = settle(f.r.run({ path: f.path, sql: SLOW, params: [], maxRows: 10, maxBytes: 10_000 }, 300));
+    const started = Date.now();
+    const slow = new DatasetEngine(f.r).batch(
+        f.path,
+        [
+            [
+                {
+                    sql: "INSERT INTO customers (id, name) SELECT 'slow', 'Acme' WHERE (SELECT count(*) FROM json_each(?) a, json_each(?) b, json_each(?) c) > 0",
+                    params: [many, many, many],
+                },
+            ],
+        ],
+        10_000_000,
+        { writer: 'tests', allowDelete: false, timeoutMs: 600 },
+    );
+    expect(await settle(slow)).toBe('dataspace.batch_timeout');
+    const took = Date.now() - started;
+    await first;
+    // 600 ms from the call (it waited about 300 of them), not 300 + 600.
+    expect(took).toBeGreaterThanOrEqual(550);
+    expect(took).toBeLessThan(800);
+    expect(f.customers()).toBe(0);
+}, 30_000);
