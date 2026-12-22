@@ -2200,8 +2200,8 @@ it('adds empty future-only issue subscription tables without touching prior hist
     for (const table of ['issue_watches', 'issue_watch_members', 'issue_watch_outbox']) {
         expect(db.prepare('SELECT COUNT(*) n FROM ' + table).get()?.n).toBe(0);
     }
-    // Its newest: issues 14 (CB-194), 15 (CB-274), 16 (CB-442) and 17 (filing keys) came after.
-    expect(() => planMigrations(db, [previous])).toThrow(/issues migration 17/);
+    // Its newest: issues 14 (CB-194), 15 (CB-274), 16 (CB-442), 17 (filing keys) and 18 (notice words) came after.
+    expect(() => planMigrations(db, [previous])).toThrow(/issues migration 18/);
 });
 
 it('adds grounding refs, issue run links and the data audit’s chat, keeping every row (runs 5, issues 14, data 10)', () => {
