@@ -94,6 +94,7 @@
     "admin-dots": ["dots"],
     "admin-dot": ["dots"],
     "admin-agents": ["agents", "settings.shared"],
+    "connect": ["settings.shared"],
     "learning": ["learning"],
     "memories": ["memories", "memories.episodes"],
     "docs": ["docs"]

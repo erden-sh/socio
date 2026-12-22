@@ -32,7 +32,7 @@ const read = (ns: string) => JSON.parse(readFileSync(join(locales, `${ns}.json`)
 const pseudo = (ns: string) => pseudoDictionary(read(ns));
 
 const SERVED = ['settings.shared'];
-const page: PageI18n = {
+const pageWith = (inlined: readonly string[]): PageI18n => ({
     locale: 'en-XA',
     dir: 'ltr',
     manifest: {
@@ -44,9 +44,9 @@ const page: PageI18n = {
             },
         },
     },
-    resources: { 'en-XA': Object.fromEntries(routes.root!.map((ns) => [ns, pseudo(ns)])) },
+    resources: { 'en-XA': Object.fromEntries([...routes.root!, ...inlined].map((ns) => [ns, pseudo(ns)])) },
     offered: ['en-US'],
-};
+});
 
 const SCOPES = [...AGENT_SCOPES, 'offline_access'];
 const VIEW: AgentConsentView = {
@@ -64,6 +64,9 @@ const VIEW: AgentConsentView = {
     refusal: null,
 };
 
+type Served = 'served' | 'late' | 'missing';
+let dictionary: Served = 'served';
+let release: (() => void) | undefined;
 let host: HTMLDivElement;
 let root: Root | undefined;
 beforeEach(() => {
@@ -75,6 +78,14 @@ beforeEach(() => {
         vi.fn((url: string) => {
             const file = /^\/i18n\/en-XA\/(.+)\.test\.json$/.exec(String(url));
             if (file && SERVED.includes(file[1]!)) {
+                if (dictionary === 'missing') {
+                    return Promise.resolve(new Response('not found', { status: 404 }));
+                }
+                if (dictionary === 'late') {
+                    return new Promise<Response>((resolve) => {
+                        release = () => resolve(Response.json(pseudo(file[1]!)));
+                    });
+                }
                 return Promise.resolve(Response.json(pseudo(file[1]!)));
             }
             return new URL(String(url), 'http://app.test').pathname === '/api/agent-consent'
@@ -88,6 +99,8 @@ afterEach(() => {
     root = undefined;
     host.remove();
     vi.unstubAllGlobals();
+    dictionary = 'served';
+    release = undefined;
 });
 
 it('has a translated string and a note for every scope a grant may hold', () => {
@@ -104,7 +117,7 @@ it('has a translated string and a note for every scope a grant may hold', () => 
     }
 });
 
-it('lists every built-in scope in en-XA, not English, and keeps a plugin scope’s server label', async () => {
+async function show(page: PageI18n) {
     const router = createMemoryRouter(
         [
             {
@@ -125,19 +138,49 @@ it('lists every built-in scope in en-XA, not English, and keeps a plugin scope�
     for (let tick = 0; tick < 10; tick++) {
         await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
     }
-    const items = [...host.querySelectorAll('[aria-label="What it may do"] li')].map((item) => item.textContent!);
-    expect(items).toHaveLength(SCOPES.length + 1);
-    const english = pseudoDictionary(read('settings.shared')) as unknown as {
-        agents: { scopes: Record<string, string> };
-    };
-    expect(items.slice(0, -1)).toEqual(
+}
+
+const approve = () => [...host.querySelectorAll('button')].find((b) => b.textContent === 'Approve')!;
+const items = () => [...host.querySelectorAll('[aria-label="What it may do"] li')].map((item) => item.textContent!);
+
+it('lists every built-in scope in en-XA, not English, and keeps a plugin scope’s server label', async () => {
+    await show(pageWith(['settings.shared']));
+    const english = read('settings.shared') as unknown as { agents: { scopes: Record<string, string> } };
+    const listed = items();
+    expect(listed).toHaveLength(SCOPES.length + 1);
+    expect(listed.slice(0, -1)).toEqual(
         Object.keys(SCOPE_KEYS).map((scope) => {
             const name = SCOPE_KEYS[scope as keyof typeof SCOPE_KEYS].slice('settings.shared:agents.scopes.'.length);
-            return english.agents.scopes[name];
+            return pseudoDictionary({ v: english.agents.scopes[name]! } as Dictionary).v;
         }),
     );
-    for (const item of items.slice(0, -1)) {
+    for (const item of listed.slice(0, -1)) {
         expect(item, item).toMatch(/^\[/);
     }
-    expect(items.at(-1)).toBe('Change data in the Acme extension');
+    expect(listed.at(-1)).toBe('Change data in the Acme extension');
+    expect(approve().disabled).toBe(false);
+});
+
+it('keeps Approve off, with a loading line, while the scopes’ words are still loading, then lists them', async () => {
+    dictionary = 'late';
+    await show(pageWith([]));
+    expect(items()).toEqual([]);
+    expect(host.querySelector('[data-part="scopes-loading"]')).not.toBeNull();
+    expect(approve().disabled).toBe(true);
+    await act(async () => release?.());
+    for (let tick = 0; tick < 5; tick++) {
+        await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+    }
+    expect(items()).toHaveLength(SCOPES.length + 1);
+    expect(host.querySelector('[data-part="scopes-loading"]')).toBeNull();
+    expect(approve().disabled).toBe(false);
+});
+
+it('keeps Approve off, never listing keys, when the scopes’ words fail to load', async () => {
+    dictionary = 'missing';
+    await show(pageWith([]));
+    expect(items()).toEqual([]);
+    expect(host.textContent).not.toContain('agents.scopes');
+    expect(host.querySelector('[data-part="scopes-loading"]')).not.toBeNull();
+    expect(approve().disabled).toBe(true);
 });

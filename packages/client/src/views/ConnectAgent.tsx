@@ -4,7 +4,7 @@ import { useLocation } from 'react-router';
 
 import type { AgentConsentView } from '@socio/shared/agent-grants';
 
-import { onDemand } from '../i18n/on-demand';
+import { useInlinedOrOnDemand } from '../i18n/on-demand';
 import { useScopeLabel } from '../lib/agent-scopes';
 import { api } from '../lib/api';
 
@@ -13,15 +13,6 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
-
-/** One scope of the consent list in the reader's language; its words (`settings.shared`) load on demand. */
-export const ScopeItem = onDemand(
-    ['settings.shared'],
-    function ScopeItem({ scope, labels }: { scope: string; labels?: Record<string, string> }) {
-        const scopeLabel = useScopeLabel();
-        return <li>{scopeLabel(scope, labels)}</li>;
-    },
-);
 
 /** What the plugin adds to the authorization request when it signs it. */
 const SIGNED_PARAMS = ['sig', 'exp', 'ba_iat', 'ba_pl', 'ba_param'];
@@ -81,6 +72,9 @@ export function ConnectAgent() {
     const [error, setError] = useState('');
     const [label, setLabel] = useState('');
     const [busy, setBusy] = useState(false);
+    // The scopes' words (`settings.shared`): the route inlines them; Approve waits for them, so no one consents to a list they can't read.
+    const wordsReady = useInlinedOrOnDemand(['settings.shared']);
+    const scopeLabel = useScopeLabel();
     useEffect(() => {
         if (!query) {
             setError('Nothing to approve here. Connect from your agent.');
@@ -158,11 +152,17 @@ export function ConnectAgent() {
                             )}
                             <div className="grid gap-1">
                                 <span className="font-medium">It will be able to:</span>
-                                <ul className="grid list-disc gap-1 pl-5" aria-label="What it may do">
-                                    {view.scopes.map((scope) => (
-                                        <ScopeItem key={scope} scope={scope} labels={view.scopeLabels} />
-                                    ))}
-                                </ul>
+                                {wordsReady ? (
+                                    <ul className="grid list-disc gap-1 pl-5" aria-label="What it may do">
+                                        {view.scopes.map((scope) => (
+                                            <li key={scope}>{scopeLabel(scope, view.scopeLabels)}</li>
+                                        ))}
+                                    </ul>
+                                ) : (
+                                    <p className="text-muted-foreground" role="status" data-part="scopes-loading">
+                                        Loading what it may do… Approve stays off until you can read it.
+                                    </p>
+                                )}
                             </div>
                             <label className="grid gap-1">
                                 <span className="font-medium">Name this connection</span>
@@ -188,7 +188,7 @@ export function ConnectAgent() {
                             <Button variant="outline" disabled={busy} onClick={() => void answer(false)}>
                                 Deny
                             </Button>
-                            <Button disabled={busy || !!view.refusal} onClick={() => void answer(true)}>
+                            <Button disabled={busy || !wordsReady || !!view.refusal} onClick={() => void answer(true)}>
                                 Approve
                             </Button>
                         </CardFooter>
