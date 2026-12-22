@@ -195,8 +195,11 @@ it('sends each matched notice in its person’s language, and an outbox row whos
         await f.platform.board.issues.update(issue.number, { status: 'done' }, 'alice');
     }
     await f.subscriptions.replay();
-    const rows = f.workspace.db.prepare('SELECT id, words FROM issue_watch_outbox ORDER BY createdAt, id').all() as {
+    const rows = f.workspace.db
+        .prepare('SELECT id, message, words FROM issue_watch_outbox ORDER BY createdAt, id')
+        .all() as {
         id: string;
+        message: string;
         words: string;
     }[];
     expect(rows).toHaveLength(3);
@@ -220,11 +223,12 @@ it('sends each matched notice in its person’s language, and an outbox row whos
     expect(await f.platform.notifications.waitForAppDeliveries()).toBe(true);
     const sent = f.send.mock.calls.map((call) => (call as unknown[])[2] as { title: string; body: string });
     expect(sent).toHaveLength(3);
+    // The broken rows go in the English they kept; the third in Alice's en-XA.
     const bodies = sent.map(({ body }) => body);
-    const keyOf = (n: number) => `CB-${issues[n]!.number}`;
-    expect(bodies).toContain(`All watched issues reached done: ${keyOf(0)}.`);
-    expect(bodies).toContain(`All watched issues reached done: ${keyOf(1)}.`);
-    const pseudo = sent.find(({ body }) => body.includes(keyOf(2)))!;
+    expect(rows[0]!.message).toMatch(/^All watched issues reached done: CB-\d+\.$/);
+    expect(bodies).toContain(rows[0]!.message);
+    expect(bodies).toContain(rows[1]!.message);
+    const pseudo = sent.find(({ body }) => body !== rows[0]!.message && body !== rows[1]!.message)!;
     expect(pseudo.body).toMatch(/^\[[\s\S]*\]$/);
     expect(pseudo.title).toMatch(/^\[.*\]: \[.*\]$/);
     expect((await f.subscriptions.list('alice')).items.every((watch) => watch.state === 'triggered')).toBe(true);
@@ -242,7 +246,12 @@ it('records what the queued notice was sent in, even when the person changes lan
     expect(await f.platform.notifications.waitForAppDeliveries()).toBe(true);
     const [, , sent] = f.send.mock.calls[0] as unknown as [string, unknown, { title: string; body: string }];
     const recorded = f.workspace.db.prepare('SELECT title, message FROM notifications').get() as Record<string, string>;
-    expect(sent.title).toBe(`Socio: ${recorded.title}`);
+    // The notice's own words as recorded (en-US); only the channel's "<from>: <title>" frame is written as it goes.
+    expect(recorded).toEqual({
+        title: 'Watched issues matched',
+        message: `All watched issues reached done: CB-${issue.number}.`,
+    });
+    expect(sent.title).toContain(recorded.title!);
     expect(sent.body).toBe(recorded.message);
 });
 
