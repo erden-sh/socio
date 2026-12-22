@@ -10851,6 +10851,27 @@ export interface EnglishResources {
             required: 'Required.';
         };
     };
+    'plugins.ui': {
+        agenda: {
+            add: 'Add';
+            empty: 'Nothing scheduled';
+            'all-day': 'All day';
+        };
+        month: {
+            more_one: '{{count, number}} more';
+            more_other: '{{count, number}} more';
+            previous: 'Previous month';
+            next: 'Next month';
+        };
+        account: {
+            label: 'Account';
+            all: 'All';
+            extra: '+{{extra, number}}';
+        };
+        editor: {
+            preview: 'Preview';
+        };
+    };
     roles: {
         admin: 'Admin';
         member: 'Member';
@@ -15107,6 +15128,16 @@ export interface EnglishResources {
             name: 'Private';
             empty: 'No private datasets';
             error: 'Could not load your datasets.';
+        };
+        fresh: {
+            edited_day: 'Edited {{when, relativetime(range: day)}}';
+            edited_week: 'Edited {{when, relativetime(range: week; numeric: always)}}';
+            edited_month: 'Edited {{when, relativetime(range: month; numeric: always)}}';
+            edited_year: 'Edited {{when, relativetime(range: year; numeric: always)}}';
+            used_day: 'Used {{when, relativetime(range: day)}}';
+            used_week: 'Used {{when, relativetime(range: week)}}';
+            used_month: 'Used {{when, relativetime(range: month)}}';
+            used_months: 'Used {{when, relativetime(range: month; numeric: always)}}';
         };
     };
     'spaces.promote': {

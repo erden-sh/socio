@@ -20,9 +20,10 @@ import { pageHierarchy } from '@socio/shared/pages/page-hierarchy';
 import { pageExcerpt, type PageCover, type PageSummary } from '@socio/shared/pages/page-library';
 import {
     foldText,
-    freshnessLabel,
+    freshnessWhen,
     PAGE_SEARCH_MAX_LIMIT,
     PAGE_SEARCH_MIN_CHARS,
+    type Freshness,
     type PageSearchResult,
 } from '@socio/shared/pages/page-search';
 import { isAdmin } from '@socio/shared/roles';
@@ -93,6 +94,11 @@ export function SpaceLibrary({
     onDeleted: (ids: string[]) => void;
 }) {
     const { t } = useTranslation(['spaces', 'spaces.nav']);
+    // A match's freshness line, in the reader's language.
+    const freshText = (freshness: Freshness) => {
+        const { basis, range, when } = freshnessWhen(freshness);
+        return t(`spaces.nav:fresh.${basis}`, { context: range, when });
+    };
     const user = useContext(CurrentUser);
     const datasets = useFlag('datasets-in-spaces');
     const hierarchy = useMemo(() => pageHierarchy(pages, space.id), [pages, space.id]);
@@ -391,7 +397,7 @@ export function SpaceLibrary({
                                     ),
                                     <>
                                         <span data-slot="library-freshness" className="font-mono">
-                                            {freshnessLabel(hit.freshness)}
+                                            {freshText(hit.freshness)}
                                         </span>
                                         {page && (
                                             <PagePath

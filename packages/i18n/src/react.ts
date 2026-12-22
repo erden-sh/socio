@@ -8,7 +8,9 @@ import { initReactI18next } from 'react-i18next';
 
 import { createI18n, type CreateI18nOptions } from './create.js';
 
-export { I18nextProvider, Trans, useTranslation } from 'react-i18next';
+// I18nContext and getI18n tell a shared component whether a page has an
+// instance at all (@socio/plugin-ui's words, in a plugin's frame or not).
+export { getI18n, I18nContext, I18nextProvider, Trans, useTranslation } from 'react-i18next';
 
 /** `createI18n` for React: bound to react-i18next, no HTML escaping (React escapes). */
 export function createReactI18n(options: Omit<CreateI18nOptions, 'escapeValue'>) {

@@ -1,0 +1,237 @@
+// @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { act, type ReactNode } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { getI18n, setI18n } from 'react-i18next';
+import { afterEach, beforeEach, expect, it } from 'vitest';
+
+import type { Dictionary } from '@socio/i18n/keys';
+import { pseudoDictionary } from '@socio/i18n/pseudo';
+import { createReactI18n, I18nextProvider } from '@socio/i18n/react';
+import { AgendaList, AvatarChoices, EditorShell, MiniMonth, MonthGrid, type CalendarEvent } from '@socio/plugin-ui';
+
+import { usePluginUiText } from '../../plugin-ui/src/text';
+import { plannerTime } from '../src/plugins/planner/dates';
+
+// @socio/plugin-ui's calendar and editor say their own words through
+// `plugins.ui`: in the workspace's language under its i18next instance, in
+// the en-US source strings (the English they said before) in a plugin's
+// frame, which has none, and a caller's label props still win.
+
+declare global {
+    var IS_REACT_ACT_ENVIRONMENT: boolean;
+}
+
+const ENGLISH = JSON.parse(
+    readFileSync(join(import.meta.dirname, '../../i18n/locales/en-US/plugins.ui.json'), 'utf8'),
+) as Dictionary;
+
+let root: Root | undefined;
+let host: HTMLDivElement;
+
+beforeEach(() => {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    host = document.createElement('div');
+    document.body.append(host);
+});
+
+afterEach(() => {
+    act(() => root?.unmount());
+    root = undefined;
+    host.remove();
+    document.body.innerHTML = '';
+});
+
+function render(node: ReactNode) {
+    act(() => {
+        root = createRoot(host);
+        root.render(node);
+    });
+    return document.body;
+}
+
+// A Wednesday in New York, the planner's zone.
+const NOW = Date.UTC(2026, 10, 18, 17);
+const TODAY = plannerTime.dayKey(NOW);
+const YESTERDAY = plannerTime.dayKey(NOW - 86_400_000);
+const event = (id: string, extra: Partial<CalendarEvent> = {}): CalendarEvent => ({
+    id,
+    title: `Post ${id}`,
+    start: NOW,
+    color: '#336699',
+    ...extra,
+});
+const accounts = ['a', 'b', 'c', 'd', 'e'].map((id) => ({
+    id,
+    label: `Account ${id}`,
+    color: '#336699',
+    initial: id.toUpperCase(),
+}));
+
+function Words() {
+    const t = usePluginUiText();
+    return (
+        <p data-testid="words">
+            {[t('account.all'), t('account.extra', { extra: 2 }), t('account.extra', { extra: 1234 })].join('|')}
+        </p>
+    );
+}
+
+function Calendar() {
+    const noop = () => {};
+    return (
+        <>
+            <AgendaList
+                keys={[YESTERDAY, TODAY]}
+                todayKey={TODAY}
+                events={[event('1', { allDay: true })]}
+                variant="colored"
+                time={plannerTime}
+                onPointerDown={noop}
+                onOpen={noop}
+                onCreate={noop}
+            />
+            <MonthGrid
+                anchor={NOW}
+                keys={plannerTime.monthKeys(NOW)}
+                todayKey={TODAY}
+                events={['1', '2', '3', '4', '5'].map((id) => event(id))}
+                variant="colored"
+                time={plannerTime}
+                onPointerDown={noop}
+                onOpen={noop}
+                onCreate={noop}
+            />
+            <MiniMonth anchor={NOW} today={TODAY} marked={new Set()} time={plannerTime} onPick={noop} />
+            <AvatarChoices accounts={accounts} value="a" onChange={noop} />
+            <Words />
+            <EditorShell title="Draft" onClose={noop} editor={<p>Body</p>} />
+        </>
+    );
+}
+
+const said = (page: HTMLElement) => ({
+    add: page.querySelector('[data-day] button')?.textContent,
+    empty: page.querySelector('[data-day] p')?.textContent,
+    allDay: page.querySelector('[data-post] .tabular-nums')?.textContent,
+    // The month view's "N more" button.
+    more: page.querySelector('button.px-1')?.textContent,
+    previous: page.querySelectorAll('button[aria-label]')[0]?.getAttribute('aria-label'),
+    next: page.querySelectorAll('button[aria-label]')[1]?.getAttribute('aria-label'),
+    account: page.querySelector('[role="radiogroup"]')?.getAttribute('aria-label'),
+    words: page.querySelector('[data-testid="words"]')?.textContent,
+    preview: page.querySelector('aside h2')?.textContent,
+});
+
+it('says the en-US words it said before in a plugin frame, which has no i18next instance', () => {
+    // The client's tests have a global en-US instance (setup/en-us-i18n.ts); a plugin's frame has none.
+    const global = getI18n();
+    setI18n(undefined as unknown as typeof global);
+    let page: HTMLElement;
+    try {
+        page = render(<Calendar />);
+    } finally {
+        setI18n(global);
+    }
+    expect(said(page)).toEqual({
+        add: 'Add',
+        empty: 'Nothing scheduled',
+        allDay: 'All day',
+        more: '2 more',
+        previous: 'Previous month',
+        next: 'Next month',
+        account: 'Account',
+        words: 'All|+2|+1,234',
+        preview: 'Preview',
+    });
+});
+
+it("says the workspace's language under its instance (en-XA, the pseudo-locale)", () => {
+    const i18n = createReactI18n({
+        locale: 'en-XA',
+        resources: { 'en-XA': { 'plugins.ui': pseudoDictionary(ENGLISH) } },
+        namespaces: ['plugins.ui'],
+    });
+    const words = said(
+        render(
+            <I18nextProvider i18n={i18n}>
+                <Calendar />
+            </I18nextProvider>,
+        ),
+    );
+    for (const [name, text] of Object.entries(words)) {
+        expect(text, name).toBeTruthy();
+        expect(text, name).not.toMatch(/^(agenda|month|account|editor)\./);
+    }
+    // Every word the English page said is now pseudo-localized.
+    expect(words.add).not.toBe('Add');
+    expect(words.empty).not.toBe('Nothing scheduled');
+    expect(words.allDay).not.toBe('All day');
+    expect(words.more).not.toBe('2 more');
+    expect(words.previous).not.toBe('Previous month');
+    expect(words.next).not.toBe('Next month');
+    expect(words.account).not.toBe('Account');
+    expect(words.words?.split('|')[0]).not.toBe('All');
+    expect(words.preview).not.toBe('Preview');
+});
+
+it('falls back to en-US for a key the reader’s locale lacks, never a raw key', () => {
+    // A test fixture, not a translation: es-419 has one key and lacks the rest.
+    const i18n = createReactI18n({
+        locale: 'es-419',
+        resources: {
+            'es-419': { 'plugins.ui': { editor: { preview: '[es-419 fixture]' } } },
+            'en-US': { 'plugins.ui': ENGLISH },
+        },
+        namespaces: ['plugins.ui'],
+    });
+    const words = said(
+        render(
+            <I18nextProvider i18n={i18n}>
+                <Calendar />
+            </I18nextProvider>,
+        ),
+    );
+    expect(words.preview).toBe('[es-419 fixture]');
+    expect(words.add).toBe('Add');
+    expect(words.allDay).toBe('All day');
+    expect(words.account).toBe('Account');
+});
+
+it('says the en-US words while the workspace has not loaded the namespace yet', () => {
+    const i18n = createReactI18n({ locale: 'en-XA', resources: { 'en-XA': {} }, namespaces: ['common'] });
+    const words = said(
+        render(
+            <I18nextProvider i18n={i18n}>
+                <Calendar />
+            </I18nextProvider>,
+        ),
+    );
+    expect(words.add).toBe('Add');
+    expect(words.preview).toBe('Preview');
+    expect(words.words).toBe('All|+2|+1,234');
+});
+
+it("keeps a caller's own labels over the defaults", () => {
+    const noop = () => {};
+    const page = render(
+        <>
+            <AgendaList
+                keys={[YESTERDAY, TODAY]}
+                todayKey={TODAY}
+                events={[]}
+                variant="colored"
+                time={plannerTime}
+                addLabel="Add post"
+                emptyLabel="No posts"
+                onPointerDown={noop}
+                onOpen={noop}
+                onCreate={noop}
+            />
+            <AvatarChoices accounts={accounts} value="a" onChange={noop} label="Handle" />
+        </>,
+    );
+    expect(said(page)).toMatchObject({ add: 'Add post', empty: 'No posts', account: 'Handle' });
+});
