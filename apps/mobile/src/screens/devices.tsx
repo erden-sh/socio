@@ -60,6 +60,26 @@ async function readList(fetch: AuthedFetch, signal: AbortSignal): Promise<ListSt
     }
 }
 
+/**
+ * Signs another device out, or the account out everywhere: whether the server took it, or null once
+ * `signal` stopped it. Never rejects.
+ */
+async function endNow(
+    fetch: AuthedFetch,
+    ending: Exclude<Ending, { kind: 'this-device' }>,
+    signal: AbortSignal,
+): Promise<boolean | null> {
+    try {
+        const done =
+            ending.kind === 'everywhere'
+                ? await revokeAllSessions(fetch, signal)
+                : await endDevice(fetch, ending.id, ending.erase, signal);
+        return signal.aborted ? null : done.ok;
+    } catch (error) {
+        return error instanceof AbortedError || signal.aborted ? null : false;
+    }
+}
+
 export function DevicesScreen() {
     const say = useSay();
     const scope = useWorkspaceScope();
@@ -105,35 +125,27 @@ export function DevicesScreen() {
         }
         setBusy(true);
         const signal = alive.current.signal;
-        try {
-            if (ending.kind === 'everywhere') {
-                const done = await revokeAllSessions(scope.fetch, signal);
-                if (done.ok) {
-                    // The server has ended this phone's session too: its logout just meets a 401.
-                    await signOut(workspaceId);
-                    return;
-                }
-                setProblem(SESSIONS.failed);
+        const done = await endNow(scope.fetch, ending, signal);
+        if (done === null) {
+            return;
+        }
+        if (ending.kind === 'everywhere') {
+            if (done) {
+                // The server has ended this phone's session too: its logout just meets a 401.
+                await signOut(workspaceId);
                 return;
             }
-            const done = await endDevice(scope.fetch, ending.id, ending.erase, signal);
-            if (signal.aborted) {
-                return;
-            }
-            if (done.ok) {
-                AccessibilityInfo.announceForAccessibility(say(endedLine(ending.label, ending.erase)));
-            } else {
-                setProblem(DEVICES_PAGE.signOutFailed);
-            }
+            setProblem(SESSIONS.failed);
+        } else if (done) {
+            AccessibilityInfo.announceForAccessibility(say(endedLine(ending.label, ending.erase)));
+        } else {
+            setProblem(DEVICES_PAGE.signOutFailed);
+        }
+        if (ending.kind === 'device') {
             await load(signal);
-        } catch (error) {
-            if (!(error instanceof AbortedError)) {
-                setProblem(ending.kind === 'everywhere' ? SESSIONS.failed : DEVICES_PAGE.signOutFailed);
-            }
-        } finally {
-            if (!signal.aborted) {
-                setBusy(false);
-            }
+        }
+        if (!signal.aborted) {
+            setBusy(false);
         }
     };
 
