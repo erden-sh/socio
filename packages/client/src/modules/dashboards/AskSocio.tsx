@@ -2,7 +2,7 @@ import { useContext, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 
 import { useTranslation } from '@socio/i18n/react';
-import type { DataSpaceState, DatasetView, GrantView } from '@socio/shared/data-types';
+import type { DataSpaceState, DatasetView } from '@socio/shared/data-types';
 import { MODULE_IDS } from '@socio/shared/modules';
 
 import { useErrorText } from '../../i18n/error-text';
@@ -33,7 +33,8 @@ export function AskSocio() {
     const socios = workspace.dots.filter((dot) => !dot.archivedAt);
     const [chosenId, setSocioId] = useState<string>();
     const [datasets, setDatasets] = useState<DatasetView[]>([]);
-    const [grants, setGrants] = useState<GrantView[]>([]);
+    // The datasets the chosen socio reaches in the person's chats, by socio id (from the server, as its tools see them).
+    const [reach, setReach] = useState<Record<string, string[]>>({});
     const [giving, setGiving] = useState(false);
     // The socio and dataset access was just given for, to confirm it.
     const [given, setGiven] = useState<string>();
@@ -46,12 +47,7 @@ export function AskSocio() {
     useEffect(() => {
         let live = true;
         api<DataSpaceState>('/data?files=false').then(
-            (state) => {
-                if (live) {
-                    setDatasets(state.datasets);
-                    setGrants(state.grants);
-                }
-            },
+            (state) => live && setDatasets(state.datasets),
             () => {},
         );
         return () => {
@@ -66,12 +62,23 @@ export function AskSocio() {
     const socio =
         socios.find((dot) => dot.id === chosenId) ?? socios.find((dot) => dot.id === homeDot?.id) ?? socios[0];
     const socioId = socio?.id ?? '';
-    // A socio reads a dataset it was given (or its own scratch dataset). Others it has to ask for in the chat.
-    const reaches =
-        !dataset ||
-        !socio ||
-        dataset.scratchForDotId === socio.id ||
-        grants.some((grant) => grant.dotId === socio.id && grant.datasetId === dataset.id);
+
+    useEffect(() => {
+        if (!socioId) {
+            return;
+        }
+        let live = true;
+        api<{ datasets: string[] }>(`/dashboards/socio-datasets/${encodeURIComponent(socioId)}`).then(
+            (answer) => live && setReach((known) => ({ ...known, [socioId]: answer.datasets })),
+            () => {},
+        );
+        return () => {
+            live = false;
+        };
+    }, [socioId]);
+    // Until the server answers, say nothing rather than warn wrongly.
+    const known = socio ? reach[socio.id] : undefined;
+    const reaches = !dataset || !known || known.includes(dataset.id);
     const canGive = dataset?.access === 'owner';
 
     const give = async () => {
@@ -82,8 +89,10 @@ export function AskSocio() {
         setFailed(undefined);
         try {
             await api('/data/grants', 'PUT', { dotId: socio.id, datasetId: dataset.id, access: 'read' });
-            const state = await api<DataSpaceState>('/data?files=false');
-            setGrants(state.grants);
+            const answer = await api<{ datasets: string[] }>(
+                `/dashboards/socio-datasets/${encodeURIComponent(socio.id)}`,
+            );
+            setReach((known) => ({ ...known, [socio.id]: answer.datasets }));
             setGiven(`${socio.id}:${dataset.id}`);
         } catch (e) {
             setFailed(message(e, t('dashboards:ask.give', { socio: socio.name })));

@@ -3975,7 +3975,7 @@ export interface EnglishResources {
             give: 'Give {{socio}} read access';
             giving: 'Giving access…';
             given: '{{socio}} can now read {{dataset}}.';
-            'ask-owner': 'Only the dataset’s owner or an admin can give access. {{socio}} will ask for it in the chat.';
+            'ask-owner': 'Ask the dataset’s owner or an admin to give {{socio}} access, on the Data page.';
             submit: 'Ask a socio';
             advanced: 'Advanced: write the definition';
         };

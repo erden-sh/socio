@@ -64,7 +64,7 @@
     "ask.give": "Button: gives the chosen socio permission to read the chosen dataset. {{socio}} is the socio’s name.",
     "ask.giving": "Button text while the access is being saved.",
     "ask.given": "Confirmation after access was given. {{socio}} is the socio’s name, {{dataset}} the dataset’s name.",
-    "ask.ask-owner": "Shown instead of the button when the person can’t give access themselves; the socio will ask for access in the chat. {{socio}} is the socio’s name.",
+    "ask.ask-owner": "Shown instead of the button when the person can’t give access themselves (the dataset isn’t theirs). {{socio}} is the socio’s name; the Data page is where access is given.",
     "ask.submit": "Main button: opens a new chat with the chosen socio, with the request typed in but not sent.",
     "ask.advanced": "Quiet link that opens the editor where the dashboard is written as a JSON definition, for advanced users.",
     "editor.title-new": "Title of the editor for a new dashboard.",

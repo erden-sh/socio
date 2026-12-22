@@ -86,7 +86,7 @@ async function fixture(flags: Record<string, boolean> = { dashboards: true, 'dat
     }>;
     const call = (name: string, input: Record<string, unknown> = {}) =>
         tools.find((tool) => tool.name === name)!.execute(input);
-    return { platform, tools, call, dataset, dashboards: dashboardsService(context), spaceId: dot.spaceId! };
+    return { platform, tools, call, dataset, dashboards: dashboardsService(context), spaceId: dot.spaceId!, dot };
 }
 
 it('offers the data tools only while the dashboards flag is on, the view tools only with dataset views too, and lists them as a capability', async () => {
@@ -164,4 +164,18 @@ it('reads for the turn’s person only within the socio’s grants and the chat�
         ok: false,
         problems: [{ path: '$.blocks.books.query.source' }],
     });
+});
+
+it('tells New dashboard exactly the datasets the socio lists with its own tools', async () => {
+    const f = await fixture();
+    const granted = await f.dataset('Granted', true);
+    const ungranted = await f.dataset('Ungranted', false);
+    const listed = ((await f.call('list_data_sources')).sources as Array<{ id: string }>).map(({ id }) => id);
+    const told = f.dashboards.socioDatasets('alice', f.dot.id).datasets;
+    expect(told.toSorted()).toEqual(listed.toSorted());
+    expect(told).toContain(granted);
+    expect(told).not.toContain(ungranted);
+    // Bob can't read Alice's dataset, so it's not his socio's to reach in his chats either.
+    expect(f.dashboards.socioDatasets('bob', f.dot.id).datasets).not.toContain(granted);
+    expect(f.dashboards.socioDatasets('alice', 'no-such-socio').datasets).toEqual([]);
 });

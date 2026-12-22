@@ -33,7 +33,8 @@ const shell = {
 let host: HTMLDivElement;
 let root: Root;
 let datasets: Array<{ id: string; name: string; access?: string; scratchForDotId?: string | null }>;
-let grants: Array<{ id: string; dotId: string; datasetId: string | null; access: string }>;
+// What the server says each socio reaches (`GET /api/dashboards/socio-datasets/:dotId`).
+let reach: Record<string, string[]>;
 let puts: unknown[];
 
 beforeEach(() => {
@@ -41,16 +42,20 @@ beforeEach(() => {
     Element.prototype.scrollIntoView ??= () => {};
     Element.prototype.hasPointerCapture ??= () => false;
     datasets = [{ id: 'ds1', name: 'Acme sales', access: 'owner' }];
-    grants = [{ id: 'g1', dotId: 'd-ada', datasetId: 'ds1', access: 'read' }];
+    reach = { 'd-ada': ['ds1'], 'd-bob': [] };
     puts = [];
     vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
         if (String(url).endsWith('/data/grants') && init?.method === 'PUT') {
             const body = JSON.parse(String(init.body)) as { dotId: string; datasetId: string; access: string };
             puts.push(body);
-            grants = [...grants, { id: `g${grants.length + 1}`, ...body }];
+            reach = { ...reach, [body.dotId]: [...(reach[body.dotId] ?? []), body.datasetId] };
             return Response.json({ ok: true });
         }
-        return Response.json({ datasets, grants, usage: {} });
+        const socio = /\/dashboards\/socio-datasets\/([^/?]+)/.exec(String(url));
+        if (socio) {
+            return Response.json({ datasets: reach[decodeURIComponent(socio[1]!)] ?? [] });
+        }
+        return Response.json({ datasets, grants: [], usage: {} });
     });
     host = document.createElement('div');
     document.body.append(host);
@@ -187,20 +192,20 @@ it('falls back to the home socio when the chosen one is archived', async () => {
     await until(() => router.state.location.pathname === '/dots/d-ada/new', 'the new chat');
 });
 
-const reach = () => document.querySelector('[data-slot="dashboard-ask-reach"]');
+const note = () => document.querySelector('[data-slot="dashboard-ask-reach"]');
 
 it("says when the chosen socio can't read the dataset, and gives it read access", async () => {
     open();
     await until(() => !!document.querySelector('[data-slot="dashboard-ask-dataset"]'), 'the dataset picker');
     await pick('dashboard-ask-dataset', 'Acme sales');
     await until(() => text().value === 'Build me a dashboard of Acme sales: ', 'the prefilled text');
-    expect(reach()).toBeNull();
+    expect(note()).toBeNull();
     await pick('dashboard-ask-socio', 'Bob');
-    await until(() => !!reach(), 'the access note');
-    expect(reach()!.textContent).toContain('Bob can’t read Acme sales yet.');
-    const give = [...reach()!.querySelectorAll('button')].find((b) => b.textContent === 'Give Bob read access')!;
+    await until(() => !!note(), 'the access note');
+    expect(note()!.textContent).toContain('Bob can’t read Acme sales yet.');
+    const give = [...note()!.querySelectorAll('button')].find((b) => b.textContent === 'Give Bob read access')!;
     await act(async () => give.click());
-    await until(() => !reach(), 'the note to go');
+    await until(() => !note(), 'the note to go');
     expect(puts).toEqual([{ dotId: 'd-bob', datasetId: 'ds1', access: 'read' }]);
     expect(document.querySelector('[data-slot="dashboard-ask-given"]')!.textContent).toBe(
         'Bob can now read Acme sales.',
@@ -211,12 +216,24 @@ it("says when the chosen socio can't read the dataset, and gives it read access"
 
 it("tells a person who can't give access that the socio will ask", async () => {
     datasets = [{ id: 'ds1', name: 'Acme sales', access: 'read' }];
-    grants = [];
+    reach = { 'd-ada': [], 'd-bob': [] };
     open();
     await until(() => !!document.querySelector('[data-slot="dashboard-ask-dataset"]'), 'the dataset picker');
     await pick('dashboard-ask-dataset', 'Acme sales');
-    await until(() => !!reach(), 'the access note');
-    expect(reach()!.querySelector('button')).toBeNull();
-    expect(reach()!.textContent).toContain('Ada will ask for it in the chat.');
+    await until(() => !!note(), 'the access note');
+    expect(note()!.querySelector('button')).toBeNull();
+    expect(note()!.textContent).toContain('Ask the dataset’s owner or an admin to give Ada access, on the Data page.');
     expect(main().disabled).toBe(false);
+});
+
+it("trusts the server on what a socio reaches, even with no grant of the person's", async () => {
+    // A Space-shared dataset a company socio reaches through its area: the person made no grant.
+    datasets = [{ id: 'ds1', name: 'Acme sales', access: 'read' }];
+    reach = { 'd-ada': ['ds1'], 'd-bob': [] };
+    open();
+    await until(() => !!document.querySelector('[data-slot="dashboard-ask-dataset"]'), 'the dataset picker');
+    await pick('dashboard-ask-dataset', 'Acme sales');
+    await until(() => text().value === 'Build me a dashboard of Acme sales: ', 'the prefilled text');
+    await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+    expect(note()).toBeNull();
 });
