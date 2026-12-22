@@ -6,6 +6,7 @@ import {
     change,
     chartModel,
     formatFigure,
+    type FigureColumn,
     partialDays,
     tileFigure,
     worstStatus,
@@ -85,6 +86,23 @@ describe('figures', () => {
         expect(change(5, 0)?.ratio).toBeNull();
         expect(change(100, 100)?.tone).toBe('flat');
         expect(change(null, 100)).toBeNull();
+    });
+
+    it('keeps huge figures short and exact ones exact', () => {
+        const usd = { kind: 'currency', currency: 'USD' } as const;
+        const cases: [number, FigureColumn | undefined, string][] = [
+            [999_999_999_999_999, undefined, '999,999,999,999,999'],
+            [1e15, undefined, '1000T'],
+            [1.7e308, undefined, '1.7E308'],
+            [-1.7e308, undefined, '-1.7E308'],
+            [1e20, usd, '$1E20'],
+            [1e20, { kind: 'percent' }, '1E22%'],
+        ];
+        for (const [value, column, text] of cases) {
+            const out = formatFigure(value, column);
+            expect(out).toBe(text);
+            expect(out.length).toBeLessThanOrEqual(20);
+        }
     });
 
     it('formats by kind: whole currency over 1,000 and whole amounts, cents otherwise, minor units, short axes', () => {

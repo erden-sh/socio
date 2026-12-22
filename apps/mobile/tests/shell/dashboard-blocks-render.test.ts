@@ -169,6 +169,48 @@ describe('unverified figures, rendered', () => {
         expect(found).toContain('dashboard-chart-by_month-unverified');
     });
 
+    it('says it can’t draw values past the largest number, to sight and to screen readers', () => {
+        const views = dashboardBlocks({ definition, run, failed: null, open: {}, details: {}, now: Date.now() });
+        const view = views.find((view) => view.name === 'by_month')!;
+        if (view.kind !== 'chart' || view.chart === null) {
+            throw new Error('by_month is a chart');
+        }
+        const { model } = view.chart;
+        expect(model.series.length).toBeGreaterThan(1);
+        // Stacked, Number.MAX_VALUE on top of Number.MAX_VALUE adds up to Infinity.
+        const huge: BlockView = {
+            ...view,
+            chart: {
+                ...view.chart,
+                stacked: true,
+                model: {
+                    ...model,
+                    series: model.series.map((series) => ({
+                        ...series,
+                        values: series.values.map(() => Number.MAX_VALUE),
+                    })),
+                },
+            },
+        };
+        const renderer = render(huge);
+        const box = renderer.root.find((node) => node.props.testID === 'dashboard-chart-by_month');
+        expect(box.props.accessibilityLabel).not.toContain('chart.undrawable');
+        act(() => box.props.onLayout({ nativeEvent: { layout: { width: 360 } } }));
+        expect(ids(renderer)).toContain('dashboard-chart-by_month-undrawable');
+        // No chart drawing (the legend's swatches stay), and no path with a non-finite number.
+        expect(renderer.root.findAll((node) => (node.type as unknown) === 'Svg' && node.props.width === 360)).toEqual(
+            [],
+        );
+        for (const path of renderer.root.findAll((node) => (node.type as unknown) === 'Path')) {
+            expect(String(path.props.d)).not.toMatch(/NaN|Infinity/);
+        }
+        const label = String(
+            renderer.root.find((node) => node.props.testID === 'dashboard-chart-by_month').props.accessibilityLabel,
+        );
+        expect(label).toContain(JSON.stringify(view.chart.summary));
+        expect(label).toContain('app.dashboards:chart.undrawable');
+    });
+
     it('draws no mark where nothing is unverified', () => {
         const views = dashboardBlocks({
             definition,

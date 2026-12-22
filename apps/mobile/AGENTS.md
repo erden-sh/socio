@@ -980,8 +980,10 @@ fake server and a real `cache.db` (`node:sqlite`):
   the web) and the reader reads again by itself (`view-stamps.ts`: the server's `Retry-After`, else
   2 s doubling to 30 s), keeping the refusal up meanwhile, until it answers otherwise, a pull or
   another read starts over, or the screen closes the reader. The first page, a later page (`more`)
-  and a board column (`column`) each wait on their own, a column's refusal said over the board, and
-  an answer that comes clears the line. Out of view (another tab, a page pushed over it: the screen
+  and a board column (`column`) each wait on their own, and each holds its own refusal
+  (`ViewReadState.stamps`: `first`, `more`, `columns` by group): a read's answer, or another failure
+  of it, clears only its own slot, and the screen says `shownStamps` (the first page's, then the later
+  pages', then the column's). Only the first page's is the reader's `error`. Out of view (another tab, a page pushed over it: the screen
   stays mounted) the reader is paused (`pause` on blur, `resume` on focus), so nothing is read
   again until it is back. `dataspace.stamps_no_space` is `no-space`:
   `errors.dataspace:stamps_no_space`, never read again by itself (a pull may succeed once an admin

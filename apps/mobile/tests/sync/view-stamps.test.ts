@@ -3,9 +3,17 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { VIEW_STAMP_CODES, type ViewRowsPage, type ViewRowsRequest } from '@socio/shared/dataset-views/contract';
 import { TABLE_FIXTURE } from '@socio/shared/dataset-views/fixtures/index';
 
+import { storedLine } from '../../src/shell/dataset-reads';
 import { firstRequest } from '../../src/shell/dataset-view';
 import { HttpError } from '../../src/sync/errors';
-import { createViewReader, focusReader, type ReaderTimers, type ViewReader } from '../../src/sync/view-reader';
+import {
+    columnSlot,
+    createViewReader,
+    focusReader,
+    type ReaderTimers,
+    shownStamps,
+    type ViewReader,
+} from '../../src/sync/view-reader';
 import {
     readErrorOf,
     retryAfterSeconds,
@@ -174,6 +182,8 @@ function stampingSource(refusals: ViewSourceError[]) {
 }
 
 const readers: ViewReader[] = [];
+/** The stamp refusal the screen would say now (`shownStamps`). */
+const shown = (made: ViewReader) => shownStamps(made.state());
 afterEach(() => {
     for (const made of readers.splice(0)) {
         made.close();
@@ -323,14 +333,16 @@ describe('a later page whose stamps are being prepared', () => {
             refusal(VIEW_STAMP_CODES.preparing, { ...PARAMS, percent: 60 }),
         ]);
         await made.more();
-        expect(made.state()).toMatchObject({ more: 'failed', error: { kind: 'preparing' } });
-        expect(stampWaitOf(made.state().error)).toEqual({ state: 'preparing', percent: 30 });
+        expect(made.state()).toMatchObject({ more: 'failed', error: null });
+        expect(shown(made)).toMatchObject({ kind: 'preparing' });
+        expect(stampWaitOf(shown(made))).toEqual({ state: 'preparing', percent: 30 });
         expect(hand.live().map((w) => w.ms)).toEqual([2000]);
         await hand.fire();
-        expect(stampWaitOf(made.state().error)).toEqual({ state: 'preparing', percent: 60 });
+        expect(stampWaitOf(shown(made))).toEqual({ state: 'preparing', percent: 60 });
         expect(hand.live().map((w) => w.ms)).toEqual([4000]);
         await hand.fire();
         expect(made.state()).toMatchObject({ more: 'idle', error: null });
+        expect(shown(made)).toBeNull();
         expect(made.state().page?.rows).toHaveLength(FIRST.rows.length + LATER.rows.length);
         expect(server.requests.slice(1).map((r) => r.cursor)).toEqual(['c.1', 'c.1', 'c.1']);
         expect(hand.live()).toEqual([]);
@@ -342,6 +354,7 @@ describe('a later page whose stamps are being prepared', () => {
         expect(hand.live()).toHaveLength(1);
         await made.more();
         expect(made.state()).toMatchObject({ more: 'idle', error: null });
+        expect(shown(made)).toBeNull();
         // The wait the manual read replaced reads nothing.
         expect(hand.live()).toEqual([]);
     });
@@ -349,10 +362,12 @@ describe('a later page whose stamps are being prepared', () => {
     it('says the disk is short of space and never reads it again by itself', async () => {
         const { hand, made } = await opened([refusal(VIEW_STAMP_CODES.noSpace, PARAMS)]);
         await made.more();
-        expect(made.state()).toMatchObject({ more: 'failed', error: { kind: 'no-space' } });
+        expect(made.state()).toMatchObject({ more: 'failed', error: null });
+        expect(shown(made)).toMatchObject({ kind: 'no-space' });
         expect(hand.waits).toEqual([]);
         await made.more();
         expect(made.state()).toMatchObject({ more: 'idle', error: null });
+        expect(shown(made)).toBeNull();
     });
 });
 
@@ -362,12 +377,14 @@ describe('a board column whose stamps are being prepared', () => {
         await made.column('opt_a');
         expect(made.state()).toMatchObject({
             columnRead: { key: 'opt_a', state: 'failed' },
-            error: { kind: 'preparing' },
+            error: null,
         });
-        expect(stampWaitOf(made.state().error)).toEqual({ state: 'preparing', percent: 30 });
+        expect(shown(made)).toMatchObject({ kind: 'preparing' });
+        expect(stampWaitOf(shown(made))).toEqual({ state: 'preparing', percent: 30 });
         expect(hand.live().map((w) => w.ms)).toEqual([2000]);
         await hand.fire();
         expect(made.state()).toMatchObject({ columnRead: null, error: null, column: { key: 'opt_a' } });
+        expect(shown(made)).toBeNull();
         expect(server.requests.slice(1).map((r) => r.group)).toEqual(['opt_a', 'opt_a']);
         expect(hand.live()).toEqual([]);
     });
@@ -379,6 +396,7 @@ describe('a board column whose stamps are being prepared', () => {
         await made.column('opt_b');
         expect(hand.live()).toEqual([]);
         expect(made.state()).toMatchObject({ columnRead: null, error: null, column: { key: 'opt_b' } });
+        expect(shown(made)).toBeNull();
     });
 
     it('drops the progress when the column’s read again fails otherwise', async () => {
@@ -387,9 +405,10 @@ describe('a board column whose stamps are being prepared', () => {
             new ViewSourceError('offline', 'Network request failed'),
         ]);
         await made.column('opt_a');
-        expect(made.state().error).toMatchObject({ kind: 'preparing' });
+        expect(shown(made)).toMatchObject({ kind: 'preparing' });
         await hand.fire();
         expect(made.state()).toMatchObject({ columnRead: { key: 'opt_a', state: 'failed' }, error: null });
+        expect(shown(made)).toBeNull();
         expect(hand.live()).toEqual([]);
     });
 
@@ -399,9 +418,10 @@ describe('a board column whose stamps are being prepared', () => {
             new ViewSourceError('failed', 'server text', 500),
         ]);
         await made.column('opt_a');
-        expect(made.state().error).toMatchObject({ kind: 'no-space' });
+        expect(shown(made)).toMatchObject({ kind: 'no-space' });
         await made.column('opt_a');
         expect(made.state()).toMatchObject({ columnRead: { key: 'opt_a', state: 'failed' }, error: null });
+        expect(shown(made)).toBeNull();
     });
 
     it('keeps a later page’s stamp line when a column fails otherwise', async () => {
@@ -411,10 +431,10 @@ describe('a board column whose stamps are being prepared', () => {
         await made.open();
         server.refusals.push(refusal(VIEW_STAMP_CODES.noSpace, PARAMS));
         await made.more();
-        expect(made.state().error).toMatchObject({ kind: 'no-space' });
+        expect(shown(made)).toMatchObject({ kind: 'no-space' });
         server.refusals.push(new ViewSourceError('offline', 'Network request failed'));
         await made.column('opt_a');
-        expect(made.state().error).toMatchObject({ kind: 'no-space' });
+        expect(shown(made)).toMatchObject({ kind: 'no-space' });
     });
 
     it('says the disk is short of space over the board and never reads it again by itself', async () => {
@@ -422,10 +442,71 @@ describe('a board column whose stamps are being prepared', () => {
         await made.column('opt_a');
         expect(made.state()).toMatchObject({
             columnRead: { key: 'opt_a', state: 'failed' },
-            error: { kind: 'no-space' },
+            error: null,
         });
-        expect(stampWaitOf(made.state().error)).toEqual({ state: 'no-space', percent: 30 });
+        expect(shown(made)).toMatchObject({ kind: 'no-space' });
+        expect(stampWaitOf(shown(made))).toEqual({ state: 'no-space', percent: 30 });
         expect(hand.waits).toEqual([]);
+    });
+});
+
+describe('each read’s stamp line is its own', () => {
+    /** A view read, then refreshed into `stamps_no_space`: the page read before stays, as a copy. */
+    async function refusedRefresh() {
+        const { hand, server, made } = await opened([refusal(VIEW_STAMP_CODES.noSpace, PARAMS)]);
+        await made.open();
+        expect(made.state()).toMatchObject({ from: 'stored', error: { kind: 'no-space' } });
+        expect(storedLine(made.state(), 'UTC')).toMatch(/^Showing this view as of /);
+        return { hand, server, made };
+    }
+
+    it('keeps the first page’s low-disk line and the copy’s time when a later page comes', async () => {
+        const { hand, made } = await refusedRefresh();
+        await made.more();
+        expect(made.state()).toMatchObject({ more: 'idle', from: 'stored', error: { kind: 'no-space' } });
+        expect(made.state().page?.rows).toHaveLength(FIRST.rows.length + LATER.rows.length);
+        expect(stampWaitOf(shown(made))).toEqual({ state: 'no-space', percent: 30 });
+        expect(storedLine(made.state(), 'UTC')).toMatch(/^Showing this view as of /);
+        expect(hand.waits).toEqual([]);
+    });
+
+    it('keeps the first page’s low-disk line and the copy’s time when a column comes', async () => {
+        const { made } = await refusedRefresh();
+        await made.column('opt_a');
+        expect(made.state()).toMatchObject({ columnRead: null, column: { key: 'opt_a' }, error: { kind: 'no-space' } });
+        expect(stampWaitOf(shown(made))).toEqual({ state: 'no-space', percent: 30 });
+        expect(storedLine(made.state(), 'UTC')).toMatch(/^Showing this view as of /);
+    });
+
+    it('says the first page’s refusal over a later page’s, then the later page’s once the view reads', async () => {
+        const { made, server } = await opened([refusal(VIEW_STAMP_CODES.preparing, { ...PARAMS, percent: 70 })]);
+        await made.more();
+        expect(stampWaitOf(shown(made))).toEqual({ state: 'preparing', percent: 70 });
+        // A column refused too: the later page's line still leads.
+        server.refusals.push(refusal(VIEW_STAMP_CODES.noSpace, PARAMS));
+        await made.column('opt_a');
+        expect(made.state().stamps).toMatchObject({
+            first: null,
+            more: { kind: 'preparing' },
+            columns: { [columnSlot('opt_a')]: { kind: 'no-space' } },
+        });
+        expect(stampWaitOf(shown(made))).toEqual({ state: 'preparing', percent: 70 });
+        // The later page comes: the column's line is the one left.
+        await made.more();
+        expect(stampWaitOf(shown(made))).toEqual({ state: 'no-space', percent: 30 });
+        // A pull reads the view afresh: the pages and columns read before go, their lines with them.
+        await made.reload();
+        expect(made.state().stamps).toEqual({ first: null, more: null, columns: {} });
+        expect(shown(made)).toBeNull();
+    });
+
+    it('drops another column’s line when a column is read', async () => {
+        const { made } = await opened([refusal(VIEW_STAMP_CODES.noSpace, PARAMS)]);
+        await made.column('opt_a');
+        expect(shown(made)).toMatchObject({ kind: 'no-space' });
+        await made.column(null);
+        expect(made.state().stamps.columns).toEqual({});
+        expect(shown(made)).toBeNull();
     });
 });
 
