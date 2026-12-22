@@ -4435,6 +4435,9 @@ export interface EnglishResources {
             'save-shared': 'Save for everyone';
             save: 'Save';
             reset: 'Reset';
+            unsaved: 'Your latest change isn’t saved yet. It is kept here: try again, or discard it to show the saved copy.';
+            retry: 'Try again';
+            discard: 'Discard my change';
         };
         'save-as': {
             title: 'Save as new view';
