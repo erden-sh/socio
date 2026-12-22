@@ -243,3 +243,9 @@ icons). Put your text in `children`. For an X-style body, use the
 Plugins page (`packages/client/src/modules/plugins/PluginsPage.tsx`) keeps search,
 install, enable, and scale, and passes icons and actions into these
 cards. A plugin can use the same cards for its own catalog-style list.
+
+The cards' own words (`AppCard`'s Installed, Not installed and Details,
+`AppDetail`'s Back, Manage, Install, Screenshots and Permissions) are
+English unless you pass `labels` (`AppCardLabels`, `AppDetailLabels`).
+The host page passes its own, in the reader's language. `ScreenshotFrame`,
+`InstalledCard` and `CatalogEmpty` show only the text you give them.
