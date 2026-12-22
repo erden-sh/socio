@@ -200,8 +200,13 @@ it('falls back to en-US for a key the reader’s locale lacks, never a raw key',
     expect(words.account).toBe('Account');
 });
 
-it('says the en-US words while the workspace has not loaded the namespace yet', () => {
-    const i18n = createReactI18n({ locale: 'en-XA', resources: { 'en-XA': {} }, namespaces: ['common'] });
+it('says the en-US words under an instance without plugins.ui, such as a plugin page’s own', () => {
+    // Inline resources and no backend: i18next calls it ready, yet it has none of these words.
+    const i18n = createReactI18n({
+        locale: 'en-US',
+        resources: { 'en-US': { planner: { title: 'Planner' } } },
+        namespaces: ['planner'],
+    });
     const words = said(
         render(
             <I18nextProvider i18n={i18n}>

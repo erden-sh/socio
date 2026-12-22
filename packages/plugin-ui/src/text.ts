@@ -39,6 +39,10 @@ function englishOnly() {
 export function usePluginUiText(): PluginUiT {
     const context = useContext(I18nContext);
     const host = context?.i18n ?? getI18n();
-    const { t, ready } = useTranslation(PLUGIN_UI_NAMESPACE, host ? undefined : { i18n: englishOnly() });
-    return ready ? t : (englishOnly().getFixedT(SOURCE_LOCALE, PLUGIN_UI_NAMESPACE) as PluginUiT);
+    const { t, i18n, ready } = useTranslation(PLUGIN_UI_NAMESPACE, host ? undefined : { i18n: englishOnly() });
+    // An instance with inline resources and no backend (a plugin page's
+    // own, with only its namespaces) counts as ready without this one:
+    // its words must be in for one of the languages it reads.
+    const has = (i18n.languages ?? []).some((lng) => i18n.hasResourceBundle(lng, PLUGIN_UI_NAMESPACE));
+    return ready && has ? t : (englishOnly().getFixedT(SOURCE_LOCALE, PLUGIN_UI_NAMESPACE) as PluginUiT);
 }
