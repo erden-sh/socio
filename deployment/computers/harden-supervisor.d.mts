@@ -6,3 +6,4 @@ export function hardenSupervisorNames(source: string): string;
 export function hardenSupervisorDocker(source: string): string;
 export function hardenSupervisorRoutes(source: string): string;
 export function hardenSupervisorSandboxes(source: string): string;
+export function hardenSupervisorImage(source: string): string;
