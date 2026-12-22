@@ -340,13 +340,17 @@ export function datasetScreen(item: SpaceDatasetItem, spaceName: string | null |
  * What a dataset's screen draws (F8): nothing while its place is being found or its list's first
  * answer is pending (no "isn't here" flash); the chosen list's item, else the item the server's
  * dataset read gave (`via: 'network'`: its owner reads it even when its Space's list refuses
- * them); for a held place whose list no longer has it, `relocate` (ask the server once); else
+ * them); for a held place whose list no longer has it, `relocate` (ask the server once); for a
+ * place found by link whose list then dropped it, or whose Space left the workspace (`gone`),
+ * `revalidate`: nothing drawn, the server's dataset read asked again, so a deleted one says
+ * "isn't here", a moved one moves, and the server's copy shows only once it answers again; else
  * "isn't here", the same for a dataset that is gone and one the person may not read.
  */
 export type DatasetShown =
     | { readonly show: 'wait' }
     | { readonly show: 'item'; readonly item: SpaceDatasetItem; readonly from: 'list' | 'detail' }
     | { readonly show: 'relocate' }
+    | { readonly show: 'revalidate' }
     | { readonly show: 'missing' };
 
 export function datasetShown(input: {
@@ -356,13 +360,18 @@ export function datasetShown(input: {
     readonly listed: SpaceDatasetItem | undefined;
     /** Whether the chosen list's first pull has answered (or failed) since it was chosen. */
     readonly settled: boolean;
+    /** Since `place` was found, the list dropped the dataset it held, or its Space left the workspace. */
+    readonly gone?: boolean;
 }): DatasetShown {
-    const { place, listed, settled } = input;
+    const { place, listed, settled, gone = false } = input;
     if (place === null) {
         return { show: 'wait' };
     }
     if (place.where === 'missing' || place.where === 'unknown') {
         return { show: 'missing' };
+    }
+    if (gone && place.where !== 'route') {
+        return { show: 'revalidate' };
     }
     if (listed !== undefined) {
         return { show: 'item', item: listed, from: 'list' };

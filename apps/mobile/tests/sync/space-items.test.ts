@@ -359,7 +359,7 @@ describe('finding a dataset a link names without its Space (F8)', () => {
  * its place (`locateDataset`), choose that list, draw what `datasetShown` says while the list's first
  * pull is out and after it answers, and ask the server once more when it says `relocate`.
  */
-describe('the dataset screen’s link with no Space (F8)', () => {
+describe('the dataset screen’s decisions over a real store (F8; the screen itself: tests/shell/dataset-render.test.ts)', () => {
     async function screen(s: Awaited<ReturnType<typeof setup>>, store: PagesStore) {
         const steps: string[] = [];
         const locate = (network: boolean) =>

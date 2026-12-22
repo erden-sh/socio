@@ -110,6 +110,7 @@ function Dataset({ datasetId, spaceId }: { datasetId: string; spaceId: string | 
                     ? undefined
                     : () => setAsk((last) => (last.network ? last : { n: last.n + 1, network: true }))
             }
+            onRevalidate={() => setAsk((last) => ({ n: last.n + 1, network: true }))}
             onRefresh={() => setAsk((last) => ({ n: last.n + 1, network: true }))}
         />
     );
@@ -133,10 +134,12 @@ function DatasetIn(props: {
     place: DatasetPlaceFound | typeof ROUTE | null;
     /** Ask the server where it is (a held place whose list no longer has it); absent once asked. */
     onRelocate?: () => void;
+    /** Ask the server again: the list dropped it, or its Space left (once per disappearance). */
+    onRevalidate?: () => void;
     /** Pull to refresh asks where it is again. */
     onRefresh?: () => void;
 }) {
-    const { datasetId, spaceId, place, onRelocate, onRefresh } = props;
+    const { datasetId, spaceId, place, onRelocate, onRevalidate, onRefresh } = props;
     const scope = useWorkspaceScope();
     const collections = useCollections();
     const { data: shell } = useLiveQuery({ query: shellQuery(collections) });
@@ -165,23 +168,45 @@ function DatasetIn(props: {
     const listed = items.find((item) => item.id === datasetId && item.kind === 'dataset') as
         | SpaceDatasetItem
         | undefined;
+    const named = spaceId === null ? null : (spaces.find((space) => space.id === spaceId)?.name ?? null);
+    // A disappearance: the list held the dataset and an answer dropped it, or the Space the phone
+    // listed left the workspace. It marks the place it happened under (`goneAt`); the next place
+    // found (the server asked again) clears it, so each disappearance asks once.
+    const present = { listed: listed !== undefined, space: named !== null };
+    const [last, setLast] = useState(present);
+    const [goneAt, setGoneAt] = useState<typeof place>(null);
+    if (last.listed !== present.listed || last.space !== present.space) {
+        setLast(present);
+        if ((last.listed && !present.listed) || (last.space && !present.space)) {
+            setGoneAt(place);
+        }
+    }
     const settled = pulled || !on;
-    const shown = datasetShown({ place, listed, settled });
+    const shown = datasetShown({ place, listed, settled, gone: goneAt !== null && goneAt === place });
     const relocating = shown.show === 'relocate' && onRelocate !== undefined;
     useEffect(() => {
         if (relocating) {
             onRelocate?.();
         }
     }, [relocating, onRelocate]);
-    const named = spaceId === null ? null : (spaces.find((space) => space.id === spaceId)?.name ?? null);
-    // The server's copy in a Space the phone doesn't name: a Space it can't open once its list has
-    // answered without it (its owner, who lost the Space); until then nothing, not a wrong place.
-    const fromDetail = shown.show === 'item' && shown.from === 'detail';
-    const hidden = fromDetail && spaceId !== null && named === null;
+    const revalidating = shown.show === 'revalidate' && onRevalidate !== undefined;
+    const [askedFor, setAskedFor] = useState<typeof place>(null);
+    useEffect(() => {
+        if (revalidating && askedFor !== goneAt) {
+            setAskedFor(goneAt);
+            onRevalidate?.();
+        }
+    }, [revalidating, askedFor, goneAt, onRevalidate]);
+    // A Space the phone doesn't name: one it can't open (its owner, who lost the Space, sees the
+    // server's copy), said once its list has answered; until then nothing, not a wrong place.
+    const hidden = shown.show === 'item' && spaceId !== null && named === null;
     const found = shown.show === 'item' && !(hidden && !settled) ? shown.item : undefined;
     const spaceName = hidden ? ({ hidden: true } as const) : named;
     const view = found === undefined ? null : datasetScreen(found, spaceName);
-    const missing = shown.show === 'missing' || (shown.show === 'relocate' && !relocating);
+    const missing =
+        shown.show === 'missing' ||
+        (shown.show === 'relocate' && !relocating) ||
+        (shown.show === 'revalidate' && !revalidating);
     useFirstFrameWithData('Dataset', view !== null);
     const [source] = useState(() => createLiveViewSource({ fetch: scope.fetch, signal: scope.signal }));
     const [reload, setReload] = useState(0);
