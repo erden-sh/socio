@@ -299,6 +299,7 @@
     "user_space_full": "A change would make the person’s data space larger than its quota. Seen in Data and by socios. {{max}}: the quota in megabytes.",
     "user_too_many_datasets": "A socio tried to create a dataset past the person’s limit. Seen by socios. {{max}}: the most datasets allowed.",
     "view_draft_exists": "Dataset views: a connected agent or a socio tried to write the person's draft of a shared view while the person already had one. It must read that draft and send its time (updatedAt) to replace it, so a person's unsaved draft is never overwritten by surprise. Usually read by the agent.",
+    "view_draft_limit": "Dataset views: a connected agent or a socio tried to make a new view, or a new draft of a view, for a person who already has the most agent-made ones allowed. It must delete some first. Usually read by the agent. {{max}}: the most agent-made views and drafts a person may have.",
     "view_drafts_only": "Dataset views: a connected agent or a socio tried to save a view for everyone, or to change who sees one. Agents make personal views or change the person's draft, which the person saves for everyone. Usually read by the agent.",
     "view_rate_limited": "A person’s dataset views on pages asked for data too often. Seen on a page’s dataset view. {{max}}: the queries allowed a minute.",
     "view_row_too_large": "An app asked for one row of a dataset by its key, and that row is larger than the server sends at once. Seen by apps keeping a dataset view offline. Keep Data as the app's page is named.",

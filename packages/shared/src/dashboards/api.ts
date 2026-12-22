@@ -67,7 +67,20 @@ export const DASHBOARD_AGENT_CODES = {
      * dashboard stays as it is; make a draft copy of it instead.
      */
     draftsOnly: 'dashboards.drafts_only',
+    /**
+     * 429: the person already has the most drafts agents and socios may
+     * keep for them (`AGENT_DRAFT_LIMITS.dashboards`); delete or publish
+     * some first. `max` names the limit.
+     */
+    draftLimit: 'dashboards.draft_limit',
 } as const;
+
+/**
+ * The most drafts agents and socios may hold for one person at a time:
+ * dashboards, and dataset views (the views they made plus the drafts they
+ * wrote of existing ones). A person's own drafts have no limit.
+ */
+export const AGENT_DRAFT_LIMITS = { dashboards: 50, views: 50 } as const;
 export type DashboardAgentCode = (typeof DASHBOARD_AGENT_CODES)[keyof typeof DASHBOARD_AGENT_CODES];
 
 /** A refused request: `error` in the reader's words, `code` from `DASHBOARD_ROUTE_CODES`. */

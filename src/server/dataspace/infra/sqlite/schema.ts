@@ -250,6 +250,7 @@ export const dataViews = sqliteTable('data_views', {
     deletedAt: ms(),
     deletedBy: str(),
     deletedWith: str(),
+    createdVia: str(),
 });
 
 /** A person's draft of a view (CB-451), `default` included. */
@@ -263,6 +264,7 @@ export const dataViewDrafts = sqliteTable(
         definition: json<ViewDefinition>().notNull(),
         baseVersion: int().notNull(),
         updatedAt: ms().notNull(),
+        via: str(),
     },
     (table) => [primaryKey({ columns: [table.datasetId, table.tableName, table.viewId, table.userId] })],
 );

@@ -41,6 +41,7 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 
 import { DataError } from '@socio/foundation/dataspace/data-error';
+import { AGENT_DRAFT_LIMITS } from '@socio/shared/dashboards/api';
 import type { CellValue, ColumnInfo, QueryResult, TableInfo } from '@socio/shared/data-types';
 import { baseColumnType, NUMBER_KINDS, type FieldKind, type FieldSetting } from '@socio/shared/dataset-query/kinds';
 import type { SpecResult } from '@socio/shared/dataset-query/result';
@@ -232,6 +233,14 @@ const under = (prefix: string, problems: SpecProblem[]) =>
 const notFound = () => new DataError('View not found.', 404, 'dataspace.view_not_found');
 const datasetNotFound = () => new DataError('Dataset not found.', 404, 'dataspace.dataset_not_found');
 /** An agent's or a socio's shared save (decision 9): it saves for the person only. */
+/** An agent's or a socio's new view or draft past what it may hold for the person. */
+const draftLimitRefusal = () =>
+    new DataError(
+        `You already have ${AGENT_DRAFT_LIMITS.views} views and drafts of views made by agents. Delete some views or drafts first, then try again.`,
+        429,
+        'dataspace.view_draft_limit',
+        { max: AGENT_DRAFT_LIMITS.views },
+    );
 const draftsOnlyRefusal = () =>
     new DataError(
         'Agents save views only for the person they act for: make a personal view, or change the person’s draft of this view.',
@@ -1235,8 +1244,16 @@ export class TableViews {
             definition,
             baseVersion: parsed.data.baseVersion,
             updatedAt: Math.max(this.now(), (before?.updatedAt ?? 0) + 1),
+            via: writerVia(writer),
         };
-        this.repo.saveDraftNow(draft);
+        // Replacing an agent's own draft adds none; a new one, or the person's, counts (one transaction).
+        if (draftsOnly(writer)) {
+            if (!this.repo.saveDraftCappedNow(draft, AGENT_DRAFT_LIMITS.views)) {
+                throw draftLimitRefusal();
+            }
+        } else {
+            this.repo.saveDraftNow(draft);
+        }
         // A person's own draft isn't audited; one an agent or a socio writes for them names it.
         if (draftsOnly(writer)) {
             this.sources.audit(
@@ -1284,7 +1301,7 @@ export class TableViews {
             throw this.readOnly(t);
         }
         const at = this.now();
-        this.repo.insertNow({
+        const stored: StoredView = {
             id,
             datasetId: t.dataset.id,
             tableName: t.table.name,
@@ -1295,7 +1312,15 @@ export class TableViews {
             updatedBy: userId,
             createdAt: at,
             updatedAt: at,
-        });
+            createdVia: writerVia(writer),
+        };
+        if (draftsOnly(writer)) {
+            if (!this.repo.insertCappedNow(stored, AGENT_DRAFT_LIMITS.views)) {
+                throw draftLimitRefusal();
+            }
+        } else {
+            this.repo.insertNow(stored);
+        }
         if (parsed.data.fromDraft) {
             this.repo.deleteDraftNow(t.dataset.id, t.table.name, parsed.data.fromDraft, userId);
         }
