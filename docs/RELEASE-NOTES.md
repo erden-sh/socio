@@ -33,6 +33,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 - **Socios can read the help docs.** A socio now has the help articles (a new Help docs capability: `list_docs`, `search_docs`, `read_docs`, filtered by the role of the person it acts for), so it can build dashboards and views from a request and answer how-to questions. Its dashboard and view tools point to the format reference, and a refusal says what was expected at each path instead of "Invalid input" (CB-452)
 - Huge dashboard tile values now show in short form instead of every digit (CB-452)
+- A socio that sees only its scratch dataset is told how other datasets reach it (the person's grant or approval, an admin's grant for a plugin's dataset), and that sources are named by id. A socio's SQL query on an analytical table now points it to query specs instead of a route it can't use, and connected agents' `preview_query` no longer lists a `limit` key (CB-645, CB-652, CB-403)
 
 ## v0.70.0 (2026-12-22)
 

@@ -117,6 +117,22 @@ it('has no data tools without data:read', async () => {
     expect((await client.listTools()).tools.map((t) => t.name)).not.toContain('list_data_sources');
 });
 
+it('describes query specs without a limit key and names sources by id (CB-403)', async () => {
+    const { client, call } = await fixture();
+    const tools = (await client.listTools()).tools;
+    const preview = tools.find((t) => t.name === 'preview_query')!;
+    const spec = (preview.inputSchema.properties as Record<string, { description?: string }>).spec!;
+    expect(spec.description).toMatch(/windows, sort, totals\. No limit: for a top N, sort a measure desc/);
+    expect(spec.description).not.toMatch(/sort, limit/);
+    for (const name of ['describe_source', 'preview_query']) {
+        expect(tools.find((t) => t.name === name)!.description).toMatch(
+            /dataset ids from list_data_sources, not names/,
+        );
+    }
+    // A connected agent reads as the person: no socio hint.
+    expect((await call('list_data_sources')).value).not.toHaveProperty('hint');
+});
+
 it('lists, describes and previews the person’s datasets, and never another person’s', async () => {
     const f = await fixture();
     const mine = await f.dataset('alice', 'Acme sales', [

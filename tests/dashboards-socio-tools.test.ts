@@ -165,3 +165,25 @@ it('reads for the turn’s person only within the socio’s grants and the chat�
         problems: [{ path: '$.blocks.books.query.source' }],
     });
 });
+
+it('tells a socio with only its scratch dataset how others reach it, and names sources by id (CB-645)', async () => {
+    const f = await fixture();
+    const alone = await f.call('list_data_sources');
+    expect((alone.sources as Array<{ owner: string }>).every((s) => s.owner === 'socio')).toBe(true);
+    expect(alone.hint).toMatch(/grants it to you/);
+    expect(alone.hint).toMatch(/data_request_access/);
+    expect(alone.hint).toMatch(/plugin’s dataset .* needs an admin’s grant/);
+    expect(alone.hint).toMatch(/by its id from this list, not its name/);
+
+    const granted = await f.dataset('Acme sales', true);
+    const listed = await f.call('list_data_sources');
+    expect((listed.sources as Array<{ id: string }>).map((s) => s.id)).toContain(granted);
+    expect(listed).not.toHaveProperty('hint');
+    // A name is not a source: only the id from the list.
+    expect(await f.call('describe_source', { source: 'Acme sales' })).toMatchObject({ outcome: 'not_found' });
+    for (const name of ['describe_source', 'preview_query']) {
+        expect(f.tools.find((tool) => tool.name === name)).toMatchObject({
+            description: expect.stringContaining('dataset ids from list_data_sources, not names'),
+        });
+    }
+});

@@ -1227,6 +1227,21 @@ describe('analytical tables (CB-369 Phase 1)', () => {
             sql: 'SELECT count(*) AS n FROM occupancy',
         });
         expect(page.body.rows).toEqual([[31]]);
+        // The admin's own SQL query is pointed at that route; a socio granted the
+        // dataset, which can't use it, is pointed at query specs instead (CB-652).
+        await expect(
+            f.platform.data.query({ kind: 'user', userId: 'alice' }, id, 'SELECT * FROM occupancy'),
+        ).rejects.toMatchObject({ code: 'dataspace.query_analytical_table' });
+        const dot = f.workspace.dots()[0]!;
+        expect((await admin('/data/grants', 'PUT', { dotId: dot.id, datasetId: id, access: 'read' })).status).toBe(200);
+        const refused = f.platform.data.query(
+            { kind: 'dot', userId: 'alice', dotId: dot.id },
+            id,
+            'SELECT * FROM occupancy',
+        );
+        await expect(refused).rejects.toMatchObject({ status: 400, code: 'dataspace.query_analytical_table_spec' });
+        await expect(refused).rejects.toThrow(/preview_query/);
+        await expect(refused).rejects.not.toThrow(/analytics\/query/);
         const detail = await admin(`/data/datasets/${id}`);
         expect((detail.body.dataset as { analyticalBytes: number }).analyticalBytes).toBeGreaterThan(0);
         const actions = f.workspace.db

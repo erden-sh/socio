@@ -215,6 +215,7 @@
     "plugin_token_no_files": "A plugin used its data token on the data space’s files, which it can’t reach. Seen by plugin developers and socios.",
     "plugin_writes_dataset": "Someone other than the plugin that writes a dataset tried to change it. Seen in Data and by socios. {{plugin}}: the plugin’s name; {{dataset}}: the dataset’s name. “Space” is a product term.",
     "query_analytical_table": "A regular query named an analytical table. Seen by socios and developers. {{table}}: the table’s name. Keep the route and DuckDB SQL as they are.",
+    "query_analytical_table_spec": "A socio's (or its job's or app's) SQL query named an analytical table, which only plugins and admins query with SQL. Seen by socios. {{table}}: the table’s name. Keep preview_query as it is.",
     "query_busy": "Too many data queries were already waiting, so this one was refused at once. Seen in views, dashboards and by socios; trying again shortly works.",
     "query_canceled": "A query was stopped because the request that asked for it was abandoned (the page was closed or moved on). Rarely seen.",
     "query_crashed": "The process running a data query stopped, maybe out of memory. Seen by socios and in the Data query panel.",
