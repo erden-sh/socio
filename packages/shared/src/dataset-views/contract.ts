@@ -108,6 +108,18 @@ export const VIEW_READ_CODES = {
     /** 504: the read ran longer than the data space's query time limit; `params.seconds`. */
     queryTimeout: 'dataspace.query_timeout',
 } as const;
+/**
+ * 503s a read answers while the dataset's row stamps are built in the
+ * background (once, after an upgrade). Apart from `VIEW_READ_CODES` so a
+ * client that maps every read code needn't change to build against this:
+ * it reads any other 503 as a failed read, and retries it.
+ * `preparing` carries `params.done`, `params.total` and `params.percent`
+ * (0 to 99): read again shortly. `noSpace`: the server's disk can't hold the stamps.
+ */
+export const VIEW_STAMP_CODES = {
+    preparing: 'dataspace.stamps_preparing',
+    noSpace: 'dataspace.stamps_no_space',
+} as const;
 export type ViewReadCode = (typeof VIEW_READ_CODES)[keyof typeof VIEW_READ_CODES];
 
 // Field display ----------------------------------------------------------------

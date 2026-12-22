@@ -24,6 +24,7 @@
     "skipped": "Parts of this view no longer fit the table and are skipped:",
     "list-failed": "Could not load this table’s views.",
     "view-failed": "Could not open the view.",
+    "preparing": "Getting this dataset ready for views ({{percent, number}}% done). This only happens once and can take a while for a large dataset.",
     "rows-failed": "Could not load the rows.",
     "draft-failed": "Could not keep your change.",
     "reset-failed": "Could not reset the view.",

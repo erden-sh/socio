@@ -26,8 +26,13 @@
  *
  * Installed lazily, per file, in the transaction of its first write (or
  * of the first changes read, which makes one), like row history: no boot
- * step opens every dataset file. Every live row of a keyed table is
- * backfilled with the sequence's first value.
+ * step opens every dataset file. The install only makes the tables and
+ * triggers (and lists the keyed tables in `_stamp_backfill`); every live
+ * row of a keyed table is then backfilled with the sequence's first value
+ * in small batches, off the request path (`backfillBatch`), and a read of
+ * stamps waits until none is listed (`stampBackfillPending`). A write
+ * meanwhile stamps its own rows through the triggers, and the backfill
+ * never overwrites a stamp.
  */
 import { randomBytes } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
@@ -47,6 +52,8 @@ import {
 export const STAMPS_VERSION = 2;
 /** A backup's copy: the next open of a restore of it takes a new generation. */
 export const PENDING_GENERATION = '';
+/** The keyed tables whose existing rows still wait for their first stamp. */
+export const STAMP_BACKFILL_TABLE = '_stamp_backfill';
 
 const quoted = (name: string) => `"${name.replaceAll('"', '""')}"`;
 export const stampsTable = (table: string) => `${STAMPS_PREFIX}${table}`;
@@ -121,11 +128,74 @@ export function ensureStamps(db: DatabaseSync, tables: () => readonly string[]):
     db.prepare(`INSERT INTO ${STAMP_GENERATIONS_TABLE} (generation) VALUES (?)`).run(generation);
     // The sequence's first value: the backfill's stamp.
     db.prepare(`INSERT OR REPLACE INTO ${STAMP_SEQ_TABLE} (id, value, generation) VALUES (1, 1, ?)`).run(generation);
+    db.exec(`CREATE TABLE IF NOT EXISTS ${STAMP_BACKFILL_TABLE} (name TEXT PRIMARY KEY)`);
     for (const table of tables()) {
-        syncStamps(db, table);
+        if (syncStamps(db, table, false)) {
+            db.prepare(`INSERT OR IGNORE INTO ${STAMP_BACKFILL_TABLE} (name) VALUES (?)`).run(table);
+        }
     }
     db.exec(`PRAGMA user_version=${STAMPS_VERSION}`);
     return true;
+}
+
+/** The tables whose rows still wait for their first stamp; none once the file is ready. */
+export function stampBackfillPending(db: DatabaseSync): string[] {
+    if (!hasTable(db, STAMP_BACKFILL_TABLE)) {
+        return [];
+    }
+    return db
+        .prepare(`SELECT name FROM ${STAMP_BACKFILL_TABLE} ORDER BY name`)
+        .all()
+        .map((row) => String(row.name));
+}
+
+/** Where a table's backfill goes on from: the last ordering values it stamped. */
+export type BackfillCursor = Array<bigint | number | string | Uint8Array> | undefined;
+
+/**
+ * Stamps up to `limit` live rows of `table` after `cursor`, in the caller's
+ * write transaction, ordered by `rowid` (the alias `order`) or, for a
+ * WITHOUT ROWID table (no alias), by primary key. A row that already has a
+ * stamp (a write made it since the install) keeps it. `done`: the table has
+ * no more rows, and is unlisted.
+ */
+export function backfillBatch(
+    db: DatabaseSync,
+    table: string,
+    order: string | undefined,
+    cursor: BackfillCursor,
+    limit: number,
+): { rows: number; next: BackfillCursor; done: boolean } {
+    const keys = keyColumns(db, table);
+    const finish = () => {
+        db.prepare(`DELETE FROM ${STAMP_BACKFILL_TABLE} WHERE name=?`).run(table);
+        return { rows: 0, next: undefined, done: true };
+    };
+    if (!keys.length || !hasTable(db, stampsTable(table))) {
+        return finish();
+    }
+    const names = order ? [order] : keys.map(quoted);
+    const marks = names.map(() => '?').join(', ');
+    const tuple = (alias: string) => `(${names.map((name) => `${alias}${name}`).join(', ')})`;
+    const select = db.prepare(
+        `SELECT ${names.join(', ')} FROM ${quoted(table)}${cursor ? ` WHERE ${tuple('')} > (${marks})` : ''} ORDER BY ${names.join(', ')} LIMIT ?`,
+    );
+    select.setReadBigInts(true);
+    select.setReturnArrays(true);
+    const batch = select.all(...(cursor ?? []), limit) as unknown as Array<NonNullable<BackfillCursor>>;
+    if (!batch.length) {
+        return finish();
+    }
+    const last = batch.at(-1)!;
+    const range = `${cursor ? `${tuple('r.')} > (${marks}) AND ` : ''}${tuple('r.')} <= (${marks})`;
+    db.prepare(
+        `INSERT INTO ${quoted(stampsTable(table))} (key, stamp, gen, deleted) SELECT ${keyOf('r', keys)}, 1, g.id, 0 FROM ${quoted(table)} r, ${STAMP_SEQ_TABLE} s JOIN ${STAMP_GENERATIONS_TABLE} g ON g.generation = s.generation WHERE s.id = 1 AND ${range} ON CONFLICT (key) DO NOTHING`,
+    ).run(...(cursor ?? []), ...last);
+    const done = batch.length < limit;
+    if (done) {
+        finish();
+    }
+    return { rows: batch.length, next: done ? undefined : last, done };
 }
 
 /** A table's primary key columns, in key order; none without one. */
@@ -154,7 +224,7 @@ const NOW_MS = "CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)";
  * without. Run again when the table's columns change (the update trigger
  * names them all, to skip an update that changed nothing).
  */
-export function syncStamps(db: DatabaseSync, table: string) {
+export function syncStamps(db: DatabaseSync, table: string, backfill = true) {
     const keys = keyColumns(db, table);
     if (!keys.length) {
         dropStamps(db, table);
@@ -179,7 +249,7 @@ export function syncStamps(db: DatabaseSync, table: string) {
       CREATE TRIGGER ${update} AFTER UPDATE ON ${quoted(table)} WHEN ${names.map((name) => `old.${name} IS NOT new.${name}`).join(' OR ')} BEGIN ${upsert(keyOf('old', keys), NOW_MS, ` AND ${keyOf('old', keys)} IS NOT ${keyOf('new', keys)}`)} ${upsert(keyOf('new', keys), '0')} END;
       CREATE TRIGGER ${remove} AFTER DELETE ON ${quoted(table)} BEGIN ${upsert(keyOf('old', keys), NOW_MS)} END;`,
     );
-    if (made) {
+    if (made && backfill) {
         db.exec(
             `INSERT INTO ${stamps} (key, stamp, gen, deleted) SELECT ${keyOf('r', keys)}, s.value, g.id, 0 FROM ${quoted(table)} r, ${STAMP_SEQ_TABLE} s JOIN ${STAMP_GENERATIONS_TABLE} g ON g.generation = s.generation WHERE s.id = 1 ON CONFLICT (key) DO NOTHING;`,
         );

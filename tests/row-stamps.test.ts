@@ -6,10 +6,11 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { backupUserData } from '@socio/data/backup';
+import { errorParamsOf } from '@socio/foundation/http/error-body';
 import { rowChanges } from '@socio/shared/dataset-views/contract';
 import { parseStamp, STAMP_GENERATION } from '@socio/shared/dataset-views/schema';
 
-import { DatasetEngine } from '../src/server/dataspace/engine.js';
+import { DatasetEngine, STAMP_BACKFILL_CHUNK } from '../src/server/dataspace/engine.js';
 import { QueryRunner } from '../src/server/dataspace/query-runner.js';
 
 // CB-451 step 3b: row stamps, a per-file sequence that never goes back, a
@@ -494,7 +495,7 @@ describe('generations', () => {
         expect(value(engine.stampToken(target))).toBe(value(engine.stampToken(path)));
     });
 
-    it('stamps a file from before row stamps on first use, every live row with the first value', () => {
+    it('stamps a file from before row stamps on first use, every live row with the first value', async () => {
         const path = file();
         upsert(path, [
             { id: 'c1', name: 'Acme', city: 'Lisbon' },
@@ -513,6 +514,7 @@ describe('generations', () => {
         db.close();
         const token = engine.stampToken(path);
         expect(value(token)).toBe(1);
+        await engine.stampsReady(path);
         const page = changes(path, `${generation(token)}.0`);
         expect(page.upserts.map((row) => [row.key, row.stamp])).toEqual([
             ['"c1"', token],
@@ -520,6 +522,131 @@ describe('generations', () => {
         ]);
         upsert(path, [{ id: 'c1', name: 'Acme Inc', city: 'Lisbon' }]);
         expect(changes(path, token).upserts.map((row) => [row.key, value(row.stamp)])).toEqual([['"c1"', 2]]);
+    });
+
+    /** A file as the engine wrote it before row stamps, with `rows` customers. */
+    function beforeStamps(rows: number) {
+        const path = file();
+        const db = new DatabaseSync(path);
+        db.exec('BEGIN');
+        const insert = db.prepare('INSERT INTO customers (id, name, city) VALUES (?, ?, ?)');
+        for (let i = 0; i < rows; i++) {
+            insert.run(`c${String(i).padStart(6, '0')}`, `Customer ${i}`, 'Lisbon');
+        }
+        db.exec('COMMIT');
+        for (const row of db
+            .prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND name GLOB '_keep_stamp_*'")
+            .all()) {
+            db.exec(`DROP TRIGGER "${String(row.name)}"`);
+        }
+        db.exec(
+            'DROP TABLE _stamps_customers; DROP TABLE _stamp_seq; DROP TABLE _stamp_generations; ALTER TABLE _writer DROP COLUMN stampFloor; PRAGMA user_version=1;',
+        );
+        db.close();
+        return path;
+    }
+    const stampsCount = (path: string) => {
+        const db = new DatabaseSync(path, { readOnly: true });
+        try {
+            return (db.prepare('SELECT count(*) AS n FROM _stamps_customers').get() as { n: number }).n;
+        } finally {
+            db.close();
+        }
+    };
+
+    it('answers a changes read of an upgraded file with a coded preparing state while its rows are stamped in batches', async () => {
+        const rows = STAMP_BACKFILL_CHUNK * 8 + 5;
+        const path = beforeStamps(rows);
+        // The install is the tables and triggers only: nothing is stamped on the request.
+        const token = engine.stampToken(path);
+        expect(value(token)).toBe(1);
+        expect(stampsCount(path)).toBe(0);
+        const percents: number[] = [];
+        let page: ReturnType<typeof changes> | undefined;
+        for (let i = 0; i < 1000 && !page; i++) {
+            try {
+                page = changes(path, `${generation(token)}.0`, { limit: 1 });
+            } catch (error) {
+                expect(error).toMatchObject({ status: 503, code: 'dataspace.stamps_preparing' });
+                const { percent, done, total } = errorParamsOf(error) as {
+                    percent: number;
+                    done: number;
+                    total: number;
+                };
+                expect(total).toBeGreaterThanOrEqual(done);
+                percents.push(percent);
+                // The server stays free between batches.
+                await new Promise((resolve) => setImmediate(resolve));
+            }
+        }
+        // Progress was seen part way, and only grew.
+        expect(percents.some((percent) => percent > 0 && percent < 100)).toBe(true);
+        expect(percents).toEqual([...percents].sort((a, b) => a - b));
+        expect(page).toBeDefined();
+        expect(stampsCount(path)).toBe(rows);
+        // Every row is read once at the first value, in key order.
+        let seen = 0;
+        let next: string | null = null;
+        do {
+            const more: ReturnType<typeof changes> = changes(path, `${generation(token)}.0`, {
+                limit: 5000,
+                ...(next ? { cursor: next } : {}),
+            });
+            seen += more.upserts.length;
+            expect(more.upserts.every((row) => value(row.stamp) === 1)).toBe(true);
+            next = more.next;
+        } while (next);
+        expect(seen).toBe(rows);
+    });
+
+    it('keeps what writes stamp while the backfill is still going, and never overwrites a stamp', async () => {
+        const path = beforeStamps(STAMP_BACKFILL_CHUNK * 3);
+        const token = engine.stampToken(path);
+        // Before the first batch: an edit, a new row and a delete.
+        engine.insert(
+            path,
+            'customers',
+            [
+                { id: 'c000001', name: 'Renamed', city: 'Porto' },
+                { id: 'zz', name: 'New', city: 'Faro' },
+            ],
+            10 * MB,
+            ['id'],
+            { writer: 'ada' },
+        );
+        engine.deleteRows(path, 'customers', [3]);
+        await engine.stampsReady(path);
+        const all: ReturnType<typeof changes> = { ...changes(path, `${generation(token)}.0`, { limit: 1000 }) };
+        for (let next = all.next; next;) {
+            const more = changes(path, `${generation(token)}.0`, { cursor: next, limit: 1000 });
+            all.upserts.push(...more.upserts);
+            all.deleted.push(...more.deleted);
+            next = more.next;
+        }
+        const stamps = new Map(all.upserts.map((row) => [row.key, value(row.stamp)]));
+        expect(stamps.get('"c000001"')).toBeGreaterThan(1);
+        expect(stamps.get('"zz"')).toBeGreaterThan(1);
+        expect(stamps.get('"c000000"')).toBe(1);
+        expect(all.upserts.length).toBe(STAMP_BACKFILL_CHUNK * 3);
+        expect(all.deleted.map((row) => row.key)).toEqual(['"c000002"']);
+    });
+
+    it('refuses to build stamps without disk space for them, tells why, and goes on when there is room', async () => {
+        const path = beforeStamps(1000);
+        const free = engine.freeBytes;
+        engine.freeBytes = () => 1024;
+        const token = engine.stampToken(path);
+        try {
+            await engine.stampsReady(path);
+            expect(() => changes(path, `${generation(token)}.0`)).toThrowError(
+                expect.objectContaining({ status: 503, code: 'dataspace.stamps_no_space' }),
+            );
+            expect(stampsCount(path)).toBe(0);
+        } finally {
+            engine.freeBytes = free;
+        }
+        await engine.stampsReady(path);
+        expect(changes(path, `${generation(token)}.0`).upserts.length).toBe(1000);
     });
 
     it('keeps row stamps out of the SQLite export, listings and the quota', () => {
