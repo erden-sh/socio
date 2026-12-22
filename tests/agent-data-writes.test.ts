@@ -205,10 +205,22 @@ it('makes a draft dashboard only the person sees, naming the agent, and changes 
             { op: 'remove', path: '/blocks/missing' },
         ],
     });
-    expect(failed.value).toMatchObject({ outcome: 'error', operation: 1 });
+    expect(failed.value).toMatchObject({
+        outcome: 'error',
+        code: 'dashboards.patch_failed',
+        operation: 1,
+    });
     expect((await f.dashboards.read('alice', id)).answer.dashboard.version).toBe(2);
     // Neither or both of definition and patch is an error.
-    expect((await f.call('update_dashboard', { id, baseVersion: 2 })).value).toMatchObject({ outcome: 'error' });
+    expect((await f.call('update_dashboard', { id, baseVersion: 2 })).value).toMatchObject({
+        outcome: 'error',
+        code: 'dashboards.invalid_arguments',
+    });
+    // A patch that isn't a JSON Patch has its own code.
+    expect((await f.call('update_dashboard', { id, baseVersion: 2, patch: [{ op: 'bogus' }] })).value).toMatchObject({
+        outcome: 'error',
+        code: 'dashboards.invalid_patch',
+    });
     // A patch whose result has problems answers them, as a whole definition's would.
     const bad = await f.call('update_dashboard', {
         id,
@@ -217,6 +229,7 @@ it('makes a draft dashboard only the person sees, naming the agent, and changes 
     });
     expect(bad.value).toMatchObject({
         outcome: 'error',
+        code: 'dashboards.invalid',
         problems: [expect.objectContaining({ path: expect.any(String) })],
     });
 });
@@ -251,9 +264,13 @@ it('previews an unsaved definition without saving it, and answers its problems',
     const other = await f.dataset('bob', 'Ledger', [{ id: 1, amount: 1 }]);
     expect((await f.call('preview_dashboard', { definition: definitionOf(other) })).value).toMatchObject({
         outcome: 'error',
+        code: 'dashboards.invalid',
         problems: [expect.objectContaining({ path: '$.blocks.kpis.query.source' })],
     });
-    expect((await f.call('preview_dashboard', {})).value).toMatchObject({ outcome: 'error' });
+    expect((await f.call('preview_dashboard', {})).value).toMatchObject({
+        outcome: 'error',
+        code: 'dashboards.invalid_arguments',
+    });
 });
 
 it('makes personal views and writes the person’s draft of a shared one, never over theirs unnamed', async () => {

@@ -145,7 +145,7 @@ it('lists, describes and previews the person’s datasets, and never another per
     ]);
     expect(await f.call('describe_source', { source: theirs })).toMatchObject({
         error: true,
-        value: { outcome: 'not_found', untrusted: expect.any(String) },
+        value: { outcome: 'not_found', code: expect.any(String), untrusted: expect.any(String) },
     });
 
     const preview = await f.call('preview_query', { spec: sum(mine) });
@@ -266,7 +266,9 @@ it('refuses a preview whose columns and figures alone are over the size cap', as
             totals: true,
         },
     });
-    expect(answer).toMatchObject({ value: { outcome: 'error', untrusted: expect.any(String) } });
+    expect(answer).toMatchObject({
+        value: { outcome: 'error', code: 'dashboards.preview_too_large', untrusted: expect.any(String) },
+    });
     expect(Buffer.byteLength(JSON.stringify(answer.value))).toBeLessThanOrEqual(PREVIEW_BYTES);
 });
 

@@ -18,7 +18,7 @@ import { planColumns, readerDetail } from './run.js';
 
 export interface SpecSources {
     /** The dataset and its tables, through the person's own read access (404 otherwise). */
-    detailFor(userId: string, datasetId: string): DatasetDetail;
+    detailFor(userId: string, datasetId: string, options?: { counts?: boolean }): DatasetDetail;
     /** A socio's own reach: `SpecRunSources.socioReach`. */
     socioReach?(socio: Extract<DataReader, { kind: 'dot' }>, datasetId: string): void;
     /** The table's field settings; none without it. */

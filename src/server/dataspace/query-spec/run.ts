@@ -42,7 +42,7 @@ import { DUCKDB } from './duckdb.js';
 /** What the runner reads, as the person asking. */
 export interface SpecRunSources {
     /** The dataset and its tables, through the person's own read access (404 otherwise). */
-    detailFor(userId: string, datasetId: string): DatasetDetail;
+    detailFor(userId: string, datasetId: string, options?: { counts?: boolean }): DatasetDetail;
     /** The dataset's version, for the cache: it changes with every write; through the same access. */
     datasetVersion(userId: string, datasetId: string): number | string;
     /** The table's field settings; none without it. */
@@ -170,6 +170,8 @@ export function readerDetail(
     sources: Pick<SpecRunSources, 'detailFor' | 'socioReach' | 'pluginReach'>,
     reader: DataReader,
     datasetId: string,
+    /** Row counts scan every table: only a reader that shows them asks. */
+    counts = false,
 ): DatasetDetail {
     if (reader.kind !== 'dot') {
         if (reader.plugin !== undefined) {
@@ -178,13 +180,13 @@ export function readerDetail(
             }
             sources.pluginReach(reader.plugin, reader.userId, datasetId);
         }
-        return sources.detailFor(reader.userId, datasetId);
+        return sources.detailFor(reader.userId, datasetId, { counts });
     }
     if (!sources.socioReach) {
         throw new DataError('Dataset not found.', 404, 'dataspace.dataset_not_found');
     }
     sources.socioReach(reader, datasetId);
-    const detail = sources.detailFor(reader.userId, datasetId);
+    const detail = sources.detailFor(reader.userId, datasetId, { counts });
     return { ...detail, tables: detail.tables.filter((table) => table.kind !== 'analytical') };
 }
 

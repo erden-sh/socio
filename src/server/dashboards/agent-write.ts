@@ -12,15 +12,14 @@
  * answers `{ outcome, code, message }`, with what it needs to try again.
  */
 import { DataError } from '@socio/foundation/dataspace/data-error';
-import { errorParamsOf } from '@socio/foundation/http/error-body';
-import type { DashboardSummary } from '@socio/shared/dashboards/api';
+import { DASHBOARD_AGENT_CODES } from '@socio/shared/dashboards/api';
 import { DASHBOARD_LIMITS } from '@socio/shared/dashboards/definition';
 
 import { writerReader, type DataReader, type DataTableViewsShape, type DataWriter } from '../dataspace/contract.js';
 
-import { DATA_UNTRUSTED, guarded } from './agent-read.js';
+import { DATA_UNTRUSTED, dashboardOf, guarded, refusal } from './agent-read.js';
 import { applyJsonPatch, jsonPatch, JsonPatchError } from './json-patch.js';
-import { DashboardError, type Dashboards } from './service.js';
+import type { Dashboards } from './service.js';
 
 /** The views' contract schema these tools send and read. */
 const VIEW_SCHEMA = 1;
@@ -30,55 +29,9 @@ const DEFAULT_VIEW_ID = 'default';
 const DRAFT_NOTE =
     'This is a draft only the person you act for sees, until they publish it. Tell them where to find it; don’t publish it for them.';
 
-/** A dashboard as these tools answer it: no definition (read_dashboard has it). */
-const dashboardOf = (d: DashboardSummary) => ({
-    id: d.id,
-    title: d.title,
-    spaceId: d.spaceId,
-    status: d.status,
-    version: d.version,
-    updatedAt: new Date(d.updatedAt).toISOString(),
-});
-
-/** A refusal with its code, for an agent to act on: conflicts say what is there now. */
-function refusalOf(error: unknown) {
-    if (error instanceof DashboardError && [403, 409, 413, 429].includes(error.status)) {
-        const current = error.extra.current as DashboardSummary | undefined;
-        return {
-            outcome: error.status === 409 ? ('conflict' as const) : ('error' as const),
-            code: error.code,
-            message: error.message,
-            ...(typeof error.extra.max === 'number' ? { max: error.extra.max } : {}),
-            ...(current ? { current: dashboardOf(current) } : {}),
-        };
-    }
-    if (error instanceof DataError && [403, 409, 413, 429].includes(error.status)) {
-        // A view's conflict carries the view as saved now (`ViewConflict`).
-        const body = (error as { body?: { current?: { version?: number }; savedAt?: number } }).body;
-        return {
-            outcome: error.status === 409 ? ('conflict' as const) : ('error' as const),
-            ...(error.code ? { code: error.code } : {}),
-            message: error.message,
-            ...(body?.current?.version !== undefined ? { currentVersion: body.current.version } : {}),
-            ...errorParamsOf(error),
-        };
-    }
-    return undefined;
-}
-
 /** A write's answer: its result, or a refusal the agent can act on; else as the read tools answer. */
 function written<T extends object>(work: () => T | Promise<T>) {
-    return guarded(async () => {
-        try {
-            return await work();
-        } catch (error) {
-            const refusal = refusalOf(error);
-            if (refusal) {
-                return refusal;
-            }
-            throw error;
-        }
-    });
+    return guarded(work);
 }
 
 export interface UpdateDashboardInput {
@@ -114,19 +67,22 @@ export function dataWrites({ dashboards, views }: { dashboards: Dashboards; view
         updateDashboard: (writer: DataWriter, id: string, input: UpdateDashboardInput) =>
             written(async () => {
                 if ((input.definition === undefined) === (input.patch === undefined)) {
-                    return { outcome: 'error' as const, message: 'Send either definition or patch, not both.' };
+                    return refusal(
+                        DASHBOARD_AGENT_CODES.invalidArguments,
+                        'Send either definition or patch, not both.',
+                    );
                 }
                 let definition = input.definition;
                 if (input.patch) {
                     const operations = jsonPatch.safeParse(input.patch);
                     if (!operations.success) {
-                        return {
-                            outcome: 'error' as const,
-                            message: `This isn't a JSON Patch: ${operations.error.issues
+                        return refusal(
+                            DASHBOARD_AGENT_CODES.invalidPatch,
+                            `This isn't a JSON Patch: ${operations.error.issues
                                 .slice(0, 5)
                                 .map((issue) => `${issue.path.join('.') || '$'}: ${issue.message}`)
                                 .join('; ')}.`,
-                        };
+                        );
                     }
                     // The patch applies to the version the agent read; a later one is a conflict, as a save's.
                     const { dashboard } = (await dashboards.read(writerReader(writer), id)).answer;
@@ -146,7 +102,9 @@ export function dataWrites({ dashboards, views }: { dashboards: Dashboards; view
                         });
                     } catch (error) {
                         if (error instanceof JsonPatchError) {
-                            return { outcome: 'error' as const, message: error.message, operation: error.index };
+                            return refusal(DASHBOARD_AGENT_CODES.patchFailed, error.message, {
+                                operation: error.index,
+                            });
                         }
                         throw error;
                     }

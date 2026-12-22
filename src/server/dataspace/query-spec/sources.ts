@@ -71,7 +71,7 @@ export function readerSources(sources: ReaderSources, reader: DataReader): DataS
 
 /** One dataset's tables, columns, kinds and settings as the reader reads them. Throws the data space's 404. */
 export function describeSource(sources: ReaderSources, reader: DataReader, datasetId: string): DataSourceDescription {
-    const detail = readerDetail(sources, reader, datasetId);
+    const detail = readerDetail(sources, reader, datasetId, true);
     return {
         ...summary(detail.dataset, reader.userId),
         tables: detail.tables.map((table) => {

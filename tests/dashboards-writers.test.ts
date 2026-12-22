@@ -248,6 +248,19 @@ it('lets only one of two concurrent agent creates take the last place', async ()
     expect(await f.repo.countAgentDrafts('alice')).toBe(max);
 });
 
+it('lists dashboards from their summary columns, without reading any definition', async () => {
+    const f = await fixture();
+    await f.service.create('alice', { definition: definitionOf(f.granted, 'Zeta') });
+    await f.service.create('alice', { definition: definitionOf(f.granted, 'Alpha') });
+    const candidates = await f.repo.candidates('alice', []);
+    expect(candidates.map((d) => d.title)).toEqual(['Alpha', 'Zeta']);
+    for (const d of candidates) {
+        expect(d).not.toHaveProperty('definition');
+    }
+    const { dashboards } = await f.service.list('alice');
+    expect(dashboards.map((d) => d.title)).toEqual(['Alpha', 'Zeta']);
+});
+
 it('publishes a draft as a history entry naming who published it, after the same checks as a save', async () => {
     const f = await fixture();
     const { dashboard } = await f.service.create(f.agent, { definition: definitionOf(f.granted) });
