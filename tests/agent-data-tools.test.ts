@@ -534,3 +534,14 @@ it('keeps a dashboard comparison’s windows and which of them is still filling'
         expect.objectContaining({ label: 'previous_year', partial: false }),
     ]);
 });
+
+it('tells a grant with a data scope how the data tools work, and points to the help only with docs:read', async () => {
+    const plain = await fixture(['pages:read']);
+    expect(plain.client.getInstructions()).not.toMatch(/dashboard/i);
+    const data = await fixture(['data:read']);
+    expect(data.client.getInstructions()).toMatch(/draft only the person sees/);
+    expect(data.client.getInstructions()).toMatch(/256 KB/);
+    expect(data.client.getInstructions()).not.toMatch(/data-for-agents/);
+    const withDocs = await fixture(['data:read', 'docs:read']);
+    expect(withDocs.client.getInstructions()).toMatch(/\/docs\/data-for-agents/);
+});
