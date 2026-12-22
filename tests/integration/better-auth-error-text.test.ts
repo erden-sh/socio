@@ -198,7 +198,11 @@ describe('existence-hiding codes, from a real server to the words', () => {
         // An account that signs in another way: no password.
         await provider.createAccount({ email: NO_PASSWORD, name: 'Bea', role: 'member' });
         db = new DatabaseSync(path);
-    });
+        // About 1 s idle and 3 s under load: migrating, building the
+        // dictionaries from source and starting Better Auth. A gate host
+        // running the whole suite can be slower still, so this hook gets the
+        // headroom ssr-document.test.ts gives its server's start.
+    }, 60_000);
     afterAll(async () => {
         db.close();
         provider.close();

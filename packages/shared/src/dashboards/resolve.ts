@@ -40,7 +40,7 @@ type Path = Array<string | number>;
 /** Where a switch may stand: a field or measure name. */
 const SWITCH_KEYS = new Set(['field', 'of', 'order']);
 /** The most switch combinations one query's check at save tries. */
-const SWITCH_COMBINATIONS = 64;
+export const SWITCH_COMBINATIONS = 64;
 
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const isParam = (v: unknown): v is { $param: string } =>
