@@ -240,7 +240,7 @@ describe('PUT …/tables/:table/fields/:field', () => {
         });
         expect(currency.status).toBe(400);
         expect(invalidWrite.safeParse(currency.body).success).toBe(true);
-        expect(currency.body.problems).toEqual([
+        expect(currency.body.problems).toMatchObject([
             { path: '$.kind', message: expect.stringMatching(/stored as TEXT, which can't hold a currency field/) },
         ]);
         const cents = await f.save('ada', 'price', {
@@ -249,13 +249,13 @@ describe('PUT …/tables/:table/fields/:field', () => {
             baseVersion: 0,
         });
         expect(cents.status).toBe(400);
-        expect(cents.body.problems).toEqual([
+        expect(cents.body.problems).toMatchObject([
             { path: '$.settings.minorUnits', message: expect.stringContaining('stored as REAL') },
         ]);
         const id = await f.save('ada', 'title', { kind: 'id', baseVersion: 0 });
         expect((id.body.problems as Array<{ message: string }>)[0]!.message).toMatch(/not the table's key/);
         const unknown = await f.save('ada', 'title', { kind: 'rating', baseVersion: 0 });
-        expect(unknown.body.problems).toEqual([
+        expect(unknown.body.problems).toMatchObject([
             { path: '$.kind', message: expect.stringContaining('not a field kind') },
         ]);
         const shape = await f.save('ada', 'price', {

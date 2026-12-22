@@ -50,7 +50,7 @@ function problemsAfter(edit: (def: Json) => void) {
     const def = sales() as Json;
     edit(def);
     const checked = checkDashboardDefinition(def);
-    return checked.ok ? [] : checked.problems;
+    return checked.ok ? [] : checked.problems.map(({ path, message }) => ({ path, message }));
 }
 
 describe('dashboard definitions', () => {
@@ -464,7 +464,7 @@ describe('hostile definitions', () => {
                 .replace('"notes":{"type":"notes"', '"__proto__":{"type":"notes"')
                 .replace('"blocks":["notes"]', '"blocks":["__proto__"]'),
         );
-        expect(checkDashboardDefinition(proto)).toEqual({
+        expect(checkDashboardDefinition(proto)).toMatchObject({
             ok: false,
             problems: [{ path: '$.blocks.__proto__', message: '"__proto__" is a reserved name.' }],
         });

@@ -5,7 +5,8 @@ import { expect, it } from 'vitest';
 
 import { salesDashboard } from '../packages/shared/src/dashboards/definition-fixtures.js';
 import { checkDashboardDefinition } from '../packages/shared/src/dashboards/definition.js';
-import { checkViewDefinition } from '../packages/shared/src/dataset-views/definition.js';
+import { checkViewDefinition, type ViewDefinition } from '../packages/shared/src/dataset-views/definition.js';
+import { BOARD_FIXTURE } from '../packages/shared/src/dataset-views/fixtures/board.js';
 import { checkWriteCell } from '../src/server/dataspace/view-writes.js';
 
 // Problems with a code and parameters (docs/I18N.md): the clients word them,
@@ -48,12 +49,11 @@ it('codes a shape zod refuses, with its limits', () => {
 });
 
 it('codes what a view’s rules refuse', () => {
+    const view = JSON.parse(JSON.stringify(BOARD_FIXTURE.definition.view)) as ViewDefinition;
     const checked = checkViewDefinition({
-        schema: 1,
-        layout: 'board',
-        fields: [{ field: 'a' }, { field: 'a' }],
+        ...view,
+        fields: [{ field: 'title' }, { field: 'title' }],
         options: {},
-        query: {},
     });
     expect(checked.problems.map((p) => p.code)).toEqual(expect.arrayContaining(['field_twice', 'board_group_field']));
 });
@@ -94,7 +94,7 @@ it('has words and a note for every code the rules can send', () => {
         for (const file of files) {
             const text = read(file);
             // problem(path, 'code', …), this.problem(path, 'code', …), coded(path, 'code', …), why('code', …), twice(…, 'code', …)
-            for (const match of text.matchAll(/\b(?:problem|coded)\((?:[^'`]|\[[^\]]*\])*?,\s*'([a-z_]+)',/g)) {
+            for (const match of text.matchAll(/\b(?:problem|coded)\((?:\[[^\]]*\]|[^'`\[])*?,\s*'([a-z_]+)',/g)) {
                 codes.add(match[1]!);
             }
             for (const match of text.matchAll(/\bwhy\(\s*(?:'([a-z_]+)'|`cell_\$\{what\}_list`)/g)) {

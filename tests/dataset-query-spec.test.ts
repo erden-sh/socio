@@ -893,9 +893,9 @@ describe('the whole check', () => {
                 ],
             },
         });
-        expect(result.problems).toEqual([{ path: '$.filter.all[1].op', message: expect.any(String) }]);
+        expect(result.problems).toMatchObject([{ path: '$.filter.all[1].op', message: expect.any(String) }]);
         refused({ filter: { all: [{ field: 'title' }] } }, '$.filter.all[0].op');
-        expect(checkSpec({}, { table }).problems).toEqual([{ path: '$.source', message: expect.any(String) }]);
+        expect(checkSpec({}, { table }).problems).toMatchObject([{ path: '$.source', message: expect.any(String) }]);
         expect(checkSpec({ source: { dataset: 'ds_1' } }, { table }).problems[0].path).toMatch(/^\$\.source/);
     });
 
