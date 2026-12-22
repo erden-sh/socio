@@ -34,9 +34,12 @@ beforeEach(() => {
     Range.prototype.getBoundingClientRect = () => new DOMRect();
     document.elementFromPoint = () => null;
 });
-afterEach(() => {
+afterEach(async () => {
     act(() => root?.unmount());
     root = undefined;
+    // @tiptap/react destroys an unmounted editor from a 1 ms timeout; let it run
+    // before the environment goes away, or Editor.destroy hits a missing window.
+    await act(async () => new Promise((r) => setTimeout(r, 20)));
     host.remove();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();

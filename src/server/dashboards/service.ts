@@ -303,7 +303,12 @@ export class Dashboards {
      * Plugin sources aren't checked: this server doesn't read them yet, and
      * their blocks answer `dashboards.source_unavailable` when run.
      */
-    private liveProblems(who: string | DataReader, def: DashboardDefinition): SpecProblem[] {
+    private liveProblems(
+        who: string | DataReader,
+        def: DashboardDefinition,
+        /** An unsaved run: a source the reader can't read isn't a problem; its blocks answer `no_access`. */
+        tolerateUnreadable = false,
+    ): SpecProblem[] {
         const queries: Array<{
             query: SourceQuery;
             path: Array<string | number>;
@@ -403,7 +408,7 @@ export class Dashboards {
                     if (!(error instanceof DataError && error.status === 404)) {
                         throw error;
                     }
-                    if (!unreadable.has(`${at}`)) {
+                    if (!tolerateUnreadable && !unreadable.has(`${at}`)) {
                         unreadable.add(`${at}`);
                         problems.push({
                             path: own(`${at}.source`),
@@ -772,16 +777,17 @@ export class Dashboards {
      * would be (`400 dashboards.invalid` with its problems), then run past
      * the result cache with its defaults and `params`. Saves nothing,
      * remembers no parameter values; the same caps and rate as a run.
-     * A plugin's page (step 15) passes `how`: only some blocks, and the
-     * cache unless it asks for a fresh read.
+     * A plugin's page (step 15) passes `how`: only some blocks, the
+     * cache unless it asks for a fresh read, and `unreadable: 'blocks'`: a
+     * source it can't read isn't a problem, its blocks answer `no_access`.
      */
     async preview(
         who: string | DataReader,
         input: unknown,
         params?: DashboardRunBody['params'],
-        how: { blocks?: readonly string[]; fresh?: boolean } = { fresh: true },
+        how: { blocks?: readonly string[]; fresh?: boolean; unreadable?: 'blocks' } = { fresh: true },
     ): Promise<Omit<DashboardRunResponse, 'version'>> {
-        const def = this.inline(who, input);
+        const def = this.inline(who, input, how.unreadable === 'blocks');
         const unknown = (how.blocks ?? []).find((name) => !Object.hasOwn(def.blocks, name));
         if (unknown !== undefined) {
             throw new DashboardError(
@@ -810,20 +816,22 @@ export class Dashboards {
         who: string | DataReader,
         input: unknown,
         body: DashboardDetailBody,
+        unreadable?: 'blocks',
     ): Promise<Omit<DashboardDetailResponse, 'version'>> {
-        const def = this.inline(who, input);
+        const def = this.inline(who, input, unreadable === 'blocks');
         const values = resolveParams(def, undefined, body.params);
         const ctx = { workspaceTimeZone: this.ports.workspaceTimeZone() };
         return { schema: DASHBOARDS_SCHEMA, answer: await this.rowDetail(who, def, values, ctx, body) };
     }
 
     /** An unsaved definition checked as a save would check it, as the reader reads its sources. */
-    private inline(who: string | DataReader, input: unknown) {
+    private inline(who: string | DataReader, input: unknown, tolerateUnreadable: boolean) {
         const checked = checkDashboardDefinition(input);
         if (!checked.ok) {
             throw invalid(checked.problems);
         }
-        const live = this.liveProblems(who, checked.definition);
+        // Save-time authorization stays strict; a plugin's page asks for an unreadable source to fail only its own blocks.
+        const live = this.liveProblems(who, checked.definition, tolerateUnreadable);
         if (live.length) {
             throw invalid(live);
         }
