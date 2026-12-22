@@ -600,7 +600,16 @@ export class DatasetEngine {
                 const stamped = ensureStamps(db, () => this.tableNames(db));
                 if (stamped) {
                     // Its rows are stamped by a background job, not by this write.
-                    setImmediate(() => void this.startBackfill(path).catch(() => undefined));
+                    setImmediate(() => {
+                        // Nothing to stamp (a new file): no job.
+                        try {
+                            if (this.read(path, (file) => stampBackfillPending(file)).length) {
+                                void this.startBackfill(path).catch(() => undefined);
+                            }
+                        } catch {
+                            // A deleted file: the next read starts it again.
+                        }
+                    });
                 }
                 // The engine's own maintenance (a prune): it only frees room, so
                 // it is never measured or held to a quota; the caller measures
