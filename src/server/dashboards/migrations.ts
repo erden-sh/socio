@@ -62,5 +62,11 @@ export const dashboardsSchema: SchemaSet = {
             up: `ALTER TABLE dashboards ADD COLUMN updatedVia TEXT;
       ALTER TABLE dashboard_versions ADD COLUMN savedVia TEXT;`,
         },
+        {
+            version: 3,
+            name: 'publishing a draft is a history entry',
+            // `published` for the version a person's publish made; NULL for a save.
+            up: `ALTER TABLE dashboard_versions ADD COLUMN savedEvent TEXT;`,
+        },
     ],
 };
