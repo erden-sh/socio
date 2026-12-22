@@ -1,5 +1,5 @@
-import { type StaticScreenProps, useNavigation } from '@react-navigation/native';
-import { useEffect, useState } from 'react';
+import { type StaticScreenProps, useFocusEffect, useNavigation } from '@react-navigation/native';
+import { useCallback, useEffect, useState } from 'react';
 import { View } from 'react-native';
 
 import type { ViewListResponse } from '@socio/shared/dataset-views/contract';
@@ -14,15 +14,17 @@ import { useFirstFrameWithData } from '../platform/cold-start';
 import { tableNote, viewRowSubtitle } from '../shell/dataset-reads';
 import { layoutIcon } from '../shell/dataset-view';
 import { moduleEntry, moduleTitleLine } from '../shell/modules';
-import { itemsQuery, spacesQuery } from '../shell/queries';
+import { itemsQuery, shellQuery, shellRows, spacesQuery } from '../shell/queries';
 import {
     DATASET_MISSING,
     DATASET_MISSING_LINE,
     datasetScreen,
+    datasetsInSpaces,
     type DatasetTableRow,
     OPENS_TABLE,
     OPENS_VIEW,
 } from '../shell/space-items';
+import { type DatasetPlaceFound, locateDataset } from '../sync/space-items';
 import { readViewList } from '../sync/view-reader';
 import { createLiveViewSource, type ViewSource } from '../sync/view-source';
 import { AppSymbol, Screen, Text, ToneTile, usePullToRefresh } from '../ui';
@@ -37,7 +39,8 @@ import { ListRow, PageIntro, Section, StatusBanners } from './shell-parts';
 // or Private's: their name, tables and row counts, offline too), the Data
 // module's tone and icon leading its first line. Its tables are listed in their
 // order, each with its views (`GET …/views`), which open in DatasetView; a dataset
-// in no list the phone holds says so.
+// in no list the phone holds says so. A link with no Space (the web's path, from
+// outside or from inside the app) opens it in the Space the server names (F8).
 
 const DATA = moduleEntry(MODULE_IDS.data);
 
@@ -47,15 +50,86 @@ export function DatasetScreen({ route }: StaticScreenProps<{ datasetId: string; 
     ) : null;
 }
 
+/**
+ * A link that names no Space (the web's `/data/datasets/:id`, F8): the Private group when the
+ * phone holds it there, else the Space the server names (`locateDataset`, one request), so a
+ * dataset the person reads in a Space opens there. Until that answers it draws nothing; a
+ * dataset that isn't there or that they may not read says "isn't here", naming nothing.
+ */
 function Dataset({ datasetId, spaceId }: { datasetId: string; spaceId: string | null }) {
     const scope = useWorkspaceScope();
     const collections = useCollections();
-    const list = spaceId === null ? scope.pages.items.private() : scope.pages.items.space(spaceId);
+    const [found, setFound] = useState<{ datasetId: string; place: DatasetPlaceFound } | null>(null);
+    const [retry, setRetry] = useState(0);
+    useEffect(() => {
+        if (spaceId !== null) {
+            return;
+        }
+        let live = true;
+        const items = scope.pages.items;
+        // The Private group's copy in memory first (cache.db, no network): one held there asks nothing.
+        void items
+            .private()
+            .loaded.then(() =>
+                locateDataset({
+                    fetch: scope.fetch,
+                    signal: scope.signal,
+                    datasetId,
+                    holds: (id) => items.dataset(datasetId, id) !== null,
+                    heldSpaces: collections.spaces.toArray.map((space) => space.id),
+                }),
+            )
+            .then((place) => {
+                if (live) {
+                    setFound({ datasetId, place });
+                }
+            });
+        return () => {
+            live = false;
+        };
+    }, [scope, collections, datasetId, spaceId, retry]);
+    if (spaceId !== null) {
+        return <DatasetIn key={spaceId} datasetId={datasetId} spaceId={spaceId} />;
+    }
+    const place = found?.datasetId === datasetId ? found.place : null;
+    return (
+        <DatasetIn
+            key={place?.where === 'space' ? place.spaceId : ''}
+            datasetId={datasetId}
+            spaceId={place?.where === 'space' ? place.spaceId : null}
+            locating={place === null}
+            onRefresh={place?.where === 'private' ? undefined : () => setRetry((n) => n + 1)}
+        />
+    );
+}
+
+/** Space `spaceId`'s items, or (null) the Private group's, pulled and polled while the screen shows when `on`. */
+function useHeldItems(spaceId: string | null, on: boolean) {
+    const { pages } = useWorkspaceScope();
+    const list = spaceId === null ? pages.items.private() : pages.items.space(spaceId);
+    useFocusEffect(useCallback(() => (on ? list.view() : undefined), [list, on]));
+    return list;
+}
+
+function DatasetIn(props: {
+    datasetId: string;
+    spaceId: string | null;
+    /** Its place isn't known yet: nothing is drawn, not "isn't here". */
+    locating?: boolean;
+    /** Pull to refresh asks where it is again (no answer, or not found, before). */
+    onRefresh?: () => void;
+}) {
+    const { datasetId, spaceId, locating = false, onRefresh } = props;
+    const scope = useWorkspaceScope();
+    const collections = useCollections();
+    const { data: shell } = useLiveQuery({ query: shellQuery(collections) });
+    const on = datasetsInSpaces(shellRows(shell).workspace);
+    const list = useHeldItems(spaceId, on && !locating);
     const { data: items } = useLiveQuery({ query: itemsQuery(list.collection) });
     const { data: spaces } = useLiveQuery({ query: spacesQuery(collections) });
-    const found = items.find((item) => item.id === datasetId && item.kind === 'dataset') as
-        | SpaceDatasetItem
-        | undefined;
+    const found = locating
+        ? undefined
+        : (items.find((item) => item.id === datasetId && item.kind === 'dataset') as SpaceDatasetItem | undefined);
     const spaceName = spaceId === null ? null : (spaces.find((space) => space.id === spaceId)?.name ?? null);
     const view = found === undefined ? null : datasetScreen(found, spaceName);
     useFirstFrameWithData('Dataset', view !== null);
@@ -63,6 +137,7 @@ function Dataset({ datasetId, spaceId }: { datasetId: string; spaceId: string | 
     const [reload, setReload] = useState(0);
     const refreshControl = usePullToRefresh(() => {
         setReload((n) => n + 1);
+        onRefresh?.();
         return list.pull();
     });
     const back = useWayBack('Dataset');
@@ -72,7 +147,7 @@ function Dataset({ datasetId, spaceId }: { datasetId: string; spaceId: string | 
         <View testID="dataset-screen" className="flex-1 bg-screen" collapsable={false}>
             <Screen edges={['right', 'bottom', 'left']} grouped refreshControl={refreshControl}>
                 <StatusBanners />
-                {view === null ? (
+                {locating ? null : view === null ? (
                     <EmptyState
                         headline={say(DATASET_MISSING)}
                         line={say(DATASET_MISSING_LINE)}

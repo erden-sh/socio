@@ -7,6 +7,7 @@ import { NetworkError } from '../../src/net/errors';
 import { createPagesStore, type PagesStore } from '../../src/sync/page-store';
 import {
     itemChanged,
+    locateDataset,
     placeBody,
     placeDataset,
     PRIVATE_ITEMS,
@@ -220,5 +221,61 @@ describe('placing a dataset (CB-469, editors only)', () => {
             status: null,
             code: null,
         });
+    });
+});
+
+describe('finding a dataset a link names without its Space (F8)', () => {
+    const detail = (sharedSpaceId: string | null, access: string) =>
+        json({ dataset: { id: 'ds1', name: 'Room bookings', sharedSpaceId, access }, tables: [] });
+    const locate = (
+        answer: () => Response | Promise<Response>,
+        held: Partial<Record<string, true>> = {},
+        heldSpaces: readonly string[] = ['s1', 's2'],
+    ) => {
+        const sent: string[] = [];
+        const fetch = async (input: string) => {
+            sent.push(input);
+            return answer();
+        };
+        const holds = (spaceId: string | null) => held[spaceId ?? 'private'] === true;
+        return { sent, found: locateDataset({ fetch, datasetId: 'ds 1', holds, heldSpaces }) };
+    };
+
+    it('opens a dataset the phone holds in Private without asking', async () => {
+        const { sent, found } = locate(() => detail('s1', 'read'), { private: true });
+        expect(await found).toEqual({ where: 'private' });
+        expect(sent).toEqual([]);
+    });
+
+    it('asks the server once and opens a dataset the person reads in its Space', async () => {
+        const { sent, found } = locate(() => detail('s2', 'read'));
+        expect(await found).toEqual({ where: 'space', spaceId: 's2' });
+        expect(sent).toEqual(['/api/data/datasets/ds%201']);
+        // The server's Space wins over a stale copy the phone holds elsewhere.
+        expect(await locate(() => detail('s2', 'read'), { s1: true }).found).toEqual({ where: 'space', spaceId: 's2' });
+    });
+
+    it('opens the owner’s own dataset in no Space in Private, even before the phone holds it', async () => {
+        expect(await locate(() => detail(null, 'owner')).found).toEqual({ where: 'private' });
+        // Readable but in no Space and not theirs (a socio's shared area): nowhere on the phone.
+        expect(await locate(() => detail(null, 'shared')).found).toEqual({ where: 'missing' });
+    });
+
+    it('says missing, the same way, for one they may not read and one that isn’t there', async () => {
+        const refusal = () => json({ error: 'Dataset not found.', code: 'dataspace.dataset_not_found' }, 404);
+        expect(await locate(refusal).found).toEqual({ where: 'missing' });
+        expect(await locate(() => json({ error: 'Forbidden.' }, 403)).found).toEqual({ where: 'missing' });
+        // A refusal wins over a copy the phone still holds of a Space they lost.
+        expect(await locate(refusal, { s1: true }).found).toEqual({ where: 'missing' });
+    });
+
+    it('with no answer goes by the Spaces the phone holds, else unknown', async () => {
+        const offline = () => {
+            throw new NetworkError('offline');
+        };
+        expect(await locate(offline, { s2: true }).found).toEqual({ where: 'space', spaceId: 's2' });
+        expect(await locate(offline).found).toEqual({ where: 'unknown' });
+        expect(await locate(() => json({ error: 'Away.' }, 503)).found).toEqual({ where: 'unknown' });
+        expect(await locate(() => json({ items: [] })).found).toEqual({ where: 'unknown' });
     });
 });

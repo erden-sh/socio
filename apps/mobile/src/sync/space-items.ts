@@ -310,3 +310,81 @@ export async function placeDataset(input: {
         return { outcome: 'refused', ...placeRefusal(error) };
     }
 }
+
+// ----- Finding a dataset a link names without its Space -----
+
+/**
+ * Where the phone opens a dataset: the Private group, a Space, or nowhere. `missing` is the
+ * same answer for a dataset that isn't there and one the person may not read (the server's
+ * 404 for both), so the screen never tells them which; `unknown` is no answer (offline, the
+ * server away), with no held copy to go by.
+ */
+export type DatasetPlaceFound =
+    | { readonly where: 'private' }
+    | { readonly where: 'space'; readonly spaceId: string }
+    | { readonly where: 'missing' }
+    | { readonly where: 'unknown' };
+
+/** The fields of `GET /api/data/datasets/:id`'s dataset this reads: its Space and the viewer's access. */
+function datasetPlaceOf(body: unknown): { sharedSpaceId: string | null; access: unknown } | null {
+    const dataset = (body as { dataset?: unknown } | null)?.dataset;
+    if (dataset === null || typeof dataset !== 'object') {
+        return null;
+    }
+    const { sharedSpaceId, access } = dataset as { sharedSpaceId?: unknown; access?: unknown };
+    return typeof sharedSpaceId === 'string' || sharedSpaceId === null ? { sharedSpaceId, access } : null;
+}
+
+/**
+ * Finds where dataset `datasetId` is for a link that names no Space (the web's
+ * `/data/datasets/:id`, F8): the Private group when the phone holds it there (no request);
+ * else one `GET /api/data/datasets/:id`, the web's dataset page's read, which answers only a
+ * person who may read it (its owner, a reader of its Space, a company socio's shared area) and
+ * names its Space (`sharedSpaceId`). A dataset in no Space is the owner's Private one; anyone
+ * else's (a socio's shared area, which the phone doesn't show) is `missing`. A 403 or 404 is
+ * `missing`. With no answer it goes by the Spaces the phone holds (`heldSpaces`, the first
+ * holding it), else `unknown`.
+ */
+export async function locateDataset(input: {
+    readonly fetch: AuthedFetch;
+    readonly signal?: AbortSignal;
+    readonly datasetId: string;
+    /** Whether the phone holds the dataset in Space `spaceId`, or (null) in the Private group. */
+    readonly holds: (spaceId: string | null) => boolean;
+    /** The Spaces the phone lists, to look in with no answer. */
+    readonly heldSpaces: readonly string[];
+}): Promise<DatasetPlaceFound> {
+    const { fetch, signal, datasetId, holds, heldSpaces } = input;
+    if (holds(null)) {
+        return { where: 'private' };
+    }
+    const offline = (): DatasetPlaceFound => {
+        const spaceId = heldSpaces.find((id) => holds(id));
+        return spaceId === undefined ? { where: 'unknown' } : { where: 'space', spaceId };
+    };
+    let response: Response;
+    try {
+        response = await fetch(datasetPath(datasetId), signal === undefined ? {} : { signal });
+    } catch {
+        return offline();
+    }
+    if (response.status === 403 || response.status === 404) {
+        return { where: 'missing' };
+    }
+    if (!response.ok) {
+        return offline();
+    }
+    let place: ReturnType<typeof datasetPlaceOf>;
+    try {
+        place = datasetPlaceOf(await readJson(response, signal));
+    } catch {
+        return offline();
+    }
+    if (place === null) {
+        return offline();
+    }
+    if (place.sharedSpaceId !== null) {
+        return { where: 'space', spaceId: place.sharedSpaceId };
+    }
+    return place.access === 'owner' ? { where: 'private' } : { where: 'missing' };
+}
