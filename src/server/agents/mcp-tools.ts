@@ -5,6 +5,7 @@ import { z, ZodError } from 'zod';
 import type { AgentActor } from '@socio/foundation/agents/actor';
 import { PageError } from '@socio/foundation/pages/page-error';
 import type { AgentScope } from '@socio/shared/agents/scopes';
+import { DASHBOARD_AGENT_CODES } from '@socio/shared/dashboards/api';
 import { paramValues } from '@socio/shared/dashboards/params';
 import {
     boardHistoryInput,
@@ -983,7 +984,11 @@ function dataTools(tool: ToolRegistrar, data: AgentDataReads, reader: Parameters
         },
         ({ id, definition, params }) =>
             (id === undefined) === (definition === undefined)
-                ? { outcome: 'error', message: 'Give either id or definition.' }
+                ? {
+                      outcome: 'error',
+                      code: DASHBOARD_AGENT_CODES.invalidArguments,
+                      message: 'Give either id or definition.',
+                  }
                 : data.previewDashboard(reader, id !== undefined ? { id } : { definition }, params),
     );
 }
