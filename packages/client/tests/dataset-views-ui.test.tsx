@@ -723,6 +723,33 @@ it('opens the last-used view with typed read-only cells, pages by cursor and mov
     expect(host.querySelector('[data-slot="view-count"]')!.textContent).toBe('3 rows');
 });
 
+it('says the dataset is being prepared, with its progress, and reads the rows once the server is ready', async () => {
+    stubRoutes();
+    const rowsPath = 'POST /api/data/datasets/d1/tables/deals/views/v1/rows';
+    const preparing = (percent: number) => ({
+        status: 503,
+        body: {
+            error: 'This dataset is being prepared for views; try again in a moment.',
+            code: 'dataspace.stamps_preparing',
+            params: { done: percent, total: 100, percent },
+        },
+    });
+    const ready = replies[rowsPath]![0]!;
+    replies[rowsPath] = [preparing(40), ready];
+    render(<TableView datasetId="d1" table="deals" />);
+    await until(() => !!host.querySelector('[data-slot="rows-preparing"]'), 'the preparing state');
+    // Translated, with the progress, and no error toast or table yet.
+    expect(host.querySelector('[data-slot="rows-preparing"]')!.textContent).toContain('40% done');
+    expect(host.querySelector('table')).toBeNull();
+    // It asks again by itself, and the state goes once rows come.
+    for (let i = 0; i < 60 && host.querySelector('[data-slot="rows-preparing"]'); i++) {
+        await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+    }
+    expect(host.querySelector('[data-slot="rows-preparing"]')).toBeNull();
+    expect(host.querySelector('table')).not.toBeNull();
+    expect(calls.filter((c) => c.path.endsWith('/rows'))).toHaveLength(2);
+}, 15_000);
+
 it('keeps an edit as a draft, and on a conflict keeps mine over the version now saved', async () => {
     stubRoutes();
     render(<TableView datasetId="d1" table="deals" />);
