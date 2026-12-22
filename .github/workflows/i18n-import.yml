@@ -11,16 +11,25 @@
 # it skips: each import sent leaves its hash in an actions/cache entry on main
 # (pull requests can't write those), and the next run restores the newest one.
 #
-# Imports queue (one concurrency group, never canceled midway): a run waits
-# for the one in progress, and a newer push replaces a run still waiting, since
-# it sends main as it is then.
+# Imports queue (one concurrency group per translation app, never canceled
+# midway): a run waits for the one in progress, and a newer push replaces a run
+# still waiting, since it sends main as it is then.
+#
+# Target: a push and the schedule always import into production
+# (TRANSLATE_BASE_URL, TRANSLATE_IMPORT_CLIENT_*). A run by hand picks
+# `target`, production by default; `staging` rehearses an import on the staging
+# app (TRANSLATE_STAGING_BASE_URL, TRANSLATE_STAGING_IMPORT_CLIENT_*, in the
+# same i18n-sync environment) and fails at once when any of those is missing,
+# rather than falling back to production's. The log and the job summary name
+# the target.
 #
 # Security:
 # - only a push to main, `schedule` and `workflow_dispatch`: never on a pull
 #   request or from a fork, so a branch's code never runs with the token;
 # - the job runs only on main of erden-sh/socio;
 # - the service token is in the `i18n-sync` environment, which only main
-#   may deploy to (a setting on the environment);
+#   may deploy to (a setting on the environment), staging's too, so a
+#   rehearsal has the same protection;
 # - nothing is installed: Node and the repository's own script, then curl;
 # - the token goes to curl in a 0600 header file, never on a command line or
 #   in the log;
@@ -48,12 +57,20 @@ on:
         description: Send the import even when it matches the last one sent to this translation app.
         type: boolean
         default: false
+      target:
+        description: The translation app to import into. Staging rehearses an import; push and schedule runs always use production.
+        type: choice
+        options:
+          - production
+          - staging
+        default: production
 
 permissions:
   contents: read
 
 concurrency:
-  group: i18n-import-prod
+  # One queue per translation app: a staging rehearsal never holds up production's imports.
+  group: ${{ inputs.target == 'staging' && 'i18n-import-staging' || 'i18n-import-prod' }}
   cancel-in-progress: false
 
 jobs:
@@ -71,22 +88,57 @@ jobs:
       - name: Check the configuration
         id: config
         env:
-          BASE_URL: ${{ vars.TRANSLATE_BASE_URL }}
+          # Empty on a push or the schedule: production.
+          TARGET: ${{ inputs.target || 'production' }}
+          BASE_URL: ${{ vars[inputs.target == 'staging' && 'TRANSLATE_STAGING_BASE_URL' || 'TRANSLATE_BASE_URL'] }}
+          PRODUCTION_BASE_URL: ${{ vars.TRANSLATE_BASE_URL }}
+          # Whether the target's import token is set, never the token itself.
+          HAS_CREDENTIALS: ${{ secrets[inputs.target == 'staging' && 'TRANSLATE_STAGING_IMPORT_CLIENT_ID' || 'TRANSLATE_IMPORT_CLIENT_ID'] != '' && secrets[inputs.target == 'staging' && 'TRANSLATE_STAGING_IMPORT_CLIENT_SECRET' || 'TRANSLATE_IMPORT_CLIENT_SECRET'] != '' }}
         run: |
           set -euo pipefail
-          if [ -z "$BASE_URL" ]; then
+          case "$TARGET" in
+            production) url_name=TRANSLATE_BASE_URL ;;
+            staging) url_name=TRANSLATE_STAGING_BASE_URL ;;
+            *)
+              echo "::error::Unknown target: $TARGET (production or staging)."
+              exit 1
+              ;;
+          esac
+          echo "Target: $TARGET"
+          if [ "$TARGET" = staging ]; then
+            # A rehearsal never falls back to production: anything missing stops it here.
+            missing=()
+            [ -n "$BASE_URL" ] || missing+=("the TRANSLATE_STAGING_BASE_URL variable")
+            [ "$HAS_CREDENTIALS" = true ] || missing+=("the TRANSLATE_STAGING_IMPORT_CLIENT_ID and TRANSLATE_STAGING_IMPORT_CLIENT_SECRET secrets in the i18n-sync environment")
+            if [ "${#missing[@]}" -gt 0 ]; then
+              what="${missing[0]}"
+              if [ "${#missing[@]}" -gt 1 ]; then
+                what="$what, and ${missing[1]}"
+              fi
+              echo "::error::Can't import into staging: set $what."
+              echo "Import into **staging** not sent: its configuration is missing (see the log)." >> "$GITHUB_STEP_SUMMARY"
+              exit 1
+            fi
+            if [ "${BASE_URL%/}" = "${PRODUCTION_BASE_URL%/}" ]; then
+              echo "::error::TRANSLATE_STAGING_BASE_URL is production's TRANSLATE_BASE_URL; a rehearsal must go to the staging app."
+              exit 1
+            fi
+          elif [ -z "$BASE_URL" ]; then
             echo "::notice::TRANSLATE_BASE_URL is not set, so there is no translation app to import into (a fork?). Nothing to do."
             echo "enabled=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           if [[ ! "$BASE_URL" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?$ ]]; then
-            echo "::error::TRANSLATE_BASE_URL must be an https:// URL."
+            echo "::error::$url_name must be an https:// URL."
             exit 1
           fi
-          # The last import is remembered per translation app: pointing TRANSLATE_BASE_URL at
-          # another one (staging to production) sends that app its first import.
-          echo "target=$(printf '%s' "${BASE_URL%/}" | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
-          echo "enabled=true" >> "$GITHUB_OUTPUT"
+          # The last import is remembered per translation app (by its URL): staging and production
+          # each skip only what they were sent, and a URL pointed at another app sends it its first.
+          {
+            echo "base_url=$BASE_URL"
+            echo "target=$(printf '%s' "${BASE_URL%/}" | sha256sum | cut -c1-16)"
+            echo "enabled=true"
+          } >> "$GITHUB_OUTPUT"
 
       # Main as it is when the run starts, not the commit that triggered it: a queued run, or a
       # rerun of an older push, then never sends older strings than main has.
@@ -127,14 +179,16 @@ jobs:
         env:
           HASH: ${{ steps.payload.outputs.hash }}
           FORCE: ${{ github.event_name == 'workflow_dispatch' && inputs.force == true }}
+          TARGET: ${{ inputs.target || 'production' }}
         run: |
           set -euo pipefail
           last="$(cat "$RUNNER_TEMP/i18n-import-last/hash" 2>/dev/null || true)"
           if [ "$FORCE" = true ]; then
-            echo "::notice::Sending the import as asked (force), whatever the last one was."
+            echo "::notice::Sending the import to $TARGET as asked (force), whatever the last one was."
             echo "unchanged=false" >> "$GITHUB_OUTPUT"
           elif [ "$last" = "$HASH" ]; then
-            echo "::notice::The translations, glossary, context notes and pull requests are unchanged since the last import. Nothing to send."
+            echo "::notice::The translations, glossary, context notes and pull requests are unchanged since the last import into $TARGET. Nothing to send."
+            echo "Import into **$TARGET** skipped: nothing changed since the last one." >> "$GITHUB_STEP_SUMMARY"
             echo "unchanged=true" >> "$GITHUB_OUTPUT"
           else
             echo "unchanged=false" >> "$GITHUB_OUTPUT"
@@ -143,15 +197,23 @@ jobs:
       - name: Send the import
         if: steps.config.outputs.enabled == 'true' && steps.sent.outputs.unchanged == 'false'
         env:
-          BASE_URL: ${{ vars.TRANSLATE_BASE_URL }}
-          CLIENT_ID: ${{ secrets.TRANSLATE_IMPORT_CLIENT_ID }}
-          CLIENT_SECRET: ${{ secrets.TRANSLATE_IMPORT_CLIENT_SECRET }}
+          TARGET: ${{ inputs.target || 'production' }}
+          # The URL Check the configuration checked for this target.
+          BASE_URL: ${{ steps.config.outputs.base_url }}
+          # Only the target's token: a rehearsal never has production's.
+          CLIENT_ID: ${{ secrets[inputs.target == 'staging' && 'TRANSLATE_STAGING_IMPORT_CLIENT_ID' || 'TRANSLATE_IMPORT_CLIENT_ID'] }}
+          CLIENT_SECRET: ${{ secrets[inputs.target == 'staging' && 'TRANSLATE_STAGING_IMPORT_CLIENT_SECRET' || 'TRANSLATE_IMPORT_CLIENT_SECRET'] }}
         run: |
           set -euo pipefail
           if [ -z "$CLIENT_ID" ] || [ -z "$CLIENT_SECRET" ]; then
-            echo "::error::Set TRANSLATE_IMPORT_CLIENT_ID and TRANSLATE_IMPORT_CLIENT_SECRET in the i18n-sync environment."
+            if [ "$TARGET" = staging ]; then
+              echo "::error::Set TRANSLATE_STAGING_IMPORT_CLIENT_ID and TRANSLATE_STAGING_IMPORT_CLIENT_SECRET in the i18n-sync environment."
+            else
+              echo "::error::Set TRANSLATE_IMPORT_CLIENT_ID and TRANSLATE_IMPORT_CLIENT_SECRET in the i18n-sync environment."
+            fi
             exit 1
           fi
+          echo "Sending the import to $TARGET."
           headers="$RUNNER_TEMP/i18n-import-headers"
           trap 'rm -f "$headers"' EXIT
           (umask 077 && printf 'CF-Access-Client-Id: %s\nCF-Access-Client-Secret: %s\nContent-Type: application/json\n' "$CLIENT_ID" "$CLIENT_SECRET" > "$headers")
@@ -161,20 +223,23 @@ jobs:
             status="$(curl -sS --proto '=https' --max-time 120 -o "$response" -w '%{http_code}' -X POST -H "@$headers" --data-binary "@$RUNNER_TEMP/i18n-import.json" "${BASE_URL%/}/sync/import")" || status=000
             case "$status" in
               2??)
-                echo "Imported: $(head -c 2000 "$response")"
+                echo "Imported into $TARGET: $(head -c 2000 "$response")"
+                echo "Import sent to **$TARGET** (HTTP $status)." >> "$GITHUB_STEP_SUMMARY"
                 exit 0
                 ;;
               409 | 429 | 5?? | 000)
-                echo "The app answered $status; retrying in $((attempt * 20)) s."
+                echo "The $TARGET app answered $status; retrying in $((attempt * 20)) s."
                 sleep $((attempt * 20))
                 ;;
               *)
-                echo "::error::The import failed with $status: $(head -c 2000 "$response" | tr -d '\r')"
+                echo "::error::The import into $TARGET failed with $status: $(head -c 2000 "$response" | tr -d '\r')"
+                echo "Import into **$TARGET** failed (HTTP $status)." >> "$GITHUB_STEP_SUMMARY"
                 exit 1
                 ;;
             esac
           done
-          echo "::error::The import failed: the app was busy or unreachable after 6 tries."
+          echo "::error::The import into $TARGET failed: the app was busy or unreachable after 6 tries."
+          echo "Import into **$TARGET** failed: the app was busy or unreachable after 6 tries." >> "$GITHUB_STEP_SUMMARY"
           exit 1
 
       # Only a sent import is remembered: a failed one is tried again on the next push or hour.
