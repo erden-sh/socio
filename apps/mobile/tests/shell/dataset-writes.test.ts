@@ -179,6 +179,11 @@ describe('refusals in plain words', () => {
         expect(problemWords({ code: 'cell_empty' })).toBe(PROBLEM_UNKNOWN);
         expect(problemWords({ code: 'cell_empty', params: { other: 'x' } })).toBe(PROBLEM_UNKNOWN);
         expect(problemWords({ code: 'toString' })).toBe(PROBLEM_UNKNOWN);
+        // The web's own fallback quotes the server's English: never shown, whatever params come.
+        expect(problemWords({ code: 'unknown', params: { message: 'SERVER-ENGLISH' } })).toBe(PROBLEM_UNKNOWN);
+        expect(en(problemWords({ code: 'unknown', params: { message: 'SERVER-ENGLISH' } }))).not.toContain(
+            'SERVER-ENGLISH',
+        );
         expect(en(PROBLEM_UNKNOWN)).toBe('Not valid here.');
     });
 

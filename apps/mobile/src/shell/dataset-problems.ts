@@ -29,7 +29,14 @@ export function problemWords(problem: { readonly code?: unknown; readonly params
         typeof code === 'string' && PROBLEM_WORDS !== undefined && Object.hasOwn(PROBLEM_WORDS, code)
             ? PROBLEM_WORDS[code]
             : undefined;
-    if (typeof code !== 'string' || typeof template !== 'string') {
+    // The web's `unknown` words quote the server's English (`{{message}}`), as would any other
+    // template naming `message`: those say only PROBLEM_UNKNOWN.
+    if (
+        typeof code !== 'string' ||
+        code === 'unknown' ||
+        typeof template !== 'string' ||
+        /\{\{\s*message\b/.test(template)
+    ) {
         return PROBLEM_UNKNOWN;
     }
     const values: Record<string, string | number> = {};
