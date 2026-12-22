@@ -70,7 +70,7 @@ import {
     withFile,
 } from '../shell/dataset-writes';
 import { moduleEntry, moduleTitleLine } from '../shell/modules';
-import type { ViewReadState } from '../sync/view-reader';
+import { focusReader, type ViewReadState } from '../sync/view-reader';
 import { type Refused, type TableRef, type ViewSource, ViewSourceError } from '../sync/view-source';
 import { stampWaitOf } from '../sync/view-stamps';
 import { AppSymbol, Banner, Button, Screen, Text, usePullToRefresh } from '../ui';
@@ -231,9 +231,8 @@ function DatasetView({ params }: { params: Params }) {
     useEffect(
         () =>
             navigation.addListener('focus', () => {
-                reader?.resume();
-                if (focused.current) {
-                    void reader?.open();
+                if (reader !== null) {
+                    focusReader(reader, focused.current);
                 }
                 focused.current = true;
             }),

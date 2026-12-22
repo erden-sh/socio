@@ -174,9 +174,26 @@ export interface ViewReader {
      * stamps are being prepared waits, and none starts, until `resume`.
      */
     pause(): void;
-    /** The screen in view again: each read again `pause` held goes now. */
-    resume(): void;
+    /**
+     * The screen in view again: each read again `pause` held goes now, or, with `drop`, none does
+     * (the caller reads the view afresh, which replaces them). True when it started a read.
+     */
+    resume(options?: { readonly drop?: boolean }): boolean;
     close(): void;
+}
+
+/**
+ * The view's screen in focus: the first time, only `resume` (the reader opens as it is made); on a
+ * return (back from New row or the field settings, or from another tab) one read of the view, so it
+ * is reconciled with what changed, in place of any read again `pause` held: never both.
+ */
+export function focusReader(reader: Pick<ViewReader, 'resume' | 'open'>, returning: boolean): void {
+    if (!returning) {
+        reader.resume();
+        return;
+    }
+    reader.resume({ drop: true });
+    void reader.open();
 }
 
 const INITIAL: ViewReadState = {
@@ -431,6 +448,8 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
     const stampRetries = new Map<StampRead, { handle: unknown; again: () => void }>();
     const stampAttempts = new Map<StampRead, number>();
     let paused = false;
+    /** The stamp refusal a column's read put up as the reader's error, while it is shown. */
+    let columnStampError: ViewSourceError | null = null;
     let state: ViewReadState = { ...INITIAL, viewId: options.viewId };
     let request: ViewRowsRequest | null = null;
     let listTag: string | null = null;
@@ -1081,8 +1100,15 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
                 }
                 // A column the stamps aren't ready for says why over the board (the progress, or the
                 // disk short of space), and a `preparing` one is read again by itself.
+                // Any other failure replaces the stamp line a column's earlier read put up: it no longer
+                // says why this column failed, and nothing would read it again to clear it.
                 const stamps = stampWaitOf(failed) !== null;
-                set({ columnRead: { key: group, state: 'failed' }, ...(stamps ? { error: failed } : {}) });
+                const stale = !stamps && columnStampError !== null && state.error === columnStampError;
+                columnStampError = stamps ? failed : null;
+                set({
+                    columnRead: { key: group, state: 'failed' },
+                    ...(stamps ? { error: failed } : stale ? { error: null } : {}),
+                });
                 afterStamps('column', failed, () => {
                     if (mine === run && asked === columnRun) {
                         void reader.column(group, cursor);
@@ -1135,16 +1161,20 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
                 }
             }
         },
-        resume() {
+        resume(options) {
             if (!paused || closed) {
-                return;
+                return false;
             }
             paused = false;
-            const held = [...stampRetries.entries()];
+            const held = [...stampRetries.values()];
             stampRetries.clear();
-            for (const [, pending] of held) {
+            if (options?.drop === true) {
+                return false;
+            }
+            for (const pending of held) {
                 pending.again();
             }
+            return held.length > 0;
         },
         close() {
             closed = true;
