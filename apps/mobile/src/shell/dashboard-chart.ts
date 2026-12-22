@@ -1,5 +1,6 @@
-import { formatFigure, type ChartModel } from '@socio/shared/dashboards/blocks';
+import { formatFigure, type ChartModel, type FigureColumn } from '@socio/shared/dashboards/blocks';
 import { barPath, BLOCK_STEPS, niceTicks } from '@socio/shared/dashboards/scale';
+import { numberFormat } from '@socio/shared/locale';
 
 // A dashboard's bar or line chart on the phone (CB-452): the geometry
 // react-native-svg draws, from shared's `chartModel`, with shared's ticks
@@ -10,6 +11,10 @@ import { barPath, BLOCK_STEPS, niceTicks } from '@socio/shared/dashboards/scale'
 
 export const DASHBOARD_CHART_HEIGHT = 200;
 const MARGIN = { top: 10, right: 8, bottom: 24, left: 48 };
+/** About how wide one character of a 10px tick label is, to give the labels the room they need. */
+const TICK_CHAR = 6;
+/** Past this, compact notation runs out of units ("-89,000,000,000T"): tick labels go scientific ("-8.9E22"). */
+const SCIENTIFIC_FROM = 1e15;
 /** The narrowest an x label may be given before labels are skipped. */
 const LABEL_WIDTH = 44;
 
@@ -114,6 +119,45 @@ function linePath(values: readonly (number | null)[], x: (i: number) => number, 
     return path;
 }
 
+/**
+ * The y axis' labels: the web's (`formatFigure`'s short, compact form: "$50K"), unless two
+ * of them would read the same (a narrow range) or the values are past compact's units. Then
+ * scientific (past 1e15) or compact notation with as many significant digits as it takes to
+ * tell each tick apart, in the reader's locale.
+ */
+export function tickLabels(ticks: readonly number[], column: FigureColumn | undefined): string[] {
+    const short = ticks.map((tick) => formatFigure(tick, column, 'short'));
+    const currency = column?.kind === 'currency' && column.currency ? column.currency : undefined;
+    // As formatFigure: a currency column counts minor units when it says so.
+    const minor =
+        currency && column?.minorUnits
+            ? 10 ** (numberFormat({ style: 'currency', currency }).resolvedOptions().maximumFractionDigits ?? 2)
+            : 1;
+    const big = ticks.some((tick) => Math.abs(tick / minor) >= SCIENTIFIC_FROM);
+    const distinct = (labels: readonly string[]) => new Set(labels).size === labels.length;
+    if (!big && distinct(short)) {
+        return short;
+    }
+    const style: Intl.NumberFormatOptions = currency
+        ? { style: 'currency', currency }
+        : column?.kind === 'percent'
+          ? { style: 'percent' }
+          : {};
+    let labels = short;
+    for (let digits = big ? 2 : 3; digits <= 17; digits++) {
+        const format = numberFormat({
+            ...style,
+            notation: big ? 'scientific' : 'compact',
+            maximumSignificantDigits: digits,
+        });
+        labels = ticks.map((tick, i) => (tick === 0 ? short[i]! : format.format(tick / minor)));
+        if (distinct(labels)) {
+            break;
+        }
+    }
+    return labels;
+}
+
 export function chartGeometry(
     model: Pick<ChartModel, 'labels' | 'series' | 'comparison' | 'partial' | 'column'> &
         Partial<Pick<ChartModel, 'unverified'>>,
@@ -158,7 +202,14 @@ export function chartGeometry(
     const ticks = niceTicks(all.length ? lo : 0, all.length ? hi : 1, 4, BLOCK_STEPS);
     const min = ticks[0]!;
     const max = ticks.at(-1)!;
-    const left = MARGIN.left;
+    const tickTexts = tickLabels(ticks, model.column);
+    // Room for the longest tick label, up to half the chart.
+    const left = Math.round(
+        Math.max(
+            MARGIN.left,
+            Math.min(width / 2, Math.max(0, ...tickTexts.map((text) => text.length)) * TICK_CHAR + 8),
+        ),
+    );
     const right = Math.max(left + 1, width - MARGIN.right);
     const top = MARGIN.top;
     const bottom = height - MARGIN.bottom;
@@ -233,7 +284,7 @@ export function chartGeometry(
         right,
         top,
         bottom,
-        ticks: ticks.map((tick) => ({ y: y(tick), label: formatFigure(tick, model.column, 'short') })),
+        ticks: ticks.map((tick, i) => ({ y: y(tick), label: tickTexts[i]! })),
         zero,
         labels,
         bars,
