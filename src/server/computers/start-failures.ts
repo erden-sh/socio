@@ -6,10 +6,15 @@ import type { ComputerRecordsShape, ComputerStartStreak } from './contract.js';
 /** A notice to every active admin (`AdminNotices.notifyAdmins`). */
 export type ComputerAdminNotice = Omit<AppNotice, 'userId'>;
 
-/** How a notice went: the admins it reached, and those it couldn't. */
+/**
+ * How a notice went (`AdminNotices.deliverToAdmins`): `reached`, the admins
+ * it actually reached (shown in the app, or sent by one of their channels);
+ * `sent` and `failed`, those it was handed to and those it couldn't be.
+ */
 export interface NoticeDelivery {
     sent: number;
     failed: number;
+    reached: number;
 }
 
 /**
@@ -120,13 +125,13 @@ export class StartFailureAlerts {
         const name = this.deps.dotName(dotId) ?? 'A socio';
         const delivery = await this.deps
             .notifyAdmins(startFailureNotice(dotId, name, streak))
-            .catch((): NoticeDelivery => ({ sent: 0, failed: 1 }));
-        if (delivery.sent > 0) {
+            .catch((): NoticeDelivery => ({ sent: 0, failed: 1, reached: 0 }));
+        if (delivery.reached > 0) {
             await this.records.noticeSent(dotId, claim, this.deps.now?.() ?? Date.now());
             return;
         }
         console.warn(
-            `Computers: the notice that ${dotId}'s computer keeps failing to start reached no admin (${delivery.failed} failed); the next failed start tries again.`,
+            `Computers: the notice that ${dotId}'s computer keeps failing to start reached no admin (${delivery.sent} handed over, ${delivery.failed} failed); the next failed start tries again.`,
         );
         await this.records.noticeFailed(dotId, claim);
     }

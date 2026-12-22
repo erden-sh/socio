@@ -11,7 +11,9 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { DEFAULT_COMPUTER_START_FAILURES_ALERT } from '@socio/shared/computers/computer-types';
 import { LIMIT_SPECS, validLimit } from '@socio/shared/limits';
 
+import { adminNotices } from '../src/server/composition/app/notices.js';
 import { computerLimitsFromEnv } from '../src/server/composition/config.js';
+import { serverText } from '../src/server/composition/i18n.js';
 import {
     COMPUTER_IMAGE_MISSING,
     COMPUTER_SERVICE_NOT_AVAILABLE,
@@ -23,9 +25,12 @@ import {
     NOTICE_CLAIM_LEASE_MS,
     StartFailureAlerts,
     startFailureCause,
+    startFailureNotice,
     type ComputerAdminNotice,
+    type NoticeDelivery,
     type StartFailureAlertDeps,
 } from '../src/server/computers/start-failures.js';
+import { makeNotificationService } from '../src/server/notifications/layer.js';
 import { limitDefaults } from '../src/server/settings/limits.js';
 
 import { WorkspaceStore } from './helpers/stores.js';
@@ -86,7 +91,7 @@ async function fixture(
     options: {
         threshold?: () => number;
         workspace?: WorkspaceStore;
-        deliver?: (notice: ComputerAdminNotice) => Promise<{ sent: number; failed: number }>;
+        deliver?: (notice: ComputerAdminNotice) => Promise<NoticeDelivery>;
         start?: number;
     } = {},
 ) {
@@ -115,7 +120,7 @@ async function fixture(
             options.deliver ??
             (async (notice) => {
                 notices.push(notice);
-                return { sent: 2, failed: 0 };
+                return { sent: 2, failed: 0, reached: 2 };
             }),
         now: () => now,
     };
@@ -225,6 +230,22 @@ it('keeps a conflict and a refused credential as they were', async () => {
     const refused = (await f.start()) as Error & { code?: string };
     expect(refused.code).toBe('computers.service_http_error');
     expect(refused.message).toBe('Computer service returned HTTP 401.');
+    expect(serviceFailureOf(refused)).toEqual({ status: 401, message: 'Unauthorized.' });
+
+    // What the service said goes with them, for the admins' notice.
+    f.answer(() =>
+        Response.json({ error: 'A container of that name exists.', code: 'name_conflict' }, { status: 409 }),
+    );
+    const conflicted = (await f.start()) as Error & { code?: string };
+    expect(conflicted.code).toBe('computers.conflict_state');
+    expect(serviceFailureOf(conflicted)).toEqual({
+        status: 409,
+        code: 'name_conflict',
+        message: 'A container of that name exists.',
+    });
+    expect(startFailureCause(conflicted)).toMatch(
+        /The computer service said: A container of that name exists\., code name_conflict \(HTTP 409\)\.$/,
+    );
 });
 
 it('redacts the infrastructure tokens from what the supervisor said', async () => {
@@ -406,13 +427,13 @@ it('counts every failure and claims one notice across connections failing at onc
 });
 
 it('tells the admins on a later failure when the notice reached nobody', async () => {
-    let reach: () => Promise<{ sent: number; failed: number }> = () => Promise.reject(new Error('push down'));
+    let reach: () => Promise<NoticeDelivery> = () => Promise.reject(new Error('push down'));
     const delivered: ComputerAdminNotice[] = [];
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const f = await fixture({
         deliver: async (notice) => {
             const delivery = await reach();
-            if (delivery.sent) {
+            if (delivery.reached) {
                 delivered.push(notice);
             }
             return delivery;
@@ -425,13 +446,13 @@ it('tells the admins on a later failure when the notice reached nobody', async (
     expect(delivered).toEqual([]);
     expect(warn).toHaveBeenCalledWith(expect.stringMatching(/reached no admin/));
 
-    // Every admin unreachable (none sent): still not told.
-    reach = async () => ({ sent: 0, failed: 2 });
+    // Handed to every admin, but it reached none (away, every channel failed): still not told.
+    reach = async () => ({ sent: 2, failed: 0, reached: 0 });
     await f.start();
     expect(delivered).toEqual([]);
 
     // Delivery is back: the next failure tells them, once, with the count so far.
-    reach = async () => ({ sent: 2, failed: 0 });
+    reach = async () => ({ sent: 2, failed: 0, reached: 2 });
     await f.start();
     expect(delivered).toHaveLength(1);
     expect(delivered[0].message).toMatch(/failed to start 5 times in a row/);
@@ -439,6 +460,125 @@ it('tells the admins on a later failure when the notice reached nobody', async (
         await f.start();
     }
     expect(delivered).toHaveLength(1);
+});
+
+it('counts only an admin the notice reached, through the real notices and notifications', async () => {
+    const db = testDatabase();
+    const workspace = new WorkspaceStore(db);
+    stores.push(workspace);
+    workspace.recordUser({ id: 'ada', name: 'Ada', role: 'admin' });
+    const notifications = makeNotificationService({
+        db,
+        secret: { legacy: 'computer-start-failures-test-secret-0123456789' },
+        web: {
+            read: async () => {
+                throw new Error('No reads here.');
+            },
+        },
+        log: () => {},
+        text: serverText((userId) => workspace.preferences(userId).locale),
+        workspace: {
+            preferences: (userId) => workspace.preferences(userId),
+            isDeactivated: () => false,
+            dot: (id) => workspace.dot(id),
+        },
+        config: { appOrigin: 'https://brain.example', push: { hosts: ['127.0.0.1'], allowHttp: true } },
+    });
+    // Ada is away, and her one channel is down.
+    let down = true;
+    const sent: string[] = [];
+    notifications.register({
+        id: 'fake',
+        label: 'Fake',
+        targets: () => [{ id: 'device', label: 'Device' }],
+        send: async (_userId, _target, notification) => {
+            if (down) {
+                return { outcome: 'failed', error: 'unreachable' };
+            }
+            sent.push(notification.title);
+            return { outcome: 'sent' };
+        },
+    });
+    for (const user of workspace.users()) {
+        workspace.setPreferences(user.id, {
+            notifications: Object.fromEntries(
+                ['push', 'telegram', 'fake'].map((id) => [id, { enabled: id === 'fake', content: 'message' }]),
+            ),
+        });
+    }
+    const notices = adminNotices({ workspace, notifications });
+    const deliveries: NoticeDelivery[] = [];
+    const dot = workspace.dots()[0];
+    await workspace.computers.patch(dot.id, { enabled: true });
+    vi.stubGlobal('fetch', async () => imageMissing());
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const service = makeComputers({
+        socios: workspace,
+        records: workspace.computers,
+        config: CONFIG,
+        paused: () => false,
+        deliverToAdmins: async (notice) => {
+            const delivery = await notices.deliverToAdmins!(notice);
+            deliveries.push(delivery);
+            return delivery;
+        },
+        startFailureThreshold: () => 1,
+    });
+    const admins = workspace.users().filter((user) => user.role === 'admin').length;
+    const fail = async () => {
+        await expect(service.start(dot.id)).rejects.toThrow(COMPUTER_IMAGE_MISSING);
+    };
+    // Handed to every admin, reached none: tried again on the next failure.
+    await fail();
+    await vi.waitFor(() => expect(deliveries).toEqual([{ sent: admins, failed: 0, reached: 0 }]));
+    await fail();
+    await vi.waitFor(() => expect(deliveries).toHaveLength(2));
+    expect(deliveries[1].reached).toBe(0);
+    expect(sent).toEqual([]);
+    // Her channel is back: the next failure reaches her, and that's the last.
+    down = false;
+    await fail();
+    await vi.waitFor(() => expect(deliveries).toHaveLength(3));
+    expect(deliveries[2]).toEqual({ sent: admins, failed: 0, reached: admins });
+    expect(sent.every((title) => title.includes('keeps failing to start'))).toBe(true);
+    expect(sent).toHaveLength(admins);
+    await fail();
+    await fail();
+    // Two more failures, settled (their writes queue behind the notice's): no more deliveries.
+    await workspace.computers.noticeFailed(dot.id, -1);
+    expect(deliveries).toHaveLength(3);
+});
+
+it('counts an admin who sees it in the app as reached', async () => {
+    const db = testDatabase();
+    const workspace = new WorkspaceStore(db);
+    stores.push(workspace);
+    const notifications = makeNotificationService({
+        db,
+        secret: { legacy: 'computer-start-failures-test-secret-0123456789' },
+        web: {
+            read: async () => {
+                throw new Error('No reads here.');
+            },
+        },
+        log: () => {},
+        text: serverText((userId) => workspace.preferences(userId).locale),
+        workspace: {
+            preferences: (userId) => workspace.preferences(userId),
+            isDeactivated: () => false,
+            dot: (id) => workspace.dot(id),
+        },
+        config: { appOrigin: 'https://brain.example', push: { hosts: ['127.0.0.1'], allowHttp: true } },
+    });
+    workspace.recordUser({ id: 'ada', name: 'Ada', role: 'admin' });
+    const admins = workspace.users().filter((user) => user.role === 'admin');
+    expect(admins.length).toBeGreaterThan(0);
+    for (const admin of admins) {
+        notifications.presence.tab(admin.id, `tab-${admin.id}-0000`, '/spaces', Date.now());
+    }
+    const notices = adminNotices({ workspace, notifications });
+    const notice = startFailureNotice('dot-1', 'Ada', { failures: 3, firstFailedAt: T0, cause: 'x', claim: T0 });
+    expect(await notices.deliverToAdmins!(notice)).toEqual({ sent: admins.length, failed: 0, reached: admins.length });
 });
 
 it('takes over a claim whose sender stopped before it settled, after the lease', async () => {
@@ -504,7 +644,7 @@ it('makes the platform’s service tell the admins through the boot step’s not
         paused: () => false,
         deliverToAdmins: async (notice) => {
             notices.push(notice);
-            return { sent: 1, failed: 0 };
+            return { sent: 1, failed: 0, reached: 1 };
         },
         startFailureThreshold: () => 1,
     });

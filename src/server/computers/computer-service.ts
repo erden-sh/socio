@@ -628,11 +628,13 @@ export class ComputerService implements ComputersShape {
                 if (said?.code && IMAGE_MISSING_CODES.has(said.code)) {
                     throw failedAnswer(response.status, said);
                 }
-                if (response.status === 409) {
-                    throw conflict(body);
-                }
-                if (response.status === 401) {
-                    throw new ComputerUnauthorized();
+                if (response.status === 409 || response.status === 401) {
+                    // As they were, with what the service said, for the admins' notice.
+                    const refused = response.status === 409 ? conflict(body) : new ComputerUnauthorized();
+                    if (said) {
+                        serviceFailures.set(refused, { status: response.status, ...said });
+                    }
+                    throw refused;
                 }
                 throw failedAnswer(response.status, said);
             }

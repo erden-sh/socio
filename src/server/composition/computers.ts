@@ -7,6 +7,7 @@ import { Context, Effect, Layer } from 'effect';
 import type { ComputerService } from '../computers/computer-service.js';
 import { ComputerRecords, Computers, ComputersConfig, type ComputersConfigShape } from '../computers/contract.js';
 import { ComputersBoot, computerService, ComputerWorkLive, ScreenshotsLive } from '../computers/layer.js';
+import type { ComputerAdminNotice } from '../computers/start-failures.js';
 
 import { AdminNotices } from './app/notices.js';
 import { LegacyConfig, LegacyWorkspace } from './base.js';
@@ -57,13 +58,11 @@ export const computersLayers = {
             const config = ComputersConfig.of(computersConfig(yield* LegacyConfig));
             // A computer that keeps failing to start tells every admin (CB-644).
             const notices = yield* AdminNotices;
+            const deliver = notices.deliverToAdmins;
             const boot = ComputersBoot.of({
                 hooks: (yield* LegacyDotExtensions).computer,
                 // How many admins it reached, so one that reached nobody is sent again.
-                deliverToAdmins: (notice) =>
-                    notices.deliverToAdmins
-                        ? notices.deliverToAdmins(notice)
-                        : notices.notifyAdmins(notice).then(() => ({ sent: 1, failed: 0 })),
+                ...(deliver ? { deliverToAdmins: (notice: ComputerAdminNotice) => deliver(notice) } : {}),
             });
             const computers = (yield* Ports).computers.fill(
                 yield* computerService.pipe(
