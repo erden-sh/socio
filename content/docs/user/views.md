@@ -23,7 +23,7 @@ Choose the layout under **Layout** in the view's toolbar.
 
 - A table can show a total under any column: count, filled, empty, sum, average, minimum or maximum. The number kinds take sum, average, minimum and maximum. Totals count every matching row, not only the rows loaded so far.
 - On a board, **Columns by** names the field. Cards sit in the column for their value, and a column called **No** followed by the field's name (for example **No status**) holds rows with none. Use **Move to** on a card to change its value; the move is a cell edit, and it needs the same permission (see [Edit in place](#edit-in-place)). A board can sum one number field per column.
-- A calendar has a range: **Month**, **Week**, **Day** or **Agenda**. The view saves which one it opens in, but today's clients show fewer. On the web the calendar offers **Month** and **Week**; a saved **Day** opens as Week and a saved **Agenda** as Month. On a phone it opens as **Day**, whatever the view saved. A row with an end date shows on every day it spans.
+- A calendar has a range: **Month**, **Week**, **Day** or **Agenda**. The view saves which one it opens in, but today's clients show fewer. On the web the calendar offers **Month** and **Week**; a saved **Day** opens as Week and a saved **Agenda** as Month. On a phone it opens as **Day**, except that a saved **Agenda** opens as Agenda. A row with an end date shows on every day it spans.
 - Long tables load a page at a time. Choose **Load more** for the next page. A **List** or **Gallery** that is ordered by a date opens at today, with **Show earlier rows** above it; a **Table** always starts at the top.
 - A view saved by a newer version of Socio may use a layout this version doesn't know. It then shows as a table, with a note.
 
