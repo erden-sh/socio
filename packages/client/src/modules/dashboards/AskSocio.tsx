@@ -2,9 +2,10 @@ import { useContext, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 
 import { useTranslation } from '@socio/i18n/react';
-import type { DataSpaceState } from '@socio/shared/data-types';
+import type { DataSpaceState, DatasetView } from '@socio/shared/data-types';
 import { MODULE_IDS } from '@socio/shared/modules';
 
+import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 import { CurrentUser } from '../../shell/current-user';
 import { useShell } from '../../shell/shell-context';
@@ -31,7 +32,14 @@ export function AskSocio() {
     const userId = useContext(CurrentUser)?.id;
     const socios = workspace.dots.filter((dot) => !dot.archivedAt);
     const [chosenId, setSocioId] = useState<string>();
-    const [datasets, setDatasets] = useState<Array<{ id: string; name: string }>>([]);
+    const [datasets, setDatasets] = useState<DatasetView[]>([]);
+    // The datasets the chosen socio reaches in the person's chats, by socio id (from the server, as its tools see them).
+    const [reach, setReach] = useState<Record<string, string[]>>({});
+    const [giving, setGiving] = useState(false);
+    // The socio and dataset access was just given for, to confirm it.
+    const [given, setGiven] = useState<string>();
+    const [failed, setFailed] = useState<string>();
+    const message = useErrorText(['dataspace', 'common']);
     const [datasetId, setDatasetId] = useState(NONE);
     // Set once the person types: a later pick of a dataset no longer rewrites the text.
     const [typed, setTyped] = useState<string>();
@@ -39,7 +47,7 @@ export function AskSocio() {
     useEffect(() => {
         let live = true;
         api<DataSpaceState>('/data?files=false').then(
-            (state) => live && setDatasets(state.datasets.map(({ id, name }) => ({ id, name }))),
+            (state) => live && setDatasets(state.datasets),
             () => {},
         );
         return () => {
@@ -54,6 +62,46 @@ export function AskSocio() {
     const socio =
         socios.find((dot) => dot.id === chosenId) ?? socios.find((dot) => dot.id === homeDot?.id) ?? socios[0];
     const socioId = socio?.id ?? '';
+
+    useEffect(() => {
+        if (!socioId) {
+            return;
+        }
+        let live = true;
+        api<{ datasets: string[] }>(`/dashboards/socio-datasets/${encodeURIComponent(socioId)}`).then(
+            (answer) => live && setReach((known) => ({ ...known, [socioId]: answer.datasets })),
+            () => {},
+        );
+        return () => {
+            live = false;
+        };
+    }, [socioId]);
+    // Until the server answers, say nothing rather than warn wrongly.
+    const known = socio ? reach[socio.id] : undefined;
+    const reaches = !dataset || !known || known.includes(dataset.id);
+    // An older private scratch dataset of the socio's: it no longer reads it, and it can't be granted.
+    const oldScratch = !!dataset && !!socio && dataset.scratchForDotId === socio.id;
+    const canGive = dataset?.access === 'owner' && !oldScratch;
+
+    const give = async () => {
+        if (!dataset || !socio) {
+            return;
+        }
+        setGiving(true);
+        setFailed(undefined);
+        try {
+            await api('/data/grants', 'PUT', { dotId: socio.id, datasetId: dataset.id, access: 'read' });
+            const answer = await api<{ datasets: string[] }>(
+                `/dashboards/socio-datasets/${encodeURIComponent(socio.id)}`,
+            );
+            setReach((known) => ({ ...known, [socio.id]: answer.datasets }));
+            setGiven(`${socio.id}:${dataset.id}`);
+        } catch (e) {
+            setFailed(message(e, t('dashboards:ask.give', { socio: socio.name })));
+        } finally {
+            setGiving(false);
+        }
+    };
 
     const ask = () => {
         if (!socio) {
@@ -93,6 +141,32 @@ export function AskSocio() {
                             </SelectContent>
                         </Select>
                     </label>
+                )}
+                {dataset && socio && !reaches && (
+                    <div className="grid gap-2 text-sm" data-slot="dashboard-ask-reach" role="status">
+                        <p>{t('dashboards:ask.no-reach', { socio: socio.name, dataset: dataset.name })}</p>
+                        {canGive ? (
+                            <div>
+                                <Button variant="outline" size="sm" disabled={giving} onClick={() => void give()}>
+                                    {giving
+                                        ? t('dashboards:ask.giving')
+                                        : t('dashboards:ask.give', { socio: socio.name })}
+                                </Button>
+                            </div>
+                        ) : (
+                            <p className="text-muted-foreground">
+                                {oldScratch
+                                    ? t('dashboards:ask.old-scratch', { socio: socio.name })
+                                    : t('dashboards:ask.ask-owner', { socio: socio.name })}
+                            </p>
+                        )}
+                        {failed && <p className="text-destructive">{failed}</p>}
+                    </div>
+                )}
+                {dataset && socio && reaches && given === `${socio.id}:${dataset.id}` && (
+                    <p className="text-sm text-muted-foreground" data-slot="dashboard-ask-given" role="status">
+                        {t('dashboards:ask.given', { socio: socio.name, dataset: dataset.name })}
+                    </p>
                 )}
                 <label className="grid gap-1">
                     <span className="text-xs text-muted-foreground">{t('dashboards:ask.request')}</span>

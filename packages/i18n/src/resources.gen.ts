@@ -876,6 +876,9 @@ export interface EnglishResources {
             'add-file': 'Add file';
             uploading: 'Uploading…';
         };
+        problems: {
+            unknown: 'Not valid here.';
+        };
     };
     'app.getting-in': {
         actions: {
@@ -2841,6 +2844,7 @@ export interface EnglishResources {
         bucket_week: 'week';
         bucket_month: 'month';
         'no-value': 'No value';
+        'too-large': 'These values are too large to draw as a chart.';
         view: {
             'no-x': 'The query has no column “{{column}}” for the chart’s x axis. It returns {{columns}}.';
             'no-y': 'The query has no column “{{column}}” for the chart’s values. It returns {{columns}}.';
@@ -3971,6 +3975,12 @@ export interface EnglishResources {
             socio: 'Socio';
             prompt: 'Build me a dashboard: ';
             'prompt-dataset': 'Build me a dashboard of {{dataset}}: ';
+            'no-reach': '{{socio}} can’t read {{dataset}} yet.';
+            give: 'Give {{socio}} read access';
+            giving: 'Giving access…';
+            given: '{{socio}} can now read {{dataset}}.';
+            'ask-owner': 'Only datasets you own can be given to {{socio}} from here. Pick one of yours, or ask the dataset’s owner to make the dashboard.';
+            'old-scratch': 'This is an older private scratch dataset of {{socio}}’s. {{socio}} now keeps its work in a shared scratch dataset and can’t be given this one.';
             submit: 'Ask a socio';
             advanced: 'Advanced: write the definition';
         };
