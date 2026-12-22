@@ -6,7 +6,7 @@ import type { AgentGrantView } from '@socio/shared/agent-grants';
 
 import { ConfirmDelete } from '../../components/confirm-delete';
 import { useErrorText } from '../../i18n/error-text';
-import { scopeLabel } from '../../lib/agent-scopes';
+import { useScopeLabel } from '../../lib/agent-scopes';
 import { api } from '../../lib/api';
 
 import { Badge } from '@/components/ui/badge';
@@ -30,6 +30,7 @@ export function AgentOrigin({ grant }: { grant: AgentGrantView }) {
 
 /** The scopes as short words, with the plain explanation as a tooltip. */
 export function AgentScopes({ scopes }: { scopes: readonly string[] }) {
+    const scopeLabel = useScopeLabel();
     return (
         <span className="flex flex-wrap gap-1">
             {scopes.map((scope) => (

@@ -4,7 +4,8 @@ import { useLocation } from 'react-router';
 
 import type { AgentConsentView } from '@socio/shared/agent-grants';
 
-import { scopeLabel } from '../lib/agent-scopes';
+import { onDemand } from '../i18n/on-demand';
+import { useScopeLabel } from '../lib/agent-scopes';
 import { api } from '../lib/api';
 
 import { Badge } from '@/components/ui/badge';
@@ -12,6 +13,15 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
+
+/** One scope of the consent list in the reader's language; its words (`settings.shared`) load on demand. */
+export const ScopeItem = onDemand(
+    ['settings.shared'],
+    function ScopeItem({ scope, labels }: { scope: string; labels?: Record<string, string> }) {
+        const scopeLabel = useScopeLabel();
+        return <li>{scopeLabel(scope, labels)}</li>;
+    },
+);
 
 /** What the plugin adds to the authorization request when it signs it. */
 const SIGNED_PARAMS = ['sig', 'exp', 'ba_iat', 'ba_pl', 'ba_param'];
@@ -150,7 +160,7 @@ export function ConnectAgent() {
                                 <span className="font-medium">It will be able to:</span>
                                 <ul className="grid list-disc gap-1 pl-5" aria-label="What it may do">
                                     {view.scopes.map((scope) => (
-                                        <li key={scope}>{scopeLabel(scope, view.scopeLabels)}</li>
+                                        <ScopeItem key={scope} scope={scope} labels={view.scopeLabels} />
                                     ))}
                                 </ul>
                             </div>

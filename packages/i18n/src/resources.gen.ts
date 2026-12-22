@@ -13593,6 +13593,18 @@ export interface EnglishResources {
         };
         agents: {
             unverified: 'Unverified local app';
+            scopes: {
+                'issues-read': 'Search and read issues and their comments';
+                'issues-write': 'File issues, comment, vote and change what you may change (status changes stay with admins)';
+                'pages-read': 'Read Spaces, their page trees and search them';
+                'pages-write': 'Create, edit, append to and delete pages in Spaces you can read';
+                'docs-read': 'Read product help articles available to your role';
+                'data-read': 'Read the datasets and dashboards you can read, and preview their figures';
+                'dashboards-write': 'Make draft dashboards and personal views for you, and change drafts; only you publish them or share them';
+                'plugins-read': 'Read data in the Social strategy extension, if you may use it (other extensions ask for their own permission)';
+                'plugins-write': 'Add and change data in the Social strategy extension, if you may use it (other extensions ask for their own permission)';
+                'offline-access': 'Stay connected until you disconnect it, without asking again';
+            };
         };
     };
     'settings.socio-access': {
