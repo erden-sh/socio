@@ -85,7 +85,7 @@ async function fixture() {
     });
     const agent: DataWriter = { kind: 'user', userId: 'alice', agent: { grantId: 'grant-1' } };
     const socio: DataWriter = { ...asSocio, threadId: 't1' };
-    return { service, repo, granted, ungranted, access, agent, socio, spaceId: dot.spaceId!, dotId: dot.id };
+    return { service, repo, data, granted, ungranted, access, agent, socio, spaceId: dot.spaceId!, dotId: dot.id };
 }
 
 const definitionOf = (dataset: string, title = 'Payments') => ({
@@ -144,18 +144,18 @@ it('lets agents and socios change drafts only, never a published dashboard', asy
             f.service.update(writer, dashboard.id, { baseVersion: 1, definition: definitionOf(f.granted, 'Changed') }),
         ).rejects.toMatchObject({ status: 403, code: 'dashboards.drafts_only' });
     }
-    // The person still edits it.
+    // The person still edits it (publishing was version 2).
     const saved = await f.service.update('alice', dashboard.id, {
-        baseVersion: 1,
+        baseVersion: 2,
         definition: definitionOf(f.granted, 'Changed'),
     });
-    expect(saved.dashboard).toMatchObject({ version: 2, status: 'published', title: 'Changed' });
+    expect(saved.dashboard).toMatchObject({ version: 3, status: 'published', title: 'Changed' });
 });
 
 it('keeps a draft published while the agent worked as published: the save is refused, not applied', async () => {
     const f = await fixture();
     const { dashboard } = await f.service.create(f.agent, { definition: definitionOf(f.granted) });
-    await f.repo.publish(dashboard.id, 'alice', Date.now());
+    await f.repo.publish(dashboard.id, 'alice', Date.now(), 1);
     const change = {
         title: 'Late',
         definition: definitionOf(f.granted, 'Late'),
@@ -164,7 +164,7 @@ it('keeps a draft published while the agent worked as published: the save is ref
         updatedVia: 'agent:grant-1',
     };
     expect(await f.repo.save(dashboard.id, change, 1, { draftOnly: true })).toBe(false);
-    expect((await f.repo.get(dashboard.id))!).toMatchObject({ title: 'Payments', version: 1, status: 'published' });
+    expect((await f.repo.get(dashboard.id))!).toMatchObject({ title: 'Payments', version: 2, status: 'published' });
 });
 
 it('lets a socio add a draft to a Space only where the person edits and it may use that Space here', async () => {
@@ -246,4 +246,32 @@ it('lets only one of two concurrent agent creates take the last place', async ()
         reason: { status: 429, code: 'dashboards.draft_limit' },
     });
     expect(await f.repo.countAgentDrafts('alice')).toBe(max);
+});
+
+it('publishes a draft as a history entry naming who published it, after the same checks as a save', async () => {
+    const f = await fixture();
+    const { dashboard } = await f.service.create(f.agent, { definition: definitionOf(f.granted) });
+    const published = await f.service.publish('alice', dashboard.id);
+    expect(published.dashboard).toMatchObject({ status: 'published', version: 2 });
+    expect(published.dashboard.updatedVia).toBeUndefined();
+    expect((await f.service.versions('alice', dashboard.id)).versions).toEqual([
+        expect.objectContaining({ version: 2, savedBy: 'alice', event: 'published' }),
+        expect.objectContaining({ version: 1, via: { kind: 'agent', id: 'grant-1' } }),
+    ]);
+    expect((await f.service.versions('alice', dashboard.id)).versions[0]).not.toHaveProperty('via');
+    // Publishing again changes nothing.
+    expect((await f.service.publish('alice', dashboard.id)).dashboard.version).toBe(2);
+});
+
+it('refuses to publish a draft whose source went away since it was saved, and leaves it a draft', async () => {
+    const f = await fixture();
+    const { dashboard } = await f.service.create(f.agent, { definition: definitionOf(f.granted) });
+    f.data.deleteDataset('alice', f.granted);
+    await expect(f.service.publish('alice', dashboard.id)).rejects.toMatchObject({
+        status: 400,
+        code: 'dashboards.invalid',
+        extra: { problems: [expect.objectContaining({ path: '$.blocks.kpis.query.source' })] },
+    });
+    expect(await f.repo.get(dashboard.id)).toMatchObject({ status: 'draft', version: 1 });
+    expect((await f.service.versions('alice', dashboard.id)).versions).toHaveLength(1);
 });
