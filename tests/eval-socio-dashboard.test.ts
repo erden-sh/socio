@@ -115,3 +115,36 @@ it('reads answers, events and arguments', () => {
     expect(() => parseArgs(['http://a.example.test', '--socio', 's', '--dataset', 'd'])).toThrow(/https/);
     expect(() => parseArgs(['https://a.example.test', '--socio', 's'])).toThrow(/--dataset/);
 });
+
+it('fails a stream that ends before the run finishes, and a draft the turn did not make', async () => {
+    const calls = [
+        call('1', 'validate_dashboard', { ok: true, problems: [] }),
+        call('2', 'create_dashboard', { dashboard: { id: 'db_new' } }),
+    ];
+    const full = turn(...calls);
+    // The stream is cut after create_dashboard, before RUN_FINISHED.
+    const cut = full.slice(
+        0,
+        full.findIndex((e) => (e as { type: string }).type === 'TEXT_MESSAGE_START'),
+    );
+    const args = { site: 'https://a.example.test', session: 'sid=1', socio: 'soc', dataset: 'ds1' };
+    const early = await runEval({ ...args, fetchImpl: site(cut, true).fetchImpl });
+    expect(early).toMatchObject({ finished: false, drafts: [{ id: 'db_new' }] });
+    const early_ = report('https://a.example.test', early);
+    expect(early_.ok).toBe(false);
+    expect(early_.text).toMatch(/stream ended early/);
+
+    // A draft appears in the list, but the turn's own create_dashboard answered another id (or failed).
+    const other = await runEval({
+        ...args,
+        fetchImpl: site(turn(call('1', 'create_dashboard', { dashboard: { id: 'db_else' } })), true).fetchImpl,
+    });
+    expect(other.drafts).toEqual([]);
+    expect(report('https://a.example.test', other).ok).toBe(false);
+    const failedCreate = await runEval({
+        ...args,
+        fetchImpl: site(turn(call('1', 'create_dashboard', { outcome: 'error', code: 'dashboards.invalid' })), true)
+            .fetchImpl,
+    });
+    expect(report('https://a.example.test', failedCreate).ok).toBe(false);
+});

@@ -72,6 +72,8 @@ chat: … (left in place, with its draft)
 result: ok
 ```
 
+A draft counts only when the turn’s own successful `create_dashboard` answered its id, and the run must have finished (a stream that ends early fails).
+
 Exit status: 0 when a draft was made and no tool call failed, 1 otherwise, 2 for a usage error or a missing credential.
 
 ## What it doesn't prove

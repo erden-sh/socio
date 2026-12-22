@@ -58,6 +58,7 @@ export function failedAnswer(content) {
 export function summarize(events) {
     const names = new Map();
     const results = [];
+    const created = [];
     let reply = '';
     let lastMessage;
     let error;
@@ -65,10 +66,20 @@ export function summarize(events) {
         if (event.type === 'TOOL_CALL_START') {
             names.set(event.toolCallId, event.toolCallName);
         } else if (event.type === 'TOOL_CALL_RESULT') {
-            results.push({
-                name: names.get(event.toolCallId) ?? 'tool',
-                failed: failedAnswer(String(event.content ?? '')),
-            });
+            const name = names.get(event.toolCallId) ?? 'tool';
+            const failed = failedAnswer(String(event.content ?? ''));
+            results.push({ name, failed });
+            // A draft this turn made: the id its successful create_dashboard answered.
+            if (name === 'create_dashboard' && !failed) {
+                try {
+                    const id = JSON.parse(String(event.content)).dashboard?.id;
+                    if (typeof id === 'string') {
+                        created.push(id);
+                    }
+                } catch {
+                    // Not an answer with an id: nothing made.
+                }
+            }
         } else if (event.type === 'TEXT_MESSAGE_START') {
             lastMessage = event.messageId;
             reply = '';
@@ -86,6 +97,7 @@ export function summarize(events) {
         toolCalls: results.length,
         failedCalls: failed.length,
         failedTools: [...new Set(failed.map((r) => r.name))],
+        created,
         readDocs: results.some((r) => r.name === 'read_docs'),
         firstLine: reply.trim().split('\n', 1)[0].slice(0, 300),
         finished: events.some((e) => e.type === 'RUN_FINISHED'),
@@ -167,13 +179,18 @@ export async function runEval({ site, session, socio, dataset, fetchImpl = fetch
         }
     }
     const after = await drafts();
-    const made = [...after].filter(([id]) => !before.has(id)).map(([id, title]) => ({ id, title }));
-    return { chat: chat.id, drafts: made, ...summarize(events) };
+    const summary = summarize(events);
+    // Only a draft this turn's own create_dashboard answered counts: another chat's is not proof.
+    const made = [...after]
+        .filter(([id]) => !before.has(id) && summary.created.includes(id))
+        .map(([id, title]) => ({ id, title }));
+    return { chat: chat.id, drafts: made, ...summary };
 }
 
 /** The report: one line per finding, then the verdict. */
 export function report(site, found) {
-    const ok = found.drafts.length > 0 && found.failedCalls === 0 && !found.error;
+    // A stream that ended before RUN_FINISHED proves nothing.
+    const ok = found.finished && found.drafts.length > 0 && found.failedCalls === 0 && !found.error;
     return {
         ok,
         text: [
@@ -181,6 +198,7 @@ export function report(site, found) {
             `draft dashboard: ${found.drafts.length ? `yes (${found.drafts.map((d) => `${d.id} "${d.title}"`).join(', ')})` : 'no'}`,
             `tool calls: ${found.toolCalls}, failed: ${found.failedCalls}${found.failedTools.length ? ` (${found.failedTools.join(', ')})` : ''}`,
             `read the docs: ${found.readDocs ? 'yes' : 'no'}`,
+            ...(found.finished ? [] : ['run finished: no (the stream ended early)']),
             ...(found.error ? [`run error: ${found.error}`] : []),
             `reply: ${found.firstLine || '(none)'}`,
             `chat: ${found.chat} (left in place, with its draft)`,

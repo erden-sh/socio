@@ -229,7 +229,7 @@ export const baseMeasure = z
     .object({
         name,
         op: z.enum(BASE_MEASURE_OPS),
-        /** Absent for `count`: rows. */
+        /** Optional for `count`: without it rows, with it the rows where the field is not empty. */
         field: fieldName.optional(),
         /** A filtered measure. */
         where: filterNode.optional(),
@@ -378,13 +378,13 @@ export const coded = (
 const SHAPE_HINTS: ReadonlyArray<readonly [RegExp, string]> = [
     [
         /\.measures\[\d+\]$/,
-        'a measure object: { "name", "op": "count" | "count_distinct" | "sum" | "avg" | "min" | "max", "field" } (no "field" for count), { "name", "expr": { "div": ["a", "b"] } } or { "name", "running": { "of": "<measure>" } }, never a bare string',
+        'a measure object: { "name", "op": "count" | "count_distinct" | "sum" | "avg" | "min" | "max", "field"? } (count takes an optional "field": without it, rows; with it, the rows where the field is not empty; the other ops need one), { "name", "expr": { "div": ["a", "b"] } } or { "name", "running": { "of": "<measure>" } }, never a bare string',
     ],
     [/\.groupBy\[\d+\]$/, 'a grouping object: { "field": "<column>", "bucket"?: "month" } or { "segment": "<name>" }'],
     [/\.sort\[\d+\]$/, 'a sort object: { "field": "<column or measure>", "dir"?: "asc" | "desc" }'],
     [
         /\.source$/,
-        'a source: { "dataset": "<id>", "table": "<name>" } (inside a dashboard block, the name of one of its "sources", or { "block": "<name>" })',
+        'a source: { "dataset": "<id>", "table": "<name>" } (inside a dashboard block, the name of one of its "sources"; to reuse the query of another block, put { "block": "<name>" } at the "query" of the block, not here)',
     ],
     [
         /\.time$/,

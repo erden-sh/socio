@@ -97,6 +97,7 @@ async function fixture() {
             { id: 2, category: 'Price', changed_on: `${month(0, 1)}T10:00:00Z` },
             { id: 3, category: 'Photos', changed_on: `${month(-1, 15)}T09:00:00Z` },
             { id: 4, category: 'Price', changed_on: `${month(-3, 15)}T09:00:00Z` },
+            { id: 5, category: null, changed_on: `${month(-3, 16)}T09:00:00Z` },
         ],
     });
     await data.write(socio, made.id, {
@@ -345,4 +346,43 @@ it('says what was expected at the path of each common shape mistake, and where t
         spec: { source, measures: [{ name: 'n', op: 'count' }], limit: 5 },
     });
     expect(limited.problems[0]).toMatchObject({ code: 'unrecognized_keys', message: expect.stringContaining('limit') });
+});
+
+it('has hints whose suggested shapes validate, and a count with a field still counts non-empty values', async () => {
+    const f = await fixture();
+    const source = { dataset: f.dataset, table: 'listing_changes' };
+    const spec = (measures: unknown[]) => ({ source, measures });
+    // Each shape the measure hint offers is accepted.
+    for (const measure of [
+        { name: 'n', op: 'count' },
+        { name: 'n', op: 'count', field: 'category' },
+        { name: 'd', op: 'count_distinct', field: 'category' },
+        { name: 'e', expr: { div: ['n', 'n'] } },
+    ]) {
+        const extra = 'expr' in measure ? [{ name: 'n', op: 'count' }] : [];
+        expect(
+            await f.call('preview_query', { spec: spec([...extra, measure]) }),
+            JSON.stringify(measure),
+        ).not.toMatchObject({
+            ok: false,
+        });
+    }
+    // The hint says count takes an optional field, and the source hint never offers a block there.
+    const hints = (await f.call('preview_query', { spec: spec(['count']) })).problems[0].message as string;
+    expect(hints).toContain('"field"?');
+    expect(hints).toContain('count takes an optional "field"');
+    const badSource = await f.call('preview_query', { spec: { source: 'x', measures: [{ name: 'n', op: 'count' }] } });
+    expect(badSource.problems[0].message).toMatch(/at the "query" of the block, not here/);
+    // A block's query may be { block }, as the hint says; { source: { block } } fails.
+    const definition = structuredClone(exampleTitled(f.dataset, 'Listing changes')) as Record<string, any>; // oxlint-disable-line typescript/no-explicit-any -- edited by path
+    definition.blocks.copy = { ...definition.blocks.per_month, title: 'Copy', query: { block: 'per_month' } };
+    definition.layout.rows.push({ blocks: ['copy'] });
+    expect(checkDashboardDefinition(definition)).toMatchObject({ ok: true });
+    definition.blocks.copy.query = { source: { block: 'per_month' } };
+    expect(checkDashboardDefinition(definition).ok).toBe(false);
+    // Count with a field counts the rows where it is filled; without, every row.
+    const rows = async (measure: object) =>
+        (await f.call('preview_query', { spec: spec([{ name: 'n', ...measure }]) })).rows[0].n;
+    expect(await rows({ op: 'count' })).toBe(5);
+    expect(await rows({ op: 'count', field: 'category' })).toBe(4);
 });
