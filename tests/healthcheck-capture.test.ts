@@ -1,6 +1,5 @@
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -243,18 +242,11 @@ it('fails on an error answer, and captures only on a timeout', async () => {
     expect(refused.captures()).toBe(0);
 });
 
-const freePort = () =>
-    new Promise<number>((resolve, reject) => {
-        const server = createServer();
-        server.once('error', reject);
-        server.listen(0, '127.0.0.1', () => {
-            const address = server.address();
-            server.close(() => resolve(typeof address === 'object' && address ? address.port : 0));
-        });
-    });
-
+// Answered at all: a refused connection is false at once. The bound only
+// keeps a port that accepts and never answers from hanging the test; it is
+// generous because a loaded host can take a second to answer a local fetch.
 const listening = (port: number) =>
-    fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(1000) }).then(
+    fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(10_000) }).then(
         () => true,
         () => false,
     );
@@ -263,33 +255,46 @@ const listening = (port: number) =>
 // thread is stuck in native code (a synchronous child process here), the
 // pause never comes and the queued close is lost; once the thread runs
 // again the inspector is still open, and closeInspector closes it.
+//
+// No step races the clock. The child opens its inspector on a port of its
+// own choosing and reports it: a port picked here and freed for the child
+// can be taken by another process meanwhile (more likely the slower the
+// host), and inspector.open() only logs that failure, so the capture then
+// polled a port with no inspector ("The inspector did not open."). And the
+// thread stays stuck until the test lets it go (a byte on its stdin), not
+// for a fixed time, so a slow host can't let the pause through.
 it.skipIf(process.platform !== 'linux')(
     'leaves the inspector open after a failed pause, and the next passing check closes it',
     async () => {
-        const port = await freePort();
         const script = [
-            `require('node:inspector').open(${port}, '127.0.0.1');`,
+            "const inspector = require('node:inspector');",
+            "inspector.open(0, '127.0.0.1');",
+            "process.stdout.write(`inspector ${inspector.url() ?? 'none'}\\n`);",
             "setTimeout(() => { process.stdout.write('blocking\\n');",
-            "require('node:child_process').execFileSync('sleep', ['3']);",
+            // Waits for one byte on stdin: stuck in native code until then.
+            "require('node:child_process').execFileSync('head', ['-c', '1'], { stdio: ['inherit', 'ignore', 'ignore'] });",
             "process.stdout.write('woke\\n'); }, 200);",
-            'setTimeout(() => {}, 20000);',
+            'setTimeout(() => {}, 60_000);',
         ].join('\n');
-        const child = spawn(process.execPath, ['-e', script], { stdio: ['ignore', 'pipe', 'ignore'] });
+        const child = spawn(process.execPath, ['-e', script], { stdio: ['pipe', 'pipe', 'ignore'] });
         let out = '';
         child.stdout.on('data', (chunk) => (out += String(chunk)));
         try {
-            await expect.poll(() => out, { timeout: 5000 }).toContain('blocking');
+            await expect.poll(() => out, { timeout: 15_000 }).toContain('blocking');
+            const port = Number(/^inspector ws:\/\/127\.0\.0\.1:(\d+)\//m.exec(out)?.[1]);
+            expect(port, out).toBeGreaterThan(0);
             await expect(captureStack(port, { pid: child.pid, pauseMs: 1000 })).rejects.toThrow('No pause within 1 s.');
-            await expect.poll(() => out, { timeout: 8000 }).toContain('woke');
+            child.stdin.end('x');
+            await expect.poll(() => out, { timeout: 15_000 }).toContain('woke');
             // Not left paused: it runs, and the inspector is open.
             expect(await listening(port)).toBe(true);
-            expect(await closeInspector(port)).toBe(true);
-            await expect.poll(() => listening(port), { timeout: 3000 }).toBe(false);
+            expect(await closeInspector(port, 10_000)).toBe(true);
+            await expect.poll(() => listening(port), { timeout: 15_000 }).toBe(false);
             // Nothing listening: false at once.
             expect(await closeInspector(port)).toBe(false);
         } finally {
             child.kill('SIGKILL');
         }
     },
-    20_000,
+    60_000,
 );
