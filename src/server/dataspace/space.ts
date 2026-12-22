@@ -4780,29 +4780,18 @@ export class DataSpace implements DataSpaceShape {
             });
             return { dataset: row.name, datasetId: row.id, ...result };
         } catch (raw) {
-            // An analytical table's name (CB-369): it has a query route of its own,
-            // named only to the callers that route lets in (CB-652); the others
-            // (a socio, or a job or app as the person's socio) read it with specs.
+            // An analytical table's name (CB-369): it has a query route of its own.
             const missing =
                 raw instanceof DataError ? /no such table: (?:main\.)?"?([A-Za-z0-9_]+)"?/i.exec(raw.message) : null;
-            const table =
-                missing && this.engine.analyticalTable(this.datasetPath(row), missing[1]!) ? missing[1]! : null;
             const error =
-                table === null
-                    ? raw
-                    : this.readsAnalytical(actor, row)
-                      ? new DataError(
-                            `"${table}" is an analytical table: query it with POST /api/data/datasets/:id/analytics/query (DuckDB SQL), which reads both kinds of table.`,
-                            400,
-                            'dataspace.query_analytical_table',
-                            { table },
-                        )
-                      : new DataError(
-                            `"${table}" is an analytical table, which SQL queries here don’t read: read it with a query spec instead (preview_query, or a dashboard block or view over it).`,
-                            400,
-                            'dataspace.query_analytical_table_spec',
-                            { table },
-                        );
+                missing && this.engine.analyticalTable(this.datasetPath(row), missing[1]!)
+                    ? new DataError(
+                          `"${missing[1]}" is an analytical table: query it with POST /api/data/datasets/:id/analytics/query (DuckDB SQL), which reads both kinds of table.`,
+                          400,
+                          'dataspace.query_analytical_table',
+                          { table: missing[1]! },
+                      )
+                    : raw;
             this.audit(actor, 'query', error instanceof DataError && error.status === 403 ? 'denied' : 'error', {
                 datasetId: row.id,
                 target: row.name,
@@ -5197,15 +5186,6 @@ export class DataSpace implements DataSpaceShape {
         const retention = this.retentionOf(row, table);
         const { retainDays: _, ...rest } = stats;
         return { ...rest, ...(retention.days ? { retainDays: retention.days } : {}), retention };
-    }
-    /** Whether the actor may read the dataset's analytical tables on their own route (`analyticalReach`). */
-    private readsAnalytical(actor: DataActor, row: DatasetRow) {
-        try {
-            this.analyticalReach(actor, row, 'read');
-            return true;
-        } catch {
-            return false;
-        }
     }
     /**
      * CB-369 Phase 1's reach: analytical tables live in service plugins' own
