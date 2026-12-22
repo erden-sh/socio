@@ -65,11 +65,10 @@ export async function revokeSessions(
 export interface SignOutEverywhereDeps {
     /** The revoke (`revokeEverywhere` on the launched store). */
     readonly revoke: (id: string) => Promise<'revoked' | 'refused' | 'unanswered'>;
-    /** Resolves once no sign-out runs (the app runs one at a time, src/platform/sign-out.ts). */
-    readonly whenFree: () => Promise<void>;
-    /** Whether workspace `id` is still on the phone (a sign-out or wipe meanwhile may have removed it). */
-    readonly present: (id: string) => Promise<boolean>;
-    /** The app's sign-out of workspace `id`. */
+    /**
+     * The app's sign-out of workspace `id`, queued after any other (src/data/sign-out-queue.ts):
+     * resolves once that workspace's sign-out finished or failed.
+     */
     readonly signOut: (id: string) => Promise<void>;
 }
 
@@ -86,12 +85,8 @@ export function createSignOutEverywhere(deps: SignOutEverywhereDeps): (id: strin
             if (revoked !== 'revoked') {
                 return revoked;
             }
-            // Another sign-out may be running (this workspace's or another's): this one comes after it.
-            await deps.whenFree();
-            // A read that fails signs out anyway: the sign-out finds what is left, or nothing.
-            if (await deps.present(id).catch(() => true)) {
-                await deps.signOut(id);
-            }
+            // Queued behind any sign-out running or waiting, this workspace's included (it joins that one).
+            await deps.signOut(id);
             return 'signed-out';
         })().finally(() => running.delete(id));
         running.set(id, run);

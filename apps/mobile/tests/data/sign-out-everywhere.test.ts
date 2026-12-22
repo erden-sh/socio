@@ -5,17 +5,19 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { type Store, workspaceKeyName } from '../../src/data';
+import { signOutWorkspace } from '../../src/data/sign-out';
 import { createSignOutEverywhere, revokeEverywhere, revokeSessions } from '../../src/data/sign-out-everywhere';
+import { createSignOutQueue, type SignOutStatus } from '../../src/data/sign-out-queue';
 import { createAuthedFetch } from '../../src/net/authed-fetch';
 import { openCookieJar } from '../../src/net/cookie-jar';
 import { NetworkError } from '../../src/net/errors';
-import { addWorkspace, type AddedWorkspace, launch, phone, type Phone } from '../helpers/store';
+import { addWorkspace, type AddedWorkspace, launch, nodeRandomBytes, phone, type Phone } from '../helpers/store';
 import { answer, fakeFetch, ORIGIN, SESSION, sentHeaders, sessionSetCookie } from '../net/helpers';
 
 // Sign out everywhere (src/data/sign-out-everywhere.ts): the revoke goes on the stored session's
 // cookie alone, through a jar in memory with its own timeout, so the scope closing or a 401
-// elsewhere can't drop its answer; on a 2xx alone this phone signs out, exactly once, after any
-// sign-out already running; with no answer or a refusal nothing changes here.
+// elsewhere can't drop its answer; on a 2xx alone this phone signs out, exactly once, queued after
+// any sign-out running or waiting (src/data/sign-out-queue.ts); with no answer or a refusal nothing changes here.
 
 const TOKEN = 'session-token-1';
 const deps = (respond: Parameters<typeof fakeFetch>[0]) => {
@@ -116,86 +118,138 @@ describe('the revoke', () => {
     });
 });
 
-describe('the run', () => {
-    function runner(revoke: () => Promise<'revoked' | 'refused' | 'unanswered'>) {
-        const signOut = vi.fn(async (_id: string) => undefined);
-        const present = vi.fn(async (_id: string) => true);
-        let free: () => void = () => undefined;
-        let busy = false;
-        const whenFree = vi.fn(
-            () =>
-                new Promise<void>((resolve) => {
-                    if (!busy) {
-                        resolve();
-                        return;
-                    }
-                    free = resolve;
-                }),
-        );
-        const run = createSignOutEverywhere({ revoke, whenFree, present, signOut });
-        return {
-            run,
-            signOut,
-            present,
-            whenFree,
-            hold: () => {
-                busy = true;
-            },
-            release: () => {
-                busy = false;
-                free();
-            },
-        };
+describe('the run, on the real sign-out queue and store', () => {
+    const OTHER = 'https://b.example.test';
+
+    async function signedInAt(store: Store, origin: string, user: string): Promise<AddedWorkspace> {
+        const workspace = await addWorkspace(store, origin, user);
+        const jar = await openCookieJar({ origin, store: store.keys.slot(workspaceKeyName(workspace.id, 'jar')) });
+        await jar.apply(new URL('/api/auth/sign-in/email', origin), [sessionSetCookie(TOKEN)], null);
+        await jar.close();
+        return workspace;
     }
 
-    it('signs this phone out once after a 2xx', async () => {
-        const r = runner(async () => 'revoked');
-        expect(await r.run('ws-1')).toBe('signed-out');
-        expect(r.signOut.mock.calls).toEqual([['ws-1']]);
-    });
+    /** A latch: `wait()` resolves once `open()` is called. */
+    function latch() {
+        let open!: () => void;
+        const opened = new Promise<void>((resolve) => {
+            open = resolve;
+        });
+        return { wait: () => opened, open };
+    }
 
-    it('changes nothing on a refusal, no answer, or a revoke that throws', async () => {
-        for (const outcome of ['refused', 'unanswered'] as const) {
-            const r = runner(async () => outcome);
-            expect(await r.run('ws-1')).toBe(outcome);
-            expect(r.signOut).not.toHaveBeenCalled();
-        }
-        const r = runner(() => Promise.reject(new Error('boom')));
-        expect(await r.run('ws-1')).toBe('unanswered');
-        expect(r.signOut).not.toHaveBeenCalled();
-    });
-
-    it('is one run per workspace: asked again while it runs, it signs out once', async () => {
-        let release!: () => void;
-        const r = runner(
-            () =>
-                new Promise((resolve) => {
-                    release = () => resolve('revoked');
-                }),
+    /**
+     * The app's coordinator as src/platform/sign-out.ts binds it: the queue over the real
+     * `signOutWorkspace`, and Sign out everywhere over the real revoke and that queue. `holds`
+     * keeps a workspace's sign-out waiting at its start until opened.
+     */
+    async function app(revokeAnswer: (id: string) => Promise<void> = async () => undefined) {
+        const { store } = await launch(device);
+        const statuses: SignOutStatus[] = [];
+        const ran: string[] = [];
+        const holds = new Map<string, Promise<void>>();
+        const queue = createSignOutQueue(
+            async (id) => {
+                ran.push(id);
+                await holds.get(id);
+                await signOutWorkspace(
+                    {
+                        store,
+                        fetch: fakeFetch(() => answer(200)),
+                        userAgent: 'Socio/0.1 (test)',
+                        randomBytes: nodeRandomBytes,
+                        stopScope: async () => {
+                            for (const file of store.driver.openFiles().filter((open) => open.name !== 'registry.db')) {
+                                await store.driver.closeFile(file);
+                            }
+                        },
+                        clearImageMemory: async () => undefined,
+                        clearWebViewData: async () => undefined,
+                    },
+                    id,
+                );
+            },
+            (status) => statuses.push(status),
         );
-        const first = r.run('ws-1');
-        const second = r.run('ws-1');
-        expect(second).toBe(first);
-        await vi.waitFor(() => expect(release).toBeTypeOf('function'));
-        release();
-        expect(await first).toBe('signed-out');
-        expect(r.signOut).toHaveBeenCalledTimes(1);
+        const everywhere = createSignOutEverywhere({
+            revoke: async (id) => {
+                await revokeAnswer(id);
+                return revokeEverywhere(store, id, deps(() => answer(200, { body: { status: true } })).deps);
+            },
+            signOut: queue.signOut,
+        });
+        return { store, queue, everywhere, statuses, ran, holds };
+    }
+
+    it('signs both workspaces out when two everywhere-runs end together', async () => {
+        const { store, everywhere, ran, statuses } = await app();
+        const a = await signedInAt(store, ORIGIN, 'seed-user-001');
+        const b = await signedInAt(store, OTHER, 'seed-user-002');
+        expect(await Promise.all([everywhere(a.id), everywhere(b.id)])).toEqual(['signed-out', 'signed-out']);
+        expect(ran).toEqual([a.id, b.id]);
+        expect(await store.registry.get(a.id)).toBeNull();
+        expect(await store.registry.get(b.id)).toBeNull();
+        expect(statuses.at(-1)).toEqual({ kind: 'idle' });
     });
 
-    it('waits for a sign-out already running, then signs out, unless that one removed the copy', async () => {
-        const r = runner(async () => 'revoked');
-        r.hold();
-        const running = r.run('ws-1');
-        await vi.waitFor(() => expect(r.whenFree).toHaveBeenCalled());
-        expect(r.present).not.toHaveBeenCalled();
-        expect(r.signOut).not.toHaveBeenCalled();
-        r.release();
-        expect(await running).toBe('signed-out');
-        expect(r.signOut).toHaveBeenCalledTimes(1);
+    it('signs its workspace out after an ordinary sign-out of another that was running', async () => {
+        const { store, queue, everywhere, ran, holds } = await app();
+        const a = await signedInAt(store, ORIGIN, 'seed-user-001');
+        const b = await signedInAt(store, OTHER, 'seed-user-002');
+        const gate = latch();
+        holds.set(b.id, gate.wait());
+        const ordinary = queue.signOut(b.id);
+        await vi.waitFor(() => expect(ran).toEqual([b.id]));
+        // B's sign-out is running when A's revoke answers: A waits its turn, it isn't skipped.
+        const run = everywhere(a.id);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(ran).toEqual([b.id]);
+        expect((await store.registry.get(a.id))?.state).toBe('ready');
+        gate.open();
+        expect(await run).toBe('signed-out');
+        await ordinary;
+        expect(ran).toEqual([b.id, a.id]);
+        expect(await store.registry.get(a.id)).toBeNull();
+        expect(await store.registry.get(b.id)).toBeNull();
+    });
 
-        const gone = runner(async () => 'revoked');
-        gone.present.mockResolvedValue(false);
-        expect(await gone.run('ws-1')).toBe('signed-out');
-        expect(gone.signOut).not.toHaveBeenCalled();
+    it('joins an ordinary sign-out of the same workspace: one run, both settle after the wipe', async () => {
+        const { store, queue, everywhere, ran, holds } = await app();
+        const a = await signedInAt(store, ORIGIN, 'seed-user-001');
+        const gate = latch();
+        holds.set(a.id, gate.wait());
+        const ordinary = queue.signOut(a.id);
+        await vi.waitFor(() => expect(ran).toEqual([a.id]));
+        const run = everywhere(a.id);
+        let settled = false;
+        void run.then(() => {
+            settled = true;
+        });
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(settled).toBe(false);
+        gate.open();
+        expect(await run).toBe('signed-out');
+        await ordinary;
+        expect(ran).toEqual([a.id]);
+        expect(await store.registry.get(a.id)).toBeNull();
+    });
+
+    it('is one run per workspace while it runs, and changes nothing on a refusal or no answer', async () => {
+        const refused = createSignOutEverywhere({ revoke: async () => 'refused', signOut: vi.fn() });
+        const unanswered = createSignOutEverywhere({
+            revoke: () => Promise.reject(new Error('boom')),
+            signOut: vi.fn(),
+        });
+        expect(await refused('ws-1')).toBe('refused');
+        expect(await unanswered('ws-1')).toBe('unanswered');
+
+        const gate = latch();
+        const { store, everywhere, ran } = await app(() => gate.wait());
+        const a = await signedInAt(store, ORIGIN, 'seed-user-001');
+        const first = everywhere(a.id);
+        expect(everywhere(a.id)).toBe(first);
+        gate.open();
+        expect(await first).toBe('signed-out');
+        expect(ran).toEqual([a.id]);
     });
 });

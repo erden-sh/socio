@@ -732,6 +732,11 @@ Signing out is `src/data/sign-out.ts` under Node, bound in `src/platform/sign-ou
   of the root stack. Then the most recently used workspace left becomes active, or Add workspace shows;
   signing out of a workspace that isn't the active one (the drawer's Remove from this device) keeps
   the active one.
+- **One sign-out at a time, none skipped** (`src/data/sign-out-queue.ts`, bound as `signOut`): every
+  request (the account sheet, Remove from this device, Leave workspace, Sign out everywhere, Try
+  again) joins one queue, and its promise settles once that workspace's sign-out finished or failed;
+  a request for a workspace waiting or running joins that one. The signing-out screen shows while any
+  runs, then the last failure not done since (Try again), else the app. `tests/data/sign-out-queue.test.ts`.
 - **Leave workspace** (CB-383; shared's `leave-workspace.ts`, the web's Settings → Account → Profile →
   Leave workspace) is `src/data/leave-workspace.ts` under Node, bound as `leave` in
   `src/platform/sign-out.ts`, a destructive row under Sign out (`screens/account.tsx`). The sheet asks
@@ -758,7 +763,7 @@ Signing out is `src/data/sign-out.ts` under Node, bound in `src/platform/sign-ou
   `signOutEverywhere`, one per workspace): `POST /api/auth/revoke-sessions` `{}` on the stored session
   alone through a jar in memory, with its own `REVOKE_EVERYWHERE_TIMEOUT_MS` (15 s) and no screen or
   scope signal, so Back or a 401 `session_ended` closing the scope meanwhile can't drop its answer; on a
-  2xx alone, after any sign-out already running, the same sign-out for that workspace, exactly once,
+  2xx alone, the same sign-out for that workspace through the queue (above), exactly once,
   whatever became of the page or the copy (locked, Ended); no answer or a refusal changes nothing. A
   device's DELETE stays the page's: one at a time, and an answer after the page went does nothing. Each
   asks first in a route sheet (the title, what happens with the unsent items this phone would lose,
