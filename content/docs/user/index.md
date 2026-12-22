@@ -17,7 +17,7 @@ For work beyond a single reply, use [goals](/docs/goals) or [schedules and jobs]
 
 ## Your files and connections
 
-[Data and media](/docs/data-media) explains personal files, attachments, datasets and sharing. [Voice calls](/docs/voice-calls) explains talking with a socio out loud. [Telegram](/docs/telegram) covers linking your account and the difference between direct messages and team topics. [Connected agents and external tools](/docs/connected-agents) explains connections into Socio and connections from Socio to another service.
+[Data and media](/docs/data-media) explains personal files, attachments, datasets and sharing. [Views of a table](/docs/views) shows a dataset table as a table, list, board, calendar or gallery, and [Dashboards](/docs/dashboards) turn datasets into figures and checks. [Voice calls](/docs/voice-calls) explains talking with a socio out loud. [Telegram](/docs/telegram) covers linking your account and the difference between direct messages and team topics. [Connected agents and external tools](/docs/connected-agents) explains connections into Socio and connections from Socio to another service.
 
 Your role and the services configured by your team determine which controls appear. A missing feature may need setup or permission. Ask an admin with the screen name and the action you were trying to take; never send them a password, sign-in link or session cookie in an issue.
 

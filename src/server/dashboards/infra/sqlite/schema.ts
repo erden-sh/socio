@@ -36,6 +36,7 @@ export const dashboardVersions = sqliteTable(
         savedBy: str().notNull(),
         savedAt: ms().notNull(),
         savedVia: str(),
+        savedEvent: str(),
     },
     (table) => [primaryKey({ columns: [table.dashboardId, table.version] })],
 );

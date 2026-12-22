@@ -11,6 +11,10 @@ Connected agents require Better Auth. Clients must support the authorization flo
 
 On **Admin → Connected agents**, inspect grants, the person who authorized them, labels, client domains, scopes and last use. Labels should identify the client and where it runs. Approving the same client twice produces distinct grants; it does not prove one installation is a duplicate of another.
 
+## Data and dashboards
+
+The `data:read` and `dashboards:write` scopes give an agent the data tools: reading the datasets and dashboards its person can read, and making draft dashboards and views for them. Both work only while the **Dashboards** feature is on for that person, and the view tools only while **Dataset views** is on too. An agent's reads are the person's own, so it can't read a dataset they can't, and what it makes is a draft only that person sees until they publish it or save a view for everyone. Existing grants don't gain these scopes; the client must request them and the person must approve the new consent. See [Data and dashboards for agents](/docs/data-for-agents).
+
 ## Help access is explicit
 
 The optional inbound help tools `list_docs`, `read_docs` and `search_docs` require a new `docs:read` grant. Existing `issues:read`, `issues:write` or `pages:read` consent does not authorize them. Clients must request the scope and people must approve it explicitly; a reconnect may be needed. Tools resolve the person's current role for the documentation view, so a granted scope does not turn a member into an admin or operator.
