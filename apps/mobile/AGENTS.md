@@ -752,11 +752,19 @@ Signing out is `src/data/sign-out.ts` under Node, bound in `src/platform/sign-ou
   as the page opens and after each change: this phone first, "(this device)", then the rest, each with
   platform, how it signed in, last seen and since. Another signed-in device has Sign out and Sign out
   and erase (`DELETE /api/auth/devices/:id`, `?erase=1`); this phone only Sign out, which runs the
-  sign-out above (`signOut`), never a DELETE of its own row; a signed-out device has none. Sign out
-  everywhere posts `/api/auth/revoke-sessions` `{}` and, on a 2xx alone, runs the same sign-out. Each
+  sign-out above (`signOut`), never a DELETE of its own row; a device with no live session (signed
+  out, erasing, or `active` with no `signInMethod`: signed out normally) has none. Sign out everywhere,
+  once confirmed, is a run that outlives the page (`src/data/sign-out-everywhere.ts`, bound as
+  `signOutEverywhere`, one per workspace): `POST /api/auth/revoke-sessions` `{}` on the stored session
+  alone through a jar in memory, with its own `REVOKE_EVERYWHERE_TIMEOUT_MS` (15 s) and no screen or
+  scope signal, so Back or a 401 `session_ended` closing the scope meanwhile can't drop its answer; on a
+  2xx alone, after any sign-out already running, the same sign-out for that workspace, exactly once,
+  whatever became of the page or the copy (locked, Ended); no answer or a refusal changes nothing. A
+  device's DELETE stays the page's: one at a time, and an answer after the page went does nothing. Each
   asks first in a route sheet (the title, what happens with the unsent items this phone would lose,
   the destructive action, Cancel; the swipe cancels). Failures are the web's keys, never the server's
-  text. `tests/net/devices.test.ts`, `tests/shell/devices.test.ts`, `tests/shell/devices-render.test.ts`.
+  text. `tests/net/devices.test.ts`, `tests/shell/devices.test.ts`, `tests/shell/devices-render.test.ts`,
+  `tests/data/sign-out-everywhere.test.ts`.
 - **Nothing of the workspace outside its folder** (CB-356): every request asks for no-store
   (`noStore` in `src/platform/fetch.ts`), which keeps answers out of OkHttp's cache
   (`cache/http-cache/`). iOS's URL cache (`Library/Caches/<id>/Cache.db`) ignores that, so socio-device

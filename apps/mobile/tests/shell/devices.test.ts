@@ -53,12 +53,15 @@ describe('the device rows', () => {
             [
                 device({ id: 'a', state: 'revoked', signInMethod: null }),
                 device({ id: 'b', state: 'revoked_and_erase', signInMethod: null }),
+                // Signed out normally: the row stays `active`, with no live session.
+                device({ id: 'c', state: 'active', signInMethod: null }),
             ],
             NOW,
         );
-        expect(rows.map((row) => row.actions)).toEqual([[], []]);
+        expect(rows.map((row) => row.actions)).toEqual([[], [], []]);
         expect(line(rows[0]!)).toContain('Signed out');
         expect(line(rows[1]!)).toContain('Signed out; erase requested');
+        expect(line(rows[2]!)).toContain('Signed out');
     });
 
     it('say last seen by the web’s steps', () => {

@@ -8,9 +8,9 @@ import type { Words } from '../i18n/words';
 import { useWorkspaceScope } from '../live';
 import { useNativeBar } from '../navigation/native-bar';
 import type { AuthedFetch } from '../net/authed-fetch';
-import { endDevice, readDevices, revokeAllSessions } from '../net/devices';
+import { endDevice, readDevices } from '../net/devices';
 import { AbortedError } from '../net/errors';
-import { signOut, unsentItems } from '../platform/sign-out';
+import { signOut, signOutEverywhere, unsentItems } from '../platform/sign-out';
 import {
     actionButton,
     type DeviceRow,
@@ -32,7 +32,8 @@ import { PageIntro, Section } from './shell-parts';
 // Sign out and erase (`DELETE /api/auth/devices/:id`, `?erase=1`); this phone only Sign out, which
 // is the app's own sign-out (src/platform/sign-out.ts: the logout, the wipe, the signing-out
 // screen). Sign out everywhere ends every session (`POST /api/auth/revoke-sessions`), then signs
-// this phone out the same way. Every one asks first in a native sheet (Cancel, then the
+// this phone out the same way, as one run that outlives the page once confirmed
+// (src/data/sign-out-everywhere.ts). Every one asks first in a native sheet (Cancel, then the
 // destructive action), with the unsent items this phone would lose. Failures are worded by the
 // web's keys, never the server's text. The list is read as the page opens and after each change.
 
@@ -61,19 +62,16 @@ async function readList(fetch: AuthedFetch, signal: AbortSignal): Promise<ListSt
 }
 
 /**
- * Signs another device out, or the account out everywhere: whether the server took it, or null once
- * `signal` stopped it. Never rejects.
+ * Signs another device out, or out and erases it: whether the server took it, or null once `signal`
+ * stopped it (the screen went), so a late answer changes nothing. Never rejects.
  */
 async function endNow(
     fetch: AuthedFetch,
-    ending: Exclude<Ending, { kind: 'this-device' }>,
+    ending: Extract<Ending, { kind: 'device' }>,
     signal: AbortSignal,
 ): Promise<boolean | null> {
     try {
-        const done =
-            ending.kind === 'everywhere'
-                ? await revokeAllSessions(fetch, signal)
-                : await endDevice(fetch, ending.id, ending.erase, signal);
+        const done = await endDevice(fetch, ending.id, ending.erase, signal);
         return signal.aborted ? null : done.ok;
     } catch (error) {
         return error instanceof AbortedError || signal.aborted ? null : false;
@@ -90,6 +88,7 @@ export function DevicesScreen() {
     const [busy, setBusy] = useState(false);
     const [problem, setProblem] = useState<Words | null>(null);
     const alive = useRef(new AbortController());
+    const acting = useRef(false);
 
     const load = async (signal: AbortSignal) => {
         const next = await readList(scope.fetch, signal);
@@ -118,32 +117,38 @@ export function DevicesScreen() {
 
     const confirm = async (ending: Ending) => {
         setAsking(null);
+        // One action at a time: a second tap on the sheet's button, or a late answer, does nothing more.
+        if (acting.current) {
+            return;
+        }
+        acting.current = true;
+        const signal = alive.current.signal;
         if (ending.kind === 'this-device') {
             // The app's own sign-out, as the account sheet's: the signing-out screen takes over.
             await signOut(workspaceId);
+            acting.current = false;
             return;
         }
         setBusy(true);
-        const signal = alive.current.signal;
-        const done = await endNow(scope.fetch, ending, signal);
-        if (done === null) {
-            return;
-        }
         if (ending.kind === 'everywhere') {
-            if (done) {
-                // The server has ended this phone's session too: its logout just meets a 401.
-                await signOut(workspaceId);
-                return;
+            // Outlives this screen (src/platform/sign-out.ts): once the server took it, this phone signs
+            // out whatever became of the page; here only a refusal or no answer is said.
+            const outcome = await signOutEverywhere(workspaceId);
+            if (outcome !== 'signed-out' && !signal.aborted) {
+                setProblem(SESSIONS.failed);
             }
-            setProblem(SESSIONS.failed);
-        } else if (done) {
-            AccessibilityInfo.announceForAccessibility(say(endedLine(ending.label, ending.erase)));
         } else {
-            setProblem(DEVICES_PAGE.signOutFailed);
+            const done = await endNow(scope.fetch, ending, signal);
+            if (done === true) {
+                AccessibilityInfo.announceForAccessibility(say(endedLine(ending.label, ending.erase)));
+            } else if (done === false) {
+                setProblem(DEVICES_PAGE.signOutFailed);
+            }
+            if (done !== null) {
+                await load(signal);
+            }
         }
-        if (ending.kind === 'device') {
-            await load(signal);
-        }
+        acting.current = false;
         if (!signal.aborted) {
             setBusy(false);
         }

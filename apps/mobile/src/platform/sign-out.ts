@@ -5,6 +5,7 @@ import type { Store } from '../data';
 import { leaveWorkspace, type LeaveOutcome } from '../data/leave-workspace';
 import { countUnsentItems } from '../data/person-check';
 import { retryRevocations, signOutWorkspace } from '../data/sign-out';
+import { createSignOutEverywhere, type EverywhereOutcome, revokeEverywhere } from '../data/sign-out-everywhere';
 import { rootState } from '../navigation/root-gate';
 import type { AuthedFetch } from '../net/authed-fetch';
 
@@ -147,4 +148,34 @@ export function startRevocations(launched: Store): void {
  */
 export function leave(id: string, fetch: AuthedFetch): Promise<LeaveOutcome> {
     return leaveWorkspace({ fetch, wipe: () => signOut(id) });
+}
+
+/** Resolves once no sign-out runs: sign-outs go one at a time (`signOut` skips one asked meanwhile). */
+function whenFree(): Promise<void> {
+    return new Promise((resolve) => {
+        const check = () => {
+            if (status.kind !== 'signing-out') {
+                unsubscribe();
+                resolve();
+            }
+        };
+        const unsubscribe = signOutStatus.subscribe(check);
+        check();
+    });
+}
+
+const everywhere = createSignOutEverywhere({
+    revoke: (id) => revokeEverywhere(store(), id, { fetch: appFetch, userAgent: APP_USER_AGENT }),
+    whenFree,
+    present: async (id) => (await store().registry.get(id)) !== null,
+    signOut,
+});
+
+/**
+ * Sign out everywhere (My devices) for workspace `id`: the revoke on the stored session, then, on a
+ * 2xx alone, this phone's sign-out (`signOut`), whatever became of the screen or the copy meanwhile.
+ * Never rejects; asking again while it runs gets the same run.
+ */
+export function signOutEverywhere(id: string): Promise<EverywhereOutcome> {
+    return everywhere(id);
 }

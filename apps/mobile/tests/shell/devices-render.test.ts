@@ -56,8 +56,11 @@ vi.mock('../../src/i18n/use-t', async () => {
 
 const signOut = vi.fn(async (_id: string) => undefined);
 const unsentItems = vi.fn(async (_id: string): Promise<number | null> => 0);
+type Outcome = 'signed-out' | 'refused' | 'unanswered';
+const signOutEverywhere = vi.fn(async (_id: string): Promise<Outcome> => 'signed-out');
 vi.mock('../../src/platform/sign-out', () => ({
     signOut: (id: string) => signOut(id),
+    signOutEverywhere: (id: string) => signOutEverywhere(id),
     unsentItems: (id: string) => unsentItems(id),
 }));
 
@@ -105,6 +108,8 @@ beforeEach(() => {
     server.status = 200;
     sheet.current = null;
     signOut.mockClear();
+    signOutEverywhere.mockReset();
+    signOutEverywhere.mockResolvedValue('signed-out');
     unsentItems.mockClear();
     unsentItems.mockResolvedValue(0);
 });
@@ -134,7 +139,11 @@ async function render() {
         await act(async () => (body().onCancel as () => void)());
         await settle();
     };
-    return { byId, has, press, body, confirm, cancel };
+    const unmount = () => {
+        act(() => renderer.unmount());
+        rendered.splice(rendered.indexOf(renderer), 1);
+    };
+    return { byId, has, press, body, confirm, cancel, unmount };
 }
 
 describe('My devices, rendered', () => {
@@ -151,9 +160,17 @@ describe('My devices, rendered', () => {
     });
 
     it('shows a signed-out device without buttons, and an empty list in the web’s words', async () => {
-        server.devices = [device('c', { state: 'revoked', signInMethod: null })];
+        // Revoked, and signed out normally: `active` with no live session (no sign-in method).
+        server.devices = [
+            device('c', { state: 'revoked', signInMethod: null }),
+            device('d', { state: 'active', signInMethod: null }),
+        ];
         const page = await render();
-        expect(page.has('device-c-sign-out')).toBe(false);
+        for (const id of ['c', 'd']) {
+            expect(page.has(`device-${id}-sign-out`), id).toBe(false);
+            expect(page.has(`device-${id}-erase`), id).toBe(false);
+        }
+        expect(page.byId('device-d-details').props.children).toMatch(/Signed out/);
         server.devices = [];
         const empty = await render();
         expect(empty.byId('devices-empty').props.children).toBe('You haven’t signed in on the app.');
@@ -218,24 +235,63 @@ describe('My devices, rendered', () => {
         expect(server.calls).toEqual([{ path: '/api/auth/devices', method: 'GET' }]);
     });
 
-    it('signs out everywhere: the revoke, then this phone’s own sign-out', async () => {
+    it('signs out everywhere through the run that outlives the page, never on its own', async () => {
         server.devices = [device('a', { current: true })];
         const page = await render();
         await page.press('devices-sign-out-everywhere');
         expect(sheet.current?.title).toBe('Sign out everywhere?');
         expect(page.body().confirm).toBe('Sign out everywhere');
         await page.confirm();
-        expect(server.calls[1]).toEqual({ path: '/api/auth/revoke-sessions', method: 'POST' });
-        expect(signOut).toHaveBeenCalledWith('ws-1');
+        expect(signOutEverywhere.mock.calls).toEqual([['ws-1']]);
+        // The revoke goes on the stored session (src/data/sign-out-everywhere.ts), not the scope's fetch.
+        expect(server.calls).toEqual([{ path: '/api/auth/devices', method: 'GET' }]);
+        expect(signOut).not.toHaveBeenCalled();
+    });
+
+    it('hands the revoke over once even when the page goes while it runs, and says nothing after', async () => {
+        server.devices = [device('a', { current: true })];
+        let answer!: (outcome: Outcome) => void;
+        signOutEverywhere.mockImplementation(
+            () =>
+                new Promise<Outcome>((resolve) => {
+                    answer = resolve;
+                }),
+        );
+        const page = await render();
+        await page.press('devices-sign-out-everywhere');
+        const onConfirm = page.body().onConfirm as () => void;
+        await page.confirm();
+        // A second tap on the sheet's button while it runs does nothing more.
+        await act(async () => onConfirm());
+        expect(signOutEverywhere).toHaveBeenCalledTimes(1);
+        page.unmount();
+        await act(async () => answer('refused'));
+        expect(signOutEverywhere).toHaveBeenCalledTimes(1);
+        expect(signOut).not.toHaveBeenCalled();
     });
 
     it('keeps this phone signed in when the revoke is refused, and says so', async () => {
         server.devices = [device('a', { current: true })];
+        signOutEverywhere.mockResolvedValue('refused');
         const page = await render();
-        server.status = 500;
         await page.press('devices-sign-out-everywhere');
         await page.confirm();
         expect(signOut).not.toHaveBeenCalled();
         expect(page.byId('devices-problem').props.children).toBe('Could not sign out everywhere.');
+    });
+
+    it('acts once on a device: a second confirm while the DELETE runs, or a late answer, does nothing', async () => {
+        server.devices = [device('b')];
+        const page = await render();
+        await page.press('device-b-sign-out');
+        const onConfirm = page.body().onConfirm as () => void;
+        await act(async () => {
+            onConfirm();
+            onConfirm();
+        });
+        await settle();
+        expect(server.calls.filter((call) => call.method === 'DELETE')).toEqual([
+            { path: '/api/auth/devices/b', method: 'DELETE' },
+        ]);
     });
 });

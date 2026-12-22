@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { AuthedFetch, AuthedRequestInit } from '../../src/net/authed-fetch';
-import { deviceEndPath, endDevice, readDevices, revokeAllSessions } from '../../src/net/devices';
+import { deviceEndPath, endDevice, readDevices } from '../../src/net/devices';
 import { AbortedError } from '../../src/net/errors';
 
 // My devices' requests (src/net/devices.ts) against a fake authedFetch: the web's routes and
@@ -85,19 +85,5 @@ describe('endDevice', () => {
             ok: false,
             status: null,
         });
-    });
-});
-
-describe('revokeAllSessions', () => {
-    it('posts {} to Better Auth’s revoke-sessions', async () => {
-        const { fetch, calls } = fake(() => json(200, { status: true }));
-        expect(await revokeAllSessions(fetch)).toEqual({ ok: true });
-        expect(calls).toEqual([
-            { path: '/api/auth/revoke-sessions', init: { method: 'POST', json: {}, signal: undefined } },
-        ]);
-    });
-
-    it('says a refusal’s status', async () => {
-        expect(await revokeAllSessions(fake(() => json(401, {})).fetch)).toEqual({ ok: false, status: 401 });
     });
 });

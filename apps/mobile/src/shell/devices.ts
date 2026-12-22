@@ -141,10 +141,14 @@ export interface DeviceRow {
     readonly testID: string;
 }
 
+/** Whether a device holds a live session: `active`, with the method its session began by. */
+const signedIn = (device: DeviceSummary) => device.state === 'active' && Boolean(device.signInMethod);
+
 /**
  * The list's rows, as the server sends them: this phone first, then the rest in the server's order.
  * A signed-in device has Sign out and Sign out and erase; this phone only Sign out, which is the
- * app's own sign-out (it wipes the copy anyway); a signed-out one none.
+ * app's own sign-out (it wipes the copy anyway); one with no live session none (signed out, erasing,
+ * or `active` with no `signInMethod`: signed out normally).
  */
 export function deviceRows(list: readonly DeviceSummary[], now: number): readonly DeviceRow[] {
     const ordered = [...list.filter((device) => device.current), ...list.filter((device) => !device.current)];
@@ -153,7 +157,15 @@ export function deviceRows(list: readonly DeviceSummary[], now: number): readonl
         label: device.label,
         current: device.current,
         details: deviceDetails(device, now),
-        actions: device.state !== 'active' ? [] : device.current ? ['sign-out'] : ['sign-out', 'erase'],
+        // Only a live session can be ended: a device signed out normally stays `active` with no method.
+        // This phone's own is live by the request that read the list, so it keeps Sign out while active.
+        actions: device.current
+            ? device.state === 'active'
+                ? ['sign-out']
+                : []
+            : signedIn(device)
+              ? ['sign-out', 'erase']
+              : [],
         testID: `device-${device.id}`,
     }));
 }

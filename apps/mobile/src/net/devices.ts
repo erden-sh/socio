@@ -65,7 +65,7 @@ export const deviceEndPath = (id: string, erase: boolean) =>
 async function change(
     request: AuthedFetch,
     path: string,
-    init: { method: 'DELETE' } | { method: 'POST'; json: Record<string, never> },
+    init: { method: 'DELETE' },
     signal?: AbortSignal,
 ): Promise<DeviceChange> {
     let response: Response;
@@ -85,9 +85,4 @@ async function change(
  */
 export function endDevice(request: AuthedFetch, id: string, erase: boolean, signal?: AbortSignal) {
     return change(request, deviceEndPath(id, erase), { method: 'DELETE' }, signal);
-}
-
-/** Ends every session of the account, this phone's included; the caller then signs this phone out. */
-export function revokeAllSessions(request: AuthedFetch, signal?: AbortSignal) {
-    return change(request, REVOKE_SESSIONS_PATH, { method: 'POST', json: {} }, signal);
 }
