@@ -267,8 +267,20 @@ export function restampLive(db: DatabaseSync, table: string) {
     );
 }
 
+/** Unlists the tables with nothing left to stamp: deleted, moved away or without a key. */
+export function dropMissingBackfills(db: DatabaseSync) {
+    for (const table of stampBackfillPending(db)) {
+        if (!hasTable(db, table) || !hasTable(db, stampsTable(table))) {
+            db.prepare(`DELETE FROM ${STAMP_BACKFILL_TABLE} WHERE name=?`).run(table);
+        }
+    }
+}
+
 /** Drops a table's stamps and their triggers (a table deleted or moved away). */
 export function dropStamps(db: DatabaseSync, table: string) {
+    if (hasTable(db, STAMP_BACKFILL_TABLE)) {
+        db.prepare(`DELETE FROM ${STAMP_BACKFILL_TABLE} WHERE name=?`).run(table);
+    }
     db.exec(
         `DROP TRIGGER IF EXISTS ${quoted(stampTrigger('insert', table))}; DROP TRIGGER IF EXISTS ${quoted(stampTrigger('update', table))}; DROP TRIGGER IF EXISTS ${quoted(stampTrigger('delete', table))};
       DROP TABLE IF EXISTS ${quoted(stampsTable(table))};`,

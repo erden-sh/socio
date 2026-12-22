@@ -631,6 +631,148 @@ describe('generations', () => {
         expect(all.deleted.map((row) => row.key)).toEqual(['"c000002"']);
     });
 
+    it('lets a row be edited mid-backfill, holds back only a read of a row still unstamped, and ends with every row stamped', async () => {
+        const rows = STAMP_BACKFILL_CHUNK * 6;
+        const path = beforeStamps(rows);
+        const token = engine.stampToken(path);
+        // Before the first batch: the edit succeeds and its row has its stamp now.
+        upsert(path, [{ id: 'c000007', name: 'Edited', city: 'Porto' }]);
+        const edited = engine.rowStamps(path, 'customers', [['c000007']]);
+        expect(value([...edited.stamps.values()][0]!)).toBeGreaterThan(1);
+        // A row nothing has stamped yet is read once the backfill reaches it.
+        expect(() => engine.rowStamps(path, 'customers', [['c000008']])).toThrowError(
+            expect.objectContaining({ status: 503, code: 'dataspace.stamps_preparing' }),
+        );
+        await engine.stampsReady(path);
+        expect(engine.rowStamps(path, 'customers', [['c000008']]).stamps.size).toBe(1);
+        expect(stampsCount(path)).toBe(rows);
+        // Only the edit is newer than the backfill's stamp.
+        expect(changes(path, `${generation(token)}.1`).upserts.map((row) => row.key)).toEqual(['"c000007"']);
+    });
+
+    /** An old file with tables `a` and `b` of 3 rows each, no stamps. */
+    function twoTablesBeforeStamps() {
+        const path = join(dir, `d${++n}.sqlite`);
+        engine.create(path);
+        for (const table of ['a', 'b']) {
+            engine.createTable(
+                path,
+                {
+                    table,
+                    columns: [
+                        { name: 'id', type: 'TEXT' as const, primaryKey: true },
+                        { name: 'v', type: 'TEXT' as const },
+                    ],
+                },
+                10 * MB,
+            );
+            engine.insert(
+                path,
+                table,
+                [
+                    { id: '1', v: 'x' },
+                    { id: '2', v: 'y' },
+                    { id: '3', v: 'z' },
+                ],
+                10 * MB,
+                ['id'],
+            );
+        }
+        const db = new DatabaseSync(path);
+        for (const row of db
+            .prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND name GLOB '_keep_stamp_*'")
+            .all()) {
+            db.exec(`DROP TRIGGER "${String(row.name)}"`);
+        }
+        db.exec(
+            'DROP TABLE _stamps_a; DROP TABLE _stamps_b; DROP TABLE _stamp_seq; DROP TABLE _stamp_generations; ALTER TABLE _writer DROP COLUMN stampFloor; PRAGMA user_version=1;',
+        );
+        db.close();
+        return path;
+    }
+
+    it('unlists a table deleted or moved away before its stamps were built, so the dataset still gets ready', async () => {
+        const deleted = twoTablesBeforeStamps();
+        // The first thing done to the old file: a table is deleted.
+        engine.deleteTable(deleted, 'a');
+        await engine.stampsReady(deleted);
+        const token = engine.stampToken(deleted);
+        expect(token).toBeTruthy();
+        expect(engine.rowStamps(deleted, 'b', [['1'], ['2'], ['3']]).stamps.size).toBe(3);
+        const moved = twoTablesBeforeStamps();
+        engine.dropTables(moved, ['a']);
+        await engine.stampsReady(moved);
+        expect(engine.rowStamps(moved, 'b', [['1'], ['2'], ['3']]).stamps.size).toBe(3);
+    });
+
+    it('stamps a one-row table whose rowid is huge, and a WITHOUT ROWID table, whatever the free space says about rowids', async () => {
+        for (const id of [1_000_000_000_000n, 9_007_199_254_740_993n]) {
+            const path = file({
+                table: 'customers',
+                columns: [
+                    { name: 'id', type: 'INTEGER', primaryKey: true },
+                    { name: 'name', type: 'TEXT' },
+                ],
+            });
+            const db = new DatabaseSync(path);
+            db.exec(`INSERT INTO customers (id, name) VALUES (${id}, 'Ada')`);
+            db.exec(
+                'DROP TRIGGER IF EXISTS _keep_stamp_insert_customers; DROP TRIGGER IF EXISTS _keep_stamp_update_customers; DROP TRIGGER IF EXISTS _keep_stamp_delete_customers; DROP TABLE _stamps_customers; DROP TABLE _stamp_seq; DROP TABLE _stamp_generations; ALTER TABLE _writer DROP COLUMN stampFloor; PRAGMA user_version=1;',
+            );
+            db.close();
+            const free = engine.freeBytes;
+            engine.freeBytes = () => 1024 ** 3;
+            try {
+                engine.stampToken(path);
+                await engine.stampsReady(path);
+                expect(stampsCount(path)).toBe(1);
+                expect(engine.rowStamps(path, 'customers', []).keys).toEqual(['id']);
+            } finally {
+                engine.freeBytes = free;
+            }
+        }
+    });
+
+    it('stops with no_space when the disk runs low between batches, for a WITHOUT ROWID table with long keys too', async () => {
+        const path = join(dir, `d${++n}.sqlite`);
+        engine.create(path);
+        const db = new DatabaseSync(path);
+        db.exec('CREATE TABLE wide (k TEXT PRIMARY KEY, v TEXT) WITHOUT ROWID');
+        db.exec('BEGIN');
+        const insert = db.prepare('INSERT INTO wide (k, v) VALUES (?, ?)');
+        for (let i = 0; i < STAMP_BACKFILL_CHUNK * 3; i++) {
+            insert.run(`${String(i).padStart(6, '0')}-${'k'.repeat(300)}`, 'v');
+        }
+        db.exec('COMMIT');
+        db.close();
+        // Room for the start (and nothing else): the check before each batch ends it.
+        const free = engine.freeBytes;
+        let calls = 0;
+        engine.freeBytes = () => (++calls <= 2 ? 1024 ** 3 : 1024);
+        try {
+            engine.stampToken(path);
+            await engine.stampsReady(path);
+            expect(() => engine.rowStamps(path, 'wide', [['005000-' + 'k'.repeat(300)]])).toThrowError(
+                expect.objectContaining({ status: 503, code: 'dataspace.stamps_no_space' }),
+            );
+        } finally {
+            engine.freeBytes = free;
+        }
+        // The same file under a start check that its bytes can't pass is refused up front.
+        engine.freeBytes = () => 20 * MB;
+        try {
+            engine.stampToken(path);
+            await engine.stampsReady(path);
+            expect(() => engine.rowStamps(path, 'wide', [['005000-' + 'k'.repeat(300)]])).toThrowError(
+                expect.objectContaining({ code: 'dataspace.stamps_no_space' }),
+            );
+        } finally {
+            engine.freeBytes = free;
+        }
+        await engine.stampsReady(path);
+        expect(engine.rowStamps(path, 'wide', [['005000-' + 'k'.repeat(300)]]).stamps.size).toBe(1);
+    });
+
     it('refuses to build stamps without disk space for them, tells why, and goes on when there is room', async () => {
         const path = beforeStamps(1000);
         const free = engine.freeBytes;

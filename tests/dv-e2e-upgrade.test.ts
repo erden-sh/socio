@@ -262,9 +262,9 @@ it('stamps an old file on a person’s first edit too, when nothing read it firs
     const w = await makeWorld({ flags: BOTH_FLAGS, dataDir, database });
     worlds.push(w);
     const routes = viewRoutes(datasetId, 'orders');
-    // The first thing anyone does is edit a cell.
+    // The first thing anyone does is edit a cell: it is never held back by the backfill.
     const edited = await json<RowWritten>(
-        whenPrepared(() => w.alice(routes.row('"o1"'), 'PATCH', { schema: 1, field: 'amount', from: 10, to: 11 })),
+        w.alice(routes.row('"o1"'), 'PATCH', { schema: 1, field: 'amount', from: 10, to: 11 }),
     );
     expect(edited.row.values.amount).toBe(11);
     expect(files.some(hasStamps)).toBe(true);

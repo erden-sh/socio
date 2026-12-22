@@ -82,6 +82,7 @@ import {
 } from './sql.js';
 import {
     backfillBatch,
+    dropMissingBackfills,
     dropStamps,
     ensureStamps,
     keyColumns,
@@ -224,12 +225,20 @@ export interface HistoryPruneResult {
 const unmeasured = (): WriteOptions => ({ maintenance: true });
 /** Rows one stamp backfill transaction stamps, so a writer never waits long. */
 export const STAMP_BACKFILL_CHUNK = 2_000;
-/** What a stamped row costs on disk, at most (its key, stamp and index entry), for the space check. */
-const STAMP_ROW_BYTES = 160;
+/** Rows a table's count reads at most before the job stops counting it. */
+const STAMP_COUNT_CAP = 1_000_000;
+/** Bytes of new pages a stamped file takes at most, per byte of the file in use. */
+const STAMP_SPACE_FACTOR = 3;
+/** Free space the backfill leaves: it stops with `stamps_no_space` below it. */
+const STAMP_SPACE_RESERVE = 16 * 1024 * 1024;
 /** A file's stamp backfill: how far it is, or why it stopped. */
 interface StampBackfill {
     done: number;
     total: number;
+    /** `total` counts every row (no table hit the count cap); else progress goes by tables. */
+    exact: boolean;
+    tables: number;
+    tablesDone: number;
     failed?: 'no_space' | 'error';
     /** The run in flight; `settled` once its last statement ran, before its promise resolves. */
     running: Promise<void> | undefined;
@@ -1357,7 +1366,9 @@ export class DatasetEngine {
         table: string,
         keys: ReadonlyArray<readonly KeyValue[]>,
     ): { token: string; stamps: Map<string, string>; keys: string[]; rowid?: string } {
-        this.prepareStamps(path, true);
+        // Not `ready`: a row an edit has just written has its stamp whatever the
+        // backfill's progress, so only a row still waiting for one holds a read back.
+        this.prepareStamps(path, false);
         return this.read(path, (db) => {
             db.exec('BEGIN');
             try {
@@ -1370,9 +1381,15 @@ export class DatasetEngine {
                     );
                 }
                 const rowid = this.rowidAlias(db, table);
+                const stamps = keys.length ? readRowStamps(db, table, keys) : new Map<string, string>();
+                if (keys.length && stamps.size < new Set(keys.map((key) => JSON.stringify(key))).size) {
+                    if (stampBackfillPending(db).length) {
+                        throw this.preparingError(path);
+                    }
+                }
                 return {
                     token: formatStamp(state.generation, state.value),
-                    stamps: keys.length ? readRowStamps(db, table, keys) : new Map<string, string>(),
+                    stamps,
                     // The key columns in key order, as stamps and changes name rows.
                     keys: keyColumns(db, table),
                     ...(rowid ? { rowid } : {}),
@@ -1401,25 +1418,38 @@ export class DatasetEngine {
         }
         void this.startBackfill(path).catch(() => undefined);
         if (ready) {
-            const job = this.backfills.get(path);
-            const done = job?.done ?? 0;
-            const total = Math.max(job?.total ?? 0, done);
-            const params = { done, total, percent: total ? Math.min(99, Math.floor((done / total) * 100)) : 0 };
-            if (job?.failed === 'no_space') {
-                throw new DataError(
-                    "This dataset can't be prepared for views: the server is low on disk space.",
-                    503,
-                    'dataspace.stamps_no_space',
-                    params,
-                );
-            }
-            throw new DataError(
-                'This dataset is being prepared for views; try again in a moment.',
+            throw this.preparingError(path);
+        }
+    }
+    /** The refusal of a read that needs every row stamped: the backfill's progress, or why it stopped. */
+    private preparingError(path: string) {
+        const job = this.backfills.get(path);
+        const done = job?.done ?? 0;
+        const total = Math.max(job?.total ?? 0, done);
+        const fraction = !job
+            ? 0
+            : job.exact
+              ? total
+                  ? done / total
+                  : 0
+              : job.tables
+                ? job.tablesDone / job.tables
+                : 0;
+        const params = { done, total, percent: Math.min(99, Math.floor(fraction * 100)) };
+        if (job?.failed === 'no_space') {
+            return new DataError(
+                "This dataset can't be prepared for views: the server is low on disk space.",
                 503,
-                'dataspace.stamps_preparing',
+                'dataspace.stamps_no_space',
                 params,
             );
         }
+        return new DataError(
+            'This dataset is being prepared for views; try again in a moment.',
+            503,
+            'dataspace.stamps_preparing',
+            params,
+        );
     }
     /** Resolves once a file's row stamps are all backfilled (or the job gave up). */
     async stampsReady(path: string): Promise<void> {
@@ -1448,7 +1478,15 @@ export class DatasetEngine {
         if (known?.running && !known.settled) {
             return known.running;
         }
-        const job: StampBackfill = known ?? { done: 0, total: 0, running: undefined, settled: false };
+        const job: StampBackfill = known ?? {
+            done: 0,
+            total: 0,
+            exact: false,
+            tables: 0,
+            tablesDone: 0,
+            running: undefined,
+            settled: false,
+        };
         delete job.failed;
         job.done = 0;
         job.settled = false;
@@ -1458,27 +1496,39 @@ export class DatasetEngine {
     }
     private async runBackfill(path: string, job: StampBackfill) {
         try {
+            // A table deleted or moved since the install has nothing to stamp.
+            this.write(path, 2 ** 40, (db) => dropMissingBackfills(db), unmeasured());
             const tables = this.read(path, (db) => stampBackfillPending(db));
             const orders = new Map<string, string | undefined>();
+            let used = 0;
             this.read(path, (db) => {
                 job.total = 0;
+                job.exact = true;
+                job.tables = tables.length;
+                job.tablesDone = 0;
                 for (const table of tables) {
-                    const order = this.rowidAlias(db, table);
-                    orders.set(table, order);
-                    // Its newest rowid is a free upper bound of its rows.
-                    job.total += order
-                        ? Number(
-                              (
-                                  db
-                                      .prepare(`SELECT max(${order}) AS n FROM "${table.replaceAll('"', '""')}"`)
-                                      .get() as { n: number | null }
-                              ).n ?? 0,
-                          )
-                        : 0;
+                    orders.set(table, this.rowidAlias(db, table));
+                    // A bounded count: no scan past the cap, whatever the table's size.
+                    const counted = Number(
+                        (
+                            db
+                                .prepare(
+                                    `SELECT count(*) AS n FROM (SELECT 1 FROM "${table.replaceAll('"', '""')}" LIMIT ${STAMP_COUNT_CAP})`,
+                                )
+                                .get() as { n: number }
+                        ).n,
+                    );
+                    job.total += counted;
+                    job.exact &&= counted < STAMP_COUNT_CAP;
                 }
+                // The file's pages in use, from two pragmas: a stamped row holds its key
+                // twice (its table and its index) and a stamp, so three times the data
+                // bounds the new pages whatever the keys' length or the table's kind.
+                const pages = (name: string) =>
+                    Number((db.prepare(`PRAGMA ${name}`).get() as Record<string, number>)[name]);
+                used = (pages('page_count') - pages('freelist_count')) * pages('page_size');
             });
-            // The stamps' pages, with the journal and the table's index, at most.
-            if (job.total * STAMP_ROW_BYTES * 2 + 16 * 1024 * 1024 > this.freeBytes(dirname(path))) {
+            if (used * STAMP_SPACE_FACTOR + STAMP_SPACE_RESERVE > this.freeBytes(dirname(path))) {
                 job.failed = 'no_space';
                 return;
             }
@@ -1487,6 +1537,11 @@ export class DatasetEngine {
             for (const table of tables) {
                 let cursor: BackfillCursor;
                 for (;;) {
+                    // Room is checked again before every batch: other writes use the disk too.
+                    if (this.freeBytes(dirname(path)) < STAMP_SPACE_RESERVE) {
+                        job.failed = 'no_space';
+                        return;
+                    }
                     const at = cursor;
                     const step = this.write(
                         path,
@@ -1501,6 +1556,7 @@ export class DatasetEngine {
                     cursor = step.next;
                     await new Promise((resolve) => setImmediate(resolve));
                 }
+                job.tablesDone++;
             }
         } catch {
             // A deleted file or a busy one: the next read starts it again.
