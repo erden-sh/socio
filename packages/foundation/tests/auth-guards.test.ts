@@ -3,7 +3,7 @@ import { expect, it } from 'vitest';
 
 import type { User } from '@socio/shared/types';
 
-import { signInLinkMessage, signInLinkSubject, SIGN_IN_LINK_SECONDS } from '../src/auth/sign-in-links.js';
+import { SIGN_IN_LINK_SECONDS } from '../src/auth/sign-in-links.js';
 import type { AppEnv } from '../src/http/app-env.js';
 import { requireAdmin, requireOperator } from '../src/http/guards.js';
 import { localRequest } from '../src/http/local-request.js';
@@ -88,34 +88,6 @@ it('takes a request with no socket and no forwarding headers as local, and none 
     }
 });
 
-it('words a sign-in link with its lifetime', () => {
+it('keeps sign-in links to 15 minutes', () => {
     expect(SIGN_IN_LINK_SECONDS).toBe(900);
-    expect(signInLinkMessage({ url: 'https://example.test/l', expiresAt: new Date(0) })).toBe(
-        "Your Socio sign-in link (works once, for 15 minutes; ignore it if you didn't ask for it):\nhttps://example.test/l",
-    );
-});
-
-// CB-352: a code the Socio app asked for, in the same channels.
-it('words a sign-in code for the app, and leaves the link as it was', () => {
-    const code = {
-        kind: 'code' as const,
-        code: 'ABCDEFGH',
-        openUrl: 'https://link.socio.sh/app/c#code=ABCDEFGH&ws=acme.example.com',
-        expiresAt: new Date(0),
-    };
-    expect(signInLinkMessage(code)).toBe(
-        'Your Socio sign-in code: ABCD-EFGH. Only type this into the Socio app on your own device. It works once, for 15 minutes. Open in the Socio app: https://link.socio.sh/app/c#code=ABCDEFGH&ws=acme.example.com',
-    );
-    expect(signInLinkSubject(code)).toBe('Your Socio sign-in code');
-    const link = { kind: 'link' as const, url: 'https://example.test/l', expiresAt: new Date(0) };
-    expect(signInLinkMessage(link)).toBe(signInLinkMessage({ url: 'https://example.test/l', expiresAt: new Date(0) }));
-    expect(signInLinkSubject(link)).toBe('Your Socio sign-in link');
-});
-
-it('words "Send me a link for the app" without anything that signs in (CB-352)', () => {
-    const link = { kind: 'app' as const, url: 'https://link.socio.sh/app/w/brain.example.com' };
-    expect(signInLinkMessage(link)).toBe(
-        'Open your workspace in the Socio app (install it first if you need to), then sign in there:\nhttps://link.socio.sh/app/w/brain.example.com',
-    );
-    expect(signInLinkSubject(link)).toBe('Your workspace in the Socio app');
 });

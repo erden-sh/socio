@@ -869,7 +869,7 @@
     },
     "settings.person": {
         "label": "Settings · Person page",
-        "where": "The page an admin opens for one person from Settings, People: its header and menu, the stat tiles, the tab names, the Access tab (Spaces, socios, agents, groups) and the deactivate footer. Admins only."
+        "where": "The page an admin opens for one person from Settings, People: its header and menu, the stat tiles, the tab names, the Access tab (Spaces, socios, agents, groups), the deactivate footer, and the names of what a person owns, shown in the Owns tab and the transfer dialog. Admins only."
     },
     "settings.person-dialogs": {
         "label": "Settings · Person dialogs",
