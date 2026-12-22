@@ -16,7 +16,7 @@
  * then checks it against the source's live fields, as for any spec, and
  * runs it as the viewer. The compiler never sees a slot.
  */
-import { coded, querySpec, specPath, zodProblem, type QuerySpec, type SpecProblem } from '../dataset-query/spec.js';
+import { coded, querySpec, specPath, zodProblems, type QuerySpec, type SpecProblem } from '../dataset-query/spec.js';
 
 import type { BlockQuery, DashboardCheck, DashboardDefinition, DashboardParam, DateRangeValue } from './definition.js';
 
@@ -260,14 +260,15 @@ export function resolveBlockQuery(
     const zone =
         filled.timeZone ??
         (ctx ? dashboardTimeZone(def, ctx) : def.timeZone === 'workspace' ? undefined : def.timeZone);
-    const parsed = querySpec.safeParse({ ...filled, source: resolvedSource, ...(zone ? { timeZone: zone } : {}) });
+    const candidate = { ...filled, source: resolvedSource, ...(zone ? { timeZone: zone } : {}) };
+    const parsed = querySpec.safeParse(candidate);
     const within = (at: string) =>
         filler.bad.some((bad) => at === bad || at.startsWith(`${bad}.`) || at.startsWith(`${bad}[`));
     const problems = [
         ...filler.problems,
-        ...(parsed.success ? [] : parsed.error.issues)
-            .map((issue) => zodProblem([...path, ...(issue.path as Path)], issue))
-            .filter((problem) => !within(problem.path)),
+        ...(parsed.success ? [] : zodProblems(parsed.error, candidate, path)).filter(
+            (problem) => !within(problem.path),
+        ),
     ];
     if (parsed.success && !problems.length && !filler.bad.length) {
         return { ok: true, spec: parsed.data };
