@@ -183,3 +183,9 @@
         animation: none !important;
     }
 }
+.series-chart .series-chart-note {
+    margin: 0;
+    padding: 12px 0;
+    color: var(--muted-foreground);
+    font-size: 0.875rem;
+}
