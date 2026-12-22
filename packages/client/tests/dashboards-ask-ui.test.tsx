@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { readDraft, forgetDrafts } from '../src/modules/chat/chat-drafts';
+import { readDraft, forgetDrafts, writeDraft } from '../src/modules/chat/chat-drafts';
 import EditorRoute from '../src/modules/dashboards/Editor.route';
 import { CurrentUser } from '../src/shell/current-user';
 import { ShellContext, type Shell } from '../src/shell/shell-context';
@@ -62,7 +62,7 @@ async function until(check: () => boolean, what: string) {
     throw new Error(`Timed out waiting for ${what}: ${document.body.textContent}`);
 }
 
-function open(entry = '/dashboards/new') {
+function open(entry = '/dashboards/new', value: Shell = shell) {
     const router = createMemoryRouter(
         [
             { path: '/dashboards/new', element: <EditorRoute /> },
@@ -72,14 +72,24 @@ function open(entry = '/dashboards/new') {
     );
     act(() =>
         root.render(
-            <ShellContext.Provider value={shell}>
+            <ShellContext.Provider value={value}>
                 <CurrentUser.Provider value={{ id: 'u-ada' } as never}>
                     <RouterProvider router={router} />
                 </CurrentUser.Provider>
             </ShellContext.Provider>,
         ),
     );
-    return router;
+    const rerender = (next: Shell) =>
+        act(() =>
+            root.render(
+                <ShellContext.Provider value={next}>
+                    <CurrentUser.Provider value={{ id: 'u-ada' } as never}>
+                        <RouterProvider router={router} />
+                    </CurrentUser.Provider>
+                </ShellContext.Provider>,
+            ),
+        );
+    return Object.assign(router, { rerender });
 }
 const text = () => document.querySelector<HTMLTextAreaElement>('[data-slot="dashboard-ask-text"]')!;
 const main = () => document.querySelector<HTMLButtonElement>('[data-slot="dashboard-ask-actions"] button')!;
@@ -140,4 +150,27 @@ it('names the chosen dataset in the text and opens the chosen socio', async () =
     await until(() => router.state.location.pathname === '/dots/d-bob/new', 'the new chat');
     expect(readDraft('u-ada', 'new:d-bob').text).toBe('Build me a dashboard of Acme sales: ');
     expect(readDraft('u-ada', 'new:d-ada').text).toBe('');
+});
+
+it("keeps a request already waiting unsent in that socio's new chat", async () => {
+    writeDraft('u-ada', 'new:d-ada', 'Remind me about the invoices');
+    const router = open();
+    await until(() => !!main(), 'the screen');
+    await act(async () => main().click());
+    await until(() => router.state.location.pathname === '/dots/d-ada/new', 'the new chat');
+    expect(readDraft('u-ada', 'new:d-ada').text).toBe('Remind me about the invoices\n\nBuild me a dashboard: ');
+});
+
+it('falls back to the home socio when the chosen one is archived', async () => {
+    const router = open();
+    await until(() => !!document.querySelector('[data-slot="dashboard-ask-socio"]'), 'the socio picker');
+    await pick('dashboard-ask-socio', 'Bob');
+    router.rerender({
+        ...shell,
+        workspace: { ...shell.workspace, dots: [dots[0], { ...dots[1], archivedAt: 1 }] },
+    } as unknown as Shell);
+    await until(() => !document.querySelector('[data-slot="dashboard-ask-socio"]'), 'the picker to go');
+    expect(main().disabled).toBe(false);
+    await act(async () => main().click());
+    await until(() => router.state.location.pathname === '/dots/d-ada/new', 'the new chat');
 });

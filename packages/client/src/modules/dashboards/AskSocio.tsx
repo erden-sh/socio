@@ -9,7 +9,7 @@ import { api } from '../../lib/api';
 import { CurrentUser } from '../../shell/current-user';
 import { useShell } from '../../shell/shell-context';
 import { WorkspacePage } from '../../views/WorkspacePage';
-import { newChatDraft, writeDraft } from '../chat/chat-drafts';
+import { joinDraft, newChatDraft, readDraft, writeDraft } from '../chat/chat-drafts';
 import { newChatPath } from '../chat/nav';
 
 import { Button } from '@/components/ui/button';
@@ -30,7 +30,7 @@ export function AskSocio() {
     const { workspace, homeDot } = useShell();
     const userId = useContext(CurrentUser)?.id;
     const socios = workspace.dots.filter((dot) => !dot.archivedAt);
-    const [socioId, setSocioId] = useState((socios.find((dot) => dot.id === homeDot?.id) ?? socios[0])?.id ?? '');
+    const [chosenId, setSocioId] = useState<string>();
     const [datasets, setDatasets] = useState<Array<{ id: string; name: string }>>([]);
     const [datasetId, setDatasetId] = useState(NONE);
     // Set once the person types: a later pick of a dataset no longer rewrites the text.
@@ -50,14 +50,19 @@ export function AskSocio() {
     const dataset = datasets.find((item) => item.id === datasetId);
     const text =
         typed ?? (dataset ? t('dashboards:ask.prompt-dataset', { dataset: dataset.name }) : t('dashboards:ask.prompt'));
-    const socio = socios.find((dot) => dot.id === socioId);
+    // The chosen socio while it's still available; otherwise the home socio, then the first.
+    const socio =
+        socios.find((dot) => dot.id === chosenId) ?? socios.find((dot) => dot.id === homeDot?.id) ?? socios[0];
+    const socioId = socio?.id ?? '';
 
     const ask = () => {
         if (!socio) {
             return;
         }
         if (userId) {
-            writeDraft(userId, newChatDraft(socio.id), text);
+            // Keep any request the person already left unsent for this socio.
+            const scope = newChatDraft(socio.id);
+            writeDraft(userId, scope, joinDraft(readDraft(userId, scope).text, text));
         }
         void navigate(newChatPath(socio));
     };
