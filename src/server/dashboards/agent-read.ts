@@ -187,6 +187,10 @@ function blockSummary(answer: BlockAnswer) {
     };
 }
 
+/** Said once with any list of problems: where the format is written down. */
+export const FORMAT_HELP =
+    'Read the format reference with read_docs /docs/data-for-agents (the query spec, the dashboard definition and a worked example), then fix each problem at its path.';
+
 /**
  * Every answer as it leaves: marked as untrusted data, and a list of
  * problems (which can repeat names the caller or a dashboard gave) cut to
@@ -195,6 +199,9 @@ function blockSummary(answer: BlockAnswer) {
 function finished<T extends object>(answer: T): T & { untrusted: string } {
     const out: Record<string, unknown> = { ...answer, untrusted: DATA_UNTRUSTED };
     if (Array.isArray(out.problems)) {
+        if (out.problems.length) {
+            out.help = FORMAT_HELP;
+        }
         const problems = [...(out.problems as unknown[])];
         const total = problems.length;
         const whole = () => ({ ...out, problems, problemsOmitted: total - problems.length });

@@ -31,7 +31,7 @@ import {
     SPEC_NAME,
     specPath,
     type SpecProblem,
-    zodProblem,
+    zodProblems,
 } from '../dataset-query/spec.js';
 import { listFormat } from '../locale.js';
 import { ianaTimeZone } from '../time-zone.js';
@@ -437,7 +437,7 @@ export function checkDashboardDefinition(input: unknown): DefinitionCheck {
     if (!parsed.success) {
         return {
             ok: false,
-            problems: parsed.error.issues.map((issue) => zodProblem(issue.path, issue)),
+            problems: zodProblems(parsed.error, input),
         };
     }
     const problems = definitionProblems(parsed.data);
