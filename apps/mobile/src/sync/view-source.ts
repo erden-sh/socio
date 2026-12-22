@@ -41,6 +41,7 @@ import {
     type ViewIndexPage,
     type ViewIndexRequest,
     VIEW_READ_CODES,
+    VIEW_STAMP_CODES,
     VIEW_WRITE_CODES,
     viewListResponse,
     type ViewListResponse,
@@ -185,6 +186,11 @@ export type FieldSave = Omit<FieldSettingsRequest, 'schema'>;
  * - `too-large`: a 413 (`dataspace.view_row_too_large`, `…view_index_incomplete`,
  *   `…view_key_too_long`, `…view_too_large`);
  * - `no-stamps`: an index of a table without a key (`dataspace.view_no_stamps`): read it again;
+ * - `preparing`: a 503 while the dataset's row stamps are built in the background, after an
+ *   upgrade (`dataspace.stamps_preparing`, with its progress in `params`, or
+ *   `dataspace.stamps_not_ready`, the setup just starting): read it again shortly;
+ * - `no-space`: `503 dataspace.stamps_no_space`, the server's disk can't hold the stamps: a read
+ *   succeeds again only once an admin frees space;
  * - `refused`: 403;
  * - `offline`: no answer at all;
  * - `failed`: anything else (the query limits among them: `dataspace.query_rate_limited`,
@@ -199,6 +205,8 @@ export type ViewSourceErrorKind =
     | 'invalid'
     | 'too-large'
     | 'no-stamps'
+    | 'preparing'
+    | 'no-space'
     | 'refused'
     | 'offline'
     | 'failed';
@@ -241,6 +249,10 @@ export class ViewSourceError extends Error {
         readonly status: number | null = null,
         /** The server's `code`, when it sent one. */
         readonly code: string | null = null,
+        /** The refusal's `params` (a `preparing` read's `done`, `total` and `percent`), when it sent them. */
+        readonly params: Readonly<Record<string, unknown>> | null = null,
+        /** The answer's `Retry-After`, in seconds, when it sent one. */
+        readonly retryAfterSeconds: number | null = null,
     ) {
         super(message);
     }
@@ -365,16 +377,57 @@ export function safeFileName(name: string): string {
 
 const NOT_SERVED = 'This server doesn’t serve dataset views yet.';
 
+/** The kind a refused read with one of the stamp codes (`VIEW_STAMP_CODES`) is. */
+const STAMP_CODE_KINDS: Readonly<Record<string, ViewSourceErrorKind>> = {
+    [VIEW_STAMP_CODES.preparing]: 'preparing',
+    [VIEW_STAMP_CODES.notReady]: 'preparing',
+    [VIEW_STAMP_CODES.noSpace]: 'no-space',
+};
+
+/** A refusal's `params`, when its body is the API's JSON with an object of them. */
+function paramsOf(payload: unknown): Readonly<Record<string, unknown>> | null {
+    const params =
+        payload !== null && typeof payload === 'object' ? (payload as { params?: unknown }).params : undefined;
+    return params !== null && typeof params === 'object' && !Array.isArray(params)
+        ? (params as Record<string, unknown>)
+        : null;
+}
+
+/** `Retry-After` in seconds: a number of them, or an HTTP date from `now`; null when absent or unreadable. */
+export function retryAfterSeconds(header: string | null | undefined, now = Date.now()): number | null {
+    const value = header?.trim();
+    if (value === undefined || value === '') {
+        return null;
+    }
+    if (/^\d+$/.test(value)) {
+        return Number(value);
+    }
+    const at = Date.parse(value);
+    return Number.isNaN(at) ? null : Math.max(0, Math.ceil((at - now) / 1000));
+}
+
 /** The data routes' own codes: a 404 with one is the view or dataset gone, not the route. */
 const DATA_CODE = /^dataspace\./;
 
 /**
- * What a refused read is, by its status and `code` alone (never the server's text): a shared read
+ * What a refused read is, by its status and `code` alone (never the server's text): a stamp code
+ * (`VIEW_STAMP_CODES`) `preparing` or `no-space` with its `params` and `Retry-After`, a shared read
  * code by `READ_CODE_KINDS`, with a 404's `flags.unavailable` and any uncoded 404 not served, and a
  * newer server's `dataspace.` 404 gone; otherwise by the status.
  */
 export function readErrorOf(error: HttpError): ViewSourceError {
     const { status, code = null } = error;
+    const stamps = code !== null && Object.hasOwn(STAMP_CODE_KINDS, code) ? STAMP_CODE_KINDS[code]! : null;
+    if (stamps !== null) {
+        return new ViewSourceError(
+            stamps,
+            error.message,
+            status,
+            code,
+            paramsOf(error.payload),
+            retryAfterSeconds(error.retryAfter),
+        );
+    }
     const known = isReadCode(code) ? READ_CODE_KINDS[code] : null;
     const kind: ViewSourceErrorKind =
         status === 404
