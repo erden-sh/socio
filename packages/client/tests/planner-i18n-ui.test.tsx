@@ -16,6 +16,8 @@ declare global {
     var IS_REACT_ACT_ENVIRONMENT: boolean;
 }
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+// jsdom has no layout: the week grid scrolls to the current time on mount.
+Element.prototype.scrollIntoView ??= () => {};
 
 const TRICKY = 'A<b & *c_d*';
 // 2026-12-22 15:00 UTC, a Tuesday morning in New York.
