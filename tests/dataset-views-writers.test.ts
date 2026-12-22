@@ -273,3 +273,37 @@ it('counts a person’s own draft an agent replaces, so the limit can’t be pas
     expect(refusal).toMatchObject({ status: 429, code: 'dataspace.view_draft_limit' });
     expect(f.views.get('alice', f.granted, 'payments', shared.id, 1).draft?.definition.name).toBe('Alice’s');
 });
+
+it('refuses a deeply nested definition with a coded 400 on every entry point, never a stack overflow', async () => {
+    const f = await fixture();
+    const deep = (levels: number) => {
+        let filter: Record<string, unknown> = { field: 'amount', op: 'gt', value: 1 };
+        for (let i = 0; i < levels; i++) {
+            filter = { all: [filter] };
+        }
+        return filter;
+    };
+    const body = (id?: string) => ({
+        schema: 1,
+        definition: {
+            ...f.definition(f.granted, 'Deep', 'personal'),
+            ...(id ? { id, version: 1 } : {}),
+            query: { filter: deep(20_000) },
+        },
+        baseVersion: 1,
+    });
+    // Each writer's own personal view: the save and the draft reach validation, not a permission refusal.
+    const refused = expect.objectContaining({
+        status: 400,
+        code: 'invalid',
+        body: expect.objectContaining({
+            problems: [{ path: '$', message: expect.stringContaining('nested too deeply') }],
+        }),
+    });
+    for (const who of ['alice', f.agent, f.socio] as const) {
+        const mine = f.create(who, f.granted, 'Mine');
+        expect(() => f.views.create(who, f.granted, 'payments', body())).toThrow(refused);
+        expect(() => f.views.save(who, f.granted, 'payments', mine.id, body(mine.id))).toThrow(refused);
+        expect(() => f.views.saveDraft(who, f.granted, 'payments', mine.id, body(mine.id))).toThrow(refused);
+    }
+});
