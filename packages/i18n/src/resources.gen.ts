@@ -876,6 +876,9 @@ export interface EnglishResources {
             'add-file': 'Add file';
             uploading: 'Uploading…';
         };
+        problems: {
+            unknown: 'Not valid here.';
+        };
     };
     'app.getting-in': {
         actions: {
@@ -2841,6 +2844,7 @@ export interface EnglishResources {
         bucket_week: 'week';
         bucket_month: 'month';
         'no-value': 'No value';
+        'too-large': 'These values are too large to draw as a chart.';
         view: {
             'no-x': 'The query has no column “{{column}}” for the chart’s x axis. It returns {{columns}}.';
             'no-y': 'The query has no column “{{column}}” for the chart’s values. It returns {{columns}}.';

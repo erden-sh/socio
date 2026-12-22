@@ -67,5 +67,6 @@
     "pickers.add-file-label": "What a screen reader says for Add file in a dataset row's file field; {{field}} is the field's name (\"Receipts\").",
     "pickers.add-file-title": "Title of the menu that opens from Add file in a dataset row's file field: Photos, Camera or Files.",
     "pickers.add-file": "Button in a dataset row's file field: opens the menu to pick a photo, take one or pick a file.",
-    "pickers.uploading": "In place of Add file in a dataset row's file field while a file uploads."
+    "pickers.uploading": "In place of Add file in a dataset row's file field while a file uploads.",
+    "problems.unknown": "Shown on the phone app when the server refused a value (a table row's cell edit or new row) or skipped a part of a saved table view, for a reason this version of the app has no words for. Short: it shows beside the field or in a list of the view's skipped parts."
 }
