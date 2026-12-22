@@ -167,6 +167,17 @@ export function webRooms(key: string, values?: Words['values']): Words {
 }
 
 /**
+ * The web's dashboards namespace (`dashboards`): the words a dashboard's settings on the phone say as
+ * the web's ParamBar does (a window's Dates and Last, its count and unit), so the two apps don't drift.
+ */
+export const WEB_DASHBOARDS = 'dashboards';
+
+/** A web dashboards line: `key` in WEB_DASHBOARDS (`window.dates`, `window.unit.day`). */
+export function webDashboards(key: string, values?: Words['values']): Words {
+    return values === undefined ? { key: `${WEB_DASHBOARDS}:${key}` } : { key: `${WEB_DASHBOARDS}:${key}`, values };
+}
+
+/**
  * The web's approval card's namespace (`approvals.card`): "Ada asks to create datasets" (the web's
  * `asksTo`), the decided lines, the auto review's lead-ins and the bar's words a phone's card says too.
  */

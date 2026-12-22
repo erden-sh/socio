@@ -45,7 +45,7 @@ import type { SpecCell, SpecColumn, SpecResult, SpecRow } from '@socio/shared/da
 import { NAMED_WINDOWS, type QueryWindow, RELATIVE_UNITS, type RelativeUnit } from '@socio/shared/dataset-query/spec';
 import { dateTimeFormat, numberFormat } from '@socio/shared/locale';
 
-import { dashboards, type Line, type Words } from '../i18n/words';
+import { dashboards, type Line, webDashboards, type Words } from '../i18n/words';
 import type { RowDetail } from '../sync/dashboard-reader';
 import { detailKey } from '../sync/dashboard-reader';
 import type { DashboardSourceError } from '../sync/dashboard-source';
@@ -933,8 +933,11 @@ export type CustomWindowRow =
     | { readonly kind: 'dates'; readonly from: string; readonly to: string }
     | { readonly kind: 'last'; readonly count: number; readonly unit: RelativeUnit };
 
-/** The units a "Last…" window counts, each in words. */
-export const WINDOW_UNITS = RELATIVE_UNITS.map((unit) => ({ value: unit, label: dashboards(`window.unit.${unit}`) }));
+/** The units a "Last" window counts, each in words. */
+export const WINDOW_UNITS = RELATIVE_UNITS.map((unit) => ({
+    value: unit,
+    label: webDashboards(`window.unit.${unit}`),
+}));
 
 /** A window value the person set themself, when it is one. */
 function customWindow(value: ParamValue | undefined): CustomWindowRow | null {
@@ -954,7 +957,7 @@ const isoDay = (date: Date) =>
 
 /**
  * The value a window option sets, as the web's: "Dates" starts at the last 30 days (today
- * included), "Last…" at 30 days, to adjust; a named window is its name.
+ * included), "Last" at 30 days, to adjust; a named window is its name.
  */
 export function windowPick(option: string, now: Date = new Date()): ParamValue {
     if (option === WINDOW_DATES) {
@@ -1037,13 +1040,13 @@ export function paramRows(parameters: readonly DashboardParam[], values: ParamVa
                       ...named,
                       {
                           value: WINDOW_DATES,
-                          label: dashboards('window.dates'),
+                          label: webDashboards('window.dates'),
                           help: null,
                           checked: custom?.kind === 'dates',
                       },
                       {
                           value: WINDOW_LAST,
-                          label: dashboards('window.last'),
+                          label: webDashboards('window.last'),
                           help: null,
                           checked: custom?.kind === 'last',
                       },

@@ -45,7 +45,8 @@ import { LOCALE_FILES } from './locale-files';
  * web's ⌘K palette does (its groups, New chat, Add memory, File an issue and their search words, an
  * issue's status). `app.socio` a socio's page; `chat.dot-home` and `schedules.plans` the web's
  * socio home words it says as the web does (its sections' titles, Team, Room, a turn's status, the
- * archived banner, Scheduled and Paused). `app.unsent` the Unsent list and page.
+ * archived banner, Scheduled and Paused). `app.unsent` the Unsent list and page. `dashboards` the web's
+ * words a dashboard's settings say as the web's ParamBar does (a window's Dates and Last, its count and unit).
  */
 export const APP_NAMESPACES = [
     'common',
@@ -88,6 +89,7 @@ export const APP_NAMESPACES = [
     'chat.dot-home',
     'schedules.plans',
     'app.unsent',
+    'dashboards',
 ] as const;
 
 export type AppNamespace = (typeof APP_NAMESPACES)[number];

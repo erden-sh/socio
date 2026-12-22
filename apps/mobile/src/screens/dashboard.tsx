@@ -7,7 +7,7 @@ import { QUERY_SPEC_LIMITS } from '@socio/shared/dataset-query/spec';
 import { MODULE_IDS } from '@socio/shared/modules';
 
 import { useSay } from '../i18n/use-t';
-import { dashboards } from '../i18n/words';
+import { dashboards, webDashboards } from '../i18n/words';
 import { useHasWorkspaceScope, useWorkspaceScope } from '../live';
 import { useNativeBar } from '../navigation/native-bar';
 import {
@@ -381,7 +381,7 @@ function CustomWindow({
     return (
         <View className="gap-2 pt-1" testID={`dashboard-param-${name}-last`}>
             <Field
-                label={say(dashboards('window.count'))}
+                label={say(webDashboards('window.count'))}
                 value={count}
                 onChangeText={setCount}
                 onEndEditing={commit}
@@ -391,7 +391,7 @@ function CustomWindow({
                 maxLength={String(QUERY_SPEC_LIMITS.relativeCount).length}
                 testID={`dashboard-param-${name}-count`}
             />
-            <View accessibilityRole="radiogroup" accessibilityLabel={say(dashboards('window.unit-label'))}>
+            <View accessibilityRole="radiogroup" accessibilityLabel={say(webDashboards('window.unit-label'))}>
                 {WINDOW_UNITS.map((option) => (
                     <Pressable
                         key={option.value}

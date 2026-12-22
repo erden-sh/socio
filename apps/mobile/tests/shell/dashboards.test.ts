@@ -559,7 +559,7 @@ describe('a window setting with no choices', () => {
     const options = (row: ReturnType<typeof paramRows>[number]) =>
         row.kind === 'window' ? row.options.map((option) => [option.value, en(option.label), option.checked]) : [];
 
-    it('offers the named windows, then Dates and Last…, as the web does', () => {
+    it('offers the named windows, then Dates and Last, as the web does', () => {
         const [row] = paramRows([span as never], {});
         expect(options(row!)).toEqual([
             ['ytd', 'Year to date', false],
@@ -568,11 +568,11 @@ describe('a window setting with no choices', () => {
             ['this_month', 'This month', false],
             ['previous_month', 'Previous month', false],
             [WINDOW_DATES, 'Dates', false],
-            [WINDOW_LAST, 'Last…', true],
+            [WINDOW_LAST, 'Last', true],
         ]);
     });
 
-    it('shows a last-30-days default as Last…, with its count and unit, and the chip in words', () => {
+    it('shows a last-30-days default as Last, with its count and unit, and the chip in words', () => {
         const [row] = paramRows([span as never], {});
         expect(row).toMatchObject({ kind: 'window', custom: { kind: 'last', count: 30, unit: 'day' } });
         expect(en(row!.value)).toBe('Last 30 days');
@@ -590,7 +590,7 @@ describe('a window setting with no choices', () => {
         expect(options(row!).filter(([, , checked]) => checked)).toEqual([['ytd', 'Year to date', true]]);
     });
 
-    it('starts Dates at the last 30 days and Last… at 30 days, as the web does', () => {
+    it('starts Dates at the last 30 days and Last at 30 days, as the web does', () => {
         const now = new Date(2026, 11, 22, 15, 0);
         expect(windowPick(WINDOW_DATES, now)).toEqual({ between: ['2026-11-23', '2026-12-22'] });
         expect(windowPick(WINDOW_DATES, new Date(2026, 0, 10))).toEqual({ between: ['2025-12-12', '2026-01-10'] });
