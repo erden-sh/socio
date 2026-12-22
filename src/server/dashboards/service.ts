@@ -333,7 +333,7 @@ export class Dashboards {
                     for (const spec of runSpecs(whole ? wholeWindow(resolved.spec) : resolved.spec)) {
                         const checked = this.ports.specs.validate(who, { spec });
                         for (const p of checked.problems) {
-                            problems.push({ path: own(at + p.path.slice(1)), message: p.message });
+                            problems.push({ ...p, path: own(at + p.path.slice(1)) });
                         }
                         if (!checked.ok || !checked.columns) {
                             answered = false;

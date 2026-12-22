@@ -560,7 +560,14 @@ it('adds a row with its required fields and one create id, sent again unchanged 
             body: {
                 error: 'Not an option.',
                 code: 'invalid',
-                problems: [{ path: '$.values.stage', message: 'Not an option of "Stage".' }],
+                problems: [
+                    {
+                        path: '$.values.stage',
+                        message: 'Not an option of "Stage".',
+                        code: 'cell_option',
+                        params: { field: 'Stage' },
+                    },
+                ],
             },
         },
         { status: 200, body: written(row(9, { title: 'New deal' })) },
@@ -571,7 +578,7 @@ it('adds a row with its required fields and one create id, sent again unchanged 
     click(button('Try again', form)!);
     await until(() => !!form.querySelector('[data-part="value-problem"]'), 'the problem');
     expect(form.querySelector('[data-field="stage"] [data-part="value-problem"]')!.textContent).toBe(
-        'Not an option of "Stage".',
+        'Not an option of “Stage”.',
     );
     click(button('Add row', form)!);
     await until(() => !document.querySelector('[data-slot="new-row"]'), 'the form closed');

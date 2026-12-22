@@ -25,7 +25,9 @@ import {
     queryGroup,
     querySegment,
     querySort,
+    coded,
     specPath,
+    zodProblem,
     type FilterNode,
     type QueryGroup,
     type QuerySegment,
@@ -242,7 +244,7 @@ export function checkViewDefinition(
     if (!parsed.success) {
         return {
             ok: false,
-            problems: parsed.error.issues.map((issue) => ({ path: specPath(issue.path), message: issue.message })),
+            problems: parsed.error.issues.map((issue) => zodProblem(issue.path, issue)),
         };
     }
     const problems = viewDefinitionProblems(parsed.data);
@@ -252,13 +254,23 @@ export function checkViewDefinition(
 /** The rules between a well-shaped definition's parts. */
 export function viewDefinitionProblems(view: SavedViewDefinition): SpecProblem[] {
     const problems: SpecProblem[] = [];
-    const problem = (path: Array<string | number>, message: string) => problems.push({ path: specPath(path), message });
+    const problem = (
+        path: Array<string | number>,
+        code: string,
+        message: string,
+        params?: Record<string, string | number>,
+    ) => problems.push(coded(specPath(path), code, message, params));
 
     const seen = new Map<string, number>();
     const priorities = new Map<number, number>();
     view.fields.forEach((f, i) => {
         if (seen.has(f.field)) {
-            problem(['fields', i, 'field'], `"${f.field}" is listed twice (first at fields[${seen.get(f.field)}]).`);
+            problem(
+                ['fields', i, 'field'],
+                'field_twice',
+                `"${f.field}" is listed twice (first at fields[${seen.get(f.field)}]).`,
+                { name: f.field, first: seen.get(f.field)! },
+            );
         } else {
             seen.set(f.field, i);
         }
@@ -266,13 +278,20 @@ export function viewDefinitionProblems(view: SavedViewDefinition): SpecProblem[]
             return;
         }
         if (f.hidden) {
-            problem(['fields', i, 'priority'], `"${f.field}" is hidden; only a visible field takes a priority.`);
+            problem(
+                ['fields', i, 'priority'],
+                'priority_hidden',
+                `"${f.field}" is hidden; only a visible field takes a priority.`,
+                { name: f.field },
+            );
         }
         const other = priorities.get(f.priority);
         if (other !== undefined) {
             problem(
                 ['fields', i, 'priority'],
+                'priority_twice',
                 `Priority ${f.priority} is already "${view.fields[other].field}"'s; each priority is used once.`,
+                { priority: f.priority, name: view.fields[other].field },
             );
         } else {
             priorities.set(f.priority, i);
@@ -281,28 +300,36 @@ export function viewDefinitionProblems(view: SavedViewDefinition): SpecProblem[]
 
     const o = view.options;
     if (view.layout === 'board' && !o.groupField) {
-        problem(['options', 'groupField'], 'A board needs a group field: a select, person or checkbox field.');
+        problem(
+            ['options', 'groupField'],
+            'board_group_field',
+            'A board needs a group field: a select, person or checkbox field.',
+        );
     }
     if (view.layout === 'calendar' && !o.dateField) {
-        problem(['options', 'dateField'], 'A calendar needs a date field: a date or a date and time.');
+        problem(
+            ['options', 'dateField'],
+            'calendar_date_field',
+            'A calendar needs a date field: a date or a date and time.',
+        );
     }
     if (o.endField !== undefined) {
         if (!o.dateField) {
-            problem(['options', 'endField'], 'An end field goes with a date field.');
+            problem(['options', 'endField'], 'end_needs_date', 'An end field goes with a date field.');
         } else if (o.endField === o.dateField) {
-            problem(['options', 'endField'], 'The end field must differ from the date field.');
+            problem(['options', 'endField'], 'end_differs', 'The end field must differ from the date field.');
         }
     }
     const columns = new Set<string>();
     o.columns?.forEach((c, i) => {
         const value = JSON.stringify(c.value);
         if (columns.has(value)) {
-            problem(['options', 'columns', i, 'value'], `Column ${value} is listed twice.`);
+            problem(['options', 'columns', i, 'value'], 'column_twice', `Column ${value} is listed twice.`, { value });
         }
         columns.add(value);
     });
     if (view.totals && Object.keys(view.totals).length > VIEW_LIMITS.totals) {
-        problem(['totals'], `At most ${VIEW_LIMITS.totals} column totals.`);
+        problem(['totals'], 'totals_max', `At most ${VIEW_LIMITS.totals} column totals.`, { max: VIEW_LIMITS.totals });
     }
     view.query.groupBy?.forEach((g, i) => {
         if ('segment' in g) {
@@ -310,7 +337,14 @@ export function viewDefinitionProblems(view: SavedViewDefinition): SpecProblem[]
                 ? (Array.isArray(view.query.segments) ? view.query.segments : [view.query.segments]).map((s) => s.name)
                 : [];
             if (!names.includes(g.segment)) {
-                problem(['query', 'groupBy', i, 'segment'], `No segment "${g.segment}" in this view's query.`);
+                problem(
+                    ['query', 'groupBy', i, 'segment'],
+                    'no_segment',
+                    `No segment "${g.segment}" in this view's query.`,
+                    {
+                        name: g.segment,
+                    },
+                );
             }
         }
     });

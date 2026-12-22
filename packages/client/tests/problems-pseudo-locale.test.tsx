@@ -1,0 +1,198 @@
+// @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { act, type ReactNode } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { getI18n } from 'react-i18next';
+import { MemoryRouter } from 'react-router';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+import type { Dictionary } from '@socio/i18n/keys';
+import { pseudoDictionary } from '@socio/i18n/pseudo';
+import { ChecksCard } from '@socio/plugin-ui/blocks';
+import type { CheckResult } from '@socio/shared/dashboards/blocks';
+import { checkDashboardDefinition } from '@socio/shared/dashboards/definition';
+import { salesDashboard } from '@socio/shared/dashboards/definition-fixtures';
+import { checkViewDefinition } from '@socio/shared/dataset-views/definition';
+import { setActiveLocale } from '@socio/shared/locale';
+
+import { useProblemText, type ProblemNamespace, type ServerProblem } from '../src/i18n/problem-text';
+
+import { NavPrivate } from '@/components/nav-spaces';
+import { SidebarProvider } from '@/components/ui/sidebar';
+
+// Failures that used to show the server's English (dashboard and view
+// problems, a check's reason) in en-XA, the pseudo-locale: each is worded from
+// its code and parameters, and one the build has no words for says so and
+// keeps the server's English as detail.
+
+declare global {
+    var IS_REACT_ACT_ENVIRONMENT: boolean;
+}
+
+const locales = join(import.meta.dirname, '../../i18n/locales/en-US');
+const read = (ns: string) => JSON.parse(readFileSync(join(locales, `${ns}.json`), 'utf8')) as Dictionary;
+const NAMESPACES = ['dashboards', 'dataspace.views', 'dataspace.fields', 'blocks', 'spaces.nav'];
+
+let host: HTMLDivElement;
+let root: Root;
+const i18n = getI18n();
+beforeEach(async () => {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    for (const ns of NAMESPACES) {
+        i18n.addResourceBundle('en-XA', ns, pseudoDictionary(read(ns)), true, true);
+    }
+    setActiveLocale('en-XA');
+    await i18n.changeLanguage('en-XA');
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+});
+afterEach(async () => {
+    act(() => root.unmount());
+    host.remove();
+    setActiveLocale('en-US');
+    await i18n.changeLanguage('en-US');
+});
+
+function Problems({ ns, problems }: { ns: ProblemNamespace; problems: ServerProblem[] }) {
+    const words = useProblemText(ns);
+    return (
+        <ul>
+            {problems.map((problem, i) => (
+                <li key={i}>{words(problem)}</li>
+            ))}
+        </ul>
+    );
+}
+const shown = (node: ReactNode) => {
+    act(() => root.render(node));
+    return [...host.querySelectorAll('li')].map((item) => item.textContent ?? '');
+};
+
+// A well-shaped definition whose parts disagree: a layout naming a block that isn't there, a text naming a figure that isn't.
+const BROKEN_DASHBOARD = {
+    ...salesDashboard,
+    blocks: { ...salesDashboard.blocks, note: { type: 'text', title: 'Note', markdown: 'See {{ tile.nope.value }}.' } },
+    layout: { rows: [{ blocks: ['ghost', 'note'] }] },
+};
+
+it('words a dashboard’s problems in en-XA from their codes, never the server’s English', () => {
+    const checked = checkDashboardDefinition(BROKEN_DASHBOARD);
+    expect(checked.ok).toBe(false);
+    const problems = checked.problems as ServerProblem[];
+    expect(problems.length).toBeGreaterThan(2);
+    for (const problem of problems) {
+        expect(problem.code, problem.message).toBeTruthy();
+    }
+    const lines = shown(<Problems ns="dashboards" problems={problems} />);
+    lines.forEach((line, i) => {
+        expect(line, line).toMatch(/^\[/);
+        expect(line).not.toContain(problems[i]!.message);
+    });
+    // A parameter fills the words in.
+    expect(lines.join(' ')).toContain('nope');
+});
+
+it('words a view’s problems in en-XA from their codes', () => {
+    const checked = checkViewDefinition({
+        schema: 1,
+        layout: 'board',
+        fields: [{ field: 'a' }, { field: 'a' }],
+        options: {},
+        query: {},
+    });
+    const problems = checked.problems as ServerProblem[];
+    expect(problems.length).toBeGreaterThan(0);
+    const lines = shown(<Problems ns="dataspace.views" problems={problems} />);
+    lines.forEach((line, i) => {
+        expect(problems[i]!.code, problems[i]!.message).toBeTruthy();
+        expect(line, line).toMatch(/^\[/);
+        expect(line).not.toContain(problems[i]!.message);
+    });
+});
+
+it('says a problem has no words yet, with the server’s English as detail', () => {
+    const lines = shown(
+        <Problems
+            ns="dashboards"
+            problems={[{ message: 'Plain English.' }, { message: 'From a newer server.', code: 'from_the_future' }]}
+        />,
+    );
+    for (const line of lines) {
+        expect(line).toMatch(/^\[/);
+    }
+    expect(lines[0]).toContain('Plain English.');
+    expect(lines[1]).toContain('From a newer server.');
+});
+
+it('words a check’s reason in en-XA from its code', () => {
+    const check = (reason: string, reasonCode: CheckResult['reasonCode'], reasonParams?: CheckResult['reasonParams']) =>
+        ({
+            name: reason,
+            label: 'Payouts',
+            status: 'unknown',
+            at: 0,
+            reason,
+            ...(reasonCode ? { reasonCode } : {}),
+            ...(reasonParams ? { reasonParams } : {}),
+        }) as CheckResult;
+    act(() =>
+        root.render(
+            <ChecksCard
+                now={0}
+                checks={[
+                    check('You can’t read the source "Ledger".', 'no_access', { source: 'Ledger' }),
+                    check('Plugin data sources aren’t available yet.', 'source_unavailable'),
+                    check('Its query didn’t run.', 'query_failed'),
+                ]}
+            />,
+        ),
+    );
+    const figures = [...host.querySelectorAll('.check-figures')].map((item) => item.textContent ?? '');
+    expect(figures).toHaveLength(3);
+    for (const line of figures) {
+        expect(line, line).toMatch(/^\[/);
+    }
+    expect(figures[0]).toContain('Ledger');
+    expect(figures.join(' ')).not.toMatch(/You can’t read|aren’t available|didn’t run/);
+});
+
+it('words the Private group of the sidebar in en-XA, its error line too', async () => {
+    window.matchMedia = (query: string) =>
+        ({
+            matches: false,
+            media: query,
+            addEventListener: () => {},
+            removeEventListener: () => {},
+        }) as unknown as MediaQueryList;
+    vi.stubGlobal('fetch', async () => new Response('{}', { status: 500 }));
+    try {
+        await act(async () =>
+            root.render(
+                <MemoryRouter>
+                    <SidebarProvider>
+                        <ul>
+                            <NavPrivate onNavigate={() => {}} />
+                        </ul>
+                    </SidebarProvider>
+                </MemoryRouter>,
+            ),
+        );
+        const trigger = host.querySelector<HTMLElement>('[data-slot="nav-private"] button')!;
+        expect(trigger.textContent).toMatch(/^\[/);
+        expect(trigger.textContent).not.toContain('Private');
+        const arrow = host.querySelector('[aria-label]')!;
+        expect(arrow.getAttribute('aria-label')).toMatch(/^\[/);
+        await act(async () => host.querySelector<HTMLElement>('[aria-label]')!.click());
+        for (let tick = 0; tick < 20 && !host.querySelector('[role="status"]'); tick++) {
+            await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+        }
+        const note = host.querySelector('[role="status"]')!;
+        expect(note.textContent).toMatch(/^\[/);
+        expect(note.textContent).not.toContain('Could not load');
+    } finally {
+        vi.unstubAllGlobals();
+    }
+});

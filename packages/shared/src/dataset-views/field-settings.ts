@@ -19,7 +19,7 @@ import {
  * `fieldDisplayFor` shows a stored setting that no longer fits (the column
  * was retyped) by the kind its type gives.
  */
-import { specPath } from '../dataset-query/spec.js';
+import { coded, specPath, zodProblem, type SpecProblem } from '../dataset-query/spec.js';
 
 import { fieldSettingsInput, type FieldDisplay, type FieldFallback, type FieldSettingEntry } from './contract.js';
 
@@ -95,7 +95,7 @@ export interface FieldSettingDraft {
     settings?: unknown;
 }
 
-export type FieldSettingProblem = { path: string; message: string } & { [key: string]: unknown };
+export type FieldSettingProblem = SpecProblem & { [key: string]: unknown };
 
 export type FieldSettingCheck =
     | { ok: true; kind: FieldKind; label: string | null; settings: FieldSettingsValues }
@@ -117,27 +117,39 @@ export function checkFieldSetting(
     const at = (...parts: Array<string | number>) => specPath([...base, ...parts]);
     const type = column.type || 'untyped';
     if (!isKnownFieldKind(draft.kind)) {
-        problems.push({
-            path: at('kind'),
-            message: `"${String(draft.kind).slice(0, 32)}" is not a field kind; use one of ${FIELD_KINDS.join(', ')}.`,
-        });
+        problems.push(
+            coded(
+                at('kind'),
+                'field_kind_unknown',
+                `"${String(draft.kind).slice(0, 32)}" is not a field kind; use one of ${FIELD_KINDS.join(', ')}.`,
+                { kind: String(draft.kind).slice(0, 32), kinds: FIELD_KINDS.join(', ') },
+            ),
+        );
         return { ok: false, problems };
     }
     const kind = draft.kind;
     if (!kindFitsColumn(kind, column)) {
         const fits = kindsForColumn(column);
-        problems.push({
-            path: at('kind'),
-            message:
-                kind === 'id'
-                    ? `Column "${column.name}" is not the table's key, so it can't be an id field.`
-                    : `Column "${column.name}" is stored as ${type}, which can't hold a ${kind} field; ${type} takes ${fits.join(', ') || 'no kind'}.`,
-        });
+        problems.push(
+            kind === 'id'
+                ? coded(
+                      at('kind'),
+                      'field_key_only',
+                      `Column "${column.name}" is not the table's key, so it can't be an id field.`,
+                      { column: column.name },
+                  )
+                : coded(
+                      at('kind'),
+                      'field_kind_fit',
+                      `Column "${column.name}" is stored as ${type}, which can't hold a ${kind} field; ${type} takes ${fits.join(', ') || 'no kind'}.`,
+                      { column: column.name, type, kind, fits: fits.join(', ') },
+                  ),
+        );
     }
     let label: string | null = null;
     if (draft.label !== undefined && draft.label !== null) {
         if (typeof draft.label !== 'string' || !draft.label.trim() || draft.label.trim().length > 100) {
-            problems.push({ path: at('label'), message: 'A label is 1 to 100 characters.' });
+            problems.push(coded(at('label'), 'label_length', 'A label is 1 to 100 characters.'));
         } else {
             label = draft.label.trim();
         }
@@ -146,7 +158,7 @@ export function checkFieldSetting(
     const raw = draft.settings ?? {};
     let settings: FieldSettingsValues = {};
     if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
-        problems.push({ path: at('settings'), message: 'Settings are an object.' });
+        problems.push(coded(at('settings'), 'settings_object', 'Settings are an object.'));
     } else {
         const own = Object.fromEntries(
             (KIND_SETTING_KEYS[kind] ?? []).filter((key) => key in raw).map((key) => [key, (raw as never)[key]]),
@@ -157,17 +169,21 @@ export function checkFieldSetting(
         } else {
             for (const issue of parsed.error.issues) {
                 problems.push({
+                    ...zodProblem(issue.path, issue),
                     path: at('settings', ...(issue.path as Array<string | number>)),
-                    message: issue.message,
                 });
             }
         }
     }
     if (settings.minorUnits && baseColumnType(column.type) !== 'INTEGER') {
-        problems.push({
-            path: at('settings', 'minorUnits'),
-            message: `Column "${column.name}" is stored as ${type}; minor units (cents) need an INTEGER column.`,
-        });
+        problems.push(
+            coded(
+                at('settings', 'minorUnits'),
+                'minor_units',
+                `Column "${column.name}" is stored as ${type}; minor units (cents) need an INTEGER column.`,
+                { column: column.name, type },
+            ),
+        );
     }
     if (problems.length) {
         return { ok: false, problems };

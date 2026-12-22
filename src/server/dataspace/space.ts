@@ -47,7 +47,7 @@ import {
     type PluginDataBudget,
 } from '@socio/shared/data-types';
 import type { FieldSetting } from '@socio/shared/dataset-query/kinds';
-import { specPath } from '@socio/shared/dataset-query/spec';
+import { zodProblem } from '@socio/shared/dataset-query/spec';
 import { VIEW_NO_ACCESS, VIEW_NO_ACCESS_CODE } from '@socio/shared/dataset-view';
 import {
     VIEW_WRITE_CODES,
@@ -3568,10 +3568,7 @@ export class DataSpace implements DataSpaceShape {
             throw new ViewRefusal(400, {
                 error: parsed.error.issues[0]?.message ?? 'Invalid request.',
                 code: VIEW_WRITE_CODES.invalid,
-                problems: parsed.error.issues.map((issue) => ({
-                    path: specPath(issue.path as Array<string | number>),
-                    message: issue.message,
-                })),
+                problems: parsed.error.issues.map((issue) => ({ ...zodProblem(issue.path, issue) })),
             } satisfies InvalidWrite);
         }
         const socioName = (id: string) => {
@@ -4065,10 +4062,7 @@ export class DataSpace implements DataSpaceShape {
         }
         const parsed = fieldSettingsRequest.safeParse(body);
         if (!parsed.success) {
-            const problems = parsed.error.issues.map((issue) => ({
-                path: specPath(issue.path),
-                message: issue.message,
-            }));
+            const problems = parsed.error.issues.map((issue) => ({ ...zodProblem(issue.path, issue) }));
             const refusal: InvalidWrite = {
                 error: problems[0]?.message ?? 'Invalid request.',
                 code: 'invalid',

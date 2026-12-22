@@ -79,7 +79,7 @@ export function ChecksCard({
                                 </p>
                                 <p className="check-figures">
                                     {check.status === 'unknown' ? (
-                                        (check.reason ?? t('blocks:checks.cant-run'))
+                                        reasonText(t as unknown as Parameters<typeof reasonText>[0], check)
                                     ) : compared ? (
                                         <Trans
                                             t={t}
@@ -157,4 +157,18 @@ export function StatusPill({ checks, href }: { checks: readonly Pick<CheckResult
             {body}
         </span>
     );
+}
+
+/** Why a check couldn't run, in the reader's words; the server's English only from a server that sends no code. */
+function reasonText(t: (key: string, options?: Record<string, unknown>) => string, check: CheckResult): string {
+    switch (check.reasonCode) {
+        case 'no_access':
+            return t('blocks:checks.reason_no_access', { source: check.reasonParams?.source ?? '' });
+        case 'source_unavailable':
+            return t('blocks:checks.reason_source_unavailable');
+        case 'query_failed':
+            return t('blocks:checks.reason_query_failed');
+        default:
+            return check.reason ?? t('blocks:checks.cant-run');
+    }
 }

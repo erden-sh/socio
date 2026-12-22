@@ -45,7 +45,12 @@ export function evaluateCheck(
     check: DashboardCheck,
     figures: CheckFigures,
     at: number,
-    extra: { reason?: string; format?: FigureColumn } = {},
+    extra: {
+        reason?: string;
+        reasonCode?: DashboardCheckResult['reasonCode'];
+        reasonParams?: DashboardCheckResult['reasonParams'];
+        format?: FigureColumn;
+    } = {},
 ): DashboardCheckResult {
     const base = {
         name: check.name,
@@ -58,6 +63,8 @@ export function evaluateCheck(
         ...base,
         status: 'unknown',
         ...(extra.reason ? { reason: extra.reason } : {}),
+        ...(extra.reasonCode ? { reasonCode: extra.reasonCode } : {}),
+        ...(extra.reasonParams ? { reasonParams: extra.reasonParams } : {}),
     });
     if ('compare' in check) {
         const { left, right } = figures;

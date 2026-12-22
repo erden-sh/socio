@@ -16,7 +16,7 @@
  * then checks it against the source's live fields, as for any spec, and
  * runs it as the viewer. The compiler never sees a slot.
  */
-import { querySpec, specPath, type QuerySpec, type SpecProblem } from '../dataset-query/spec.js';
+import { coded, querySpec, specPath, zodProblem, type QuerySpec, type SpecProblem } from '../dataset-query/spec.js';
 
 import type { BlockQuery, DashboardCheck, DashboardDefinition, DashboardParam, DateRangeValue } from './definition.js';
 
@@ -72,14 +72,14 @@ class Filler {
         this.params = new Map([...(def.parameters ?? [])].reverse().map((p) => [p.name, p]));
     }
 
-    problem(path: Path, message: string) {
-        this.problems.push({ path: specPath(path), message });
+    problem(path: Path, code: string, message: string, params?: Record<string, string | number>) {
+        this.problems.push(coded(specPath(path), code, message, params));
     }
 
     private param(name: string, path: Path) {
         const param = this.params.get(name);
         if (!param) {
-            this.problem(path, `There is no parameter "${name}".`);
+            this.problem(path, 'no_parameter', `There is no parameter "${name}".`, { name });
         }
         return param;
     }
@@ -114,6 +114,7 @@ class Filler {
             } else {
                 this.problem(
                     path,
+                    'parameter_misplaced',
                     'A parameter fills a filter value or a window; to pick a field or measure, use a $switch.',
                 );
             }
@@ -147,13 +148,27 @@ class Filler {
         const value = this.value(param);
         if (window) {
             if (param.kind === 'choice') {
-                this.problem(path, `"${name}" is a choice; a window takes a window or date range parameter.`);
+                this.problem(
+                    path,
+                    'window_takes_window',
+                    `"${name}" is a choice; a window takes a window or date range parameter.`,
+                    {
+                        name,
+                    },
+                );
                 return { $param: name };
             }
             return param.kind === 'date_range' ? { between: value } : value;
         }
         if (param.kind === 'window') {
-            this.problem(path, `"${name}" is a window; use it as the query's window, not as a value.`);
+            this.problem(
+                path,
+                'window_not_value',
+                `"${name}" is a window; use it as the query's window, not as a value.`,
+                {
+                    name,
+                },
+            );
             return { $param: name };
         }
         return value;
@@ -161,7 +176,11 @@ class Filler {
 
     private switchValue(node: { $switch: unknown; cases?: unknown }, path: Path, key: string | number | undefined) {
         if (typeof key !== 'string' || !SWITCH_KEYS.has(key)) {
-            this.problem(path, 'A switch picks a field or measure name: use it as a field, of or order.');
+            this.problem(
+                path,
+                'switch_place',
+                'A switch picks a field or measure name: use it as a field, of or order.',
+            );
             return undefined;
         }
         const keys = Object.keys(node);
@@ -170,7 +189,11 @@ class Filler {
             !isObject(node.cases) ||
             keys.some((k) => k !== '$switch' && k !== 'cases')
         ) {
-            this.problem(path, 'Write a switch as { "$switch": <parameter>, "cases": { <choice>: <name> } }.');
+            this.problem(
+                path,
+                'switch_shape',
+                'Write a switch as { "$switch": <parameter>, "cases": { <choice>: <name> } }.',
+            );
             return undefined;
         }
         const param = this.param(node.$switch, [...path, '$switch']);
@@ -178,17 +201,34 @@ class Filler {
             return undefined;
         }
         if (param.kind !== 'choice') {
-            this.problem([...path, '$switch'], `"${param.name}" isn't a choice; only a choice switches.`);
+            this.problem(
+                [...path, '$switch'],
+                'switch_not_choice',
+                `"${param.name}" isn't a choice; only a choice switches.`,
+                {
+                    name: param.name,
+                },
+            );
             return undefined;
         }
         const cases = node.cases;
         for (const choice of param.choices) {
             if (!Object.hasOwn(cases, choice.value) || typeof cases[choice.value] !== 'string') {
-                this.problem([...path, 'cases'], `Give the choice "${choice.value}" a field or measure name.`);
+                this.problem(
+                    [...path, 'cases'],
+                    'switch_case_missing',
+                    `Give the choice "${choice.value}" a field or measure name.`,
+                    { value: choice.value },
+                );
             }
         }
         for (const extra of Object.keys(cases).filter((k) => !param.choices.some((c) => c.value === k))) {
-            this.problem([...path, 'cases', extra], `"${extra}" isn't one of "${param.name}"'s choices.`);
+            this.problem(
+                [...path, 'cases', extra],
+                'switch_case_extra',
+                `"${extra}" isn't one of "${param.name}"'s choices.`,
+                { value: extra, name: param.name },
+            );
         }
         const chosen = String(this.value(param));
         const value = Object.hasOwn(cases, chosen) ? cases[chosen] : undefined;
@@ -214,7 +254,7 @@ export function resolveBlockQuery(
     const filled = filler.fill(rest, path, undefined) as Record<string, unknown>;
     const resolvedSource = Object.hasOwn(def.sources, source) ? def.sources[source] : undefined;
     if (!resolvedSource) {
-        filler.problem([...path, 'source'], `There is no source "${source}".`);
+        filler.problem([...path, 'source'], 'no_source', `There is no source "${source}".`, { name: source });
         filler.bad.push(specPath([...path, 'source']));
     }
     const zone =
@@ -226,7 +266,7 @@ export function resolveBlockQuery(
     const problems = [
         ...filler.problems,
         ...(parsed.success ? [] : parsed.error.issues)
-            .map((issue) => ({ path: specPath([...path, ...(issue.path as Path)]), message: issue.message }))
+            .map((issue) => zodProblem([...path, ...(issue.path as Path)], issue))
             .filter((problem) => !within(problem.path)),
     ];
     if (parsed.success && !problems.length && !filler.bad.length) {
@@ -237,7 +277,7 @@ export function resolveBlockQuery(
         ok: false,
         problems: problems.length
             ? problems
-            : [{ path: filler.bad[0]!, message: 'This switch has no case for the chosen value.' }],
+            : [coded(filler.bad[0]!, 'switch_no_case', 'This switch has no case for the chosen value.')],
     };
 }
 
@@ -282,7 +322,7 @@ function windowRepeats(spec: QuerySpec, path: Path): SpecProblem[] {
     return keys.flatMap((k, i) =>
         keys.indexOf(k) === i
             ? []
-            : [{ path: specPath([...path, 'windows', i]), message: 'This window is listed twice.' }],
+            : [coded(specPath([...path, 'windows', i]), 'window_twice', 'This window is listed twice.')],
     );
 }
 
@@ -356,10 +396,14 @@ export function queryCombos(
         const param = params.get(name);
         if (param && param.kind !== 'choice' && !(param.kind === 'window' && param.choices)) {
             // Any window could repeat another in the list: only a fixed set can be checked.
-            problems.push({
-                path: specPath([...path, 'windows']),
-                message: `In a list of windows, "${name}" needs choices, so each one can be checked.`,
-            });
+            problems.push(
+                coded(
+                    specPath([...path, 'windows']),
+                    'windows_need_choices',
+                    `In a list of windows, "${name}" needs choices, so each one can be checked.`,
+                    { name },
+                ),
+            );
         }
     }
     let combos: ParamValues[] = [defaultParams(def)];
@@ -396,10 +440,12 @@ export function blockQueryProblems(
     const { combos, problems, tooMany } = queryCombos(def, query, path);
     if (tooMany) {
         return [
-            {
-                path: specPath(path),
-                message: `Its parameters make more than ${SWITCH_COMBINATIONS} queries; use fewer.`,
-            },
+            coded(
+                specPath(path),
+                'too_many_queries',
+                `Its parameters make more than ${SWITCH_COMBINATIONS} queries; use fewer.`,
+                { max: SWITCH_COMBINATIONS },
+            ),
         ];
     }
     return uniqueProblems([
