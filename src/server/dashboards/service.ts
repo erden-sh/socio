@@ -54,6 +54,7 @@ import {
     blockSource,
     dashboardTimeZone,
     queryCombos,
+    SWITCH_COMBINATIONS,
     resolveBlockQuery,
     runSpecs,
     wholeWindow,
@@ -62,7 +63,7 @@ import {
     type ResolveContext,
     type SourceQuery,
 } from '@socio/shared/dashboards/resolve';
-import { specPath, type SpecProblem } from '@socio/shared/dataset-query/spec';
+import { specPath, type QuerySpec, type SpecProblem, type SpecValidation } from '@socio/shared/dataset-query/spec';
 
 import {
     draftsOnly,
@@ -82,7 +83,7 @@ import {
     type StoredDashboard,
     type StoredDashboardSummary,
 } from './domain/repositories.js';
-import { DashboardRuns } from './runs.js';
+import { DashboardRuns, detailProbes, detailProblems } from './runs.js';
 
 /** A refused request, answered as `{ error, code, … }` with `status`. */
 export class DashboardError extends Error {
@@ -334,6 +335,27 @@ export class Dashboards {
         type Checked = { done: ReturnType<DashboardsPorts['specs']['validate']> } | { failed: unknown };
         const checkedSpecs = new Map<string, Checked>();
         let capped = false;
+        /** A spec's check, from the memo or run now; undefined once the cap is reached (`capped`). */
+        const check = (spec: QuerySpec) => {
+            const memo = JSON.stringify(spec);
+            let attempt = checkedSpecs.get(memo);
+            if (!attempt) {
+                if (checkedSpecs.size >= DASHBOARD_LIMITS.liveChecks) {
+                    capped = true;
+                    return undefined;
+                }
+                try {
+                    attempt = { done: this.ports.specs.validate(who, { spec }) };
+                } catch (error) {
+                    attempt = { failed: error };
+                }
+                checkedSpecs.set(memo, attempt);
+            }
+            if ('failed' in attempt) {
+                throw attempt.failed;
+            }
+            return attempt.done;
+        };
         // Each block query's answer columns, for every parameter value that changes them.
         const answers = new Map<string, QueryAnswer[]>();
         for (const { query, path, own = (p: string) => p, whole } of queries) {
@@ -362,24 +384,10 @@ export class Dashboards {
                     let time: boolean | undefined;
                     // Checked as it runs: a check side without its bucket.
                     for (const spec of runSpecs(whole ? wholeWindow(resolved.spec) : resolved.spec)) {
-                        const memo = JSON.stringify(spec);
-                        let attempt = checkedSpecs.get(memo);
-                        if (!attempt) {
-                            if (checkedSpecs.size >= DASHBOARD_LIMITS.liveChecks) {
-                                capped = true;
-                                break;
-                            }
-                            try {
-                                attempt = { done: this.ports.specs.validate(who, { spec }) };
-                            } catch (error) {
-                                attempt = { failed: error };
-                            }
-                            checkedSpecs.set(memo, attempt);
+                        const checked = check(spec);
+                        if (!checked) {
+                            break;
                         }
-                        if ('failed' in attempt) {
-                            throw attempt.failed;
-                        }
-                        const checked = attempt.done;
                         for (const p of checked.problems) {
                             problems.push({ path: own(at + p.path.slice(1)), message: p.message });
                         }
@@ -410,17 +418,103 @@ export class Dashboards {
                 }
             }
         }
+        const limitProblem = (): SpecProblem => ({
+            path: '$',
+            code: DASHBOARD_PROBLEM_CODES.checkLimit,
+            params: { max: DASHBOARD_LIMITS.liveChecks },
+            message: `This dashboard needs more than ${DASHBOARD_LIMITS.liveChecks} different queries checked (blocks, tables, checks and switch values together). Remove some blocks, checks or switch values.`,
+        });
         if (capped) {
-            problems.push({
-                path: '$',
-                code: DASHBOARD_PROBLEM_CODES.checkLimit,
-                params: { max: DASHBOARD_LIMITS.liveChecks },
-                message: `This dashboard needs more than ${DASHBOARD_LIMITS.liveChecks} different queries checked (blocks, tables, checks and switch values together). Remove some blocks, checks or switch values.`,
-            });
+            problems.push(limitProblem());
             return uniqueProblems(problems);
         }
         problems.push(...columnProblems(def, answers));
+        problems.push(...this.detailProblems(who, def, check));
+        if (capped) {
+            problems.push(limitProblem());
+        }
         return uniqueProblems(problems);
+    }
+
+    /**
+     * A table's detail must open for every row its table can show: the
+     * two queries (for every value their switches take) are held to what a
+     * row's groups can narrow (`detailProblems`), and the detail's table
+     * to having the grouped fields (`detailProbe`). A definition that
+     * saves never answers `dashboards.no_detail` for its own rows.
+     */
+    private detailProblems(
+        who: string | DataReader,
+        def: DashboardDefinition,
+        check: (spec: QuerySpec) => SpecValidation | undefined,
+    ): SpecProblem[] {
+        const problems: SpecProblem[] = [];
+        // Resolved as a run resolves them: the workspace's zone is the one a query without its own reads in.
+        const ctx = { workspaceTimeZone: this.ports.workspaceTimeZone() };
+        for (const [name, block] of Object.entries(def.blocks)) {
+            if (block.type !== 'table' || !block.detail) {
+                continue;
+            }
+            const at = specPath(['blocks', name, 'detail', 'query']);
+            // A table that reads another block's query runs that query (`blockSource`).
+            const parentQuery = blockSource(def, name)?.query;
+            const detailQuery = block.detail.query as SourceQuery;
+            if (!parentQuery) {
+                continue;
+            }
+            const bothDatasets = [parentQuery, detailQuery].every((q) => {
+                const source = Object.hasOwn(def.sources, q.source) ? def.sources[q.source] : undefined;
+                return !!source && 'dataset' in source;
+            });
+            if (!bothDatasets) {
+                continue;
+            }
+            const { combos, tooMany } = queryCombos(def, {
+                source: parentQuery.source,
+                parent: parentQuery,
+                detail: detailQuery,
+            });
+            if (tooMany) {
+                problems.push({
+                    path: at,
+                    message: `The table and its detail make more than ${SWITCH_COMBINATIONS} queries together through their parameters, so the detail can't be checked; use fewer.`,
+                });
+                continue;
+            }
+            for (const values of combos) {
+                const parent = resolveBlockQuery(def, parentQuery, values, ctx);
+                const detail = resolveBlockQuery(def, detailQuery, values, ctx);
+                // Their own problems are reported with their queries.
+                if (!parent.ok || !detail.ok) {
+                    continue;
+                }
+                const found = detailProblems(parent.spec, detail.spec);
+                problems.push(...found.map((message) => ({ path: at, message })));
+                if (found.length) {
+                    continue;
+                }
+                try {
+                    for (const spec of detailProbes(parent.spec, detail.spec)) {
+                        const checked = check(spec);
+                        if (!checked) {
+                            return problems;
+                        }
+                        for (const p of checked.problems) {
+                            problems.push({
+                                path: at,
+                                message: `The detail can't be narrowed to a row of the table: ${p.message}`,
+                            });
+                        }
+                    }
+                } catch (error) {
+                    // A source they can't read is reported with its query.
+                    if (!(error instanceof DataError && error.status === 404)) {
+                        throw error;
+                    }
+                }
+            }
+        }
+        return problems;
     }
 
     // Writes -------------------------------------------------------------------

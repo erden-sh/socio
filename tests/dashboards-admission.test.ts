@@ -69,10 +69,13 @@ async function fixture() {
     });
     const real = Context.get(edge.services, DataSpecs);
     const counts = { validate: 0, run: 0 };
+    /** Every spec the service asked to validate, as JSON. */
+    const validated: string[] = [];
     const specs = {
         ...real,
         validate: (...args: Parameters<typeof real.validate>) => {
             counts.validate++;
+            validated.push(JSON.stringify(args[1].spec));
             return real.validate(...args);
         },
     };
@@ -87,7 +90,7 @@ async function fixture() {
         specs,
         workspaceTimeZone: () => 'UTC',
     });
-    return { service, counts, dataset: made.id, data };
+    return { service, counts, validated, dataset: made.id, data };
 }
 
 /** `blocks` tiles, each its own measure, filtered by one choice switch of eight values. */
@@ -183,4 +186,54 @@ it('counts the specs of an unreadable source to the cap, and checks each once', 
     const small = f.service.validate('bob', wide(f.dataset, 1, 2));
     expect(f.counts.validate).toBe(2);
     expect(small.problems.map((p) => p.message).join()).toContain('can’t read the source');
+});
+
+/** `tables` tables, each grouped by its own segment of `rules` rules and opening to a detail: probes are checks too. */
+const segmented = (dataset: string, tables: number, rules: number, choices: number) => ({
+    ...wide(dataset, 1, choices),
+    layout: { rows: Array.from({ length: tables }, (_, i) => ({ blocks: [`t${i}`] })) },
+    blocks: Object.fromEntries(
+        Array.from({ length: tables }, (_, i) => [
+            `t${i}`,
+            {
+                type: 'table',
+                title: `Table ${i}`,
+                query: {
+                    source: 'payments',
+                    filter: { field: 'kind', op: 'is', value: { $param: 'kind' } },
+                    groupBy: [{ segment: `s${i}` }],
+                    segments: {
+                        name: `s${i}`,
+                        rules: Array.from({ length: rules }, (_, r) => ({
+                            label: `R${r}`,
+                            when: { field: 'amount', op: 'gt', value: r + i * 100 },
+                        })),
+                        other: 'Rest',
+                    },
+                    measures: [{ name: 'total', op: 'sum', field: 'amount' }],
+                },
+                label: { column: `s${i}`, label: 'Size' },
+                columns: [{ column: 'total', label: 'Total' }],
+                detail: { query: { source: 'payments', groupBy: [{ field: 'id' }] } },
+            },
+        ]),
+    ),
+});
+
+it('counts the probes of table details to the cap: segment rules and switches together', async () => {
+    const f = await fixture();
+    // Five tables of 50 rules: the rules alone are 250 distinct checks.
+    const answer = f.service.validate('alice', segmented(f.dataset, 5, 50, 2));
+    expect(answer.ok).toBe(false);
+    expect(answer.problems).toContainEqual(
+        expect.objectContaining({ code: 'dashboards.check_limit', params: { max: DASHBOARD_LIMITS.liveChecks } }),
+    );
+    expect(f.counts.validate).toBeLessThanOrEqual(DASHBOARD_LIMITS.liveChecks);
+    // Inside the cap, every probe is checked once, however many switch values repeat it.
+    f.counts.validate = 0;
+    f.validated.length = 0;
+    expect(f.service.validate('alice', segmented(f.dataset, 2, 10, 4))).toEqual({ ok: true, problems: [] });
+    // Per table: its query at each of 4 switch values and one probe per rule (the same at every value); the one detail both tables share.
+    expect(f.counts.validate).toBe(2 * (4 + 10) + 1);
+    expect(new Set(f.validated).size).toBe(f.validated.length);
 });

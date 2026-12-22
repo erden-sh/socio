@@ -42,7 +42,7 @@ import type {
     TableInfo,
 } from '@socio/shared/data-types';
 import type { SpecResult, SpecRunBody } from '@socio/shared/dataset-query/result';
-import type { SpecProblem, SpecValidateBody, SpecValidation } from '@socio/shared/dataset-query/spec';
+import type { ExactGroup, SpecProblem, SpecValidateBody, SpecValidation } from '@socio/shared/dataset-query/spec';
 import type {
     ViewDefinitionResponse,
     ViewDraftSaved,
@@ -64,6 +64,8 @@ import type { User } from '@socio/shared/types';
 
 import type { ApprovalOutcome } from '../approvals/contract.js';
 import type { LocalMigrationResult, ResealResult } from '../storage/contract.js';
+
+export type { ExactGroup };
 
 // ── Limits and settings ──────────────────────────────────────────────────
 
@@ -985,7 +987,7 @@ export interface DataSpecsShape {
         body: SpecRunBody,
         surface: DataQueryRun['surface'],
         at?: number,
-        exact?: ReadonlyArray<{ field: string; value: string | number | boolean | null }>,
+        exact?: ReadonlyArray<ExactGroup>,
     ): Promise<SpecResult | { ok: false; problems: SpecProblem[] }>;
 }
 

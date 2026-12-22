@@ -10,7 +10,7 @@ import { DataError } from '@socio/foundation/dataspace/data-error';
 import { checkDashboardDefinition, type DashboardDefinition } from '@socio/shared/dashboards/definition';
 import type { SpecResult, SpecRunBody } from '@socio/shared/dataset-query/result';
 
-import { DashboardRuns, mergeResults, needed, rowConditions } from '../src/server/dashboards/runs.js';
+import { DashboardRuns, detailProbes, mergeResults, needed, rowConditions } from '../src/server/dashboards/runs.js';
 
 const ctx = { workspaceTimeZone: 'UTC' };
 const how = { fresh: false, at: 1_000 };
@@ -170,7 +170,7 @@ it('runs only the asked blocks, the blocks they read and the checks they show', 
     expect(needed(def, ['note'])).toEqual({ blocks: new Set(['note', 'kpis']), checks: new Set(['matches']) });
 });
 
-it('narrows to a row by its groups, and finds no detail for a row placed by a time bucket', () => {
+it('narrows to a row by its groups, buckets, time bucket and segments', () => {
     const grouped = result(
         [
             ['region', 'group'],
@@ -179,12 +179,25 @@ it('narrows to a row by its groups, and finds no detail for a row placed by a ti
         [],
     );
     grouped.columns[0]!.field = 'region';
-    expect(rowConditions(grouped, { values: { region: 'West', net: 1 } })).toEqual([
+    const byRegion = { groupBy: [{ field: 'region' }] };
+    expect(rowConditions(grouped, { values: { region: 'West', net: 1 } }, byRegion)).toEqual([
         { field: 'region', value: 'West' },
     ]);
-    expect(rowConditions(grouped, { values: { region: null, net: 1 } })).toEqual([{ field: 'region', value: null }]);
-    // A field grouped in buckets has no one value to narrow by.
-    expect(rowConditions(grouped, { values: { region: 'West', net: 1 } }, new Set(['region']))).toBeNull();
+    expect(rowConditions(grouped, { values: { region: null, net: 1 } }, byRegion)).toEqual([
+        { field: 'region', value: null },
+    ]);
+    // A field grouped in buckets narrows to its bucket.
+    expect(
+        rowConditions(
+            grouped,
+            { values: { region: '2026-01-01', net: 1 } },
+            { groupBy: [{ field: 'region', bucket: 'month' }] },
+        ),
+    ).toEqual([{ field: 'region', value: '2026-01-01', bucket: 'month' }]);
+    // A column the spec doesn't explain places the row by nothing the detail can read.
+    expect(
+        rowConditions(grouped, { values: { region: 'West', net: 1 } }, { groupBy: [{ field: 'other' }] }),
+    ).toBeNull();
     const bucketed = result(
         [
             ['paid_on', 'time'],
@@ -192,7 +205,30 @@ it('narrows to a row by its groups, and finds no detail for a row placed by a ti
         ],
         [],
     );
+    const time = { field: 'paid_on', bucket: 'month' as const };
+    expect(rowConditions(bucketed, { values: { paid_on: '2026-01-01', net: 1 } }, { time })).toEqual([
+        { time: ['paid_on'], bucket: 'month', value: '2026-01-01' },
+    ]);
     expect(rowConditions(bucketed, { values: { paid_on: '2026-01-01', net: 1 } })).toBeNull();
+    const segmented = result(
+        [
+            ['size', 'segment'],
+            ['net', 'measure'],
+        ],
+        [],
+    );
+    const size = {
+        name: 'size',
+        rules: [{ label: 'Large', when: { field: 'net', op: 'gt' as const, value: 5 } }],
+        other: 'Small',
+    };
+    expect(
+        rowConditions(
+            segmented,
+            { values: { size: 'Small', net: 1 } },
+            { groupBy: [{ segment: 'size' }], segments: size },
+        ),
+    ).toEqual([{ segment: size, places: [1] }]);
 });
 
 it('merges a window’s answer and its comparisons’ by group, totals and subtotals too', () => {
@@ -236,4 +272,61 @@ it('merges a window’s answer and its comparisons’ by group, totals and subto
     expect(merged.windows).toEqual(comparisons.windows);
     expect(merged.sourceRange).toEqual({ from: '2025-01-01', to: '2026-12-05' });
     expect(merged.cached).toBe(false);
+});
+
+const sizeSegment = {
+    name: 'size',
+    rules: [{ label: 'Early', when: { field: 'paid_on', op: 'lt' as const, value: '01:00' } }],
+    other: 'Late',
+};
+
+it('has no detail for a segment row when the detail reads in another zone', async () => {
+    const block = (detailZone?: string) => ({
+        name: 'by_size',
+        query: {
+            source: 'orders',
+            groupBy: [{ segment: 'size' }],
+            segments: sizeSegment,
+            measures: [{ name: 'net', op: 'sum', field: 'amount' }],
+            timeZone: 'UTC',
+        },
+        detail: { source: 'orders', groupBy: [{ field: 'id' }], ...(detailZone ? { timeZone: detailZone } : {}) },
+        label: 'size',
+    });
+    const parent = result(
+        [
+            ['size', 'segment'],
+            ['net', 'measure'],
+        ],
+        [{ size: 'Early', net: 1 }],
+    );
+    const run = async (zone?: string) => {
+        const { runs, ran } = runner(async () => parent);
+        const b = block(zone);
+        const answer = await runs.detail('ada', definition(), b as never, '["Early"]', {}, ctx, how);
+        return { answer, ran: ran.length };
+    };
+    // The segment's rules read days in the table's zone: another zone's detail would miss rows.
+    expect((await run('America/New_York')).answer).toBe('no_detail');
+    expect((await run('UTC')).answer).not.toBe('no_detail');
+});
+
+it('probes the detail with only what narrowing reads, and a measure name nothing shares', () => {
+    const base = { source: { dataset: 'ds_1', table: 'orders' } };
+    const parent = {
+        ...base,
+        groupBy: [{ field: 'rows' }, { segment: 'size' }],
+        time: { field: 'probe_rows', bucket: 'month' as const },
+        segments: [sizeSegment, { ...sizeSegment, name: 'unused', field: 'ghost' }],
+        measures: [{ name: 'total', op: 'count' as const }],
+    };
+    const probes = detailProbes(parent, base as never);
+    expect(probes).toHaveLength(2);
+    const [fields, rule] = probes;
+    expect(fields).toMatchObject({ groupBy: [{ field: 'rows' }], time: parent.time });
+    // No segments are copied, and the measure collides with neither the field nor the time field.
+    expect(fields).not.toHaveProperty('segments');
+    expect(fields!.measures!.map((m) => m.name)).toEqual(['probe_rows_2']);
+    // Only the grouped segment's rules, as filters.
+    expect(rule).toMatchObject({ filter: sizeSegment.rules[0]!.when });
 });
