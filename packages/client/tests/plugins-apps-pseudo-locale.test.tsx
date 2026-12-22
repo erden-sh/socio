@@ -1160,3 +1160,19 @@ it('renders nothing on the server for what loads on demand, never its keys', asy
         expect(serverRender(<Shown />), Component.displayName).toBe('');
     }
 });
+
+it('asks for a dataset for a plugin in en-XA', async () => {
+    const { DatasetPickerDialog } = await import('../src/modules/plugins/DatasetPickerDialog');
+    const fetch = globalThis.fetch;
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) =>
+        String(input) === '/api/data/plugins/omega/shareable-datasets'
+            ? Response.json({ datasets: [{ id: 'd1', name: 'Omega' }] })
+            : fetch(input, init),
+    );
+    await renderWith(
+        ['plugins.frame'],
+        <DatasetPickerDialog pluginId="omega" pluginName="Omega" onPicked={() => {}} onCancel={() => {}} />,
+    );
+    await until(() => !!document.querySelector('[data-slot="plugin-dataset-list"]'), 'the datasets');
+    expect(untranslated(readable($('[data-slot="plugin-dataset-picker"]')))).toEqual([]);
+});
