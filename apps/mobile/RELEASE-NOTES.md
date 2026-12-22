@@ -5,6 +5,36 @@ build's "What to Test" in TestFlight (AGENTS.md, Versions). An entry is `## <ver
 <YYYY-MM-DD>)`, or `(build pending)` until it is uploaded, then a short **What to test** list in plain
 words, grouped by screen.
 
+## 0.2.15 (build pending)
+
+Dataset views that say when a dataset is being made ready for them, dashboard charts that no longer close the app over very large values and keep the numbers on their side readable, Dates and Last in a dashboard's period setting, and a Space's untitled pages named and sorted in your language.
+
+**What to test**
+
+Dataset views (needs a server on 0.70.0 or later)
+
+- Right after the server is updated, open a view of a large dataset. While the server makes the dataset ready for views, the screen says "Getting this dataset ready for views" with how far along it is, and the percent goes up by itself. When it's done, the rows show without a pull. In 0.2.14 it said "Couldn't read this view" and waited for a pull.
+- If the phone already has a copy of the view, the copy shows with the same line in a banner above it.
+- In a board view, a column that isn't ready yet shows the same line over the board.
+- Go to another tab and come back: the line is still there until the view is ready.
+- If the server is low on disk space, the view says the dataset can't be prepared because the server is low on disk space, and it doesn't try again by itself. Pull down to try again.
+
+Dashboard charts
+
+- A chart over very large numbers draws instead of closing the app. If its values are too large to draw at all, it says "These values are too large to draw as a chart.", and a screen reader says so too.
+- The numbers on a chart's side stay short, readable and different from each other: very large or very tiny values show like "8.9E22" or "1E-100", and close values get as many digits as they need. The side widens to fit them, so none is cut off. Money keeps its currency sign.
+- Very large figures in tiles and tables show in short form instead of every digit.
+
+Dashboard settings
+
+- Tap a period chip at the top: besides the named periods, the list offers Dates and Last. Dates has From and To day fields, starting at the last 30 days. Last has How many and a unit (days, weeks, months, quarters or years), starting at 30 days. Change them: the figures change to match.
+- A period that isn't one of the named ones, such as the last 30 days, shows as Dates or Last, checked, with its days or count and unit under it. In 0.2.14 nothing was checked and it couldn't be picked again.
+- In Last, type a new count and tap a unit right away: both are kept (type 7, tap weeks: last 7 weeks).
+
+Language
+
+- Nothing should change in English. If Settings offers a Language choice, pick a language other than English: in a Space, pages with no title say "Untitled page" in that language and are sorted by that name, and so do the page lists in Move. In Recent, a parent page with no title, in a page's trail, says it too.
+
 ## 0.2.13 (build 4714, 2026-12-07)
 
 The Factory app (Socio: Factory) has its own icon: Rulo, the lizard.
@@ -17,7 +47,7 @@ Factory app icon
 - Open the app: the splash screen shows Rulo on your phone's screen color (dark in dark mode, light in light mode).
 - Everything else works as in the previous build.
 
-## 0.2.14 (build pending)
+## 0.2.14 (build 4881, 2026-12-14)
 
 Approval requests that reach you as notifications, a menu for the socio at the top of a chat, Plugins now called Extensions, New issue and New room that make room for the whole keyboard on Android, and more screens reading their words from translation files.
 
