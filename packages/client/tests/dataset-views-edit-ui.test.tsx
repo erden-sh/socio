@@ -15,6 +15,7 @@ import type {
     ViewSummary,
 } from '@socio/shared/dataset-views/contract';
 import type { ViewDefinition } from '@socio/shared/dataset-views/definition';
+import type { User } from '@socio/shared/types';
 
 import {
     CREATE_REPLAY_MS,
@@ -30,6 +31,7 @@ import {
 import { TableView } from '../src/modules/dataspace/views/TableView';
 import { viewerTimeZone } from '../src/modules/dataspace/views/ViewTable';
 import { forgetSessionMemory } from '../src/shell/auth-channel';
+import { CurrentUser } from '../src/shell/current-user';
 
 vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), info: vi.fn() }) }));
 
@@ -1354,4 +1356,93 @@ it('exports again after the table is reopened on what the server holds, once a d
     click(host.querySelector('[data-part="export-button"]')!);
     await until(() => calls.some((c) => c.path.endsWith('/export.csv')), 'the export');
     clicked.mockRestore();
+});
+
+describe('a draft the server never got', () => {
+    const ada = { id: 'u-ada' } as User;
+    const bob = { id: 'u-bob' } as User;
+    const asPerson = (person: User) => (
+        <CurrentUser.Provider value={person}>
+            <TableView datasetId="d1" table="deals" />
+        </CurrentUser.Provider>
+    );
+    const puts = () => calls.filter((c) => c.method === 'PUT' && c.path === `${ROWS}/views/v1/draft`);
+    const saved = (definition: unknown) => ({
+        status: 200,
+        body: { schema: 1, draft: { definition, baseVersion: 3, updatedAt: 1 } },
+    });
+    const viewReads = () => calls.filter((c) => c.method === 'GET' && c.path === `${ROWS}/views/v1`).length;
+
+    /** Opens the view as `person` and moves a field, with the draft write refused. */
+    async function failedChange(person: User) {
+        stubRoutes();
+        render(asPerson(person));
+        await until(() => !!host.querySelector('tbody tr[data-key]'), 'rows');
+        replies[`PUT ${ROWS}/views/v1/draft`] = [{ status: 500, body: { error: 'Down.' } }];
+        click(button('Fields', host)!);
+        await until(() => !!document.querySelector('[data-slot="fields-editor"]'), 'the fields editor');
+        click(button('Move Stage up')!);
+        await until(() => puts().length === 1, 'the draft');
+        await until(() => !!host.querySelector('[data-slot="draft-unsaved"]'), 'the unsaved bar');
+    }
+    async function reopen(person: User, expectReads: number) {
+        render(<></>);
+        render(asPerson(person));
+        await until(() => viewReads() === expectReads, 'reopened');
+        await until(() => !!host.querySelector('tbody tr[data-key]'), 'rows');
+    }
+
+    it('puts a change the save refused back on reopening, and sends it again', async () => {
+        await failedChange(ada);
+        const first = puts()[0]!.body!.definition;
+        replies[`PUT ${ROWS}/views/v1/draft`] = [saved(first)];
+        await reopen(ada, 2);
+        await until(() => puts().length === 2, 'the second send');
+        expect(puts()[1]!.body!.definition).toEqual(first);
+        await until(() => !host.querySelector('[data-slot="draft-unsaved"]'), 'the bar gone');
+    });
+
+    it('keeps it, with a try again and a discard, while the save keeps failing', async () => {
+        await failedChange(ada);
+        const first = puts()[0]!.body!.definition;
+        await reopen(ada, 2);
+        await until(() => puts().length === 2, 'the second send');
+        await until(() => !!host.querySelector('[data-slot="draft-unsaved"]'), 'still unsaved');
+        replies[`PUT ${ROWS}/views/v1/draft`] = [saved(first)];
+        click(button('Try again', host)!);
+        await until(() => puts().length === 3, 'the retry');
+        expect(puts()[2]!.body!.definition).toEqual(first);
+        await until(() => !host.querySelector('[data-slot="draft-unsaved"]'), 'the bar gone');
+    });
+
+    it('replaces it with the server copy only after an explicit discard', async () => {
+        await failedChange(ada);
+        replies[`PUT ${ROWS}/views/v1/draft`] = [{ status: 500, body: { error: 'Down.' } }];
+        await reopen(ada, 2);
+        await until(() => !!host.querySelector('[data-slot="draft-unsaved"]'), 'still unsaved');
+        click(button('Discard my change', host)!);
+        await until(() => viewReads() === 3, 'the server copy');
+        await until(() => !host.querySelector('[data-slot="draft-unsaved"]'), 'the bar gone');
+        const sends = puts().length;
+        await reopen(ada, 4);
+        await settle();
+        expect(puts()).toHaveLength(sends);
+    });
+
+    it('never sends or shows it after a sign-out', async () => {
+        await failedChange(ada);
+        forgetSessionMemory();
+        await reopen(ada, 2);
+        await settle();
+        expect(puts()).toHaveLength(1);
+        expect(host.querySelector('[data-slot="draft-unsaved"]')).toBeNull();
+    });
+
+    it('never sends or shows it to another person', async () => {
+        await failedChange(ada);
+        await reopen(bob, 2);
+        await settle();
+        expect(puts()).toHaveLength(1);
+        expect(host.querySelector('[data-slot="draft-unsaved"]')).toBeNull();
+    });
 });
