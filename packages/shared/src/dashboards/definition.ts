@@ -21,6 +21,7 @@
 import { z } from 'zod';
 
 import {
+    coded,
     DATE_BUCKETS,
     filterNode,
     ISO_DATE,
@@ -30,6 +31,7 @@ import {
     SPEC_NAME,
     specPath,
     type SpecProblem,
+    zodProblem,
 } from '../dataset-query/spec.js';
 import { listFormat } from '../locale.js';
 import { ianaTimeZone } from '../time-zone.js';
@@ -422,13 +424,20 @@ export function checkDashboardDefinition(input: unknown): DefinitionCheck {
         return { ok: false, problems: [hostile] };
     }
     if (utf8Length(JSON.stringify(input ?? null)) > DASHBOARD_LIMITS.bytes) {
-        return { ok: false, problems: [{ path: '$', message: 'Keep a dashboard under 256 KB.' }] };
+        return {
+            ok: false,
+            problems: [
+                coded('$', 'dashboard_too_large', 'Keep a dashboard under 256 KB.', {
+                    kb: DASHBOARD_LIMITS.bytes / 1024,
+                }),
+            ],
+        };
     }
     const parsed = dashboardDefinition.safeParse(input);
     if (!parsed.success) {
         return {
             ok: false,
-            problems: parsed.error.issues.map((issue) => ({ path: specPath(issue.path), message: issue.message })),
+            problems: parsed.error.issues.map((issue) => zodProblem(issue.path, issue)),
         };
     }
     const problems = definitionProblems(parsed.data);
@@ -452,7 +461,9 @@ export function hostileJson(input: unknown): SpecProblem | null {
             continue;
         }
         if (path.length > MAX_DEPTH) {
-            return { path: specPath(path.slice(0, MAX_DEPTH)), message: `Nest at most ${MAX_DEPTH} levels deep.` };
+            return coded(specPath(path.slice(0, MAX_DEPTH)), 'too_deep', `Nest at most ${MAX_DEPTH} levels deep.`, {
+                max: MAX_DEPTH,
+            });
         }
         if (Array.isArray(value)) {
             value.forEach((item, i) => stack.push({ value: item, path: [...path, i] }));
@@ -460,7 +471,7 @@ export function hostileJson(input: unknown): SpecProblem | null {
         }
         for (const key of Object.keys(value)) {
             if (key === '__proto__') {
-                return { path: specPath([...path, key]), message: '"__proto__" is a reserved name.' };
+                return coded(specPath([...path, key]), 'reserved_name', '"__proto__" is a reserved name.');
             }
             stack.push({ value: (value as Record<string, unknown>)[key], path: [...path, key] });
         }
@@ -496,16 +507,25 @@ function slotPaths(node: unknown, path: Array<string | number>): Array<Array<str
 
 export function definitionProblems(def: DashboardDefinition): SpecProblem[] {
     const problems: SpecProblem[] = [];
-    const problem = (path: Array<string | number>, message: string) => problems.push({ path: specPath(path), message });
+    const problem = (
+        path: Array<string | number>,
+        code: string,
+        message: string,
+        params?: Record<string, string | number>,
+    ) => problems.push(coded(specPath(path), code, message, params));
     const blocks = Object.keys(def.blocks);
     const checks = new Map((def.checks ?? []).map((c) => [c.name, c] as const));
     const params = def.parameters ?? [];
 
     if (Object.keys(def.sources).length > DASHBOARD_LIMITS.sources) {
-        problem(['sources'], `Use at most ${DASHBOARD_LIMITS.sources} sources.`);
+        problem(['sources'], 'sources_max', `Use at most ${DASHBOARD_LIMITS.sources} sources.`, {
+            max: DASHBOARD_LIMITS.sources,
+        });
     }
     if (blocks.length > DASHBOARD_LIMITS.blocks) {
-        problem(['blocks'], `Use at most ${DASHBOARD_LIMITS.blocks} blocks.`);
+        problem(['blocks'], 'blocks_max', `Use at most ${DASHBOARD_LIMITS.blocks} blocks.`, {
+            max: DASHBOARD_LIMITS.blocks,
+        });
     }
     // A source's verified filter is fixed: what a viewer picks goes in a block's filter.
     for (const [name, source] of Object.entries(def.sources)) {
@@ -513,25 +533,30 @@ export function definitionProblems(def: DashboardDefinition): SpecProblem[] {
             for (const at of slotPaths(source.verified, ['sources', name, 'verified'])) {
                 problem(
                     at,
+                    'verified_fixed',
                     'A source’s verified filter is fixed: put a parameter or switch in a block’s filter instead.',
                 );
             }
         }
     }
-    const twice = (names: string[], path: string, what: string) => {
+    const twice = (names: string[], path: string, code: string, what: string) => {
         const seen = new Set<string>();
         names.forEach((n, i) =>
-            seen.has(n) ? problem([path, i, 'name'], `The ${what} "${n}" is named twice.`) : seen.add(n),
+            seen.has(n)
+                ? problem([path, i, 'name'], code, `The ${what} "${n}" is named twice.`, { name: n })
+                : seen.add(n),
         );
     };
     twice(
         params.map((p) => p.name),
         'parameters',
+        'parameter_twice',
         'parameter',
     );
     twice(
         (def.checks ?? []).map((c) => c.name),
         'checks',
+        'check_twice',
         'check',
     );
 
@@ -539,19 +564,30 @@ export function definitionProblems(def: DashboardDefinition): SpecProblem[] {
         if (p.kind === 'choice') {
             const values = p.choices.map((c) => c.value);
             if (new Set(values).size !== values.length) {
-                problem(['parameters', i, 'choices'], 'Each choice needs its own value.');
+                problem(['parameters', i, 'choices'], 'choice_values_unique', 'Each choice needs its own value.');
             }
             if (!values.includes(p.default)) {
-                problem(['parameters', i, 'default'], `"${p.default}" isn't one of the choices.`);
+                problem(
+                    ['parameters', i, 'default'],
+                    'default_not_choice',
+                    `"${p.default}" isn't one of the choices.`,
+                    {
+                        value: p.default,
+                    },
+                );
             }
         } else if (
             p.kind === 'window' &&
             p.choices &&
             !(typeof p.default === 'string' && p.choices.includes(p.default))
         ) {
-            problem(['parameters', i, 'default'], 'The default must be one of the choices.');
+            problem(['parameters', i, 'default'], 'default_in_choices', 'The default must be one of the choices.');
         } else if (p.kind === 'date_range' && p.default[0] > p.default[1]) {
-            problem(['parameters', i, 'default'], 'A date range runs from the earlier date to the later one.');
+            problem(
+                ['parameters', i, 'default'],
+                'date_range_order',
+                'A date range runs from the earlier date to the later one.',
+            );
         }
     });
 
@@ -559,13 +595,18 @@ export function definitionProblems(def: DashboardDefinition): SpecProblem[] {
     const placed = new Map<string, number>();
     def.layout.rows.forEach((row, r) => {
         if (row.widths && row.widths.length !== row.blocks.length) {
-            problem(['layout', 'rows', r, 'widths'], 'Give one width per block, or none.');
+            problem(['layout', 'rows', r, 'widths'], 'widths_per_block', 'Give one width per block, or none.');
         }
         row.blocks.forEach((name, b) => {
             if (!Object.hasOwn(def.blocks, name)) {
-                problem(['layout', 'rows', r, 'blocks', b], `There is no block "${name}".`);
+                problem(['layout', 'rows', r, 'blocks', b], 'no_block', `There is no block "${name}".`, { name });
             } else if (placed.has(name)) {
-                problem(['layout', 'rows', r, 'blocks', b], `"${name}" is already in row ${placed.get(name)! + 1}.`);
+                problem(
+                    ['layout', 'rows', r, 'blocks', b],
+                    'block_placed_twice',
+                    `"${name}" is already in row ${placed.get(name)! + 1}.`,
+                    { name, row: placed.get(name)! + 1 },
+                );
             } else {
                 placed.set(name, r);
             }
@@ -573,13 +614,13 @@ export function definitionProblems(def: DashboardDefinition): SpecProblem[] {
     });
     for (const name of blocks) {
         if (!placed.has(name)) {
-            problem(['blocks', name], `"${name}" isn't in the layout.`);
+            problem(['blocks', name], 'block_not_in_layout', `"${name}" isn't in the layout.`, { name });
         }
     }
 
     const knownCheck = (path: Array<string | number>, name: string) => {
         if (!checks.has(name)) {
-            problem(path, `There is no check "${name}".`);
+            problem(path, 'no_check', `There is no check "${name}".`, { name });
         }
     };
     const condition = (path: Array<string | number>, cond: BlockCondition) => {
@@ -593,7 +634,9 @@ export function definitionProblems(def: DashboardDefinition): SpecProblem[] {
                 const owner = leaf.measure.split('.')[0]!;
                 const block = Object.hasOwn(def.blocks, owner) ? def.blocks[owner] : undefined;
                 if (!block || !('query' in block)) {
-                    problem([...at, 'measure'], `"${owner}" isn't a block with a query.`);
+                    problem([...at, 'measure'], 'not_query_block', `"${owner}" isn't a block with a query.`, {
+                        name: owner,
+                    });
                 }
             }
         });
@@ -605,18 +648,37 @@ export function definitionProblems(def: DashboardDefinition): SpecProblem[] {
             const [kind, owner = ''] = ref.split('.');
             const block = kind === 'tile' && Object.hasOwn(def.blocks, owner) ? def.blocks[owner] : undefined;
             if (kind === 'tile' ? !block || !('query' in block) : kind !== 'check' || !checks.has(owner)) {
-                problem(path, `"{{ ${ref} }}" names no block or check of this dashboard.`);
+                problem(path, 'binding_unknown', `"{{ ${ref} }}" names no block or check of this dashboard.`, {
+                    written: `{{ ${ref} }}`,
+                });
             } else if (
                 kind === 'tile'
                     ? !parseBinding(ref)
                     : !checkFigures(checks.get(owner)!).includes(ref.slice(owner.length + 7))
             ) {
-                problem(
-                    path,
-                    kind === 'tile'
-                        ? `"{{ ${ref} }}" names no figure: write {{ tile.${owner}.<column> }}.`
-                        : `"{{ ${ref} }}" names no figure: write {{ check.${owner}.<figure> }}, where the figure is ${figureList(checkFigures(checks.get(owner)!))}.`,
-                );
+                if (kind === 'tile') {
+                    problem(
+                        path,
+                        'binding_tile_figure',
+                        `"{{ ${ref} }}" names no figure: write {{ tile.${owner}.<column> }}.`,
+                        {
+                            written: `{{ ${ref} }}`,
+                            example: `{{ tile.${owner}.<column> }}`,
+                        },
+                    );
+                } else {
+                    const figures = figureList(checkFigures(checks.get(owner)!));
+                    problem(
+                        path,
+                        'binding_check_figure',
+                        `"{{ ${ref} }}" names no figure: write {{ check.${owner}.<figure> }}, where the figure is ${figures}.`,
+                        {
+                            written: `{{ ${ref} }}`,
+                            example: `{{ check.${owner}.<figure> }}`,
+                            figures: checkFigures(checks.get(owner)!).join(', '),
+                        },
+                    );
+                }
             }
         }
     };
@@ -630,11 +692,15 @@ export function definitionProblems(def: DashboardDefinition): SpecProblem[] {
             if (shared !== undefined) {
                 const other = Object.hasOwn(def.blocks, shared) ? def.blocks[shared] : undefined;
                 if (!other || !('query' in other)) {
-                    problem([...at, 'query', 'block'], `"${shared}" isn't a block with a query.`);
+                    problem([...at, 'query', 'block'], 'not_query_block', `"${shared}" isn't a block with a query.`, {
+                        name: shared,
+                    });
                 } else if (sharedBlock(other.query) !== undefined) {
                     problem(
                         [...at, 'query', 'block'],
+                        'shared_chain',
                         `"${shared}" reads another block's query; name that block instead.`,
+                        { name: shared },
                     );
                 }
             } else {
@@ -644,7 +710,7 @@ export function definitionProblems(def: DashboardDefinition): SpecProblem[] {
         switch (block.type) {
             case 'tiles':
                 if (block.tiles.filter((t) => t.highlight).length > 1) {
-                    problem([...at, 'tiles'], 'Highlight one tile at most.');
+                    problem([...at, 'tiles'], 'one_highlight', 'Highlight one tile at most.');
                 }
                 block.tiles.forEach((tile, i) => {
                     if (tile.spark) {
@@ -654,7 +720,9 @@ export function definitionProblems(def: DashboardDefinition): SpecProblem[] {
                         if (!other || !('query' in other)) {
                             problem(
                                 [...at, 'tiles', i, 'spark', 'block'],
+                                'not_query_block',
                                 `"${tile.spark.block}" isn't a block with a query.`,
+                                { name: tile.spark.block },
                             );
                         }
                     }
@@ -669,7 +737,9 @@ export function definitionProblems(def: DashboardDefinition): SpecProblem[] {
                     block.table &&
                     !(Object.hasOwn(def.blocks, block.table) && def.blocks[block.table]!.type === 'table')
                 ) {
-                    problem([...at, 'table'], `"${block.table}" isn't a table block.`);
+                    problem([...at, 'table'], 'not_table_block', `"${block.table}" isn't a table block.`, {
+                        name: block.table,
+                    });
                 }
                 break;
             case 'table':
@@ -682,7 +752,14 @@ export function definitionProblems(def: DashboardDefinition): SpecProblem[] {
                 block.gaps?.forEach((c, i) => {
                     knownCheck([...at, 'gaps', i], c);
                     if (checks.get(c) && checks.get(c)!.severity !== 'info') {
-                        problem([...at, 'gaps', i], `"${c}" isn't an informational check (severity "info").`);
+                        problem(
+                            [...at, 'gaps', i],
+                            'gap_not_info',
+                            `"${c}" isn't an informational check (severity "info").`,
+                            {
+                                name: c,
+                            },
+                        );
                     }
                 });
                 break;

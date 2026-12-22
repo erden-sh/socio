@@ -33,5 +33,8 @@
     "pill.status": "Pill in a dashboard's header summing up its checks, linking to the checks card: all pass, how many fail, or how many couldn't run. The base form is not shown.",
     "callout.tone": "Hidden word for screen readers at the start of a callout band, standing for its icon: a note, a warning, or a success.",
     "notes.summary": "Folded section at the bottom of a dashboard that explains where its figures come from and how they are counted.",
-    "tile.points": "A tile's change for a figure that is itself a percent, in percentage points (\"2.1 pts\" when occupancy went from 73.9% to 71.8%). {{value}} is the number of points; the arrow beside it gives the direction."
+    "tile.points": "A tile's change for a figure that is itself a percent, in percentage points (\"2.1 pts\" when occupancy went from 73.9% to 71.8%). {{value}} is the number of points; the arrow beside it gives the direction.",
+    "checks.reason_no_access": "Why a data check couldn’t run: the person has no access to a data source it reads. {{source}} is the source’s name, not to translate.",
+    "checks.reason_source_unavailable": "Why a data check couldn’t run: it reads a plugin’s data, which this version can’t read yet.",
+    "checks.reason_query_failed": "Why a data check couldn’t run: the query behind it failed."
 }

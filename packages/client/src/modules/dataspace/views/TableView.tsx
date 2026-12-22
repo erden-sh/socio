@@ -30,6 +30,7 @@ import { DATASET_VIEWS_SCHEMA } from '@socio/shared/dataset-views/schema';
 
 import { useErrorText } from '../../../i18n/error-text';
 import { onDemand } from '../../../i18n/on-demand';
+import { useProblemText } from '../../../i18n/problem-text';
 import { ApiError, UNREADABLE_RESPONSE } from '../../../lib/api';
 import { postWrite } from '../../../lib/change-channel';
 import { forgetOnSignOut } from '../../../shell/auth-channel';
@@ -336,6 +337,7 @@ export const TableView = onDemand(
         refreshed?: unknown;
     }) {
         const { t } = useTranslation(['dataspace.views']);
+        const problemWords = useProblemText('dataspace.views');
         const message = useErrorText(['dataspace', 'common']);
         const personId = useContext(CurrentUser)?.id;
         const latest = useRef({ t, message });
@@ -1678,7 +1680,7 @@ export const TableView = onDemand(
                         <p>{t('dataspace.views:skipped')}</p>
                         <ul className="list-disc ps-5">
                             {definition.skipped.map((part) => (
-                                <li key={part.path}>{part.message}</li>
+                                <li key={part.path}>{problemWords(part)}</li>
                             ))}
                         </ul>
                     </div>

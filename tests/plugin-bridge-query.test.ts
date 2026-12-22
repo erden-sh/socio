@@ -61,6 +61,22 @@ it('takes the host’s result and error with exactly their keys', () => {
     expect(parseHostToPlugin(noCode)).toBeUndefined();
 });
 
+it('carries the route’s params to the plugin, so it can word the code itself', () => {
+    const error = {
+        v: 1,
+        source: 'socio-host',
+        type: 'error',
+        id: 'q1',
+        status: 409,
+        code: 'dashboards.draft_limit',
+        error: 'Too many drafts.',
+        params: { max: 3 },
+    };
+    expect(parseHostToPlugin(error)).toEqual(error);
+    expect(parseHostToPlugin({ ...error, params: { max: { deep: 1 } } })).toBeUndefined();
+    expect(parseHostToPlugin({ ...error, params: 'max' })).toBeUndefined();
+});
+
 it('flags an update that adds bridge.query for the admin to acknowledge', () => {
     const base = {
         id: 'charts',

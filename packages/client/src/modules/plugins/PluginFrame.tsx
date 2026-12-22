@@ -43,7 +43,9 @@ import { useThemeChoice } from '@/shell/theme';
 const READY_MS = 8000;
 
 /** A plugin page's query's answer, or its refusal as the bridge carries it. */
-type QueryAnswer = { ok: true; result: unknown } | { ok: false; status: number; code: string; error: string };
+type QueryAnswer =
+    | { ok: true; result: unknown }
+    | { ok: false; status: number; code: string; error: string; params?: Record<string, string | number> };
 
 /**
  * `POST /api/dashboards/plugins/:id/query` on the person's session (CB-452,
@@ -67,6 +69,7 @@ async function runPluginQuery(pluginId: string, body: unknown, signal: AbortSign
             status: response.status,
             code: refusal?.code ?? PLUGIN_QUERY_BRIDGE_CODES.failed,
             error: refusal?.error ?? `Request failed (${response.status}).`,
+            ...(refusal?.params ? { params: refusal.params as Record<string, string | number> } : {}),
         };
     } catch {
         return {
@@ -376,8 +379,22 @@ function ServicePlugin({ plugin }: { plugin: PluginLauncherEntry }) {
                         asker.postMessage(message, target);
                     }
                 };
-                const refuse = (status: number, code: string, error: string) =>
-                    answer({ v: 1, source: 'socio-host', type: 'error', id: data.id, status, code, error });
+                const refuse = (
+                    status: number,
+                    code: string,
+                    error: string,
+                    params?: Record<string, string | number>,
+                ) =>
+                    answer({
+                        v: 1,
+                        source: 'socio-host',
+                        type: 'error',
+                        id: data.id,
+                        status,
+                        code,
+                        error,
+                        ...(params ? { params } : {}),
+                    });
                 const running = queries.current;
                 if (!query) {
                     refuse(403, PLUGIN_QUERY_CODES.notDeclared, 'This plugin doesn’t ask to read workspace data.');
@@ -398,7 +415,7 @@ function ServicePlugin({ plugin }: { plugin: PluginLauncherEntry }) {
                         if (outcome.ok) {
                             answer({ v: 1, source: 'socio-host', type: 'result', id: data.id, result: outcome.result });
                         } else {
-                            refuse(outcome.status, outcome.code, outcome.error);
+                            refuse(outcome.status, outcome.code, outcome.error, outcome.params);
                         }
                     });
                 }

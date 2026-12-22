@@ -45,6 +45,14 @@ const ctx = { workspaceTimeZone: 'America/New_York' };
 // oxlint-disable-next-line typescript/no-explicit-any -- the tests edit the fixture's JSON freely
 type Json = any;
 
+/** What a problem is, as the clients read it: path, code, English and the parameters their words place. */
+const problem = (path: string, code: string, message: string, params?: Record<string, string | number>) => ({
+    path,
+    code,
+    message,
+    ...(params ? { params } : {}),
+});
+
 /** The problems of `sales()` after `edit`. */
 function problemsAfter(edit: (def: Json) => void) {
     const def = sales() as Json;
@@ -79,10 +87,13 @@ describe('dashboard definitions', () => {
                 d.layout.rows.pop();
             }),
         ).toEqual([
-            { path: '$.layout.rows[1].blocks[1]', message: '"kpis" is already in row 1.' },
-            { path: '$.layout.rows[1].blocks[2]', message: 'There is no block "nothing".' },
-            { path: '$.layout.rows[2].widths', message: 'Give one width per block, or none.' },
-            { path: '$.blocks.notes', message: '"notes" isn\'t in the layout.' },
+            problem('$.layout.rows[1].blocks[1]', 'block_placed_twice', '"kpis" is already in row 1.', {
+                name: 'kpis',
+                row: 1,
+            }),
+            problem('$.layout.rows[1].blocks[2]', 'no_block', 'There is no block "nothing".', { name: 'nothing' }),
+            problem('$.layout.rows[2].widths', 'widths_per_block', 'Give one width per block, or none.'),
+            problem('$.blocks.notes', 'block_not_in_layout', '"notes" isn\'t in the layout.', { name: 'notes' }),
         ]);
     });
 
@@ -94,7 +105,7 @@ describe('dashboard definitions', () => {
                 d.layout.rows.push({ blocks: names });
             }
         });
-        expect(many).toEqual([{ path: '$.blocks', message: 'Use at most 40 blocks.' }]);
+        expect(many).toEqual([problem('$.blocks', 'blocks_max', 'Use at most 40 blocks.', { max: 40 })]);
         expect(
             problemsAfter((d) => (d.blocks.notes.markdown = 'x'.repeat(19_000).repeat(14))).map((p) => p.message),
         ).toEqual(['Keep a dashboard under 256 KB.']);
@@ -120,24 +131,37 @@ describe('dashboard definitions', () => {
                 d.blocks.kpis.query.source = 'ledger';
             }),
         ).toEqual([
-            { path: '$.blocks.kpis.unverifiedWhen[0]', message: 'There is no check "nope".' },
-            { path: '$.blocks.kpis.query.source', message: 'There is no source "ledger".' },
-            { path: '$.blocks.health.checks[1]', message: 'There is no check "nope".' },
-            { path: '$.blocks.by_month.table', message: '"kpis" isn\'t a table block.' },
-            {
-                path: '$.blocks.checks.gaps[0]',
-                message: '"every_region" isn\'t an informational check (severity "info").',
-            },
-            {
-                path: '$.blocks.summary.markdown',
-                message: '"{{ tile.nope.net }}" names no block or check of this dashboard.',
-            },
-            {
-                path: '$.blocks.summary.markdown',
-                message: '"{{ other.thing }}" names no block or check of this dashboard.',
-            },
-            { path: '$.blocks.gap_note.visibleWhen.all[0].check', message: 'There is no check "nope".' },
-            { path: '$.blocks.gap_note.visibleWhen.all[1].measure', message: '"notes" isn\'t a block with a query.' },
+            problem('$.blocks.kpis.unverifiedWhen[0]', 'no_check', 'There is no check "nope".', { name: 'nope' }),
+            problem('$.blocks.kpis.query.source', 'no_source', 'There is no source "ledger".', { name: 'ledger' }),
+            problem('$.blocks.health.checks[1]', 'no_check', 'There is no check "nope".', { name: 'nope' }),
+            problem('$.blocks.by_month.table', 'not_table_block', '"kpis" isn\'t a table block.', { name: 'kpis' }),
+            problem(
+                '$.blocks.checks.gaps[0]',
+                'gap_not_info',
+                '"every_region" isn\'t an informational check (severity "info").',
+                { name: 'every_region' },
+            ),
+            problem(
+                '$.blocks.summary.markdown',
+                'binding_unknown',
+                '"{{ tile.nope.net }}" names no block or check of this dashboard.',
+                { written: '{{ tile.nope.net }}' },
+            ),
+            problem(
+                '$.blocks.summary.markdown',
+                'binding_unknown',
+                '"{{ other.thing }}" names no block or check of this dashboard.',
+                { written: '{{ other.thing }}' },
+            ),
+            problem('$.blocks.gap_note.visibleWhen.all[0].check', 'no_check', 'There is no check "nope".', {
+                name: 'nope',
+            }),
+            problem(
+                '$.blocks.gap_note.visibleWhen.all[1].measure',
+                'not_query_block',
+                '"notes" isn\'t a block with a query.',
+                { name: 'notes' },
+            ),
         ]);
     });
 
@@ -150,33 +174,54 @@ describe('dashboard definitions', () => {
                 d.blocks.notes.markdown = '{{ check.every_region.difference }}';
             }),
         ).toEqual([
-            {
-                path: '$.blocks.summary.markdown',
-                message: '"{{ tile.kpis }}" names no figure: write {{ tile.kpis.<column> }}.',
-            },
-            {
-                path: '$.blocks.summary.markdown',
-                message: '"{{ tile.notes.x }}" names no block or check of this dashboard.',
-            },
-            {
-                path: '$.blocks.summary.markdown',
-                message:
-                    '"{{ check.payouts_match.rows }}" names no figure: write {{ check.payouts_match.<figure> }}, where the figure is "left", "right", "difference", or "tolerance".',
-            },
-            {
-                path: '$.blocks.gap_note.markdown',
-                message: '"{{ tile.nope.net }}" names no block or check of this dashboard.',
-            },
-            {
-                path: '$.blocks.gap_note.markdown',
-                message:
-                    '"{{ check.payouts_match }}" names no figure: write {{ check.payouts_match.<figure> }}, where the figure is "left", "right", "difference", or "tolerance".',
-            },
-            {
-                path: '$.blocks.notes.markdown',
-                message:
-                    '"{{ check.every_region.difference }}" names no figure: write {{ check.every_region.<figure> }}, where the figure is "rows" or "unmatched".',
-            },
+            problem(
+                '$.blocks.summary.markdown',
+                'binding_tile_figure',
+                '"{{ tile.kpis }}" names no figure: write {{ tile.kpis.<column> }}.',
+                { written: '{{ tile.kpis }}', example: '{{ tile.kpis.<column> }}' },
+            ),
+            problem(
+                '$.blocks.summary.markdown',
+                'binding_unknown',
+                '"{{ tile.notes.x }}" names no block or check of this dashboard.',
+                { written: '{{ tile.notes.x }}' },
+            ),
+            problem(
+                '$.blocks.summary.markdown',
+                'binding_check_figure',
+                '"{{ check.payouts_match.rows }}" names no figure: write {{ check.payouts_match.<figure> }}, where the figure is "left", "right", "difference", or "tolerance".',
+                {
+                    written: '{{ check.payouts_match.rows }}',
+                    example: '{{ check.payouts_match.<figure> }}',
+                    figures: 'left, right, difference, tolerance',
+                },
+            ),
+            problem(
+                '$.blocks.gap_note.markdown',
+                'binding_unknown',
+                '"{{ tile.nope.net }}" names no block or check of this dashboard.',
+                { written: '{{ tile.nope.net }}' },
+            ),
+            problem(
+                '$.blocks.gap_note.markdown',
+                'binding_check_figure',
+                '"{{ check.payouts_match }}" names no figure: write {{ check.payouts_match.<figure> }}, where the figure is "left", "right", "difference", or "tolerance".',
+                {
+                    written: '{{ check.payouts_match }}',
+                    example: '{{ check.payouts_match.<figure> }}',
+                    figures: 'left, right, difference, tolerance',
+                },
+            ),
+            problem(
+                '$.blocks.notes.markdown',
+                'binding_check_figure',
+                '"{{ check.every_region.difference }}" names no figure: write {{ check.every_region.<figure> }}, where the figure is "rows" or "unmatched".',
+                {
+                    written: '{{ check.every_region.difference }}',
+                    example: '{{ check.every_region.<figure> }}',
+                    figures: 'rows, unmatched',
+                },
+            ),
         ]);
     });
 
@@ -184,12 +229,19 @@ describe('dashboard definitions', () => {
         expect(
             problemsAfter((d) => {
                 d.blocks.by_region.query = { block: 'trend' };
-            }).map((p) => [p.path, p.message]),
+            }),
         ).toEqual([
-            ['$.blocks.by_region.query.block', '"trend" reads another block\'s query; name that block instead.'],
+            problem(
+                '$.blocks.by_region.query.block',
+                'shared_chain',
+                '"trend" reads another block\'s query; name that block instead.',
+                { name: 'trend' },
+            ),
         ]);
-        expect(problemsAfter((d) => (d.blocks.trend.query = { block: 'notes' })).map((p) => p.message)).toEqual([
-            '"notes" isn\'t a block with a query.',
+        expect(problemsAfter((d) => (d.blocks.trend.query = { block: 'notes' }))).toEqual([
+            problem('$.blocks.trend.query.block', 'not_query_block', '"notes" isn\'t a block with a query.', {
+                name: 'notes',
+            }),
         ]);
     });
 
@@ -212,10 +264,18 @@ describe('dashboard definitions', () => {
                 });
             }),
         ).toEqual([
-            { path: '$.parameters[4].name', message: 'The parameter "basis" is named twice.' },
-            { path: '$.parameters[0].default', message: '"barter" isn\'t one of the choices.' },
-            { path: '$.parameters[1].default', message: 'The default must be one of the choices.' },
-            { path: '$.parameters[3].default', message: 'A date range runs from the earlier date to the later one.' },
+            problem('$.parameters[4].name', 'parameter_twice', 'The parameter "basis" is named twice.', {
+                name: 'basis',
+            }),
+            problem('$.parameters[0].default', 'default_not_choice', '"barter" isn\'t one of the choices.', {
+                value: 'barter',
+            }),
+            problem('$.parameters[1].default', 'default_in_choices', 'The default must be one of the choices.'),
+            problem(
+                '$.parameters[3].default',
+                'date_range_order',
+                'A date range runs from the earlier date to the later one.',
+            ),
         ]);
     });
 
@@ -283,7 +343,12 @@ describe('dashboard definitions', () => {
             d.blocks.by_region.query.sort = ['a', 'b', 'c'].map((n) => ({ field: { $switch: n, cases } }));
         });
         expect(problems).toEqual([
-            { path: '$.blocks.by_region.query', message: 'Its parameters make more than 64 queries; use fewer.' },
+            problem(
+                '$.blocks.by_region.query',
+                'too_many_queries',
+                'Its parameters make more than 64 queries; use fewer.',
+                { max: 64 },
+            ),
         ]);
     });
     it('check every value a filter value’s choice parameter offers, not just its default', () => {
@@ -303,7 +368,12 @@ describe('dashboard definitions', () => {
             };
         });
         expect(problems).toEqual([
-            { path: '$.blocks.by_region.query', message: 'Its parameters make more than 64 queries; use fewer.' },
+            problem(
+                '$.blocks.by_region.query',
+                'too_many_queries',
+                'Its parameters make more than 64 queries; use fewer.',
+                { max: 64 },
+            ),
         ]);
     });
 });
@@ -311,10 +381,11 @@ describe('dashboard definitions', () => {
 describe('hostile definitions', () => {
     it('take a parameter only in a filter value or a window, never as a field', () => {
         expect(problemsAfter((d) => (d.blocks.by_region.query.measures[1].field = { $param: 'channel' }))).toEqual([
-            {
-                path: '$.blocks.by_region.query.measures[1].field',
-                message: 'A parameter fills a filter value or a window; to pick a field or measure, use a $switch.',
-            },
+            problem(
+                '$.blocks.by_region.query.measures[1].field',
+                'parameter_misplaced',
+                'A parameter fills a filter value or a window; to pick a field or measure, use a $switch.',
+            ),
         ]);
         expect(
             problemsAfter((d) => (d.blocks.by_region.query.groupBy = [{ field: { $param: 'basis' } }])).map(
@@ -352,10 +423,13 @@ describe('hostile definitions', () => {
                 value: { relative: 'past', count: 1, unit: { $param: 'unit' } },
             };
         });
-        expect(inToken).toContainEqual({
-            path: '$.blocks.by_region.query.filter.value.unit',
-            message: 'A parameter fills a filter value or a window; to pick a field or measure, use a $switch.',
-        });
+        expect(inToken).toContainEqual(
+            problem(
+                '$.blocks.by_region.query.filter.value.unit',
+                'parameter_misplaced',
+                'A parameter fills a filter value or a window; to pick a field or measure, use a $switch.',
+            ),
+        );
         // Nor inside an item of a list value.
         expect(
             problemsAfter(
@@ -385,10 +459,12 @@ describe('hostile definitions', () => {
             d.blocks.kpis.query.windows = [{ $param: 'range' }, 'previous_year'];
         });
         expect(open).toEqual([
-            {
-                path: '$.blocks.kpis.query.windows',
-                message: 'In a list of windows, "range" needs choices, so each one can be checked.',
-            },
+            problem(
+                '$.blocks.kpis.query.windows',
+                'windows_need_choices',
+                'In a list of windows, "range" needs choices, so each one can be checked.',
+                { name: 'range' },
+            ),
         ]);
     });
 
@@ -406,7 +482,7 @@ describe('hostile definitions', () => {
         for (const value of [{ $param: 'channel' }, { $param: 'nope' }, { $param: 'period' }]) {
             expect(
                 problemsAfter((d) => (d.sources.orders.verified = { field: 'channel', op: 'is', value })),
-            ).toContainEqual({ path: '$.sources.orders.verified.value', message });
+            ).toContainEqual({ path: '$.sources.orders.verified.value', code: 'verified_fixed', message });
         }
         expect(
             problemsAfter(
@@ -418,7 +494,7 @@ describe('hostile definitions', () => {
                         ],
                     }),
             ),
-        ).toContainEqual({ path: '$.sources.orders.verified.all[1].value[0]', message });
+        ).toContainEqual({ path: '$.sources.orders.verified.all[1].value[0]', code: 'verified_fixed', message });
     });
 
     it('reserve the names a plain object already has', () => {
@@ -466,7 +542,13 @@ describe('hostile definitions', () => {
         );
         expect(checkDashboardDefinition(proto)).toEqual({
             ok: false,
-            problems: [{ path: '$.blocks.__proto__', message: '"__proto__" is a reserved name.' }],
+            problems: [
+                {
+                    path: '$.blocks.__proto__',
+                    code: 'reserved_name',
+                    message: '"__proto__" is a reserved name.',
+                },
+            ],
         });
         expect(readDashboardDefinition(proto)).toBeNull();
         expect(
@@ -507,7 +589,7 @@ describe('hostile definitions', () => {
                 d.layout.rows.push({ blocks: [`wide${i}`] });
             }
         });
-        expect(wide).toEqual([{ path: '$', message: 'Keep a dashboard under 256 KB.' }]);
+        expect(wide).toEqual([problem('$', 'dashboard_too_large', 'Keep a dashboard under 256 KB.', { kb: 256 })]);
         expect(utf8Length('a界😀')).toBe(1 + 3 + 4);
     });
 });

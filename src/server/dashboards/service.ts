@@ -389,7 +389,7 @@ export class Dashboards {
                             break;
                         }
                         for (const p of checked.problems) {
-                            problems.push({ path: own(at + p.path.slice(1)), message: p.message });
+                            problems.push({ ...p, path: own(at + p.path.slice(1)) });
                         }
                         if (!checked.ok || !checked.columns) {
                             answered = false;

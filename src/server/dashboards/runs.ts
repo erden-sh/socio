@@ -503,6 +503,8 @@ export class DashboardRuns {
     ): DashboardCheckResult {
         const figures: CheckFigures = {};
         let reason: string | undefined;
+        let reasonCode: DashboardCheckResult['reasonCode'];
+        let reasonParams: DashboardCheckResult['reasonParams'];
         let format: ReturnType<typeof columnOf> | undefined;
         const figure = (result: SpecResult, name: string): number | null => {
             const value = result.rows[0]?.values[name] ?? result.totals?.[name] ?? null;
@@ -510,12 +512,19 @@ export class DashboardRuns {
         };
         for (const { side, answer } of sides) {
             if (answer.status !== 'ok') {
-                reason ??=
-                    answer.status === 'no_access'
-                        ? `You can’t read the source "${answer.source}".`
-                        : answer.code === DASHBOARD_RUN_CODES.sourceUnavailable
-                          ? 'Plugin data sources aren’t available yet.'
-                          : 'Its query didn’t run.';
+                if (reason === undefined) {
+                    if (answer.status === 'no_access') {
+                        reason = `You can’t read the source "${answer.source}".`;
+                        reasonCode = 'no_access';
+                        reasonParams = { source: answer.source };
+                    } else if (answer.code === DASHBOARD_RUN_CODES.sourceUnavailable) {
+                        reason = 'Plugin data sources aren’t available yet.';
+                        reasonCode = 'source_unavailable';
+                    } else {
+                        reason = 'Its query didn’t run.';
+                        reasonCode = 'query_failed';
+                    }
+                }
                 figures[side === 'count' ? 'unmatched' : side] = null;
                 continue;
             }
@@ -529,6 +538,8 @@ export class DashboardRuns {
         }
         return evaluateCheck(check, figures, at, {
             ...(reason ? { reason } : {}),
+            ...(reasonCode ? { reasonCode } : {}),
+            ...(reasonParams ? { reasonParams } : {}),
             ...(format ? { format } : {}),
         });
     }
