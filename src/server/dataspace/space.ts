@@ -561,7 +561,7 @@ export class DataSpace implements DataSpaceShape {
         this.tokens.useIntakeTokens(this.intakeTokens);
         // Totals and group counts run as specs (`POST /api/data/specs/run`'s runner).
         const aggregates = new SpecRunner({
-            detailFor: (userId, id) => this.detailFor(userId, id),
+            detailFor: (userId, id, options) => this.detailFor(userId, id, options),
             datasetVersion: (userId, id) => this.datasetVersion(userId, id),
             fieldSettings: (id, table) => this.fieldSettings(id, table),
             specPeople: () => this.specPeople(),
@@ -570,6 +570,7 @@ export class DataSpace implements DataSpaceShape {
         const legacy = typeof options.secret === 'string' ? options.secret : options.secret.legacy;
         this.tableViews = new TableViews(this.repos.views, {
             table: (userId, id, table) => this.viewTable(userId, id, table),
+            rowCount: (id, table, upTo) => this.engine.rowCount(this.datasetPath(this.row(id)!), table, upTo),
             query: (userId, id, sql, params, maxRows) => this.query({ kind: 'user', userId }, id, sql, params, maxRows),
             stamps: (id, table, keys) => this.engine.rowStamps(this.datasetPath(this.row(id)!), table, keys),
             aggregate: async (userId, spec, timeZone, at) => {
@@ -3381,7 +3382,7 @@ export class DataSpace implements DataSpaceShape {
     private datasetItem(row: DatasetRow, parentId: string | null, position: string): SpaceDatasetItem {
         let tables: TableInfo[] = [];
         try {
-            tables = this.tablesOf(row);
+            tables = this.tablesOf(row, true);
         } catch {
             // A file that can't be read lists no tables; the item still shows.
         }
@@ -3763,11 +3764,11 @@ export class DataSpace implements DataSpaceShape {
     specPeople(): Array<{ id: string; name: string }> {
         return this.options.workspace.users().map((user) => ({ id: user.id, name: user.name }));
     }
-    detailFor(userId: string, id: string): DatasetDetail {
+    detailFor(userId: string, id: string, options: { counts?: boolean } = {}): DatasetDetail {
         const row = this.readable(userId, id);
         return {
             dataset: this.view(row, userId),
-            tables: this.tablesOf(row),
+            tables: this.tablesOf(row, options.counts !== false),
         };
     }
     rowsFor(userId: string, id: string, table: string, offset: number, limit: number): RowsPage {
@@ -4716,7 +4717,7 @@ export class DataSpace implements DataSpaceShape {
         const { row, access, scratch } = this.resolve(actor, ref, 'read');
         // A plugin sees its analytical tables too; socios and apps don't
         // reach them yet (CB-369 Phase 1).
-        const tables = pluginToken(actor) ? this.tablesOf(row) : this.engine.tables(this.datasetPath(row));
+        const tables = pluginToken(actor) ? this.tablesOf(row, true) : this.engine.tables(this.datasetPath(row));
         this.audit(actor, 'describe', 'ok', {
             datasetId: row.id,
             target: row.name,
@@ -5143,9 +5144,9 @@ export class DataSpace implements DataSpaceShape {
     }
     // ---- analytical tables (CB-369 Phase 1) ---------------------------------
     /** A dataset's tables for the Data page and a plugin: both kinds, transactional first. */
-    private tablesOf(row: DatasetRow): TableInfo[] {
+    private tablesOf(row: DatasetRow, counts = false): TableInfo[] {
         const path = this.datasetPath(row);
-        const tables = this.engine.tables(path);
+        const tables = this.engine.tables(path, { counts });
         const analytical = this.engine.analyticalTables(path).map((table) => ({
             name: table.name,
             columns: table.columns.map((column) => ({

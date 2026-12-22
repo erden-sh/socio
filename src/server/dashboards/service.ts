@@ -73,7 +73,12 @@ import {
 } from '../dataspace/contract.js';
 
 import { columnProblems, type QueryAnswer } from './columns.js';
-import { viaOf, type DashboardRepository, type StoredDashboard } from './domain/repositories.js';
+import {
+    viaOf,
+    type DashboardRepository,
+    type StoredDashboard,
+    type StoredDashboardSummary,
+} from './domain/repositories.js';
 import { DashboardRuns } from './runs.js';
 
 /** A refused request, answered as `{ error, code, … }` with `status`. */
@@ -118,7 +123,7 @@ export interface DashboardsPorts {
 }
 
 /** The person a dashboard is for while it is a draft. */
-const forWhom = (d: StoredDashboard) => d.createdFor ?? d.ownerUserId;
+const forWhom = (d: StoredDashboardSummary) => d.createdFor ?? d.ownerUserId;
 
 export class Dashboards {
     private now: () => number;
@@ -137,7 +142,7 @@ export class Dashboards {
      * personal dashboards and those of Spaces the socio may use in that chat,
      * as its page tools read Spaces (step 13).
      */
-    sees(who: string | DataReader, d: StoredDashboard): boolean {
+    sees(who: string | DataReader, d: StoredDashboardSummary): boolean {
         const reader = readerOf(who);
         const userId = reader.userId;
         const space = d.spaceId;
@@ -158,7 +163,7 @@ export class Dashboards {
         );
     }
 
-    edits(who: string | DataReader, d: StoredDashboard): boolean {
+    edits(who: string | DataReader, d: StoredDashboardSummary): boolean {
         const userId = readerOf(who).userId;
         if (!this.sees(who, d)) {
             return false;
@@ -170,7 +175,7 @@ export class Dashboards {
         return space === null ? d.ownerUserId === userId : this.ports.spaces.editsSpace(userId, space);
     }
 
-    private summary(who: string | DataReader, d: StoredDashboard): DashboardSummary {
+    private summary(who: string | DataReader, d: StoredDashboardSummary): DashboardSummary {
         const canEdit = this.edits(who, d);
         return {
             id: d.id,

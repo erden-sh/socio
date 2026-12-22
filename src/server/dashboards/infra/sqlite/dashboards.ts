@@ -3,13 +3,18 @@ import { and, asc, count, desc, eq, inArray, isNull, or } from 'drizzle-orm';
 import type { SqliteData } from '@socio/data/open';
 import type { DashboardState } from '@socio/shared/dashboards/api';
 
-import { viaOf, type DashboardRepository, type StoredDashboard } from '../../domain/repositories.js';
+import {
+    viaOf,
+    type DashboardRepository,
+    type StoredDashboard,
+    type StoredDashboardSummary,
+} from '../../domain/repositories.js';
 
 import { dashboards, dashboardState, dashboardVersions } from './schema.js';
 
 const d = dashboards;
 const live = (id: string) => and(eq(d.id, id), isNull(d.deletedAt));
-const columns = {
+const { definition: _definition, ...summaryColumns } = {
     id: d.id,
     ownerUserId: d.ownerUserId,
     spaceId: d.spaceId,
@@ -24,6 +29,7 @@ const columns = {
     updatedVia: d.updatedVia,
     publishedAt: d.publishedAt,
 };
+const columns = { ...summaryColumns, definition: d.definition };
 
 /**
  * Dashboards on the connection's data layer (CB-110): reads on the open
@@ -51,12 +57,13 @@ export class SqliteDashboards implements DashboardRepository {
             eq(d.createdFor, userId),
             ...(spaceIds.length ? [inArray(d.spaceId, [...spaceIds])] : []),
         );
+        // Without the definition: a list only needs the summary columns.
         return (await this.db
-            .select(columns)
+            .select(summaryColumns)
             .from(d)
             .where(and(isNull(d.deletedAt), mine))
             .orderBy(asc(d.title), asc(d.id))
-            .all()) as StoredDashboard[];
+            .all()) as StoredDashboardSummary[];
     }
 
     async countAgentDrafts(userId: string) {
