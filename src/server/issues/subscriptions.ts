@@ -7,7 +7,7 @@ import { issueWatchInput, issueWatchPage } from '@socio/shared/issues/board-inpu
 import type { IssueWatchView } from '@socio/shared/issues/issue-subscriptions';
 import { ISSUE_STATUSES, issueKey, type IssueStatus } from '@socio/shared/issues/issue-types';
 
-import type { AppDeliveriesShape } from '../notifications/contract.js';
+import type { AppDeliveriesShape, ServerNoticeWords } from '../notifications/contract.js';
 
 import { type IssueWatchSource, IssueError } from './contract.js';
 import type { BoardWatches } from './contract.js';
@@ -218,13 +218,14 @@ export class IssueSubscriptions implements BoardWatches {
                         member.status = event.to as IssueStatus;
                         await this.repo.memberStatus(watch.id, event.issueId, member.status);
                         if (members.every((m) => m.status === watch.targetStatus)) {
-                            const keys = members.map((m) => issueKey(m.number));
                             await this.repo.ready(watch.id, {
                                 id: randomUUID(),
                                 watchId: watch.id,
                                 userId: watch.userId,
-                                title: 'Watched issues matched',
-                                message: `All watched issues reached ${watch.targetStatus.replaceAll('_', ' ')}: ${keys.join(', ')}.`,
+                                ...matchedNotice(
+                                    watch.targetStatus,
+                                    members.map((m) => issueKey(m.number)),
+                                ),
                                 path: '/issues',
                                 createdAt: now,
                                 claimedAt: null,
@@ -259,13 +260,63 @@ export class IssueSubscriptions implements BoardWatches {
                     if (!claimed) {
                         return;
                     }
+                    const { words, ...notice } = claimed;
+                    // Its words by key, when this build can read them (none in a row
+                    // an older build wrote): the English otherwise.
+                    const parsed = parseStoredWords(words);
                     await notifications.queueFromApp({
-                        ...claimed,
+                        ...notice,
+                        ...(parsed ? { words: parsed } : {}),
                         trigger: 'issue_subscription',
                     });
                 },
                 { label: 'claim issue subscription notification' },
             );
         }
+    }
+}
+
+/** In-sentence status names, by key (`notifications:app.issues.status.*`). */
+const STATUS_WORDS = {
+    triage: ['triage', 'notifications:app.issues.status.triage'],
+    open: ['open', 'notifications:app.issues.status.open'],
+    ready: ['ready', 'notifications:app.issues.status.ready'],
+    in_progress: ['in progress', 'notifications:app.issues.status.in_progress'],
+    in_review: ['in review', 'notifications:app.issues.status.in_review'],
+    blocked: ['blocked', 'notifications:app.issues.status.blocked'],
+    done: ['done', 'notifications:app.issues.status.done'],
+    wont_fix: ['won’t fix', 'notifications:app.issues.status.wont_fix'],
+} as const satisfies Record<IssueStatus, readonly [string, ServerNoticeWords['message']['key']]>;
+
+/**
+ * The notice once every watched issue reached the status: the English, and
+ * the same by key, kept in the outbox as JSON (`words`) so it is written in
+ * the person's language when it goes and when it is shown.
+ */
+export function matchedNotice(status: IssueStatus, keys: readonly string[]) {
+    const [name, key] = STATUS_WORDS[status];
+    return {
+        title: 'Watched issues matched',
+        message: `All watched issues reached ${name}: ${keys.join(', ')}.`,
+        words: JSON.stringify({
+            title: { key: 'notifications:app.issues.matched.title' },
+            message: { key: 'notifications:app.issues.matched.message', values: { status: { key }, issues: keys } },
+        } satisfies ServerNoticeWords),
+    };
+}
+
+/** An outbox row's words, or undefined for none or JSON this build can't read (the English goes instead). */
+function parseStoredWords(stored: string | null | undefined): ServerNoticeWords | undefined {
+    if (!stored) {
+        return undefined;
+    }
+    try {
+        const parsed = JSON.parse(stored) as unknown;
+        // notifications checks the whole shape (words.ts `checkWords`) and falls back to the English.
+        return typeof parsed === 'object' && parsed !== null && 'title' in parsed && 'message' in parsed
+            ? (parsed as ServerNoticeWords)
+            : undefined;
+    } catch {
+        return undefined;
     }
 }

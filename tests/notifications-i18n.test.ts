@@ -585,7 +585,11 @@ describe('the pseudo-locale', () => {
         const t = serverText(() => 'en-XA').tFor('anyone', 'plain');
         const keys = [...new Set([...flatten(ENGLISH).keys()].map((key) => pluralForm(key)?.base ?? key))];
         for (const key of keys) {
-            const values = { from: 'F', title: 'T', person: 'P', socio: 'S', room: 'R', repository: 'r', summary: 's' };
+            const values = {
+                ...{ from: 'F', title: 'T', person: 'P', socio: 'S', room: 'R', repository: 'r', summary: 's' },
+                // The app's notices' plurals and lists (tests/app-notices-i18n.test.ts covers them in full).
+                ...{ count: 2, releases: ['v1'], issues: ['CB-1'], volumes: ['v'], size: 1, done: 1, total: 2 },
+            };
             const written = t(`notifications:${key}` as ServerKey, values);
             expect(written, key).toMatch(PSEUDO);
         }
