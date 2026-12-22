@@ -85,7 +85,7 @@ const hasStamps = (path: string) => {
  * Sends a request until the dataset's row stamps are built in the background:
  * the first answers of an upgraded file may be `dataspace.stamps_preparing`.
  */
-async function whenPrepared(send: () => Promise<Response>) {
+async function whenPrepared(send: () => Promise<Response> | Response) {
     for (let i = 0; i < 200; i++) {
         const answer = await send();
         if (answer.status !== 503 || !(await answer.clone().text()).includes('dataspace.stamps_preparing')) {
