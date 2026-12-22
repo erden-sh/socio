@@ -35,14 +35,17 @@ export function secretFrom(env, name, read = (path) => readFileSync(path, 'utf8'
  * `flags.unavailable` is the flag off, a sign-in refusal says nothing, any
  * other answer means the route is there.
  */
-export function flagState(status, code) {
+export function flagState(status, code, onCodes = []) {
     if (status === 404 && code === 'flags.unavailable') {
         return 'off';
     }
-    if (status === 401 || status === 403 || status === 0 || status >= 500) {
-        return 'unknown';
+    // Only a response the feature's own handler gives counts as on: a
+    // generic 404 (`api.not_found`, a missing route), a redirect, a
+    // throttle or a refusal is unknown, never a pass.
+    if (status === 200 || (status === 404 && onCodes.includes(code))) {
+        return 'on';
     }
-    return 'on';
+    return 'unknown';
 }
 
 /** Runs every check against one site; `fetchImpl` is injectable for tests. Returns `{ results, ok }`. */
@@ -99,7 +102,7 @@ export async function runChecks({ site, session, mcpToken, expectVersion, expect
         const views = await call('GET', '/api/data/datasets/check-probe/tables/check-probe/views', { cookie: true });
         const states = {
             dashboards: flagState(dashboards.status, dashboards.code),
-            'dataset-views': flagState(views.status, views.code),
+            'dataset-views': flagState(views.status, views.code, ['dataspace.dataset_not_found']),
         };
         const describe = Object.entries(states)
             .map(([key, state]) => `${key} ${state}`)
@@ -108,7 +111,7 @@ export async function runChecks({ site, session, mcpToken, expectVersion, expect
             record(
                 'flags',
                 'fail',
-                `${describe} (dashboards: ${why(dashboards)}; views: ${why(views)}): the identity can't read them`,
+                `${describe} (dashboards: ${why(dashboards)}; views: ${why(views)}): not a recognized answer`,
             );
         } else if (Object.values(states).some((state) => state !== expectFlags)) {
             record('flags', 'fail', `${describe}, expected ${expectFlags}`);
@@ -142,8 +145,13 @@ export async function runChecks({ site, session, mcpToken, expectVersion, expect
                 : undefined;
             const tables = isObject(detail?.json) && Array.isArray(detail.json.tables) ? detail.json.tables : [];
             const table = text(tables[0]?.name);
-            if (!first || detail?.status !== 200 || !table) {
+            if (!first) {
+                // Genuinely none: an empty site, not a failure.
                 notes.push('no dataset with a table to list views of');
+            } else if (detail?.status !== 200 || !isObject(detail.json) || !Array.isArray(detail.json.tables)) {
+                problems.push(`read a dataset ${why(detail)}`);
+            } else if (!table) {
+                problems.push('a dataset that has tables lists none');
             } else {
                 const listed = await call(
                     'GET',
@@ -170,10 +178,29 @@ export async function runChecks({ site, session, mcpToken, expectVersion, expect
                         cookie: true,
                         body: {},
                     });
-                    if (run.status === 200) {
-                        notes.push('ran one dashboard');
-                    } else {
+                    const blocks = isObject(run.json) && isObject(run.json.blocks) ? run.json.blocks : undefined;
+                    if (run.status !== 200) {
                         problems.push(`run a dashboard ${why(run)}`);
+                    } else if (!blocks || !Array.isArray(run.json.checks)) {
+                        problems.push('run a dashboard: not a recognized answer');
+                    } else {
+                        // A block answers `ok`, `no_access` (the person may not read its source: not the
+                        // site's fault) or `error` with a code; anything else is not recognized.
+                        const answers = Object.values(blocks);
+                        const errors = answers.filter((a) => isObject(a) && a.status === 'error');
+                        const unknown = answers.filter(
+                            (a) => !isObject(a) || !['ok', 'no_access', 'error'].includes(a.status),
+                        );
+                        if (errors.length > 0 || unknown.length > 0) {
+                            const codes = [
+                                ...new Set(errors.map((a) => (/^[\w.]{1,64}$/.test(a.code) ? a.code : 'error'))),
+                            ];
+                            problems.push(
+                                `run a dashboard: ${errors.length} blocks failed${codes.length ? ` (${codes.join(', ')})` : ''}${unknown.length ? `, ${unknown.length} unrecognized` : ''}`,
+                            );
+                        } else {
+                            notes.push(`ran one dashboard (${answers.length} blocks)`);
+                        }
                     }
                 }
             }
@@ -196,7 +223,8 @@ export async function runChecks({ site, session, mcpToken, expectVersion, expect
         const rpc = (id, method, params) =>
             call('POST', '/mcp', {
                 body: { jsonrpc: '2.0', id, method, params },
-                headers: { Authorization: `Bearer ${mcpToken}` },
+                // The transport wants both types in Accept, even for JSON answers.
+                headers: { Authorization: `Bearer ${mcpToken}`, Accept: 'application/json, text/event-stream' },
             });
         const tools = await rpc(1, 'tools/list', {});
         const names =
@@ -234,7 +262,7 @@ export async function runChecks({ site, session, mcpToken, expectVersion, expect
                 .filter((p) => p.state !== 'running' || !(Number(p.running) > 0))
                 .map((p) => text(p.id));
             const badHosts = services
-                .filter((p) => isObject(p.egress) && !Array.isArray(p.egress.hosts))
+                .filter((p) => !isObject(p.egress) || !Array.isArray(p.egress.hosts))
                 .map((p) => text(p.id));
             const hosts = services.reduce(
                 (sum, p) => sum + (isObject(p.egress) && Array.isArray(p.egress.hosts) ? p.egress.hosts.length : 0),

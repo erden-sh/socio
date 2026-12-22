@@ -31,6 +31,11 @@ const on: Handler = (method, path, body, headers) => {
         if (headers.get('authorization') !== 'Bearer agt_x') {
             return [401, { code: 'bad_token' }];
         }
+        // The real transport refuses a request that doesn't accept both types.
+        const accept = headers.get('accept') ?? '';
+        if (!accept.includes('application/json') || !accept.includes('text/event-stream')) {
+            return [406, { code: 'not_acceptable' }];
+        }
         const call = body as { method: string };
         return call.method === 'tools/list'
             ? [200, { result: { tools: [{ name: 'list_data_sources' }] } }]
@@ -43,7 +48,20 @@ const on: Handler = (method, path, body, headers) => {
         return [200, { dashboards: [{ id: 'd1' }] }];
     }
     if (path === '/api/dashboards/d1/run') {
-        return method === 'POST' ? [200, {}] : undefined;
+        return method === 'POST'
+            ? [
+                  200,
+                  {
+                      schema: 1,
+                      version: 1,
+                      params: {},
+                      timeZone: 'UTC',
+                      blocks: { a: { status: 'ok', result: {} }, b: { status: 'no_access', source: 's' } },
+                      checks: [],
+                      at: 1,
+                  },
+              ]
+            : undefined;
     }
     if (path === '/api/data/datasets') {
         return [200, [{ id: 'a', tableCount: 1 }]];
@@ -55,7 +73,7 @@ const on: Handler = (method, path, body, headers) => {
         return [200, { views: [] }];
     }
     if (path.endsWith('/views')) {
-        return [404, { code: 'dataspace.not_found' }];
+        return [404, { code: 'dataspace.dataset_not_found' }];
     }
     if (path === '/api/plugins') {
         return [
@@ -145,7 +163,10 @@ it('fails without a test identity and when the site does not answer', async () =
 
 it('classifies a flag from its route and reads secrets from files', () => {
     expect(flagState(404, 'flags.unavailable')).toBe('off');
-    expect(flagState(404, 'dataspace.not_found')).toBe('on');
+    expect(flagState(404, 'dataspace.dataset_not_found', ['dataspace.dataset_not_found'])).toBe('on');
+    expect(flagState(404, 'api.not_found', ['dataspace.dataset_not_found'])).toBe('unknown');
+    expect(flagState(302, '')).toBe('unknown');
+    expect(flagState(429, '')).toBe('unknown');
     expect(flagState(401, 'sign_in')).toBe('unknown');
     const env = { X_FILE: '/p', Y: ' v \nsecond' };
     expect(secretFrom(env, 'X', () => 'tok\n')).toBe('tok');
@@ -162,4 +183,69 @@ it('takes a clear-text URL only on loopback', () => {
     expect(() => parse(['http://a.example.test'])).toThrow(/https/);
     expect(() => parse([])).toThrow();
     expect(() => parse(['https://a.example.test', '--expect-flags', 'x'])).toThrow();
+});
+
+const verdict = async (handler: Handler, extra: Record<string, unknown> = {}) => {
+    const out = await run({ ...base, fetchImpl: site(handler), ...extra });
+    return Object.fromEntries(out.results.map((r) => [r.name, r.status]));
+};
+
+it('fails closed when the views route is missing, redirected or throttled', async () => {
+    for (const answer of [
+        [404, { code: 'api.not_found' }],
+        [404, {}],
+        [302, {}],
+        [429, { code: 'rate_limited' }],
+    ] as [number, unknown][]) {
+        const status = await verdict((m, p, b, h) => (p.endsWith('/check-probe/views') ? answer : on(m, p, b, h)));
+        expect(status).toMatchObject({ flags: 'fail', routes: 'fail' });
+    }
+});
+
+it('fails when a listed dataset cannot be read or lists no tables', async () => {
+    const broken =
+        (answer: [number, unknown]): Handler =>
+        (m, p, b, h) =>
+            p === '/api/data/datasets/a' ? answer : on(m, p, b, h);
+    expect(await verdict(broken([500, { code: 'x' }]))).toMatchObject({ smoke: 'fail' });
+    expect(await verdict(broken([200, { nope: 1 }]))).toMatchObject({ smoke: 'fail' });
+    expect(await verdict(broken([200, { tables: [] }]))).toMatchObject({ smoke: 'fail' });
+    // An empty site is not a failure.
+    const empty: Handler = (m, p, b, h) =>
+        p === '/api/data/datasets' ? [200, []] : p === '/api/dashboards' ? [200, { dashboards: [] }] : on(m, p, b, h);
+    expect(await verdict(empty)).toMatchObject({ smoke: 'pass' });
+});
+
+it('fails a dashboard run whose blocks error, and one that is not a run', async () => {
+    const ran =
+        (body: unknown): Handler =>
+        (m, p, b, h) =>
+            p === '/api/dashboards/d1/run' ? [200, body] : on(m, p, b, h);
+    const failing = { blocks: { a: { status: 'error', code: 'dashboards.query_failed' } }, checks: [] };
+    const out = await run({ ...base, fetchImpl: site(ran(failing)) });
+    expect(out.results.find((r) => r.name === 'smoke')).toMatchObject({ status: 'fail' });
+    expect(out.results.find((r) => r.name === 'smoke')?.detail).toContain('dashboards.query_failed');
+    expect(await verdict(ran({}))).toMatchObject({ smoke: 'fail' });
+    expect(await verdict(ran({ blocks: { a: { status: 'weird' } }, checks: [] }))).toMatchObject({ smoke: 'fail' });
+});
+
+it('fails an enabled service plugin without egress metadata', async () => {
+    for (const egress of [undefined, null, 'x', {}, { hosts: 'x' }]) {
+        const plugin = { id: 'p', enabled: true, mode: 'service', state: 'running', running: 1, egress };
+        const status = await verdict((m, p, b, h) =>
+            p === '/api/plugins' ? [200, { installed: [plugin] }] : on(m, p, b, h),
+        );
+        expect(status.plugins).toBe('fail');
+    }
+});
+
+it('sends the Accept header the MCP transport needs and fails a tool error', async () => {
+    const noAccept: Handler = (m, p, b, h) =>
+        p === '/mcp' && h.get('accept') === 'application/json' ? [406, {}] : on(m, p, b, h);
+    expect(await verdict(noAccept)).toMatchObject({ mcp: 'pass' });
+    const toolError: Handler = (m, p, b, h) =>
+        p === '/mcp' && (b as { method: string }).method === 'tools/call'
+            ? [200, { result: { isError: true } }]
+            : on(m, p, b, h);
+    expect(await verdict(toolError)).toMatchObject({ mcp: 'fail' });
 });
