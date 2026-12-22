@@ -360,7 +360,7 @@ With Better Auth and a running bot (`TELEGRAM_BOT_TOKEN` and `TELEGRAM_POLLING=t
 - Rate limits: 5 requests per client address and 3 links per account per 15 minutes. Past the account limit the answer stays the same and nothing is sent.
 - Admins can send a link from **People** (**Send sign-in link via Telegram**) to anyone with a linked Telegram; they never see the link. For people without one, make a **Password link** and pass it on privately.
 
-Links travel through a `SignInLinkSender` (`src/server/auth/contract.ts`; the link's message is in `packages/foundation/src/auth/sign-in-links.ts`); email delivery through the optional mailer can be added the same way.
+Links travel through a `SignInLinkSender` (`src/server/auth/contract.ts`; the bot's message is in `src/server/telegram/telegram-sign-in.ts`, worded by the `telegram.bot` dictionary); email delivery through the optional mailer can be added the same way.
 
 ### The first admin, and password links
 

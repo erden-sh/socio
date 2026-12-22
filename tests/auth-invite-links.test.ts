@@ -7,7 +7,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { migrateDatabase } from '@socio/data/migrate';
 import { openDatabase } from '@socio/data/open';
-import { signInLinkMessage } from '@socio/foundation/auth/sign-in-links';
 import { INSTALL_HEADER, parseAppLink } from '@socio/shared/device-sign-in';
 
 import { BetterAuthProvider } from '../src/server/auth/better-auth.js';
@@ -16,7 +15,9 @@ import type { SignInLinkSender } from '../src/server/auth/contract.js';
 import { authFromEnv } from '../src/server/composition/auth.js';
 import { openCoreStore } from '../src/server/composition/core-store.js';
 import { schemas } from '../src/server/modules/index.js';
+import { telegramSignInMessage } from '../src/server/telegram/telegram-sign-in.js';
 
+import { botEnglish } from './helpers/server-text.js';
 import { makeTestRuntime } from './helpers/test-runtime.js';
 
 // CB-352: invites on the link domain, and "Send me a link for the app".
@@ -352,7 +353,7 @@ describe('“Send me a link for the app”', () => {
             host: 'localhost:4310',
             fields: {},
         });
-        const text = signInLinkMessage(link as never);
+        const text = telegramSignInMessage(link as never, botEnglish);
         expect(text).toContain(link.url);
         expect(text).not.toMatch(/code|token|#t=|#c=/i);
         expect((await send()).status).toBe(200);
