@@ -11,7 +11,7 @@ import {
     worstStatus,
 } from '@socio/shared/dashboards/blocks';
 import { revenueByWeek, salesByMonth, salesTiles } from '@socio/shared/dashboards/fixtures';
-import { BLOCK_STEPS, niceTicks } from '@socio/shared/dashboards/scale';
+import { BLOCK_STEPS, PAGE_STEPS, niceTicks } from '@socio/shared/dashboards/scale';
 
 // The headless half of dashboard blocks (CB-452): figures, changes, chart
 // series and check states from a query's result, the same for every client.
@@ -22,6 +22,28 @@ describe('scale', () => {
         expect(niceTicks(0, 9, 4, BLOCK_STEPS)).toEqual([0, 2.5, 5, 7.5, 10]);
         expect(niceTicks(0, 142_600, 4, BLOCK_STEPS)).toEqual([0, 50_000, 100_000, 150_000]);
         expect(niceTicks(-5_000, 15_000, 4, BLOCK_STEPS)).toEqual([-5_000, 0, 5_000, 10_000, 15_000]);
+    });
+
+    it('terminates with a bounded, finite axis on extreme or nonfinite ranges', () => {
+        const cases: [number, number][] = [
+            [0, Number.MAX_VALUE],
+            [-Number.MAX_VALUE, Number.MAX_VALUE],
+            [Number.MAX_VALUE, Number.MAX_VALUE],
+            [Number.MIN_VALUE, 2 * Number.MIN_VALUE],
+            [0, Number.NaN],
+            [Number.NEGATIVE_INFINITY, 5],
+            [1e17, 1e17 + 16],
+            [10, -10],
+        ];
+        for (const [min, max] of cases) {
+            for (const steps of [PAGE_STEPS, BLOCK_STEPS]) {
+                const ticks = niceTicks(min, max, 4, steps);
+                expect(ticks.length).toBeGreaterThan(0);
+                expect(ticks.length).toBeLessThanOrEqual(101);
+                expect(ticks.every(Number.isFinite)).toBe(true);
+            }
+        }
+        expect(niceTicks(10, -10)).toEqual(niceTicks(-10, 10));
     });
 });
 

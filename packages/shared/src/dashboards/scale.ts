@@ -9,11 +9,25 @@ export const PAGE_STEPS = [1, 2, 5, 10] as const;
 /** Dashboard blocks' steps: 1, 2, 2.5 and 5 × 10ⁿ. */
 export const BLOCK_STEPS = [1, 2, 2.5, 5, 10] as const;
 
+/** Larger magnitudes are clamped: their range, step and rounding would overflow. */
+const EXTREME = 1e300;
+/** The most ticks one axis gets, whatever the range and step. */
+const MAX_TICKS = 100;
+
 /**
  * Round axis ticks (0, 250, 500…) covering min..max, about `count` steps
  * apart. `steps` are the multiples of a power of ten a step may be.
  */
 export function niceTicks(min: number, max: number, count = 4, steps: readonly number[] = PAGE_STEPS) {
+    // Nonfinite input has no axis; clamp extremes so no intermediate overflows.
+    if (!Number.isFinite(min) || !Number.isFinite(max)) {
+        return [0, 1];
+    }
+    min = Math.max(-EXTREME, Math.min(EXTREME, min));
+    max = Math.max(-EXTREME, Math.min(EXTREME, max));
+    if (min > max) {
+        [min, max] = [max, min];
+    }
     if (min === max) {
         if (min === 0) {
             max = 1;
@@ -29,9 +43,14 @@ export function niceTicks(min: number, max: number, count = 4, steps: readonly n
     const step = stepFor(norm, steps) * magnitude;
     const lo = Math.floor(min / step) * step;
     const hi = Math.ceil(max / step) * step;
+    if (!Number.isFinite(step) || step <= 0 || !Number.isFinite(lo) || !Number.isFinite(hi)) {
+        return [0, 1];
+    }
+    // By index and bounded: a float step can be too small to advance a large lo.
+    const n = Math.min(Math.round((hi - lo) / step), MAX_TICKS);
     const ticks: number[] = [];
-    for (let v = lo; v <= hi + step / 2; v += step) {
-        ticks.push(Math.round(v / step) * step);
+    for (let i = 0; i <= n; i++) {
+        ticks.push(Math.round(lo / step + i) * step);
     }
     return ticks;
 }
