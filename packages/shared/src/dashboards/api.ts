@@ -210,6 +210,8 @@ export interface DashboardVersion {
     savedAt: number;
     savedBy: string;
     via?: DashboardVia;
+    /** Set on the version a person's publish of a draft made; its definition is the one published. */
+    event?: 'published';
 }
 export interface DashboardVersionsResponse {
     schema: typeof DASHBOARDS_SCHEMA;

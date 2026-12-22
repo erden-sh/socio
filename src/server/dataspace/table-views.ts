@@ -120,7 +120,7 @@ import {
     type DataWriter,
 } from './contract.js';
 import type { StoredDraft, StoredView, ViewRepository } from './domain/repositories.js';
-import { checkSpec, specFields } from './query-spec/check.js';
+import { checkSpec, nestingDepth, specFields } from './query-spec/check.js';
 import { compileSpec, type AfterValue, type SqlParam } from './query-spec/compile.js';
 import type { CellEdit, CellEditOutcome, RowCreate, RowCreateOutcome, RowRef, StoredRow } from './row-edits.js';
 import { identifier } from './sql.js';
@@ -238,6 +238,26 @@ const invalid = (problems: SpecProblem[]): ViewRefusal =>
         code: VIEW_WRITE_CODES.invalid,
         problems: problems.map((p) => ({ path: p.path, message: p.message })),
     } satisfies InvalidWrite);
+
+/**
+ * The deepest a request's JSON may nest before a view's recursive schemas
+ * read it. A valid definition is far shallower (a filter group nests at most
+ * `QUERY_SPEC_LIMITS.filterDepth` levels, inside the request and definition).
+ */
+const VIEW_MAX_NESTING = 64;
+
+/**
+ * Refuses a body nested too deeply, counted without recursion, before any
+ * recursive schema reads it: a deep filter would overflow the stack instead
+ * of answering a coded 400.
+ */
+function refuseTooDeep(raw: unknown, path = '$'): void {
+    if (nestingDepth(raw, VIEW_MAX_NESTING) > VIEW_MAX_NESTING) {
+        throw invalid([
+            { path, message: `This is nested too deeply: at most ${VIEW_MAX_NESTING} levels of objects and lists.` },
+        ]);
+    }
+}
 
 /** Zod's issues as problems with JSON paths, under `prefix` (`$.definition`). */
 const issues = (error: { issues: ReadonlyArray<{ path: PropertyKey[]; message: string }> }): SpecProblem[] =>
@@ -1246,6 +1266,7 @@ export class TableViews {
     ): ViewDraftSaved {
         const writer = writerOf(who);
         const userId = writer.userId;
+        refuseTooDeep(raw);
         const parsed = viewDraftRequest.safeParse(raw);
         if (!parsed.success) {
             throw invalid(issues(parsed.error));
@@ -1312,6 +1333,7 @@ export class TableViews {
     create(who: string | DataWriter, datasetId: string, table: string, raw: unknown): ViewSaved {
         const writer = writerOf(who);
         const userId = writer.userId;
+        refuseTooDeep(raw);
         const parsed = viewCreateRequest.safeParse(raw);
         if (!parsed.success) {
             throw invalid(issues(parsed.error));
@@ -1414,6 +1436,7 @@ export class TableViews {
         if (viewId === DEFAULT_VIEW_ID) {
             throw invalid([{ path: '$', message: 'The default view isn’t saved: save it as a new view.' }]);
         }
+        refuseTooDeep(raw);
         const parsed = viewSaveRequest.safeParse(raw);
         if (!parsed.success) {
             throw invalid(issues(parsed.error));
@@ -1573,6 +1596,7 @@ export class TableViews {
         if (typeof input.layout === 'string' && !SERVED_LAYOUTS.includes(input.layout)) {
             throw layoutUnsupported(input.layout);
         }
+        refuseTooDeep(input, '$.definition');
         const shape = viewDefinition.safeParse(input);
         if (!shape.success) {
             throw invalid(under('$.definition', issues(shape.error)));

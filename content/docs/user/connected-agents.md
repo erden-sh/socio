@@ -17,6 +17,10 @@ Under **Account → Connected agents**, inspect your grants and disconnect those
 
 The inbound MCP tools `list_docs`, `read_docs` and `search_docs` require the separate `docs:read` scope. Ask the client to request that scope and approve the new consent; reconnect or authorize again as needed. Existing issue/page grants are not silently extended. Help tools apply your current role, so a member's agent sees user help, not administrative or operator articles. Public Markdown and `/llms.txt` exports remain available without an MCP grant; they contain public documentation, not private workspace content.
 
+## Let a connected agent read your data
+
+The `data:read` permission lets an agent list the datasets you can read, run queries over them and read your dashboards. `dashboards:write` lets it make draft dashboards and views for you. It never publishes or shares anything: what it makes is a draft only you see until you publish it or save it for everyone. It reads only what you can read. Both need the **Dashboards** feature to be on for you. The agent's tools are described in [Data and dashboards for agents](/docs/data-for-agents); an agent with `docs:read` can read that article itself.
+
 ## Extension tools
 
 An extension your admin installed can add tools, such as the social planner's `list_planned_posts`. Each extension asks for its own permissions on the consent screen (**Read data in the Social strategy extension**, **Add and change data in the Social strategy extension**). Approve them only for the extensions you want the agent to use. A connection approved before the extension was installed does not have them, and the older general extension permissions do not cover new extensions: authorize again. The tools appear only while you can use the extension, and they act with your permissions on it.
