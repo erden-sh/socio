@@ -19,6 +19,7 @@ import { lookupBatches, planReconcile } from '@socio/shared/dataset-views/sync';
 
 import type { StoredViewPages, ViewPages, ViewPagesDrop, ViewPagesMark } from './view-pages';
 import { type TableRef, type ViewSource, ViewSourceError, viewUrls } from './view-source';
+import { stampRetryDelayMs, stampWaitOf } from './view-stamps';
 
 // One dataset view as a screen reads it (CB-469 step 8): its table's list, its
 // definition (with the person's draft) and its rows, page by page, through a
@@ -123,7 +124,20 @@ export interface ViewReaderOptions {
     readonly request: (view: ViewDefinition, layout: ViewLayout) => ViewRowsRequest;
     readonly now?: () => number;
     readonly onError?: (error: unknown) => void;
+    /** The timers the read again of a view whose stamps are being prepared waits on (the global ones by default). */
+    readonly timers?: ReaderTimers;
 }
+
+/** `setTimeout` and `clearTimeout`, handed in so tests drive the waits. */
+export interface ReaderTimers {
+    set(run: () => void, ms: number): unknown;
+    clear(handle: unknown): void;
+}
+
+const GLOBAL_TIMERS: ReaderTimers = {
+    set: (run, ms) => setTimeout(run, ms),
+    clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+};
 
 export interface ViewReader {
     state(): ViewReadState;
@@ -396,6 +410,14 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
     let mark: ViewPagesMark | null = pages?.mark() ?? null;
     const now = options.now ?? Date.now;
     const onError = options.onError ?? (() => {});
+    const timers = options.timers ?? GLOBAL_TIMERS;
+    /**
+     * The read again a `preparing` refusal waits for (the dataset's stamps being built after an
+     * upgrade), and how many came before it in a row: each waits longer, unless the server said how
+     * long (`Retry-After`). Any other read, and `close`, cancels it.
+     */
+    let stampRetry: unknown = null;
+    let stampAttempts = 0;
     let state: ViewReadState = { ...INITIAL, viewId: options.viewId };
     let request: ViewRowsRequest | null = null;
     let listTag: string | null = null;
@@ -436,8 +458,16 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
         return true;
     }
 
+    function cancelStampRetry() {
+        if (stampRetry !== null) {
+            timers.clear(stampRetry);
+            stampRetry = null;
+        }
+    }
+
     /** A new run: what an earlier one reads is dropped, and drops count from here. */
     function begin() {
+        cancelStampRetry();
         mark = pages?.mark() ?? null;
         columnRun++;
         return ++run;
@@ -722,6 +752,20 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
             set({ from: 'stored', storedAt: liveAt ?? now() });
         }
         set({ opening: false, error: failed });
+        // The dataset's stamps are being prepared: read again by itself, as the web does, until it
+        // answers otherwise. Lack of disk space (`no-space`) waits for the person's pull.
+        if (stampWaitOf(failed)?.state === 'preparing' && !closed) {
+            const delay = stampRetryDelayMs(stampAttempts, failed.retryAfterSeconds);
+            stampAttempts++;
+            stampRetry = timers.set(() => {
+                stampRetry = null;
+                if (!closed && mine === run) {
+                    void openRun(true);
+                }
+            }, delay);
+        } else {
+            stampAttempts = 0;
+        }
     }
 
     /** The list, the definition and the first page, fresh from the server, shown together. */
@@ -763,6 +807,7 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
 
     async function reload() {
         const mine = begin();
+        stampAttempts = 0;
         set({ opening: true, more: 'idle', error: null, ...NO_COLUMN });
         await settle(mine, () => readFresh(mine));
     }
@@ -776,6 +821,7 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
         if (closed || (drop.why === 'view' && drop.viewId !== state.viewId)) {
             return;
         }
+        cancelStampRetry();
         run++;
         columnRun++;
         request = null;
@@ -808,52 +854,61 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
         return sameJson(copy.request.range ?? null, wanted.range ?? null);
     }
 
+    /**
+     * The stored copy, then the server. `retrying` is the read again of a view whose stamps are
+     * being prepared: what shows stays up, its refusal with it, until the answer replaces it.
+     */
+    async function openRun(retrying: boolean) {
+        const mine = begin();
+        if (!retrying) {
+            stampAttempts = 0;
+        }
+        set({ opening: true, more: 'idle', ...(retrying ? {} : { error: null }), ...NO_COLUMN });
+        let stored: StoredViewPages | null = null;
+        try {
+            if (pages !== null) {
+                let viewId = state.viewId;
+                let storedList = null;
+                if (viewId === null) {
+                    storedList = await pages.readList(ref);
+                    viewId = storedList?.list.lastUsedViewId ?? null;
+                }
+                const copy = viewId === null ? null : await pages.read(ref, viewId);
+                if (mine !== run) {
+                    return;
+                }
+                if (copy !== null && viewId !== null && copy.timeZone === timeZone && sameSpan(copy)) {
+                    stored = copy;
+                    seed(copy, viewId);
+                    listTag = copy.listTag;
+                    definitionTag = copy.definitionTag;
+                    request = copy.request;
+                    set({
+                        viewId,
+                        list: copy.list,
+                        definition: copy.definition,
+                        page: copy.page,
+                        from: 'stored',
+                        storedAt: copy.storedAt,
+                    });
+                } else if (storedList !== null) {
+                    set({ list: storedList.list });
+                }
+            }
+        } catch (error) {
+            // A copy that can't be read is no copy: the server's answer comes next.
+            onError(error);
+        }
+        await settle(mine, () => readLive(mine, stored));
+    }
+
     const reader: ViewReader = {
         state: () => state,
         subscribe(listener) {
             listeners.add(listener);
             return () => listeners.delete(listener);
         },
-        async open() {
-            const mine = begin();
-            set({ opening: true, more: 'idle', error: null, ...NO_COLUMN });
-            let stored: StoredViewPages | null = null;
-            try {
-                if (pages !== null) {
-                    let viewId = state.viewId;
-                    let storedList = null;
-                    if (viewId === null) {
-                        storedList = await pages.readList(ref);
-                        viewId = storedList?.list.lastUsedViewId ?? null;
-                    }
-                    const copy = viewId === null ? null : await pages.read(ref, viewId);
-                    if (mine !== run) {
-                        return;
-                    }
-                    if (copy !== null && viewId !== null && copy.timeZone === timeZone && sameSpan(copy)) {
-                        stored = copy;
-                        seed(copy, viewId);
-                        listTag = copy.listTag;
-                        definitionTag = copy.definitionTag;
-                        request = copy.request;
-                        set({
-                            viewId,
-                            list: copy.list,
-                            definition: copy.definition,
-                            page: copy.page,
-                            from: 'stored',
-                            storedAt: copy.storedAt,
-                        });
-                    } else if (storedList !== null) {
-                        set({ list: storedList.list });
-                    }
-                }
-            } catch (error) {
-                // A copy that can't be read is no copy: the server's answer comes next.
-                onError(error);
-            }
-            await settle(mine, () => readLive(mine, stored));
-        },
+        open: () => openRun(false),
         reload,
         async more() {
             const { page, viewId, more, opening } = state;
@@ -1000,6 +1055,7 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
         },
         close() {
             closed = true;
+            cancelStampRetry();
             run++;
             unwatch();
             listeners.clear();

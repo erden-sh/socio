@@ -974,6 +974,14 @@ fake server and a real `cache.db` (`node:sqlite`):
   so does the server's 409 `cursor_stale` on a reconcile's later index page.
   A written row (a cell edit, Take theirs) shows at once, then the view is read again as a pull does
   (`ViewReader.written`): whether it still matches the filter, its place and the totals are the server's.
+  A read refused while the server builds the dataset's row stamps after an upgrade (503
+  `dataspace.stamps_preparing` with `done`, `total` and `percent`, or `dataspace.stamps_not_ready`)
+  is `preparing`: the screen says `dataspace.views:preparing` with the percent (0 when none came, as
+  the web) and the reader reads again by itself (`view-stamps.ts`: the server's `Retry-After`, else
+  2 s doubling to 30 s), keeping the refusal up meanwhile, until it answers otherwise, a pull or
+  another read starts over, or the screen closes the reader. `dataspace.stamps_no_space` is
+  `no-space`: `errors.dataspace:stamps_no_space`, never read again by itself (a pull may succeed
+  once an admin frees space). `tests/sync/view-stamps.test.ts`.
   A deleted view (`dataspace.view_not_found`) drops its copy; a dataset the person no longer reads (a
   403, or another coded 404 such as `dataspace.dataset_not_found`) drops every view and list of it and
   shows none, on a later page as on the first, with its record. A Space the person lost drops every
