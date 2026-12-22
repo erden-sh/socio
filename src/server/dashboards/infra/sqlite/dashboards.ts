@@ -128,14 +128,32 @@ export class SqliteDashboards implements DashboardRepository {
         });
     }
 
-    publish(id: string, by: string, at: number) {
+    publish(id: string, by: string, at: number, baseVersion: number) {
         return this.write('publish dashboard', async () => {
+            const version = baseVersion + 1;
             const { changes } = await this.db
                 .update(d)
-                .set({ status: 'published', publishedAt: at, updatedAt: at, updatedBy: by, updatedVia: null })
-                .where(and(live(id), eq(d.status, 'draft')))
+                .set({ status: 'published', publishedAt: at, updatedAt: at, updatedBy: by, updatedVia: null, version })
+                .where(and(live(id), eq(d.status, 'draft'), eq(d.version, baseVersion)))
                 .run();
-            return Number(changes) > 0;
+            if (Number(changes) === 0) {
+                return false;
+            }
+            const row = await this.db.select().from(d).where(eq(d.id, id)).get();
+            await this.db
+                .insert(dashboardVersions)
+                .values({
+                    dashboardId: id,
+                    version,
+                    title: row!.title,
+                    definition: row!.definition,
+                    savedBy: by,
+                    savedAt: at,
+                    savedVia: null,
+                    savedEvent: 'published',
+                })
+                .run();
+            return true;
         });
     }
 
@@ -154,14 +172,19 @@ export class SqliteDashboards implements DashboardRepository {
                 savedAt: dashboardVersions.savedAt,
                 savedBy: dashboardVersions.savedBy,
                 savedVia: dashboardVersions.savedVia,
+                savedEvent: dashboardVersions.savedEvent,
             })
             .from(dashboardVersions)
             .where(eq(dashboardVersions.dashboardId, id))
             .orderBy(desc(dashboardVersions.version))
             .all();
-        return rows.map(({ savedVia, ...row }) => {
+        return rows.map(({ savedVia, savedEvent, ...row }) => {
             const via = viaOf(savedVia);
-            return via ? { ...row, via } : row;
+            return {
+                ...row,
+                ...(via ? { via } : {}),
+                ...(savedEvent === 'published' ? { event: 'published' as const } : {}),
+            };
         });
     }
 
