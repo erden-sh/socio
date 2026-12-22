@@ -504,16 +504,32 @@ describe('i18n-import.yml target', () => {
             );
         });
 
-        it("refuses a staging URL that is production's", () => {
-            const result = run({
+        it("refuses a staging URL on production's host, however it is written", () => {
+            for (const url of [
+                `${production}/`,
+                'https://TRANSLATE.example.org',
+                'https://translate.example.org:443',
+                'https://translate.example.org.',
+                'https://translate.example.org/staging',
+            ]) {
+                const result = run({
+                    TARGET: 'staging',
+                    BASE_URL: url,
+                    PRODUCTION_BASE_URL: production,
+                    HAS_CREDENTIALS: 'true',
+                });
+                expect(result.status, url).toBe(1);
+                expect(result.log, url).toContain("TRANSLATE_STAGING_BASE_URL is on production's host");
+                expect(result.outputs, url).toEqual({});
+            }
+            // Another port on the same name is another server.
+            const port = run({
                 TARGET: 'staging',
-                BASE_URL: `${production}/`,
+                BASE_URL: 'https://translate.example.org:8443',
                 PRODUCTION_BASE_URL: production,
                 HAS_CREDENTIALS: 'true',
             });
-            expect(result.status).toBe(1);
-            expect(result.log).toContain("TRANSLATE_STAGING_BASE_URL is production's TRANSLATE_BASE_URL");
-            expect(result.outputs).toEqual({});
+            expect(port.status).toBe(0);
         });
 
         it('refuses an unknown target or a URL that is not https', () => {

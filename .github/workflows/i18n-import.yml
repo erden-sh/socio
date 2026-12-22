@@ -119,10 +119,6 @@ jobs:
               echo "Import into **staging** not sent: its configuration is missing (see the log)." >> "$GITHUB_STEP_SUMMARY"
               exit 1
             fi
-            if [ "${BASE_URL%/}" = "${PRODUCTION_BASE_URL%/}" ]; then
-              echo "::error::TRANSLATE_STAGING_BASE_URL is production's TRANSLATE_BASE_URL; a rehearsal must go to the staging app."
-              exit 1
-            fi
           elif [ -z "$BASE_URL" ]; then
             echo "::notice::TRANSLATE_BASE_URL is not set, so there is no translation app to import into (a fork?). Nothing to do."
             echo "enabled=false" >> "$GITHUB_OUTPUT"
@@ -132,8 +128,24 @@ jobs:
             echo "::error::$url_name must be an https:// URL."
             exit 1
           fi
-          # The last import is remembered per translation app (by its URL): staging and production
-          # each skip only what they were sent, and a URL pointed at another app sends it its first.
+          if [ "$TARGET" = staging ]; then
+            # The host as a server sees it: case, a trailing dot and the default port don't make
+            # another app. A rehearsal never goes to production's host, whatever the path.
+            host() {
+              local authority="${1#https://}"
+              authority="${authority%%/*}"
+              authority="${authority,,}"
+              authority="${authority%:443}"
+              printf '%s' "${authority%.}"
+            }
+            if [ -n "$PRODUCTION_BASE_URL" ] && [ "$(host "$BASE_URL")" = "$(host "$PRODUCTION_BASE_URL")" ]; then
+              echo "::error::TRANSLATE_STAGING_BASE_URL is on production's host (TRANSLATE_BASE_URL); a rehearsal must go to the staging app."
+              exit 1
+            fi
+          fi
+          # The last import is remembered per translation app (by its URL, as written, so
+          # production's entry stays the one it has today): staging and production each skip only
+          # what they were sent, and a URL pointed at another app sends it its first.
           {
             echo "base_url=$BASE_URL"
             echo "target=$(printf '%s' "${BASE_URL%/}" | sha256sum | cut -c1-16)"
