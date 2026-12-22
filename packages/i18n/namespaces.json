@@ -197,7 +197,7 @@
     },
     "dashboards": {
         "label": "Dashboards · Pages and editor",
-        "where": "The Dashboards section: the list of dashboards, a dashboard's page with its row of settings (period, basis …) above the blocks, and the editor where advanced users write a dashboard's definition as JSON."
+        "where": "The Dashboards section: the list of dashboards, a dashboard's page with its row of settings (period, basis …) above the blocks, and the editor where advanced users write a dashboard's definition as JSON. The phone app says some too: a period setting's Dates and Last, with its count and unit."
     },
     "dataspace": {
         "label": "Data · Shared words",
@@ -225,7 +225,7 @@
     },
     "dataspace.views": {
         "label": "Data · Table views",
-        "where": "On a dataset's page, opened from its item in a Space: the tabs of a table's saved views, its rows, the Filter, Sort, Group and Fields editors, the bar after changing a view, Save as new view, and the dialog when someone saved the view first."
+        "where": "On a dataset's page, opened from its item in a Space: the tabs of a table's saved views, its rows, the Filter, Sort, Group and Fields editors, the bar after changing a view, Save as new view, and the dialog when someone saved the view first. The phone app says some too."
     },
     "docs": {
         "label": "Help center · Frame and not found",
@@ -317,7 +317,7 @@
     },
     "errors.dataspace": {
         "label": "Errors · Data",
-        "where": "Error messages on the Data pages: datasets, tables, fields, rows, views, imports, shared areas and retention, and what socios and apps do with them."
+        "where": "Error messages on the Data pages: datasets, tables, fields, rows, views, imports, shared areas and retention, and what socios and apps do with them. The phone app says some too, such as a dataset that can't be prepared for views for lack of disk space."
     },
     "errors.docs": {
         "label": "Errors · Help center",
@@ -702,6 +702,10 @@
     "plugins.catalog": {
         "label": "Extensions · Extensions page",
         "where": "The admin-only Extensions page: the catalog of extensions to install, one list with its search, an extension's details with its permissions and Install or Manage, and the Installed tab listing what is installed."
+    },
+    "plugins.config": {
+        "label": "Extensions · Setting checks",
+        "where": "The error under one of an extension's settings on its admin page when a value doesn't fit, such as a missing required value or a number out of range. The same words follow a setting's name when a save is refused, and in the Extensions page's warning when a setting's default doesn't fit."
     },
     "plugins.dialogs": {
         "label": "Extensions · Update and uninstall dialogs",

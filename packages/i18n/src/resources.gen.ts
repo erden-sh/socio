@@ -714,6 +714,7 @@ export interface EnglishResources {
         chart: {
             partial: '* {{label}} is still in progress';
             unverified: '{{labels, list}}: includes figures that aren’t checked yet';
+            undrawable: 'These values are too large to draw as a chart.';
             summary_one: '{{title}}: {{series, list}} by {{x}}, {{count, number}} point';
             summary_other: '{{title}}: {{series, list}} by {{x}}, {{count, number}} points';
         };
@@ -3962,6 +3963,17 @@ export interface EnglishResources {
             'last-year_one': 'the last year';
             'last-year_other': 'the last {{count, number}} years';
             between: '{{from}} to {{to}}';
+        };
+        ask: {
+            subtitle: 'A socio builds the dashboard as a draft only you see.';
+            dataset: 'Dataset';
+            'no-dataset': 'None';
+            request: 'Request';
+            socio: 'Socio';
+            prompt: 'Build me a dashboard: ';
+            'prompt-dataset': 'Build me a dashboard of {{dataset}}: ';
+            submit: 'Ask a socio';
+            advanced: 'Advanced: write the definition';
         };
         editor: {
             'title-new': 'New dashboard';
@@ -10605,7 +10617,39 @@ export interface EnglishResources {
             entry: 'Entry {{entry}} of {{catalog}}';
             'needs-socio': '{{name}} needs Socio {{version}} or later. Update Socio to offer it.';
             invalid: '{{name}} can’t be read by this version of Socio: {{reason}}';
+            'invalid-setting': '{{name}} can’t be read by this version of Socio: setting {{key}}: {{problem}}';
         };
+        'setting-problem': {
+            'description-not-string': 'description must be a string.';
+            'default-not-string': 'default must be a string (every value is stored as one).';
+            'type-unknown': 'type must be one of {{types}}.';
+            'required-not-boolean': 'required must be true or false.';
+            'options-invalid': 'an enum lists its options: 1 to 100 distinct, non-empty strings.';
+            'options-not-enum': 'options is for an enum only.';
+            'bound-not-numeric': '{{bound}} is for a number or an integer only.';
+            'bound-not-number': '{{bound}} must be a number.';
+            'min-above-max': 'min is above max.';
+            'default-from-unknown': 'defaultFrom must be one of {{origins}}.';
+            'default-from-not-url': 'defaultFrom is for a url only.';
+            'pattern-not-string': 'pattern is for a string only.';
+            'pattern-too-long': 'pattern must be a regular expression of at most {{max}} characters.';
+            'pattern-invalid': 'pattern is not a valid regular expression.';
+            'default-does-not-fit': 'default does not fit: {{problem}}';
+        };
+    };
+    'plugins.config': {
+        'too-long': 'Use at most {{max}} characters.';
+        required: 'This setting is required.';
+        'not-boolean': 'Use true or false.';
+        'not-number': 'Enter a number.';
+        'not-integer': 'Enter a whole number.';
+        'out-of-range': 'Use a number from {{min}} to {{max}}.';
+        'below-min': 'Use {{min}} or more.';
+        'above-max': 'Use {{max}} or less.';
+        'not-a-choice': 'Choose one of: {{options}}.';
+        'not-cron': 'Enter a cron expression, such as 0 9 * * 1-5 (minute hour day month weekday).';
+        'not-url': 'Enter a full http or https address, such as https://example.com.';
+        'no-match': 'This value doesn’t have the expected format.';
     };
     'plugins.dialogs': {
         update: {
@@ -12710,6 +12754,10 @@ export interface EnglishResources {
             goesTo: 'Goes to {{targets, list}}.';
             nowhere: 'It reaches nowhere yet.';
             telegramSettings: 'Telegram settings';
+        };
+        channelName: {
+            push: 'Push notifications';
+            telegram: 'Telegram';
         };
         content: {
             message: 'Show the message';

@@ -53,6 +53,24 @@ const CONTENT_CHOICES = [
     },
 ] as const satisfies readonly { value: NotificationContent; label: string; note: string }[];
 
+/**
+ * The channels this client has words for, by channel id: their names in the
+ * reader's language. A channel a newer server adds (a module's own) keeps the
+ * name the server gives it until it has words here.
+ */
+const CHANNEL_NAMES = {
+    push: 'settings.notifications:channelName.push',
+    telegram: 'settings.notifications:channelName.telegram',
+} as const;
+const knownChannel = (id: string): id is keyof typeof CHANNEL_NAMES => Object.hasOwn(CHANNEL_NAMES, id);
+
+/** A channel's name: this client's words for a channel it knows, else the server's label. */
+function useChannelName() {
+    const { t } = useTranslation(['settings.notifications']);
+    return (channel: Pick<NotificationChannelView, 'id' | 'label'>) =>
+        knownChannel(channel.id) ? t(CHANNEL_NAMES[channel.id]) : channel.label;
+}
+
 /** Where push can't be turned on here, and why; `ready` where it can. */
 export type PushSupport = 'ready' | 'ios' | 'unsupported' | 'denied';
 
@@ -187,6 +205,7 @@ async function subscribeHere(pushKey: string, refusals: { denied: string; notAll
  */
 export function NotificationsSection({ telegram }: { telegram: boolean }) {
     const { t } = useTranslation(['settings.notifications']);
+    const channelName = useChannelName();
     const { workspace, mutate } = useShell();
     const errorText = useErrorText(['notifications']);
     const [answer, setAnswer] = useState<ChannelsAnswer>();
@@ -302,7 +321,10 @@ export function NotificationsSection({ telegram }: { telegram: boolean }) {
         setTested(undefined);
         try {
             const result = await api<TestAnswer>('/notifications/test', 'POST', {});
-            const label = (id: string) => answer?.channels.find((item) => item.id === id)?.label ?? id;
+            const label = (id: string) => {
+                const channel = answer?.channels.find((item) => item.id === id);
+                return channelName(channel ?? { id, label: id });
+            };
             const reached = result.channels.filter((report) => report.sent || report.failed);
             // "Push notifications (2 sent)", "Telegram (1 sent, 1 failed)".
             const line = (report: TestAnswer['channels'][number]) =>
@@ -362,13 +384,15 @@ export function NotificationsSection({ telegram }: { telegram: boolean }) {
                 <SettingsCard key={channel.id}>
                     <section className="grid gap-3" data-slot="notification-channel" data-channel={channel.id}>
                         <div className="flex items-center gap-3">
-                            <h3 className="font-medium">{channel.label}</h3>
+                            <h3 className="font-medium">{channelName(channel)}</h3>
                             <label className="ml-auto flex items-center gap-2 text-muted-foreground">
                                 {channel.enabled
                                     ? t('settings.notifications:channel.on')
                                     : t('settings.notifications:channel.off')}
                                 <Switch
-                                    aria-label={t('settings.notifications:channel.switch', { channel: channel.label })}
+                                    aria-label={t('settings.notifications:channel.switch', {
+                                        channel: channelName(channel),
+                                    })}
                                     checked={channel.enabled}
                                     disabled={!!busy}
                                     onCheckedChange={(enabled) => void save(channel.id, { enabled })}

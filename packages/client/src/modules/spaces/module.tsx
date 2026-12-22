@@ -10,14 +10,20 @@ import { api } from '../../lib/api';
 import { useFlag } from '../../shell/flags';
 import { searchWords } from '../derive';
 import { spacePath } from '../pages/page-navigation';
-import type { ClientModule, PaletteCommand } from '../types';
+import type { ClientModule, ModuleContext, PaletteCommand } from '../types';
 
-import { pageCommands, pageHitCommands } from './page-commands';
+import { pageCommands, pageHitCommands, type PageWords } from './page-commands';
 import { PageReviewRenderer } from './PageReviewRenderer';
 
 import { NavPrivate, NavSpace } from '@/components/nav-spaces';
 import { useSidebarNav } from '@/components/sidebar-nav';
 import { SidebarGroup, SidebarGroupAction, SidebarGroupLabel, SidebarMenu } from '@/components/ui/sidebar';
+
+/** A palette page entry's words; spaces.nav is in on every page (the sidebar's), so its fallback name is too. */
+const pageWords = (context: ModuleContext): PageWords => ({
+    keywords: searchWords(context, 'modules.details:keywords.page'),
+    untitled: context.t('spaces.nav:untitled-page'),
+});
 
 /** The sidebar's Spaces, each with its page tree. */
 function SpacesGroup() {
@@ -80,7 +86,7 @@ export const spacesModule: ClientModule = {
         pageCommands(
             context.workspace.spaces,
             await api<PageTitle[]>('/pages/titles', 'GET', undefined, signal),
-            searchWords(context, 'modules.details:keywords.page'),
+            pageWords(context),
         ),
     // Pages by their text, from the server, as the user types.
     search: {
@@ -97,7 +103,7 @@ export const spacesModule: ClientModule = {
                     undefined,
                     signal,
                 ),
-                searchWords(context, 'modules.details:keywords.page'),
+                pageWords(context),
             ),
     },
 };

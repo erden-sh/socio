@@ -295,6 +295,38 @@ it('sends a test and says where it went, or that no channel is on', async () => 
     expect(host.querySelector('[data-slot="test-result"]')!.textContent).toContain('No channel is on');
 });
 
+it('names the channels it knows in its own words, and any other by the server’s label', async () => {
+    // The server's labels are English: a channel this page knows shows its words for it, so it reads in the
+    // person's language; a channel only a newer server has keeps the server's label.
+    channels = [
+        { ...push([{ id: 'sub1', label: 'Edge on Windows' }]), label: 'Web Push' },
+        { ...telegram(), label: 'Telegram bot' },
+        {
+            id: 'pager',
+            label: 'Pager',
+            enabled: true,
+            content: 'message',
+            targets: [{ id: 't1', label: 'Ada', createdAt: 1 }],
+        },
+    ];
+    testAnswer = {
+        channels: [
+            { channel: 'push', sent: 1, failed: 0 },
+            { channel: 'pager', sent: 1, failed: 0 },
+        ],
+    };
+    await render();
+    expect(card('push').querySelector('h3')!.textContent).toBe('Push notifications');
+    expect(card('push').querySelector('[role="switch"]')!.getAttribute('aria-label')).toBe('Push notifications on');
+    expect(card('telegram').querySelector('h3')!.textContent).toBe('Telegram');
+    expect(card('pager').querySelector('h3')!.textContent).toBe('Pager');
+    expect(card('pager').querySelector('[role="switch"]')!.getAttribute('aria-label')).toBe('Pager on');
+    await click(button('Send a test notification'));
+    expect(host.querySelector('[data-slot="test-result"]')!.textContent).toBe(
+        'Sent to Push notifications (1 sent) and Pager (1 sent).',
+    );
+});
+
 it('removes a device', async () => {
     await render();
     await click(button('Remove Edge on Windows'));

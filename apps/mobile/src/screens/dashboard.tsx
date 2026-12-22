@@ -2,19 +2,21 @@ import type { StaticScreenProps } from '@react-navigation/native';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Pressable, View } from 'react-native';
 
+import type { ParamValue } from '@socio/shared/dashboards/resolve';
 import { MODULE_IDS } from '@socio/shared/modules';
 
 import { useSay } from '../i18n/use-t';
 import { dashboards } from '../i18n/words';
 import { useHasWorkspaceScope, useWorkspaceScope } from '../live';
 import { useNativeBar } from '../navigation/native-bar';
-import { dashboardBlocks, type ParamRow, paramRows, runLine, sourceErrorLine } from '../shell/dashboards';
+import { dashboardBlocks, type ParamRow, paramRows, runLine, sourceErrorLine, windowPick } from '../shell/dashboards';
 import { moduleEntry, moduleTitleLine } from '../shell/modules';
 import { createDashboardReader, type DashboardReader, type DashboardReadState } from '../sync/dashboard-reader';
 import { createLiveDashboardSource } from '../sync/dashboard-source';
 import { AppSymbol, Banner, Button, Screen, Text, usePullToRefresh } from '../ui';
 
 import { DashboardBlock } from './dashboard-blocks';
+import { CustomWindow } from './dashboard-window';
 import { DateField } from './dataset-date-field';
 import { useOpenLink } from './open-link';
 import { useRouteSheet } from './route-sheet';
@@ -226,13 +228,7 @@ function Dashboard({ id, spaceId }: { id: string; spaceId: string | null | undef
 }
 
 /** The settings sheet: each parameter's choices (a check on the one that holds), a date range's two dates. */
-function Settings({
-    rows,
-    choose,
-}: {
-    rows: readonly ParamRow[];
-    choose: (name: string, value: string | [string, string]) => void;
-}) {
+function Settings({ rows, choose }: { rows: readonly ParamRow[]; choose: (name: string, value: ParamValue) => void }) {
     const say = useSay();
     return (
         <View className="gap-5 pb-6">
@@ -280,7 +276,15 @@ function Settings({
                                 testID={`dashboard-param-${row.name}-${option.value}`}
                                 accessibilityRole="radio"
                                 accessibilityState={{ checked: option.checked }}
-                                onPress={() => choose(row.name, option.value)}
+                                onPress={() => {
+                                    // A window the person set stays as set when its entry is tapped again.
+                                    if (!(option.checked && row.kind === 'window' && row.custom)) {
+                                        choose(
+                                            row.name,
+                                            row.kind === 'window' ? windowPick(option.value) : option.value,
+                                        );
+                                    }
+                                }}
                                 className="min-h-11 flex-row items-center gap-3 py-2 active:opacity-70"
                             >
                                 <View className="min-w-0 flex-1">
@@ -294,6 +298,9 @@ function Settings({
                                 {option.checked ? <AppSymbol name="check" color="primary" /> : null}
                             </Pressable>
                         ))}
+                        {row.kind === 'window' && row.custom ? (
+                            <CustomWindow name={row.name} custom={row.custom} choose={choose} />
+                        ) : null}
                     </View>
                 ),
             )}
