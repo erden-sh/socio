@@ -1,13 +1,10 @@
+import type { AppNotice, ServerNoticeWords } from '../notifications/contract.js';
+
 import { ComputerError, serviceFailureOf } from './computer-service.js';
 import type { ComputerRecordsShape, ComputerStartStreak } from './contract.js';
 
 /** A notice to every active admin (`AdminNotices.notifyAdmins`). */
-export interface ComputerAdminNotice {
-    trigger: string;
-    title: string;
-    message: string;
-    path: string;
-}
+export type ComputerAdminNotice = Omit<AppNotice, 'userId'>;
 
 /** What the alerts read at the moment of use. */
 export interface StartFailureAlertDeps {
@@ -53,12 +50,29 @@ export function startFailureCause(error: unknown): string {
 
 const minute = (at: number) => `${new Date(at).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
 
-/** The admins' notice of a socio's computer that keeps failing to start (CB-644). */
+/**
+ * The admins' notice of a socio's computer that keeps failing to start
+ * (CB-644): the English, and the same by key for each admin's language. The
+ * cause is the system's own English, kept as it is.
+ */
 export function startFailureNotice(dotId: string, name: string, streak: ComputerStartStreak): ComputerAdminNotice {
+    const first = minute(streak.firstFailedAt);
+    const count = streak.failures;
+    const tried =
+        count === 1
+            ? `${name}’s computer failed to start at ${first}.`
+            : `${name}’s computer failed to start ${count} times in a row, scheduled or by hand, the first at ${first}.`;
     return {
         trigger: 'computer_start_failures',
         title: `Computers: ${name}’s computer keeps failing to start`,
-        message: `${name}’s computer failed to start${streak.failures === 1 ? '' : ` ${streak.failures} times in a row, scheduled or by hand`}, the first at ${minute(streak.firstFailedAt)}. Cause: ${streak.cause} You won’t hear about it again until it starts.`,
+        message: `${tried} Cause: ${streak.cause} You won’t hear about it again until it starts.`,
+        words: {
+            title: { key: 'notifications:app.computers.startFailures.title', values: { name } },
+            message: {
+                key: 'notifications:app.computers.startFailures.message',
+                values: { name, count, first, cause: streak.cause },
+            },
+        } satisfies ServerNoticeWords,
         path: `/admin/dots/${encodeURIComponent(dotId)}`,
     };
 }

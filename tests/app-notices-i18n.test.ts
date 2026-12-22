@@ -28,6 +28,7 @@ import { observePluginGaps } from '../src/server/backup/plugin-gaps.js';
 import { observeSnapshotNotices } from '../src/server/backup/plugin-snapshots.js';
 import { cloudRevokedNotice } from '../src/server/cloud/service.js';
 import { serverText } from '../src/server/composition/i18n.js';
+import { startFailureNotice } from '../src/server/computers/start-failures.js';
 import { loadI18nCatalog } from '../src/server/i18n/catalog.js';
 import type { ServerKey, ServerT, ServerTextShape } from '../src/server/i18n/contract.js';
 import { createServerText } from '../src/server/i18n/server-text.js';
@@ -150,6 +151,15 @@ function everyNotice(): { label: string; title: string; message: string; words: 
         },
         { label: 'secret flag', ...secretFlagNotice('Ada read its secrets 40 times in the last hour.', 1) },
         { label: 'secret flags', ...secretFlagNotice('Ada read its secrets 40 times in the last hour.', 3) },
+        ...[1, 3].map((failures) => ({
+            label: `computer start failures ${failures}`,
+            ...startFailureNotice('dot-1', NAME, {
+                failures,
+                firstFailedAt: Date.UTC(2026, 10, 7, 6, 0),
+                cause: 'The computer service isn’t available right now.',
+                notify: true,
+            }),
+        })),
         { label: 'cloud', ...cloudRevokedNotice() },
         { label: 'drill', ...drillFailedNotice('The copy has no snapshot.') },
         { label: 'drill, no error', ...drillFailedNotice(undefined) },
@@ -171,7 +181,7 @@ describe('every notice from the app', () => {
     const notices = everyNotice();
 
     it('covers each case its builders write', () => {
-        expect(notices.length).toBe(37);
+        expect(notices.length).toBe(39);
         expect(notices.every((notice) => notice.words)).toBe(true);
     });
 

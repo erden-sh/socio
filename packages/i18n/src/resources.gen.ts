@@ -7757,6 +7757,13 @@ export interface EnglishResources {
                     wont_fix: 'won’t fix';
                 };
             };
+            computers: {
+                startFailures: {
+                    title: 'Computers: {{name}}’s computer keeps failing to start';
+                    message_one: '{{name}}’s computer failed to start at {{first}}. Cause: {{cause}} You won’t hear about it again until it starts.';
+                    message_other: '{{name}}’s computer failed to start {{count}} times in a row, scheduled or by hand, the first at {{first}}. Cause: {{cause}} You won’t hear about it again until it starts.';
+                };
+            };
         };
         test: {
             title: 'Test notification';

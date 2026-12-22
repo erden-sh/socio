@@ -192,6 +192,18 @@ it('tells every admin once after 3 failed starts in a row, scheduled or by hand,
             trigger: 'computer_start_failures',
             title: `Computers: ${f.dot.name}’s computer keeps failing to start`,
             message: `${f.dot.name}’s computer failed to start 3 times in a row, scheduled or by hand, the first at 2026-11-07 06:00 UTC. Cause: ${COMPUTER_IMAGE_MISSING} The computer service said: Computer image openbot-agent-computer:latest is missing., code computer_image_missing (HTTP 503). You won’t hear about it again until it starts.`,
+            words: {
+                title: { key: 'notifications:app.computers.startFailures.title', values: { name: f.dot.name } },
+                message: {
+                    key: 'notifications:app.computers.startFailures.message',
+                    values: {
+                        name: f.dot.name,
+                        count: 3,
+                        first: '2026-11-07 06:00 UTC',
+                        cause: `${COMPUTER_IMAGE_MISSING} The computer service said: Computer image openbot-agent-computer:latest is missing., code computer_image_missing (HTTP 503).`,
+                    },
+                },
+            },
             path: `/admin/dots/${encodeURIComponent(f.dot.id)}`,
         },
     ]);
@@ -333,7 +345,7 @@ it('makes the platform’s service tell the admins through the boot step’s not
     });
     await expect(service.start(dot.id)).rejects.toThrow(COMPUTER_IMAGE_MISSING);
     await vi.waitFor(() => expect(notices).toHaveLength(1));
-    expect(notices[0].message).toMatch(/computer failed to start, the first at /);
+    expect(notices[0].message).toMatch(/computer failed to start at 2026-/);
 });
 
 it('is a limit an admin tunes: 3 by default, COMPUTER_START_FAILURES_ALERT in 1 to 100', () => {
