@@ -209,6 +209,37 @@ it('falls back to en-US for a key the reader’s locale lacks, never a raw key',
     expect(words.account).toBe('Account');
 });
 
+it('says en-US for each key a partial or empty dictionary lacks, with no en-US behind it', () => {
+    // Test fixtures, not translations: an instance holding only some of plugin-ui, or none of it.
+    for (const words of [{ editor: { preview: '[es-419 fixture]' } }, {}]) {
+        const i18n = createReactI18n({
+            locale: 'es-419',
+            resources: { 'es-419': { 'plugin-ui': words } },
+            namespaces: ['plugin-ui'],
+        });
+        const said_ = said(
+            render(
+                <I18nextProvider i18n={i18n}>
+                    <Calendar />
+                </I18nextProvider>,
+            ),
+        );
+        act(() => root?.unmount());
+        root = undefined;
+        expect(said_).toEqual({
+            add: 'Add',
+            empty: 'Nothing scheduled',
+            allDay: 'All day',
+            more: '2 more',
+            previous: 'Previous month',
+            next: 'Next month',
+            account: 'Account',
+            words: 'All|+2|+1,234',
+            preview: 'editor' in words ? '[es-419 fixture]' : 'Preview',
+        });
+    }
+});
+
 it('says the en-US words under an instance without plugin-ui, such as a plugin page’s own', () => {
     // Inline resources and no backend: i18next calls it ready, yet it has none of these words.
     const i18n = createReactI18n({
