@@ -11,7 +11,7 @@ import {
     worstStatus,
 } from '@socio/shared/dashboards/blocks';
 import { revenueByWeek, salesByMonth, salesTiles } from '@socio/shared/dashboards/fixtures';
-import { BLOCK_STEPS, PAGE_STEPS, niceTicks } from '@socio/shared/dashboards/scale';
+import { BLOCK_STEPS, PAGE_STEPS, isPlottableDomain, niceTicks } from '@socio/shared/dashboards/scale';
 
 // The headless half of dashboard blocks (CB-452): figures, changes, chart
 // series and check states from a query's result, the same for every client.
@@ -24,32 +24,45 @@ describe('scale', () => {
         expect(niceTicks(-5_000, 15_000, 4, BLOCK_STEPS)).toEqual([-5_000, 0, 5_000, 10_000, 15_000]);
     });
 
-    it('terminates with a bounded, finite axis on extreme or nonfinite ranges', () => {
-        const cases: [number, number][] = [
+    it('terminates on every input: unplottable domains have no ticks, supported ones are covered', () => {
+        const unsupported: [number, number][] = [
             [0, Number.MAX_VALUE],
             [-Number.MAX_VALUE, Number.MAX_VALUE],
             [Number.MAX_VALUE, Number.MAX_VALUE],
-            [Number.MIN_VALUE, 2 * Number.MIN_VALUE],
-            [0, Number.NaN],
-            [Number.NEGATIVE_INFINITY, 5],
-            [1e17, 1e17 + 16],
-            [10, -10],
             [0, 1e301],
             [-1e301, 0],
-            [-1e305, 3e305],
-            [1e300, 1.5e308],
-            [-Number.MAX_VALUE, -1e307],
+            [-1e308, 1e308],
+            [-4.700000000000002e301, -4.700000000000001e301],
+            [0, Number.NaN],
+            [Number.NEGATIVE_INFINITY, 5],
+            [5, Number.POSITIVE_INFINITY],
         ];
-        for (const [min, max] of cases) {
+        for (const [min, max] of unsupported) {
+            expect(isPlottableDomain(min, max)).toBe(false);
+            for (const steps of [PAGE_STEPS, BLOCK_STEPS]) {
+                expect(niceTicks(min, max, 4, steps)).toEqual([]);
+            }
+        }
+        const supported: [number, number][] = [
+            [0, 1e300],
+            [-1e300, 1e300],
+            [-1e300, -1e299],
+            [1e300, 1e300],
+            [Number.MIN_VALUE, 2 * Number.MIN_VALUE],
+            [1e17, 1e17 + 16],
+            [10, -10],
+            [-4.700000000000002e299, -4.700000000000001e299],
+        ];
+        for (const [min, max] of supported) {
+            expect(isPlottableDomain(min, max)).toBe(true);
             for (const steps of [PAGE_STEPS, BLOCK_STEPS]) {
                 const ticks = niceTicks(min, max, 4, steps);
-                expect(ticks.length).toBeGreaterThan(0);
+                expect(ticks.length).toBeGreaterThan(1);
                 expect(ticks.length).toBeLessThanOrEqual(101);
                 expect(ticks.every(Number.isFinite)).toBe(true);
-                if (Number.isFinite(min) && Number.isFinite(max)) {
-                    expect(ticks[0]).toBeLessThanOrEqual(Math.min(min, max));
-                    expect(ticks[ticks.length - 1]).toBeGreaterThanOrEqual(Math.max(min, max));
-                }
+                expect(ticks[0]).toBeLessThanOrEqual(Math.min(min, max));
+                expect(ticks.at(-1)).toBeGreaterThanOrEqual(Math.max(min, max));
+                expect(Number.isFinite(ticks.at(-1)! - ticks[0]!)).toBe(true);
             }
         }
         expect(niceTicks(10, -10)).toEqual(niceTicks(-10, 10));

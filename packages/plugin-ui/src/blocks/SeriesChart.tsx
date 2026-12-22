@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties
 
 import { useTranslation } from '@socio/i18n/react';
 import type { ChartModel } from '@socio/shared/dashboards/blocks';
-import { BLOCK_STEPS, barPath, niceTicks, PAGE_STEPS } from '@socio/shared/dashboards/scale';
+import { BLOCK_STEPS, barPath, isPlottableDomain, niceTicks, PAGE_STEPS } from '@socio/shared/dashboards/scale';
 import { numberFormat } from '@socio/shared/locale';
 import type { OpsBucket } from '@socio/shared/operations/operations';
 
@@ -206,7 +206,18 @@ export function SeriesChart(props: PointsProps | ModelProps) {
         w: Math.max(40, drawn - margin.left - margin.right),
         h: height - margin.top - margin.bottom,
     };
-    const ticks = niceTicks(Math.min(0, ...extent), Math.max(0, ...extent), 4, block ? BLOCK_STEPS : PAGE_STEPS);
+    const domainMin = Math.min(0, ...extent);
+    const domainMax = Math.max(0, ...extent);
+    if (!isPlottableDomain(domainMin, domainMax)) {
+        return (
+            <div className="series-chart" ref={box} role="img" aria-label={props.label}>
+                <p className="series-chart-too-large" role="status">
+                    {worded ? t('charts:too-large') : ''}
+                </p>
+            </div>
+        );
+    }
+    const ticks = niceTicks(domainMin, domainMax, 4, block ? BLOCK_STEPS : PAGE_STEPS);
     const lo = ticks[0];
     const hi = ticks[ticks.length - 1];
     const sy = (v: number) => margin.top + inner.h - ((v - lo) / (hi - lo || 1)) * inner.h;
