@@ -179,3 +179,18 @@ it('tells New dashboard exactly the datasets the socio lists with its own tools'
     expect(f.dashboards.socioDatasets('bob', f.dot.id).datasets).not.toContain(granted);
     expect(f.dashboards.socioDatasets('alice', 'no-such-socio').datasets).toEqual([]);
 });
+
+it('throws a failed check instead of answering that the socio reaches nothing', async () => {
+    const f = await fixture();
+    // oxlint-disable-next-line typescript/no-explicit-any -- the service's private ports, swapped for this test
+    const specs = (f.dashboards as any).ports.specs as { sources: (reader: unknown) => unknown };
+    const sources = specs.sources;
+    specs.sources = () => {
+        throw Object.assign(new Error('Too many data operations.'), { status: 429, code: 'dataspace.rate_limited' });
+    };
+    try {
+        expect(() => f.dashboards.socioDatasets('alice', f.dot.id)).toThrow('Too many data operations.');
+    } finally {
+        specs.sources = sources;
+    }
+});

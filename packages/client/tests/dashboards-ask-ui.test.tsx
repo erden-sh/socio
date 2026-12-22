@@ -222,7 +222,7 @@ it("tells a person who can't give access that the socio will ask", async () => {
     await pick('dashboard-ask-dataset', 'Acme sales');
     await until(() => !!note(), 'the access note');
     expect(note()!.querySelector('button')).toBeNull();
-    expect(note()!.textContent).toContain('Ask the dataset’s owner or an admin to give Ada access, on the Data page.');
+    expect(note()!.textContent).toContain('Only datasets you own can be given to Ada from here.');
     expect(main().disabled).toBe(false);
 });
 
@@ -234,6 +234,32 @@ it("trusts the server on what a socio reaches, even with no grant of the person'
     await until(() => !!document.querySelector('[data-slot="dashboard-ask-dataset"]'), 'the dataset picker');
     await pick('dashboard-ask-dataset', 'Acme sales');
     await until(() => text().value === 'Build me a dashboard of Acme sales: ', 'the prefilled text');
+    await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+    expect(note()).toBeNull();
+});
+
+it('offers no grant for an older private scratch dataset of the socio', async () => {
+    datasets = [{ id: 'ds-old', name: 'Ada scratch (old)', access: 'owner', scratchForDotId: 'd-ada' }];
+    reach = { 'd-ada': [], 'd-bob': [] };
+    open();
+    await until(() => !!document.querySelector('[data-slot="dashboard-ask-dataset"]'), 'the dataset picker');
+    await pick('dashboard-ask-dataset', 'Ada scratch (old)');
+    await until(() => !!note(), 'the access note');
+    expect(note()!.querySelector('button')).toBeNull();
+    expect(note()!.textContent).toContain('older private scratch dataset of Ada’s');
+});
+
+it("says nothing when the server can't answer what the socio reaches", async () => {
+    reach = { 'd-bob': [] };
+    const fetch = globalThis.fetch;
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) =>
+        String(url).includes('/dashboards/socio-datasets/')
+            ? Response.json({ error: 'Too many data operations.', code: 'dataspace.rate_limited' }, { status: 429 })
+            : fetch(url, init),
+    );
+    open();
+    await until(() => !!document.querySelector('[data-slot="dashboard-ask-dataset"]'), 'the dataset picker');
+    await pick('dashboard-ask-dataset', 'Acme sales');
     await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
     expect(note()).toBeNull();
 });

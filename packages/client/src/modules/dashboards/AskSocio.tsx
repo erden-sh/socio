@@ -79,7 +79,9 @@ export function AskSocio() {
     // Until the server answers, say nothing rather than warn wrongly.
     const known = socio ? reach[socio.id] : undefined;
     const reaches = !dataset || !known || known.includes(dataset.id);
-    const canGive = dataset?.access === 'owner';
+    // An older private scratch dataset of the socio's: it no longer reads it, and it can't be granted.
+    const oldScratch = !!dataset && !!socio && dataset.scratchForDotId === socio.id;
+    const canGive = dataset?.access === 'owner' && !oldScratch;
 
     const give = async () => {
         if (!dataset || !socio) {
@@ -153,7 +155,9 @@ export function AskSocio() {
                             </div>
                         ) : (
                             <p className="text-muted-foreground">
-                                {t('dashboards:ask.ask-owner', { socio: socio.name })}
+                                {oldScratch
+                                    ? t('dashboards:ask.old-scratch', { socio: socio.name })
+                                    : t('dashboards:ask.ask-owner', { socio: socio.name })}
                             </p>
                         )}
                         {failed && <p className="text-destructive">{failed}</p>}

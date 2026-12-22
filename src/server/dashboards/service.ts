@@ -225,14 +225,19 @@ export class Dashboards {
      * socio's own `list_data_sources` lists them (its grants, its company
      * area, its scratch dataset, each only when the person may read it):
      * ids only, for New dashboard's "can't read it yet" note. An unknown
-     * socio reaches none.
+     * socio reaches none; any other failure is thrown, not read as "none".
      */
     socioDatasets(userId: string, dotId: string): { datasets: string[] } {
         try {
             return { datasets: this.ports.specs.sources({ kind: 'dot', userId, dotId }).map(({ id }) => id) };
-        } catch {
+        } catch (error) {
             // A socio that doesn't exist (or no longer does) reaches nothing.
-            return { datasets: [] };
+            // Anything else (a rate limit, a busy data space) is not an
+            // answer about access: it propagates, and the screen says nothing.
+            if ((error as { code?: unknown }).code === 'dataspace.socio_not_found') {
+                return { datasets: [] };
+            }
+            throw error;
         }
     }
 
