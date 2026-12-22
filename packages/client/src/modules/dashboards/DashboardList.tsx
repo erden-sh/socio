@@ -273,7 +273,8 @@ export function DashboardList() {
                             <h2 id="dashboards-recent" className="text-sm font-medium text-muted-foreground">
                                 {t('dashboards:list.recent')}
                             </h2>
-                            <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,13rem),1fr))] gap-3">
+                            {/* On a phone, one row that scrolls sideways, so the full list stays near the top. */}
+                            <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,13rem),1fr))] gap-3 max-[700px]:-mx-4 max-[700px]:flex max-[700px]:snap-x max-[700px]:overflow-x-auto max-[700px]:px-4 max-[700px]:pb-1">
                                 {recent.map((d) => card(d, 'recent'))}
                             </ul>
                         </section>
@@ -347,7 +348,11 @@ function DashboardCard({
     const more = datasets.length - named.length;
     const names = listFormat({ type: 'conjunction' }).format(named);
     return (
-        <li className="flex min-w-0" data-slot="dashboard-card" data-id={dashboard.id}>
+        <li
+            className={cn('flex min-w-0', compact && 'max-[700px]:w-56 max-[700px]:shrink-0 max-[700px]:snap-start')}
+            data-slot="dashboard-card"
+            data-id={dashboard.id}
+        >
             <Link
                 to={`/dashboards/${encodeURIComponent(dashboard.id)}`}
                 className={cn(
