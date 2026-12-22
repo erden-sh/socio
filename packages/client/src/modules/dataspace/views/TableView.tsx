@@ -1424,8 +1424,8 @@ export const TableView = onDemand(
             return <p className="text-sm text-muted-foreground">{t('dataspace.views:loading')}</p>;
         }
         const summary = list.views.find((v) => v.id === viewId);
-        // A connected agent or a socio made the open view (the same mark as its tab's).
-        const createdVia = summary?.createdVia ?? (definition?.view.id === viewId ? definition.createdVia : undefined);
+        // A connected agent or a socio made the open view: from the list, as its tab's mark is.
+        const createdVia = summary?.createdVia;
         const reading = working ? readViewDefinition(working, 'web') : undefined;
         // The open view's field metadata, read with it (a field's settings may have changed since the list).
         const fields = definition?.fields ?? list.fields;
