@@ -691,6 +691,10 @@
         "label": "Chat · Page review card",
         "where": "The card in a conversation where you approve or decline a page a socio drafted; once approved, the draft is saved as a page in the Space. The phone app's page review card and sheet say its titles, hints and Saving… too."
     },
+    "plugin-ui": {
+        "label": "Extensions · Calendar and editor parts",
+        "where": "Words of the calendar and editor parts an extension's page can use (such as the social planner's): the agenda's Add and All day, a month's More and arrows, the account picker, and the editor's Preview heading."
+    },
     "plugins": {
         "label": "Extensions · Shared words",
         "where": "Words the Extensions page and an extension's admin page share: the page title, badges for how an extension opens and runs and whether its storage is backed up, what each permission lets it do, who can use it, and the Open button."
@@ -722,10 +726,6 @@
     "plugins.settings": {
         "label": "Extensions · Extension settings form",
         "where": "The Settings section of an extension's admin page: the settings its maker declares, which save as you change them, with Undo and Redo, each field's default and required hints, and whether the running extension has them yet."
-    },
-    "plugins.ui": {
-        "label": "Extensions · Calendar and editor parts",
-        "where": "Words of the calendar and editor parts an extension's page can use (such as the social planner's): the agenda's Add and All day, a month's More and arrows, the account picker, and the editor's Preview heading."
     },
     "roles": {
         "label": "People · Roles",

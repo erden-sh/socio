@@ -1,12 +1,12 @@
 import { useContext } from 'react';
 
 import { createI18n } from '@socio/i18n/create';
-import ENGLISH from '@socio/i18n/locales/en-US/plugins.ui.json';
+import ENGLISH from '@socio/i18n/locales/en-US/plugin-ui.json';
 import { getI18n, I18nContext, useTranslation } from '@socio/i18n/react';
 import { SOURCE_LOCALE } from '@socio/i18n/registry';
 
 /** The calendar's and the editor's own words. */
-export const PLUGIN_UI_NAMESPACE = 'plugins.ui';
+export const PLUGIN_UI_NAMESPACE = 'plugin-ui';
 
 type PluginUiT = ReturnType<typeof useTranslation<typeof PLUGIN_UI_NAMESPACE>>['t'];
 
@@ -30,7 +30,7 @@ function englishOnly() {
 }
 
 /**
- * `t` for this package's default words (`plugins.ui`). Inside the
+ * `t` for this package's default words (`plugin-ui`). Inside the
  * workspace, under its i18next instance, they are in the reader's
  * language; until the namespace is in (it loads on demand), and in a
  * plugin's frame, which has no instance, they are the en-US source

@@ -10,13 +10,20 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import type { Dictionary } from '@socio/i18n/keys';
 import { pseudoDictionary } from '@socio/i18n/pseudo';
 import { createReactI18n, I18nextProvider } from '@socio/i18n/react';
-import { AgendaList, AvatarChoices, EditorShell, MiniMonth, MonthGrid, type CalendarEvent } from '@socio/plugin-ui';
+import {
+    AgendaList,
+    AvatarChoices,
+    EditorShell,
+    MiniMonth,
+    MonthGrid,
+    usePluginUiText,
+    type CalendarEvent,
+} from '@socio/plugin-ui';
 
-import { usePluginUiText } from '../../plugin-ui/src/text';
 import { plannerTime } from '../src/plugins/planner/dates';
 
 // @socio/plugin-ui's calendar and editor say their own words through
-// `plugins.ui`: in the workspace's language under its i18next instance, in
+// `plugin-ui`: in the workspace's language under its i18next instance, in
 // the en-US source strings (the English they said before) in a plugin's
 // frame, which has none, and a caller's label props still win.
 
@@ -25,7 +32,7 @@ declare global {
 }
 
 const ENGLISH = JSON.parse(
-    readFileSync(join(import.meta.dirname, '../../i18n/locales/en-US/plugins.ui.json'), 'utf8'),
+    readFileSync(join(import.meta.dirname, '../../i18n/locales/en-US/plugin-ui.json'), 'utf8'),
 ) as Dictionary;
 
 let root: Root | undefined;
@@ -151,8 +158,8 @@ it('says the en-US words it said before in a plugin frame, which has no i18next 
 it("says the workspace's language under its instance (en-XA, the pseudo-locale)", () => {
     const i18n = createReactI18n({
         locale: 'en-XA',
-        resources: { 'en-XA': { 'plugins.ui': pseudoDictionary(ENGLISH) } },
-        namespaces: ['plugins.ui'],
+        resources: { 'en-XA': { 'plugin-ui': pseudoDictionary(ENGLISH) } },
+        namespaces: ['plugin-ui'],
     });
     const words = said(
         render(
@@ -182,10 +189,10 @@ it('falls back to en-US for a key the reader’s locale lacks, never a raw key',
     const i18n = createReactI18n({
         locale: 'es-419',
         resources: {
-            'es-419': { 'plugins.ui': { editor: { preview: '[es-419 fixture]' } } },
-            'en-US': { 'plugins.ui': ENGLISH },
+            'es-419': { 'plugin-ui': { editor: { preview: '[es-419 fixture]' } } },
+            'en-US': { 'plugin-ui': ENGLISH },
         },
-        namespaces: ['plugins.ui'],
+        namespaces: ['plugin-ui'],
     });
     const words = said(
         render(
@@ -200,7 +207,7 @@ it('falls back to en-US for a key the reader’s locale lacks, never a raw key',
     expect(words.account).toBe('Account');
 });
 
-it('says the en-US words under an instance without plugins.ui, such as a plugin page’s own', () => {
+it('says the en-US words under an instance without plugin-ui, such as a plugin page’s own', () => {
     // Inline resources and no backend: i18next calls it ready, yet it has none of these words.
     const i18n = createReactI18n({
         locale: 'en-US',

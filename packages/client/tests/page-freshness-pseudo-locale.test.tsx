@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { getI18n } from 'react-i18next';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import { createI18n } from '@socio/i18n';
 import type { Dictionary } from '@socio/i18n/keys';
 import { pseudoDictionary } from '@socio/i18n/pseudo';
 import { setActiveLocale } from '@socio/shared/locale';
@@ -86,4 +87,16 @@ it('says the palette entries’ freshness in en-XA, listed and found by text', a
     expect(listed.map((command) => command.note)).toEqual([edited]);
     const found = await spacesModule.search!.run(context, 'roadmap', { exact: false }, signal);
     expect(found.commands.map((command) => command.note)).toEqual([used]);
+});
+
+it('says the English line, never a key, under a t without spaces.nav', async () => {
+    const english = (ns: string) => JSON.parse(readFileSync(join(locales, `${ns}.json`), 'utf8')) as Dictionary;
+    const bare = createI18n({
+        locale: 'en-US',
+        resources: { 'en-US': { modules: english('modules'), 'modules.details': english('modules.details') } },
+        namespaces: ['modules', 'modules.details'],
+    });
+    const context = { t: bare.getFixedT('en-US'), workspace } as unknown as ModuleContext;
+    const listed = await spacesModule.loadCommands!(context, new AbortController().signal);
+    expect(listed.map((command) => command.note)).toEqual(['Edited 3 days ago']);
 });

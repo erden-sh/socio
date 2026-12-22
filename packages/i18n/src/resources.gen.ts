@@ -10467,6 +10467,27 @@ export interface EnglishResources {
             save: 'Could not save the approved draft.';
         };
     };
+    'plugin-ui': {
+        agenda: {
+            add: 'Add';
+            empty: 'Nothing scheduled';
+            'all-day': 'All day';
+        };
+        month: {
+            more_one: '{{count, number}} more';
+            more_other: '{{count, number}} more';
+            previous: 'Previous month';
+            next: 'Next month';
+        };
+        account: {
+            label: 'Account';
+            all: 'All';
+            extra: '+{{extra, number}}';
+        };
+        editor: {
+            preview: 'Preview';
+        };
+    };
     plugins: {
         title: 'Extensions';
         'crumb-fallback': 'Extension';
@@ -10860,27 +10881,6 @@ export interface EnglishResources {
             'not-a-choice': '{{value}} (not a choice)';
             default: 'Default: <code>{{value}}</code>.';
             required: 'Required.';
-        };
-    };
-    'plugins.ui': {
-        agenda: {
-            add: 'Add';
-            empty: 'Nothing scheduled';
-            'all-day': 'All day';
-        };
-        month: {
-            more_one: '{{count, number}} more';
-            more_other: '{{count, number}} more';
-            previous: 'Previous month';
-            next: 'Next month';
-        };
-        account: {
-            label: 'Account';
-            all: 'All';
-            extra: '+{{extra, number}}';
-        };
-        editor: {
-            preview: 'Preview';
         };
     };
     roles: {

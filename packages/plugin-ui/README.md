@@ -38,14 +38,16 @@ import '@socio/plugin-ui/preview.css';
 The calendar and the editor say a few words of their own (the agenda's
 Add, Nothing scheduled and All day, a month's "3 more" and its arrows,
 the account picker's Account, All and "+2", the editor's Preview). They
-come from the `plugins.ui` namespace of `@socio/i18n`. Under the
+come from the `plugin-ui` namespace of `@socio/i18n`. Under the
 workspace's i18next instance they are in the reader's language. In a
 plugin's frame, which has none, they are the en-US source strings,
-imported from `@socio/i18n/locales/en-US/plugins.ui.json`, so the
+imported from `@socio/i18n/locales/en-US/plugin-ui.json`, so the
 plugin's Vite config also aliases `@socio/i18n/locales` and `@socio/i18n`
 to their source, as `scripts/build-planner-ui.mjs` does. A label prop
 (`addLabel`, `emptyLabel`, `label`) still wins over the default, so a
 plugin can pass its own words in its own language.
+`usePluginUiText()` gives a component of the plugin the same `t` for
+these words.
 
 ## Bridge and theme
 

@@ -4,7 +4,7 @@ import { useTranslation } from '@socio/i18n/react';
 import { MODULE_IDS } from '@socio/shared/modules';
 import type { PageTitle } from '@socio/shared/pages/page-library';
 import { pageReviewTool } from '@socio/shared/pages/page-review';
-import { freshnessWhen, type PageSearchResult } from '@socio/shared/pages/page-search';
+import { freshnessLabel, freshnessWhen, type PageSearchResult } from '@socio/shared/pages/page-search';
 
 import { api } from '../../lib/api';
 import { useFlag } from '../../shell/flags';
@@ -25,7 +25,12 @@ const pageWords = (context: ModuleContext): PageWords => ({
     untitled: context.t('spaces.nav:untitled-page'),
     fresh: (freshness) => {
         const { basis, range, when } = freshnessWhen(freshness);
-        return context.t(`spaces.nav:fresh.${basis}`, { context: range, when });
+        // English (the models' words) if the words were ever missing, never a key.
+        return context.t(`spaces.nav:fresh.${basis}`, {
+            context: range,
+            when,
+            defaultValue: freshnessLabel(freshness),
+        });
     },
 });
 

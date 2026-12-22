@@ -20,6 +20,7 @@ import { pageHierarchy } from '@socio/shared/pages/page-hierarchy';
 import { pageExcerpt, type PageCover, type PageSummary } from '@socio/shared/pages/page-library';
 import {
     foldText,
+    freshnessLabel,
     freshnessWhen,
     PAGE_SEARCH_MAX_LIMIT,
     PAGE_SEARCH_MIN_CHARS,
@@ -97,7 +98,7 @@ export function SpaceLibrary({
     // A match's freshness line, in the reader's language.
     const freshText = (freshness: Freshness) => {
         const { basis, range, when } = freshnessWhen(freshness);
-        return t(`spaces.nav:fresh.${basis}`, { context: range, when });
+        return t(`spaces.nav:fresh.${basis}`, { context: range, when, defaultValue: freshnessLabel(freshness) });
     };
     const user = useContext(CurrentUser);
     const datasets = useFlag('datasets-in-spaces');
