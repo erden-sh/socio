@@ -57,13 +57,14 @@ import { ActionMenu } from './action-menu';
 //   the bytes to the dataset's files; the caller writes the id with a cell
 //   edit or a new row. Add file shows only while `DATASET_FILE_UPLOADS` is on
 //   (off until CB-532).
-// Their words are lines (shell/dataset-pickers.ts) said here; a refusal's words are still
-// dataset-writes.ts's English (`REFUSAL_COPY`), as the dataset view's writes say them.
+// Their words are lines (shell/dataset-pickers.ts) said here, and a refusal's are
+// dataset-writes.ts's lines (`REFUSAL_COPY`), as the dataset view's writes say them.
 
 /** The directory, read the first time a picker needs it. */
 export function usePeople(source: ViewSource, wanted: boolean) {
     const [people, setPeople] = useState<readonly DirectoryPerson[] | null>(null);
-    const [error, setError] = useState<string | null>(null);
+    const [error, setError] = useState<Words | null>(null);
+    const say = useSay();
     useEffect(() => {
         if (!wanted || people !== null) {
             return;
@@ -77,7 +78,7 @@ export function usePeople(source: ViewSource, wanted: boolean) {
             live = false;
         };
     }, [source, wanted, people]);
-    return { people, error };
+    return { people, error: error === null ? null : say(error) };
 }
 
 /** Names for the ids a cell holds that the page's map doesn't (a deactivated person included). */
@@ -212,7 +213,7 @@ async function pickAndUpload(
         const file =
             first.mime.startsWith('image/') && !datasetTakes(first.mime) ? await processPageImage(first) : first;
         if (!datasetTakes(file.mime)) {
-            return { ok: false, message: REFUSAL_COPY.unsupported_file };
+            return { ok: false, message: say(REFUSAL_COPY.unsupported_file) };
         }
         const answer = await source.uploadFile(datasetId, {
             body: new File(fileUrl(file.uri)),
@@ -221,7 +222,7 @@ async function pickAndUpload(
             bytes: file.bytes,
         });
         if (answer.outcome === 'refused') {
-            return { ok: false, message: refusalCopy(answer) };
+            return { ok: false, message: say(refusalCopy(answer)) };
         }
         const { id, ...entry } = answer.uploaded.file;
         return { ok: true, id, file: entry };

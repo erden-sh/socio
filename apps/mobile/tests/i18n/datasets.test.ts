@@ -56,6 +56,18 @@ const VALUES: Record<string, string | number> = {
     rows: '120 rows',
     field: 'Owner',
     query: 'ad',
+    theirs: 'Room A',
+    mine: 'Room B',
+    note: 'Filter set in a newer version',
+    part: 'Sort',
+    left: 'Room is Room A',
+    right: 'Size > 2',
+    width: '240',
+    entry: 'Shown',
+    why: 'Couldn’t reach the server.',
+    at: Date.UTC(2026, 11, 2, 15, 4),
+    total: 140000,
+    limit: 100000,
 };
 
 /** A leaf key as a line: its base, and a count when it is a plural form. */
@@ -168,8 +180,15 @@ const PARTS: readonly { file: string; from: string; to: string }[] = [
     {
         file: 'screens/dataset-view.tsx',
         from: 'read.unavailable !== null && list !== null ? (',
-        to: 'Opening the view…',
+        to: "say(datasets('view.opening'))",
     },
+    // The view's screen, its sheets and the conflict sheet (#345).
+    { file: 'screens/dataset-view.tsx', from: 'function DatasetView(', to: "/** A 400's first problem" },
+    { file: 'screens/dataset-view.tsx', from: 'function PageFooter(', to: '\n}\n' },
+    { file: 'screens/dataset-sheets.tsx', from: 'export function ChoiceRows(', to: '\nexport function OptionPicker(' },
+    { file: 'screens/dataset-sheets.tsx', from: 'export function OptionPicker(', to: '\n}\n' },
+    { file: 'screens/dataset-conflicts.tsx', from: 'export function ViewConflictBody(', to: '\n}\n\nexport' },
+    { file: 'screens/dataset-conflicts.tsx', from: 'export function SaveAsNewBody(', to: '\n}\n' },
 ];
 
 const withoutComments = (code: string) => code.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
@@ -224,7 +243,10 @@ describe('the dataset views’ source', () => {
             // A key chosen by a ternary, datasets(x === 'y' ? 'a' : 'b'), or from a table: in a file that
             // says this namespace, every literal shaped as one of its keys.
             if (/\bdatasets\b/.test(code)) {
-                for (const match of code.matchAll(/'((?:web|rows|board|calendar)\.[a-z-]+)'/g)) {
+                // A literal straight inside another call (`dataspaceViews('conflict.part')`) is that call's.
+                for (const match of code.matchAll(
+                    /(?<!\w\(\s*)'((?:web|rows|board|calendar|view|export|options|record|conflict|save-new|reads|footer|table-note|list|writes)(?:\.[a-z-]+)+)'/g,
+                )) {
                     named.add(match[1]!);
                 }
             }

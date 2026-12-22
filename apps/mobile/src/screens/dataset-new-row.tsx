@@ -13,6 +13,8 @@ import type { ViewDefinition } from '@socio/shared/dataset-views/definition';
 import { formatCell, isChecked } from '@socio/shared/dataset-views/format';
 import { MODULE_IDS } from '@socio/shared/modules';
 
+import { useSay } from '../i18n/use-t';
+import type { Words } from '../i18n/words';
 import { useHasWorkspaceScope } from '../live';
 import { useNativeBar } from '../navigation/native-bar';
 import { randomId } from '../platform/crypto';
@@ -83,7 +85,8 @@ function DatasetNewRow({ params }: { params: Params }) {
     const { format } = datasetFormat(preview);
     const ref: TableRef = { datasetId: params.datasetId, table: params.table };
     const [loaded, setLoaded] = useState<Loaded | null>(null);
-    const [loadError, setLoadError] = useState<string | null>(null);
+    const [loadError, setLoadError] = useState<Words | null>(null);
+    const say = useSay();
     const [values, setValues] = useState<Record<string, WriteCell>>({});
     const [texts, setTexts] = useState<Record<string, string>>({});
     const [errors, setErrors] = useState<Record<string, string>>({});
@@ -164,16 +167,17 @@ function DatasetNewRow({ params }: { params: Params }) {
         if (result.outcome === 'invalid') {
             const { fields, other } = problemsByField(result.invalid);
             setErrors(fields);
-            setBanner(other.length > 0 ? other.join(' ') : REFUSAL_COPY.invalid);
+            setBanner(other.length > 0 ? other.join(' ') : say(REFUSAL_COPY.invalid));
             return;
         }
         if (result.code === VIEW_WRITE_CODES.keyTaken) {
             const key = loaded.list.fields.find((f) => f.isKey);
             if (key !== undefined) {
-                setErrors({ [key.field]: REFUSAL_COPY[VIEW_WRITE_CODES.keyTaken] });
+                setErrors({ [key.field]: say(REFUSAL_COPY[VIEW_WRITE_CODES.keyTaken]) });
             }
         }
-        setBanner(newRowRefusalCopy(result, replay));
+        setBanner(say(newRowRefusalCopy(result, replay)));
+
         if (replay && result.code === VIEW_WRITE_CODES.rowGone) {
             // The row that Save made is gone: the next Save adds a new one, under a new id.
             setCreateId(createIdOf(randomId()));
@@ -370,7 +374,7 @@ function DatasetNewRow({ params }: { params: Params }) {
             <Screen edges={['right', 'bottom', 'left']} keyboardAware>
                 <StatusBanners />
                 {loadError !== null ? (
-                    <EmptyState headline="New row didn’t open" line={loadError} testID="dataset-new-row-error" />
+                    <EmptyState headline="New row didn’t open" line={say(loadError)} testID="dataset-new-row-error" />
                 ) : form === null || loaded === null ? (
                     <Text variant="subheadline" tone="muted" className="py-8 text-center">
                         Opening the form…

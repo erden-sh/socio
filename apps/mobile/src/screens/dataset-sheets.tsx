@@ -20,6 +20,9 @@ import type {
 import type { ViewDefinition } from '@socio/shared/dataset-views/definition';
 
 import type { PickSource } from '../chat/attachment-tray';
+import { useSay } from '../i18n/use-t';
+import { datasets, dataspaceViews, shell, type Words } from '../i18n/words';
+import { CHANGED_FOR_YOU, ONLY_YOU, SHARED } from '../shell/dataset-reads';
 import {
     type BoardView,
     conditionText,
@@ -30,7 +33,6 @@ import {
     filterNode,
     groupableFields,
     layoutIcon,
-    MORE_FIELDS,
     type OpenedView,
     operatorChoices,
     parseEdit,
@@ -130,14 +132,15 @@ export function ViewsSheetBody(props: {
     current: string;
     onPick: (id: string) => void;
 }) {
+    const say = useSay();
     return (
         <ChoiceRows
             choices={props.views.map((view) => ({
                 id: view.id,
                 label: view.name,
                 icon: layoutIcon(view.layout),
-                note: [view.visibility === 'personal' ? 'Only you' : 'Shared', view.hasDraft ? 'Changed for you' : null]
-                    .filter(Boolean)
+                note: [view.visibility === 'personal' ? ONLY_YOU : SHARED, ...(view.hasDraft ? [CHANGED_FOR_YOU] : [])]
+                    .map(say)
                     .join(' · '),
             }))}
             chosen={props.current}
@@ -150,11 +153,11 @@ export function ViewsSheetBody(props: {
 // ----- Filter, Sort, Group, Fields -----
 
 export type OptionsTab = 'filter' | 'sort' | 'group' | 'fields';
-const TABS: readonly { value: OptionsTab; label: string }[] = [
-    { value: 'filter', label: 'Filter' },
-    { value: 'sort', label: 'Sort' },
-    { value: 'group', label: 'Group' },
-    { value: 'fields', label: 'Fields' },
+const TABS: readonly { value: OptionsTab; label: Words }[] = [
+    { value: 'filter', label: dataspaceViews('tools.filter') },
+    { value: 'sort', label: dataspaceViews('tools.sort') },
+    { value: 'group', label: dataspaceViews('tools.group') },
+    { value: 'fields', label: dataspaceViews('tools.fields') },
 ];
 
 export function OptionsSheetBody(props: {
@@ -166,13 +169,18 @@ export function OptionsSheetBody(props: {
     onDraft: (view: ViewDefinition) => void;
 }) {
     const { opened, tab } = props;
+    const say = useSay();
     return (
         <View className="gap-4">
             <SegmentedControl
-                options={TABS.map((t) => ({ ...t, testID: `dataset-options-${t.value}` }))}
+                options={TABS.map((t) => ({
+                    value: t.value,
+                    label: say(t.label),
+                    testID: `dataset-options-${t.value}`,
+                }))}
                 selected={tab}
                 onSelect={props.onTab}
-                accessibilityLabel="View options"
+                accessibilityLabel={say(datasets('options.label'))}
                 testID="dataset-options-tabs"
             />
             {opened.notes.length === 0 ? null : (
@@ -190,7 +198,7 @@ export function OptionsSheetBody(props: {
                 <FieldsTab {...props} />
             )}
             <Text variant="footnote" tone="muted">
-                Changes here are yours until someone who may saves them for everyone.
+                {say(datasets('options.yours'))}
             </Text>
         </View>
     );
@@ -225,12 +233,17 @@ function FilterTab(props: {
     const readOnly = opened.reading.readOnly.filter;
     const draft = filterDraft(readOnly ? undefined : view.query.filter);
     const [adding, setAdding] = useState(false);
+    const say = useSay();
     const save = (conditions: readonly FilterCondition[], mode?: 'all' | 'any') =>
         props.onDraft(withQuery(view, { filter: filterNode({ mode: mode ?? draft.mode, conditions }) ?? null }));
     if (readOnly) {
         return (
             <Text variant="subheadline" tone="muted" testID="dataset-filter-readonly">
-                {opened.reading.queryNote ?? 'Filter set in a newer version'}: it still applies, and stays as it is.
+                {say(
+                    datasets('options.filter.readonly', {
+                        note: opened.reading.queryNote ?? datasets('options.filter.newer'),
+                    }),
+                )}
             </Text>
         );
     }
@@ -239,17 +252,17 @@ function FilterTab(props: {
             {draft.conditions.length > 1 ? (
                 <SegmentedControl
                     options={[
-                        { value: 'all', label: 'All of these', testID: 'dataset-filter-all' },
-                        { value: 'any', label: 'Any of these', testID: 'dataset-filter-any' },
+                        { value: 'all', label: say(datasets('options.filter.all')), testID: 'dataset-filter-all' },
+                        { value: 'any', label: say(datasets('options.filter.any')), testID: 'dataset-filter-any' },
                     ]}
                     selected={draft.mode}
                     onSelect={(mode) => save(draft.conditions, mode)}
-                    accessibilityLabel="Match"
+                    accessibilityLabel={say(datasets('options.filter.match'))}
                 />
             ) : null}
             {draft.conditions.length === 0 ? (
                 <Text variant="subheadline" tone="muted">
-                    No filter: every row shows.
+                    {say(dataspaceViews('filter.none'))}
                 </Text>
             ) : (
                 <Group testID="dataset-filter-conditions">
@@ -257,7 +270,7 @@ function FilterTab(props: {
                         <Row key={`${condition.field}-${index}`} first={index === 0}>
                             <Text className="min-w-0 flex-1">{conditionText(condition, opened.fields)}</Text>
                             <Button
-                                label="Remove"
+                                label={say(datasets('options.filter.remove'))}
                                 icon="x"
                                 iconOnly
                                 variant="ghost"
@@ -270,7 +283,7 @@ function FilterTab(props: {
             )}
             {draft.nested ? (
                 <Text variant="footnote" tone="muted">
-                    A group inside this filter was set on the web; it stays as it is.
+                    {say(datasets('options.filter.nested'))}
                 </Text>
             ) : null}
             {adding ? (
@@ -284,7 +297,7 @@ function FilterTab(props: {
                 />
             ) : (
                 <Button
-                    label="Add filter"
+                    label={say(datasets('options.filter.add'))}
                     icon="plus"
                     variant="tinted"
                     onPress={() => setAdding(true)}
@@ -295,7 +308,16 @@ function FilterTab(props: {
     );
 }
 
+/** "The next 3 days": the units a relative date condition counts in. */
+const UNIT_WORDS: Readonly<Record<string, Words>> = {
+    day: datasets('options.filter.units.day'),
+    week: datasets('options.filter.units.week'),
+    month: datasets('options.filter.units.month'),
+    quarter: datasets('options.filter.units.quarter'),
+};
+
 /** A new condition: its field, its operator (every one the kind takes), then the value it wants. */
+
 function ConditionForm(props: {
     fields: readonly FieldDisplay[];
     onCancel: () => void;
@@ -307,10 +329,11 @@ function ConditionForm(props: {
     const [second, setSecond] = useState('');
     const [picked, setPicked] = useState<readonly string[]>([]);
     const [unit, setUnit] = useState<(typeof RELATIVE_UNITS)[number]>('day');
+    const say = useSay();
     if (field === null) {
         return (
             <ChoiceRows
-                title="Filter by"
+                title={say(datasets('options.filter.by'))}
                 choices={props.fields.map((f) => ({ id: f.field, label: f.label }))}
                 chosen={null}
                 onChoose={(id) => setField(props.fields.find((f) => f.field === id) ?? null)}
@@ -333,8 +356,8 @@ function ConditionForm(props: {
     const options =
         field.kind === 'checkbox'
             ? [
-                  { id: 'true', label: 'Checked' },
-                  { id: 'false', label: 'Unchecked' },
+                  { id: 'true', label: say(dataspaceViews('filter.checked')) },
+                  { id: 'false', label: say(datasets('options.filter.unchecked')) },
               ]
             : field.settings.options;
     const number = ['number', 'currency', 'percent'].includes(field.kind);
@@ -370,17 +393,20 @@ function ConditionForm(props: {
             {op.shape === 'none' ? null : op.shape === 'range' ? (
                 <>
                     <Field
-                        label="The next"
+                        label={say(datasets('options.filter.next'))}
                         value={text}
                         onChangeText={setText}
                         keyboardType="number-pad"
                         testID="dataset-filter-count"
                     />
                     <SegmentedControl
-                        options={RELATIVE_UNITS.slice(0, 4).map((u) => ({ value: u, label: `${u}s` }))}
+                        options={RELATIVE_UNITS.slice(0, 4).map((u) => ({
+                            value: u,
+                            label: say(UNIT_WORDS[u]),
+                        }))}
                         selected={unit}
                         onSelect={setUnit}
-                        accessibilityLabel="Unit"
+                        accessibilityLabel={say(datasets('options.filter.unit'))}
                     />
                 </>
             ) : options !== undefined && op.shape !== 'pair' ? (
@@ -416,24 +442,37 @@ function ConditionForm(props: {
             ) : (
                 <>
                     <Field
-                        label={
-                            op.shape === 'pair' ? 'From' : op.shape === 'list' ? 'Values, separated by commas' : 'Value'
-                        }
+                        label={say(
+                            datasets(
+                                op.shape === 'pair'
+                                    ? 'options.filter.from'
+                                    : op.shape === 'list'
+                                      ? 'options.filter.values'
+                                      : 'options.filter.value',
+                            ),
+                        )}
                         value={text}
                         onChangeText={setText}
                         {...(number ? { keyboardType: 'decimal-pad' as const } : {})}
-                        {...(['date', 'datetime'].includes(field.kind) ? { placeholder: 'YYYY-MM-DD' } : {})}
+                        {...(['date', 'datetime'].includes(field.kind)
+                            ? { placeholder: say(datasets('options.filter.date-hint')) }
+                            : {})}
                         testID="dataset-filter-text"
                     />
                     {op.shape === 'pair' ? (
-                        <Field label="To" value={second} onChangeText={setSecond} testID="dataset-filter-second" />
+                        <Field
+                            label={say(datasets('options.filter.to'))}
+                            value={second}
+                            onChangeText={setSecond}
+                            testID="dataset-filter-second"
+                        />
                     ) : null}
                 </>
             )}
             <View className="flex-row justify-end gap-3">
-                <Button label="Cancel" variant="ghost" onPress={props.onCancel} />
+                <Button label={say(dataspaceViews('cancel'))} variant="ghost" onPress={props.onCancel} />
                 <Button
-                    label="Add"
+                    label={say(datasets('options.filter.save'))}
                     disabled={!ready}
                     onPress={() => {
                         const v = value();
@@ -453,10 +492,11 @@ function SortTab(props: {
 }) {
     const view = props.opened.reading.view;
     const [adding, setAdding] = useState(false);
+    const say = useSay();
     if (props.opened.reading.readOnly.sort) {
         return (
             <Text variant="subheadline" tone="muted">
-                This sort was set in a newer version; it still applies, and stays as it is.
+                {say(datasets('options.sort.newer'))}
             </Text>
         );
     }
@@ -467,7 +507,7 @@ function SortTab(props: {
         <View className="gap-3">
             {sort.length === 0 ? (
                 <Text variant="subheadline" tone="muted">
-                    No sort: rows show in their stored order.
+                    {say(datasets('options.sort.none'))}
                 </Text>
             ) : (
                 <Group testID="dataset-sorts">
@@ -476,15 +516,15 @@ function SortTab(props: {
                             <Text className="min-w-0 flex-1">{label(s.field)}</Text>
                             <SegmentedControl
                                 options={[
-                                    { value: 'asc', label: 'Ascending' },
-                                    { value: 'desc', label: 'Descending' },
+                                    { value: 'asc', label: say(dataspaceViews('sort.asc')) },
+                                    { value: 'desc', label: say(dataspaceViews('sort.desc')) },
                                 ]}
                                 selected={s.dir ?? 'asc'}
                                 onSelect={(dir) => save(sort.map((x, i) => (i === index ? { ...x, dir } : x)))}
-                                accessibilityLabel={`${label(s.field)} order`}
+                                accessibilityLabel={say(datasets('options.sort.order', { field: label(s.field) }))}
                             />
                             <Button
-                                label="Remove"
+                                label={say(datasets('options.filter.remove'))}
                                 icon="x"
                                 iconOnly
                                 variant="ghost"
@@ -496,7 +536,7 @@ function SortTab(props: {
             )}
             {adding ? (
                 <ChoiceRows
-                    title="Sort by"
+                    title={say(datasets('options.sort.by'))}
                     choices={filterableFields(props.fields)
                         .filter((f) => !sort.some((s) => s.field === f.field))
                         .map((f) => ({ id: f.field, label: f.label }))}
@@ -509,7 +549,7 @@ function SortTab(props: {
                 />
             ) : (
                 <Button
-                    label="Add sort"
+                    label={say(dataspaceViews('sort.add'))}
                     icon="arrow-up-down"
                     variant="tinted"
                     onPress={() => setAdding(true)}
@@ -528,13 +568,14 @@ function GroupTab(props: {
 }) {
     const { opened } = props;
     const view = opened.reading.view;
+    const say = useSay();
     if (opened.layout === 'board') {
         // A board groups by its field, column by column: every column listed, hidden ones shown again here.
         const candidates = props.fields.filter((f) => ['select', 'person', 'checkbox'].includes(f.kind) && !f.missing);
         return (
             <View className="gap-3">
                 <ChoiceRows
-                    title="Columns by"
+                    title={say(dataspaceViews('layout.group-field'))}
                     choices={candidates.map((f) => ({ id: f.field, label: f.label }))}
                     chosen={view.options.groupField ?? null}
                     onChoose={(id) =>
@@ -548,7 +589,7 @@ function GroupTab(props: {
                             <Row key={String(column.key)} first={index === 0}>
                                 <Text className="min-w-0 flex-1">{column.label}</Text>
                                 <Text variant="footnote" tone="muted">
-                                    {column.hidden ? 'Hidden' : 'Shown'}
+                                    {say(datasets(column.hidden ? 'options.group.hidden' : 'options.group.shown'))}
                                 </Text>
                                 <Switch
                                     value={!column.hidden}
@@ -557,7 +598,7 @@ function GroupTab(props: {
                                             props.onDraft(withColumnHidden(view, props.board, column.key, !show));
                                         }
                                     }}
-                                    accessibilityLabel={`Show ${column.label}`}
+                                    accessibilityLabel={say(datasets('options.show', { field: column.label }))}
                                     testID={`dataset-column-${String(column.key)}`}
                                 />
                             </Row>
@@ -570,7 +611,7 @@ function GroupTab(props: {
     if (opened.reading.readOnly.groupBy) {
         return (
             <Text variant="subheadline" tone="muted">
-                This grouping was set in a newer version; it still applies, and stays as it is.
+                {say(datasets('options.group.newer'))}
             </Text>
         );
     }
@@ -579,9 +620,9 @@ function GroupTab(props: {
     return (
         <View className="gap-3">
             <ChoiceRows
-                title="Group by"
+                title={say(datasets('options.group.by'))}
                 choices={[
-                    { id: '', label: 'None' },
+                    { id: '', label: say(datasets('options.group.none')) },
                     ...groupableFields(props.fields).map((f) => ({ id: f.field, label: f.label })),
                 ]}
                 chosen={group?.field ?? ''}
@@ -590,8 +631,8 @@ function GroupTab(props: {
             />
             {field !== undefined && group !== null && ['date', 'datetime'].includes(field.kind) ? (
                 <ChoiceRows
-                    title="By"
-                    choices={DATE_BUCKETS.map((b) => ({ id: b, label: b[0]!.toUpperCase() + b.slice(1) }))}
+                    title={say(datasets('options.group.bucket'))}
+                    choices={DATE_BUCKETS.map((b) => ({ id: b, label: say(dataspaceViews(`units.${b}`)) }))}
                     chosen={typeof group.bucket === 'string' ? group.bucket : 'day'}
                     onChoose={(bucket) =>
                         props.onDraft(
@@ -618,6 +659,7 @@ function FieldsTab(props: {
     const names = [...listed, ...props.fields.map((f) => f.field).filter((name) => !listed.includes(name))];
     const calendar = opened.layout === 'calendar';
     const dates = props.fields.filter((f) => f.kind === 'date' || f.kind === 'datetime');
+    const say = useSay();
     return (
         <View className="gap-3">
             <Group testID="dataset-fields">
@@ -635,12 +677,14 @@ function FieldsTab(props: {
                                 <Text numberOfLines={1}>{field.label}</Text>
                                 {first ? (
                                     <Text variant="footnote" tone="primary">
-                                        Shows first on small screens
+                                        {say(datasets('options.fields.first'))}
                                     </Text>
                                 ) : null}
                             </View>
                             <Button
-                                label={first ? 'Don’t show first' : 'Show first on small screens'}
+                                label={say(
+                                    first ? datasets('options.fields.not-first') : dataspaceViews('fields.priority'),
+                                )}
                                 icon="arrow-up"
                                 iconOnly
                                 variant={first ? 'tinted' : 'ghost'}
@@ -649,7 +693,7 @@ function FieldsTab(props: {
                                 testID={`dataset-field-${name}-priority`}
                             />
                             <Button
-                                label="Move down"
+                                label={say(datasets('options.fields.down'))}
                                 icon="arrow-down"
                                 iconOnly
                                 variant="ghost"
@@ -659,7 +703,7 @@ function FieldsTab(props: {
                             <Switch
                                 value={shown}
                                 onValueChange={(on) => props.onDraft(withFieldHidden(view, name, !on))}
-                                accessibilityLabel={`Show ${field.label}`}
+                                accessibilityLabel={say(datasets('options.show', { field: field.label }))}
                                 testID={`dataset-field-${name}-shown`}
                             />
                         </Row>
@@ -669,16 +713,16 @@ function FieldsTab(props: {
             {calendar ? (
                 <>
                     <ChoiceRows
-                        title="Calendar date"
+                        title={say(datasets('options.calendar.date'))}
                         choices={dates.map((f) => ({ id: f.field, label: f.label }))}
                         chosen={view.options.dateField ?? null}
                         onChoose={(id) => props.onDraft(withOption(view, 'dateField', id))}
                         testID="dataset-calendar-date"
                     />
                     <ChoiceRows
-                        title="Ends"
+                        title={say(datasets('options.calendar.ends'))}
                         choices={[
-                            { id: '', label: 'No end' },
+                            { id: '', label: say(datasets('options.calendar.no-end')) },
                             ...dates
                                 .filter((f) => f.field !== view.options.dateField)
                                 .map((f) => ({ id: f.field, label: f.label })),
@@ -725,6 +769,7 @@ export function RecordSheetBody(props: {
 }) {
     const [showMore, setShowMore] = useState(false);
     const [editing, setEditing] = useState<string | null>(null);
+    const say = useSay();
     const fieldRow = (field: RecordField, index: number) => (
         <RecordRow
             key={field.field}
@@ -771,7 +816,9 @@ export function RecordSheetBody(props: {
                         testID="dataset-record-more"
                     >
                         <AppSymbol name={showMore ? 'chevron-down' : 'chevron-right'} color="muted-foreground" />
-                        <Text variant="section">{`${MORE_FIELDS} (${props.record.more.length})`}</Text>
+                        <Text variant="section">
+                            {say(datasets('record.more', { count: props.record.more.length }))}
+                        </Text>
                     </Pressable>
                     {showMore ? <Group>{props.record.more.map(fieldRow)}</Group> : null}
                 </>
@@ -787,12 +834,13 @@ export function CellConflictCard(props: {
     onTakeTheirs: () => void;
 }) {
     const { conflict } = props;
-    const side = (label: string, value: string, testID: string) => (
+    const say = useSay();
+    const side = (label: Words, value: string, testID: string) => (
         <View className="min-w-0 flex-1 gap-0.5 rounded-lg bg-card p-2.5" testID={testID}>
             <Text variant="footnote" tone="muted" weight="medium">
-                {label}
+                {say(label)}
             </Text>
-            <Text selectable>{value === '' ? 'Empty' : value}</Text>
+            <Text selectable>{value === '' ? say(dataspaceViews('edit.empty')) : value}</Text>
         </View>
     );
     return (
@@ -803,21 +851,27 @@ export function CellConflictCard(props: {
         >
             <View className="flex-row items-center gap-2">
                 <AppSymbol name="triangle-alert" size={16} color="foreground" />
-                <Text weight="semibold" className="min-w-0 flex-1">{`${conflict.label} changed elsewhere`}</Text>
+                <Text weight="semibold" className="min-w-0 flex-1">
+                    {say(datasets('view.cell-changed', { field: conflict.label }))}
+                </Text>
             </View>
-            <Text variant="subheadline">Someone saved a new value while you were editing. Choose which to keep.</Text>
+            <Text variant="subheadline">{say(datasets('record.conflict'))}</Text>
             <View className="flex-row gap-2">
-                {side('Theirs, now', conflict.theirs, 'dataset-record-conflict-theirs')}
-                {side('Yours', conflict.mine, 'dataset-record-conflict-mine')}
+                {side(datasets('conflict.theirs-now'), conflict.theirs, 'dataset-record-conflict-theirs')}
+                {side(dataspaceViews('edit.conflict.mine'), conflict.mine, 'dataset-record-conflict-mine')}
             </View>
             <View className="flex-row justify-end gap-3">
                 <Button
-                    label="Take theirs"
+                    label={say(datasets('view.take-theirs'))}
                     variant="ghost"
                     onPress={props.onTakeTheirs}
                     testID="dataset-record-theirs"
                 />
-                <Button label="Keep mine" onPress={props.onKeepMine} testID="dataset-record-mine" />
+                <Button
+                    label={say(dataspaceViews('edit.conflict.keep-mine'))}
+                    onPress={props.onKeepMine}
+                    testID="dataset-record-mine"
+                />
             </View>
         </View>
     );
@@ -841,6 +895,7 @@ function RecordRow(props: {
     const [error, setError] = useState<string | undefined>(undefined);
     const canEdit = editor.kind !== 'readonly' && editor.kind !== 'file';
     const inline = editor.kind === 'date' || editor.kind === 'file';
+    const say = useSay();
     return (
         <View
             className={cx('gap-2 px-3 py-2.5', !props.first && 'border-t border-border')}
@@ -877,7 +932,7 @@ function RecordRow(props: {
                         />
                     ) : canEdit && !inline && !props.editing ? (
                         <Button
-                            label={`Edit ${field.label}`}
+                            label={say(dataspaceViews('row.edit', { field: field.label }))}
                             icon="pencil"
                             iconOnly
                             variant="ghost"
@@ -938,9 +993,13 @@ function RecordRow(props: {
                         testID={`dataset-record-${field.field}-input`}
                     />
                     <View className="flex-row justify-end gap-3">
-                        <Button label="Cancel" variant="ghost" onPress={() => props.onEditing(false)} />
                         <Button
-                            label="Save"
+                            label={say(dataspaceViews('cancel'))}
+                            variant="ghost"
+                            onPress={() => props.onEditing(false)}
+                        />
+                        <Button
+                            label={say(dataspaceViews('draft.save'))}
                             onPress={() => {
                                 const parsed = parseEdit(text, editor);
                                 if (parsed.ok) {
@@ -960,7 +1019,7 @@ function RecordRow(props: {
                         editor={editor}
                         onPick={(to) => props.onEdit(to, editor.kind === 'multi')}
                     />
-                    <Button label="Done" variant="ghost" onPress={() => props.onEditing(false)} />
+                    <Button label={say(shell('actions.done'))} variant="ghost" onPress={() => props.onEditing(false)} />
                 </View>
             ) : editor.kind === 'person' ? (
                 <PersonPicker
@@ -986,42 +1045,44 @@ export function OptionPicker(props: {
     onPick: (to: WriteCell) => void;
 }) {
     const { field, editor } = props;
+    const say = useSay();
     return (
         <Group>
-            {[...(editor.kind === 'select' ? [{ id: '', label: 'None', color: 'gray' }] : []), ...editor.options].map(
-                (option, index) => {
-                    const on =
-                        editor.kind === 'multi'
-                            ? (Array.isArray(field.raw) ? field.raw.map(String) : []).includes(option.id)
-                            : option.id === (field.raw ?? '');
-                    return (
-                        <Pressable
-                            key={option.id || 'none'}
-                            onPress={() =>
-                                props.onPick(
-                                    editor.kind === 'multi'
-                                        ? (toggledOption(field.raw, option.id) as WriteCell)
-                                        : option.id === ''
-                                          ? null
-                                          : option.id,
-                                )
-                            }
-                            accessibilityRole={editor.kind === 'multi' ? 'checkbox' : 'radio'}
-                            accessibilityState={{ checked: on }}
-                            className={cx(
-                                'min-h-11 flex-row items-center gap-3 px-3',
-                                index > 0 && 'border-t border-border',
-                            )}
-                            testID={`dataset-record-${field.field}-option-${option.id || 'none'}`}
-                        >
-                            <View className="flex-1">
-                                <OptionChip text={option.label} color={option.color} />
-                            </View>
-                            {on ? <AppSymbol name="check" color="primary" /> : null}
-                        </Pressable>
-                    );
-                },
-            )}
+            {[
+                ...(editor.kind === 'select' ? [{ id: '', label: say(datasets('record.none')), color: 'gray' }] : []),
+                ...editor.options,
+            ].map((option, index) => {
+                const on =
+                    editor.kind === 'multi'
+                        ? (Array.isArray(field.raw) ? field.raw.map(String) : []).includes(option.id)
+                        : option.id === (field.raw ?? '');
+                return (
+                    <Pressable
+                        key={option.id || 'none'}
+                        onPress={() =>
+                            props.onPick(
+                                editor.kind === 'multi'
+                                    ? (toggledOption(field.raw, option.id) as WriteCell)
+                                    : option.id === ''
+                                      ? null
+                                      : option.id,
+                            )
+                        }
+                        accessibilityRole={editor.kind === 'multi' ? 'checkbox' : 'radio'}
+                        accessibilityState={{ checked: on }}
+                        className={cx(
+                            'min-h-11 flex-row items-center gap-3 px-3',
+                            index > 0 && 'border-t border-border',
+                        )}
+                        testID={`dataset-record-${field.field}-option-${option.id || 'none'}`}
+                    >
+                        <View className="flex-1">
+                            <OptionChip text={option.label} color={option.color} />
+                        </View>
+                        {on ? <AppSymbol name="check" color="primary" /> : null}
+                    </Pressable>
+                );
+            })}
         </Group>
     );
 }
