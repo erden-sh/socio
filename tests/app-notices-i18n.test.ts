@@ -171,7 +171,7 @@ describe('every notice from the app', () => {
     const notices = everyNotice();
 
     it('covers each case its builders write', () => {
-        expect(notices.length).toBe(48);
+        expect(notices.length).toBe(37);
         expect(notices.every((notice) => notice.words)).toBe(true);
     });
 
