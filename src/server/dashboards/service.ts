@@ -284,7 +284,12 @@ export class Dashboards {
      * Plugin sources aren't checked: this server doesn't read them yet, and
      * their blocks answer `dashboards.source_unavailable` when run.
      */
-    private liveProblems(who: string | DataReader, def: DashboardDefinition): SpecProblem[] {
+    private liveProblems(
+        who: string | DataReader,
+        def: DashboardDefinition,
+        /** An unsaved run: a source the reader can't read isn't a problem; its blocks answer `no_access`. */
+        tolerateUnreadable = false,
+    ): SpecProblem[] {
         const queries: Array<{
             query: SourceQuery;
             path: Array<string | number>;
@@ -349,7 +354,7 @@ export class Dashboards {
                     if (!(error instanceof DataError && error.status === 404)) {
                         throw error;
                     }
-                    if (!unreadable.has(`${at}`)) {
+                    if (!tolerateUnreadable && !unreadable.has(`${at}`)) {
                         unreadable.add(`${at}`);
                         problems.push({
                             path: own(`${at}.source`),
@@ -656,7 +661,8 @@ export class Dashboards {
         if (!checked.ok) {
             throw invalid(checked.problems);
         }
-        const live = this.liveProblems(who, checked.definition);
+        // Save-time authorization stays strict; here an unreadable source only fails its own blocks.
+        const live = this.liveProblems(who, checked.definition, true);
         if (live.length) {
             throw invalid(live);
         }
