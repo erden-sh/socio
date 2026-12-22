@@ -31,10 +31,15 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## v0.70.1 (2026-12-22)
 
-This release lets socios read the help docs, so they can build dashboards and views from a request and answer how-to questions. Huge dashboard tile values now show in short form instead of every digit.
+This release lets socios read the help docs, so they can build dashboards and views from a request and answer how-to questions, and a new dashboard now opens on asking a socio to build a draft. Huge dashboard tile values now show in short form instead of every digit.
 
+- A new dashboard opens on asking a socio to build a draft (CB-452)
 - Socios can read the help docs and build dashboards and views from a request (CB-452)
 - Huge dashboard tile values show in short form (CB-452)
+
+### Changed
+
+- **New dashboard:** opens on asking a socio to build a draft, with the JSON editor behind Advanced (CB-452)
 
 ### Fixed
 
