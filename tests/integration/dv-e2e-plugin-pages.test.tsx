@@ -122,10 +122,15 @@ const charts = {
 async function chartsWorld() {
     const f = await world(
         {},
-        [charts, { ...manifest('writer', [{ name: 'events', access: 'write', tables: [EVENTS] }]), name: 'Writer' }],
+        [
+            charts,
+            { ...manifest('quiet'), name: 'Quiet', display: 'embed' },
+            { ...manifest('writer', [{ name: 'events', access: 'write', tables: [EVENTS] }]), name: 'Writer' },
+        ],
         FLAGS,
     );
     await f.platform.plugins.install('writer');
+    await f.platform.plugins.install('quiet');
     const issued = await f.exchange(f.delivered('writer'), f.proof('writer'));
     expect(issued.status).toBe(200);
     const bound = issued.body.datasets[0]!.id;
@@ -263,6 +268,9 @@ it('draws nothing from a plugin that is disabled, uninstalled, or didn’t ask t
     viewer = w.alice;
     const spec = { kind: 'dashboard', definition: definitionOf(w.bound) };
     expect((await w.alice('/dashboards/plugins/charts/query', 'POST', spec)).status).toBe(200);
+    // Installed and enabled, but its manifest doesn't ask to query: refused, whatever it names.
+    const quiet = await w.alice('/dashboards/plugins/quiet/query', 'POST', spec);
+    expect([quiet.status, quiet.body.code]).toEqual([403, 'plugins.query_not_declared']);
     await w.f.platform.plugins.setEnabled('charts', false);
     expect((await w.alice('/dashboards/plugins/charts/query', 'POST', spec)).body.code).toBe(
         'plugins.query_unavailable',

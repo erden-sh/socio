@@ -55,11 +55,23 @@ function unstamp(path: string) {
         for (const name of names('table').filter((n) => n.startsWith('_stamps_') || n.startsWith('_stamp_'))) {
             db.exec(`DROP TABLE "${name}"`);
         }
+        // The column the stamps added to the writer's table goes too, so the upgrade adds it again.
+        db.exec('ALTER TABLE _writer DROP COLUMN stampFloor');
         db.exec('PRAGMA user_version=1');
     } finally {
         db.close();
     }
 }
+const hasFloorColumn = (path: string) => {
+    const db = new DatabaseSync(path, { readOnly: true });
+    try {
+        return (db.prepare('PRAGMA table_info(_writer)').all() as Array<{ name: string }>).some(
+            (c) => c.name.toLowerCase() === 'stampfloor',
+        );
+    } finally {
+        db.close();
+    }
+};
 const hasStamps = (path: string) => {
     const db = new DatabaseSync(path, { readOnly: true });
     try {
@@ -101,6 +113,7 @@ it('opens datasets from before stamps with both flags on, and keeps every row, v
     for (const file of files) {
         unstamp(file);
         expect(hasStamps(file)).toBe(false);
+        expect(hasFloorColumn(file)).toBe(false);
     }
 
     // The same database and files, restarted with both flags on for the first time.
@@ -143,6 +156,7 @@ it('opens datasets from before stamps with both flags on, and keeps every row, v
     expect(first.datasetToken).toMatch(/^[\w-]+\.\d+$/);
     expect(first.rows.every((r) => typeof r.stamp === 'string')).toBe(true);
     expect(files.some(hasStamps)).toBe(true);
+    expect(files.some(hasFloorColumn)).toBe(true);
     // An edit after the upgrade moves one row's stamp; the others stay.
     const edited = await json<RowWritten>(
         w.alice(routes.row('"o2"'), 'PATCH', { schema: 1, field: 'amount', from: 20, to: 25 }),
@@ -223,7 +237,10 @@ it('stamps an old file on a person’s first edit too, when nothing read it firs
     const datasetId = (await old.dataset()).id;
     await old.dispose();
     const files = sqliteFiles(dataDir);
-    files.forEach(unstamp);
+    for (const file of files) {
+        unstamp(file);
+        expect(hasFloorColumn(file)).toBe(false);
+    }
 
     const w = await makeWorld({ flags: BOTH_FLAGS, dataDir, database });
     worlds.push(w);

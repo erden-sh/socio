@@ -144,9 +144,18 @@ it('validates as the editor does, saves, runs with a parameter, and opens a rowâ
     expect((await json<DashboardRunResponse>(w.alice(`/dashboards/${id}/run`, 'POST', {}))).params).toEqual({
         measure: 'qty',
     });
-    // A value the parameter doesn't take is refused or ignored, never run.
+    // A value the parameter doesn't take keeps the last one saved, and a run with it falls back to the saved one, never run with it.
+    const kept = await json<{ params: Record<string, string> }>(
+        w.alice(`/dashboards/${id}/state`, 'PUT', { params: { measure: 'nope' } }),
+    );
+    expect(kept.params).toEqual({ measure: 'qty' });
     const state = await json<DashboardResponse>(w.alice(`/dashboards/${id}`));
     expect(state.state).toMatchObject({ params: { measure: 'qty' } });
+    const fallback = await json<DashboardRunResponse>(
+        w.alice(`/dashboards/${id}/run`, 'POST', { params: { measure: 'nope' } }),
+    );
+    expect(fallback.params).toEqual({ measure: 'qty' });
+    expect(rowsOf(fallback.blocks.kpis)).toEqual([{ total: 8 }]);
 
     // A row's detail: the detail query narrowed to that row.
     const detail = await json<DashboardDetailResponse>(
