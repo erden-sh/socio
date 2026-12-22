@@ -20,7 +20,9 @@ import {
     type CalendarEvent,
 } from '@socio/plugin-ui';
 
+import { App as PlannerApp } from '../src/plugins/planner/App';
 import { plannerTime } from '../src/plugins/planner/dates';
+import type { PlannerState } from '../src/plugins/planner/types';
 
 // @socio/plugin-ui's calendar and editor say their own words through
 // `plugin-ui`: in the workspace's language under its i18next instance, in
@@ -246,4 +248,46 @@ it("keeps a caller's own labels over the defaults", () => {
         </>,
     );
     expect(said(page)).toMatchObject({ add: 'Add post', empty: 'No posts', account: 'Handle' });
+});
+
+it('says the planner page’s calendar words in en-US under its own instance, which has only planner', async () => {
+    // As packages/client/src/plugins/planner/main.tsx makes it: inline, no backend, no plugin-ui.
+    const planner = JSON.parse(
+        readFileSync(join(import.meta.dirname, '../../i18n/locales/en-US/planner.json'), 'utf8'),
+    ) as Dictionary;
+    const i18n = createReactI18n({
+        locale: 'en-US',
+        resources: { 'en-US': { planner } },
+        namespaces: ['planner'],
+    });
+    Element.prototype.scrollIntoView ??= () => {};
+    const state: PlannerState = {
+        now: NOW,
+        voice: { notes: '' },
+        posts: [
+            {
+                id: 'p1',
+                status: 'draft',
+                account: 'acme',
+                plannedAt: NOW,
+                topic: '',
+                notes: '',
+                parts: [{ text: 'Hello from Ada' }],
+            },
+        ],
+        replies: [],
+    };
+    await act(async () => {
+        root = createRoot(host);
+        root.render(
+            <I18nextProvider i18n={i18n}>
+                <PlannerApp initial={state} />
+            </I18nextProvider>,
+        );
+    });
+    const labels = [...document.querySelectorAll('[aria-label]')].map((node) => node.getAttribute('aria-label'));
+    expect(labels).toEqual(expect.arrayContaining(['Account', 'Previous month', 'Next month']));
+    const text = document.body.textContent ?? '';
+    expect(text).not.toMatch(/\b(agenda|month|account|editor)\.[a-z-]+/);
+    expect(labels.join(' ')).not.toMatch(/\b(agenda|month|account|editor)\.[a-z-]+/);
 });
