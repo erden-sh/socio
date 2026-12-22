@@ -259,7 +259,16 @@ it('reads a dataset the person shared with the plugin until they revoke it, and 
     asked.length = 0;
     render(<Dashboard definition={definitionOf(w.own)} />);
     await until(() => asked.length >= 1, 'the request after revocation');
-    await until(() => block('kpis') !== null && block('kpis') !== undefined, 'the block drawn');
+    await until(
+        () =>
+            ['kpis', 'by_kind'].every(
+                (name) =>
+                    block(name)?.querySelector('[data-state="no-access"]') !== null &&
+                    block(name)?.querySelector('[data-state="no-access"]') !== undefined,
+            ),
+        'both blocks drawn as no access',
+    );
+    expect(block('kpis')?.querySelector('.block-loading')).toBeNull();
     expect(block('kpis')?.textContent ?? '').not.toContain('3');
 });
 
