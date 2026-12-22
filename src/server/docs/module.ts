@@ -4,6 +4,7 @@ import { defineTool, type ToolDefinition } from '@copilotkit/runtime/v2';
 import { z } from 'zod';
 
 import type { DotTurn } from '@socio/foundation/turns/turn';
+import { MODULE_IDS } from '@socio/shared/modules';
 import type { Role } from '@socio/shared/types';
 
 import type { ServerModule } from '../modules/contract.js';
@@ -69,7 +70,7 @@ export function helpDocsTools(docs: () => DocsCatalogShape, roleOf: () => Role, 
  * feature a person asks about.
  */
 export const helpDocsModule: ServerModule = {
-    id: 'docs',
+    id: MODULE_IDS.helpDocs,
     dotTools: ({ services }, turn) =>
         helpDocsTools(
             () => services.get(Docs),
