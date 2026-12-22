@@ -185,6 +185,7 @@ export const integrationTables = [
     webAudit,
     computerPermissions,
     computerAudit,
+    computerStartFailures,
     domainHosts,
     domainOps,
 ] as const;
