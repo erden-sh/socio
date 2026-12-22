@@ -579,7 +579,8 @@ export class TableViews {
      * The table as a reader opens it: a person's through the data space; a
      * socio's only within its reach too (its scratch dataset or a grant),
      * every table of it, analytical ones too, as its specs read (step 13,
-     * CB-652).
+     * CB-652): their views' definitions, not rows, which no view reads
+     * from an analytical table yet (`requireTransactional`).
      */
     private tableFor(who: string | DataReader, datasetId: string, table: string): ViewTable {
         const reader = readerOf(who);

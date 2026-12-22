@@ -1,5 +1,6 @@
 /**
- * A socio reads analytical tables through query specs and views (CB-652),
+ * A socio reads analytical tables' rows through query specs and lists
+ * their views (no view reads analytical rows yet, for anyone) (CB-652),
  * with exactly the reach it has to the dataset's other tables: a dataset
  * granted to it (or its scratch dataset) that its person may read too.
  * The DuckDB SQL route (`analyticsQuery`) stays closed to socios, its
