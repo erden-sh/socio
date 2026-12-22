@@ -83,6 +83,63 @@ export const checkedOf = (c: string) =>
 export const itemsOf = (c: string) =>
     `CASE WHEN ${c} IS NULL OR typeof(${c}) = 'blob' OR ${c} = '' THEN '[]' WHEN typeof(${c}) = 'text' AND json_valid(${c}) AND json_type(${c}) = 'array' THEN ${c} ELSE json_array(${c}) END`;
 export const ITEM_TYPES = `type IN ('text', 'integer', 'real')`;
+
+/** Zeros for `jsNumber`'s layout: at most 20 after the digits, 5 after the point. */
+const ZEROS = `'000000000000000000000'`;
+const series = (from: number, to: number) =>
+    `(SELECT column1 AS k FROM (VALUES ${Array.from({ length: to - from + 1 }, (_, i) => `(${from + i})`).join(', ')}))`;
+
+/**
+ * A positive REAL's shortest spelling as `d.ddde±x` text, the same on
+ * both engines (DuckDB's twin is in `./duckdb.ts`): the fewest
+ * significant digits whose decimal reads back as the same number. Up to
+ * 15 digits that decimal is unique, so the engine's own rounding gives it
+ * (SQLite's `printf` is off by one in the last digit only next to a tie,
+ * where no such decimal reads back). With 16 or 17, several decimals may
+ * read back and SQLite's rounding may miss the nearest, so it is the
+ * middle one of those that read back (the lower of two middle ones),
+ * searched around the engine's rounding: the nearest to the number,
+ * as JavaScript picks, except at the edges of that range.
+ */
+function shortestE(x: string) {
+    const fits = (t: string) => `CAST(${t} AS REAL) = ${x}`;
+    const short = `(SELECT printf('%!.*e', k - 1, ${x}) AS t FROM ${series(1, 15)} WHERE ${fits(`printf('%!.*e', k - 1, ${x})`)} ORDER BY k LIMIT 1)`;
+    const long = (k: number) => {
+        // The rounding's digits (padded: SQLite's '!' drops trailing zeros) and exponent.
+        const base = `printf('%!.*e', ${k - 1}, ${x})`;
+        const digits = `CAST(substr(replace(substr(b, 1, instr(b, 'e') - 1), '.', '') || ${ZEROS}, 1, ${k}) AS INTEGER)`;
+        const exp = `CAST(substr(b, instr(b, 'e') + 1) AS INTEGER)`;
+        const text = `(substr(CAST(d + k AS TEXT), 1, 1) || '.' || substr(CAST(d + k AS TEXT), 2) || 'e' || e)`;
+        // The middle of the decimals that read back (the lower of two), the nearest to the number but at its edges.
+        const fitting = `SELECT ${text} AS t, row_number() OVER (ORDER BY k) AS r, count(*) OVER () AS c FROM (SELECT ${digits} AS d, ${exp} AS e FROM (SELECT ${base} AS b)), ${series(-25, 25)} WHERE d + k >= ${10 ** (k - 1)} AND d + k < ${10 ** k} AND ${fits(text)}`;
+        return `(SELECT t FROM (${fitting}) WHERE r = (c + 1) / 2)`;
+    };
+    return `coalesce(${short}, ${long(16)}, ${long(17)})`;
+}
+
+/**
+ * A REAL as JavaScript's `String()` lays out its shortest spelling
+ * (`shortestE`): `0.1`, `100`, `10000000000000000000`, `1e+21`, `2.5e-7`.
+ * It is how a list item or array element is spelled on both engines, so
+ * filters and groupings by element agree; the client's `cellItems` spells
+ * numbers so too (every number with up to 15 digits alike). Not SQLite's
+ * own REAL text, which changes with SQLite's version. Null for an infinity.
+ */
+export function jsNumber(x: string) {
+    const n = `(e + 1)`;
+    const layout = `CASE WHEN length(d) <= ${n} AND ${n} <= 21 THEN d || substr(${ZEROS}, 1, ${n} - length(d)) WHEN ${n} > 0 AND ${n} <= 21 THEN substr(d, 1, ${n}) || '.' || substr(d, ${n} + 1) WHEN ${n} > -6 AND ${n} <= 0 THEN '0.' || substr(${ZEROS}, 1, -${n}) || d ELSE substr(d, 1, 1) || CASE WHEN length(d) > 1 THEN '.' || substr(d, 2) ELSE '' END || 'e' || CASE WHEN e >= 0 THEN '+' ELSE '-' END || abs(e) END`;
+    return `(CASE WHEN ${x} = 0 THEN '0' ELSE (SELECT CASE WHEN ${x} < 0 THEN '-' ELSE '' END || ${layout} FROM (SELECT rtrim(replace(substr(s, 1, instr(s, 'e') - 1), '.', ''), '0') AS d, CAST(substr(s, instr(s, 'e') + 1) AS INTEGER) AS e FROM (SELECT ${shortestE(`abs(${x})`)} AS s) WHERE s IS NOT NULL)) END)`;
+}
+/**
+ * Whether two items have the same text (`itemText`), spelling a REAL only
+ * when it is compared with text: two items of one type, or two numbers,
+ * are the same text exactly when they are equal.
+ */
+const sameItem = (a: string, b: string) =>
+    `(CASE WHEN typeof(${a}) = typeof(${b}) OR (typeof(${a}) <> 'text' AND typeof(${b}) <> 'text') THEN ${a} = ${b} ELSE ${itemText(a)} = ${itemText(b)} END)`;
+/** A list item's text (`ITEM_TYPES`): text as is, an integer's digits, a REAL as `jsNumber` spells it. */
+export const itemText = (v: string) =>
+    `(CASE typeof(${v}) WHEN 'real' THEN ${jsNumber(v)} ELSE CAST(${v} AS TEXT) END)`;
 /** A list cell with no items. */
 export const noItems = (c: string) => `NOT EXISTS (SELECT 1 FROM json_each(${itemsOf(c)}) WHERE ${ITEM_TYPES})`;
 
@@ -148,24 +205,24 @@ export const SQLITE: Dialect = {
     endsWith: (low, p) => `length(${low}) >= length(${p}) AND substr(${low}, -length(${p})) = ${p}`,
     noItems: (c) => noItems(c),
     hasItems(op, c, _type, wanted) {
-        const matching = `FROM json_each(${itemsOf(c)}) WHERE ${ITEM_TYPES} AND (${textOf('value')}) IN (${wanted.join(', ')})`;
+        const matching = `FROM json_each(${itemsOf(c)}) WHERE ${ITEM_TYPES} AND ${itemText('value')} IN (${wanted.join(', ')})`;
         switch (op) {
             case 'has_any_of':
                 return `EXISTS (SELECT 1 ${matching})`;
             case 'has_none_of':
                 return `NOT EXISTS (SELECT 1 ${matching})`;
             case 'has_all_of':
-                return `((SELECT count(DISTINCT (${textOf('value')})) ${matching}) = ${wanted.length})`;
+                return `((SELECT count(DISTINCT ${itemText('value')}) ${matching}) = ${wanted.length})`;
         }
     },
     eachElement(from, c, _type, alias) {
         const col = `${from}.${c}`;
         // The first of equal elements only, so a row counts once under each.
-        const first = `NOT EXISTS (SELECT 1 FROM json_each(${col}) AS p WHERE p.key < e.key AND p.${ITEM_TYPES} AND (${textOf('p.value')}) = (${textOf('e.value')}))`;
-        return `SELECT ${from}.*, CASE WHEN e.key IS NOT NULL THEN ${textOf('e.value')} END AS ${alias} FROM ${from} LEFT JOIN json_each(${elementsOf(col)}) AS e ON e.${ITEM_TYPES} AND ${first}`;
+        const first = `NOT EXISTS (SELECT 1 FROM json_each(${col}) AS p WHERE p.key < e.key AND p.${ITEM_TYPES} AND ${sameItem('p.value', 'e.value')})`;
+        return `SELECT ${from}.*, CASE WHEN e.key IS NOT NULL THEN ${itemText('e.value')} END AS ${alias} FROM ${from} LEFT JOIN json_each(${elementsOf(col)}) AS e ON e.${ITEM_TYPES} AND ${itemText('e.value')} IS NOT NULL AND ${first}`;
     },
     holdsElement(c, _type, p) {
-        const matching = `FROM json_each(${elementsOf(c)}) WHERE ${ITEM_TYPES}${p === null ? '' : ` AND (${textOf('value')}) = ${p}`}`;
+        const matching = `FROM json_each(${elementsOf(c)}) WHERE ${ITEM_TYPES} AND ${itemText('value')} ${p === null ? 'IS NOT NULL' : `= ${p}`}`;
         return p === null ? `NOT EXISTS (SELECT 1 ${matching})` : `EXISTS (SELECT 1 ${matching})`;
     },
     localDay: (ms) => `date((${ms}) / 1000.0, 'unixepoch')`,

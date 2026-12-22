@@ -800,7 +800,7 @@ describe('analytical tables through the compiler only (decision 5)', () => {
         }
     }, 60_000);
 
-    it('reads floating-point list items as SQLite spells them', async () => {
+    it('reads floating-point list items as JavaScript spells them, on both engines', async () => {
         const rows = [
             { id: 1, paid_at: '2026-01-10T12:00:00Z', labels: '[0.000001]' },
             { id: 2, paid_at: '2026-01-10T12:00:00Z', labels: '[0.1, 2.5]' },
@@ -813,7 +813,7 @@ describe('analytical tables through the compiler only (decision 5)', () => {
             ['1e-06', '0.000001'],
             ['0.1', '2.5'],
             ['0.30000000000000004', '0.3'],
-            ['1.0e+20', '1e+20'],
+            ['1.0e+20', '1e+20', '100000000000000000000'],
             ['1234567890123456.5', '1.2345678901234565e+15'],
             ['0.33333333333333331', '0.33333333333333332', '0.3333333333333333'],
             ['7', '7.0'],
@@ -840,8 +840,16 @@ describe('analytical tables through the compiler only (decision 5)', () => {
                     expect(ids(y), `${op} ${value.join(' ')}`).toEqual(ids(x));
                 }
             }
-            const exp = await b.run({ filter: { all: [{ field: 'labels', op: 'has_any_of', value: ['1.0e-06'] }] } });
-            expect(ids(exp)).toEqual([1]);
+            // As the client's evaluator spells them (`String()`), not as SQLite casts a REAL to text.
+            for (const f of [a, b]) {
+                const read = (value: string[]) =>
+                    f.run({ filter: { all: [{ field: 'labels', op: 'has_any_of', value }] } }).then(ids);
+                expect(await read(['0.000001'])).toEqual([1]);
+                expect(await read(['1.0e-06', '1e-06', '1.0e+20', '1e+20'])).toEqual([]);
+                expect(await read(['100000000000000000000', '0.30000000000000004', '0.3333333333333333'])).toEqual([
+                    3, 4, 5,
+                ]);
+            }
         } finally {
             a.close();
             b.close();
