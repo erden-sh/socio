@@ -9,34 +9,21 @@ export const PAGE_STEPS = [1, 2, 5, 10] as const;
 /** Dashboard blocks' steps: 1, 2, 2.5 and 5 × 10ⁿ. */
 export const BLOCK_STEPS = [1, 2, 2.5, 5, 10] as const;
 
-/** Beyond this magnitude a domain isn't charted: range, step and rounding could overflow. */
-const EXTREME = 1e300;
 /** The most ticks one axis gets, whatever the range and step. */
-const MAX_TICKS = 100;
-
-/**
- * Whether min..max can be drawn: both bounds finite, neither beyond 1e300 in
- * magnitude, so their difference is finite too. Charts show a "too large"
- * state for any other domain instead of an axis.
- */
-export function isPlottableDomain(min: number, max: number) {
-    return (
-        Number.isFinite(min) &&
-        Number.isFinite(max) &&
-        Math.abs(min) <= EXTREME &&
-        Math.abs(max) <= EXTREME &&
-        Number.isFinite(max - min)
-    );
-}
+const MAX_TICKS = 101;
 
 /**
  * Round axis ticks (0, 250, 500…) covering min..max, about `count` steps
- * apart. `steps` are the multiples of a power of ten a step may be. An
- * unplottable domain (see `isPlottableDomain`) has no ticks: it returns [].
+ * apart. `steps` are the multiples of a power of ten a step may be.
+ *
+ * Always at least two finite, distinct, increasing ticks, the first at or
+ * below min and the last at or above max, and never more than 101: where
+ * round ticks can't be made (a step or bound that overflows, or rounding
+ * that collapses them), the axis is just [min, max]. Nonfinite input gets 0..1.
  */
 export function niceTicks(min: number, max: number, count = 4, steps: readonly number[] = PAGE_STEPS) {
-    if (!isPlottableDomain(min, max)) {
-        return [];
+    if (!Number.isFinite(min) || !Number.isFinite(max)) {
+        return [0, 1];
     }
     if (min > max) {
         [min, max] = [max, min];
@@ -52,19 +39,23 @@ export function niceTicks(min: number, max: number, count = 4, steps: readonly n
     }
     const raw = (max - min) / count;
     const magnitude = 10 ** Math.floor(Math.log10(raw));
-    const norm = raw / magnitude;
-    const step = stepFor(norm, steps) * magnitude;
+    const step = stepFor(raw / magnitude, steps) * magnitude;
     const lo = Math.floor(min / step) * step;
     const hi = Math.ceil(max / step) * step;
-    if (!Number.isFinite(step) || step <= 0 || !Number.isFinite(lo) || !Number.isFinite(hi)) {
-        // A range too small to step (denormals): the unit axis covers it.
-        return [0, 1];
+    const span = Math.round((hi - lo) / step);
+    if (!Number.isFinite(step) || step <= 0 || !Number.isFinite(lo) || !Number.isFinite(hi) || !(span >= 1)) {
+        return [min, max];
     }
     // By index and bounded: a float step can be too small to advance a large lo.
-    const n = Math.min(Math.round((hi - lo) / step), MAX_TICKS);
     const ticks: number[] = [];
-    for (let i = 0; i <= n; i++) {
-        ticks.push(Math.round(lo / step + i) * step);
+    for (let i = 0; i <= Math.min(span, MAX_TICKS - 1); i++) {
+        const tick = Math.round(lo / step + i) * step;
+        if (Number.isFinite(tick) && (ticks.length === 0 || tick > ticks[ticks.length - 1]!)) {
+            ticks.push(tick);
+        }
+    }
+    if (ticks.length < 2 || ticks[0]! > min || ticks[ticks.length - 1]! < max) {
+        return [min, max];
     }
     return ticks;
 }

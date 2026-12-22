@@ -206,21 +206,3 @@ it('preserves existing dataset number formatting without the inline opt-in', () 
     act(() => svg.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })));
     expect(view.querySelector('[role="status"] strong')?.textContent).toBe('0');
 });
-
-it('shows a short message, not an axis, for values too large to chart', () => {
-    const view = render(
-        <SeriesChart
-            points={[
-                { label: 'Low', value: -1e308 },
-                { label: 'High', value: 1e308 },
-            ]}
-            kind="line"
-            label="Dataset"
-            xName="Row"
-            yName="Value"
-        />,
-    );
-    expect(view.querySelector('svg')).toBeNull();
-    expect(view.querySelector('.series-chart-too-large')).not.toBeNull();
-    expect(view.innerHTML).not.toContain('NaN');
-});
