@@ -289,5 +289,16 @@ export const dataSchema: SchemaSet = {
             name: 'plugin views',
             up: `CREATE TABLE data_plugin_views(pluginId TEXT NOT NULL, datasetId TEXT NOT NULL, tableName TEXT NOT NULL COLLATE NOCASE, viewKey TEXT NOT NULL COLLATE NOCASE, viewId TEXT NOT NULL, createdAt INTEGER NOT NULL, PRIMARY KEY(pluginId, datasetId, tableName, viewKey));`,
         },
+        {
+            // CB-452: the agent or socio a view or a view draft came
+            // through (`agent:<grantId>`, `socio:<dotId>`; none for a
+            // person's own), so the drafts agents hold for a person can be
+            // counted against a limit. Expand only: nullable columns no
+            // older build reads or writes.
+            version: 24,
+            name: 'agent view drafts',
+            up: `ALTER TABLE data_views ADD COLUMN createdVia TEXT;
+      ALTER TABLE data_view_drafts ADD COLUMN via TEXT;`,
+        },
     ],
 };
