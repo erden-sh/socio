@@ -1,5 +1,6 @@
-import { formatFigure, type ChartModel } from '@socio/shared/dashboards/blocks';
+import { formatFigure, type ChartModel, type FigureColumn } from '@socio/shared/dashboards/blocks';
 import { barPath, BLOCK_STEPS, niceTicks } from '@socio/shared/dashboards/scale';
+import { numberFormat } from '@socio/shared/locale';
 
 // A dashboard's bar or line chart on the phone (CB-452): the geometry
 // react-native-svg draws, from shared's `chartModel`, with shared's ticks
@@ -10,6 +11,12 @@ import { barPath, BLOCK_STEPS, niceTicks } from '@socio/shared/dashboards/scale'
 
 export const DASHBOARD_CHART_HEIGHT = 200;
 const MARGIN = { top: 10, right: 8, bottom: 24, left: 48 };
+/** About how wide one character of a 10px tick label is, to give the labels the room they need. */
+const TICK_CHAR = 6;
+/** From 10^15, compact notation runs out of units ("-89,000,000,000T"): tick labels go scientific ("-8.9E22"). */
+const SCIENTIFIC_EXPONENT = 15;
+/** The longest a compact tick label may be; longer (tiny values written out in full) goes scientific. */
+const LABEL_CHARS = 12;
 /** The narrowest an x label may be given before labels are skipped. */
 const LABEL_WIDTH = 44;
 
@@ -154,6 +161,103 @@ function linePath(values: readonly (number | null)[], x: (i: number) => number, 
     return path;
 }
 
+/**
+ * A tick's value in scientific notation in the reader's locale, with `digits` significant digits
+ * taken from the raw value's own decimal digits (`toExponential`), not from a converted float: a
+ * currency column's minor units and a percent's ×100 only move the exponent, so distinct ticks
+ * never collapse in the conversion and nothing over- or underflows. The locale's symbols, currency
+ * and percent sign come from a template (1.5 in the same format), whose digits are swapped for ours.
+ */
+function scientificLabel(value: number, digits: number, style: Intl.NumberFormatOptions, shift: number) {
+    const [mantissa, exponent] = Math.abs(value)
+        .toExponential(digits - 1)
+        .split('e');
+    const [whole, fraction = ''] = mantissa!.split('.');
+    const trimmed = fraction.replace(/0+$/, '');
+    const power = Number(exponent) + shift;
+    const parts = numberFormat({
+        ...style,
+        notation: 'scientific',
+        minimumFractionDigits: 1,
+        maximumFractionDigits: 1,
+    }).formatToParts(value < 0 ? -1.5 : 1.5);
+    const minus =
+        numberFormat()
+            .formatToParts(-1)
+            .find((part) => part.type === 'minusSign')?.value ?? '-';
+    return parts
+        .flatMap((part) => {
+            switch (part.type) {
+                case 'integer':
+                    return [whole!];
+                case 'decimal':
+                    return trimmed ? [part.value] : [];
+                case 'fraction':
+                    return trimmed ? [trimmed] : [];
+                case 'exponentMinusSign':
+                    return [];
+                case 'exponentInteger':
+                    return power < 0 ? [minus, String(-power)] : [String(power)];
+                default:
+                    return [part.value];
+            }
+        })
+        .join('');
+}
+
+/**
+ * The y axis' labels: the web's (`formatFigure`'s short, compact form: "$50K"), unless two
+ * of them would read the same (a narrow range), or they'd be long (tiny values written out) or
+ * past compact's units. Then compact with more significant digits where that stays short, else
+ * scientific ("-8.9E22", "1E-100") with as many digits as it takes to tell each tick apart, in
+ * the reader's locale.
+ */
+export function tickLabels(ticks: readonly number[], column: FigureColumn | undefined): string[] {
+    const short = ticks.map((tick) => formatFigure(tick, column, 'short'));
+    const currency = column?.kind === 'currency' && column.currency ? column.currency : undefined;
+    const percent = !currency && column?.kind === 'percent';
+    // As formatFigure: a currency column counts minor units when it says so; a percent shows ×100.
+    const minorDigits =
+        currency && column?.minorUnits
+            ? (numberFormat({ style: 'currency', currency }).resolvedOptions().maximumFractionDigits ?? 2)
+            : 0;
+    const shift = percent ? 2 : -minorDigits;
+    const style: Intl.NumberFormatOptions = currency
+        ? { style: 'currency', currency }
+        : percent
+          ? { style: 'percent' }
+          : {};
+    // The shown amount's power of ten, from the raw value's digits (no float conversion).
+    const power = (tick: number) => (tick === 0 ? 0 : Number(tick.toExponential().split('e')[1]) + shift);
+    const big = ticks.some((tick) => power(tick) >= SCIENTIFIC_EXPONENT);
+    const distinct = (labels: readonly string[]) => new Set(labels).size === labels.length;
+    const fits = (labels: readonly string[]) => labels.every((label) => label.length <= LABEL_CHARS);
+    if (!big && distinct(short) && fits(short)) {
+        return short;
+    }
+    if (!big) {
+        const scale = currency ? 10 ** minorDigits : 1;
+        for (let digits = 3; digits <= 17; digits++) {
+            const format = numberFormat({ ...style, notation: 'compact', maximumSignificantDigits: digits });
+            const labels = ticks.map((tick, i) => (tick === 0 ? short[i]! : format.format(tick / scale)));
+            if (!fits(labels)) {
+                break;
+            }
+            if (distinct(labels)) {
+                return labels;
+            }
+        }
+    }
+    let labels = short;
+    for (let digits = 2; digits <= 17; digits++) {
+        labels = ticks.map((tick, i) => (tick === 0 ? short[i]! : scientificLabel(tick, digits, style, shift)));
+        if (distinct(labels)) {
+            break;
+        }
+    }
+    return labels;
+}
+
 export function chartGeometry(
     model: Pick<ChartModel, 'labels' | 'series' | 'comparison' | 'partial' | 'column'> &
         Partial<Pick<ChartModel, 'unverified'>>,
@@ -198,7 +302,14 @@ export function chartGeometry(
     const ticks = niceTicks(all.length ? lo : 0, all.length ? hi : 1, 4, BLOCK_STEPS);
     const min = ticks[0]!;
     const max = ticks.at(-1)!;
-    const left = MARGIN.left;
+    const tickTexts = tickLabels(ticks, model.column);
+    // Room for the longest tick label, up to half the chart.
+    const left = Math.round(
+        Math.max(
+            MARGIN.left,
+            Math.min(width / 2, Math.max(0, ...tickTexts.map((text) => text.length)) * TICK_CHAR + 8),
+        ),
+    );
     const right = Math.max(left + 1, width - MARGIN.right);
     const top = MARGIN.top;
     const bottom = height - MARGIN.bottom;
@@ -273,7 +384,7 @@ export function chartGeometry(
         right,
         top,
         bottom,
-        ticks: ticks.map((tick) => ({ y: y(tick), label: formatFigure(tick, model.column, 'short') })),
+        ticks: ticks.map((tick, i) => ({ y: y(tick), label: tickTexts[i]! })),
         zero,
         labels,
         bars,

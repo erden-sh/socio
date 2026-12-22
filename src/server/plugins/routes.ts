@@ -325,6 +325,7 @@ export function pluginRoutes(plugins: PluginService, actions: PluginRoutesAction
             kind: problem.kind,
             ...(problem.minSocio ? { minSocio: problem.minSocio } : {}),
             reason: problem.reason,
+            ...(problem.setting ? { setting: problem.setting } : {}),
         }));
         return c.json({ catalog, installed: rows, ...(problems.length ? { catalogProblems: problems } : {}) });
     });
