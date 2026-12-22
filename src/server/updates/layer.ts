@@ -22,6 +22,7 @@ import type { SecretBox } from '@socio/foundation/keys/secret-box';
 import { UPDATE_STALE_DEFAULT_DAYS } from '@socio/shared/updates/updates';
 
 import type { BackupsShape } from '../backup/contract.js';
+import type { AppNotice } from '../notifications/contract.js';
 import {
     SecretSettings,
     WorkspaceSettings,
@@ -45,12 +46,7 @@ import { UpdateService } from './service.js';
 // ── What the composition root provides ───────────────────────────────────
 
 /** An operator notice (`AdminNotices.notifyOperators`). */
-export interface OperatorNotice {
-    trigger: string;
-    title: string;
-    message: string;
-    path: string;
-}
+export type OperatorNotice = Omit<AppNotice, 'userId'>;
 
 /** What updates asks of the platform and its late-bound ports, at the moment of use. */
 export interface UpdatesHostShape {

@@ -327,6 +327,63 @@ it('names the channels it knows in its own words, and any other by the server’
     );
 });
 
+it('shows a channel’s note and an unnamed account by the server’s code in the reader’s words, else the server’s text', async () => {
+    const i18n = getI18n();
+    const before = i18n.language;
+    i18n.addResource('es-419', 'settings.notifications', 'channelNote.noDevices', 'Actívalas en cada navegador.');
+    i18n.addResource('es-419', 'settings.notifications', 'channelNote.telegramOffline', 'Telegram no está conectado.');
+    i18n.addResource('es-419', 'settings.notifications', 'targetName.telegramUnnamed', 'Tu cuenta de Telegram');
+    channels = [
+        { ...push(), noteCode: 'push.no_devices' },
+        { ...telegram(), note: 'Telegram is not connected right now.', noteCode: 'telegram.offline' },
+        {
+            id: 'pager',
+            label: 'Pager',
+            enabled: true,
+            content: 'message',
+            targets: [],
+            // A code this client doesn't know (a newer server's): the server's words.
+            note: 'Pair a pager first.',
+            noteCode: 'pager.unpaired' as never,
+        },
+    ];
+    await act(async () => void (await i18n.changeLanguage('es-419')));
+    try {
+        await render();
+        expect(card('push').textContent).toContain('Actívalas en cada navegador.');
+        expect(card('push').textContent).not.toContain('Turn it on');
+        expect(card('telegram').querySelector('[data-slot="channel-note"]')!.textContent).toContain(
+            'Telegram no está conectado.',
+        );
+        expect(card('pager').querySelector('[data-slot="channel-note"]')!.textContent).toBe('Pair a pager first.');
+        act(() => root!.unmount());
+        host.remove();
+        // A Telegram account without a username, and a note es-419 lacks: en-US's words, never a key.
+        channels = [
+            { ...push(), noteCode: 'push.no_devices' },
+            {
+                ...telegram(),
+                note: undefined,
+                targets: [{ id: 'tg-1', label: 'Telegram', labelCode: 'telegram.unnamed' }],
+            },
+        ];
+        await render();
+        expect(card('telegram').textContent).toContain('Tu cuenta de Telegram');
+        channels = [
+            { ...push(), noteCode: 'push.no_devices' },
+            { ...telegram(), noteCode: 'telegram.not_linked' },
+        ];
+        act(() => root!.unmount());
+        host.remove();
+        await render();
+        expect(card('telegram').querySelector('[data-slot="channel-note"]')!.textContent).toContain(
+            'Link your Telegram account first (Settings → Telegram).',
+        );
+    } finally {
+        await act(async () => void (await i18n.changeLanguage(before)));
+    }
+});
+
 it('removes a device', async () => {
     await render();
     await click(button('Remove Edge on Windows'));

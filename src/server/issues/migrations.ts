@@ -238,5 +238,15 @@ export const issuesSchema: SchemaSet = {
             up: `ALTER TABLE issues ADD COLUMN filingKey TEXT CHECK(filingKey IS NULL OR length(filingKey) > 0);
       CREATE UNIQUE INDEX issues_filing_key ON issues(filingKey) WHERE filingKey IS NOT NULL;`,
         },
+        {
+            // An issue subscription's notice keeps its words by key, so it
+            // is written in its person's language when it goes.
+            version: 18,
+            name: 'issue watch notice words',
+            phase: 'expand',
+            compatible:
+                'It adds a nullable column: an older build never reads it and sends title and message, which the newer one keeps writing in English.',
+            up: `ALTER TABLE issue_watch_outbox ADD COLUMN words TEXT;`,
+        },
     ],
 };

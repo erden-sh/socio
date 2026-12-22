@@ -22,6 +22,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { Context, Effect, Layer } from 'effect';
 
 import type { DataKeyring } from '@socio/foundation/keys/secret-box';
+import type { AppNoticeWords } from '@socio/shared/notifications';
 
 import { Audit, People, type AuditShape, type PeopleShape } from '../workspace/contract.js';
 
@@ -32,7 +33,13 @@ import { WorkspaceSecrets } from './service.js';
 // ── What the composition root provides ───────────────────────────────────
 
 /** An admin notice (`AdminNotices.notifyAdmins`). */
-export type SecretsAdminNotice = { trigger: string; title: string; message: string; path: string };
+export type SecretsAdminNotice = {
+    trigger: string;
+    title: string;
+    message: string;
+    words?: AppNoticeWords;
+    path: string;
+};
 
 /**
  * What Socio Secrets asks of the features above it and of the composition, at
