@@ -29,6 +29,10 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### Changed
+
+- **Dataset preparation is logged:** the one-time row-stamp preparation of an existing dataset now writes `Data space:` lines to the server log (start, progress at most once a minute, finish, or why it stopped), by dataset id only (CB-451)
+
 ## v0.70.0 (2026-12-22)
 
 This release brings dataset views and dashboards to every site. Save filtered, sorted and grouped views of a dataset's rows, and build dashboards of tiles, charts, tables and checks over your datasets, for yourself or shared in a Space.
