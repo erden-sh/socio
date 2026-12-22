@@ -43,6 +43,7 @@
     "calendar.unread": "Line in a calendar view when the days it shows couldn't be read from the server (offline, say): pulling the screen down reads them again.",
     "calendar.reading": "Line in a calendar view while the days it now shows are being read from the server, after moving to other days. It stands in for the days until they arrive.",
     "screen.in-space": "On a dataset's screen (a dataset is a set of tables of data), first part of the line under its name: the Space it is in; {{space}} is the Space's name.",
+    "screen.in-hidden-space": "On a dataset's screen, first part of the line under its name, in place of the Space's name: the person owns the dataset, but it is in a Space they can no longer open, so the app doesn't know that Space's name. They can still read the dataset itself.",
     "screen.owner": "On a dataset's screen, part of the line under its name for a socio's (an AI agent's) own dataset: whose it is; {{name}} is the socio's name. Possessive, as in \"Ada's dataset\".",
     "screen.intro": "The line under a dataset's name on its screen: {{where}} is where it is (\"In Roadmap\" or \"Private\"), {{tables}} how many tables or rows it holds (\"3 tables\"). The _owner form adds {{owner}}, whose it is (\"Ada's\"). Keep the dots, or the separator your language uses for parts of a line.",
     "screen.analytical": "On a dataset's screen, under a table's name: an analytical table (a large table for reports) whose row count isn't known.",

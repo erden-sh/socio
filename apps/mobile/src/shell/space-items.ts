@@ -5,7 +5,7 @@ import type { Space } from '@socio/shared/types';
 
 import { datasets, type Line, type Say, spaces as line, type Words } from '../i18n/words';
 import type { ShellWorkspace } from '../sync/shell';
-import type { HeldItem } from '../sync/space-items';
+import type { DatasetPlaceFound, HeldItem } from '../sync/space-items';
 import { DATASETS_IN_SPACES } from '../sync/space-items';
 
 import { pageTree, type TreeRow } from './space-library';
@@ -293,10 +293,21 @@ function tableLine(table: { readonly rows: number | null; readonly analytical: b
     return table.analytical ? datasets('screen.analytical-rows', { rows }) : rows;
 }
 
-/** A dataset's screen (its tables, then each table's views), from the item the phone holds. */
-export function datasetScreen(item: SpaceDatasetItem, spaceName: string | null): DatasetScreenView {
+/** Where a dataset is when the phone doesn't list its Space (its owner, who no longer reads that Space). */
+export const IN_HIDDEN_SPACE = datasets('screen.in-hidden-space');
+
+/**
+ * A dataset's screen (its tables, then each table's views), from the item the phone holds: in the
+ * Private group (null), in Space `spaceName`, or in a Space the phone doesn't list (`hidden`).
+ */
+export function datasetScreen(item: SpaceDatasetItem, spaceName: string | null | { hidden: true }): DatasetScreenView {
     const title: Line = item.title.trim() || UNTITLED_DATASET_LINE;
-    const where = spaceName === null ? PRIVATE_TITLE : datasets('screen.in-space', { space: spaceName });
+    const where =
+        spaceName === null
+            ? PRIVATE_TITLE
+            : typeof spaceName === 'string'
+              ? datasets('screen.in-space', { space: spaceName })
+              : IN_HIDDEN_SPACE;
     const owner =
         item.socio === undefined
             ? null
@@ -323,4 +334,44 @@ export function datasetScreen(item: SpaceDatasetItem, spaceName: string | null):
         tables,
         note: item.plugin === undefined ? null : datasets('screen.written-by', { name: item.plugin.name }),
     };
+}
+
+/**
+ * What a dataset's screen draws (F8): nothing while its place is being found or its list's first
+ * answer is pending (no "isn't here" flash); the chosen list's item, else the item the server's
+ * dataset read gave (`via: 'network'`: its owner reads it even when its Space's list refuses
+ * them); for a held place whose list no longer has it, `relocate` (ask the server once); else
+ * "isn't here", the same for a dataset that is gone and one the person may not read.
+ */
+export type DatasetShown =
+    | { readonly show: 'wait' }
+    | { readonly show: 'item'; readonly item: SpaceDatasetItem; readonly from: 'list' | 'detail' }
+    | { readonly show: 'relocate' }
+    | { readonly show: 'missing' };
+
+export function datasetShown(input: {
+    /** Where it is: null while it is being found; `route` for a Space the route names. */
+    readonly place: DatasetPlaceFound | { readonly where: 'route' } | null;
+    /** The chosen list's dataset item, if it lists it. */
+    readonly listed: SpaceDatasetItem | undefined;
+    /** Whether the chosen list's first pull has answered (or failed) since it was chosen. */
+    readonly settled: boolean;
+}): DatasetShown {
+    const { place, listed, settled } = input;
+    if (place === null) {
+        return { show: 'wait' };
+    }
+    if (place.where === 'missing' || place.where === 'unknown') {
+        return { show: 'missing' };
+    }
+    if (listed !== undefined) {
+        return { show: 'item', item: listed, from: 'list' };
+    }
+    if (place.where !== 'route' && place.item !== null) {
+        return { show: 'item', item: place.item, from: 'detail' };
+    }
+    if (!settled) {
+        return { show: 'wait' };
+    }
+    return place.where !== 'route' && place.via === 'held' ? { show: 'relocate' } : { show: 'missing' };
 }

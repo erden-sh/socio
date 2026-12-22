@@ -19,6 +19,7 @@ import {
     DATASET_MISSING,
     DATASET_MISSING_LINE,
     datasetScreen,
+    datasetShown,
     datasetsInSpaces,
     type DatasetTableRow,
     OPENS_TABLE,
@@ -53,14 +54,18 @@ export function DatasetScreen({ route }: StaticScreenProps<{ datasetId: string; 
 /**
  * A link that names no Space (the web's `/data/datasets/:id`, F8): the Private group when the
  * phone holds it there, else the Space the server names (`locateDataset`, one request), so a
- * dataset the person reads in a Space opens there. Until that answers it draws nothing; a
- * dataset that isn't there or that they may not read says "isn't here", naming nothing.
+ * dataset the person reads in a Space opens there. A held place whose list no longer has the
+ * dataset after its first answer asks the server once more (it moved), and pull to refresh
+ * always asks again. A dataset that isn't there or that they may not read says "isn't here",
+ * naming nothing.
  */
 function Dataset({ datasetId, spaceId }: { datasetId: string; spaceId: string | null }) {
     const scope = useWorkspaceScope();
     const collections = useCollections();
     const [found, setFound] = useState<{ datasetId: string; place: DatasetPlaceFound } | null>(null);
-    const [retry, setRetry] = useState(0);
+    // Each ask of where it is: `network` skips the Private group's held copy (a refresh, or a held
+    // place that no longer lists it), at most once between refreshes.
+    const [ask, setAsk] = useState({ n: 0, network: false });
     useEffect(() => {
         if (spaceId !== null) {
             return;
@@ -77,6 +82,7 @@ function Dataset({ datasetId, spaceId }: { datasetId: string; spaceId: string | 
                     datasetId,
                     holds: (id) => items.dataset(datasetId, id) !== null,
                     heldSpaces: collections.spaces.toArray.map((space) => space.id),
+                    network: ask.network,
                 }),
             )
             .then((place) => {
@@ -87,21 +93,29 @@ function Dataset({ datasetId, spaceId }: { datasetId: string; spaceId: string | 
         return () => {
             live = false;
         };
-    }, [scope, collections, datasetId, spaceId, retry]);
+    }, [scope, collections, datasetId, spaceId, ask]);
     if (spaceId !== null) {
-        return <DatasetIn key={spaceId} datasetId={datasetId} spaceId={spaceId} />;
+        return <DatasetIn key={spaceId} datasetId={datasetId} spaceId={spaceId} place={ROUTE} />;
     }
     const place = found?.datasetId === datasetId ? found.place : null;
+    const listSpace = place?.where === 'space' ? place.spaceId : null;
     return (
         <DatasetIn
-            key={place?.where === 'space' ? place.spaceId : ''}
+            key={listSpace ?? ''}
             datasetId={datasetId}
-            spaceId={place?.where === 'space' ? place.spaceId : null}
-            locating={place === null}
-            onRefresh={place?.where === 'private' ? undefined : () => setRetry((n) => n + 1)}
+            spaceId={listSpace}
+            place={place}
+            onRelocate={
+                ask.network
+                    ? undefined
+                    : () => setAsk((last) => (last.network ? last : { n: last.n + 1, network: true }))
+            }
+            onRefresh={() => setAsk((last) => ({ n: last.n + 1, network: true }))}
         />
     );
 }
+
+const ROUTE = { where: 'route' } as const;
 
 /** Space `spaceId`'s items, or (null) the Private group's, pulled and polled while the screen shows when `on`. */
 function useHeldItems(spaceId: string | null, on: boolean) {
@@ -113,25 +127,61 @@ function useHeldItems(spaceId: string | null, on: boolean) {
 
 function DatasetIn(props: {
     datasetId: string;
+    /** The list it is drawn from: Space `spaceId`'s items, or (null) the Private group's. */
     spaceId: string | null;
-    /** Its place isn't known yet: nothing is drawn, not "isn't here". */
-    locating?: boolean;
-    /** Pull to refresh asks where it is again (no answer, or not found, before). */
+    /** Where it is (`datasetShown`): null while it is being found. */
+    place: DatasetPlaceFound | typeof ROUTE | null;
+    /** Ask the server where it is (a held place whose list no longer has it); absent once asked. */
+    onRelocate?: () => void;
+    /** Pull to refresh asks where it is again. */
     onRefresh?: () => void;
 }) {
-    const { datasetId, spaceId, locating = false, onRefresh } = props;
+    const { datasetId, spaceId, place, onRelocate, onRefresh } = props;
     const scope = useWorkspaceScope();
     const collections = useCollections();
     const { data: shell } = useLiveQuery({ query: shellQuery(collections) });
     const on = datasetsInSpaces(shellRows(shell).workspace);
-    const list = useHeldItems(spaceId, on && !locating);
+    const ready = place !== null;
+    const list = useHeldItems(spaceId, on && ready);
     const { data: items } = useLiveQuery({ query: itemsQuery(list.collection) });
     const { data: spaces } = useLiveQuery({ query: spacesQuery(collections) });
-    const found = locating
-        ? undefined
-        : (items.find((item) => item.id === datasetId && item.kind === 'dataset') as SpaceDatasetItem | undefined);
-    const spaceName = spaceId === null ? null : (spaces.find((space) => space.id === spaceId)?.name ?? null);
+    // The chosen list's first answer since it was chosen (its pull resolves, refused or not): no
+    // "isn't here" before it. Without the flag nothing is asked, so there is nothing to wait for.
+    const [pulled, setPulled] = useState(false);
+    useEffect(() => {
+        if (!ready || !on) {
+            return;
+        }
+        let live = true;
+        void list.pull().then(() => {
+            if (live) {
+                setPulled(true);
+            }
+        });
+        return () => {
+            live = false;
+        };
+    }, [list, ready, on]);
+    const listed = items.find((item) => item.id === datasetId && item.kind === 'dataset') as
+        | SpaceDatasetItem
+        | undefined;
+    const settled = pulled || !on;
+    const shown = datasetShown({ place, listed, settled });
+    const relocating = shown.show === 'relocate' && onRelocate !== undefined;
+    useEffect(() => {
+        if (relocating) {
+            onRelocate?.();
+        }
+    }, [relocating, onRelocate]);
+    const named = spaceId === null ? null : (spaces.find((space) => space.id === spaceId)?.name ?? null);
+    // The server's copy in a Space the phone doesn't name: a Space it can't open once its list has
+    // answered without it (its owner, who lost the Space); until then nothing, not a wrong place.
+    const fromDetail = shown.show === 'item' && shown.from === 'detail';
+    const hidden = fromDetail && spaceId !== null && named === null;
+    const found = shown.show === 'item' && !(hidden && !settled) ? shown.item : undefined;
+    const spaceName = hidden ? ({ hidden: true } as const) : named;
     const view = found === undefined ? null : datasetScreen(found, spaceName);
+    const missing = shown.show === 'missing' || (shown.show === 'relocate' && !relocating);
     useFirstFrameWithData('Dataset', view !== null);
     const [source] = useState(() => createLiveViewSource({ fetch: scope.fetch, signal: scope.signal }));
     const [reload, setReload] = useState(0);
@@ -147,14 +197,14 @@ function DatasetIn(props: {
         <View testID="dataset-screen" className="flex-1 bg-screen" collapsable={false}>
             <Screen edges={['right', 'bottom', 'left']} grouped refreshControl={refreshControl}>
                 <StatusBanners />
-                {locating ? null : view === null ? (
+                {missing ? (
                     <EmptyState
                         headline={say(DATASET_MISSING)}
                         line={say(DATASET_MISSING_LINE)}
                         action={back}
                         testID="dataset-missing"
                     />
-                ) : (
+                ) : view === null ? null : (
                     <>
                         <PageIntro
                             subtitle={say(view.intro)}

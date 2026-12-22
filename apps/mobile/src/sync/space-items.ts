@@ -1,6 +1,6 @@
 import type { Collection } from '@tanstack/db';
 
-import type { SpaceItem } from '@socio/shared/spaces/space-items';
+import { type SpaceDatasetItem, type SpaceItem, spaceItemVersion } from '@socio/shared/spaces/space-items';
 
 import type { AuthedFetch } from '../net/authed-fetch';
 import { readJson } from '../net/read-body';
@@ -317,33 +317,93 @@ export async function placeDataset(input: {
  * Where the phone opens a dataset: the Private group, a Space, or nowhere. `missing` is the
  * same answer for a dataset that isn't there and one the person may not read (the server's
  * 404 for both), so the screen never tells them which; `unknown` is no answer (offline, the
- * server away), with no held copy to go by.
+ * server away), with no held copy to go by. A place found from the server's dataset read
+ * (`via: 'network'`) carries that dataset as an item (`detailItem`), which the person may read
+ * even when the Space's item list refuses them (its owner, who lost the Space); one the phone
+ * holds (`via: 'held'`) may be stale.
  */
 export type DatasetPlaceFound =
-    | { readonly where: 'private' }
-    | { readonly where: 'space'; readonly spaceId: string }
+    | {
+          readonly where: 'private';
+          readonly via: 'held' | 'network';
+          readonly item: SpaceDatasetItem | null;
+      }
+    | {
+          readonly where: 'space';
+          readonly spaceId: string;
+          readonly via: 'held' | 'network';
+          readonly item: SpaceDatasetItem | null;
+      }
     | { readonly where: 'missing' }
     | { readonly where: 'unknown' };
 
-/** The fields of `GET /api/data/datasets/:id`'s dataset this reads: its Space and the viewer's access. */
-function datasetPlaceOf(body: unknown): { sharedSpaceId: string | null; access: unknown } | null {
-    const dataset = (body as { dataset?: unknown } | null)?.dataset;
-    if (dataset === null || typeof dataset !== 'object') {
+/** `GET /api/data/datasets/:id`'s body, as much of it as the phone reads. */
+interface DetailBody {
+    readonly dataset: {
+        readonly id: string;
+        readonly name: string;
+        readonly sharedSpaceId: string | null;
+        readonly spaceParentId?: string | null;
+        readonly access?: unknown;
+        readonly scratchForDotId?: string | null;
+        readonly dotName?: string | null;
+        readonly plugin?: { readonly id: string; readonly name: string };
+    };
+    readonly tables: ReadonlyArray<{ readonly name: string; readonly rowCount?: unknown; readonly kind?: unknown }>;
+}
+
+function detailOf(body: unknown, datasetId: string): DetailBody | null {
+    const { dataset, tables } = (body ?? {}) as { dataset?: unknown; tables?: unknown };
+    if (dataset === null || typeof dataset !== 'object' || !Array.isArray(tables)) {
         return null;
     }
-    const { sharedSpaceId, access } = dataset as { sharedSpaceId?: unknown; access?: unknown };
-    return typeof sharedSpaceId === 'string' || sharedSpaceId === null ? { sharedSpaceId, access } : null;
+    const { id, name, sharedSpaceId } = dataset as { id?: unknown; name?: unknown; sharedSpaceId?: unknown };
+    if (id !== datasetId || typeof name !== 'string' || (typeof sharedSpaceId !== 'string' && sharedSpaceId !== null)) {
+        return null;
+    }
+    return tables.every((table) => typeof (table as { name?: unknown } | null)?.name === 'string')
+        ? (body as DetailBody)
+        : null;
+}
+
+/**
+ * The dataset's item from its detail, as the server lists it in a Space or Private
+ * (`datasetItem` in src/server/dataspace/space.ts): its name, its tables by name with their
+ * row counts, the socio whose scratch dataset it is, the plugin that writes it.
+ */
+export function detailItem(detail: DetailBody): SpaceDatasetItem {
+    const { dataset } = detail;
+    const item: Omit<SpaceDatasetItem, 'version'> = {
+        kind: 'dataset',
+        id: dataset.id,
+        parentId: dataset.spaceParentId ?? null,
+        title: dataset.name,
+        position: '',
+        owner: typeof dataset.scratchForDotId === 'string' ? 'socio' : 'person',
+        tables: detail.tables.map((table) => ({
+            name: table.name,
+            title: table.name,
+            rows: typeof table.rowCount === 'number' && Number.isFinite(table.rowCount) ? table.rowCount : null,
+            analytical: table.kind === 'analytical',
+        })),
+        ...(typeof dataset.scratchForDotId === 'string'
+            ? { socio: { id: dataset.scratchForDotId, name: dataset.dotName ?? null } }
+            : {}),
+        ...(dataset.plugin === undefined ? {} : { plugin: { id: dataset.plugin.id, name: dataset.plugin.name } }),
+    };
+    return { ...item, version: spaceItemVersion(item) };
 }
 
 /**
  * Finds where dataset `datasetId` is for a link that names no Space (the web's
- * `/data/datasets/:id`, F8): the Private group when the phone holds it there (no request);
- * else one `GET /api/data/datasets/:id`, the web's dataset page's read, which answers only a
- * person who may read it (its owner, a reader of its Space, a company socio's shared area) and
- * names its Space (`sharedSpaceId`). A dataset in no Space is the owner's Private one; anyone
- * else's (a socio's shared area, which the phone doesn't show) is `missing`. A 403 or 404 is
- * `missing`. With no answer it goes by the Spaces the phone holds (`heldSpaces`, the first
- * holding it), else `unknown`.
+ * `/data/datasets/:id`, F8): the Private group when the phone holds it there (no request),
+ * unless `network` (a refresh, or a held place that no longer lists it); else one
+ * `GET /api/data/datasets/:id`, the web's dataset page's read, which answers only a person who
+ * may read it (its owner, a reader of its Space, a company socio's shared area) and names its
+ * Space (`sharedSpaceId`). A dataset in no Space is the owner's Private one; anyone else's (a
+ * socio's shared area, which the phone doesn't show) is `missing`. A 403 or 404 is `missing`.
+ * With no answer it goes by the Spaces the phone holds (`heldSpaces`, the first holding it),
+ * else the Private group if it holds it there, else `unknown`.
  */
 export async function locateDataset(input: {
     readonly fetch: AuthedFetch;
@@ -353,14 +413,19 @@ export async function locateDataset(input: {
     readonly holds: (spaceId: string | null) => boolean;
     /** The Spaces the phone lists, to look in with no answer. */
     readonly heldSpaces: readonly string[];
+    /** Ask the server even when the Private group holds it. */
+    readonly network?: boolean;
 }): Promise<DatasetPlaceFound> {
-    const { fetch, signal, datasetId, holds, heldSpaces } = input;
-    if (holds(null)) {
-        return { where: 'private' };
+    const { fetch, signal, datasetId, holds, heldSpaces, network = false } = input;
+    if (!network && holds(null)) {
+        return { where: 'private', via: 'held', item: null };
     }
     const offline = (): DatasetPlaceFound => {
+        if (holds(null)) {
+            return { where: 'private', via: 'held', item: null };
+        }
         const spaceId = heldSpaces.find((id) => holds(id));
-        return spaceId === undefined ? { where: 'unknown' } : { where: 'space', spaceId };
+        return spaceId === undefined ? { where: 'unknown' } : { where: 'space', spaceId, via: 'held', item: null };
     };
     let response: Response;
     try {
@@ -374,17 +439,18 @@ export async function locateDataset(input: {
     if (!response.ok) {
         return offline();
     }
-    let place: ReturnType<typeof datasetPlaceOf>;
+    let detail: DetailBody | null;
     try {
-        place = datasetPlaceOf(await readJson(response, signal));
+        detail = detailOf(await readJson(response, signal), datasetId);
     } catch {
         return offline();
     }
-    if (place === null) {
+    if (detail === null) {
         return offline();
     }
-    if (place.sharedSpaceId !== null) {
-        return { where: 'space', spaceId: place.sharedSpaceId };
+    const item = detailItem(detail);
+    if (detail.dataset.sharedSpaceId !== null) {
+        return { where: 'space', spaceId: detail.dataset.sharedSpaceId, via: 'network', item };
     }
-    return place.access === 'owner' ? { where: 'private' } : { where: 'missing' };
+    return detail.dataset.access === 'owner' ? { where: 'private', via: 'network', item } : { where: 'missing' };
 }
