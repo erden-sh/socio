@@ -173,7 +173,7 @@ import { isJsonArray } from './query-spec/duckdb.js';
 import { sharedQueryBudget, SpecRunner } from './query-spec/run.js';
 import type { CellEditOutcome, RowCreateOutcome } from './row-edits.js';
 import { identifier } from './sql.js';
-import { newViewId, TableViews, ViewRefusal, type TableViewSources, type ViewTable } from './table-views.js';
+import { newViewId, readAbort, TableViews, ViewRefusal, type TableViewSources, type ViewTable } from './table-views.js';
 import { DataTokens } from './tokens.js';
 import { prepareDataTransfer } from './transfer.js';
 
@@ -567,7 +567,7 @@ export class DataSpace implements DataSpaceShape {
                 datasetVersion: (userId, id) => this.datasetVersion(userId, id),
                 fieldSettings: (id, table) => this.fieldSettings(id, table),
                 specPeople: () => this.specPeople(),
-                query: (actor, id, sql, params) => this.query(actor, id, sql, params),
+                query: (actor, id, sql, params, maxRows, signal) => this.query(actor, id, sql, params, maxRows, signal),
             },
             { budget },
         );
@@ -583,7 +583,16 @@ export class DataSpace implements DataSpaceShape {
             },
             stamps: (id, table, keys) => this.engine.rowStamps(this.datasetPath(this.row(id)!), table, keys),
             aggregate: async (userId, spec, timeZone, at) => {
-                const answer = await aggregates.run(userId, { spec, timeZone }, 'view', 'person', at);
+                // A view read's request, when it is abandoned, stops its counts and totals too.
+                const answer = await aggregates.run(
+                    userId,
+                    { spec, timeZone },
+                    'view',
+                    'person',
+                    at,
+                    undefined,
+                    readAbort.getStore(),
+                );
                 if ('ok' in answer) {
                     throw new DataError(answer.problems[0]?.message ?? 'Invalid view.', 400, 'dataspace.spec_problems');
                 }
@@ -4820,6 +4829,8 @@ export class DataSpace implements DataSpaceShape {
         ref: string | undefined,
         statements: DataReadBatchStatement[],
         maxRows?: number,
+        /** Stops the batch (and its wait for a runner) when the request is abandoned. */
+        signal?: AbortSignal,
     ): Promise<DataReadBatchResult> {
         const max = this.limits.batchMaxStatements;
         if (!Array.isArray(statements) || !statements.length || statements.length > max) {
@@ -4849,6 +4860,7 @@ export class DataSpace implements DataSpaceShape {
                 maxTotalBytes: Math.max(caps.maxBytes, READ_BATCH_MAX_BYTES),
                 timeoutMs: this.limits.queryTimeoutMs,
                 totalTimeoutMs: this.limits.batchTimeoutMs,
+                ...(signal ? { signal } : {}),
             });
             const rows = results.reduce((sum, result) => sum + result.rows.length, 0);
             this.audit(actor, 'read_batch', 'ok', {

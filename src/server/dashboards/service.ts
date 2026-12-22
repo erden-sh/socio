@@ -22,6 +22,7 @@ import { RateLimits } from '@socio/foundation/http/rate-limits';
 import {
     AGENT_DRAFT_LIMITS,
     DASHBOARD_AGENT_CODES,
+    DASHBOARD_PROBLEM_CODES,
     DASHBOARD_ROUTE_CODES,
     type CreateDashboardBody,
     type DashboardDetailBody,
@@ -319,7 +320,9 @@ export class Dashboards {
         const problems: SpecProblem[] = [];
         const unreadable = new Set<string>();
         // One spec checked once: the same spec from another block or switch value answers from here.
-        const checkedSpecs = new Map<string, ReturnType<DashboardsPorts['specs']['validate']>>();
+        // A spec that is refused (a source the reader can't read) is remembered too, and counts to the cap.
+        type Checked = { done: ReturnType<DashboardsPorts['specs']['validate']> } | { failed: unknown };
+        const checkedSpecs = new Map<string, Checked>();
         let capped = false;
         // Each block query's answer columns, for every parameter value that changes them.
         const answers = new Map<string, QueryAnswer[]>();
@@ -350,15 +353,23 @@ export class Dashboards {
                     // Checked as it runs: a check side without its bucket.
                     for (const spec of runSpecs(whole ? wholeWindow(resolved.spec) : resolved.spec)) {
                         const memo = JSON.stringify(spec);
-                        let checked = checkedSpecs.get(memo);
-                        if (!checked) {
+                        let attempt = checkedSpecs.get(memo);
+                        if (!attempt) {
                             if (checkedSpecs.size >= DASHBOARD_LIMITS.liveChecks) {
                                 capped = true;
                                 break;
                             }
-                            checked = this.ports.specs.validate(who, { spec });
-                            checkedSpecs.set(memo, checked);
+                            try {
+                                attempt = { done: this.ports.specs.validate(who, { spec }) };
+                            } catch (error) {
+                                attempt = { failed: error };
+                            }
+                            checkedSpecs.set(memo, attempt);
                         }
+                        if ('failed' in attempt) {
+                            throw attempt.failed;
+                        }
+                        const checked = attempt.done;
                         for (const p of checked.problems) {
                             problems.push({ path: own(at + p.path.slice(1)), message: p.message });
                         }
@@ -392,6 +403,8 @@ export class Dashboards {
         if (capped) {
             problems.push({
                 path: '$',
+                code: DASHBOARD_PROBLEM_CODES.checkLimit,
+                params: { max: DASHBOARD_LIMITS.liveChecks },
                 message: `This dashboard needs more than ${DASHBOARD_LIMITS.liveChecks} different queries checked (blocks, tables, checks and switch values together). Remove some blocks, checks or switch values.`,
             });
             return uniqueProblems(problems);

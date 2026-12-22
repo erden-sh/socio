@@ -55,6 +55,11 @@ export const DASHBOARD_ROUTE_CODES = {
     /** 404: a detail for a row the block's result doesn't have (any more). */
     rowNotFound: 'dashboards.row_not_found',
 } as const;
+/** The `code` of a problem in a definition's check that has words of its own (`SpecProblem.code`). */
+export const DASHBOARD_PROBLEM_CODES = {
+    /** The definition needs more different queries checked than a check runs; `max` is the cap. */
+    checkLimit: 'dashboards.check_limit',
+} as const;
 export type DashboardRouteCode = (typeof DASHBOARD_ROUTE_CODES)[keyof typeof DASHBOARD_ROUTE_CODES];
 
 /**

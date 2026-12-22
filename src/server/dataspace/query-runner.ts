@@ -369,59 +369,96 @@ type Reply = ({ ok: true } & QueryResult) | { ok: false; error: string };
 export class QueryRunner {
     private idle: ChildProcess[] = [];
     private busy = new Set<ChildProcess>();
-    private waiting: Array<() => void> = [];
+    /** Jobs waiting for a slot, in order; a slot is handed to the first the moment one frees. */
+    private waiting: Array<{ grant: () => void; fail: (error: DataError) => void }> = [];
+    /** The slots taken: a job holds one from its admission until its process is parked or killed. */
+    private used = 0;
     private closed = false;
     constructor(private options: { maxIdle?: number; maxConcurrent?: number; maxQueued?: number } = {}) {}
+    /** How many slots are taken, how many jobs wait and how many processes work (for tests). */
+    workers() {
+        return { used: this.used, waiting: this.waiting.length, processes: this.busy.size };
+    }
+    private get capacity() {
+        return this.options.maxConcurrent ?? 4;
+    }
+    private shuttingDown() {
+        return new DataError('The data space is shutting down.', 409, 'dataspace.shutting_down');
+    }
+    /** Takes a free slot at once, if there is one and nobody waits ahead; synchronously, so no other job can take it. */
+    private reserve() {
+        if (this.closed) {
+            throw this.shuttingDown();
+        }
+        if (this.used < this.capacity && this.waiting.length === 0) {
+            this.used++;
+            return true;
+        }
+        return false;
+    }
+    /** Gives a slot back, to the first job waiting for one. */
+    private release() {
+        if (this.closed) {
+            return;
+        }
+        this.used--;
+        const next = this.waiting.shift();
+        if (next) {
+            this.used++;
+            next.grant();
+        }
+    }
     /**
-     * Waits for a free process until `deadline` (a `performance.now()` time,
-     * so waiting counts in the job's time limit). At most `maxQueued` (64)
-     * jobs wait: the next is refused at once. A job whose `signal` aborts
-     * leaves the queue.
+     * Admits a job: a slot is its own when this returns. A job waits until
+     * `deadline` (a `performance.now()` time, so waiting counts in its time
+     * limit); at most `maxQueued` (64) wait, and the next is refused at once.
+     * A job whose `signal` aborts leaves the queue.
      */
-    private async slot(deadline: number, signal: AbortSignal | undefined, timedOut: () => DataError) {
-        let queued = false;
-        while (this.busy.size >= (this.options.maxConcurrent ?? 4)) {
-            if (signal?.aborted) {
-                throw canceled();
-            }
-            if (!queued && this.waiting.length >= (this.options.maxQueued ?? 64)) {
-                throw new DataError(
-                    'The data space is busy with other queries. Try again in a moment.',
-                    503,
-                    'dataspace.query_busy',
-                );
-            }
-            await new Promise<void>((resolve, reject) => {
-                const cleanup = () => {
-                    clearTimeout(timer);
-                    signal?.removeEventListener('abort', onAbort);
-                };
-                const wake = () => {
+    private async admit(deadline: number, signal: AbortSignal | undefined, timedOut: () => DataError) {
+        if (signal?.aborted) {
+            throw canceled();
+        }
+        if (this.reserve()) {
+            return;
+        }
+        if (this.waiting.length >= (this.options.maxQueued ?? 64)) {
+            throw new DataError(
+                'The data space is busy with other queries. Try again in a moment.',
+                503,
+                'dataspace.query_busy',
+            );
+        }
+        await new Promise<void>((resolve, reject) => {
+            const cleanup = () => {
+                clearTimeout(timer);
+                signal?.removeEventListener('abort', onAbort);
+            };
+            const entry = {
+                grant: () => {
                     cleanup();
                     resolve();
-                };
-                const leave = (error: DataError) => {
-                    const at = this.waiting.indexOf(wake);
-                    if (at >= 0) {
-                        this.waiting.splice(at, 1);
-                    }
+                },
+                fail: (error: DataError) => {
                     cleanup();
                     reject(error);
-                };
-                const onAbort = () => leave(canceled());
-                const timer = setTimeout(() => leave(timedOut()), Math.max(0, deadline - performance.now()));
-                signal?.addEventListener('abort', onAbort, { once: true });
-                // One that was woken and lost the race goes back to the front.
-                if (queued) {
-                    this.waiting.unshift(wake);
-                } else {
-                    this.waiting.push(wake);
+                },
+            };
+            const leave = (error: DataError) => {
+                const at = this.waiting.indexOf(entry);
+                if (at >= 0) {
+                    this.waiting.splice(at, 1);
                 }
-            });
-            queued = true;
-            if (this.closed) {
-                throw new DataError('The data space is shutting down.', 409, 'dataspace.shutting_down');
-            }
+                entry.fail(error);
+            };
+            const onAbort = () => leave(canceled());
+            const timer = setTimeout(() => leave(timedOut()), Math.max(0, deadline - performance.now()));
+            signal?.addEventListener('abort', onAbort, { once: true });
+            this.waiting.push(entry);
+        });
+        // Admitted, then abandoned before it started: the slot goes to the next job.
+        if (signal?.aborted) {
+            this.release();
+            throw canceled();
         }
     }
     private spawn() {
@@ -443,7 +480,7 @@ export class QueryRunner {
             (child.channel as { unref?: () => void } | undefined)?.unref?.();
             this.idle.push(child);
         }
-        this.waiting.shift()?.();
+        this.release();
     }
     /**
      * An idle process, or a new one, once fewer than `maxConcurrent` are
@@ -455,10 +492,7 @@ export class QueryRunner {
         signal: AbortSignal | undefined,
         timedOut: () => DataError,
     ): Promise<ChildProcess> {
-        if (this.closed) {
-            throw new DataError('The data space is shutting down.', 409, 'dataspace.shutting_down');
-        }
-        await this.slot(deadline, signal, timedOut);
+        await this.admit(deadline, signal, timedOut);
         let reused = this.idle.pop();
         while (reused && (!reused.connected || reused.exitCode !== null)) {
             reused = this.idle.pop();
@@ -484,11 +518,11 @@ export class QueryRunner {
                 { seconds },
             );
         };
-        if (this.busy.size >= (this.options.maxConcurrent ?? 4)) {
-            await this.slot(deadline, signal, queryTimeout);
-        }
         if (signal?.aborted) {
             throw canceled();
+        }
+        if (!this.reserve()) {
+            await this.admit(deadline, signal, queryTimeout);
         }
         const timeoutMs = Math.max(1, deadline - performance.now());
         let reused = this.idle.pop();
@@ -512,7 +546,7 @@ export class QueryRunner {
                 } else {
                     this.busy.delete(child);
                     child.kill('SIGKILL');
-                    this.waiting.shift()?.();
+                    this.release();
                 }
             };
             const timer = setTimeout(() => {
@@ -575,8 +609,9 @@ export class QueryRunner {
         if (this.closed) {
             throw new DataError('The data space is shutting down.', 409, 'dataspace.shutting_down');
         }
-        if (this.busy.size >= (this.options.maxConcurrent ?? 4)) {
-            await this.slot(performance.now() + timeoutMs, undefined, () => {
+        const batchDeadline = performance.now() + timeoutMs;
+        if (!this.reserve()) {
+            await this.admit(batchDeadline, undefined, () => {
                 const seconds = Math.round(timeoutMs / 100) / 10;
                 return new DataError(
                     `The batch ran longer than ${seconds} s and was stopped; nothing it did was kept. Split it, or narrow its statements.`,
@@ -612,7 +647,7 @@ export class QueryRunner {
                     } catch {
                         // The next write or read of the file rolls it back; whether it committed is unknown.
                     }
-                    this.waiting.shift()?.();
+                    this.release();
                     reject(
                         committed === false
                             ? error
@@ -636,18 +671,21 @@ export class QueryRunner {
                     child.kill('SIGKILL');
                 }
             };
-            const timer = setTimeout(() => {
-                if (!settled) {
-                    lost(
-                        new DataError(
-                            `The batch ran longer than ${Math.round(timeoutMs / 100) / 10} s and was stopped; nothing it did was kept. Split it, or narrow its statements.`,
-                            504,
-                            'dataspace.batch_timeout',
-                            { seconds: Math.round(timeoutMs / 100) / 10 },
-                        ),
-                    );
-                }
-            }, timeoutMs);
+            const timer = setTimeout(
+                () => {
+                    if (!settled) {
+                        lost(
+                            new DataError(
+                                `The batch ran longer than ${Math.round(timeoutMs / 100) / 10} s and was stopped; nothing it did was kept. Split it, or narrow its statements.`,
+                                504,
+                                'dataspace.batch_timeout',
+                                { seconds: Math.round(timeoutMs / 100) / 10 },
+                            ),
+                        );
+                    }
+                },
+                Math.max(1, batchDeadline - performance.now()),
+            );
             const onMessage = (reply: BatchReply) => {
                 if (settled) {
                     return;
@@ -707,6 +745,7 @@ export class QueryRunner {
                 settled = true;
                 clearTimeout(timer);
                 clearTimeout(total);
+                signal?.removeEventListener('abort', onAbort);
                 child.off('message', onMessage);
                 child.off('exit', onExit);
                 if (park) {
@@ -714,9 +753,17 @@ export class QueryRunner {
                 } else {
                     this.busy.delete(child);
                     child.kill('SIGKILL');
-                    this.waiting.shift()?.();
+                    this.release();
                 }
             };
+            // An abandoned request stops its batch: the process is killed, which ends its transaction.
+            const onAbort = () => {
+                if (!settled) {
+                    finish(false);
+                    reject(canceled());
+                }
+            };
+            signal?.addEventListener('abort', onAbort, { once: true });
             const stop = (message: string, code: string, params: ErrorParams) => {
                 if (!settled) {
                     finish(false);
@@ -814,6 +861,7 @@ export class QueryRunner {
         if (this.closed) {
             throw new DataError('The data space is shutting down.', 409, 'dataspace.shutting_down');
         }
+        this.used++;
         const child = this.spawn();
         this.busy.add(child);
         return new Promise((resolve, reject) => {
@@ -825,6 +873,7 @@ export class QueryRunner {
                 settled = true;
                 clearTimeout(timer);
                 this.busy.delete(child);
+                this.release();
                 const after = () => {
                     if (error) {
                         try {
@@ -892,8 +941,9 @@ export class QueryRunner {
         }
         this.idle = [];
         this.busy.clear();
-        for (const wake of this.waiting.splice(0)) {
-            wake();
+        this.used = 0;
+        for (const entry of this.waiting.splice(0)) {
+            entry.fail(this.shuttingDown());
         }
     }
 }

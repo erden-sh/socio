@@ -77,6 +77,10 @@ export interface SpecRunSources {
         datasetId: string,
         sql: string,
         params: Array<string | number | null>,
+        /** The row cap, when narrower than the data space's. */
+        maxRows?: number,
+        /** Stops the query (and its wait for a runner) once nobody wants its answer. */
+        signal?: AbortSignal,
     ): Promise<QueryResult & { datasetId: string }>;
     /**
      * A compiled spec's DuckDB statement on an analytical table, as the
@@ -212,9 +216,11 @@ export class QueryBudget {
         readonly perMinute = 120,
         readonly analyticalPerMinute = 30,
         /**
-         * A dashboard run asks one query per block and check, so its runs
-         * have a minute of their own: a few parameter changes on a big
-         * dashboard can't spend what views, plugin pages and agents need.
+         * A dashboard run asks one query per block and check, so its live
+         * queries have a minute of their own: a few parameter changes on a
+         * big dashboard can't spend what views, plugin pages and agents
+         * need. Analytical (DuckDB) queries of a dashboard still spend the
+         * one analytical minute, shared with every other surface.
          */
         readonly dashboardPerMinute = 600,
     ) {}
@@ -257,7 +263,7 @@ export function sharedQueryBudget(space: object): QueryBudget {
 
 export class SpecRunner {
     private cache = new Map<string, Entry>();
-    private running = new Map<string, Promise<Entry>>();
+    private running = new Map<string, { run: Promise<Entry>; abort: AbortController; waiters: number }>();
     private budget: QueryBudget;
     private bytes = 0;
     private ttl: number;
@@ -302,7 +308,12 @@ export class SpecRunner {
         at?: number,
         /** Only the rows of one group (`CompileInput.exact`): a dashboard table row's detail. */
         exact?: ReadonlyArray<ExactGroup>,
+        /** The caller's request: when it is abandoned, a query nobody else shares stops. */
+        signal?: AbortSignal,
     ): Promise<SpecResult | SpecRunRefusal> {
+        if (signal?.aborted) {
+            throw new DataError('The request was canceled, so its query was stopped.', 409, 'dataspace.query_canceled');
+        }
         const started = this.now();
         const reader = readerOf(who);
         const { userId } = reader;
@@ -429,7 +440,7 @@ export class SpecRunner {
         }
         const pending = this.running.get(key);
         if (pending) {
-            const entry = await pending;
+            const entry = await this.join(pending, signal);
             timing(
                 { readMs: 0, rows: entry.result.rows.length, bytes: entry.bytes, truncated: entry.result.truncated },
                 true,
@@ -444,6 +455,8 @@ export class SpecRunner {
         if (engine === 'duckdb') {
             this.budget.chargeAnalytical(userId, started);
         }
+        // One query, shared by whoever asks for it meanwhile: it stops when every one of them has gone.
+        const abort = new AbortController();
         const read =
             engine === 'duckdb'
                 ? analyticsQuery!(userId, source.dataset, compiled.sql, compiled.params, plugin)
@@ -454,6 +467,8 @@ export class SpecRunner {
                       source.dataset,
                       compiled.sql,
                       compiled.params,
+                      undefined,
+                      abort.signal,
                   );
         const run = read
             .then((raw): Entry => {
@@ -478,9 +493,38 @@ export class SpecRunner {
                 throw error;
             })
             .finally(() => this.running.delete(key));
-        this.running.set(key, run);
-        const entry = await run;
+        const shared = { run, abort, waiters: 0 };
+        this.running.set(key, shared);
+        const entry = await this.join(shared, signal);
         return { ...entry.result, cached: false };
+    }
+
+    /** Waits for a shared run; a caller that is abandoned leaves it, and the last one to leave stops it. */
+    private join(shared: { run: Promise<Entry>; abort: AbortController; waiters: number }, signal?: AbortSignal) {
+        shared.waiters++;
+        if (!signal) {
+            return shared.run;
+        }
+        return new Promise<Entry>((resolve, reject) => {
+            const leave = () => {
+                if (--shared.waiters <= 0) {
+                    shared.abort.abort();
+                }
+                reject(
+                    new DataError(
+                        'The request was canceled, so its query was stopped.',
+                        409,
+                        'dataspace.query_canceled',
+                    ),
+                );
+            };
+            if (signal.aborted) {
+                leave();
+                return;
+            }
+            signal.addEventListener('abort', leave, { once: true });
+            shared.run.then(resolve, reject).finally(() => signal.removeEventListener('abort', leave));
+        });
     }
 
     private store(key: string, entry: Entry) {

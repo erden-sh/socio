@@ -169,3 +169,18 @@ it('reruns only the blocks a parameter change touches: the others answer from th
     // Three blocks changed their filter: three queries, not six.
     expect(queries).toHaveBeenCalledTimes(3);
 });
+
+it('counts the specs of an unreadable source to the cap, and checks each once', async () => {
+    const f = await fixture();
+    // Bob can't read Alice's dataset: every check of it is refused, and none may escape the cap.
+    const answer = f.service.validate('bob', wide(f.dataset, 40, 8));
+    expect(f.counts.validate).toBeLessThanOrEqual(DASHBOARD_LIMITS.liveChecks);
+    expect(answer.problems).toContainEqual(
+        expect.objectContaining({ code: 'dashboards.check_limit', params: { max: DASHBOARD_LIMITS.liveChecks } }),
+    );
+    // A small definition on the same source is checked once per spec, and says the source is unreadable.
+    f.counts.validate = 0;
+    const small = f.service.validate('bob', wide(f.dataset, 1, 2));
+    expect(f.counts.validate).toBe(2);
+    expect(small.problems.map((p) => p.message).join()).toContain('can’t read the source');
+});

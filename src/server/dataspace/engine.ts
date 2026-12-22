@@ -1973,7 +1973,14 @@ export class DatasetEngine {
     async readBatch(
         path: string,
         statements: ReadonlyArray<{ sql: string; params?: Array<string | number | boolean | null> }>,
-        caps: { maxRows: number; maxBytes: number; maxTotalBytes: number; timeoutMs: number; totalTimeoutMs: number },
+        caps: {
+            maxRows: number;
+            maxBytes: number;
+            maxTotalBytes: number;
+            timeoutMs: number;
+            totalTimeoutMs: number;
+            signal?: AbortSignal;
+        },
     ): Promise<QueryResult[]> {
         const checked = statements.map((statement, index) => {
             try {
@@ -2003,6 +2010,7 @@ export class DatasetEngine {
             },
             caps.timeoutMs,
             caps.totalTimeoutMs,
+            caps.signal,
         );
     }
     /**

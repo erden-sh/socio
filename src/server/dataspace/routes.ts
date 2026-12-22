@@ -823,7 +823,7 @@ export function dataRoutes(
         handle(
             async (c) => {
                 const input = await body(c, readBatchBody);
-                return space.readBatch(actorOf(c), param(c, 'id'), input.statements, input.maxRows);
+                return space.readBatch(actorOf(c), param(c, 'id'), input.statements, input.maxRows, c.req.raw.signal);
             },
             { op: 'query', dataset: datasetParam },
         ),
