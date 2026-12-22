@@ -28,6 +28,7 @@ import type {
     DataViewPages,
 } from '../dataspace/contract.js';
 import type { DataSpaceInstance } from '../dataspace/tags.js';
+import type { Docs } from '../docs/contract.js';
 import type { Domains } from '../domains/contract.js';
 import type { FlagAdmin, Flags, FlagsWorkspace } from '../flags/contract.js';
 import type { HostedGateway } from '../gateway/adopted.js';
@@ -234,6 +235,7 @@ export type ModuleHookServices =
     | Counters
     | Inference
     | Capabilities
+    | Docs
     | OperationsBackups
     | CoverageModules
     | ClassifyHost;

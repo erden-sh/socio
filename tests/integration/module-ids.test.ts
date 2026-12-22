@@ -37,6 +37,7 @@ const SERVER_ONLY: string[] = [
     'workspace-secrets', // Socio Secrets, phase 1: Settings → Secrets (admins); its workload routes take data tokens.
     'souls', // A socio's own Soul edit tool (CB-330); the Soul page is the chat module's.
     'chat-names', // CB-292: name suggestions are server-side; the card is in the chat view.
+    'help-docs', // CB-452: socios' list_docs, search_docs and read_docs; the docs site is the web's.
 ];
 
 /** Client page admin-only; server routes guarded per path (see below). */

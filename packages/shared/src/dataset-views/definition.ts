@@ -27,7 +27,7 @@ import {
     querySort,
     coded,
     specPath,
-    zodProblem,
+    zodProblems,
     type FilterNode,
     type QueryGroup,
     type QuerySegment,
@@ -244,7 +244,7 @@ export function checkViewDefinition(
     if (!parsed.success) {
         return {
             ok: false,
-            problems: parsed.error.issues.map((issue) => zodProblem(issue.path, issue)),
+            problems: zodProblems(parsed.error, input),
         };
     }
     const problems = viewDefinitionProblems(parsed.data);

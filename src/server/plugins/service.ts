@@ -24,13 +24,14 @@ import {
 } from '@socio/shared/apps/apps-runtime-types';
 import type { PluginBindingChoice, PluginBindingChoices, PluginBindingPlan } from '@socio/shared/plugins/bindings';
 import {
-    configValueError,
+    configValueProblem,
     derivedConfig,
     derivedConfigValue,
     effectivePluginConfig,
     PLUGIN_CONFIG_SAVED_MAX,
     PLUGIN_CONFIG_VALUE_MAX,
     pluginOrigins,
+    type PluginConfigProblem,
     type PluginOrigins,
 } from '@socio/shared/plugins/plugin-config';
 import {
@@ -135,6 +136,20 @@ export class PluginError extends Error {
         withErrorParams(this, params);
     }
 }
+
+/**
+ * A setting's value refused (`plugins.setting_invalid`): the English as it
+ * always was (`KEY: reason`), with the setting's key, the reason's English
+ * (`problem`), and its code (`reason`) and values, so the settings form
+ * says it in the reader's language (`plugins.config:value.<reason>`).
+ */
+const settingInvalid = (key: string, problem: PluginConfigProblem) =>
+    new PluginError(`${key}: ${problem.message}`, 400, 'plugins.setting_invalid', {
+        ...problem.params,
+        key,
+        problem: problem.message,
+        reason: problem.code,
+    });
 
 /** A stored manifest, normalized as `JSON.stringify` writes it, or '' when it doesn't parse. */
 const storedManifest = (stored: string) => {
@@ -1856,9 +1871,9 @@ export class PluginService implements PluginsShape, PluginHostShape {
             const problem =
                 mode === 'adopt' || (mode === 'save' && kept(key, value))
                     ? undefined
-                    : configValueError({ ...field, required: false }, value);
+                    : configValueProblem({ ...field, required: false }, value);
             if (problem) {
-                throw new PluginError(`${key}: ${problem}`, 400, 'plugins.setting_invalid', { key, problem });
+                throw settingInvalid(key, problem);
             }
         }
         if (mode !== 'save') {
@@ -1868,9 +1883,9 @@ export class PluginService implements PluginsShape, PluginHostShape {
             const unset = (Object.hasOwn(config, key) ? config[key] : '') === '';
             const wasSet = Object.hasOwn(saved, key) && saved[key] !== '';
             if (unset && wasSet) {
-                const problem = configValueError(field, '', derivedConfigValue(field, origins));
+                const problem = configValueProblem(field, '', derivedConfigValue(field, origins));
                 if (problem) {
-                    throw new PluginError(`${key}: ${problem}`, 400, 'plugins.setting_invalid', { key, problem });
+                    throw settingInvalid(key, problem);
                 }
             }
         }

@@ -197,7 +197,7 @@
     },
     "dashboards": {
         "label": "Dashboards · Pages and editor",
-        "where": "The Dashboards section: the list of dashboards, a dashboard's page with its row of settings (period, basis …) above the blocks, and the editor where advanced users write a dashboard's definition as JSON."
+        "where": "The Dashboards section: the list of dashboards, a dashboard's page with its row of settings (period, basis …) above the blocks, and the editor where advanced users write a dashboard's definition as JSON. The phone app says some too: a period setting's Dates and Last, with its count and unit."
     },
     "dataspace": {
         "label": "Data · Shared words",
@@ -702,6 +702,10 @@
     "plugins.catalog": {
         "label": "Extensions · Extensions page",
         "where": "The admin-only Extensions page: the catalog of extensions to install, one list with its search, an extension's details with its permissions and Install or Manage, and the Installed tab listing what is installed."
+    },
+    "plugins.config": {
+        "label": "Extensions · Setting checks",
+        "where": "The error under one of an extension's settings on its admin page when a value doesn't fit, such as a missing required value or a number out of range. The same words follow a setting's name when a save is refused, and in the Extensions page's warning when a setting's default doesn't fit."
     },
     "plugins.dialogs": {
         "label": "Extensions · Update and uninstall dialogs",

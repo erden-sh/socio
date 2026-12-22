@@ -319,10 +319,10 @@ describe('dashboard definitions', () => {
                 d.blocks.by_month.query.measures[0].op = 'median';
                 d.blocks.by_month.query.time.field.cases.accrual = { coalesce: ['placed_on'] };
             }).map((p) => p.path),
-        ).toEqual(['$.blocks.by_month.query.time.field.cases', '$.blocks.by_month.query.measures[0]']);
+        ).toEqual(['$.blocks.by_month.query.time.field.cases', '$.blocks.by_month.query.measures[0].op']);
         expect(
             problemsAfter((d) => (d.checks[1].count.where = { field: 'region', op: 'is_nothing' })).map((p) => p.path),
-        ).toEqual(['$.checks[1].count.where']);
+        ).toEqual(['$.checks[1].count.where.op']);
         expect(
             new Set(problemsAfter((d) => (d.blocks.by_region.detail.query.groupBy = 'category')).map((p) => p.path)),
         ).toEqual(new Set(['$.blocks.by_region.detail.query.groupBy']));
