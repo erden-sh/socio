@@ -41,6 +41,9 @@ import {
     tileChange,
     type BlockView,
     windowLine,
+    WINDOW_DATES,
+    WINDOW_LAST,
+    windowPick,
 } from '../../src/shell/dashboards';
 import { detailKey } from '../../src/sync/dashboard-reader';
 import { DashboardSourceError } from '../../src/sync/dashboard-source';
@@ -543,6 +546,62 @@ describe('settings', () => {
         expect(en(windowLine({ last_n: { count: 3, unit: 'month' } }))).toBe('Last 3 months');
         expect(en(windowLine({ last_n: { count: 1, unit: 'day' } }))).toBe('Last 1 day');
         expect(en(windowLine('ytd'))).toBe('Year to date');
+    });
+});
+
+describe('a window setting with no choices', () => {
+    const span = {
+        name: 'span',
+        label: 'Span',
+        kind: 'window',
+        default: { last_n: { count: 30, unit: 'day' } },
+    } as const;
+    const options = (row: ReturnType<typeof paramRows>[number]) =>
+        row.kind === 'window' ? row.options.map((option) => [option.value, en(option.label), option.checked]) : [];
+
+    it('offers the named windows, then Dates and Last…, as the web does', () => {
+        const [row] = paramRows([span as never], {});
+        expect(options(row!)).toEqual([
+            ['ytd', 'Year to date', false],
+            ['previous_year', 'Previous year', false],
+            ['trailing_12_months', 'Trailing 12 months', false],
+            ['this_month', 'This month', false],
+            ['previous_month', 'Previous month', false],
+            [WINDOW_DATES, 'Dates', false],
+            [WINDOW_LAST, 'Last…', true],
+        ]);
+    });
+
+    it('shows a last-30-days default as Last…, with its count and unit, and the chip in words', () => {
+        const [row] = paramRows([span as never], {});
+        expect(row).toMatchObject({ kind: 'window', custom: { kind: 'last', count: 30, unit: 'day' } });
+        expect(en(row!.value)).toBe('Last 30 days');
+    });
+
+    it('shows two dates as Dates, with the dates to adjust', () => {
+        const [row] = paramRows([span as never], { span: { between: ['2026-01-01', '2026-01-31'] } });
+        expect(row).toMatchObject({ kind: 'window', custom: { kind: 'dates', from: '2026-01-01', to: '2026-01-31' } });
+        expect(options(row!).filter(([, , checked]) => checked)).toEqual([[WINDOW_DATES, 'Dates', true]]);
+    });
+
+    it('marks a named window and holds no custom window then', () => {
+        const [row] = paramRows([span as never], { span: 'ytd' });
+        expect(row).toMatchObject({ custom: null });
+        expect(options(row!).filter(([, , checked]) => checked)).toEqual([['ytd', 'Year to date', true]]);
+    });
+
+    it('starts Dates at the last 30 days and Last… at 30 days, as the web does', () => {
+        const now = new Date(2026, 11, 22, 15, 0);
+        expect(windowPick(WINDOW_DATES, now)).toEqual({ between: ['2026-11-23', '2026-12-22'] });
+        expect(windowPick(WINDOW_DATES, new Date(2026, 0, 10))).toEqual({ between: ['2025-12-12', '2026-01-10'] });
+        expect(windowPick(WINDOW_LAST, now)).toEqual({ last_n: { count: 30, unit: 'day' } });
+        expect(windowPick('ytd', now)).toBe('ytd');
+    });
+
+    it('offers only its own choices when it has some', () => {
+        const [row] = paramRows([{ ...span, default: 'ytd', choices: ['ytd', 'previous_year'] } as never], {});
+        expect(options(row!).map(([value]) => value)).toEqual(['ytd', 'previous_year']);
+        expect(row).toMatchObject({ custom: null });
     });
 });
 

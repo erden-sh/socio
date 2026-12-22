@@ -85,5 +85,13 @@
     "window.from": "Label of the start date field of a date range in a dashboard's settings.",
     "window.to": "Label of the end date field of a date range in a dashboard's settings.",
     "window.between": "A date range in a dashboard's settings, from one date to another.",
-    "window.last": "A period in a dashboard's settings counting back from today: the last N days, weeks, months, quarters or years."
+    "window.dates": "A period choice in a dashboard's settings on the phone: two dates the person picks, shown as From and To.",
+    "window.last": "A period in a dashboard's settings counting back from today: the last N days, weeks, months, quarters or years. Alone (no count), it's the choice in the settings list, followed by a number and a unit the person sets.",
+    "window.count": "Label of the number in a \"Last N days\" period in a dashboard's settings on the phone.",
+    "window.unit-label": "Label of the unit choices in a \"Last N days\" period in a dashboard's settings on the phone.",
+    "window.unit.day": "Unit of a \"Last N\" period in a dashboard's settings, after a number: days.",
+    "window.unit.week": "Unit of a \"Last N\" period in a dashboard's settings, after a number: weeks.",
+    "window.unit.month": "Unit of a \"Last N\" period in a dashboard's settings, after a number: months.",
+    "window.unit.quarter": "Unit of a \"Last N\" period in a dashboard's settings, after a number: quarters.",
+    "window.unit.year": "Unit of a \"Last N\" period in a dashboard's settings, after a number: years."
 }

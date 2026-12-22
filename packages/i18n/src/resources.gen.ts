@@ -771,6 +771,17 @@ export interface EnglishResources {
             custom: 'Custom';
             from: 'From';
             to: 'To';
+            dates: 'Dates';
+            last: 'Last…';
+            count: 'How many';
+            'unit-label': 'Unit';
+            unit: {
+                day: 'Days';
+                week: 'Weeks';
+                month: 'Months';
+                quarter: 'Quarters';
+                year: 'Years';
+            };
             between: '{{from, datetime(month: short; day: numeric; year: numeric; timeZone: UTC)}} to {{to, datetime(month: short; day: numeric; year: numeric; timeZone: UTC)}}';
             last_day_one: 'Last {{count, number}} day';
             last_day_other: 'Last {{count, number}} days';
