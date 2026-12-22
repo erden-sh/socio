@@ -105,7 +105,7 @@ it('words a view’s problems in en-XA from their codes, params and all', () => 
         options: {},
     });
     expect(checked.ok).toBe(false);
-    const problems = checked.problems as ServerProblem[];
+    const problems = checked.problems;
     expect(problems.map(({ path, code, params }) => ({ path, code, params }))).toEqual([
         { path: '$.fields[1].field', code: 'field_twice', params: { name: 'title', first: 0 } },
         { path: '$.options.groupField', code: 'board_group_field', params: undefined },
@@ -119,9 +119,7 @@ it('words a view’s problems in en-XA from their codes, params and all', () => 
 });
 
 it('names the block a shared query chains through, in en-XA', () => {
-    const chained = JSON.parse(JSON.stringify(salesDashboard)) as typeof salesDashboard & {
-        blocks: Record<string, { query?: unknown }>;
-    };
+    const chained = JSON.parse(JSON.stringify(salesDashboard)) as { blocks: Record<string, { query?: unknown }> };
     chained.blocks.by_region!.query = { block: 'trend' };
     const checked = checkDashboardDefinition(chained);
     const problems = checked.problems as ServerProblem[];
