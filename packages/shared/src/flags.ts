@@ -150,15 +150,16 @@ export const FLAGS = [
         issue: 'CB-451',
     },
     {
-        // CB-451, build step 8: the dataset view routes under
+        // CB-451: the dataset view routes under
         // `/api/data/datasets/:id/tables/:table/views` and `…/rows/lookup`.
-        // Off: they answer 404, as if they weren't there.
+        // On by default; an admin may turn it off. Off: they answer 404, as
+        // if they weren't there.
         key: 'dataset-views',
         title: 'Dataset views',
         description:
             'Saved table views of a dataset’s rows, shared with everyone who reads it or kept for yourself, with filters, sorts and grouping.',
-        stage: 'dev',
-        default: false,
+        stage: 'ga',
+        default: true,
         owner: 'server',
         removeBy: '2027-06-30',
         issue: 'CB-451',
@@ -178,15 +179,15 @@ export const FLAGS = [
         issue: 'CB-452',
     },
     {
-        // CB-452, build step 12: the dashboards routes under `/api/dashboards`
-        // and the web's Dashboards section. Off: the routes answer 404, as if
-        // they weren't there.
+        // CB-452: the dashboards routes under `/api/dashboards` and the
+        // web's Dashboards section. On by default; an admin may turn it off.
+        // Off: the routes answer 404, as if they weren't there.
         key: 'dashboards',
         title: 'Dashboards',
         description:
             'Dashboards of tiles, charts, tables and checks over your datasets, kept for yourself or shared in a Space.',
-        stage: 'dev',
-        default: false,
+        stage: 'ga',
+        default: true,
         owner: 'server',
         removeBy: '2027-06-30',
         issue: 'CB-452',

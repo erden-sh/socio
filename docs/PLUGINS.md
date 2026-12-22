@@ -372,7 +372,7 @@ The plugin gets no reply. It can't tell which of these happened, because its fra
 
 The parts below say how each message works. This is the whole path for a plugin that wants to draw a person's data, in the order a page does it.
 
-1. **Declare it.** Put `"bridge": { "query": true }` in the manifest (an embed only). An update that adds it is an addition the admin acknowledges. The route behind it needs the `dashboards` flag on for the person.
+1. **Declare it.** Put `"bridge": { "query": true }` in the manifest (an embed only). An update that adds it is an addition the admin acknowledges. The route behind it needs the `dashboards` flag (on by default; an admin may turn it off) on for the person.
 2. **Get a dataset.** A page reads a dataset only if the plugin reaches it: a service plugin's [dataset need](#datasets) that an admin allocated, or a dataset the person shared with the plugin. A person shares in either of two ways: from the dataset's own page, in the **Extensions** card (**Share with**, choose the extension, **Share**), or when the page asks with `requestDataset`, which opens the workspace's picker ("Share a dataset with <extension>?") listing the datasets they may share. Either way the grant is the same: read-only, the person's own (nobody else's reads change), for the plugin's current install, and the person stops it from the dataset's page (**Stop sharing with <extension>**). Uninstalling the plugin ends every share.
 3. **Query it.** `queryHost` sends the read over the bridge; the workspace runs it as the person.
 4. **Draw it.** Either draw the rows yourself, or give `Dashboard` a definition and let it draw the blocks the workspace's Dashboards page uses.

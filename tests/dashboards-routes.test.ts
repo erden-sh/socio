@@ -174,7 +174,7 @@ it('keeps its tables as the Drizzle mirror says', async () => {
 });
 
 it('answers as absent while the dashboards flag is off', async () => {
-    const f = await fixture({});
+    const f = await fixture({ dashboards: false });
     for (const [path, method, body] of [
         ['/dashboards', 'GET'],
         ['/dashboards', 'POST', { definition: definitionOf(f.dataset.id) }],

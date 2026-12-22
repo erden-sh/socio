@@ -1316,7 +1316,7 @@ it('offers data:read only while the dashboards flag is on for the person, and it
         return consent.scopes;
     };
     // Off: the consent screen leaves it out, and so does the grant.
-    const off = await brain();
+    const off = await brain({ flags: { dashboards: false } });
     const ada = await off.person('ada@example.com', 'Ada');
     expect(await consentScopes(off, ada.jar)).toEqual(['pages:read']);
     const offTokens = await connect(off, ada.jar, { scope: 'data:read pages:read' });

@@ -282,7 +282,7 @@ it('saves by version, answers a stale save with the current one, and refreshes b
 });
 
 it('answers 404 for dashboards while the flag is off, and for views while theirs is off', async () => {
-    const off = await paymentsWorld({ 'dataset-views': true });
+    const off = await paymentsWorld({ 'dataset-views': true, dashboards: false });
     for (const [path, method, body] of [
         ['/dashboards', 'GET'],
         ['/dashboards', 'POST', { definition: {} }],
@@ -298,7 +298,7 @@ it('answers 404 for dashboards while the flag is off, and for views while theirs
     // The datasets' own routes, and views, are untouched by the dashboards flag.
     expect((await off.w.alice(`/data/datasets/${off.dataset.id}`)).status).toBe(200);
 
-    const none = await paymentsWorld({});
+    const none = await paymentsWorld({ 'dataset-views': false, dashboards: false });
     expect((await none.w.alice('/dashboards')).status).toBe(404);
     expect((await none.w.alice(`/data/datasets/${none.dataset.id}/tables/payments/views`)).status).toBe(404);
 });

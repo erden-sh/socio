@@ -158,7 +158,7 @@ const json = async <T>(response: Response | Promise<Response>, status = 200): Pr
 };
 
 it('answers as absent while the flag is off', async () => {
-    const f = await fixture({});
+    const f = await fixture({ 'dataset-views': false });
     expect((await f.alice(PEOPLE_DIRECTORY_PATH)).status).toBe(404);
     expect((await f.alice(PEOPLE_LOOKUP_PATH, 'POST', { schema: 1, ids: ['alice'] })).status).toBe(404);
     expect((await f.alice.upload(f.routes.files, PNG, 'a.png')).status).toBe(404);

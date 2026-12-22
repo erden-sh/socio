@@ -91,7 +91,7 @@ it('offers tools by the scopes granted and by the flags, and refuses a call outs
     }
 
     // With the dashboards flag off for everyone, the scopes are unusable: no tools, even if granted.
-    const off = await salesWorld({ 'dataset-views': true });
+    const off = await salesWorld({ 'dataset-views': true, dashboards: false });
     const stale = await off.w.agent('alice', ['data:read', 'dashboards:write']);
     const staleTools = await stale.names();
     for (const name of ['list_data_sources', 'preview_query', ...WRITES]) {

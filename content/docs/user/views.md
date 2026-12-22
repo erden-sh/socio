@@ -7,7 +7,7 @@ A **view** is a saved way of looking at one table of a dataset: which rows to sh
 
 Views change how you see the data, never what you may read. Your own access to the dataset decides which rows appear. A shared view does not give anyone access to the dataset.
 
-Views need the **Dataset views** feature. If you don't see the switcher, an admin hasn't turned it on for you.
+Views come with the **Dataset views** feature, which is on unless an admin has turned it off. If you don't see the switcher, ask an admin.
 
 ## Layouts
 
