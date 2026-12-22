@@ -190,6 +190,7 @@ function Tile({ tile, name, index }: { tile: TileView; name: string; index: numb
 function Tag({ label, color, testID }: { label: string; color?: string; testID?: string }) {
     return (
         <Text
+            numberOfLines={1}
             variant="caption2"
             weight="medium"
             tone="muted"
@@ -206,6 +207,33 @@ function UnverifiedTag({ testID }: { testID: string }) {
     const say = useSay();
     const { ink } = useStatusColors('unknown');
     return <Tag label={say(dashboards('block.unverified'))} color={ink} testID={testID} />;
+}
+
+/**
+ * A table or detail row's name: one line, cut with an ellipsis when it doesn't fit (the web's cells
+ * don't wrap either), so a narrow column never breaks a word in the middle; its Unverified tag goes
+ * under it, so the tag never squeezes the name (#349).
+ */
+function RowLabel(props: {
+    label: string;
+    variant: 'subheadline' | 'footnote';
+    unverified: boolean;
+    testID: string;
+}) {
+    return (
+        <View className="min-w-0 flex-1 items-start">
+            <Text
+                variant={props.variant}
+                numberOfLines={1}
+                ellipsizeMode="tail"
+                className="self-stretch"
+                testID={`${props.testID}-label`}
+            >
+                {props.label}
+            </Text>
+            {props.unverified ? <UnverifiedTag testID={`${props.testID}-unverified`} /> : null}
+        </View>
+    );
 }
 
 /** A figure: its column's width, never cut (a long one wraps), so every value reads whole. */
@@ -264,13 +292,13 @@ function Detail(props: { detail: DetailView; name: string; row: string; actions:
         <View className="gap-1.5" testID={`dashboard-detail-${props.name}`}>
             {detail.rows.map((row) => (
                 <View key={row.key} className="flex-row gap-2">
-                    <View className="flex-row items-center gap-1" style={{ width: props.layout.label - DETAIL_INSET }}>
-                        <Text variant="footnote" className="min-w-0 shrink" numberOfLines={2}>
-                            {row.label}
-                        </Text>
-                        {row.unverified ? (
-                            <UnverifiedTag testID={`dashboard-detail-${props.name}-${row.key}-unverified`} />
-                        ) : null}
+                    <View className="flex-row items-center" style={{ width: props.layout.label - DETAIL_INSET }}>
+                        <RowLabel
+                            label={row.label}
+                            variant="footnote"
+                            unverified={row.unverified}
+                            testID={`dashboard-detail-${props.name}-${row.key}`}
+                        />
                     </View>
                     {row.cells.map((cell, i) => (
                         <Cell key={i} cell={cell} width={props.layout.figure} />
@@ -296,7 +324,15 @@ function Table({ table, name, actions }: { table: TableView; name: string; actio
     const grid = (
         <View className="gap-1" style={{ width: layout.width }}>
             <View className="flex-row gap-2 border-b border-border pb-1.5">
-                <Text variant="caption1" weight="medium" tone="muted" className="min-w-0" style={labelColumn}>
+                <Text
+                    variant="caption1"
+                    weight="medium"
+                    tone="muted"
+                    numberOfLines={1}
+                    ellipsizeMode="tail"
+                    className="min-w-0"
+                    style={labelColumn}
+                >
                     {table.label}
                 </Text>
                 {table.columns.map((column) => (
@@ -323,12 +359,12 @@ function Table({ table, name, actions }: { table: TableView; name: string; actio
                                     color="muted-foreground"
                                 />
                             ) : null}
-                            <Text variant="subheadline" numberOfLines={2} className="min-w-0 shrink">
-                                {row.partial ? `${row.label}*` : row.label}
-                            </Text>
-                            {row.unverified ? (
-                                <UnverifiedTag testID={`dashboard-row-${name}-${row.key}-unverified`} />
-                            ) : null}
+                            <RowLabel
+                                label={row.partial ? `${row.label}*` : row.label}
+                                variant="subheadline"
+                                unverified={row.unverified}
+                                testID={`dashboard-row-${name}-${row.key}`}
+                            />
                         </View>
                         {row.cells.map((cell, i) => (
                             <Cell key={i} cell={cell} width={layout.figure} />
@@ -394,7 +430,12 @@ function Table({ table, name, actions }: { table: TableView; name: string; actio
             onLayout={(event) => setAvailable(Math.floor(event.nativeEvent.layout.width))}
         >
             {layout.scrolls ? (
-                <ScrollView horizontal testID={`dashboard-table-${name}-scroll`} showsHorizontalScrollIndicator>
+                <ScrollView
+                    horizontal
+                    testID={`dashboard-table-${name}-scroll`}
+                    showsHorizontalScrollIndicator
+                    persistentScrollbar
+                >
                     {grid}
                 </ScrollView>
             ) : (
