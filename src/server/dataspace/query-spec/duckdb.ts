@@ -90,8 +90,9 @@ function instantText(c: string) {
     const zone = `replace(${z}, ':', '')`;
     const offsetMs = `CASE WHEN length(${z}) >= 5 THEN (CASE substr(${zone}, 1, 1) WHEN '-' THEN -1 ELSE 1 END) * (TRY_CAST(substr(${zone}, 2, 2) AS BIGINT) * 60 + TRY_CAST(substr(${zone}, 4, 2) AS BIGINT)) * 60000 ELSE 0 END`;
     const fraction = `CASE WHEN ${part('f')} <> '' THEN TRY_CAST(substr(${part('f')} || '00', 1, 3) AS BIGINT) ELSE 0 END`;
-    // Hours to 23, or 24:00 exactly; minutes and seconds to 59; offsets to 23:59.
-    const clockOk = `(${part('h')} = '' OR ((${n('mi')} <= 59 AND coalesce(${n('s')}, 0) <= 59) AND (${n('h')} < 24 OR (${n('h')} = 24 AND ${n('mi')} = 0 AND coalesce(${n('s')}, 0) = 0 AND coalesce(${n('f')}, 0) = 0)) AND (length(${z}) < 5 OR (TRY_CAST(substr(${zone}, 2, 2) AS BIGINT) <= 23 AND TRY_CAST(substr(${zone}, 4, 2) AS BIGINT) <= 59))))`;
+    // Hours to 23, or 24:00 exactly (a fraction of zeros only, checked as text: it may be longer
+    // than any integer holds); minutes and seconds to 59; offsets to 23:59.
+    const clockOk = `(${part('h')} = '' OR ((${n('mi')} <= 59 AND coalesce(${n('s')}, 0) <= 59) AND (${n('h')} < 24 OR (${n('h')} = 24 AND ${n('mi')} = 0 AND coalesce(${n('s')}, 0) = 0 AND NOT regexp_matches(${part('f')}, '[^0]'))) AND (length(${z}) < 5 OR (TRY_CAST(substr(${zone}, 2, 2) AS BIGINT) <= 23 AND TRY_CAST(substr(${zone}, 4, 2) AS BIGINT) <= 59))))`;
     const dayOk = `${n('mo')} BETWEEN 1 AND 12 AND ${n('d')} BETWEEN 1 AND 31`;
     const days = `(date_diff('day', DATE '1970-01-01', make_date(${n('y')}, greatest(1, least(12, ${n('mo')})), 1)) + ${n('d')} - 1)`;
     const clock = `(coalesce(${n('h')}, 0) * 3600000 + coalesce(${n('mi')}, 0) * 60000 + coalesce(${n('s')}, 0) * 1000 + ${fraction})`;
