@@ -1806,6 +1806,22 @@ export interface EnglishResources {
                 confirm: 'Unlink';
             };
         };
+        devices: {
+            section: 'Account safety';
+            title: 'My devices';
+            'row-note': 'Where you’re signed in. Sign out a lost phone, or everywhere.';
+            'try-again': 'Try again';
+            cancel: 'Cancel';
+            'this-body': 'This phone is signed out and deletes everything it keeps from this workspace.';
+            'this-body_unsent_one': 'This phone is signed out and deletes everything it keeps from this workspace, including {{count, number}} unsent item.';
+            'this-body_unsent_other': 'This phone is signed out and deletes everything it keeps from this workspace, including {{count, number}} unsent items.';
+            'this-body_unknown': 'This phone is signed out and deletes everything it keeps from this workspace, including anything not sent yet.';
+            'everywhere-title': 'Sign out everywhere?';
+            'everywhere-body': 'Every device and browser signed in to this account is signed out, this phone included. This phone then deletes everything it keeps from this workspace.';
+            'everywhere-body_unsent_one': 'Every device and browser signed in to this account is signed out, this phone included. This phone then deletes everything it keeps from this workspace, including {{count, number}} unsent item.';
+            'everywhere-body_unsent_other': 'Every device and browser signed in to this account is signed out, this phone included. This phone then deletes everything it keeps from this workspace, including {{count, number}} unsent items.';
+            'everywhere-body_unknown': 'Every device and browser signed in to this account is signed out, this phone included. This phone then deletes everything it keeps from this workspace, including anything not sent yet.';
+        };
     };
     'app.shell': {
         tabs: {

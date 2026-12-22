@@ -745,6 +745,18 @@ Signing out is `src/data/sign-out.ts` under Node, bound in `src/platform/sign-ou
   most recently used workspace left or Add workspace. A 409 says the server's reason in an alert and
   turns the row off with it; no answer or any other answer says ours; neither touches the phone's copy.
   `tests/data/leave-workspace.test.ts`.
+- **My devices** (the `Devices` page, no path, from Settings' Account safety row; the web's Settings →
+  Account Devices card and Sign out everywhere): `src/net/devices.ts` under Node, words and rows in
+  `src/shell/devices.ts` (the web's `settings.devices`, `settings.account` and `settings` keys, the
+  app's own in `app.settings`' `devices.*`), drawn by `screens/devices.tsx`. `GET /api/auth/devices`
+  as the page opens and after each change: this phone first, "(this device)", then the rest, each with
+  platform, how it signed in, last seen and since. Another signed-in device has Sign out and Sign out
+  and erase (`DELETE /api/auth/devices/:id`, `?erase=1`); this phone only Sign out, which runs the
+  sign-out above (`signOut`), never a DELETE of its own row; a signed-out device has none. Sign out
+  everywhere posts `/api/auth/revoke-sessions` `{}` and, on a 2xx alone, runs the same sign-out. Each
+  asks first in a route sheet (the title, what happens with the unsent items this phone would lose,
+  the destructive action, Cancel; the swipe cancels). Failures are the web's keys, never the server's
+  text. `tests/net/devices.test.ts`, `tests/shell/devices.test.ts`, `tests/shell/devices-render.test.ts`.
 - **Nothing of the workspace outside its folder** (CB-356): every request asks for no-store
   (`noStore` in `src/platform/fetch.ts`), which keeps answers out of OkHttp's cache
   (`cache/http-cache/`). iOS's URL cache (`Library/Caches/<id>/Cache.db`) ignores that, so socio-device

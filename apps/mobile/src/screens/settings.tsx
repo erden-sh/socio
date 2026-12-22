@@ -27,6 +27,7 @@ import { BUILD_VARIANT } from '../platform/variant';
 import { settingsRow } from '../push';
 import { accountView } from '../shell/account';
 import { buildCopyText, originWords, versionWords } from '../shell/build-info';
+import { DEVICES_PAGE } from '../shell/devices';
 import {
     KEEP_FAILED,
     KEEP_NEEDS_UPDATE,
@@ -146,6 +147,7 @@ export function SettingsScreen() {
             {open ? <AccountSection /> : null}
             {open && showsLanguagePicker(OFFERED_LANGUAGES) ? <LanguageSection /> : null}
             {open ? <SignInMethodsSection /> : null}
+            {open ? <DevicesSection /> : null}
             <NotificationsSection />
             {open ? <LocalCache /> : null}
             {open ? <KeptSpacesSection /> : null}
@@ -376,6 +378,34 @@ function NotificationsSection() {
                     <AppSymbol name="chevron-right" color="muted-foreground" />
                 </Pressable>
             ) : null}
+        </Section>
+    );
+}
+
+/** My devices: the page with the person's devices, signing one out, and Sign out everywhere. */
+function DevicesSection() {
+    const say = useSay();
+    const navigation = useNavigation();
+    return (
+        <Section title={say(DEVICES_PAGE.section)} testID="settings-devices">
+            <Pressable
+                testID="settings-devices-row"
+                accessibilityRole="button"
+                accessibilityLabel={say(DEVICES_PAGE.row)}
+                accessibilityHint={say(DEVICES_PAGE.rowNote)}
+                onPress={() => navigation.navigate('Devices' as never)}
+                className="flex-row items-center gap-3 p-3 active:bg-accent"
+                style={{ minHeight: 56 }}
+            >
+                <AppSymbol name="monitor" color="muted-foreground" />
+                <View className="min-w-0 flex-1 gap-0.5">
+                    <Text>{say(DEVICES_PAGE.row)}</Text>
+                    <Text variant="footnote" tone="muted">
+                        {say(DEVICES_PAGE.rowNote)}
+                    </Text>
+                </View>
+                <AppSymbol name="chevron-right" color="muted-foreground" />
+            </Pressable>
         </Section>
     );
 }
