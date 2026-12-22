@@ -54,7 +54,13 @@ export function niceTicks(min: number, max: number, count = 4, steps: readonly n
             ticks.push(tick);
         }
     }
-    if (ticks.length < 2 || ticks[0]! > min || ticks[ticks.length - 1]! < max) {
+    if (
+        ticks.length < 2 ||
+        ticks[0]! > min ||
+        ticks[ticks.length - 1]! < max ||
+        // The axis span is what callers divide by: keep it finite when the data's is.
+        !Number.isFinite(ticks[ticks.length - 1]! - ticks[0]!)
+    ) {
         return [min, max];
     }
     return ticks;

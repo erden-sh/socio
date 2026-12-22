@@ -34,6 +34,8 @@ describe('scale', () => {
             [0, 1e301],
             [-1e301, 0],
             [-1e308, 1e308],
+            [-8e307, 8e307],
+            [-1e308, 5e307],
             [1e301, 2e301],
             [-1e305, 3e305],
             [1e300, 1.5e308],
@@ -53,6 +55,9 @@ describe('scale', () => {
                 expect(ticks.length).toBeGreaterThanOrEqual(2);
                 expect(ticks.length).toBeLessThanOrEqual(101);
                 expect(ticks.every(Number.isFinite)).toBe(true);
+                if (Number.isFinite(max - min)) {
+                    expect(Number.isFinite(ticks.at(-1)! - ticks[0]!)).toBe(true);
+                }
                 expect(ticks.every((tick, i) => i === 0 || tick > ticks[i - 1]!)).toBe(true);
                 expect(ticks[0]).toBeLessThanOrEqual(Math.min(min, max));
                 expect(ticks.at(-1)).toBeGreaterThanOrEqual(Math.max(min, max));
