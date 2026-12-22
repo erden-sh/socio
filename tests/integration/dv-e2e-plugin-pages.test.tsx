@@ -206,6 +206,10 @@ it('draws a plugin page’s dashboard from the bound dataset as the viewer, with
     expect(w.f.workspace.db.prepare('SELECT COUNT(*) AS n FROM dashboards').get()).toEqual({ n: 0 });
 });
 
+/** Every block of an answer says `no_access`. */
+const noAccess = (body: Record<string, unknown>) =>
+    Object.values(body.blocks as Record<string, { status: string }>).every((b) => b.status === 'no_access');
+
 it('reads a dataset the person shared with the plugin until they revoke it, and never more than they read', async () => {
     const w = await chartsWorld();
     await w.f.platform.plugins.setAudience('charts', 'members');
@@ -219,8 +223,8 @@ it('reads a dataset the person shared with the plugin until they revoke it, and 
         kind: 'dashboard',
         definition: definitionOf(w.own),
     });
-    expect(direct.status).toBe(400);
-    expect(direct.body.code).toBe('dashboards.invalid');
+    expect(direct.status).toBe(200);
+    expect(noAccess(direct.body)).toBe(true);
     act(() => root?.unmount());
     root = undefined;
 
@@ -237,13 +241,13 @@ it('reads a dataset the person shared with the plugin until they revoke it, and 
         kind: 'dashboard',
         definition: definitionOf(w.own),
     });
-    expect([bobs.status, bobs.body.code]).toEqual([400, 'dashboards.invalid']);
+    expect([bobs.status, noAccess(bobs.body)]).toEqual([200, true]);
     // And the workspace dataset it is bound to is Alice's to read, not Bob's.
     const bound = await w.bob('/dashboards/plugins/charts/query', 'POST', {
         kind: 'dashboard',
         definition: definitionOf(w.bound),
     });
-    expect(bound.status).toBe(400);
+    expect([bound.status, noAccess(bound.body)]).toEqual([200, true]);
 
     // Revoked: Alice's page loses it at once.
     expect(await w.data.revokePluginGrant('alice', grant.id)).toBe(true);
@@ -252,14 +256,11 @@ it('reads a dataset the person shared with the plugin until they revoke it, and 
         kind: 'dashboard',
         definition: definitionOf(w.own),
     });
-    expect([after.status, after.body.code]).toEqual([400, 'dashboards.invalid']);
+    expect([after.status, noAccess(after.body)]).toEqual([200, true]);
     asked.length = 0;
     render(<Dashboard definition={definitionOf(w.own)} />);
     await until(() => asked.length >= 1, 'the request after revocation');
-    await until(
-        () => !!host.querySelector('[data-slot="dashboard-failed"]') || /couldn|can’t|failed|error/i.test(text()),
-        'the failure drawn',
-    );
+    await until(() => block('kpis') !== null && block('kpis') !== undefined, 'the block drawn');
     expect(block('kpis')?.textContent ?? '').not.toContain('3');
 });
 
