@@ -147,6 +147,8 @@ export interface ViewTable {
 export interface TableViewSources {
     /** The table, through `DataSpace.readable` (the data space's own 404 otherwise). */
     table(userId: string, datasetId: string, table: string): ViewTable;
+    /** The table's rows, counted up to `upTo` (one table's scan, bounded). */
+    rowCount(datasetId: string, table: string, upTo: number): number;
     /** The data space's read-only query as the person, capped at `maxRows` (and its own caps). */
     query(userId: string, datasetId: string, sql: string, params: SqlParam[], maxRows: number): Promise<QueryResult>;
     /** Some live rows' stamps by wire key, and the sync token they were read at. */
@@ -2357,6 +2359,17 @@ export class TableViews {
     }
 
     /**
+     * The table's row count, capped just past `VIEW_READ_LIMITS.countRows`
+     * (the schema lookup doesn't count rows: it would scan every table).
+     */
+    private rowsUpTo(read: Read): number {
+        const known = read.t.table.rowCount;
+        return Number.isNaN(known)
+            ? this.sources.rowCount(read.t.dataset.id, read.t.table.name, VIEW_READ_LIMITS.countRows + 1)
+            : known;
+    }
+
+    /**
      * A first page's `total`, the rows its filter matches, when it is cheap
      * (`ViewRowsPage.total`): the page holds them all, the view has no
      * filter (the table's row count, already read), a `count` total gives
@@ -2378,14 +2391,15 @@ export class TableViews {
             return page.rows.length;
         }
         if (query.filter === undefined) {
-            return read.t.table.rowCount;
+            const rows = this.rowsUpTo(read);
+            return rows > VIEW_READ_LIMITS.countRows ? undefined : rows;
         }
         const counted = read.effective.totals.find(([, op]) => op === 'count');
         const value = counted && totals?.[counted[0]];
         if (typeof value === 'number') {
             return value;
         }
-        if (read.t.table.rowCount > VIEW_READ_LIMITS.countRows) {
+        if (this.rowsUpTo(read) > VIEW_READ_LIMITS.countRows) {
             return undefined;
         }
         const name = freeName('n', query);
