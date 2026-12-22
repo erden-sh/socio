@@ -21,6 +21,7 @@
     "skipped": "Note to people who may write the dataset, above a list of the view's parts that no longer fit (a dropped column). Each item is the server's English.",
     "list-failed": "Error when the list of views failed to load.",
     "view-failed": "Error toast when a view failed to load.",
+    "preparing": "Status line shown in place of a table’s rows while the server builds the dataset’s row stamps in the background, once, after an upgrade; the view retries by itself. {{percent}}: how far along it is, 0 to 100.",
     "rows-failed": "Error toast when the rows failed to load.",
     "draft-failed": "Error toast when the person's change to a view could not be saved as their draft.",
     "reset-failed": "Error toast when throwing away the person's changes failed.",

@@ -84,6 +84,21 @@ const hasStamps = (path: string) => {
     }
 };
 
+/**
+ * Sends a request until the dataset's row stamps are built in the background:
+ * the first answers of an upgraded file may be `dataspace.stamps_preparing`.
+ */
+async function whenPrepared(send: () => Promise<Response> | Response) {
+    for (let i = 0; i < 200; i++) {
+        const answer = await send();
+        if (answer.status !== 503 || !(await answer.clone().text()).includes('dataspace.stamps_preparing')) {
+            return answer;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    throw new Error('The dataset was never prepared.');
+}
+
 it('opens datasets from before stamps with both flags on, and keeps every row, view and dashboard working', async () => {
     const root = mkdtempSync(join(tmpdir(), 'cb-dv-upgrade-'));
     dirs.push(root);
@@ -126,7 +141,9 @@ it('opens datasets from before stamps with both flags on, and keeps every row, v
     // Reading a view needs no stamps, and sends every row that was there.
     const list = await json<ViewListResponse>(w.alice(routes.views));
     expect(list.table).toMatchObject({ name: 'orders', hasKey: true });
-    const all = await json<ViewRowsPage>(w.alice(routes.rowsPage('default'), 'POST', { schema: 1 }));
+    const all = await json<ViewRowsPage>(
+        whenPrepared(() => w.alice(routes.rowsPage('default'), 'POST', { schema: 1 })),
+    );
     expect(all.rows.map((r) => r.key).sort()).toEqual(['"o1"', '"o2"', '"o3"']);
     // A shared view and a CSV export of the old rows.
     await w.share(datasetId);
@@ -248,13 +265,15 @@ it('stamps an old file on a person’s first edit too, when nothing read it firs
     const w = await makeWorld({ flags: BOTH_FLAGS, dataDir, database });
     worlds.push(w);
     const routes = viewRoutes(datasetId, 'orders');
-    // The first thing anyone does is edit a cell.
+    // The first thing anyone does is edit a cell: it is never held back by the backfill.
     const edited = await json<RowWritten>(
         w.alice(routes.row('"o1"'), 'PATCH', { schema: 1, field: 'amount', from: 10, to: 11 }),
     );
     expect(edited.row.values.amount).toBe(11);
     expect(files.some(hasStamps)).toBe(true);
-    const page = await json<ViewRowsPage>(w.alice(routes.rowsPage('default'), 'POST', { schema: 1 }));
+    const page = await json<ViewRowsPage>(
+        whenPrepared(() => w.alice(routes.rowsPage('default'), 'POST', { schema: 1 })),
+    );
     expect(page.rows.map((r) => [r.key, r.values.amount])).toEqual([
         ['"o1"', 11],
         ['"o2"', 20],

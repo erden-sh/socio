@@ -8,6 +8,7 @@ import {
     openSync,
     renameSync,
     rmSync,
+    statfsSync,
     statSync,
 } from 'node:fs';
 import { stat } from 'node:fs/promises';
@@ -80,6 +81,8 @@ import {
     singleQuery,
 } from './sql.js';
 import {
+    backfillBatch,
+    dropMissingBackfills,
     dropStamps,
     ensureStamps,
     keyColumns,
@@ -89,10 +92,12 @@ import {
     readRowStamps,
     restampLive,
     restartGeneration,
+    stampBackfillPending,
     stampedTables,
     stampState,
     stampsTable,
     syncStamps,
+    type BackfillCursor,
     type ChangesPage,
 } from './stamps.js';
 
@@ -218,6 +223,27 @@ export interface HistoryPruneResult {
  * the caller measures once when it is done.
  */
 const unmeasured = (): WriteOptions => ({ maintenance: true });
+/** Rows one stamp backfill transaction stamps, so a writer never waits long. */
+export const STAMP_BACKFILL_CHUNK = 500;
+/** Rows a table's count reads at most before the job stops counting it. */
+const STAMP_COUNT_CAP = 1_000_000;
+/** A safety margin for the start check: new pages a stamped file takes, per byte of the file in use. */
+const STAMP_SPACE_FACTOR = 3;
+/** Free space the backfill leaves: it stops with `stamps_no_space` below it. */
+const STAMP_SPACE_RESERVE = 64 * 1024 * 1024;
+/** A file's stamp backfill: how far it is, or why it stopped. */
+interface StampBackfill {
+    done: number;
+    total: number;
+    /** `total` counts every row (no table hit the count cap); else progress goes by tables. */
+    exact: boolean;
+    tables: number;
+    tablesDone: number;
+    failed?: 'no_space' | 'error';
+    /** The run in flight; `settled` once its last statement ran, before its promise resolves. */
+    running: Promise<void> | undefined;
+    settled: boolean;
+}
 /** Rows one prune transaction deletes, so a writer never waits long. */
 export const PRUNE_CHUNK = 5_000;
 /** `_writes` rows younger than this are never pruned: a stopped batch's marker. */
@@ -477,6 +503,15 @@ export class DatasetFileMissingError extends DataError {
  */
 export class DatasetEngine {
     constructor(private runner: QueryRunner) {}
+    /** The disk space free where a file lives, in bytes (replaced by a test). */
+    /** Called after each stamp backfill batch with the free space it was admitted on (a test's probe). */
+    onStampBatch?: (margin: number) => void;
+    freeBytes = (dir: string) => {
+        const free = statfsSync(dir);
+        return Number(free.bavail) * Number(free.bsize);
+    };
+    /** Stamp backfills by file path: one job a file, while it has tables to stamp. */
+    private readonly backfills = new Map<string, StampBackfill>();
     create(path: string) {
         mkdirSync(dirname(path), { recursive: true });
         const db = new DatabaseSync(path);
@@ -565,6 +600,19 @@ export class DatasetEngine {
                 // Row stamps (CB-451), lazily, as history: once per file, or a
                 // restored file's new generation.
                 const stamped = ensureStamps(db, () => this.tableNames(db));
+                if (stamped) {
+                    // Its rows are stamped by a background job, not by this write.
+                    setImmediate(() => {
+                        // Nothing to stamp (a new file): no job.
+                        try {
+                            if (this.read(path, (file) => stampBackfillPending(file)).length) {
+                                void this.startBackfill(path).catch(() => undefined);
+                            }
+                        } catch {
+                            // A deleted file: the next read starts it again.
+                        }
+                    });
+                }
                 // The engine's own maintenance (a prune): it only frees room, so
                 // it is never measured or held to a quota; the caller measures
                 // once when it is done (CB-369).
@@ -1355,7 +1403,7 @@ export class DatasetEngine {
      * a read was read at, and the next changes read's `since`.
      */
     stampToken(path: string): string {
-        this.prepareStamps(path);
+        this.prepareStamps(path, false);
         return this.read(path, (db) => {
             const state = stampState(db)!;
             return formatStamp(state.generation, state.value);
@@ -1371,7 +1419,9 @@ export class DatasetEngine {
         table: string,
         keys: ReadonlyArray<readonly KeyValue[]>,
     ): { token: string; stamps: Map<string, string>; keys: string[]; rowid?: string } {
-        this.prepareStamps(path);
+        // Not `ready`: a row an edit has just written has its stamp whatever the
+        // backfill's progress, so only a row still waiting for one holds a read back.
+        this.prepareStamps(path, false);
         return this.read(path, (db) => {
             db.exec('BEGIN');
             try {
@@ -1384,9 +1434,15 @@ export class DatasetEngine {
                     );
                 }
                 const rowid = this.rowidAlias(db, table);
+                const stamps = keys.length ? readRowStamps(db, table, keys) : new Map<string, string>();
+                if (keys.length && stamps.size < new Set(keys.map((key) => JSON.stringify(key))).size) {
+                    if (stampBackfillPending(db).length) {
+                        throw this.preparingError(path);
+                    }
+                }
                 return {
                     token: formatStamp(state.generation, state.value),
-                    stamps: keys.length ? readRowStamps(db, table, keys) : new Map<string, string>(),
+                    stamps,
                     // The key columns in key order, as stamps and changes name rows.
                     keys: keyColumns(db, table),
                     ...(rowid ? { rowid } : {}),
@@ -1396,10 +1452,188 @@ export class DatasetEngine {
             }
         });
     }
-    /** Gives a file its stamps (or a restored file its generation) before a read needs them. */
-    private prepareStamps(path: string) {
-        if (!this.read(path, (db) => stampState(db))) {
+    /**
+     * Gives a file its stamps (or a restored file its generation) before a
+     * read needs them: the tables and triggers at once, the backfill of its
+     * existing rows in the background. With `ready`, a file still being
+     * backfilled answers `dataspace.stamps_preparing` (with its progress),
+     * or `dataspace.stamps_no_space` when the disk can't hold the stamps.
+     */
+    private prepareStamps(path: string, ready: boolean) {
+        let pending = this.read(path, (db) => (stampState(db) ? stampBackfillPending(db) : undefined));
+        if (!pending) {
             this.write(path, 2 ** 40, () => undefined, unmeasured());
+            pending = this.read(path, (db) => stampBackfillPending(db));
+        }
+        if (!pending.length) {
+            this.backfills.delete(path);
+            return;
+        }
+        void this.startBackfill(path).catch(() => undefined);
+        if (ready) {
+            throw this.preparingError(path);
+        }
+    }
+    /** The refusal of a read that needs every row stamped: the backfill's progress, or why it stopped. */
+    private preparingError(path: string) {
+        const job = this.backfills.get(path);
+        const done = job?.done ?? 0;
+        const total = Math.max(job?.total ?? 0, done);
+        const fraction = !job
+            ? 0
+            : job.exact
+              ? total
+                  ? done / total
+                  : 0
+              : job.tables
+                ? job.tablesDone / job.tables
+                : 0;
+        const params = { done, total, percent: Math.min(99, Math.floor(fraction * 100)) };
+        if (job?.failed === 'no_space') {
+            return new DataError(
+                "This dataset can't be prepared for views: the server is low on disk space.",
+                503,
+                'dataspace.stamps_no_space',
+                params,
+            );
+        }
+        return new DataError(
+            'This dataset is being prepared for views; try again in a moment.',
+            503,
+            'dataspace.stamps_preparing',
+            params,
+        );
+    }
+    /** Resolves once a file's row stamps are all backfilled (or the job gave up). */
+    async stampsReady(path: string): Promise<void> {
+        for (;;) {
+            this.prepareStamps(path, false);
+            const job = this.backfills.get(path);
+            if (!job?.running || job.settled) {
+                return;
+            }
+            await job.running;
+            // A job that stopped (no disk space, a busy file) is the answer; a
+            // finished one may have been the run before the caller's.
+            if (job.failed || !this.read(path, (db) => stampBackfillPending(db)).length) {
+                return;
+            }
+        }
+    }
+    /**
+     * Starts a file's stamp backfill unless one runs: after a disk space
+     * check, `STAMP_BACKFILL_CHUNK` rows a transaction, yielding between,
+     * each table by its rowid (or its key, WITHOUT ROWID). Safe to run
+     * again: it never overwrites a stamp, and what it finds stamped it skips.
+     */
+    private startBackfill(path: string): Promise<void> {
+        const known = this.backfills.get(path);
+        if (known?.running && !known.settled) {
+            return known.running;
+        }
+        const job: StampBackfill = known ?? {
+            done: 0,
+            total: 0,
+            exact: false,
+            tables: 0,
+            tablesDone: 0,
+            running: undefined,
+            settled: false,
+        };
+        // `failed` stays until a batch makes progress: a read that retries the job
+        // keeps answering why it stopped.
+        job.done = 0;
+        job.settled = false;
+        this.backfills.set(path, job);
+        job.running = this.runBackfill(path, job);
+        return job.running;
+    }
+    private async runBackfill(path: string, job: StampBackfill) {
+        try {
+            // A table deleted or moved since the install has nothing to stamp.
+            this.write(path, 2 ** 40, (db) => dropMissingBackfills(db), unmeasured());
+            const tables = this.read(path, (db) => stampBackfillPending(db));
+            const orders = new Map<string, string | undefined>();
+            let used = 0;
+            this.read(path, (db) => {
+                job.total = 0;
+                job.exact = true;
+                job.tables = tables.length;
+                job.tablesDone = 0;
+                for (const table of tables) {
+                    orders.set(table, this.rowidAlias(db, table));
+                    // A bounded count: no scan past the cap, whatever the table's size.
+                    const counted = Number(
+                        (
+                            db
+                                .prepare(
+                                    `SELECT count(*) AS n FROM (SELECT 1 FROM "${table.replaceAll('"', '""')}" LIMIT ${STAMP_COUNT_CAP})`,
+                                )
+                                .get() as { n: number }
+                        ).n,
+                    );
+                    job.total += counted;
+                    job.exact &&= counted < STAMP_COUNT_CAP;
+                }
+                // The file's pages in use, from two pragmas. Three times the data is a
+                // safety margin for a quick refusal, not a bound; each batch is held to
+                // its own margin (`STAMP_BATCH_MARGIN`) before it runs.
+                const pages = (name: string) =>
+                    Number((db.prepare(`PRAGMA ${name}`).get() as Record<string, number>)[name]);
+                used = (pages('page_count') - pages('freelist_count')) * pages('page_size');
+            });
+            if (used * STAMP_SPACE_FACTOR + STAMP_SPACE_RESERVE > this.freeBytes(dirname(path))) {
+                job.failed = 'no_space';
+                return;
+            }
+            // The request that started this returns first: no batch runs on it.
+            await new Promise((resolve) => setImmediate(resolve));
+            for (const table of tables) {
+                let cursor: BackfillCursor;
+                for (;;) {
+                    // Room is checked again before every batch: other writes use the disk too.
+                    const at = cursor;
+                    const step = this.write(
+                        path,
+                        2 ** 40,
+                        (db) =>
+                            backfillBatch(
+                                db,
+                                table,
+                                orders.get(table),
+                                at,
+                                STAMP_BACKFILL_CHUNK,
+                                // What the reserve leaves: the batch's margin must fit in it.
+                                () => this.freeBytes(dirname(path)) - STAMP_SPACE_RESERVE,
+                            ),
+                        unmeasured(),
+                    );
+                    if (step.noSpace) {
+                        job.failed = 'no_space';
+                        return;
+                    }
+                    job.done += step.rows;
+                    if (step.rows && step.margin !== undefined) {
+                        this.onStampBatch?.(step.margin);
+                    }
+                    if (step.rows) {
+                        delete job.failed;
+                    }
+                    if (step.done) {
+                        break;
+                    }
+                    cursor = step.next;
+                    await new Promise((resolve) => setImmediate(resolve));
+                }
+                job.tablesDone++;
+            }
+        } catch (error) {
+            // The disk filled during a batch: its transaction was rolled back, so
+            // nothing is half-written. Else a deleted file or a busy one: the next
+            // read starts it again.
+            job.failed = error instanceof DataError && error.code === 'dataspace.quota_full' ? 'no_space' : 'error';
+        } finally {
+            job.settled = true;
         }
     }
     /**
@@ -1427,7 +1661,7 @@ export class DatasetEngine {
             1,
             Math.min(options.limit ?? VIEW_READ_LIMITS.changesRows, VIEW_READ_LIMITS.changesRows),
         );
-        this.prepareStamps(path);
+        this.prepareStamps(path, true);
         return this.read(path, (db) => {
             db.exec('BEGIN');
             try {
