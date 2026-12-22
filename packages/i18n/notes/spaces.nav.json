@@ -6,5 +6,17 @@
     "crumbs.pages": "Last breadcrumb in the header on a Space's page library, before a page is open.",
     "crumbs.memory": "Last breadcrumb in the header on a Space's Memory tab: what the Space's socios remember for everyone in it.",
     "crumbs.radar": "Last breadcrumb in the header on a Space's Radar tab: a feed of what changed in the Space.",
-    "crumbs.settings": "Last breadcrumb in the header on a Space's Settings tab: who sees the Space and its people."
+    "crumbs.settings": "Last breadcrumb in the header on a Space's Settings tab: who sees the Space and its people.",
+    "tree.unsupported": "Tooltip and screen-reader text on a sidebar item of a kind this version of the app doesn’t know yet (a newer feature shown by an older app).",
+    "tree.socio": "Name shown for a dataset made by an AI agent (a socio) that has no name. Socio is a product noun.",
+    "tree.dataset-by-socio": "Tooltip of a dataset in the sidebar made by a socio (an AI agent). {{title}} is the dataset’s name, {{socio}} the socio’s name; both are names, not to translate.",
+    "tree.items-error": "Short note in the sidebar under a Space when its list of pages and datasets can’t be loaded.",
+    "tree.pages-error": "Short note in the sidebar under a Space when its list of pages can’t be loaded.",
+    "tree.items-empty": "Short note in the sidebar under an open Space that has no pages or datasets yet.",
+    "tree.pages-empty": "Short note in the sidebar under an open Space that has no pages yet.",
+    "tree.expand": "Screen-reader label of the small arrow button that opens a group in the sidebar. {{name}} is the Space’s name (a name, not to translate) or “Private”.",
+    "tree.collapse": "Screen-reader label of the small arrow button that closes a group in the sidebar. {{name}} is the Space’s name (a name, not to translate) or “Private”.",
+    "private.name": "Name of the sidebar group, at the top of the Spaces, holding the person’s own datasets that belong to no Space. Only that person sees it.",
+    "private.empty": "Short note in the open Private group of the sidebar when the person has no datasets of their own outside a Space.",
+    "private.error": "Short note in the Private group of the sidebar when the list of the person’s datasets can’t be loaded."
 }

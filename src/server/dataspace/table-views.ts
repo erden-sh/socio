@@ -47,7 +47,7 @@ import type { CellValue, ColumnInfo, QueryResult, TableInfo } from '@socio/share
 import { baseColumnType, NUMBER_KINDS, type FieldKind, type FieldSetting } from '@socio/shared/dataset-query/kinds';
 import type { SpecResult } from '@socio/shared/dataset-query/result';
 import type { FilterNode, QueryMeasure, QuerySort, QuerySpec, SpecProblem } from '@socio/shared/dataset-query/spec';
-import { QUERY_SPEC_LIMITS, specPath } from '@socio/shared/dataset-query/spec';
+import { QUERY_SPEC_LIMITS, specPath, zodProblem } from '@socio/shared/dataset-query/spec';
 import {
     cellEditRequest,
     diffViews,
@@ -124,7 +124,7 @@ import { checkSpec, nestingDepth, specFields } from './query-spec/check.js';
 import { compileSpec, type AfterValue, type SqlParam } from './query-spec/compile.js';
 import type { CellEdit, CellEditOutcome, RowCreate, RowCreateOutcome, RowRef, StoredRow } from './row-edits.js';
 import { identifier } from './sql.js';
-import { checkWriteCell, exportCell, sameCell, type WriteRefs } from './view-writes.js';
+import { checkWriteCell, exportCell, sameCell, why, type Why, type WriteRefs } from './view-writes.js';
 
 /**
  * The signal of the request that is reading: a route runs a view read in
@@ -238,7 +238,7 @@ const invalid = (problems: SpecProblem[]): ViewRefusal =>
     new ViewRefusal(400, {
         error: problems[0]?.message ?? 'Invalid request.',
         code: VIEW_WRITE_CODES.invalid,
-        problems: problems.map((p) => ({ path: p.path, message: p.message })),
+        problems: problems.map((p) => ({ ...p })),
     } satisfies InvalidWrite);
 
 /**
@@ -262,8 +262,9 @@ function refuseTooDeep(raw: unknown, path = '$'): void {
 }
 
 /** Zod's issues as problems with JSON paths, under `prefix` (`$.definition`). */
-const issues = (error: { issues: ReadonlyArray<{ path: PropertyKey[]; message: string }> }): SpecProblem[] =>
-    error.issues.map((issue) => ({ path: specPath(issue.path as Array<string | number>), message: issue.message }));
+const issues = (error: {
+    issues: ReadonlyArray<{ path: PropertyKey[]; code: string; message: string }>;
+}): SpecProblem[] => error.issues.map((issue) => zodProblem(issue.path, issue));
 const under = (prefix: string, problems: SpecProblem[]) =>
     problems.map((p) => ({ ...p, path: `${prefix}${p.path.slice(1)}` }));
 
@@ -327,18 +328,22 @@ const counted = new Intl.NumberFormat('en-US');
 /** What a key value a new row sets lacks, by its column's type; undefined when it fits. */
 /** Key field kinds held only to their column's type: a plain key (`id`), or no view writes their cells. */
 const KEY_KINDS_UNCHECKED = new Set(['id', 'json', 'blob']);
-function keyProblem(column: ColumnInfo, value: unknown): string | undefined {
+function keyProblem(column: ColumnInfo, value: unknown): Why | undefined {
     if (value === null) {
-        return 'A key can’t be empty.';
+        return why('key_empty', 'A key can’t be empty.');
     }
     const type = baseColumnType(column.type);
     if (type === 'INTEGER') {
-        return typeof value === 'number' && Number.isSafeInteger(value) ? undefined : 'This key is a whole number.';
+        return typeof value === 'number' && Number.isSafeInteger(value)
+            ? undefined
+            : why('key_whole_number', 'This key is a whole number.');
     }
     if (type === 'TEXT') {
-        return typeof value === 'string' && value !== '' ? undefined : 'This key is text.';
+        return typeof value === 'string' && value !== '' ? undefined : why('key_text', 'This key is text.');
     }
-    return typeof value === 'string' || typeof value === 'number' ? undefined : 'Send the key as text or a number.';
+    return typeof value === 'string' || typeof value === 'number'
+        ? undefined
+        : why('key_kind', 'Send the key as text or a number.');
 }
 /**
  * A row's wire key: its key values (`rowKey`) when they name it; its rowid
@@ -921,7 +926,8 @@ export class TableViews {
                 field: field.field,
                 value: () => {
                     if (!checked.ok) {
-                        throw invalid([{ path: '$.to', message: checked.message }]);
+                        const { ok: _ok, ...reason } = checked;
+                        throw invalid([{ path: '$.to', ...reason }]);
                     }
                     return checked.stored;
                 },
@@ -989,7 +995,7 @@ export class TableViews {
                     }
                     const problem = keyProblem(column, value);
                     if (problem) {
-                        problems.push({ path, message: problem });
+                        problems.push({ path, ...problem });
                         continue;
                     }
                     // A key is held to its field's kind too (an email, an
@@ -1000,11 +1006,12 @@ export class TableViews {
                         continue;
                     }
                     const checked = checkWriteCell(field, column, value, people);
-                    const stored = checked.ok ? keyProblem(column, checked.stored) : checked.message;
+                    const stored = checked.ok ? keyProblem(column, checked.stored) : checked;
                     if (checked.ok && !stored) {
                         values[name] = checked.stored;
                     } else {
-                        problems.push({ path, message: stored! });
+                        const { ok: _ok, ...reason } = stored as Why & { ok?: boolean };
+                        problems.push({ path, ...reason });
                     }
                     continue;
                 }
@@ -1015,7 +1022,8 @@ export class TableViews {
                 if (checked.ok) {
                     values[name] = checked.stored;
                 } else {
-                    problems.push({ path, message: checked.message });
+                    const { ok: _ok, ...reason } = checked;
+                    problems.push({ path, ...reason });
                 }
             }
             for (const column of t.table.columns) {
@@ -1768,15 +1776,15 @@ export class TableViews {
                 const part = m?.[1] as 'filter' | 'sort' | 'groupBy' | 'segments' | undefined;
                 if (!part || round === 3) {
                     // Nothing narrower to leave out: the whole query.
-                    skipped.push({ path: '$.query', message: p.message });
+                    skipped.push({ ...p, path: '$.query' });
                     return { query: {}, totals: this.fittingTotals(t, view, skipped), skipped };
                 }
                 if ((part === 'sort' || part === 'groupBy') && m![2] !== undefined) {
                     drop[part].add(Number(m![2]));
-                    skipped.push({ path: `$.query.${part}[${m![2]}]`, message: p.message });
+                    skipped.push({ ...p, path: `$.query.${part}[${m![2]}]` });
                 } else if (query[part] !== undefined) {
                     delete query[part];
-                    skipped.push({ path: `$.query.${part}`, message: p.message });
+                    skipped.push({ ...p, path: `$.query.${part}` });
                 }
             }
             if (query.sort) {

@@ -449,7 +449,17 @@ export type HostToPluginMessage =
      * English), or the bridge's own (`PLUGIN_QUERY_BRIDGE_CODES`, status 0
      * for one that never reached the server).
      */
-    | { v: 1; source: 'socio-host'; type: 'error'; id: string; status: number; code: string; error: string }
+    | {
+          v: 1;
+          source: 'socio-host';
+          type: 'error';
+          id: string;
+          status: number;
+          code: string;
+          error: string;
+          /** What the route's refusal fills in (`{ max: 3 }`), for a plugin that words `code` itself. */
+          params?: Record<string, string | number>;
+      }
     /** A `request-dataset`'s answer: the dataset the person picked, now shared with the plugin read-only. */
     | { v: 1; source: 'socio-host'; type: 'dataset'; id: string; dataset: PluginPickedDataset }
     /**
@@ -889,12 +899,25 @@ export function parseHostToPlugin(data: unknown): HostToPluginMessage | undefine
             : undefined;
     }
     if (row?.v === PLUGIN_BRIDGE_VERSION && row.source === 'socio-host' && row.type === 'error') {
-        return exactKeys(row, ['v', 'source', 'type', 'id', 'status', 'code', 'error']) &&
+        const params = bridgeRecord(row.params);
+        return exactKeys(row, [
+            'v',
+            'source',
+            'type',
+            'id',
+            'status',
+            'code',
+            'error',
+            ...(row.params === undefined ? [] : ['params']),
+        ]) &&
             typeof row.id === 'string' &&
             PLUGIN_QUERY_ID.test(row.id) &&
             typeof row.status === 'number' &&
             typeof row.code === 'string' &&
-            typeof row.error === 'string'
+            typeof row.error === 'string' &&
+            (row.params === undefined ||
+                (params !== undefined &&
+                    Object.values(params).every((value) => typeof value === 'string' || typeof value === 'number')))
             ? {
                   v: 1,
                   source: 'socio-host',
@@ -903,6 +926,7 @@ export function parseHostToPlugin(data: unknown): HostToPluginMessage | undefine
                   status: row.status,
                   code: row.code,
                   error: row.error,
+                  ...(params ? { params: params as Record<string, string | number> } : {}),
               }
             : undefined;
     }

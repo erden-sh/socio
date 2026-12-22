@@ -8,6 +8,7 @@ import type { SpecProblem } from '@socio/shared/dataset-query/spec';
 import { MODULE_IDS } from '@socio/shared/modules';
 
 import { useErrorText } from '../../i18n/error-text';
+import { useProblemText } from '../../i18n/problem-text';
 import { api, ApiError } from '../../lib/api';
 import { useShell } from '../../shell/shell-context';
 import { WorkspacePage } from '../../views/WorkspacePage';
@@ -75,6 +76,7 @@ async function send<T>(path: string, method: string, body: unknown) {
 export function DashboardEditor({ id }: { id?: string }) {
     const { t } = useTranslation(['dashboards']);
     const errorText = useErrorText(['dashboards']);
+    const problemWords = useProblemText('dashboards');
     const navigate = useNavigate();
     const { workspace } = useShell();
     const spaces = workspace.spaces.filter((space) => space.access === 'editor');
@@ -263,14 +265,14 @@ export function DashboardEditor({ id }: { id?: string }) {
                                 </p>
                                 <ul className="grid gap-1">
                                     {problems.map((problem) => (
-                                        <li key={`${problem.path} ${problem.message}`}>
+                                        <li key={`${problem.path} ${problem.code ?? ''} ${problem.message}`}>
                                             <code className="rounded bg-muted px-1 text-xs">{problem.path}</code>{' '}
-                                            {problem.code
+                                            {problem.code?.includes('.')
                                                 ? errorText(
                                                       new ApiError(problem.message, 400, problem.code, problem.params),
                                                       problem.message,
                                                   )
-                                                : problem.message}
+                                                : problemWords(problem)}
                                         </li>
                                     ))}
                                 </ul>

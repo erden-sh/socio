@@ -701,7 +701,7 @@ export interface WriteRefusal extends Open {
 /** A 400: every problem with a JSON path into the body (`$.definition.fields[2].priority`, `$.values.amount`). */
 export interface InvalidWrite extends WriteRefusal {
     code: 'invalid';
-    problems: Array<{ path: string; message: string } & Open>;
+    problems: Array<{ path: string; message: string; code?: string; params?: Record<string, string | number> } & Open>;
 }
 
 export const writeRefusal: z.ZodType<WriteRefusal> = z.looseObject({

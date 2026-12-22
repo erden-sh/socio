@@ -183,12 +183,21 @@ it('reloads the field when someone saved it first, and lists a refusal’s probl
         body: {
             code: 'invalid',
             error: 'x',
-            problems: [{ path: '$.kind', message: 'TEXT can’t hold a currency field.' }],
+            problems: [
+                {
+                    path: '$.kind',
+                    message: 'Column "stage" is stored as TEXT, which can\'t hold a currency field.',
+                    code: 'field_kind_fit',
+                    params: { column: 'stage', type: 'TEXT', kind: 'currency', fits: 'text, select' },
+                },
+            ],
         },
     });
     click(button('Save', stage()));
     await until(() => !!host.querySelector('[role="alert"]'), 'the problems');
-    expect(host.querySelector('[role="alert"]')!.textContent).toBe('TEXT can’t hold a currency field.');
+    expect(host.querySelector('[role="alert"]')!.textContent).toBe(
+        'Column “stage” is stored as TEXT, which can’t hold a currency field; TEXT takes text, select.',
+    );
 
     answer = {
         ...answer,

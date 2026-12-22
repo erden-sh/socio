@@ -35,6 +35,7 @@ import {
     QUERY_SPEC_LIMITS,
     querySpec,
     specPath,
+    zodProblem,
     specSegments,
     type FilterNode,
     type FilterValue,
@@ -222,7 +223,7 @@ function zodProblems(error: ZodError, input: unknown): SpecProblem[] {
                 }
                 continue;
             }
-            out.push({ path: specPath(issue.path), message: issue.message });
+            out.push(zodProblem(issue.path, issue));
         }
     };
     walk(error.issues);

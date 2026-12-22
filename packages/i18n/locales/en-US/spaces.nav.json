@@ -8,5 +8,21 @@
         "memory": "Memory",
         "radar": "Radar",
         "settings": "Settings"
+    },
+    "tree": {
+        "unsupported": "Not supported in this version",
+        "socio": "Socio",
+        "dataset-by-socio": "{{title}} ({{socio}})",
+        "items-error": "Could not load items.",
+        "pages-error": "Could not load pages.",
+        "items-empty": "Nothing here yet",
+        "pages-empty": "No pages yet",
+        "expand": "Expand {{name}}",
+        "collapse": "Collapse {{name}}"
+    },
+    "private": {
+        "name": "Private",
+        "empty": "No private datasets",
+        "error": "Could not load your datasets."
     }
 }

@@ -16,6 +16,7 @@ import {
 import { DATASET_VIEWS_SCHEMA } from '@socio/shared/dataset-views/schema';
 
 import { useErrorText } from '../../../i18n/error-text';
+import { useProblemText as useServerProblemText } from '../../../i18n/problem-text';
 import { ApiError } from '../../../lib/api';
 
 import { ValueInput, useProblemText } from './CellEditor';
@@ -102,6 +103,7 @@ export function NewRowDialog({
     const { t } = useTranslation(['dataspace.views']);
     const message = useErrorText(['dataspace', 'common']);
     const problemText = useProblemText();
+    const serverProblem = useServerProblemText('dataspace.views');
     const zone = viewerTimeZone();
     const discardNote = useId();
     const [drafts, setDrafts] = useState<Record<string, Draft>>({});
@@ -218,16 +220,16 @@ export function NewRowDialog({
                 onCreated(outcome.answer, outcome.replayed);
                 return;
             case 'invalid': {
-                // Each problem beside its field, in the server's words; the rest above the buttons.
+                // Each problem beside its field, in the reader's words; the rest above the buttons.
                 const byPath = new Map(fields.map((f) => [specPath(['values', f.field]), f.field]));
                 const mine: Record<string, string> = {};
                 const rest: string[] = [];
                 for (const problem of outcome.problems) {
                     const name = byPath.get(problem.path);
                     if (name) {
-                        mine[name] = problem.message;
+                        mine[name] = serverProblem(problem);
                     } else {
-                        rest.push(problem.message);
+                        rest.push(serverProblem(problem));
                     }
                 }
                 setProblems(mine);

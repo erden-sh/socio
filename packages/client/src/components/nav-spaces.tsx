@@ -2,6 +2,7 @@ import { ChevronRight, FileText, Folder, Lock, Sheet } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { NavLink, useMatch } from 'react-router';
 
+import { useTranslation } from '@socio/i18n/react';
 import type { PageTreeItem } from '@socio/shared/pages/page-library';
 import {
     isKnownSpaceItem,
@@ -133,6 +134,7 @@ function Branches({
     datasetId?: string;
     onNavigate: () => void;
 }) {
+    const { t } = useTranslation(['spaces.nav']);
     return entries
         .filter((entry) => entry.parentId === parentId)
         .map((entry) => {
@@ -143,10 +145,10 @@ function Branches({
                     {!known ? (
                         // A later kind (a dashboard): shown, never dropped (CB-451).
                         <SidebarMenuSubButton asChild aria-disabled>
-                            <span title="Not supported in this version">
+                            <span title={t('spaces.nav:tree.unsupported')}>
                                 <FileText />
                                 <span>{entry.title}</span>
-                                <span className="sr-only">Not supported in this version</span>
+                                <span className="sr-only">{t('spaces.nav:tree.unsupported')}</span>
                             </span>
                         </SidebarMenuSubButton>
                     ) : entry.kind === 'dataset' ? (
@@ -154,14 +156,21 @@ function Branches({
                             <NavLink
                                 to={datasetPath(entry.id)}
                                 end
-                                title={entry.socio ? `${entry.title} (${entry.socio.name ?? 'a socio'})` : entry.title}
+                                title={
+                                    entry.socio
+                                        ? t('spaces.nav:tree.dataset-by-socio', {
+                                              title: entry.title,
+                                              socio: entry.socio.name ?? t('spaces.nav:tree.socio'),
+                                          })
+                                        : entry.title
+                                }
                                 onClick={onNavigate}
                             >
                                 <Sheet />
                                 <span>{entry.title}</span>
                                 {entry.socio && (
                                     <span className="ml-auto truncate text-xs text-sidebar-muted-foreground">
-                                        {entry.socio.name ?? 'Socio'}
+                                        {entry.socio.name ?? t('spaces.nav:tree.socio')}
                                     </span>
                                 )}
                             </NavLink>
@@ -206,6 +215,7 @@ export function NavSpace({
     /** Called on a click, before the link navigates (closes the mobile sheet). */
     onNavigate: () => void;
 }) {
+    const { t } = useTranslation(['spaces.nav']);
     const open = useMatch('/spaces/:spaceId/*')?.params.spaceId === space.id;
     const pageId = useMatch('/spaces/:spaceId/pages/:pageId')?.params.pageId;
     const datasetId = useMatch('/data/datasets/:datasetId')?.params.datasetId;
@@ -218,7 +228,7 @@ export function NavSpace({
         {
             topic: `space:${space.id}`,
             spaceId: space.id,
-            error: items ? 'Could not load items.' : 'Could not load pages.',
+            error: items ? t('spaces.nav:tree.items-error') : t('spaces.nav:tree.pages-error'),
         },
     );
     return (
@@ -233,7 +243,9 @@ export function NavSpace({
                 </SidebarMenuButton>
                 <CollapsibleTrigger asChild>
                     <SidebarMenuAction
-                        aria-label={`${expanded ? 'Collapse' : 'Expand'} ${space.name}`}
+                        aria-label={t(expanded ? 'spaces.nav:tree.collapse' : 'spaces.nav:tree.expand', {
+                            name: space.name,
+                        })}
                         className="transition-transform data-[state=open]:rotate-90"
                     >
                         <ChevronRight />
@@ -253,7 +265,9 @@ export function NavSpace({
                                 onNavigate={onNavigate}
                             />
                         ) : (
-                            <SidebarNote>{items ? 'Nothing here yet' : 'No pages yet'}</SidebarNote>
+                            <SidebarNote>
+                                {items ? t('spaces.nav:tree.items-empty') : t('spaces.nav:tree.pages-empty')}
+                            </SidebarNote>
                         )}
                     </SidebarMenuSub>
                 </CollapsibleContent>
@@ -268,23 +282,26 @@ export function NavSpace({
  * Only they see it. Shown with `datasets-in-spaces`.
  */
 export function NavPrivate({ onNavigate }: { onNavigate: () => void }) {
+    const { t } = useTranslation(['spaces.nav']);
     const datasetId = useMatch('/data/datasets/:datasetId')?.params.datasetId;
     const [expanded, setExpanded] = useState(false);
     const { entries, error } = useTreePoll('/data/private-items', expanded, itemEntries, {
-        error: 'Could not load your datasets.',
+        error: t('spaces.nav:private.error'),
     });
     return (
         <Collapsible asChild open={expanded} onOpenChange={setExpanded}>
             <SidebarMenuItem data-slot="nav-private">
                 <CollapsibleTrigger asChild>
-                    <SidebarMenuButton tooltip="Private">
+                    <SidebarMenuButton tooltip={t('spaces.nav:private.name')}>
                         <Lock />
-                        <span>Private</span>
+                        <span>{t('spaces.nav:private.name')}</span>
                     </SidebarMenuButton>
                 </CollapsibleTrigger>
                 <CollapsibleTrigger asChild>
                     <SidebarMenuAction
-                        aria-label={`${expanded ? 'Collapse' : 'Expand'} Private`}
+                        aria-label={t(expanded ? 'spaces.nav:tree.collapse' : 'spaces.nav:tree.expand', {
+                            name: t('spaces.nav:private.name'),
+                        })}
                         className="transition-transform data-[state=open]:rotate-90"
                     >
                         <ChevronRight />
@@ -297,7 +314,7 @@ export function NavPrivate({ onNavigate }: { onNavigate: () => void }) {
                         ) : entries.length ? (
                             <Branches entries={entries} parentId={null} datasetId={datasetId} onNavigate={onNavigate} />
                         ) : (
-                            <SidebarNote>No private datasets</SidebarNote>
+                            <SidebarNote>{t('spaces.nav:private.empty')}</SidebarNote>
                         )}
                     </SidebarMenuSub>
                 </CollapsibleContent>

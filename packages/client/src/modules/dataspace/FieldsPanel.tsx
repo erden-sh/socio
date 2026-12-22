@@ -23,6 +23,7 @@ import { formatNumber } from '@socio/shared/locale';
 
 import { useErrorText } from '../../i18n/error-text';
 import { onDemand } from '../../i18n/on-demand';
+import { useProblemText, type ServerProblem } from '../../i18n/problem-text';
 import { ApiError, UNREADABLE_RESPONSE, api } from '../../lib/api';
 import { postWrite } from '../../lib/change-channel';
 
@@ -182,6 +183,7 @@ function FieldEditor({
 }) {
     const { t } = useTranslation(['dataspace.fields']);
     const message = useErrorText(['dataspace', 'common']);
+    const problemWords = useProblemText('dataspace.fields');
     const words = useFieldWords();
     const [kind, setKind] = useState(entry.kind);
     const [label, setLabel] = useState(entry.label === entry.field ? '' : entry.label);
@@ -231,7 +233,7 @@ function FieldEditor({
                 toast.error(message(refusal(status, data), t('dataspace.fields:conflict')));
                 await reload();
             } else if (status === 400 && Array.isArray(data.problems)) {
-                setProblems((data.problems as Array<{ message: string }>).map((problem) => problem.message));
+                setProblems((data.problems as ServerProblem[]).map((problem) => problemWords(problem)));
             } else {
                 toast.error(message(refusal(status, data), t('dataspace.fields:save-status', { status })));
             }

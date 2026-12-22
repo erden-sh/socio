@@ -349,12 +349,53 @@ export const specSegments = (spec: Pick<QuerySpec, 'segments'>): QuerySegment[] 
     spec.segments === undefined ? [] : Array.isArray(spec.segments) ? spec.segments : [spec.segments];
 
 /** One problem of a spec: a JSON path into it (`$.filter.all[1].op`) and what is wrong. */
-export interface SpecProblem {
+export type SpecProblem = {
     path: string;
+    /** English, for agents and logs; a person's screen words `code` and `params` (`problems:<code>`). */
     message: string;
-    /** A problem the client has words for: its error code (`errors.<feature>`), and the values those words place. */
+    /**
+     * What is wrong, as a key the clients translate: a short name (`no_block`) is worded from `problems.<code>` in the
+     * screen's namespace (`useProblemText`); a dotted error code (`dashboards.check_limit`) from `errors.<feature>`.
+     * Absent on a problem no one coded yet.
+     */
     code?: string;
-    params?: Readonly<Record<string, string | number>>;
+    /** What the translation fills in. */
+    params?: Record<string, string | number>;
+};
+
+/** A problem with its code and parameters. */
+export const coded = (
+    path: string,
+    code: string,
+    message: string,
+    params?: Record<string, string | number>,
+): SpecProblem => ({ path, message, code, ...(params ? { params } : {}) });
+
+/** A zod issue as a problem, with the code and parameters the clients' words need. */
+export function zodProblem(
+    path: ReadonlyArray<string | number | symbol>,
+    issue: { code: string; message: string },
+): SpecProblem {
+    const at = specPath(path);
+    const more = issue as unknown as Record<string, unknown>;
+    const list = (value: unknown) => (Array.isArray(value) ? value.map(String).join(', ') : '');
+    switch (issue.code) {
+        case 'too_big':
+            return coded(at, 'too_big', issue.message, { maximum: Number(more.maximum), origin: String(more.origin) });
+        case 'too_small':
+            return coded(at, 'too_small', issue.message, {
+                minimum: Number(more.minimum),
+                origin: String(more.origin),
+            });
+        case 'invalid_type':
+            return coded(at, 'invalid_type', issue.message, { expected: String(more.expected) });
+        case 'invalid_value':
+            return coded(at, 'invalid_value', issue.message, { values: list(more.values) });
+        case 'unrecognized_keys':
+            return coded(at, 'unrecognized_keys', issue.message, { keys: list(more.keys) });
+        default:
+            return { path: at, message: issue.message };
+    }
 }
 
 /** The answer of `POST /api/data/specs/validate`. */

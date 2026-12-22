@@ -232,6 +232,8 @@ export class PluginQueryError extends Error {
         message: string,
         readonly status: number,
         readonly code: string,
+        /** What the refusal's words fill in, when the route sent any (`{ max: 3 }`). */
+        readonly params?: Record<string, string | number>,
     ) {
         super(message);
         this.name = 'PluginQueryError';
@@ -264,7 +266,7 @@ function listenForAnswers(parentOrigin: string) {
         if (data.type === 'result') {
             pending.resolve(data.result);
         } else {
-            pending.reject(new PluginQueryError(data.error, data.status, data.code));
+            pending.reject(new PluginQueryError(data.error, data.status, data.code, data.params));
         }
     });
 }

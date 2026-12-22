@@ -30,13 +30,24 @@ export interface WriteRefs extends PeopleCheck {
     file(id: string): boolean;
 }
 
-export type CellCheck = { ok: true; stored: unknown } | { ok: false; message: string };
+/** Why a value is refused: English for agents, and a code with params the clients word (`problems.<code>`). */
+export interface Why {
+    code: string;
+    message: string;
+    params?: Record<string, string | number>;
+}
+export type CellCheck = { ok: true; stored: unknown } | ({ ok: false } & Why);
 
 const SOCIO_PREFIX = 'socio:';
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PHONE = /^\+?[0-9][0-9 ().-]{1,30}[0-9]$/;
 
-const fail = (message: string): CellCheck => ({ ok: false, message });
+export const why = (code: string, message: string, params?: Record<string, string | number>): Why => ({
+    code,
+    message,
+    ...(params ? { params } : {}),
+});
+const fail = (reason: Why): CellCheck => ({ ok: false, ...reason });
 
 /** A stored date and time, as `cellInstant` reads it, in parts. */
 const INSTANT = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:[Zz]|[+-](\d{2}):?(\d{2}))?)?$/;
@@ -62,35 +73,41 @@ function realInstant(text: string): boolean {
     );
 }
 
-function urlProblem(text: string): string | undefined {
+function urlProblem(text: string): Why | undefined {
     try {
         const url = new URL(text);
-        return url.protocol === 'http:' || url.protocol === 'https:' ? undefined : 'A link starts with http or https.';
+        return url.protocol === 'http:' || url.protocol === 'https:'
+            ? undefined
+            : why('cell_link_scheme', 'A link starts with http or https.');
     } catch {
-        return 'Not a link: send a full address, such as https://example.com.';
+        return why('cell_link_address', 'Not a link: send a full address, such as https://example.com.');
     }
 }
 
-function personProblem(id: unknown, field: FieldDisplay, people: PeopleCheck): string | undefined {
+function personProblem(id: unknown, field: FieldDisplay, people: PeopleCheck): Why | undefined {
     if (typeof id !== 'string' || !id) {
-        return 'A person is their user id.';
+        return why('cell_person_id', 'A person is their user id.');
     }
     if (id.startsWith(SOCIO_PREFIX)) {
         return field.settings.allowSocios && people.socio(id.slice(SOCIO_PREFIX.length))
             ? undefined
             : field.settings.allowSocios
-              ? `No socio "${id.slice(SOCIO_PREFIX.length, 80)}".`
-              : 'This field takes people, not socios.';
+              ? why('cell_no_socio', `No socio "${id.slice(SOCIO_PREFIX.length, 80)}".`, {
+                    id: id.slice(SOCIO_PREFIX.length, 80),
+                })
+              : why('cell_people_only', 'This field takes people, not socios.');
     }
-    return people.person(id) ? undefined : `No active person "${id.slice(0, 80)}".`;
+    return people.person(id)
+        ? undefined
+        : why('cell_no_person', `No active person "${id.slice(0, 80)}".`, { id: id.slice(0, 80) });
 }
 
-function listOf(value: unknown, what: string): Array<string | number> | string {
+function listOf(value: unknown, what: 'options' | 'people' | 'files'): Array<string | number> | Why {
     if (!Array.isArray(value)) {
-        return `Send ${what} as a list.`;
+        return why(`cell_${what}_list`, `Send ${what} as a list.`);
     }
     if (new Set(value).size !== value.length) {
-        return 'A list names each item once.';
+        return why('cell_list_unique', 'A list names each item once.');
     }
     return value as Array<string | number>;
 }
@@ -103,22 +120,28 @@ function listOf(value: unknown, what: string): Array<string | number> | string {
  */
 export function checkWriteCell(field: FieldDisplay, column: ColumnInfo, value: unknown, people: WriteRefs): CellCheck {
     if (value === null) {
-        return column.notNull ? fail(`"${field.label}" can’t be empty.`) : { ok: true, stored: null };
+        return column.notNull
+            ? fail(why('cell_empty', `"${field.label}" can’t be empty.`, { field: field.label }))
+            : { ok: true, stored: null };
     }
     const type = baseColumnType(column.type);
     const shows = fieldShowsAs(field);
     if (!shows.known) {
-        return fail(`"${field.label}" is of a kind this server can’t write.`);
+        return fail(
+            why('cell_unwritable_kind', `"${field.label}" is of a kind this server can’t write.`, {
+                field: field.label,
+            }),
+        );
     }
     switch (shows.kind) {
         case 'text':
         case 'long_text':
-            return typeof value === 'string' ? { ok: true, stored: value } : fail('Send text.');
+            return typeof value === 'string' ? { ok: true, stored: value } : fail(why('cell_text', 'Send text.'));
         case 'url':
         case 'email':
         case 'phone': {
             if (typeof value !== 'string') {
-                return fail('Send text.');
+                return fail(why('cell_text', 'Send text.'));
             }
             const text = value.trim();
             if (!text) {
@@ -130,56 +153,62 @@ export function checkWriteCell(field: FieldDisplay, column: ColumnInfo, value: u
                     : shows.kind === 'email'
                       ? EMAIL.test(text)
                           ? undefined
-                          : 'Not an email address.'
+                          : why('cell_email', 'Not an email address.')
                       : PHONE.test(text) && (text.match(/\d/g)?.length ?? 0) >= 3
                         ? undefined
-                        : 'Not a phone number.';
+                        : why('cell_phone', 'Not a phone number.');
             return problem ? fail(problem) : { ok: true, stored: text };
         }
         case 'number':
         case 'currency':
         case 'percent':
             if (typeof value !== 'number' || !Number.isFinite(value)) {
-                return fail('Send a number.');
+                return fail(why('cell_number', 'Send a number.'));
             }
             return type === 'INTEGER' && !Number.isSafeInteger(value)
-                ? fail(`"${field.label}" holds whole numbers.`)
+                ? fail(why('cell_whole_number', `"${field.label}" holds whole numbers.`, { field: field.label }))
                 : { ok: true, stored: value };
         case 'checkbox':
             return typeof value === 'boolean'
                 ? { ok: true, stored: value ? 1 : 0 }
                 : value === 0 || value === 1
                   ? { ok: true, stored: value }
-                  : fail('Send true or false.');
+                  : fail(why('cell_boolean', 'Send true or false.'));
         case 'date':
             return typeof value === 'string' && value.length === 10 && cellDay(value) === value
                 ? { ok: true, stored: value }
-                : fail('Send a day as YYYY-MM-DD.');
+                : fail(why('cell_day', 'Send a day as YYYY-MM-DD.'));
         case 'datetime':
             if (type === 'INTEGER') {
                 return typeof value === 'number' && Number.isSafeInteger(value) && cellInstant(value) !== undefined
                     ? { ok: true, stored: value }
-                    : fail('Send the time in milliseconds since 1970.');
+                    : fail(why('cell_time_ms', 'Send the time in milliseconds since 1970.'));
             }
             return typeof value === 'string' && realInstant(value.trim())
                 ? { ok: true, stored: value.trim() }
-                : fail('Send a date and time as ISO 8601 (2026-01-31T09:30:00Z).');
+                : fail(why('cell_instant', 'Send a date and time as ISO 8601 (2026-01-31T09:30:00Z).'));
         case 'select': {
             const options = field.settings.options ?? [];
             return typeof value === 'string' && options.some((o) => o.id === value)
                 ? { ok: true, stored: value }
-                : fail(`Not an option of "${field.label}".`);
+                : fail(why('cell_option', `Not an option of "${field.label}".`, { field: field.label }));
         }
         case 'multi_select': {
             const items = listOf(value, 'options');
-            if (typeof items === 'string') {
+            if (!Array.isArray(items)) {
                 return fail(items);
             }
             const options = field.settings.options ?? [];
             const unknown = items.find((id) => !options.some((o) => o.id === id));
             return unknown === undefined
                 ? { ok: true, stored: items }
-                : fail(`"${String(unknown).slice(0, 80)}" is not an option of "${field.label}".`);
+                : fail(
+                      why(
+                          'cell_option_named',
+                          `"${String(unknown).slice(0, 80)}" is not an option of "${field.label}".`,
+                          { value: String(unknown).slice(0, 80), field: field.label },
+                      ),
+                  );
         }
         case 'person': {
             const problem = personProblem(value, field, people);
@@ -187,7 +216,7 @@ export function checkWriteCell(field: FieldDisplay, column: ColumnInfo, value: u
         }
         case 'people': {
             const items = listOf(value, 'people');
-            if (typeof items === 'string') {
+            if (!Array.isArray(items)) {
                 return fail(items);
             }
             const problem = items.map((id) => personProblem(id, field, people)).find(Boolean);
@@ -196,18 +225,22 @@ export function checkWriteCell(field: FieldDisplay, column: ColumnInfo, value: u
         case 'file': {
             // One id, or a list of them: each a file uploaded to this dataset.
             const items = typeof value === 'string' ? [value] : listOf(value, 'files');
-            if (typeof items === 'string') {
+            if (!Array.isArray(items)) {
                 return fail(items);
             }
             const foreign = items.find((id) => typeof id !== 'string' || !id || !people.file(id));
             return foreign === undefined
                 ? { ok: true, stored: value }
                 : fail(
-                      `"${String(foreign).slice(0, 80)}" is not a file of this dataset: upload it to the dataset first.`,
+                      why(
+                          'cell_file',
+                          `"${String(foreign).slice(0, 80)}" is not a file of this dataset: upload it to the dataset first.`,
+                          { value: String(foreign).slice(0, 80) },
+                      ),
                   );
         }
         default:
-            return fail(`"${field.label}" isn’t written in a view.`);
+            return fail(why('cell_not_in_view', `"${field.label}" isn’t written in a view.`, { field: field.label }));
     }
 }
 

@@ -62,5 +62,17 @@
     "in-use.title": "Title of the warning before saving a select field without options that rows still use.",
     "in-use.rows": "One such option: {{label}} is its label, and the count says how many rows use it.",
     "in-use.keep": "Button that closes the warning and keeps the options.",
-    "in-use.remove": "Button that removes them anyway."
+    "in-use.remove": "Button that removes them anyway.",
+    "problems.too_big": "Problem line under a field or in a list of problems: a value is bigger or longer than allowed. {{maximum}} is the limit, a number.",
+    "problems.too_small": "Problem line: a value is smaller or shorter than allowed. {{minimum}} is the limit, a number.",
+    "problems.invalid_type": "Problem line: a value has the wrong type. {{expected}} is a technical type name (string, number, boolean, object, array); keep it as is.",
+    "problems.invalid_value": "Problem line: a value isn’t one of the allowed ones. {{values}} is a comma-separated list of allowed values, written in code; keep them as they are.",
+    "problems.unrecognized_keys": "Problem line: a definition holds names it doesn’t use. {{keys}} is a comma-separated list of names written in code; keep them as they are.",
+    "problems.unknown": "Problem line for a problem this version has no translation for. {{message}} is the server’s own English, shown as is. A field’s settings.",
+    "problems.field_kind_unknown": "Problem line in the field settings panel. {{kind}} is what was sent; {{kinds}} is a comma-separated list of kind names written in code; keep them as they are.",
+    "problems.field_key_only": "Problem line in the field settings panel. {{column}} is a database column name, written in code. An id field shows a row’s key.",
+    "problems.field_kind_fit": "Problem line in the field settings panel. {{column}} is a database column name; {{type}} its storage type (TEXT, INTEGER, REAL…); {{kind}} and {{fits}} are field kind names written in code. Keep them as they are.",
+    "problems.label_length": "Problem line about a field’s label (its display name).",
+    "problems.settings_object": "Problem line about a field’s settings, sent as data.",
+    "problems.minor_units": "Problem line in the field settings panel. {{column}} is a database column name; {{type}} its storage type; INTEGER is a code word. Minor units are the smallest part of a currency, such as cents."
 }
