@@ -80,13 +80,13 @@ interface Loaded {
 
 function DatasetNewRow({ params }: { params: Params }) {
     const navigation = useNavigation();
+    const say = useSay();
     const preview = params.preview === true;
     const source = useViewSource(preview);
     const { format } = datasetFormat(preview);
     const ref: TableRef = { datasetId: params.datasetId, table: params.table };
     const [loaded, setLoaded] = useState<Loaded | null>(null);
     const [loadError, setLoadError] = useState<Words | null>(null);
-    const say = useSay();
     const [values, setValues] = useState<Record<string, WriteCell>>({});
     const [texts, setTexts] = useState<Record<string, string>>({});
     const [errors, setErrors] = useState<Record<string, string>>({});
@@ -166,8 +166,8 @@ function DatasetNewRow({ params }: { params: Params }) {
         }
         if (result.outcome === 'invalid') {
             const { fields, other } = problemsByField(result.invalid);
-            setErrors(fields);
-            setBanner(other.length > 0 ? other.join(' ') : say(REFUSAL_COPY.invalid));
+            setErrors(Object.fromEntries(Object.entries(fields).map(([field, words]) => [field, say(words)])));
+            setBanner(other.length > 0 ? other.map((words) => say(words)).join(' ') : say(REFUSAL_COPY.invalid));
             return;
         }
         if (result.code === VIEW_WRITE_CODES.keyTaken) {

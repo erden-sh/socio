@@ -183,7 +183,7 @@ const PARTS: readonly { file: string; from: string; to: string }[] = [
         to: "say(datasets('view.opening'))",
     },
     // The view's screen, its sheets and the conflict sheet (#345).
-    { file: 'screens/dataset-view.tsx', from: 'function DatasetView(', to: "/** A 400's first problem" },
+    { file: 'screens/dataset-view.tsx', from: 'function DatasetView(', to: 'function wordError(' },
     { file: 'screens/dataset-view.tsx', from: 'function PageFooter(', to: '\n}\n' },
     { file: 'screens/dataset-sheets.tsx', from: 'export function ChoiceRows(', to: '\nexport function OptionPicker(' },
     { file: 'screens/dataset-sheets.tsx', from: 'export function OptionPicker(', to: '\n}\n' },

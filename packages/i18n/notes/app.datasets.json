@@ -234,5 +234,6 @@
     "writes.no-rowid": "Why a change wasn't saved: the table's rows have no key that tells them apart.",
     "writes.new-row-gone": "In New row after a Save whose answer was lost: the row was added, then deleted by someone.",
     "writes.new-row-key-taken": "In New row after a Save whose answer was lost: a row with this key exists, maybe the one just saved.",
-    "writes.new-row-offline": "In New row when the server couldn't be reached. {{why}} is the reason, a sentence."
+    "writes.new-row-offline": "In New row when the server couldn't be reached. {{why}} is the reason, a sentence.",
+    "problems.unknown": "Shown on the phone app when the server refused a value (a table row's cell edit or new row) or skipped a part of a saved table view, for a reason this version of the app has no words for. Short: it shows beside the field or in a list of the view's skipped parts."
 }

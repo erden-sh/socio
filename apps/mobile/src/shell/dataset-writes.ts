@@ -24,6 +24,7 @@ import { cellItems } from '@socio/shared/dataset-views/format';
 import { datasets, dataspaceViews, type Line, type Say, type Words } from '../i18n/words';
 import { isReadCode, LOCAL_WRITE_CODES, type Refused } from '../sync/view-source';
 
+import { problemWords } from './dataset-problems';
 import { READ_CODE_COPY } from './dataset-reads';
 import { conditionText } from './dataset-view';
 
@@ -149,19 +150,19 @@ export function optionsInUseCopy(inUse: readonly { label: string; rows: number }
     };
 }
 
-/** A 400's problems by field (`$.values.title` → `title`), the first message each, and the rest. */
+/** A 400's problems by field (`$.values.title` → `title`), the first one each, and the rest, in words. */
 export function problemsByField(invalid: Pick<InvalidWrite, 'problems'>): {
-    fields: Record<string, string>;
-    other: string[];
+    fields: Record<string, Words>;
+    other: Words[];
 } {
-    const fields: Record<string, string> = {};
-    const other: string[] = [];
+    const fields: Record<string, Words> = {};
+    const other: Words[] = [];
     for (const problem of invalid.problems) {
         const match = /^\$\.values\.([^.[\]]+)/.exec(problem.path);
         if (match?.[1] !== undefined) {
-            fields[match[1]] ??= problem.message;
+            fields[match[1]] ??= problemWords(problem);
         } else {
-            other.push(problem.message);
+            other.push(problemWords(problem));
         }
     }
     return { fields, other };

@@ -27,7 +27,10 @@ import {
 } from '@socio/shared/dataset-views/presentation';
 import { dateTimeFormat } from '@socio/shared/locale';
 
+import type { Line, Words } from '../i18n/words';
 import type { ToneName } from '../theme/theme';
+
+import { problemWords } from './dataset-problems';
 
 // A dataset view on the phone (CB-469, CB-451), the view models every
 // layout draws from, driven by @socio/shared/dataset-views: `readViewDefinition`
@@ -56,7 +59,8 @@ export interface OpenedView {
     readonly reading: ViewReading;
     readonly layout: ViewLayout;
     /** The notes over the view: a newer layout, a filter from a newer version, parts skipped (editors only). */
-    readonly notes: readonly string[];
+    /** The view's notes: shared's lines as they are, the skipped parts in words (`useSay`). */
+    readonly notes: readonly Line[];
     readonly fields: ReadonlyMap<string, FieldDisplay>;
     readonly titleField: string | null;
     /** What a small screen shows first, in order (the page's `compact`, else resolved here). */
@@ -65,19 +69,26 @@ export interface OpenedView {
     readonly visible: readonly string[];
 }
 
+/** The web's line over a stored view's skipped parts. */
+export const SKIPPED_PARTS: Words = { key: 'dataspace.views:skipped' };
+
 export function openView(
     list: Pick<ViewListResponse, 'fields' | 'rights'>,
     view: ViewDefinition,
     page: Pick<ViewRowsPage, 'compact'> | null,
-    skipped: readonly { path: string; message: string }[] = [],
+    skipped: readonly { path: string; message: string; code?: unknown; params?: unknown }[] = [],
 ): OpenedView {
     const reading = readViewDefinition(view, 'phone');
     const fields = new Map(list.fields.map((f) => [f.field, f]));
     const notes = [
         reading.layoutNote,
         reading.queryNote,
-        ...(list.rights.saveShared ? skipped.map((part) => part.message) : []),
-    ].filter((note): note is string => typeof note === 'string');
+        // The parts of the stored view the server skipped, worded by their code, under the web's line
+        // that says so; never the server's English.
+        ...(list.rights.saveShared && skipped.length > 0
+            ? [SKIPPED_PARTS, ...skipped.map((part) => problemWords(part))]
+            : []),
+    ].filter((note): note is Line => note !== undefined && note !== null);
     return {
         reading,
         layout: reading.layout,

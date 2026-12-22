@@ -291,5 +291,8 @@
         "new-row-gone": "Your row was added, then someone deleted it. Save to add it again.",
         "new-row-key-taken": "A row with this key already exists. It may be the one you just saved: check the view before you save again.",
         "new-row-offline": "{{why}} Your row isn’t saved yet; Save sends it again, once."
+    },
+    "problems": {
+        "unknown": "Not valid here."
     }
 }

@@ -185,7 +185,7 @@ export function OptionsSheetBody(props: {
             />
             {opened.notes.length === 0 ? null : (
                 <Text variant="footnote" tone="muted" testID="dataset-options-note">
-                    {opened.notes.join(' ')}
+                    {opened.notes.map((note) => say(note)).join(' ')}
                 </Text>
             )}
             {tab === 'filter' ? (

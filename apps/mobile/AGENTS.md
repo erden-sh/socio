@@ -1045,7 +1045,12 @@ fake server and a real `cache.db` (`node:sqlite`):
   (`VIEW_READ_CODES`, `VIEW_WRITE_CODES`), never written by hand: `READ_CODE_KINDS` (view-source.ts)
   places each read code, `READ_CODE_COPY` (`src/shell/dataset-reads.ts`) and `REFUSAL_COPY`
   (`dataset-writes.ts`) word every read and write code, each a `Record` over the codes, so a code
-  shared adds fails the typecheck until it is placed and worded. New row sends a `createId` made once
+  shared adds fails the typecheck until it is placed and worded. A 400 `invalid`'s problems (a
+  refused cell edit's or file upload's first one, a new row's under their fields) and a stored
+  view's `skipped` parts (under the web's `dataspace.views:skipped`) are worded by their `code` and
+  `params` with the web's `dataspace.views:problems.<code>` (`problemWords`, `dataset-problems.ts`);
+  no code, a code this build doesn't know, or params missing what its words name say
+  `app.datasets:problems.unknown`, never the server's `message`. New row sends a `createId` made once
   per form: a 200 replay is success, a replay's `row_gone` and `key_taken` have their own lines
   (`newRowRefusalCopy`). `tests/sync/view-reader.test.ts`, and `tests/contract/dataset-views.test.ts`
   against servers.mjs `--datasets` (a list "All bookings", a board "By room" with West hidden, a gallery

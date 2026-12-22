@@ -1,6 +1,8 @@
 import { PanelRightClose, PanelRightOpen } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
+import { useTranslation } from '@socio/i18n/react';
+
 import { plannerCall } from './api';
 import type { PlannerState } from './types';
 
@@ -22,14 +24,15 @@ export function VoiceRail({
     onSaved: (state: PlannerState) => void;
     onError: (message: string) => void;
 }) {
+    const { t } = useTranslation(['planner']);
     return (
         <aside
             id="voice-rail"
-            aria-label="Voice guide"
+            aria-label={t('planner:voice.guide')}
             className={cn('hidden shrink-0 border-l bg-card lg:flex lg:flex-col', open ? 'w-72' : 'w-12')}
         >
             <div className="flex items-center justify-between gap-2 p-2">
-                {open && <h2 className="px-1 text-sm font-semibold">Voice</h2>}
+                {open && <h2 className="px-1 text-sm font-semibold">{t('planner:voice.title')}</h2>}
                 <Button
                     type="button"
                     variant="ghost"
@@ -39,7 +42,7 @@ export function VoiceRail({
                     onClick={() => onOpenChange(!open)}
                 >
                     {open ? <PanelRightClose /> : <PanelRightOpen />}
-                    <span className="sr-only">{open ? 'Hide voice guide' : 'Show voice guide'}</span>
+                    <span className="sr-only">{open ? t('planner:voice.hide') : t('planner:voice.show')}</span>
                 </Button>
             </div>
             {open && (
@@ -62,12 +65,13 @@ export function VoiceSheet({
     onSaved: (state: PlannerState) => void;
     onError: (message: string) => void;
 }) {
+    const { t } = useTranslation(['planner']);
     return (
         <Sheet open={open} onOpenChange={onOpenChange}>
             <SheetContent side="right" className="w-full sm:max-w-sm">
                 <SheetHeader>
-                    <SheetTitle>Voice</SheetTitle>
-                    <SheetDescription>Tone notes beside the editor. They stay in Socio.</SheetDescription>
+                    <SheetTitle>{t('planner:voice.title')}</SheetTitle>
+                    <SheetDescription>{t('planner:voice.description')}</SheetDescription>
                 </SheetHeader>
                 <VoiceForm id="voice-notes-sheet" notes={notes} onSaved={onSaved} onError={onError} />
             </SheetContent>
@@ -88,17 +92,18 @@ function VoiceForm({
     onError: (message: string) => void;
     className?: string;
 }) {
+    const { t } = useTranslation(['planner']);
     const [text, setText] = useState(notes);
     const [busy, setBusy] = useState(false);
     useEffect(() => setText(notes), [notes]);
     return (
         <div className={cn('flex min-h-0 flex-1 flex-col gap-3', className)}>
-            <p className="text-xs text-muted-foreground">Tone notes beside the editor. They stay in Socio.</p>
+            <p className="text-xs text-muted-foreground">{t('planner:voice.description')}</p>
             <Textarea
                 id={id}
                 value={text}
                 className="min-h-40 flex-1"
-                aria-label="Voice notes"
+                aria-label={t('planner:voice.notes')}
                 onChange={(event) => setText(event.target.value)}
             />
             <Button
@@ -110,12 +115,12 @@ function VoiceForm({
                     plannerCall<PlannerState>('PUT', '/api/voice', { notes: text })
                         .then(onSaved)
                         .catch((reason) =>
-                            onError(reason instanceof Error ? reason.message : 'Could not save the voice.'),
+                            onError(reason instanceof Error ? reason.message : t('planner:voice.save-failed')),
                         )
                         .finally(() => setBusy(false));
                 }}
             >
-                Save voice
+                {t('planner:voice.save')}
             </Button>
         </div>
     );

@@ -27,7 +27,7 @@ import { LOCAL_WRITE_CODES, ViewSourceError } from '../../src/sync/view-source';
 // sheet, the conflict and Save as new view sheets, a dataset's list of views and the reads' and
 // writes' refusals say every word through a line: `app.datasets` keys of their own, or the web's
 // `dataspace.views` where the English and its meaning are the same. Names (a view's, a field's, a
-// person's) are data. In en-US the words are unchanged. The problem wording (problemLine,
+// person's) are data. In en-US the words are unchanged. The problem wording (#346, dataset-problems.ts,
 // problemsByField) is the Mobile session's and isn't part of this wave.
 
 const locales = join(import.meta.dirname, '../../../../packages/i18n/locales');
@@ -455,9 +455,7 @@ describe('the source of the dataset view screens', () => {
             'screens/dataset.tsx',
             'shell/dataset-reads.ts',
         ]) {
-            let code = withoutComments(readFileSync(join(src, file), 'utf8')).replace(/console\.warn\([^)]*\)/g, '');
-            // The problem wording is the Mobile session's (#346).
-            code = code.replace(/function problemLine[\s\S]*?\n}\n/, '');
+            const code = withoutComments(readFileSync(join(src, file), 'utf8')).replace(/console\.warn\([^)]*\)/g, '');
             const strings = [
                 ...(code.match(/'[A-Z][a-z]+[ ,.:!?…’][^']*'/g) ?? []),
                 ...(code.match(

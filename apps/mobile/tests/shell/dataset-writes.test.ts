@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 import {
+    type InvalidWrite,
     VIEW_READ_CODES,
     VIEW_REFUSAL_CODES,
     VIEW_WRITE_CODES,
@@ -10,6 +11,7 @@ import {
 } from '@socio/shared/dataset-views/contract';
 import { ACME_DIFF, ACME_MINE, TABLE_FIXTURE, WRITE_FIXTURES } from '@socio/shared/dataset-views/fixtures/index';
 
+import { firstProblem, PROBLEM_UNKNOWN, problemWords } from '../../src/shell/dataset-problems';
 import {
     conflictLines,
     copyName,
@@ -138,12 +140,68 @@ describe('refusals in plain words', () => {
         ).toBe('Remove 2 options?');
     });
 
-    it('puts a 400’s problems under their fields', () => {
-        expect(problemsByField(WRITE_FIXTURES.invalidWrite[0])).toEqual({
-            fields: { title: 'Title is required.', status: '"opt_gone" is not an option of Status.' },
-            other: [],
+    it('puts a 400’s problems under their fields, in words, never the server’s English', () => {
+        const invalid: Pick<InvalidWrite, 'problems'> = {
+            problems: [
+                { path: '$.values.title', message: 'SERVER-ENGLISH', code: 'cell_empty', params: { field: 'Title' } },
+                {
+                    path: '$.values.status',
+                    message: 'SERVER-ENGLISH',
+                    code: 'cell_option_named',
+                    params: { value: 'opt_gone', field: 'Status' },
+                },
+                { path: '$.values.status', message: 'SERVER-ENGLISH', code: 'cell_text' },
+                { path: '$.createId', message: 'SERVER-ENGLISH', code: 'key_empty' },
+                { path: '$.other', message: 'SERVER-ENGLISH' },
+            ],
+        };
+        const { fields, other } = problemsByField(invalid);
+        expect(Object.fromEntries(Object.entries(fields).map(([field, words]) => [field, en(words)]))).toEqual({
+            title: '“Title” can’t be empty.',
+            status: '“opt_gone” is not an option of “Status”.',
         });
-        expect(problemsByField({ problems: [{ path: '$.createId', message: 'Bad id.' }] }).other).toEqual(['Bad id.']);
+        expect(other.map((words) => en(words))).toEqual(['A key can’t be empty.', 'Not valid here.']);
+        // The fixture's problems carry no code: each says only that the value can't be saved.
+        const fixture = problemsByField(WRITE_FIXTURES.invalidWrite[0]);
+        expect(Object.values(fixture.fields)).toEqual([PROBLEM_UNKNOWN, PROBLEM_UNKNOWN]);
+        for (const words of [...Object.values(fields), ...other, ...Object.values(fixture.fields)]) {
+            expect(en(words)).not.toMatch(/SERVER-ENGLISH|is required|\{\{/);
+        }
+    });
+
+    it('words a problem by its code and params, and says the generic line for anything else', () => {
+        expect(en(problemWords({ code: 'cell_whole_number', params: { field: 'Amount' } }))).toBe(
+            '“Amount” holds whole numbers.',
+        );
+        expect(en(problemWords({ code: 'too_big', params: { maximum: 1000 } }))).toBe('Too large here: 1,000 at most.');
+        expect(problemWords({ code: 'cell_number' })).toEqual({ key: 'dataspace.views:problems.cell_number' });
+        // No code, a newer server's code, or params missing what the words name: the generic line.
+        expect(problemWords({})).toBe(PROBLEM_UNKNOWN);
+        expect(problemWords({ code: 'cell_brand_new', params: { field: 'Title' } })).toBe(PROBLEM_UNKNOWN);
+        expect(problemWords({ code: 'cell_empty' })).toBe(PROBLEM_UNKNOWN);
+        expect(problemWords({ code: 'cell_empty', params: { other: 'x' } })).toBe(PROBLEM_UNKNOWN);
+        expect(problemWords({ code: 'toString' })).toBe(PROBLEM_UNKNOWN);
+        // The web's own fallback quotes the server's English: never shown, whatever params come.
+        expect(problemWords({ code: 'unknown', params: { message: 'SERVER-ENGLISH' } })).toBe(PROBLEM_UNKNOWN);
+        expect(en(problemWords({ code: 'unknown', params: { message: 'SERVER-ENGLISH' } }))).not.toContain(
+            'SERVER-ENGLISH',
+        );
+        expect(en(PROBLEM_UNKNOWN)).toBe('Not valid here.');
+    });
+
+    it('words a refused cell edit’s first problem from its body', () => {
+        const body = {
+            error: 'SERVER-ENGLISH',
+            code: 'invalid',
+            problems: [{ path: '$.values.title', message: 'SERVER-ENGLISH: Title is longer than 10 characters.' }],
+        };
+        expect(firstProblem(body)).toBe(PROBLEM_UNKNOWN);
+        expect(
+            en(firstProblem({ problems: [{ path: '$.values.x', message: 'x', code: 'cell_email', params: [] }] })),
+        ).toBe('Not an email address.');
+        expect(firstProblem({ problems: [] })).toBeNull();
+        expect(firstProblem(null)).toBeNull();
+        expect(firstProblem('text')).toBeNull();
     });
 });
 

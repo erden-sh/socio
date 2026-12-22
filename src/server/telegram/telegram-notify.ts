@@ -50,17 +50,21 @@ export function telegramNotificationChannel(platform: {
             return [
                 {
                     id: link.telegramUserId,
-                    label: link.username ? `@${link.username}` : 'Telegram',
                     createdAt: link.linkedAt,
+                    // No username: the client's words for an unnamed account, else this.
+                    ...(link.username
+                        ? { label: `@${link.username}` }
+                        : { label: 'Telegram', labelCode: 'telegram.unnamed' as const }),
                 },
             ];
         },
         async note(userId) {
+            // English, with the code clients show in their own words.
             if (!(await linkFor(userId))) {
-                return 'Link your Telegram account first (Settings → Telegram).';
+                return { code: 'telegram.not_linked', text: 'Link your Telegram account first (Settings → Telegram).' };
             }
             if (!online()) {
-                return 'Telegram is not connected right now.';
+                return { code: 'telegram.offline', text: 'Telegram is not connected right now.' };
             }
             return undefined;
         },

@@ -1013,7 +1013,7 @@ it('records connected agents’ actions with both identities, refusing either mi
     cleanup.push(() => db.close());
     migrate(db, [{ ...issuesSchema, migrations: issuesSchema.migrations!.slice(0, 8) }]);
     expect(db.prepare("SELECT name FROM sqlite_master WHERE name='issue_agent_actions'").get()).toBeUndefined();
-    expect(migrate(db, [issuesSchema]).map((step) => step.version)).toEqual([9, 10, 11, 12, 13, 14, 15, 16, 17]);
+    expect(migrate(db, [issuesSchema]).map((step) => step.version)).toEqual([9, 10, 11, 12, 13, 14, 15, 16, 17, 18]);
     const insert = db.prepare(
         'INSERT INTO issue_agent_actions (id, issueId, action, targetId, grantId, clientId, clientName, label, userId, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     );
@@ -1986,7 +1986,7 @@ it('orders the issue history by an explicit seq, which rows from an older build 
     for (const id of ['b', 'a', 'c']) {
         insert.run(id);
     }
-    expect(migrate(db, [issuesSchema]).map((step) => step.version)).toEqual([11, 12, 13, 14, 15, 16, 17]);
+    expect(migrate(db, [issuesSchema]).map((step) => step.version)).toEqual([11, 12, 13, 14, 15, 16, 17, 18]);
     const seqs = () =>
         db
             .prepare('SELECT id, seq FROM issue_events ORDER BY seq')
@@ -2157,7 +2157,7 @@ it('preserves existing socio action provenance when admitting new history update
         "INSERT INTO issue_dot_actions(id,issueId,action,targetId,dotId,dotOwnerId,userId,trigger,causeId,threadId,createdAt) VALUES('existing','issue','comment','comment','dot',NULL,'alice','scheduled','task','private-thread',10)",
     ).run();
     const before = db.prepare('SELECT * FROM issue_dot_actions').all();
-    expect(migrate(db, [issuesSchema]).map((step) => step.version)).toEqual([12, 13, 14, 15, 16, 17]);
+    expect(migrate(db, [issuesSchema]).map((step) => step.version)).toEqual([12, 13, 14, 15, 16, 17, 18]);
     expect(db.prepare('SELECT * FROM issue_dot_actions').all()).toEqual(before);
     expect(db.prepare("SELECT COUNT(*) n FROM issue_dot_actions WHERE action='update'").get()?.n).toBe(0);
     expect(() =>
@@ -2195,13 +2195,13 @@ it('adds empty future-only issue subscription tables without touching prior hist
         "INSERT INTO issue_events(id,issueId,actorId,kind,fromValue,toValue,createdAt) VALUES('old','issue','actor','status','open','done',123)",
     ).run();
     const history = db.prepare('SELECT * FROM issue_events').all();
-    expect(migrate(db, [issuesSchema]).map((m) => m.version)).toEqual([13, 14, 15, 16, 17]);
+    expect(migrate(db, [issuesSchema]).map((m) => m.version)).toEqual([13, 14, 15, 16, 17, 18]);
     expect(db.prepare('SELECT * FROM issue_events').all()).toEqual(history);
     for (const table of ['issue_watches', 'issue_watch_members', 'issue_watch_outbox']) {
         expect(db.prepare('SELECT COUNT(*) n FROM ' + table).get()?.n).toBe(0);
     }
-    // Its newest: issues 14 (CB-194), 15 (CB-274), 16 (CB-442) and 17 (filing keys) came after.
-    expect(() => planMigrations(db, [previous])).toThrow(/issues migration 17/);
+    // Its newest: issues 14 (CB-194), 15 (CB-274), 16 (CB-442), 17 (filing keys) and 18 (notice words) came after.
+    expect(() => planMigrations(db, [previous])).toThrow(/issues migration 18/);
 });
 
 it('adds grounding refs, issue run links and the data audit’s chat, keeping every row (runs 5, issues 14, data 10)', () => {
@@ -2228,6 +2228,7 @@ it('adds grounding refs, issue run links and the data audit’s chat, keeping ev
         'issues 15 related issue links',
         'issues 16 issue components',
         'issues 17 issue filing keys',
+        'issues 18 issue watch notice words',
         'data 10 audit chat',
         'data 11 dataset history retention',
         'data 12 dataset analytical bytes',

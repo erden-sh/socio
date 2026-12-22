@@ -24,6 +24,7 @@ import { useHasWorkspaceScope } from '../live';
 import { useNativeBar } from '../navigation/native-bar';
 import { datasetFieldsAction, datasetNewRowAction } from '../navigation/tabs';
 import { shareCsv } from '../platform/share-file';
+import { firstProblem } from '../shell/dataset-problems';
 import {
     datasetWebPath,
     footerLine,
@@ -392,7 +393,8 @@ function DatasetView({ params }: { params: Params }) {
             pendingTheirs.current = takeTheirs;
             return;
         }
-        const message = problemLine(result) ?? say(refusalCopy(result));
+        const problem = result.code === VIEW_WRITE_CODES.invalid ? firstProblem(result.body) : null;
+        const message = say(problem ?? refusalCopy(result));
         if (recordKey === key) {
             setEdit({ kind: 'refused', field, message });
         } else {
@@ -859,9 +861,10 @@ function DatasetView({ params }: { params: Params }) {
                                 {stored}
                             </Banner>
                         )}
-                        {opened.notes.map((note) => (
-                            <Banner key={note} tone="info" testID="dataset-view-note">
-                                {note}
+                        {opened.notes.map((note, at) => (
+                            // oxlint-disable-next-line react/no-array-index-key -- the notes have no id; two may read the same
+                            <Banner key={at} tone="info" testID="dataset-view-note">
+                                {say(note)}
                             </Banner>
                         ))}
                         {notice === null ? null : (
@@ -1020,16 +1023,6 @@ async function exportAndShare(
         console.warn('[datasets] the export was not shared', failure);
         Alert.alert(say(datasets('export.not-exported')), say(datasets('export.not-written')));
     }
-}
-
-/** A 400's first problem, which names the value's trouble ("…is not an option of Status."). */
-function problemLine(refused: Refused): string | null {
-    if (refused.code !== VIEW_WRITE_CODES.invalid) {
-        return null;
-    }
-    const problems = (refused.body as { problems?: unknown } | null)?.problems;
-    const first = Array.isArray(problems) ? (problems[0] as { message?: unknown } | undefined) : undefined;
-    return typeof first?.message === 'string' ? first.message : null;
 }
 
 function wordError(error: unknown): Words {
