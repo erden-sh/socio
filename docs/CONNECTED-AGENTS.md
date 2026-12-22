@@ -54,12 +54,15 @@ A **grant** is one person's approval of one agent. Each approval is a grant of i
 
 ## Scopes
 
-| Scope            | Allows                                                                                        |
-| ---------------- | --------------------------------------------------------------------------------------------- |
-| `issues:read`    | search, list and read issues and their comments                                               |
-| `issues:write`   | file issues, comment, vote, and change the fields the person may change (status: admins only) |
-| `pages:read`     | read Spaces, their page trees, and search them                                                |
-| `offline_access` | a refresh token, so the agent stays connected without asking again                            |
+| Scope              | Allows                                                                                        |
+| ------------------ | --------------------------------------------------------------------------------------------- |
+| `issues:read`      | search, list and read issues and their comments                                               |
+| `issues:write`     | file issues, comment, vote, and change the fields the person may change (status: admins only) |
+| `pages:read`       | read Spaces, their page trees, and search them                                                |
+| `docs:read`        | read the product help (`list_docs`, `read_docs`, `search_docs`)                               |
+| `data:read`        | read the datasets and dashboards the person can read, and preview their figures (CB-452)      |
+| `dashboards:write` | make draft dashboards and personal views for the person, and change drafts (CB-452)           |
+| `offline_access`   | a refresh token, so the agent stays connected without asking again                            |
 
 The consent screen and Settings show each scope in the reader's language: the words are `agents.scopes.*` in `packages/i18n/locales/<locale>/settings.shared.json`, with translator notes.
 
@@ -141,11 +144,16 @@ The agent always acts as the person who approved the grant. It can do only what 
 
 `tools/list` shows only the tools within the grant's scopes. If an agent calls a tool its grant lacks, the answer is 403 with `WWW-Authenticate: Bearer error="insufficient_scope", scope="<the missing scope>", ...`, and nothing runs.
 
-| Scope          | Tools                                                                                                                                        |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `issues:read`  | `search_issues` (open, closed or all), `read_issue`, `read_issue_attachment`, `list_issues` (filters, sort, paging), `list_issue_components` |
-| `issues:write` | `file_issue`, `comment_on_issue`, `vote_on_issue`, `unvote_issue`, `update_issue`                                                            |
-| `pages:read`   | `list_spaces`, `list_pages` (a Space's page tree), `search_pages`, `read_page`, in Spaces the person reads (CB-181)                          |
+| Scope              | Tools                                                                                                                                                  |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `issues:read`      | `search_issues` (open, closed or all), `read_issue`, `read_issue_attachment`, `list_issues` (filters, sort, paging), `list_issue_components`           |
+| `issues:write`     | `file_issue`, `comment_on_issue`, `vote_on_issue`, `unvote_issue`, `update_issue`                                                                      |
+| `pages:read`       | `list_spaces`, `list_pages` (a Space's page tree), `search_pages`, `read_page`, in Spaces the person reads (CB-181)                                    |
+| `docs:read`        | `list_docs`, `read_docs`, `search_docs`: the product help for the person's role, including the data and dashboards reference (`/docs/data-for-agents`) |
+| `data:read`        | `list_data_sources`, `describe_source`, `preview_query`, `list_dashboards`, `read_dashboard`, `validate_dashboard`, `preview_dashboard`, `list_views`  |
+| `dashboards:write` | `create_dashboard`, `update_dashboard`, `create_view`, `update_view`                                                                                   |
+
+`data:read` and `dashboards:write` (CB-452) work only while the `dashboards` flag is on for the person, and the view tools (`list_views`, `create_view`, `update_view`) only while `dataset-views` is on too. They follow the same pattern as the other tools: the agent reads as the person, and every write is a draft for the person to publish (a draft dashboard, a personal view, or the person's draft of a shared view). The reference for these tools (schemas, limits, patches, versions, error codes and worked examples) is the help article `content/docs/user/data-for-agents.md`, served to agents with `docs:read` through `read_docs`; the same server instructions that open every session also carry a short form of it for a grant with a data scope (`instructionsFor` in `src/server/agents/mcp-tools.ts`), with a pointer to the article when the grant also has `docs:read`.
 
 - `file_issue` files into triage. It first runs the same check for similar open items as a socio's `file_improvement`, and returns `possible_duplicates` without filing. Calling it again with `force: true` files anyway.
 - `read_issue` lists, in `attachments`, the files attached to the item and to its comments, newest first: id, name, media type, size, `on` (`item` or `comment`, with the comment's `commentAt`, the same as its `at` in `comments`), when it was added, whether by the person or another person, and its link. Its newest images come in the same answer as MCP image content after the JSON text, at most 5 images and 5 MB in all (`READ_IMAGES_MAX`, `READ_IMAGES_MAX_BYTES` in `src/server/agents/board.ts`). `images.sent` lists those images in order; `images.leftOut` lists the other images, each with the reason.
