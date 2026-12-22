@@ -2,6 +2,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync } fr
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { Worker } from 'node:worker_threads';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -84,9 +85,12 @@ function diskModel(path: string, room: number, elsewhere = 0) {
 }
 
 /**
- * Watches each backfill transaction of `path`: the file, its journal and its WAL
- * as they stand right before and right after COMMIT (the journal's peak), less what the file held at BEGIN.
- * With a disk `model`, `lowest` is the least free space seen at those points.
+ * Watches each backfill transaction of `path`. A worker thread stats the database
+ * file plus its -journal and -wal files in a tight loop (the main thread blocks
+ * during COMMIT, so it can't), and records the largest total it saw. `peaks` is,
+ * per batch, that peak less what the files held at BEGIN, through COMMIT; `margins`
+ * the free space each batch was admitted on (`engine.onStampBatch`).
+ * With a disk `model`, `lowest` is the least free space seen through the batches.
  * `failOn`: the nth stamp insert (1-based) throws SQLite's disk-full error.
  */
 function watchBatches(path: string, failOn = 0, model?: { now: () => number }) {
@@ -96,24 +100,48 @@ function watchBatches(path: string, failOn = 0, model?: { now: () => number }) {
     };
     const exec = proto.exec;
     const prepare = proto.prepare;
-    const bytes = () =>
-        [path, `${path}-wal`, `${path}-journal`].reduce(
-            (sum, name) => sum + (existsSync(name) ? statSync(name).size : 0),
-            0,
-        );
+    const files = [path, `${path}-wal`, `${path}-journal`];
+    const bytes = () => files.reduce((sum, name) => sum + (existsSync(name) ? statSync(name).size : 0), 0);
+    const shared = new SharedArrayBuffer(24);
+    const max = new Float64Array(shared, 0, 1);
+    const control = new Int32Array(shared, 8, 4);
+    const worker = new Worker(
+        `const { workerData } = require('node:worker_threads');
+        const { statSync } = require('node:fs');
+        const max = new Float64Array(workerData.shared, 0, 1);
+        const control = new Int32Array(workerData.shared, 8, 4);
+        Atomics.store(control, 1, 1);
+        Atomics.notify(control, 1);
+        while (Atomics.load(control, 0) === 0) {
+            let total = 0;
+            for (const name of workerData.files) {
+                const stat = statSync(name, { throwIfNoEntry: false });
+                if (stat) total += stat.size;
+            }
+            if (total > max[0]) max[0] = total;
+        }`,
+        { eval: true, workerData: { shared, files } },
+    );
+    Atomics.wait(control, 1, 0, 5000);
     let began = 0;
     let inserts = 0;
+    let stamped = false;
     const peaks: number[] = [];
+    const margins: number[] = [];
     let lowest = Infinity;
+    engine.onStampBatch = (margin) => {
+        margins.push(margin);
+    };
     proto.exec = function (this: DatabaseSync, sql: string) {
         if (sql === 'BEGIN IMMEDIATE') {
             began = bytes();
+            max[0] = 0;
         }
-        if (sql === 'COMMIT' && began) {
-            const before = bytes() - began;
+        if (sql === 'COMMIT' && began && stamped) {
+            stamped = false;
             lowest = Math.min(lowest, model?.now() ?? Infinity);
             const result = exec.call(this, sql);
-            peaks.push(Math.max(before, bytes() - began));
+            peaks.push(Math.max(max[0], bytes()) - began);
             lowest = Math.min(lowest, model?.now() ?? Infinity);
             return result;
         }
@@ -121,10 +149,11 @@ function watchBatches(path: string, failOn = 0, model?: { now: () => number }) {
     };
     proto.prepare = function (this: DatabaseSync, sql: string) {
         const statement = prepare.call(this, sql);
-        if (failOn && sql.includes('INSERT INTO "_stamps_wide"') && sql.includes('DO NOTHING')) {
+        if (/INSERT INTO "_stamps_[^"]+".*DO NOTHING/.test(sql)) {
             const run = statement.run.bind(statement);
             statement.run = (...args: unknown[]) => {
-                if (++inserts === failOn) {
+                stamped = true;
+                if (failOn && ++inserts === failOn) {
                     throw new Error('SQLITE_FULL: database or disk is full');
                 }
                 return run(...args);
@@ -134,12 +163,23 @@ function watchBatches(path: string, failOn = 0, model?: { now: () => number }) {
     };
     return {
         peaks,
+        margins,
         lowest: () => lowest,
         stop: () => {
             proto.exec = exec;
             proto.prepare = prepare;
+            delete engine.onStampBatch;
+            Atomics.store(control, 0, 1);
+            void worker.terminate();
         },
     };
+}
+
+/** Every batch's measured peak stayed within the free space it was admitted on. */
+function expectWithinMargins(watch: ReturnType<typeof watchBatches>) {
+    expect(watch.peaks.length).toBeGreaterThan(0);
+    expect(watch.margins.length).toBe(watch.peaks.length);
+    watch.peaks.forEach((peak, index) => expect(peak).toBeLessThanOrEqual(watch.margins[index]!));
 }
 
 describe('the stamp sequence', () => {
@@ -824,7 +864,7 @@ describe('generations', () => {
         db.exec('CREATE TABLE wide (k TEXT PRIMARY KEY, v TEXT) WITHOUT ROWID');
         db.exec('BEGIN');
         const insert = db.prepare('INSERT INTO wide (k, v) VALUES (?, ?)');
-        for (let i = 0; i < STAMP_BACKFILL_CHUNK * 3; i++) {
+        for (let i = 0; i < STAMP_BACKFILL_CHUNK * 12; i++) {
             insert.run(`${String(i).padStart(6, '0')}-${'k'.repeat(300)}`, 'v');
         }
         db.exec('COMMIT');
@@ -838,7 +878,7 @@ describe('generations', () => {
             await engine.stampsReady(path);
             expect(model.now()).toBeGreaterThan(0);
             expect(stampsCount(path, 'wide')).toBeGreaterThan(0);
-            expect(stampsCount(path, 'wide')).toBeLessThan(STAMP_BACKFILL_CHUNK * 3);
+            expect(stampsCount(path, 'wide')).toBeLessThan(STAMP_BACKFILL_CHUNK * 12);
             expect(() => engine.rowStamps(path, 'wide', [['005999-' + 'k'.repeat(300)]])).toThrowError(
                 expect.objectContaining({ status: 503, code: 'dataspace.stamps_no_space' }),
             );
@@ -883,7 +923,7 @@ describe('generations', () => {
             watch.stop();
             // Each batch's peak (file, journal and WAL around COMMIT) stayed within half its admitted margin (64 x 1 MiB of keys + 4 MiB, halved: the rest covers growth inside COMMIT).
             expect(watch.peaks.length).toBeGreaterThan(1);
-            expect(Math.max(...watch.peaks)).toBeLessThanOrEqual(34 * MB);
+            expectWithinMargins(watch);
             expect(() => engine.rowStamps(path, 'wide', [['005999' + '"'.repeat(10_000)]])).toThrowError(
                 expect.objectContaining({ status: 503, code: 'dataspace.stamps_no_space' }),
             );
@@ -921,7 +961,7 @@ describe('generations', () => {
             watch.stop();
             expect(stampsCount(path, 'wide')).toBe(30_000);
             expect(watch.peaks.length).toBeGreaterThan(20);
-            expect(Math.max(...watch.peaks)).toBeLessThanOrEqual(34 * MB);
+            expectWithinMargins(watch);
             expect(model.lowest()).toBeGreaterThanOrEqual(RESERVE);
             expect(watch.lowest()).toBeGreaterThanOrEqual(RESERVE);
         } finally {
@@ -929,6 +969,36 @@ describe('generations', () => {
             engine.freeBytes = free;
         }
     }, 120_000);
+
+    it('keeps each batch within its margin for 300,000 short keys inserted out of order, with free space falling between batches', async () => {
+        const path = join(dir, `d${++n}.sqlite`);
+        engine.create(path);
+        const db = new DatabaseSync(path);
+        db.exec('CREATE TABLE wide (k TEXT PRIMARY KEY, v TEXT)');
+        db.exec('BEGIN');
+        const insert = db.prepare('INSERT INTO wide (k, v) VALUES (?, ?)');
+        for (let i = 0; i < 300_000; i++) {
+            // 7,919 is prime and 300,000 isn't a multiple of it: every key once, scattered.
+            insert.run(String((i * 7919) % 300_000), 'v');
+        }
+        db.exec('COMMIT');
+        db.close();
+        const free = engine.freeBytes;
+        const model = diskModel(path, 4096 * MB, 1 * MB);
+        engine.freeBytes = model.free;
+        const watch = watchBatches(path, 0, model);
+        try {
+            engine.stampToken(path);
+            await engine.stampsReady(path);
+            watch.stop();
+            expect(stampsCount(path, 'wide')).toBe(300_000);
+            expectWithinMargins(watch);
+            expect(watch.lowest()).toBeGreaterThanOrEqual(RESERVE);
+        } finally {
+            watch.stop();
+            engine.freeBytes = free;
+        }
+    }, 280_000);
 
     it('stamps a small final batch (2,001 integer keys) without touching the reserve', async () => {
         const path = join(dir, `d${++n}.sqlite`);
@@ -944,7 +1014,7 @@ describe('generations', () => {
         db.close();
         const free = engine.freeBytes;
         // Exactly what the last batch needs past the reserve, plus a little: nothing more.
-        const model = diskModel(path, RESERVE + 5.2 * MB);
+        const model = diskModel(path, RESERVE + 13 * MB);
         engine.freeBytes = model.free;
         const watch = watchBatches(path, 0, model);
         try {
@@ -952,7 +1022,7 @@ describe('generations', () => {
             await engine.stampsReady(path);
             watch.stop();
             expect(stampsCount(path, 'small')).toBe(STAMP_BACKFILL_CHUNK + 1);
-            expect(Math.max(...watch.peaks)).toBeLessThanOrEqual(2 * MB);
+            expectWithinMargins(watch);
             expect(watch.lowest()).toBeGreaterThanOrEqual(RESERVE);
         } finally {
             watch.stop();

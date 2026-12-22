@@ -160,6 +160,8 @@ export const STAMP_BATCH_KEY_BYTES = 1024 * 1024;
  * page splits, overflow pages and the rollback journal add to that.
  */
 export const STAMP_BATCH_MARGIN = 64;
+/** A batch also needs this many pages per row: each row may dirty its own page in the stamp table and in both indexes, with one more for a split, each journaled once. */
+export const STAMP_BATCH_PAGES_PER_ROW = 4;
 /** And this many bytes more per batch, so a tiny batch's journal and header pages are covered too. */
 export const STAMP_BATCH_FIXED = 4 * 1024 * 1024;
 
@@ -170,8 +172,8 @@ export const STAMP_BATCH_FIXED = 4 * 1024 * 1024;
  * stamp (a write made it since the install) keeps it. `done`: the table has
  * no more rows, and is unlisted. A batch takes rows until their serialized
  * keys reach `STAMP_BATCH_KEY_BYTES` (at least one). `room` is the free space
- * past the reserve: a batch runs only when it holds `STAMP_BATCH_MARGIN` times
- * the batch's key bytes plus `STAMP_BATCH_FIXED`, else `noSpace` and nothing is written.
+ * past the reserve: a batch runs only when it holds the larger of `STAMP_BATCH_MARGIN` times
+ * the batch's key bytes and the rows times `STAMP_BATCH_PAGES_PER_ROW` pages, plus `STAMP_BATCH_FIXED`, else `noSpace` and nothing is written.
  */
 export function backfillBatch(
     db: DatabaseSync,
@@ -180,7 +182,7 @@ export function backfillBatch(
     cursor: BackfillCursor,
     limit: number,
     room?: () => number,
-): { rows: number; next: BackfillCursor; done: boolean; noSpace?: boolean } {
+): { rows: number; next: BackfillCursor; done: boolean; noSpace?: boolean; margin?: number } {
     const keys = keyColumns(db, table);
     const finish = () => {
         db.prepare(`DELETE FROM ${STAMP_BACKFILL_TABLE} WHERE name=?`).run(table);
@@ -212,7 +214,10 @@ export function backfillBatch(
         bytes = next;
         fits++;
     }
-    if (room && bytes * STAMP_BATCH_MARGIN + STAMP_BATCH_FIXED > room()) {
+    const pageSize = Number((db.prepare('PRAGMA page_size').get() as { page_size: number }).page_size);
+    const margin =
+        Math.max(bytes * STAMP_BATCH_MARGIN, fits * STAMP_BATCH_PAGES_PER_ROW * pageSize) + STAMP_BATCH_FIXED;
+    if (room && margin > room()) {
         return { rows: 0, next: cursor, done: false, noSpace: true };
     }
     batch = fetched.slice(0, fits);
@@ -226,7 +231,7 @@ export function backfillBatch(
     if (done) {
         finish();
     }
-    return { rows: batch.length, next: done ? undefined : last, done };
+    return { rows: batch.length, next: done ? undefined : last, done, margin };
 }
 
 /** A table's primary key columns, in key order; none without one. */

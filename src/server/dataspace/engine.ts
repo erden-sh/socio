@@ -224,7 +224,7 @@ export interface HistoryPruneResult {
  */
 const unmeasured = (): WriteOptions => ({ maintenance: true });
 /** Rows one stamp backfill transaction stamps, so a writer never waits long. */
-export const STAMP_BACKFILL_CHUNK = 2_000;
+export const STAMP_BACKFILL_CHUNK = 500;
 /** Rows a table's count reads at most before the job stops counting it. */
 const STAMP_COUNT_CAP = 1_000_000;
 /** A safety margin for the start check: new pages a stamped file takes, per byte of the file in use. */
@@ -504,6 +504,8 @@ export class DatasetFileMissingError extends DataError {
 export class DatasetEngine {
     constructor(private runner: QueryRunner) {}
     /** The disk space free where a file lives, in bytes (replaced by a test). */
+    /** Called after each stamp backfill batch with the free space it was admitted on (a test's probe). */
+    onStampBatch?: (margin: number) => void;
     freeBytes = (dir: string) => {
         const free = statfsSync(dir);
         return Number(free.bavail) * Number(free.bsize);
@@ -1611,6 +1613,9 @@ export class DatasetEngine {
                         return;
                     }
                     job.done += step.rows;
+                    if (step.rows && step.margin !== undefined) {
+                        this.onStampBatch?.(step.margin);
+                    }
                     if (step.rows) {
                         delete job.failed;
                     }
