@@ -209,10 +209,14 @@ export function SeriesChart(props: PointsProps | ModelProps) {
     const ticks = niceTicks(Math.min(0, ...extent), Math.max(0, ...extent), 4, block ? BLOCK_STEPS : PAGE_STEPS);
     const lo = ticks[0];
     const hi = ticks[ticks.length - 1];
-    // Scaled by halves: `hi - lo` is Infinity for data near ±Number.MAX_VALUE. Never nonfinite.
+    // The plain ratio, unless `hi - lo` overflows (data near ±Number.MAX_VALUE): then by halves,
+    // which would underflow small subnormals. Never nonfinite.
+    const span = hi - lo;
+    const halves = !Number.isFinite(span);
     const halfSpan = hi / 2 - lo / 2 || 1;
     const sy = (v: number) => {
-        const y = margin.top + inner.h - ((v / 2 - lo / 2) / halfSpan) * inner.h;
+        const ratio = halves ? (v / 2 - lo / 2) / halfSpan : (v - lo) / (span || 1);
+        const y = margin.top + inner.h - ratio * inner.h;
         return Number.isFinite(y) ? y : margin.top + inner.h;
     };
     // A stack's total past what a number holds: there is no scale to draw it on.
@@ -587,8 +591,8 @@ export function SeriesChart(props: PointsProps | ModelProps) {
     };
     if (tooLarge) {
         return (
-            <div className="series-chart" role="group" aria-label={props.label}>
-                <p className="series-chart-note">{t('charts:too-large')}</p>
+            <div className="series-chart" ref={box} role="group" aria-label={props.label}>
+                {worded && <p className="series-chart-note">{t('charts:too-large')}</p>}
             </div>
         );
     }
