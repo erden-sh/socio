@@ -619,17 +619,22 @@ export class ComputerService implements ComputersShape {
                 redirect: 'error',
                 signal: combined,
             });
-            if (response.status === 409) {
-                throw await conflict(response);
-            }
-            if (response.status === 401) {
-                throw new ComputerUnauthorized();
-            }
             if (!response.ok) {
-                throw failedAnswer(
-                    response.status,
-                    await this.failureBody(response, token, dotId, secrets).catch(() => undefined),
-                );
+                // The body is read once, whatever the status (CB-644): a
+                // missing computer image says so at any status; otherwise a
+                // conflict and a refused credential mean what they did.
+                const body = await this.failureBody(response, token, dotId, secrets).catch(() => undefined);
+                const said = failureOf(body);
+                if (said?.code && IMAGE_MISSING_CODES.has(said.code)) {
+                    throw failedAnswer(response.status, said);
+                }
+                if (response.status === 409) {
+                    throw conflict(body);
+                }
+                if (response.status === 401) {
+                    throw new ComputerUnauthorized();
+                }
+                throw failedAnswer(response.status, said);
             }
             if (!response.body) {
                 throw new ComputerError(
@@ -705,17 +710,17 @@ export class ComputerService implements ComputersShape {
         return redactSocioTokens(text.replace(DATA_TOKEN, '[redacted]'));
     }
     /**
-     * What a failed answer's body says (CB-644): the supervisor's
-     * `{ error, code }`, or `{ error: { code, message } }`, read up to
-     * FAILURE_BODY_BYTES and redacted like any answer. Undefined when it says
-     * nothing readable.
+     * A failed answer's body as JSON (CB-644), read up to FAILURE_BODY_BYTES
+     * and redacted like any answer: the supervisor's `{ error, code }` (or
+     * `{ error: { code, message } }`), a computer's conflict. Undefined when
+     * it isn't JSON.
      */
     private async failureBody(
         response: Response,
         token: string,
         dotId: string | undefined,
         secrets: readonly string[],
-    ): Promise<{ code?: string; message?: string } | undefined> {
+    ): Promise<unknown> {
         if (!response.body) {
             return undefined;
         }
@@ -737,13 +742,11 @@ export class ComputerService implements ComputersShape {
             dotId,
             secrets,
         );
-        let body: unknown;
         try {
-            body = JSON.parse(text);
+            return JSON.parse(text) as unknown;
         } catch {
             return undefined;
         }
-        return failureOf(body);
     }
     private supervisor(path: string, body?: unknown, signal?: AbortSignal) {
         return this.json(
@@ -1366,8 +1369,8 @@ export class ComputerConflict extends ComputerError {
     }
 }
 
-async function conflict(response: Response) {
-    const body = (await response.json().catch(() => ({}))) as {
+function conflict(answer: unknown) {
+    const body = (answer && typeof answer === 'object' ? answer : {}) as {
         humanHasControl?: boolean;
         stale?: boolean;
         snapshotRequired?: boolean;

@@ -157,7 +157,7 @@ function everyNotice(): { label: string; title: string; message: string; words: 
                 failures,
                 firstFailedAt: Date.UTC(2026, 10, 7, 6, 0),
                 cause: 'The computer service isn’t available right now.',
-                notify: true,
+                claim: 1,
             }),
         })),
         { label: 'cloud', ...cloudRevokedNotice() },

@@ -102,10 +102,11 @@ export const computersSchema: SchemaSet = {
         {
             // A computer's failed starts in a row, so admins hear of one
             // that keeps failing once, and again only after it started
-            // (CB-644). A new table: older builds never read it.
+            // (CB-644): `claimedAt` while a notice is being sent, `notifiedAt`
+            // once it reached someone. A new table: older builds never read it.
             version: 3,
             name: 'start failures',
-            up: 'CREATE TABLE computer_start_failures(dotId TEXT PRIMARY KEY, failures INTEGER NOT NULL, firstFailedAt INTEGER NOT NULL, lastFailedAt INTEGER NOT NULL, cause TEXT NOT NULL, notifiedAt INTEGER)',
+            up: 'CREATE TABLE computer_start_failures(dotId TEXT PRIMARY KEY, failures INTEGER NOT NULL, firstFailedAt INTEGER NOT NULL, lastFailedAt INTEGER NOT NULL, cause TEXT NOT NULL, claimedAt INTEGER, notifiedAt INTEGER)',
         },
     ],
 };

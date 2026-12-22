@@ -3,6 +3,9 @@
 // each failed start counted, scheduled or by hand, and one notice to every
 // admin once the failures in a row reach the limit in force, never again
 // until a start works. Refusals neither count nor end the run.
+import { mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { DEFAULT_COMPUTER_START_FAILURES_ALERT } from '@socio/shared/computers/computer-types';
@@ -17,6 +20,7 @@ import {
 } from '../src/server/computers/computer-service.js';
 import { makeComputers } from '../src/server/computers/layer.js';
 import {
+    NOTICE_CLAIM_LEASE_MS,
     StartFailureAlerts,
     startFailureCause,
     type ComputerAdminNotice,
@@ -25,15 +29,26 @@ import {
 import { limitDefaults } from '../src/server/settings/limits.js';
 
 import { WorkspaceStore } from './helpers/stores.js';
-import { testDatabase } from './helpers/test-database.js';
+import { testDatabase, testDatabaseFile } from './helpers/test-database.js';
 
 const stores: WorkspaceStore[] = [];
+const dirs: string[] = [];
 afterEach(() => {
     for (const store of stores.splice(0)) {
         store.close();
     }
+    for (const dir of dirs.splice(0)) {
+        rmSync(dir, { recursive: true, force: true });
+    }
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
 });
+/** A database file, for a restart (close and open again) or a second connection. */
+function databaseFile() {
+    const dir = mkdtempSync(join(process.env.TMPDIR ?? '/tmp', 'computer-start-failures-'));
+    dirs.push(dir);
+    return testDatabaseFile(join(dir, 'db'));
+}
 
 const CONFIG = {
     computerSupervisorUrl: 'http://127.0.0.1:4312',
@@ -67,7 +82,14 @@ class Tracked extends StartFailureAlerts {
     }
 }
 
-async function fixture(options: { threshold?: () => number; workspace?: WorkspaceStore } = {}) {
+async function fixture(
+    options: {
+        threshold?: () => number;
+        workspace?: WorkspaceStore;
+        deliver?: (notice: ComputerAdminNotice) => Promise<{ sent: number; failed: number }>;
+        start?: number;
+    } = {},
+) {
     const workspace = options.workspace ?? new WorkspaceStore(testDatabase());
     if (!options.workspace) {
         stores.push(workspace);
@@ -85,11 +107,16 @@ async function fixture(options: { threshold?: () => number; workspace?: Workspac
         return answer(url);
     };
     const notices: ComputerAdminNotice[] = [];
-    let now = T0;
+    let now = options.start ?? T0;
     const deps: StartFailureAlertDeps = {
         threshold: options.threshold ?? (() => DEFAULT_COMPUTER_START_FAILURES_ALERT),
         dotName: (id) => workspace.dot(id)?.name,
-        notifyAdmins: async (notice) => void notices.push(notice),
+        notifyAdmins:
+            options.deliver ??
+            (async (notice) => {
+                notices.push(notice);
+                return { sent: 2, failed: 0 };
+            }),
         now: () => now,
     };
     const alerts = new Tracked(workspace.computers, deps);
@@ -124,6 +151,9 @@ async function fixture(options: { threshold?: () => number; workspace?: Workspac
         scheduled,
         answer: (next: typeof answer) => (answer = next),
         list: (on: boolean) => (listed = on),
+        /** The alerts' clock now. */
+        clock: () => now,
+        alerts,
     };
 }
 
@@ -162,6 +192,39 @@ it('says a 503 plainly, and leaves other statuses as they were', async () => {
     const other = (await f.start()) as Error & { code?: string };
     expect(other.message).toBe('Computer service returned HTTP 500.');
     expect(other.code).toBe('computers.service_http_error');
+});
+
+it.each([400, 401, 409, 500, 503])(
+    'says a missing image plainly at HTTP %i, and fails a scheduled start at once',
+    async (status) => {
+        const f = await fixture();
+        f.answer(() => Response.json({ error: 'Image unavailable', code: 'computer_image_missing' }, { status }));
+        const manual = (await f.start()) as Error & { code?: string };
+        expect(manual.code).toBe('computers.image_missing');
+        expect(serviceFailureOf(manual)).toEqual({
+            status,
+            code: 'computer_image_missing',
+            message: 'Image unavailable',
+        });
+        const begun = Date.now();
+        const scheduled = (await f.scheduled(30_000)) as Error & { code?: string };
+        expect(scheduled.code).toBe('computers.image_missing');
+        expect(Date.now() - begun).toBeLessThan(5_000);
+    },
+);
+
+it('keeps a conflict and a refused credential as they were', async () => {
+    const f = await fixture();
+    f.answer(() => Response.json({ humanHasControl: true }, { status: 409 }));
+    expect(((await f.start()) as { code?: string }).code).toBe('computers.conflict_control');
+    f.answer(() => Response.json({ stale: true }, { status: 409 }));
+    expect(((await f.start()) as { code?: string }).code).toBe('computers.conflict_snapshot');
+    f.answer(() => new Response('nope', { status: 409 }));
+    expect(((await f.start()) as { code?: string }).code).toBe('computers.conflict_state');
+    f.answer(() => Response.json({ error: 'Unauthorized.' }, { status: 401 }));
+    const refused = (await f.start()) as Error & { code?: string };
+    expect(refused.code).toBe('computers.service_http_error');
+    expect(refused.message).toBe('Computer service returned HTTP 401.');
 });
 
 it('redacts the infrastructure tokens from what the supervisor said', async () => {
@@ -281,24 +344,124 @@ it('neither counts nor ends a run on a refusal', async () => {
     expect(f.notices[0].message).toMatch(/failed to start 3 times in a row/);
 });
 
-it('reads the limit at each failure, and keeps the count and the notice across services and restarts', async () => {
+it('reads the limit at each failure', async () => {
     let threshold = 5;
     const f = await fixture({ threshold: () => threshold });
     f.answer(imageMissing);
+    for (let i = 0; i < 3; i++) {
+        await f.start();
+    }
+    expect(f.notices).toEqual([]);
+    threshold = 3;
+    await f.start();
+    expect(f.notices).toHaveLength(1);
+    expect(f.notices[0].message).toMatch(/failed to start 4 times in a row/);
+});
+
+it('keeps the count and the notice across a restart of the database', async () => {
+    const path = databaseFile();
+    const first = new WorkspaceStore(path);
+    const f = await fixture({ workspace: first });
+    f.answer(imageMissing);
     await f.start();
     await f.start();
-    // A fresh service on the same workspace (a restart): the run goes on.
-    const g = await fixture({ threshold: () => threshold, workspace: f.workspace });
+    first.close();
+
+    // Opened again: the run goes on from 2, and is told at 3.
+    const again = new WorkspaceStore(path);
+    stores.push(again);
+    const g = await fixture({ workspace: again, start: T0 + 3 * 60 * 60_000 });
     g.answer(imageMissing);
     await g.start();
-    expect([...f.notices, ...g.notices]).toEqual([]);
-    threshold = 3;
-    await g.start();
     expect(g.notices).toHaveLength(1);
-    expect(g.notices[0].message).toMatch(/failed to start 4 times in a row/);
+    expect(g.notices[0].message).toMatch(
+        /failed to start 3 times in a row, scheduled or by hand, the first at 2026-11-07 06:00 UTC/,
+    );
+    again.close();
+    stores.splice(stores.indexOf(again), 1);
+
+    // And again: it was told, so it isn't told again.
+    const third = new WorkspaceStore(path);
+    stores.push(third);
+    const h = await fixture({ workspace: third, start: T0 + 6 * 60 * 60_000 });
+    h.answer(imageMissing);
+    await h.start();
+    await h.start();
+    expect(h.notices).toEqual([]);
+});
+
+it('counts every failure and claims one notice across connections failing at once', async () => {
+    const path = databaseFile();
+    const a = new WorkspaceStore(path);
+    const b = new WorkspaceStore(path);
+    stores.push(a, b);
+    const dotId = a.dots()[0].id;
+    const at = T0;
+    const fails = Array.from({ length: 10 }, (_, i) =>
+        (i % 2 ? a : b).computers.startFailed(dotId, { at: at + i, cause: 'down' }, 3, NOTICE_CLAIM_LEASE_MS),
+    );
+    const streaks = await Promise.all(fails);
+    expect(streaks.map((streak) => streak.failures).sort((x, y) => x - y)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(streaks.filter((streak) => streak.claim !== null)).toHaveLength(1);
+});
+
+it('tells the admins on a later failure when the notice reached nobody', async () => {
+    let reach: () => Promise<{ sent: number; failed: number }> = () => Promise.reject(new Error('push down'));
+    const delivered: ComputerAdminNotice[] = [];
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const f = await fixture({
+        deliver: async (notice) => {
+            const delivery = await reach();
+            if (delivery.sent) {
+                delivered.push(notice);
+            }
+            return delivery;
+        },
+    });
+    f.answer(imageMissing);
+    for (let i = 0; i < 3; i++) {
+        await f.start();
+    }
+    expect(delivered).toEqual([]);
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/reached no admin/));
+
+    // Every admin unreachable (none sent): still not told.
+    reach = async () => ({ sent: 0, failed: 2 });
     await f.start();
-    await g.start();
-    expect(f.notices.length + g.notices.length).toBe(1);
+    expect(delivered).toEqual([]);
+
+    // Delivery is back: the next failure tells them, once, with the count so far.
+    reach = async () => ({ sent: 2, failed: 0 });
+    await f.start();
+    expect(delivered).toHaveLength(1);
+    expect(delivered[0].message).toMatch(/failed to start 5 times in a row/);
+    for (let i = 0; i < 4; i++) {
+        await f.start();
+    }
+    expect(delivered).toHaveLength(1);
+});
+
+it('takes over a claim whose sender stopped before it settled, after the lease', async () => {
+    const f = await fixture();
+    f.answer(imageMissing);
+    await f.start();
+    await f.start();
+    // A sender claims the notice and stops (a restart mid-send).
+    const claimed = await f.workspace.computers.startFailed(
+        f.dot.id,
+        { at: f.clock() - 60_000, cause: 'down' },
+        3,
+        NOTICE_CLAIM_LEASE_MS,
+    );
+    expect(claimed.claim).not.toBeNull();
+    // A minute later, within the lease: nobody else sends it.
+    await f.start();
+    expect(f.notices).toEqual([]);
+    // An hour on, past it: the next failure sends it.
+    expect(60 * 60_000).toBeGreaterThan(NOTICE_CLAIM_LEASE_MS);
+    await f.start();
+    expect(f.notices).toHaveLength(1);
+    expect(f.notices[0].message).toMatch(/failed to start 5 times in a row/);
 });
 
 it('never lets a failed notice fail the start', async () => {
@@ -323,9 +486,8 @@ it('never lets a failed notice fail the start', async () => {
         alerts,
     );
     await expect(service.start(dot.id)).rejects.toThrow(COMPUTER_IMAGE_MISSING);
-    await expect(alerts.settle()).resolves.toEqual([undefined]);
-    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/recording a failed start/));
-    warn.mockRestore();
+    await expect(alerts.settle()).resolves.toEqual([expect.objectContaining({ failures: 1 })]);
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/reached no admin/));
 });
 
 it('makes the platform’s service tell the admins through the boot step’s notices', async () => {
@@ -340,7 +502,10 @@ it('makes the platform’s service tell the admins through the boot step’s not
         records: workspace.computers,
         config: CONFIG,
         paused: () => false,
-        notifyAdmins: async (notice) => void notices.push(notice),
+        deliverToAdmins: async (notice) => {
+            notices.push(notice);
+            return { sent: 1, failed: 0 };
+        },
         startFailureThreshold: () => 1,
     });
     await expect(service.start(dot.id)).rejects.toThrow(COMPUTER_IMAGE_MISSING);

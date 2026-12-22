@@ -256,8 +256,11 @@ export interface ComputerStartStreak {
     firstFailedAt: number;
     /** What the latest failure said. */
     cause: string;
-    /** Whether this failure reached the threshold first: the admins are to be told now. */
-    notify: boolean;
+    /**
+     * When the admins are to be told now: this failure claimed the run's
+     * notice (the claim's time). Settle it with `noticeSent` or `noticeFailed`.
+     */
+    claim: number | null;
 }
 
 /** The computer audit: every entry kept. */
@@ -271,10 +274,20 @@ export interface ComputerAuditRepository {
     latest(dotId: string, limit: number): Promise<ComputerAudit[]>;
     activity(dotId: string, before: number, limit: number): Promise<ComputerActivity[]>;
     /**
-     * Counts a failed start (CB-644). The streak's notice is claimed in the
-     * same write, at most once until a start works.
+     * Counts a failed start (CB-644). The run's notice is claimed in the
+     * same write while none reached an admin and no other claim is younger
+     * than `leaseMs`.
      */
-    startFailed(dotId: string, failure: { at: number; cause: string }, threshold: number): Promise<ComputerStartStreak>;
+    startFailed(
+        dotId: string,
+        failure: { at: number; cause: string },
+        threshold: number,
+        leaseMs: number,
+    ): Promise<ComputerStartStreak>;
+    /** The claimed notice reached someone: the run is told. */
+    noticeSent(dotId: string, claim: number, at: number): Promise<void>;
+    /** The claimed notice reached nobody: the next failure claims it again. */
+    noticeFailed(dotId: string, claim: number): Promise<void>;
     /** A start that worked: the streak, if any, ends. Written soon. */
     startSucceeded(dotId: string): void;
 }

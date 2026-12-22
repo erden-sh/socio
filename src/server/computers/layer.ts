@@ -29,7 +29,7 @@ import {
     type ComputerRecordsShape,
     type ComputersConfigShape,
 } from './contract.js';
-import { StartFailureAlerts, type ComputerAdminNotice } from './start-failures.js';
+import { StartFailureAlerts, type ComputerAdminNotice, type NoticeDelivery } from './start-failures.js';
 
 /**
  * What the boot step hands the computers that no feature's tag offers: the
@@ -39,10 +39,11 @@ import { StartFailureAlerts, type ComputerAdminNotice } from './start-failures.j
 export interface ComputersBootShape {
     readonly hooks?: ComputerHooks;
     /**
-     * `AdminNotices.notifyAdmins`: a computer that keeps failing to start
-     * tells every admin (CB-644). Without it, nobody is told.
+     * `AdminNotices.deliverToAdmins`: a computer that keeps failing to start
+     * tells every admin (CB-644), and is told again when it reached nobody.
+     * Without it, nobody is told.
      */
-    readonly notifyAdmins?: (notice: ComputerAdminNotice) => Promise<unknown>;
+    readonly deliverToAdmins?: (notice: ComputerAdminNotice) => Promise<NoticeDelivery>;
 }
 
 export class ComputersBoot extends Context.Service<ComputersBoot, ComputersBootShape>()(
@@ -70,12 +71,12 @@ export interface ComputerParts extends ComputersBootShape {
  * turn's own service on that workspace.
  */
 export function makeComputers(parts: ComputerParts): ComputerService {
-    const { socios, records, notifyAdmins } = parts;
-    const alerts = notifyAdmins
+    const { socios, records, deliverToAdmins } = parts;
+    const alerts = deliverToAdmins
         ? new StartFailureAlerts(records, {
               threshold: parts.startFailureThreshold ?? (() => DEFAULT_COMPUTER_START_FAILURES_ALERT),
               dotName: (id) => socios.dot(id)?.name,
-              notifyAdmins,
+              notifyAdmins: deliverToAdmins,
           })
         : undefined;
     return new ComputerService(
@@ -106,7 +107,7 @@ export const computerService = Effect.gen(function* () {
         config: yield* ComputersConfig,
         paused: () => settings.settings().paused,
         hooks: boot.hooks,
-        ...(boot.notifyAdmins ? { notifyAdmins: boot.notifyAdmins } : {}),
+        ...(boot.deliverToAdmins ? { deliverToAdmins: boot.deliverToAdmins } : {}),
         ...(limits
             ? { startFailureThreshold: () => limits.inForce(settings.settings()).computerStartFailuresAlert }
             : {}),

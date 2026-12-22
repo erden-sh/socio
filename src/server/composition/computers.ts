@@ -59,7 +59,11 @@ export const computersLayers = {
             const notices = yield* AdminNotices;
             const boot = ComputersBoot.of({
                 hooks: (yield* LegacyDotExtensions).computer,
-                notifyAdmins: (notice) => notices.notifyAdmins(notice),
+                // How many admins it reached, so one that reached nobody is sent again.
+                deliverToAdmins: (notice) =>
+                    notices.deliverToAdmins
+                        ? notices.deliverToAdmins(notice)
+                        : notices.notifyAdmins(notice).then(() => ({ sent: 1, failed: 0 })),
             });
             const computers = (yield* Ports).computers.fill(
                 yield* computerService.pipe(

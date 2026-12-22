@@ -131,8 +131,8 @@ export const computerAudit = sqliteTable('computer_audit', {
 
 /**
  * A socio's computer's failed starts in a row (CB-644): one row while they
- * last, removed by the next start that works. `notifiedAt`: when the
- * admins were told of this run of failures.
+ * last, removed by the next start that works. `claimedAt`: when a notice
+ * of this run began to be sent; `notifiedAt`: when one reached an admin.
  */
 export const computerStartFailures = sqliteTable('computer_start_failures', {
     dotId: id().primaryKey(),
@@ -140,6 +140,7 @@ export const computerStartFailures = sqliteTable('computer_start_failures', {
     firstFailedAt: ms().notNull(),
     lastFailedAt: ms().notNull(),
     cause: str().notNull(),
+    claimedAt: ms(),
     notifiedAt: ms(),
 });
 

@@ -6,14 +6,31 @@ import type { ComputerRecordsShape, ComputerStartStreak } from './contract.js';
 /** A notice to every active admin (`AdminNotices.notifyAdmins`). */
 export type ComputerAdminNotice = Omit<AppNotice, 'userId'>;
 
+/** How a notice went: the admins it reached, and those it couldn't. */
+export interface NoticeDelivery {
+    sent: number;
+    failed: number;
+}
+
+/**
+ * How long a claim on a run's notice holds (CB-644): a sender that stopped
+ * or hung before it settled its claim leaves the notice to a failure after
+ * this, rather than never.
+ */
+export const NOTICE_CLAIM_LEASE_MS = 10 * 60_000;
+
 /** What the alerts read at the moment of use. */
 export interface StartFailureAlertDeps {
     /** Failed starts in a row before the admins hear: the limit in force. */
     threshold(): number;
     /** The socio's name, for the notice. */
     dotName(dotId: string): string | undefined;
-    /** Every active admin. */
-    notifyAdmins(notice: ComputerAdminNotice): Promise<unknown>;
+    /**
+     * Every active admin (`AdminNotices.deliverToAdmins`): how many it
+     * reached and how many it couldn't. One that reached nobody, or threw,
+     * leaves the run's notice to the next failure.
+     */
+    notifyAdmins(notice: ComputerAdminNotice): Promise<NoticeDelivery>;
     now?(): number;
 }
 
@@ -87,7 +104,7 @@ export function startFailureNotice(dotId: string, name: string, streak: Computer
  */
 export class StartFailureAlerts {
     constructor(
-        private records: Pick<ComputerRecordsShape, 'startFailed' | 'startSucceeded'>,
+        private records: Pick<ComputerRecordsShape, 'startFailed' | 'startSucceeded' | 'noticeSent' | 'noticeFailed'>,
         private deps: StartFailureAlertDeps,
     ) {}
 
@@ -95,7 +112,26 @@ export class StartFailureAlerts {
         this.records.startSucceeded(dotId);
     }
 
-    /** Counts the failure and tells the admins when it is the one; never throws. */
+    /**
+     * Sends the claimed notice and settles the claim: told once it reached
+     * an admin; released, for the next failure, when it reached nobody.
+     */
+    private async deliver(dotId: string, streak: ComputerStartStreak, claim: number) {
+        const name = this.deps.dotName(dotId) ?? 'A socio';
+        const delivery = await this.deps
+            .notifyAdmins(startFailureNotice(dotId, name, streak))
+            .catch((): NoticeDelivery => ({ sent: 0, failed: 1 }));
+        if (delivery.sent > 0) {
+            await this.records.noticeSent(dotId, claim, this.deps.now?.() ?? Date.now());
+            return;
+        }
+        console.warn(
+            `Computers: the notice that ${dotId}'s computer keeps failing to start reached no admin (${delivery.failed} failed); the next failed start tries again.`,
+        );
+        await this.records.noticeFailed(dotId, claim);
+    }
+
+    /** Counts the failure and tells the admins when it is due; never throws. */
     async failed(dotId: string, error: unknown): Promise<ComputerStartStreak | undefined> {
         if (!countsAsStartFailure(error)) {
             return undefined;
@@ -106,10 +142,10 @@ export class StartFailureAlerts {
                 dotId,
                 { at, cause: startFailureCause(error) },
                 this.deps.threshold(),
+                NOTICE_CLAIM_LEASE_MS,
             );
-            if (streak.notify) {
-                const name = this.deps.dotName(dotId) ?? 'A socio';
-                await this.deps.notifyAdmins(startFailureNotice(dotId, name, streak));
+            if (streak.claim !== null) {
+                await this.deliver(dotId, streak, streak.claim);
             }
             return streak;
         } catch (failure) {
