@@ -25,12 +25,15 @@ export interface StoredDashboard {
     publishedAt: number | null;
 }
 
+/** A dashboard without its definition (up to 256 KB): what a list needs. */
+export type StoredDashboardSummary = Omit<StoredDashboard, 'definition'>;
+
 /** Dashboards' storage (CB-452). Writes are units of work; every update names the version it starts from. */
 export interface DashboardRepository {
     /** A live (not deleted) dashboard. */
     get(id: string): Promise<StoredDashboard | undefined>;
     /** Live dashboards that are personal to `userId`, made for them, or in one of `spaceIds`. */
-    candidates(userId: string, spaceIds: readonly string[]): Promise<StoredDashboard[]>;
+    candidates(userId: string, spaceIds: readonly string[]): Promise<StoredDashboardSummary[]>;
     /** The live drafts an agent or a socio made for `userId` (`createdFor`) that nobody has published or deleted. */
     countAgentDrafts(userId: string): Promise<number>;
     /**
@@ -51,8 +54,12 @@ export interface DashboardRepository {
         baseVersion: number,
         options?: { draftOnly?: boolean },
     ): Promise<boolean>;
-    /** A draft published by `by` at `at`; false when it isn't a live draft any more. */
-    publish(id: string, by: string, at: number): Promise<boolean>;
+    /**
+     * A draft published by `by` at `at` as version `baseVersion + 1` (a history
+     * entry with the same definition); false when it isn't a live draft at
+     * `baseVersion` any more.
+     */
+    publish(id: string, by: string, at: number, baseVersion: number): Promise<boolean>;
     /** Soft-deleted; false when it was already gone. */
     remove(id: string, by: string, at: number): Promise<boolean>;
     versions(id: string): Promise<DashboardVersion[]>;

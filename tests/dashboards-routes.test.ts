@@ -225,7 +225,7 @@ it('makes a personal draft its owner alone sees, edits, publishes and deletes', 
         );
     }
     const published = await json<DashboardResponse>(f.alice(`/dashboards/${id}/publish`, 'POST'));
-    expect(published.dashboard).toMatchObject({ status: 'published', version: 1, canPublish: false });
+    expect(published.dashboard).toMatchObject({ status: 'published', version: 2, canPublish: false });
     expect((await f.bob(`/dashboards/${id}`)).status).toBe(404);
     expect(await json(f.alice(`/dashboards/${id}`, 'DELETE'))).toEqual({ ok: true });
     expect((await f.alice(`/dashboards/${id}`)).status).toBe(404);
@@ -1195,4 +1195,58 @@ it('refuses a detail for a table without groups, and accepts one grouped by a se
     Object.assign((d.blocks as Record<string, object>).chart!, { x: 'size' });
     const ok = await json<DashboardValidation>(f.alice('/dashboards/validate', 'POST', { definition: d }));
     expect(ok).toEqual({ ok: true, problems: [] });
+});
+
+it('checks the detail of a table sharing another block’s query, as it will run', async () => {
+    const f = await fixture();
+    const d = runnable(f.dataset.id);
+    const blocks = d.blocks as unknown as Record<string, Record<string, unknown>>;
+    blocks.totals = {
+        type: 'table',
+        title: 'Totals',
+        query: { source: 'payments', measures: [{ name: 'total', op: 'sum', field: 'amount' }] },
+        label: { column: 'total', label: 'Total' },
+        columns: [{ column: 'total', label: 'Total' }],
+    };
+    blocks.shared = {
+        ...blocks.totals,
+        title: 'Shared',
+        query: { block: 'totals' },
+        detail: { query: { source: 'payments', groupBy: [{ field: 'id' }] } },
+    };
+    d.layout.rows.push({ blocks: ['totals', 'shared'] });
+    // The shared table groups by nothing: its row has no detail to open.
+    const refused = await json<{ problems: Array<{ path: string }> }>(
+        f.alice('/dashboards', 'POST', { definition: d }),
+        400,
+    );
+    expect(refused.problems.map((p) => p.path)).toEqual(['$.blocks.shared.detail.query']);
+});
+
+it('says so when a table and its detail make too many switch combinations to check', async () => {
+    const f = await fixture();
+    const d = runnable(f.dataset.id);
+    const names = ['a', 'b', 'c', 'd', 'e', 'f', 'g'];
+    for (const name of names) {
+        (d.parameters as unknown[]).push({
+            name,
+            label: name,
+            kind: 'choice',
+            choices: [
+                { value: 'card', label: 'Card' },
+                { value: 'cash', label: 'Cash' },
+            ],
+            default: 'card',
+        });
+    }
+    const is = (name: string) => ({ field: 'kind', op: 'is', value: { $param: name } });
+    const table = d.blocks.by_kind as unknown as TableBlock;
+    Object.assign(table.query, { filter: { all: names.slice(0, 6).map(is) } });
+    Object.assign(table.detail.query as object, { filter: is('g') });
+    const refused = await json<{ problems: Array<{ path: string; message: string }> }>(
+        f.alice('/dashboards', 'POST', { definition: d }),
+        400,
+    );
+    expect(refused.problems.map((p) => p.path)).toEqual(['$.blocks.by_kind.detail.query']);
+    expect(refused.problems[0]!.message).toContain('more than 64 queries');
 });

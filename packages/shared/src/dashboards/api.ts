@@ -73,6 +73,14 @@ export const DASHBOARD_AGENT_CODES = {
      * some first. `max` names the limit.
      */
     draftLimit: 'dashboards.draft_limit',
+    /** 400: a tool's arguments don't fit (both or neither of two alternatives given). */
+    invalidArguments: 'dashboards.invalid_arguments',
+    /** 400: a patch isn't a JSON Patch (RFC 6902). */
+    invalidPatch: 'dashboards.invalid_patch',
+    /** 400: a patch's operation can't be applied; `operation` is its position. */
+    patchFailed: 'dashboards.patch_failed',
+    /** 400: an answer is too large to preview, even without rows. */
+    previewTooLarge: 'dashboards.preview_too_large',
 } as const;
 
 /**
@@ -210,6 +218,8 @@ export interface DashboardVersion {
     savedAt: number;
     savedBy: string;
     via?: DashboardVia;
+    /** Set on the version a person's publish of a draft made; its definition is the one published. */
+    event?: 'published';
 }
 export interface DashboardVersionsResponse {
     schema: typeof DASHBOARDS_SCHEMA;

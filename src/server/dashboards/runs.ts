@@ -292,19 +292,37 @@ export function detailProblems(parent: QuerySpec, detail: QuerySpec): string[] {
 }
 
 /**
- * A spec that reads the detail's table as the table's rows are grouped,
- * so its check reports a group the detail can't narrow by (a field it
- * lacks, one of another kind, a segment rule over a field it lacks).
+ * The specs that read the detail's table as the table's rows are grouped,
+ * so their check reports a group the detail can't narrow by: one over
+ * the grouped fields and the time bucket (its one measure named so that
+ * nothing it groups by can share it), and one filter per rule of each
+ * grouped segment, as narrowing reads only those.
  */
-export function detailProbe(parent: QuerySpec, detail: QuerySpec): QuerySpec {
-    return {
-        source: detail.source,
-        groupBy: parent.groupBy ?? [],
-        ...(parent.segments ? { segments: parent.segments } : {}),
-        ...(parent.time?.bucket ? { time: parent.time } : {}),
-        measures: [{ name: 'rows', op: 'count' }],
-        ...(detail.timeZone ? { timeZone: detail.timeZone } : {}),
-    };
+export function detailProbes(parent: QuerySpec, detail: QuerySpec): QuerySpec[] {
+    const zone = detail.timeZone ? { timeZone: detail.timeZone } : {};
+    const fields = (parent.groupBy ?? []).filter((g) => 'field' in g);
+    const probes: QuerySpec[] = [];
+    if (fields.length || parent.time?.bucket) {
+        const taken = new Set([...fields.map((g) => g.field), ...(timeFieldsOf(parent) ?? [])]);
+        let measure = 'probe_rows';
+        for (let n = 2; taken.has(measure); n++) {
+            measure = `probe_rows_${n}`;
+        }
+        probes.push({
+            source: detail.source,
+            groupBy: fields,
+            ...(parent.time?.bucket ? { time: parent.time } : {}),
+            measures: [{ name: measure, op: 'count' }],
+            ...zone,
+        });
+    }
+    const grouped = new Set((parent.groupBy ?? []).flatMap((g) => ('segment' in g ? [g.segment] : [])));
+    for (const segment of specSegments(parent).filter((x) => grouped.has(x.name))) {
+        for (const rule of segment.rules) {
+            probes.push({ source: detail.source, filter: rule.when, ...zone });
+        }
+    }
+    return probes;
 }
 
 /** What a set of blocks needs: those blocks, the blocks they read figures or queries from, and the checks they show. */
@@ -546,7 +564,10 @@ export class DashboardRuns {
         // A day group is a day in the table's zone: a detail reading days in another can't be narrowed to it.
         const detail = resolveBlockQuery(def as DashboardDefinition, block.detail, values, ctx);
         const zone = detail.ok ? (detail.spec.timeZone && ianaTimeZone(detail.spec.timeZone)) || 'UTC' : undefined;
-        const days = parent.result.columns.some((c) => (c.role === 'group' || c.role === 'time') && c.kind === 'date');
+        // A segment's rules may read dates as well.
+        const days = parent.result.columns.some(
+            (c) => c.role === 'segment' || ((c.role === 'group' || c.role === 'time') && c.kind === 'date'),
+        );
         if (days && zone !== undefined && zone !== parent.result.timeZone) {
             return 'no_detail';
         }

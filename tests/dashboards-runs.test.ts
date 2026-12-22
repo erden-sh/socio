@@ -10,7 +10,7 @@ import { DataError } from '@socio/foundation/dataspace/data-error';
 import { checkDashboardDefinition, type DashboardDefinition } from '@socio/shared/dashboards/definition';
 import type { SpecResult, SpecRunBody } from '@socio/shared/dataset-query/result';
 
-import { DashboardRuns, mergeResults, needed, rowConditions } from '../src/server/dashboards/runs.js';
+import { DashboardRuns, detailProbes, mergeResults, needed, rowConditions } from '../src/server/dashboards/runs.js';
 
 const ctx = { workspaceTimeZone: 'UTC' };
 const how = { fresh: false, at: 1_000 };
@@ -272,4 +272,61 @@ it('merges a window’s answer and its comparisons’ by group, totals and subto
     expect(merged.windows).toEqual(comparisons.windows);
     expect(merged.sourceRange).toEqual({ from: '2025-01-01', to: '2026-12-05' });
     expect(merged.cached).toBe(false);
+});
+
+const sizeSegment = {
+    name: 'size',
+    rules: [{ label: 'Early', when: { field: 'paid_on', op: 'lt' as const, value: '01:00' } }],
+    other: 'Late',
+};
+
+it('has no detail for a segment row when the detail reads in another zone', async () => {
+    const block = (detailZone?: string) => ({
+        name: 'by_size',
+        query: {
+            source: 'orders',
+            groupBy: [{ segment: 'size' }],
+            segments: sizeSegment,
+            measures: [{ name: 'net', op: 'sum', field: 'amount' }],
+            timeZone: 'UTC',
+        },
+        detail: { source: 'orders', groupBy: [{ field: 'id' }], ...(detailZone ? { timeZone: detailZone } : {}) },
+        label: 'size',
+    });
+    const parent = result(
+        [
+            ['size', 'segment'],
+            ['net', 'measure'],
+        ],
+        [{ size: 'Early', net: 1 }],
+    );
+    const run = async (zone?: string) => {
+        const { runs, ran } = runner(async () => parent);
+        const b = block(zone);
+        const answer = await runs.detail('ada', definition(), b as never, '["Early"]', {}, ctx, how);
+        return { answer, ran: ran.length };
+    };
+    // The segment's rules read days in the table's zone: another zone's detail would miss rows.
+    expect((await run('America/New_York')).answer).toBe('no_detail');
+    expect((await run('UTC')).answer).not.toBe('no_detail');
+});
+
+it('probes the detail with only what narrowing reads, and a measure name nothing shares', () => {
+    const base = { source: { dataset: 'ds_1', table: 'orders' } };
+    const parent = {
+        ...base,
+        groupBy: [{ field: 'rows' }, { segment: 'size' }],
+        time: { field: 'probe_rows', bucket: 'month' as const },
+        segments: [sizeSegment, { ...sizeSegment, name: 'unused', field: 'ghost' }],
+        measures: [{ name: 'total', op: 'count' as const }],
+    };
+    const probes = detailProbes(parent, base as never);
+    expect(probes).toHaveLength(2);
+    const [fields, rule] = probes;
+    expect(fields).toMatchObject({ groupBy: [{ field: 'rows' }], time: parent.time });
+    // No segments are copied, and the measure collides with neither the field nor the time field.
+    expect(fields).not.toHaveProperty('segments');
+    expect(fields!.measures!.map((m) => m.name)).toEqual(['probe_rows_2']);
+    // Only the grouped segment's rules, as filters.
+    expect(rule).toMatchObject({ filter: sizeSegment.rules[0]!.when });
 });

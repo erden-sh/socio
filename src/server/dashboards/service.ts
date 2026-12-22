@@ -51,6 +51,7 @@ import {
     blockSource,
     dashboardTimeZone,
     queryCombos,
+    SWITCH_COMBINATIONS,
     resolveBlockQuery,
     runSpecs,
     wholeWindow,
@@ -73,8 +74,13 @@ import {
 } from '../dataspace/contract.js';
 
 import { columnProblems, type QueryAnswer } from './columns.js';
-import { viaOf, type DashboardRepository, type StoredDashboard } from './domain/repositories.js';
-import { DashboardRuns, detailProbe, detailProblems } from './runs.js';
+import {
+    viaOf,
+    type DashboardRepository,
+    type StoredDashboard,
+    type StoredDashboardSummary,
+} from './domain/repositories.js';
+import { DashboardRuns, detailProbes, detailProblems } from './runs.js';
 
 /** A refused request, answered as `{ error, code, … }` with `status`. */
 export class DashboardError extends Error {
@@ -118,7 +124,7 @@ export interface DashboardsPorts {
 }
 
 /** The person a dashboard is for while it is a draft. */
-const forWhom = (d: StoredDashboard) => d.createdFor ?? d.ownerUserId;
+const forWhom = (d: StoredDashboardSummary) => d.createdFor ?? d.ownerUserId;
 
 export class Dashboards {
     private now: () => number;
@@ -137,7 +143,7 @@ export class Dashboards {
      * personal dashboards and those of Spaces the socio may use in that chat,
      * as its page tools read Spaces (step 13).
      */
-    sees(who: string | DataReader, d: StoredDashboard): boolean {
+    sees(who: string | DataReader, d: StoredDashboardSummary): boolean {
         const reader = readerOf(who);
         const userId = reader.userId;
         const space = d.spaceId;
@@ -158,7 +164,7 @@ export class Dashboards {
         );
     }
 
-    edits(who: string | DataReader, d: StoredDashboard): boolean {
+    edits(who: string | DataReader, d: StoredDashboardSummary): boolean {
         const userId = readerOf(who).userId;
         if (!this.sees(who, d)) {
             return false;
@@ -170,7 +176,7 @@ export class Dashboards {
         return space === null ? d.ownerUserId === userId : this.ports.spaces.editsSpace(userId, space);
     }
 
-    private summary(who: string | DataReader, d: StoredDashboard): DashboardSummary {
+    private summary(who: string | DataReader, d: StoredDashboardSummary): DashboardSummary {
         const canEdit = this.edits(who, d);
         return {
             id: d.id,
@@ -373,12 +379,19 @@ export class Dashboards {
      */
     private detailProblems(who: string | DataReader, def: DashboardDefinition): SpecProblem[] {
         const problems: SpecProblem[] = [];
+        // Resolved as a run resolves them: the workspace's zone is the one a query without its own reads in.
+        const ctx = { workspaceTimeZone: this.ports.workspaceTimeZone() };
         for (const [name, block] of Object.entries(def.blocks)) {
-            if (block.type !== 'table' || !block.detail || !('source' in block.query)) {
+            if (block.type !== 'table' || !block.detail) {
                 continue;
             }
-            const parentQuery = block.query as SourceQuery;
+            const at = specPath(['blocks', name, 'detail', 'query']);
+            // A table that reads another block's query runs that query (`blockSource`).
+            const parentQuery = blockSource(def, name)?.query;
             const detailQuery = block.detail.query as SourceQuery;
+            if (!parentQuery) {
+                continue;
+            }
             const bothDatasets = [parentQuery, detailQuery].every((q) => {
                 const source = Object.hasOwn(def.sources, q.source) ? def.sources[q.source] : undefined;
                 return !!source && 'dataset' in source;
@@ -386,15 +399,21 @@ export class Dashboards {
             if (!bothDatasets) {
                 continue;
             }
-            const at = specPath(['blocks', name, 'detail', 'query']);
-            const { combos } = queryCombos(def, {
+            const { combos, tooMany } = queryCombos(def, {
                 source: parentQuery.source,
                 parent: parentQuery,
                 detail: detailQuery,
             });
+            if (tooMany) {
+                problems.push({
+                    path: at,
+                    message: `The table and its detail make more than ${SWITCH_COMBINATIONS} queries together through their parameters, so the detail can't be checked; use fewer.`,
+                });
+                continue;
+            }
             for (const values of combos) {
-                const parent = resolveBlockQuery(def, parentQuery, values, undefined);
-                const detail = resolveBlockQuery(def, detailQuery, values, undefined);
+                const parent = resolveBlockQuery(def, parentQuery, values, ctx);
+                const detail = resolveBlockQuery(def, detailQuery, values, ctx);
                 // Their own problems are reported with their queries.
                 if (!parent.ok || !detail.ok) {
                     continue;
@@ -405,12 +424,13 @@ export class Dashboards {
                     continue;
                 }
                 try {
-                    const checked = this.ports.specs.validate(who, { spec: detailProbe(parent.spec, detail.spec) });
-                    for (const p of checked.problems) {
-                        problems.push({
-                            path: at,
-                            message: `The detail can't be narrowed to a row of the table: ${p.message}`,
-                        });
+                    for (const spec of detailProbes(parent.spec, detail.spec)) {
+                        for (const p of this.ports.specs.validate(who, { spec }).problems) {
+                            problems.push({
+                                path: at,
+                                message: `The detail can't be narrowed to a row of the table: ${p.message}`,
+                            });
+                        }
                     }
                 } catch (error) {
                     // A source they can't read is reported with its query.
@@ -548,8 +568,26 @@ export class Dashboards {
     /** `POST /dashboards/:id/publish`: the person it is for makes a draft visible to the Space. */
     async publish(userId: string, id: string): Promise<DashboardResponse> {
         const d = await this.editable(userId, id);
-        if (d.status === 'draft' && !(await this.ports.repo.publish(id, userId, this.now()))) {
-            throw notFound();
+        if (d.status === 'draft') {
+            // The same checks as a save, for this person now: a source may have changed since the draft was made.
+            const problems = this.problems(userId, d.definition);
+            if (problems.length) {
+                throw invalid(problems);
+            }
+            if (!(await this.ports.repo.publish(id, userId, this.now(), d.version))) {
+                const now = await this.ports.repo.get(id);
+                if (!now || !this.sees(userId, now)) {
+                    throw notFound();
+                }
+                if (now.status === 'draft') {
+                    throw new DashboardError(
+                        'Someone saved this dashboard since you opened it. Check it, then publish again.',
+                        409,
+                        DASHBOARD_ROUTE_CODES.conflict,
+                        { current: (await this.read(userId, id)).answer.dashboard },
+                    );
+                }
+            }
         }
         return (await this.read(userId, id)).answer;
     }
