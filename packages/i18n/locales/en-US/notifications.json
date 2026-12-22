@@ -5,7 +5,149 @@
         "body": "Open $t(common:product) to see why."
     },
     "app": {
-        "from": "$t(common:product)"
+        "from": "$t(common:product)",
+        "then": "{{first}} {{next}}",
+        "device": {
+            "title": "New device signed in",
+            "message": "The $t(common:product) app on {{device}} signed in to your account. If this wasn't you, sign that device out in Settings."
+        },
+        "owner": {
+            "title": "New workspace owner",
+            "transferred": "{{from}} made {{to}} the workspace owner. {{from}} stays an admin.",
+            "transferredUnknown": "The previous owner made {{to}} the workspace owner. They stay an admin.",
+            "made": "{{to}} is now the workspace owner.",
+            "replaced": "{{to}} is now the workspace owner: {{from}} is no longer an active admin."
+        },
+        "access": {
+            "changed": {
+                "title": "Access policy changed",
+                "message": "{{person}} changed sign-in: {{summary}}.",
+                "noChange": "no change in force",
+                "sessions_one": "{{count}} session ended.",
+                "sessions_other": "{{count}} sessions ended.",
+                "codeRuns_one": "{{count}} code run stopped.",
+                "codeRuns_other": "{{count}} code runs stopped."
+            },
+            "locked": {
+                "title": "Access policy: confirmations failing",
+                "message": "Changes to sign-in were confirmed wrongly several times in a row as {{person}}. Confirming is locked for 15 minutes. If that wasn't them, sign them out everywhere (People)."
+            }
+        },
+        "miniApp": {
+            "repair": {
+                "title": "The mini app “{{app}}” needs attention",
+                "message_one": "$t(common:product) tried to repair it {{count}} time and gave up: {{error}}. Its data is kept. Its owner can press Start on the Apps page, or its socio can fix and update it.",
+                "message_other": "$t(common:product) tried to repair it {{count}} times and gave up: {{error}}. Its data is kept. Its owner can press Start on the Apps page, or its socio can fix and update it.",
+                "unknownError": "it kept failing"
+            }
+        },
+        "update": {
+            "days_one": "{{count}} day",
+            "days_other": "{{count}} days",
+            "available": {
+                "title": "$t(common:product) {{release}} is available",
+                "message": "This server runs {{version}}. Read its notes and Upgrading steps on the Platform page before updating."
+            },
+            "security": {
+                "title": "$t(common:product) {{release}} is a security update",
+                "message_one": "This server runs {{version}}, and {{releases, list(type: unit)}} is a security release. Read the notes and Upgrading steps on the Platform page and update.",
+                "message_other": "This server runs {{version}}, and {{releases, list(type: unit)}} are security releases. Read the notes and Upgrading steps on the Platform page and update."
+            },
+            "behind": {
+                "title": "$t(common:product) is {{days}} behind {{newest}}",
+                "message": "This server runs {{version}}, released {{days}} before {{newest}} (the warning comes after {{window}}). Read the notes and Upgrading steps on the Platform page and update."
+            }
+        },
+        "secrets": {
+            "flag": {
+                "title_one": "Secrets: unusual reads",
+                "title_other": "Secrets: {{count}} unusual reads",
+                "message": "{{explanation}} See Settings → Secrets.",
+                "messageMore_one": "{{explanation}} (and {{count}} more) See Settings → Secrets.",
+                "messageMore_other": "{{explanation}} (and {{count}} more) See Settings → Secrets."
+            }
+        },
+        "cloud": {
+            "revoked": {
+                "title": "Cloud connection revoked",
+                "message": "The cloud services no longer accept this server’s key, so the server has stopped calling them. What depends on them is off until the server is enrolled again."
+            }
+        },
+        "backup": {
+            "drill": {
+                "title": "Restore drill failed",
+                "message": "{{error}} See Service setup.",
+                "unknown": "A restore from the continuous copy failed."
+            },
+            "copy": {
+                "upToDate": "The database’s continuous copy is up to date.",
+                "upToDateLog": "The database’s continuous copy is up to date and the write-ahead log is {{size, number}} MB.",
+                "behind": "The database’s continuous copy is {{lag}} behind the newest write.",
+                "behindLog": "The database’s continuous copy is {{lag}} behind the newest write and the write-ahead log is {{size, number}} MB.",
+                "minutes_one": "{{count}} minute",
+                "minutes_other": "{{count}} minutes",
+                "hours_one": "{{count}} hour",
+                "hours_other": "{{count}} hours",
+                "recovered": {
+                    "title": "Continuous copy recovered",
+                    "message": "{{facts}} Replication is keeping up again."
+                },
+                "critical": {
+                    "title": "Continuous copy critical",
+                    "reminder": "Continuous copy still critical",
+                    "message": "{{facts}} New writes are not being copied, and the log keeps growing until Litestream checkpoints it. Check that the litestream service is running; see Operations → Health."
+                },
+                "behindTitle": "Continuous copy falling behind",
+                "improving": "Continuous copy improving",
+                "warning": "{{facts}} Check that the litestream service is running; see Operations → Health.",
+                "checkpointed": {
+                    "title": "Write-ahead log checkpointed",
+                    "message": "Litestream has been behind for a long time and the write-ahead log passed its critical size, so the app checkpointed it: new writes reuse the log instead of growing it. No data is lost; when Litestream is back it starts from a fresh snapshot, so points in time during the outage can’t be restored."
+                },
+                "incomplete": {
+                    "title": "Write-ahead log checkpoint incomplete",
+                    "message": "Litestream has been behind for a long time and the write-ahead log passed its critical size. The app’s checkpoint copied {{done, number}} of {{total, number}} pages: a reader still holds the rest, so the log can keep growing. It tries again every 10 minutes; restart the litestream service or free disk space."
+                }
+            },
+            "plugin": {
+                "gap": {
+                    "title": "Not backed up: {{plugin}}",
+                    "reminder": "Still not backed up: {{plugin}}",
+                    "message": "{{plugin}} keeps data on its own storage ({{volumes, list(type: unit)}}), and the installed version doesn’t declare backups, so the workspace’s backups don’t include it. It keeps running. Ask whoever maintains the plugin catalog to add service.backup, then apply the plugin’s Update; a later release refuses to install or update it without one."
+                },
+                "lastGood": "Its last good backup is from {{when}} UTC.",
+                "noGood": "It has no good backup yet.",
+                "failing": {
+                    "title": "Plugin backup failed: {{plugin}}",
+                    "message": "The workspace couldn’t back up {{plugin}}: {{error}} {{last}} The workspace’s own backup is not affected, and it tries again with the next backup.",
+                    "unknown": "unknown reason"
+                },
+                "stale": {
+                    "title": "Plugin backup out of date: {{plugin}}",
+                    "message": "{{plugin}} hasn’t been backed up for more than two backup intervals. {{last}}"
+                },
+                "recovered": {
+                    "title": "Plugin backup working again: {{plugin}}",
+                    "message": "{{plugin}} was backed up again."
+                }
+            }
+        },
+        "issues": {
+            "matched": {
+                "title": "Watched issues matched",
+                "message": "All watched issues reached {{status}}: {{issues, list(type: unit)}}."
+            },
+            "status": {
+                "triage": "triage",
+                "open": "open",
+                "ready": "ready",
+                "in_progress": "in progress",
+                "in_review": "in review",
+                "blocked": "blocked",
+                "done": "done",
+                "wont_fix": "won’t fix"
+            }
+        }
     },
     "test": {
         "title": "Test notification",

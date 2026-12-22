@@ -55,6 +55,7 @@ import {
 } from './contract.js';
 import {
     COPY_ALERT_PATH,
+    checkpointNotice,
     COPY_CHECKPOINT_EVERY_MS,
     CopyAlerts,
     passiveCheckpoint,
@@ -554,7 +555,7 @@ export interface BackupServiceOptions extends Omit<BackupRun, 'now'> {
      * its weekly reminder, and its snapshots failing, out of date or
      * working again. Rejects when it reached no admin.
      */
-    onPluginGap?: (notice: Pick<PluginGapNotice, 'id' | 'title' | 'message' | 'path'>) => unknown;
+    onPluginGap?: (notice: Pick<PluginGapNotice, 'id' | 'title' | 'message' | 'words' | 'path'>) => unknown;
     /**
      * Snapshots of the plugins that declare backups (CB-458, step 5): the
      * installs, their tasks and host calls, and the per-plugin size cap in
@@ -1350,16 +1351,7 @@ export class BackupService implements BackupsShape {
                         level: 'critical',
                         previous: 'critical',
                         reminder: false,
-                        ...(outcome === 'complete'
-                            ? {
-                                  title: 'Write-ahead log checkpointed',
-                                  message:
-                                      'Litestream has been behind for a long time and the write-ahead log passed its critical size, so the app checkpointed it: new writes reuse the log instead of growing it. No data is lost; when Litestream is back it starts from a fresh snapshot, so points in time during the outage can’t be restored.',
-                              }
-                            : {
-                                  title: 'Write-ahead log checkpoint incomplete',
-                                  message: `Litestream has been behind for a long time and the write-ahead log passed its critical size. The app’s checkpoint copied ${result.checkpointed} of ${result.log} pages: a reader still holds the rest, so the log can keep growing. It tries again every 10 minutes; restart the litestream service or free disk space.`,
-                              }),
+                        ...checkpointNotice(result, outcome === 'complete'),
                         path: COPY_ALERT_PATH,
                     }),
                 ).catch(() => undefined);

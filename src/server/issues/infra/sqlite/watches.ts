@@ -127,6 +127,7 @@ export class SqliteIssueWatches extends SqliteRepository implements IssueWatchRe
                 userId: outbox.userId,
                 title: outbox.title,
                 message: outbox.message,
+                words: outbox.words,
                 path: outbox.path,
                 createdAt: outbox.createdAt,
                 claimedAt: outbox.claimedAt,

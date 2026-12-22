@@ -39,6 +39,7 @@ import type {
     IssueTitle,
     TriageProposal,
 } from '@socio/shared/issues/issue-types';
+import type { AppNoticeWords } from '@socio/shared/notifications';
 import type { AutoTriageSettings } from '@socio/shared/types';
 
 // ── Plain types and constants ─────────────────────────────────────────────
@@ -716,6 +717,7 @@ export interface DeliveriesShape {
         trigger: string;
         title: string;
         message: string;
+        words?: AppNoticeWords;
         path: string;
     }) => Promise<void>;
 }
