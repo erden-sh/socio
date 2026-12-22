@@ -27,8 +27,12 @@ export interface ModuleAccessContext {
     homeDot: Dot;
 }
 
-/** The namespaces of the modules' own words: `modules` (root) and `modules.details`. */
-export type ModuleNamespaces = ['modules', 'modules.details'];
+/**
+ * The namespaces of the modules' own words: `modules` (root) and
+ * `modules.details`; and `spaces.nav`, the sidebar's, inlined on every page
+ * like `modules`, for the name of a page with no title in the palette.
+ */
+export type ModuleNamespaces = ['modules', 'modules.details', 'spaces.nav'];
 
 /** The `t` modules put their words in with (`ModuleContext.t`). */
 export type ModuleT = TFunction<ModuleNamespaces>;

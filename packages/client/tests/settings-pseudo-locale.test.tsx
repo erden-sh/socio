@@ -412,8 +412,11 @@ const ANSWERS: Record<string, unknown> = {
     } satisfies McpConnectionsState,
     '/api/notifications/channels': {
         channels: [
-            { id: 'push', label: 'Alpha', enabled: true, content: 'message', targets: [] },
-            { id: 'telegram', label: 'Beta', enabled: false, content: 'private', targets: [] },
+            // The server's English names: the page shows its own words for the channels it knows,
+            // and the server's name (a fixture word here) only for one it doesn't.
+            { id: 'push', label: 'Push notifications', enabled: true, content: 'message', targets: [] },
+            { id: 'telegram', label: 'Telegram', enabled: false, content: 'private', targets: [] },
+            { id: 'pager', label: 'Gamma', enabled: false, content: 'private', targets: [] },
         ],
         pushKey: 'BAECAwQ',
     } satisfies ChannelsAnswer,

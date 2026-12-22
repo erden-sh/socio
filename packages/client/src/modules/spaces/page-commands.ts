@@ -16,19 +16,29 @@ export function notePageUse(spaceId: string, pageId: string) {
     void api(`/spaces/${spaceId}/pages/${pageId}/used`, 'POST').catch(() => {});
 }
 
+/**
+ * A page entry's words, in the reader's language: `keywords`, what finds a
+ * page besides its title (`searchWords`: "page" and its translation), and
+ * `untitled`, the name of a page with no title (`spaces.nav:untitled-page`).
+ */
+export interface PageWords {
+    keywords: readonly string[];
+    untitled: string;
+}
+
 /** One page entry of the palette; opening it counts as a use. */
 function pageCommand(
     space: Space,
     page: Pick<PageTitle, 'id' | 'title' | 'freshness'>,
-    keywords: readonly string[],
+    words: PageWords,
     extra: Partial<PaletteCommand> = {},
 ): PaletteCommand {
     return {
         id: `page:${page.id}`,
-        label: page.title || 'Untitled page',
+        label: page.title || words.untitled,
         group: 'Pages',
         hint: space.name,
-        keywords,
+        keywords: words.keywords,
         icon: FileText,
         searchOnly: true,
         note: freshnessLabel(page.freshness),
@@ -45,11 +55,10 @@ function pageCommand(
  * Space's pages in the order the server lists them. Pages of a Space the
  * sidebar doesn't show (yet, or any more) are left out.
  */
-/** `keywords`: what finds a page besides its title (`searchWords`: "page" and its translation). */
 export function pageCommands(
     spaces: readonly Space[],
     pages: readonly PageTitle[],
-    keywords: readonly string[],
+    words: PageWords,
 ): PaletteCommand[] {
     const bySpace = new Map<string, PageTitle[]>();
     for (const page of pages) {
@@ -57,7 +66,7 @@ export function pageCommands(
         list.push(page);
         bySpace.set(page.spaceId, list);
     }
-    return spaces.flatMap((space) => (bySpace.get(space.id) ?? []).map((page) => pageCommand(space, page, keywords)));
+    return spaces.flatMap((space) => (bySpace.get(space.id) ?? []).map((page) => pageCommand(space, page, words)));
 }
 
 /**
@@ -67,14 +76,14 @@ export function pageCommands(
 export function pageHitCommands(
     spaces: readonly Space[],
     answer: PageSearchResult,
-    keywords: readonly string[],
+    words: PageWords,
 ): PaletteSearchAnswer {
     const byId = new Map(spaces.map((space) => [space.id, space]));
     return {
         corrected: answer.corrected,
         commands: answer.results.flatMap((hit) => {
             const space = byId.get(hit.spaceId);
-            return space ? [pageCommand(space, hit, keywords, { detail: hit.snippet })] : [];
+            return space ? [pageCommand(space, hit, words, { detail: hit.snippet })] : [];
         }),
     };
 }
