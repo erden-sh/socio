@@ -75,6 +75,8 @@ import { AttachMenu, AttachmentTray, useTray } from './attachments';
 import { Composer, useDraft } from './chat-composer';
 import { ReplyMarkdown } from './chat-markdown';
 import { AdminFields } from './issue-admin';
+import { AdminNotice, DeleteIssueButton, FileDeleteButton, DecideButtons } from './issue-admin-actions';
+import { type IssueAdmin, useIssueAdmin } from './issue-admin-flow';
 import { ComponentChip, ComponentChipList } from './issue-components';
 import { StatusBanners, useRememberScreen } from './shell-parts';
 
@@ -90,7 +92,10 @@ import { StatusBanners, useRememberScreen } from './shell-parts';
 // the web's order (`ISSUE_SECTIONS`). Votes, comments and (a member's own issue in triage) the
 // title and description go through the outbox, so they work offline; what
 // the server refused shows in place with Keep mine and Keep theirs, or Retry,
-// Copy and Discard. Admins edit the fields (issue-admin.tsx).
+// Copy and Discard. Admins edit the fields (issue-admin.tsx), apply or ignore
+// the triage proposal and delete the issue, and admins and a file's uploader
+// delete the file, each online only after the web's checks (issue-admin-flow.tsx);
+// a delete asks first in a native sheet.
 
 /** The list's poll (15 s while shown) is what tells the detail it changed (`followIssueList`). */
 const SYNCED = [ISSUES];
@@ -165,6 +170,7 @@ function Detail({ issueKey: key }: { issueKey: string }) {
     useFirstFrameWithData('Issue', view.state === 'ready');
     // The system's bar (CB-420): the issue's key as its inline title, the system's Back.
     useNativeBar({ title: view.label });
+    const admin = useIssueAdmin({ issueKey: key, number: item.value?.issue.number ?? null, label: view.label });
 
     if (view.state === 'gone') {
         return <Missing label={view.label} headline={ISSUE_GONE} line={ISSUE_GONE_LINE} />;
@@ -204,14 +210,20 @@ function Detail({ issueKey: key }: { issueKey: string }) {
                                 return <Description key={section} view={view} issueKey={key} />;
                             case 'files':
                                 return (
-                                    <IssueAttachments key={section} view={view} issueKey={key} detail={item.value} />
+                                    <IssueAttachments
+                                        key={section}
+                                        view={view}
+                                        issueKey={key}
+                                        detail={item.value}
+                                        admin={admin}
+                                    />
                                 );
                             case 'comments':
-                                return <Comments key={section} view={view} issueKey={key} />;
+                                return <Comments key={section} view={view} issueKey={key} admin={admin} />;
                             case 'history':
                                 return <History key={section} view={view} />;
                             case 'triage':
-                                return <Triage key={section} view={view} />;
+                                return <Triage key={section} view={view} admin={admin} />;
                             case 'fields':
                                 return view.admin === null ? (
                                     <Fields key={section} view={view} />
@@ -235,6 +247,12 @@ function Detail({ issueKey: key }: { issueKey: string }) {
                                 );
                         }
                     })}
+                    {view.canDelete ? (
+                        <View className="gap-2">
+                            <DeleteIssueButton busy={admin.busy} onPress={admin.askDeleteIssue} />
+                            <AdminNotice line={noticeAt(admin, 'delete')} testID="issue-delete-notice" />
+                        </View>
+                    ) : null}
                 </ScrollView>
                 <CommentBox issueKey={key} detail={item.value} />
             </GroupedRoot>
@@ -252,6 +270,10 @@ function openIssue(scope: Scope, navigation: Navigation, key: string) {
 }
 
 const failed = (what: string) => (error: unknown) => console.warn(`[issue] ${what}`, error);
+
+/** The admin notice when it belongs at `place`. */
+const noticeAt = (admin: IssueAdmin, place: 'triage' | 'files' | 'delete') =>
+    admin.notice?.place === place ? admin.notice.line : null;
 
 /** A value the server would refuse shows under its field (its own words); anything else is logged. */
 const refused =
@@ -582,8 +604,11 @@ function Description({ view, issueKey: key }: { view: IssueDetailView; issueKey:
 /** A side of a picture tile. */
 const PICTURE = 96;
 
-/** Files: pictures open the viewer (the image cache), other files their page in Media (CB-558); a file still waiting says so. */
-function Files({ files, testID }: { files: readonly DetailFile[]; testID: string }) {
+/**
+ * Files: pictures open the viewer (the image cache), other files their page in Media (CB-558); a file still
+ * waiting says so. One the person may delete (`canDelete`) has its trash button, as on the web.
+ */
+function Files({ files, testID, admin }: { files: readonly DetailFile[]; testID: string; admin: IssueAdmin }) {
     const navigation = useNavigation();
     if (files.length === 0) {
         return null;
@@ -598,6 +623,7 @@ function Files({ files, testID }: { files: readonly DetailFile[]; testID: string
                     <Picture
                         key={file.id}
                         file={file}
+                        admin={admin}
                         onOpen={() =>
                             navigation.navigate('AttachmentViewer', {
                                 images: pictures,
@@ -609,32 +635,41 @@ function Files({ files, testID }: { files: readonly DetailFile[]; testID: string
                         }
                     />
                 ) : (
-                    <Pressable
-                        key={file.id}
-                        testID={`issue-file-${file.id}`}
-                        accessibilityRole="button"
-                        accessibilityLabel={file.accessibilityLabel}
-                        accessibilityHint={file.pending === null ? 'Opens the file' : undefined}
-                        disabled={file.pending !== null}
-                        onPress={() =>
-                            navigation.dispatch(
-                                mediaFileAction({ issueFile: file.id, name: file.name, mediaType: file.mediaType }),
-                            )
-                        }
-                        className="min-h-11 max-w-full flex-row items-center gap-2 rounded-2xl border border-border bg-card p-2 active:bg-accent"
-                    >
-                        <AppSymbol name="file" size={16} color="muted-foreground" />
-                        <View className="shrink">
-                            <Text weight="medium" numberOfLines={1}>
-                                {file.name}
-                            </Text>
-                            {file.pending === null ? null : (
-                                <Text variant="footnote" tone="muted">
-                                    {file.pending}
+                    <View key={file.id} className="max-w-full flex-row items-center gap-1">
+                        <Pressable
+                            testID={`issue-file-${file.id}`}
+                            accessibilityRole="button"
+                            accessibilityLabel={file.accessibilityLabel}
+                            accessibilityHint={file.pending === null ? 'Opens the file' : undefined}
+                            disabled={file.pending !== null}
+                            onPress={() =>
+                                navigation.dispatch(
+                                    mediaFileAction({ issueFile: file.id, name: file.name, mediaType: file.mediaType }),
+                                )
+                            }
+                            className="min-h-11 max-w-full flex-row items-center gap-2 rounded-2xl border border-border bg-card p-2 active:bg-accent"
+                        >
+                            <AppSymbol name="file" size={16} color="muted-foreground" />
+                            <View className="shrink">
+                                <Text weight="medium" numberOfLines={1}>
+                                    {file.name}
                                 </Text>
-                            )}
-                        </View>
-                    </Pressable>
+                                {file.pending === null ? null : (
+                                    <Text variant="footnote" tone="muted">
+                                        {file.pending}
+                                    </Text>
+                                )}
+                            </View>
+                        </Pressable>
+                        {file.canDelete ? (
+                            <FileDeleteButton
+                                id={file.id}
+                                name={file.name}
+                                disabled={admin.busy}
+                                onPress={() => admin.askDeleteFile(file)}
+                            />
+                        ) : null}
+                    </View>
                 ),
             )}
         </View>
@@ -650,8 +685,13 @@ function Files({ files, testID }: { files: readonly DetailFile[]; testID: string
  * post to the web's `POST /api/issues/:n/attachments` with no comment. A file
  * that couldn't be queued stays in the section's tray to remove or retry.
  */
-function IssueAttachments(props: { view: IssueDetailView; issueKey: string; detail: IssueDetail | null }) {
-    const { view, issueKey: key, detail } = props;
+function IssueAttachments(props: {
+    view: IssueDetailView;
+    issueKey: string;
+    detail: IssueDetail | null;
+    admin: IssueAdmin;
+}) {
+    const { view, issueKey: key, detail, admin } = props;
     const scope = useWorkspaceScope();
     const say = useSay();
     const [menu, setMenu] = useState(false);
@@ -713,35 +753,49 @@ function IssueAttachments(props: { view: IssueDetailView; issueKey: string; deta
                     {NO_FILES}
                 </Text>
             ) : (
-                <Files files={view.files} testID="issue-files" />
+                <Files files={view.files} testID="issue-files" admin={admin} />
             )}
+            <AdminNotice line={noticeAt(admin, 'files')} testID="issue-files-notice" />
         </View>
     );
 }
 
-function Picture({ file, onOpen }: { file: DetailFile; onOpen: () => void }) {
+function Picture({ file, onOpen, admin }: { file: DetailFile; onOpen: () => void; admin: IssueAdmin }) {
     const picture = useAttachmentPicture(file.id, null, 'issue');
     const muted = theme[useScheme()].tones.slate;
     return (
-        <Pressable
-            testID={`issue-picture-${file.id}`}
-            accessibilityRole="imagebutton"
-            accessibilityLabel={`View ${file.name}`}
-            onPress={onOpen}
-            disabled={picture.state !== 'ready'}
-        >
-            {picture.state === 'ready' ? (
-                <SquircleImage size={PICTURE} source={{ uri: picture.uri }} />
-            ) : (
-                <Squircle size={PICTURE} color={muted.tint}>
-                    <AppSymbol
-                        name={picture.state === 'loading' ? 'image' : 'image-off'}
-                        size={24}
-                        color="muted-foreground"
+        <View>
+            <Pressable
+                testID={`issue-picture-${file.id}`}
+                accessibilityRole="imagebutton"
+                accessibilityLabel={`View ${file.name}`}
+                onPress={onOpen}
+                disabled={picture.state !== 'ready'}
+            >
+                {picture.state === 'ready' ? (
+                    <SquircleImage size={PICTURE} source={{ uri: picture.uri }} />
+                ) : (
+                    <Squircle size={PICTURE} color={muted.tint}>
+                        <AppSymbol
+                            name={picture.state === 'loading' ? 'image' : 'image-off'}
+                            size={24}
+                            color="muted-foreground"
+                        />
+                    </Squircle>
+                )}
+            </Pressable>
+            {file.canDelete ? (
+                // The web's trash button over the tile's corner.
+                <View className="absolute top-1 right-1">
+                    <FileDeleteButton
+                        id={file.id}
+                        name={file.name}
+                        disabled={admin.busy}
+                        onPress={() => admin.askDeleteFile(file)}
                     />
-                </Squircle>
-            )}
-        </Pressable>
+                </View>
+            ) : null}
+        </View>
     );
 }
 
@@ -775,11 +829,11 @@ function Fields({ view }: { view: IssueDetailView }) {
 }
 
 /**
- * The automatic triage proposal (the web's IssueTriage), read-only: the proposed kind, area,
- * priority and labels, the suggested components (CB-442) the reader may see, the model's line,
- * then who decided, or what happens next. Admins apply or ignore it on the web for now.
+ * The automatic triage proposal (the web's IssueTriage): the proposed kind, area, priority and
+ * labels, the suggested components (CB-442) the reader may see, the model's line, then who
+ * decided, Apply and Ignore for an admin while it waits, or what happens next.
  */
-function Triage({ view }: { view: IssueDetailView }) {
+function Triage({ view, admin }: { view: IssueDetailView; admin: IssueAdmin }) {
     const triage = view.triage;
     if (triage === null) {
         return null;
@@ -812,6 +866,16 @@ function Triage({ view }: { view: IssueDetailView }) {
                     </Text>
                 )}
             </View>
+            {triage.canDecide ? (
+                <View className="px-3 pb-3">
+                    <DecideButtons busy={admin.busy} onDecide={admin.decide} />
+                </View>
+            ) : null}
+            {noticeAt(admin, 'triage') === null ? null : (
+                <View className="px-3 pb-3">
+                    <AdminNotice line={noticeAt(admin, 'triage')} testID="issue-triage-notice" />
+                </View>
+            )}
         </GroupedCard>
     );
 }
@@ -848,7 +912,7 @@ function Links({ view, onOpen }: { view: IssueDetailView; onOpen: (key: string) 
     );
 }
 
-function Comments({ view, issueKey: key }: { view: IssueDetailView; issueKey: string }) {
+function Comments({ view, issueKey: key, admin }: { view: IssueDetailView; issueKey: string; admin: IssueAdmin }) {
     return (
         <View className="gap-2" testID="issue-comments">
             <SectionTitle>{`Comments (${view.comments.length})`}</SectionTitle>
@@ -857,13 +921,23 @@ function Comments({ view, issueKey: key }: { view: IssueDetailView; issueKey: st
                     {NO_COMMENTS}
                 </Text>
             ) : (
-                view.comments.map((comment) => <CommentView key={comment.id} comment={comment} issueKey={key} />)
+                view.comments.map((comment) => (
+                    <CommentView key={comment.id} comment={comment} issueKey={key} admin={admin} />
+                ))
             )}
         </View>
     );
 }
 
-function CommentView({ comment, issueKey: key }: { comment: DetailComment; issueKey: string }) {
+function CommentView({
+    comment,
+    issueKey: key,
+    admin,
+}: {
+    comment: DetailComment;
+    issueKey: string;
+    admin: IssueAdmin;
+}) {
     const { outbox } = useWorkspaceScope();
     const [text, setText] = useState<string | null>(null);
     const [error, setError] = useState<string | undefined>();
@@ -921,7 +995,7 @@ function CommentView({ comment, issueKey: key }: { comment: DetailComment; issue
                     <EditButtons onCancel={() => setText(null)} onSave={save} testID="issue-comment" />
                 </View>
             )}
-            <Files files={comment.files} testID={`issue-comment-files-${comment.id}`} />
+            <Files files={comment.files} testID={`issue-comment-files-${comment.id}`} admin={admin} />
             <Pending words={comment.pending} />
             {text === null && (comment.canEdit || comment.canDelete) ? (
                 <View className="-mr-3 -mb-3 flex-row justify-end">
