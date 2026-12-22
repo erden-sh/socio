@@ -32,6 +32,7 @@ import { TableView } from '../src/modules/dataspace/views/TableView';
 import { viewerTimeZone } from '../src/modules/dataspace/views/ViewTable';
 import { forgetSessionMemory } from '../src/shell/auth-channel';
 import { CurrentUser } from '../src/shell/current-user';
+import { setOwner } from '../src/shell/owner';
 
 vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), info: vi.fn() }) }));
 
@@ -178,6 +179,7 @@ function stubRoutes(patch: { list?: Partial<ViewListResponse>; rows?: ViewRow[];
 }
 
 beforeEach(() => {
+    setOwner(undefined);
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
     host = document.createElement('div');
     document.body.append(host);
@@ -1361,10 +1363,14 @@ it('exports again after the table is reopened on what the server holds, once a d
 describe('a draft the server never got', () => {
     const ada = { id: 'u-ada' } as User;
     const bob = { id: 'u-bob' } as User;
+    // As the shell does: it tells who is signed in before the pages render.
     const asPerson = (person: User) => (
-        <CurrentUser.Provider value={person}>
-            <TableView datasetId="d1" table="deals" />
-        </CurrentUser.Provider>
+        setOwner(person.id),
+        (
+            <CurrentUser.Provider value={person}>
+                <TableView datasetId="d1" table="deals" />
+            </CurrentUser.Provider>
+        )
     );
     const DRAFT = `${ROWS}/views/v1/draft`;
     const puts = () => calls.filter((c) => c.method === 'PUT' && c.path === DRAFT);
@@ -1586,6 +1592,37 @@ describe('a draft the server never got', () => {
             await settle();
             await settle();
             expect(viewPuts()).toHaveLength(0);
+        });
+    });
+
+    describe('an account replaced while the table is not shown', () => {
+        it('never sends a save queued behind a write as the new person', async () => {
+            await failedChange(ada);
+            await reopen(ada, 2);
+            await until(() => !!bar(), 'restored');
+            let release = () => {};
+            held[`PUT ${DRAFT}`] = new Promise((resolve) => (release = resolve));
+            click(button('Try again', host)!);
+            await until(() => puts().length === 2, 'the retry');
+            click(button('Save for everyone', host)!);
+            render(<></>);
+            setOwner(bob.id);
+            delete held[`PUT ${DRAFT}`];
+            release();
+            await settle();
+            await settle();
+            expect(viewPuts()).toHaveLength(0);
+        });
+
+        it('never flushes a waiting edit of the last person when the table goes away', async () => {
+            await failedChange(ada);
+            await reopen(ada, 2);
+            await until(() => !!bar(), 'restored');
+            await move('down');
+            setOwner(bob.id);
+            render(<></>);
+            await act(() => new Promise((resolve) => setTimeout(resolve, 600)));
+            expect(puts()).toHaveLength(1);
         });
     });
 

@@ -1,15 +1,5 @@
 import { ArrowUpDown, Columns3, Download, Filter, LayoutGrid, Layers, Plus } from 'lucide-react';
-import {
-    useCallback,
-    useContext,
-    useEffect,
-    useLayoutEffect,
-    useMemo,
-    useRef,
-    useState,
-    type FormEvent,
-    type ReactNode,
-} from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { toast } from 'sonner';
 
 import { useTranslation } from '@socio/i18n/react';
@@ -43,6 +33,7 @@ import { ApiError, UNREADABLE_RESPONSE } from '../../../lib/api';
 import { postWrite } from '../../../lib/change-channel';
 import { forgetOnSignOut } from '../../../shell/auth-channel';
 import { CurrentUser } from '../../../shell/current-user';
+import { isOwner, onOwnerChange, ownerEpoch } from '../../../shell/owner';
 import { fieldClass } from '../format';
 
 import { BoardView, useColumnLabel } from './BoardView';
@@ -122,37 +113,28 @@ const newKeptId = () =>
     `${Date.now().toString(36)}-${(++keptCount).toString(36)}-${Math.random().toString(36).slice(2)}`;
 
 /**
- * Each signed-in session: a write queued in one is never sent in the next (another
- * person may have signed in, with their own cookie), even one chained behind a write
- * that stalled. The shell forgets the queue on sign-out.
+ * A write queued for one person is never sent for the next (another may have signed in, or
+ * the shell replaced the account, with their own cookie), even one chained behind a write
+ * that stalled: whose it is, is the shell's `owner`, which holds whether a page is mounted
+ * or not. When it changes, every queue is forgotten; the kept drafts are keyed by person and
+ * forgotten only at sign-out.
  */
-let session = 0;
-/** Forgets every write waiting or out: none is sent, and no answer to one changes anything. */
-function endSession() {
-    session++;
+const session = ownerEpoch;
+onOwnerChange(() => {
     viewWrites.clear();
     draftSeqs.clear();
     draftsUnsaved.clear();
-}
-forgetOnSignOut(() => {
-    endSession();
-    keptDrafts.clear();
 });
-/**
- * The person the views here act for. The shell can replace the account without a sign-out:
- * when it does, work begun for the last person ends before anything can send it (it is
- * set in a layout effect, which runs before an effect's cleanup flushes a waiting edit).
- */
-let actingFor: string | undefined;
+forgetOnSignOut(() => keptDrafts.clear());
 
 /** A write dropped because the session it was queued in has ended. */
 class SessionEnded extends Error {}
 const ended = (error: unknown) => error instanceof SessionEnded;
 
 function queueWrite<T>(key: string, work: () => Promise<T>): Promise<T> {
-    const queuedIn = session;
+    const queuedIn = session();
     const run = (viewWrites.get(key) ?? Promise.resolve()).then(() => {
-        if (queuedIn !== session) {
+        if (queuedIn !== session()) {
             throw new SessionEnded();
         }
         return work();
@@ -352,14 +334,6 @@ export const TableView = onDemand(
         const { t } = useTranslation(['dataspace.views']);
         const message = useErrorText(['dataspace', 'common']);
         const personId = useContext(CurrentUser)?.id;
-        useLayoutEffect(() => {
-            if (actingFor !== personId) {
-                if (actingFor !== undefined) {
-                    endSession();
-                }
-                actingFor = personId;
-            }
-        }, [personId]);
         const latest = useRef({ t, message });
         latest.current = { t, message };
         const routes = useMemo(() => viewRoutes(datasetId, table), [datasetId, table]);
@@ -493,7 +467,7 @@ export const TableView = onDemand(
          * change, the view is read again.
          */
         const consume = (id: string, sentId: string | undefined, gen: number, epoch: number) => {
-            if (gen !== session || keptIdOf(id) !== sentId) {
+            if (gen !== session() || keptIdOf(id) !== sentId) {
                 return;
             }
             const key = keptKey(id);
@@ -847,11 +821,14 @@ export const TableView = onDemand(
             const key = keyOf(id);
             const seq = bumpDraft(key);
             const epoch = opened.current;
-            const gen = session;
+            if (!isOwner(personId)) {
+                return;
+            }
+            const gen = session();
             // Draft writes go one after another, so the server takes them in order; one a
             // later edit, a reset or a save has replaced before its turn isn't sent at all.
             const write = async () => {
-                if (seq !== draftSeqs.get(key) || gen !== session) {
+                if (seq !== draftSeqs.get(key) || gen !== session() || !isOwner(personId)) {
                     return;
                 }
                 // The change kept when this write goes out: the one it takes if it works.
@@ -862,7 +839,7 @@ export const TableView = onDemand(
                     baseVersion,
                 });
                 // A reset or a save came after it: theirs is what counts.
-                if (seq !== draftSeqs.get(key) || gen !== session) {
+                if (seq !== draftSeqs.get(key) || gen !== session() || !isOwner(personId)) {
                     return;
                 }
                 if (status === 200) {
@@ -898,7 +875,7 @@ export const TableView = onDemand(
                 void readRows(id);
             };
             void queueWrite(key, write).catch((error: unknown) => {
-                if (!ended(error) && gen === session) {
+                if (!ended(error) && gen === session()) {
                     if (seq === draftSeqs.get(key)) {
                         draftsUnsaved.add(key);
                         keepDraft(id, next, baseVersion);
@@ -919,9 +896,9 @@ export const TableView = onDemand(
             const id = viewId;
             const baseVersion = baseOf(definition);
             // The session it was made in: one still waiting when that session ends is never sent.
-            const madeIn = session;
+            const madeIn = session();
             const run = () => {
-                if (madeIn === session) {
+                if (madeIn === session() && isOwner(personId)) {
                     queueDraft(id, next, baseVersion);
                 }
             };
@@ -963,14 +940,17 @@ export const TableView = onDemand(
             const baseVersion = baseOf(definition);
             const unsent = !!pendingDraft.current || viewWrites.has(keyOf(id));
             settleDrafts(id);
-            const gen = session;
+            if (!isOwner(personId)) {
+                return;
+            }
+            const gen = session();
             let sentId: string | undefined;
             // A connection that fails reads as a refusal.
             const { status, data } = await queueWrite(keyOf(id), () => {
                 sentId = keptIdOf(id);
                 return send(routes.draft(id), 'DELETE').catch(() => OFFLINE);
             });
-            if (gen !== session) {
+            if (gen !== session()) {
                 return;
             }
             if (status === 200) {
@@ -1005,7 +985,10 @@ export const TableView = onDemand(
             // (a conflict, say), the edit is still kept; one that works removes the draft.
             flushDraft();
             const id = viewId;
-            const gen = session;
+            if (!isOwner(personId)) {
+                return;
+            }
+            const gen = session();
             // What the person saves, and the version it was made over, fixed now: a draft write
             // still ahead of this one in the queue may change what the screen holds.
             const sending = working;
@@ -1020,7 +1003,7 @@ export const TableView = onDemand(
                     ...(over ? { overwrite: true } : {}),
                 });
             });
-            if (gen !== session) {
+            if (gen !== session()) {
                 return;
             }
             if (status === 200) {
@@ -1063,14 +1046,17 @@ export const TableView = onDemand(
             setConflict(undefined);
             settleDrafts(viewId);
             const id = viewId;
-            const gen = session;
+            if (!isOwner(personId)) {
+                return;
+            }
+            const gen = session();
             let sentId: string | undefined;
             // A connection that fails reads as a refusal: the choice comes back.
             const { status, data } = await queueWrite(keyOf(viewId), () => {
                 sentId = keptIdOf(id);
                 return send(routes.draft(id), 'DELETE').catch(() => OFFLINE);
             });
-            if (gen !== session) {
+            if (gen !== session()) {
                 return;
             }
             if (status === 200) {
@@ -1101,7 +1087,10 @@ export const TableView = onDemand(
             flushDraft();
             // In the source view's queue: it removes that view's draft.
             const id = viewId;
-            const gen = session;
+            if (!isOwner(personId)) {
+                return;
+            }
+            const gen = session();
             const sending = asNewView(working, name, visibility);
             let sentId: string | undefined;
             const { status, data } = await queueWrite(keyOf(viewId), () => {
@@ -1114,7 +1103,7 @@ export const TableView = onDemand(
                     fromDraft: id,
                 });
             });
-            if (gen !== session) {
+            if (gen !== session()) {
                 return;
             }
             if (status === 201 || status === 200) {
@@ -1217,17 +1206,17 @@ export const TableView = onDemand(
             from: WriteCell,
             to: WriteCell,
             /** The session the edit was first made in: a try again after a sign-out is dropped. */
-            madeIn = session,
+            madeIn = session(),
         ) => {
             const id = cellId(key, field.field);
-            if (madeIn !== session || !mounted.current) {
+            if (madeIn !== session() || !mounted.current) {
                 return;
             }
             showCell(key, field.field, to);
             editOut(id, to, from);
             const run = (cellChains.current.get(key) ?? Promise.resolve()).then(async () => {
                 const outcome =
-                    madeIn === session
+                    madeIn === session()
                         ? await sendCellEdit(datasetId, table, key, { field: field.field, from, to })
                         : undefined;
                 if (!mounted.current || !outcome) {
