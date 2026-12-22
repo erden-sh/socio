@@ -11616,6 +11616,37 @@ export interface EnglishResources {
             'month-days-or-named': 'on day {{days}} of the month or on {{weekdays}}';
             raw: 'Cron: {{cron}}';
         };
+        notation: {
+            minutes_one: 'every {{count}} minute';
+            minutes_other: 'every {{count}} minutes';
+            hours_one: 'every hour';
+            hours_other: 'every {{count}} hours';
+            'hours-at_one': 'every hour at {{time}}';
+            'hours-at_other': 'every {{count}} hours at {{time}}';
+            'hours-past_one': 'every hour at :{{minute}}';
+            'hours-past_other': 'every {{count}} hours at :{{minute}}';
+            days_one: 'every day';
+            days_other: 'every {{count}} days';
+            'days-at_one': 'every day at {{time}}';
+            'days-at_other': 'every {{count}} days at {{time}}';
+            weeks_one: 'every week';
+            weeks_other: 'every {{count}} weeks';
+            'weeks-at_one': 'every week at {{time}}';
+            'weeks-at_other': 'every {{count}} weeks at {{time}}';
+            'weeks-on_one': 'every week on {{day}}';
+            'weeks-on_other': 'every {{count}} weeks on {{day}}';
+            'weeks-on-at_one': 'every week on {{day}} at {{time}}';
+            'weeks-on-at_other': 'every {{count}} weeks on {{day}} at {{time}}';
+            day: {
+                sunday: 'sunday';
+                monday: 'monday';
+                tuesday: 'tuesday';
+                wednesday: 'wednesday';
+                thursday: 'thursday';
+                friday: 'friday';
+                saturday: 'saturday';
+            };
+        };
     };
     'schedules.detail': {
         'load-failed': 'Could not load the schedule.';

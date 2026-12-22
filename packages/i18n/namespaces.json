@@ -769,7 +769,7 @@
     },
     "schedules.cadence": {
         "label": "Schedules · How often a schedule runs",
-        "where": "The sentence that says when a schedule runs (Every weekday at 09:00, Every 2 weeks on Friday), shown under Runs in the What it does card of a schedule's page."
+        "where": "When a schedule runs: the sentence under Runs on a schedule's page (Every weekday at 09:00), and the cadence as written (every day at 09:00) in the Schedules list, goal lines and a socio's Scheduled panel."
     },
     "schedules.detail": {
         "label": "Schedules · Schedule page",
