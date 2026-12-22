@@ -38,6 +38,7 @@ import {
     type PluginList,
 } from './plugin-rows';
 import { bindingsNeedAsking, PluginInstallDialog } from './PluginDatasetBindings';
+import { useCatalogSettingProblemText } from './setting-problems';
 
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
@@ -220,6 +221,7 @@ export function PluginsPage() {
  */
 function CatalogProblems({ problems }: { problems: CatalogProblemRow[] }) {
     const { t } = useTranslation(['plugins.catalog']);
+    const settingProblemText = useCatalogSettingProblemText();
     return (
         <section
             className="grid gap-2 rounded-xl border border-amber-500/40 bg-amber-500/5 p-4 text-sm"
@@ -236,6 +238,8 @@ function CatalogProblems({ problems }: { problems: CatalogProblemRow[] }) {
                     const name =
                         problem.id ??
                         t('plugins.catalog:skipped.entry', { entry: problem.entry, catalog: problem.catalog });
+                    // A setting's problem this build has words for, else the server's reason.
+                    const setting = problem.setting && settingProblemText(problem.setting);
                     return (
                         <li
                             key={`${problem.catalog}:${problem.entry}`}
@@ -244,7 +248,13 @@ function CatalogProblems({ problems }: { problems: CatalogProblemRow[] }) {
                         >
                             {problem.kind === 'needs_socio' && problem.minSocio
                                 ? t('plugins.catalog:skipped.needs-socio', { name, version: problem.minSocio })
-                                : t('plugins.catalog:skipped.invalid', { name, reason: problem.reason })}
+                                : setting
+                                  ? t('plugins.catalog:skipped.invalid-setting', {
+                                        name,
+                                        key: problem.setting!.key,
+                                        problem: setting,
+                                    })
+                                  : t('plugins.catalog:skipped.invalid', { name, reason: problem.reason })}
                         </li>
                     );
                 })}
