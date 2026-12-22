@@ -3,7 +3,7 @@ title: 'Data and dashboards for agents'
 description: 'The tools, scopes, query spec, dashboard definition, patches, versions and error codes a connected agent uses to read datasets and make dashboards and views.'
 ---
 
-This is the reference for a [connected agent](/docs/connected-agents) that reads a person's datasets and makes dashboards and views for them. The tools are in the MCP endpoint (`/mcp`). People who read this to understand what an agent may do will find the same limits in [Dashboards](/docs/dashboards) and [Views of a table](/docs/views).
+This is the reference for a [connected agent](/docs/connected-agents), and for a socio, which reads this article with `read_docs`. Either one reads a person's datasets and makes dashboards and views for them. The tools are in the MCP endpoint (`/mcp`). People who read this to understand what an agent may do will find the same limits in [Dashboards](/docs/dashboards) and [Views of a table](/docs/views).
 
 ## Scopes
 
@@ -102,20 +102,20 @@ A query spec is JSON, never SQL. Field names must name real columns, and values 
 }
 ```
 
-| Key        | Holds                                                                                                                                                                                                                                                                                                                         |
-| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `source`   | `{ dataset, table }`. In a dashboard definition, the name of one of its `sources` instead.                                                                                                                                                                                                                                    |
-| `filter`   | A condition `{ field, op, value? }`, or a group `{ all: [...] }` or `{ any: [...] }`. One level of groups inside the outer one.                                                                                                                                                                                               |
-| `groupBy`  | Up to 3: `{ field, bucket? }` (a date `bucket`: `day`, `week`, `month`, `quarter`, `year`; or `{ step }` for numbers), or `{ segment }`.                                                                                                                                                                                      |
-| `measures` | Up to 20. A base measure `{ name, op, field?, where? }` with `op` one of `count`, `count_distinct`, `sum`, `avg`, `min`, `max` (`field` is absent for `count`); a derived one `{ name, expr }` with `add`, `sub`, `mul`, `div` over measure names and numbers; or a running total `{ name, running: { of, order?, from? } }`. |
-| `time`     | `{ field, bucket? }`: the date the query sums by. `field` may be `{ coalesce: [a, b] }`, the first non-empty of up to 4.                                                                                                                                                                                                      |
-| `window`   | The dates shown: `ytd`, `previous_year`, `trailing_12_months`, `this_month`, `previous_month`, `{ last_n: { count, unit } }` or `{ between: [from, to] }`. Needs `time`.                                                                                                                                                      |
-| `windows`  | Up to 4 comparison windows. Each adds a column `<measure>:<window>` (for example `net:previous_year`).                                                                                                                                                                                                                        |
-| `segments` | Up to 3 computed groupings: ordered `rules` of `{ label, when }`, and an `other` label for the rest.                                                                                                                                                                                                                          |
-| `sort`     | Up to 5 `{ field, dir?, empty? }`; `dir` is `asc` or `desc`.                                                                                                                                                                                                                                                                  |
-| `totals`   | `true` for a total row computed by the database.                                                                                                                                                                                                                                                                              |
-| `timeZone` | An IANA zone. Dashboards use the workspace's unless the definition sets one.                                                                                                                                                                                                                                                  |
-| `fill`     | Fill empty time buckets (the default for a time bucket).                                                                                                                                                                                                                                                                      |
+| Key        | Holds                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `source`   | `{ dataset, table }`. In a dashboard definition, the name of one of its `sources` instead.                                                                                                                                                                                                                                                                                                                  |
+| `filter`   | A condition `{ field, op, value? }`, or a group `{ all: [...] }` or `{ any: [...] }`. One level of groups inside the outer one.                                                                                                                                                                                                                                                                             |
+| `groupBy`  | Up to 3: `{ field, bucket? }` (a date `bucket`: `day`, `week`, `month`, `quarter`, `year`; or `{ step }` for numbers), or `{ segment }`.                                                                                                                                                                                                                                                                    |
+| `measures` | Up to 20. A base measure `{ name, op, field?, where? }` with `op` one of `count`, `count_distinct`, `sum`, `avg`, `min`, `max` (`field` is optional for `count`: without it rows are counted, with it the rows where the field is not empty); a derived one `{ name, expr }` with `add`, `sub`, `mul`, `div` over measure names and numbers; or a running total `{ name, running: { of, order?, from? } }`. |
+| `time`     | `{ field, bucket? }`: the date the query sums by. `field` may be `{ coalesce: [a, b] }`, the first non-empty of up to 4.                                                                                                                                                                                                                                                                                    |
+| `window`   | The dates shown: `ytd`, `previous_year`, `trailing_12_months`, `this_month`, `previous_month`, `{ last_n: { count, unit } }` or `{ between: [from, to] }`. Needs `time`.                                                                                                                                                                                                                                    |
+| `windows`  | Up to 4 comparison windows. Each adds a column `<measure>:<window>` (for example `net:previous_year`).                                                                                                                                                                                                                                                                                                      |
+| `segments` | Up to 3 computed groupings: ordered `rules` of `{ label, when }`, and an `other` label for the rest.                                                                                                                                                                                                                                                                                                        |
+| `sort`     | Up to 5 `{ field, dir?, empty? }`; `dir` is `asc` or `desc`.                                                                                                                                                                                                                                                                                                                                                |
+| `totals`   | `true` for a total row computed by the database. There is no `limit`: sort a measure `desc` for a top list.                                                                                                                                                                                                                                                                                                 |
+| `timeZone` | An IANA zone. Dashboards use the workspace's unless the definition sets one.                                                                                                                                                                                                                                                                                                                                |
+| `fill`     | Fill empty time buckets (the default for a time bucket).                                                                                                                                                                                                                                                                                                                                                    |
 
 Names (of measures, segments and parameters) use letters, digits and `_`, start with a letter or `_`, and are at most 63 characters. A spec holds at most 500 conditions and 5,000 values in all; a list value at most 100 items; a text value at most 1,000 characters.
 
@@ -409,6 +409,78 @@ Try it with `preview_dashboard { "definition": … }`, and fix what `problems` l
 ```
 
 Tell the person: "I made a draft dashboard called Net sales. Open Dashboards, check it, and publish it if it's right."
+
+### Make a monthly chart, a month against last month and a top list
+
+The person asks: "Make me a dashboard over the listing changes: changes per month as a bar chart, a tile with this month's total against last month, and a table of the top categories." The dataset has a `listing_changes` table: `id` (key), `category` (text) and `changed_on` (datetime). Look at it first with `describe_source`, then:
+
+```json
+{
+    "schema": 1,
+    "title": "Listing changes",
+    "sources": { "changes": { "dataset": "ds_example", "table": "listing_changes" } },
+    "layout": {
+        "rows": [{ "blocks": ["this_month"] }, { "blocks": ["per_month", "top_categories"], "widths": [2, 1] }]
+    },
+    "blocks": {
+        "this_month": {
+            "type": "tiles",
+            "title": "This month",
+            "query": {
+                "source": "changes",
+                "time": { "field": "changed_on" },
+                "window": "this_month",
+                "windows": ["previous_month"],
+                "measures": [{ "name": "changes", "op": "count" }]
+            },
+            "tiles": [
+                {
+                    "measure": "changes",
+                    "label": "Listing changes",
+                    "comparison": "changes:previous_month",
+                    "comparisonLabel": "vs last month",
+                    "highlight": true
+                }
+            ]
+        },
+        "per_month": {
+            "type": "bar",
+            "title": "Listing changes per month",
+            "xLabel": "Month",
+            "bucket": "month",
+            "query": {
+                "source": "changes",
+                "time": { "field": "changed_on", "bucket": "month" },
+                "window": "trailing_12_months",
+                "measures": [{ "name": "changes", "op": "count" }]
+            },
+            "series": [{ "column": "changes", "label": "Changes" }]
+        },
+        "top_categories": {
+            "type": "table",
+            "title": "Top categories",
+            "query": {
+                "source": "changes",
+                "time": { "field": "changed_on" },
+                "window": "trailing_12_months",
+                "groupBy": [{ "field": "category" }],
+                "measures": [{ "name": "changes", "op": "count" }],
+                "sort": [{ "field": "changes", "dir": "desc" }]
+            },
+            "label": { "column": "category", "label": "Category" },
+            "columns": [{ "column": "changes", "label": "Changes" }]
+        }
+    }
+}
+```
+
+What each part does:
+
+- The tile's `window` is the month shown and `windows` adds the comparison column `changes:previous_month`, which the tile's `comparison` names. A tile's `measure` and a chart's `series[].column` are measure names of the block's query.
+- The bar chart reads its x axis from the query's time bucket, so it needs `time` with a `bucket` and no `x`.
+- A table groups by `groupBy`; its `label.column` is that grouping and each of its `columns[].column` is a measure. A spec has no `limit`: sort the measure `desc` and the biggest rows come first.
+
+Check it with `validate_dashboard` or `preview_dashboard`, then `create_dashboard`. If a problem lists a path, fix that path first: for example `$.layout` means the layout is missing, `$.blocks.per_month.query` that a block with a query has none, and `$.blocks.top_categories.query.measures[0]` that a measure isn't an object with `name` and `op` (or `expr`).
 
 ### Change it with a patch
 

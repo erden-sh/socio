@@ -1519,6 +1519,9 @@ it('keeps a tool’s writes out of a Board unit that opens behind them and throw
 const NOT_SWEPT: Record<string, string> = {
     preview_workspace_skill_import:
         'bounded public GitHub reads and in-memory actor-bound preview cache; no durable writes or install',
+    list_docs: 'read-only (the docs catalog)',
+    search_docs: 'read-only (the docs catalog)',
+    read_docs: 'read-only (the docs catalog)',
     list_workspace_skills: 'read-only',
     read_workspace_skill: 'read-only',
     list_authorized_spaces: 'read-only',

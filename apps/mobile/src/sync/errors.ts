@@ -19,6 +19,8 @@ export class HttpError extends Error {
         readonly code: string | undefined,
         /** The body: the API's JSON, or the text when it isn't JSON. */
         readonly payload: unknown,
+        /** The answer's `Retry-After` header as sent, when it had one. */
+        readonly retryAfter: string | null = null,
     ) {
         super(message);
     }
@@ -44,6 +46,7 @@ export class SnapshotShapeError extends Error {
  */
 export async function httpError(response: Response, signal?: AbortSignal): Promise<HttpError> {
     const text = await readText(response, signal);
+    const retryAfter = response.headers?.get('retry-after') ?? null;
     let parsed: unknown;
     try {
         parsed = JSON.parse(text);
@@ -52,7 +55,14 @@ export async function httpError(response: Response, signal?: AbortSignal): Promi
     }
     if (parsed !== null && typeof parsed === 'object' && typeof (parsed as { error?: unknown }).error === 'string') {
         const { error, code } = parsed as { error: string; code?: unknown };
-        return new HttpError(response.url, response.status, error, typeof code === 'string' ? code : undefined, parsed);
+        return new HttpError(
+            response.url,
+            response.status,
+            error,
+            typeof code === 'string' ? code : undefined,
+            parsed,
+            retryAfter,
+        );
     }
-    return new HttpError(response.url, response.status, UNREADABLE_RESPONSE, undefined, text);
+    return new HttpError(response.url, response.status, UNREADABLE_RESPONSE, undefined, text, retryAfter);
 }

@@ -8,6 +8,7 @@ import type {
     NotificationChannelView,
     NotificationContent,
     NotificationPreferences,
+    NotificationTarget,
 } from '@socio/shared/notifications';
 
 import { useErrorText } from '../../i18n/error-text';
@@ -52,6 +53,53 @@ const CONTENT_CHOICES = [
         note: 'settings.notifications:content.privateNote',
     },
 ] as const satisfies readonly { value: NotificationContent; label: string; note: string }[];
+
+/**
+ * The channels this client has words for, by channel id: their names in the
+ * reader's language. A channel a newer server adds (a module's own) keeps the
+ * name the server gives it until it has words here.
+ */
+const CHANNEL_NAMES = {
+    push: 'settings.notifications:channelName.push',
+    telegram: 'settings.notifications:channelName.telegram',
+} as const;
+const knownChannel = (id: string): id is keyof typeof CHANNEL_NAMES => Object.hasOwn(CHANNEL_NAMES, id);
+
+/** A channel's name: this client's words for a channel it knows, else the server's label. */
+function useChannelName() {
+    const { t } = useTranslation(['settings.notifications']);
+    return (channel: Pick<NotificationChannelView, 'id' | 'label'>) =>
+        knownChannel(channel.id) ? t(CHANNEL_NAMES[channel.id]) : channel.label;
+}
+
+/**
+ * Why a channel reaches nowhere, by the server's code (`noteCode`): this
+ * client's words for a code it knows, else the server's English `note`.
+ */
+const CHANNEL_NOTES = {
+    'push.no_devices': 'settings.notifications:channelNote.noDevices',
+    'telegram.not_linked': 'settings.notifications:channelNote.telegramNotLinked',
+    'telegram.offline': 'settings.notifications:channelNote.telegramOffline',
+} as const;
+/** A target the server names in its own words (`labelCode`), by code. */
+const TARGET_LABELS = {
+    'telegram.unnamed': 'settings.notifications:targetName.telegramUnnamed',
+} as const;
+
+/** A channel's note and its targets' names in the reader's language, where this client has the words. */
+function useChannelWords() {
+    const { t } = useTranslation(['settings.notifications']);
+    return {
+        note: (channel: Pick<NotificationChannelView, 'note' | 'noteCode'>) =>
+            channel.noteCode && Object.hasOwn(CHANNEL_NOTES, channel.noteCode)
+                ? t(CHANNEL_NOTES[channel.noteCode])
+                : channel.note,
+        target: (target: NotificationTarget) =>
+            target.labelCode && Object.hasOwn(TARGET_LABELS, target.labelCode)
+                ? t(TARGET_LABELS[target.labelCode])
+                : target.label,
+    };
+}
 
 /** Where push can't be turned on here, and why; `ready` where it can. */
 export type PushSupport = 'ready' | 'ios' | 'unsupported' | 'denied';
@@ -187,6 +235,7 @@ async function subscribeHere(pushKey: string, refusals: { denied: string; notAll
  */
 export function NotificationsSection({ telegram }: { telegram: boolean }) {
     const { t } = useTranslation(['settings.notifications']);
+    const channelName = useChannelName();
     const { workspace, mutate } = useShell();
     const errorText = useErrorText(['notifications']);
     const [answer, setAnswer] = useState<ChannelsAnswer>();
@@ -302,7 +351,10 @@ export function NotificationsSection({ telegram }: { telegram: boolean }) {
         setTested(undefined);
         try {
             const result = await api<TestAnswer>('/notifications/test', 'POST', {});
-            const label = (id: string) => answer?.channels.find((item) => item.id === id)?.label ?? id;
+            const label = (id: string) => {
+                const channel = answer?.channels.find((item) => item.id === id);
+                return channelName(channel ?? { id, label: id });
+            };
             const reached = result.channels.filter((report) => report.sent || report.failed);
             // "Push notifications (2 sent)", "Telegram (1 sent, 1 failed)".
             const line = (report: TestAnswer['channels'][number]) =>
@@ -362,13 +414,15 @@ export function NotificationsSection({ telegram }: { telegram: boolean }) {
                 <SettingsCard key={channel.id}>
                     <section className="grid gap-3" data-slot="notification-channel" data-channel={channel.id}>
                         <div className="flex items-center gap-3">
-                            <h3 className="font-medium">{channel.label}</h3>
+                            <h3 className="font-medium">{channelName(channel)}</h3>
                             <label className="ml-auto flex items-center gap-2 text-muted-foreground">
                                 {channel.enabled
                                     ? t('settings.notifications:channel.on')
                                     : t('settings.notifications:channel.off')}
                                 <Switch
-                                    aria-label={t('settings.notifications:channel.switch', { channel: channel.label })}
+                                    aria-label={t('settings.notifications:channel.switch', {
+                                        channel: channelName(channel),
+                                    })}
                                     checked={channel.enabled}
                                     disabled={!!busy}
                                     onCheckedChange={(enabled) => void save(channel.id, { enabled })}
@@ -457,6 +511,7 @@ function PushDevices({
     onRemove: (id: string) => void;
 }) {
     const { t } = useTranslation(['settings.notifications']);
+    const words = useChannelWords();
     return (
         <div className="grid gap-2" data-slot="push-devices">
             <h4 className="font-medium">{t('settings.notifications:push.devices')}</h4>
@@ -478,7 +533,7 @@ function PushDevices({
                     ))}
                 </ul>
             ) : (
-                channel.note && <p className="text-muted-foreground">{channel.note}</p>
+                channel.note && <p className="text-muted-foreground">{words.note(channel)}</p>
             )}
             {support === undefined ? null : support !== 'ready' ? (
                 <p
@@ -513,16 +568,17 @@ function PushDevices({
 /** Another channel's targets, or why it reaches nowhere yet. */
 function Targets({ channel, telegram }: { channel: NotificationChannelView; telegram: boolean }) {
     const { t } = useTranslation(['settings.notifications']);
+    const words = useChannelWords();
     if (channel.targets.length) {
         return (
             <p className="text-muted-foreground">
-                {t('settings.notifications:channel.goesTo', { targets: channel.targets.map((target) => target.label) })}
+                {t('settings.notifications:channel.goesTo', { targets: channel.targets.map(words.target) })}
             </p>
         );
     }
     return (
         <p className="text-muted-foreground" data-slot="channel-note">
-            {channel.note ?? t('settings.notifications:channel.nowhere')}
+            {words.note(channel) ?? t('settings.notifications:channel.nowhere')}
             {channel.id === 'telegram' && telegram && (
                 <>
                     {' '}

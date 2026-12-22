@@ -157,6 +157,8 @@ it('shows a person’s unseen notices of the window, oldest first, until seen', 
         body: 'Body',
         link: '/',
         createdAt: 10,
+        // No words kept: shown as it is.
+        words: null,
     });
     // Someone else's ids change nothing; a second look keeps the first stamp.
     await repos.inApp.markSeen('bob', ['i2'], 100);

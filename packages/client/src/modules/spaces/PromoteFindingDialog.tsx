@@ -62,11 +62,13 @@ const SUBMIT_KEYS = {
  * The citation line that ties a follow-up to its source page, matching the
  * chat's existing page-context convention (`From [Title](/spaces/…/pages/…)`).
  * Prepended to the body so the destination carries the source link without a
- * new server field.
+ * new server field. `untitled` names a page with no title, in the reader's
+ * language (`spaces.promote:untitled`); "From" stays as is, the line's
+ * marker, the same in every language.
  */
-export function pageCitation(page: Pick<Page, 'id' | 'spaceId' | 'title'>) {
+export function pageCitation(page: Pick<Page, 'id' | 'spaceId' | 'title'>, untitled: string) {
     const url = spacePath(page.spaceId, page.id);
-    const label = page.title.trim() || 'Untitled page';
+    const label = page.title.trim() || untitled;
     return `From [${label}](${url})`;
 }
 
@@ -106,7 +108,7 @@ function PromoteFinding({
     const { t } = useTranslation(['spaces.promote']);
     const message = useErrorText(['spaces']);
     const navigate = useNavigate();
-    const citation = pageCitation(page);
+    const citation = pageCitation(page, t('spaces.promote:untitled'));
     const excerpt = pageExcerpt(page.content);
     const bodyDefault = `${citation}:\n\n${excerpt}`.trim();
 

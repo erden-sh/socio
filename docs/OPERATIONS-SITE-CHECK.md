@@ -49,6 +49,33 @@ result: ok
 
 Exit status: 0 when no check failed (a skipped check isn't a failure), 1 when one did, 2 for a usage error or an unreadable credential file.
 
+## Socio dashboard eval
+
+`scripts/eval-socio-dashboard.mjs` asks a socio, as a person would, to build a dashboard, and reports how it went. Use it after a release that changes what socios are told, to see that a socio can build from a request. It reads nothing but the test person's dashboard list, and it makes only what the request makes: a chat and a draft dashboard (and whatever a failed attempt leaves). It deletes neither; the test person removes them.
+
+```sh
+SOCIO_CHECK_SESSION_FILE=/path/to/session-cookie \
+  node scripts/eval-socio-dashboard.mjs https://brain.example.test --socio <socio-id> --dataset <dataset-id>
+```
+
+The credential is the same session cookie file as above, never on the command line. The dataset must have a table of dated rows (the request asks for listing changes per month, this month against last month, and the top categories) and be one the socio may read: grant it to the socio first. The turn can take a few minutes.
+
+The report says whether a draft dashboard was made, how many tool calls failed, whether the socio read the docs, and the first line of its reply:
+
+```text
+socio dashboard eval: https://brain.example.test
+draft dashboard: yes (db_… "Listing changes")
+tool calls: 5, failed: 0
+read the docs: yes
+reply: I made a draft dashboard called Listing changes.
+chat: … (left in place, with its draft)
+result: ok
+```
+
+A draft counts only when the turn’s own successful `create_dashboard` answered its id, and the run must have finished (a stream that ends early fails).
+
+Exit status: 0 when a draft was made and no tool call failed, 1 otherwise, 2 for a usage error or a missing credential.
+
 ## What it doesn't prove
 
 - The `plugins` check reads what Socio says each plugin may reach; it doesn't make an outbound request from a plugin or read the egress proxy's own list. A plugin whose allow list is empty because its manifest declares no hosts passes.

@@ -115,11 +115,14 @@ export const VIEW_READ_CODES = {
  * client that maps every read code needn't change to build against this:
  * it reads any other 503 as a failed read, and retries it.
  * `preparing` carries `params.done`, `params.total` and `params.percent`
- * (0 to 99): read again shortly. `noSpace`: the server's disk can't hold the stamps.
+ * (0 to 99): read again shortly. `noSpace` (the same params): the server's disk
+ * can't hold the stamps; a read succeeds again only once an admin frees space.
+ * `notReady` (no params): the stamps' setup is just starting; read again shortly.
  */
 export const VIEW_STAMP_CODES = {
     preparing: 'dataspace.stamps_preparing',
     noSpace: 'dataspace.stamps_no_space',
+    notReady: 'dataspace.stamps_not_ready',
 } as const;
 export type ViewReadCode = (typeof VIEW_READ_CODES)[keyof typeof VIEW_READ_CODES];
 
