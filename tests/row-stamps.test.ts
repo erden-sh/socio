@@ -1,4 +1,4 @@
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -57,6 +57,29 @@ const changes = (path: string, since: string, options: { cursor?: string; limit?
     rowChanges.parse({ schema: 1, ...page });
     return page;
 };
+
+/** Free space that falls as the file (and its journal) grows: `room` bytes at the start. */
+function diskModel(path: string, room: number, elsewhere = 0) {
+    const size = () =>
+        [path, `${path}-wal`, `${path}-journal`].reduce(
+            (sum, name) => sum + (existsSync(name) ? statSync(name).size : 0),
+            0,
+        );
+    const start = size();
+    let lowest = Infinity;
+    let taken = 0;
+    const now = () => room - (size() - start) - taken;
+    return {
+        free: () => {
+            // Other writers use the disk too: each look finds `elsewhere` bytes gone.
+            taken += elsewhere;
+            lowest = Math.min(lowest, now());
+            return now();
+        },
+        lowest: () => lowest,
+        now,
+    };
+}
 
 describe('the stamp sequence', () => {
     it('takes one value per write and never goes back, across restarts and history prunes', async () => {
@@ -545,10 +568,10 @@ describe('generations', () => {
         db.close();
         return path;
     }
-    const stampsCount = (path: string) => {
+    const stampsCount = (path: string, table = 'customers') => {
         const db = new DatabaseSync(path, { readOnly: true });
         try {
-            return (db.prepare('SELECT count(*) AS n FROM _stamps_customers').get() as { n: number }).n;
+            return (db.prepare('SELECT count(*) AS n FROM _stamps_' + table).get() as { n: number }).n;
         } finally {
             db.close();
         }
@@ -745,14 +768,17 @@ describe('generations', () => {
         }
         db.exec('COMMIT');
         db.close();
-        // Room for the start (and nothing else): the check before each batch ends it.
+        // Free space falls as the file grows: the estimate before each batch ends the job.
         const free = engine.freeBytes;
-        let calls = 0;
-        engine.freeBytes = () => (++calls <= 2 ? 1024 ** 3 : 1024);
+        const model = diskModel(path, 30 * MB, 2 * MB);
+        engine.freeBytes = model.free;
         try {
             engine.stampToken(path);
             await engine.stampsReady(path);
-            expect(() => engine.rowStamps(path, 'wide', [['005000-' + 'k'.repeat(300)]])).toThrowError(
+            expect(model.now()).toBeGreaterThan(0);
+            expect(stampsCount(path, 'wide')).toBeGreaterThan(0);
+            expect(stampsCount(path, 'wide')).toBeLessThan(STAMP_BACKFILL_CHUNK * 3);
+            expect(() => engine.rowStamps(path, 'wide', [['005999-' + 'k'.repeat(300)]])).toThrowError(
                 expect.objectContaining({ status: 503, code: 'dataspace.stamps_no_space' }),
             );
         } finally {
@@ -772,6 +798,37 @@ describe('generations', () => {
         await engine.stampsReady(path);
         expect(engine.rowStamps(path, 'wide', [['005000-' + 'k'.repeat(300)]]).stamps.size).toBe(1);
     });
+
+    it('stops before the disk runs out when keys are long: 6,000 WITHOUT ROWID rows with 10,000-quote keys', async () => {
+        const path = join(dir, `d${++n}.sqlite`);
+        engine.create(path);
+        const db = new DatabaseSync(path);
+        db.exec('CREATE TABLE wide (k TEXT PRIMARY KEY, v TEXT) WITHOUT ROWID');
+        db.exec('BEGIN');
+        const insert = db.prepare('INSERT INTO wide (k, v) VALUES (?, ?)');
+        for (let i = 0; i < 6000; i++) {
+            insert.run(`${String(i).padStart(6, '0')}${'"'.repeat(10_000)}`, 'v');
+        }
+        db.exec('COMMIT');
+        db.close();
+        // The start check passes, but the JSON-escaped keys (in the table and both indexes) need more.
+        const free = engine.freeBytes;
+        const model = diskModel(path, 249_602_048);
+        engine.freeBytes = model.free;
+        try {
+            engine.stampToken(path);
+            await engine.stampsReady(path);
+            expect(() => engine.rowStamps(path, 'wide', [['005999' + '"'.repeat(10_000)]])).toThrowError(
+                expect.objectContaining({ status: 503, code: 'dataspace.stamps_no_space' }),
+            );
+            // No batch ran past what the free space held, the reserve included.
+            expect(model.lowest()).toBeGreaterThanOrEqual(16 * MB);
+            expect(model.now()).toBeGreaterThanOrEqual(16 * MB);
+            expect(stampsCount(path, 'wide')).toBeLessThan(6000);
+        } finally {
+            engine.freeBytes = free;
+        }
+    }, 120_000);
 
     it('refuses to build stamps without disk space for them, tells why, and goes on when there is room', async () => {
         const path = beforeStamps(1000);

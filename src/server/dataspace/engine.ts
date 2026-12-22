@@ -1589,17 +1589,26 @@ export class DatasetEngine {
                 let cursor: BackfillCursor;
                 for (;;) {
                     // Room is checked again before every batch: other writes use the disk too.
-                    if (this.freeBytes(dirname(path)) < STAMP_SPACE_RESERVE) {
-                        job.failed = 'no_space';
-                        return;
-                    }
                     const at = cursor;
                     const step = this.write(
                         path,
                         2 ** 40,
-                        (db) => backfillBatch(db, table, orders.get(table), at, STAMP_BACKFILL_CHUNK),
+                        (db) =>
+                            backfillBatch(
+                                db,
+                                table,
+                                orders.get(table),
+                                at,
+                                STAMP_BACKFILL_CHUNK,
+                                // This batch's own estimate must fit in what the reserve leaves.
+                                () => this.freeBytes(dirname(path)) - STAMP_SPACE_RESERVE,
+                            ),
                         unmeasured(),
                     );
+                    if (step.noSpace) {
+                        job.failed = 'no_space';
+                        return;
+                    }
                     job.done += step.rows;
                     if (step.done) {
                         break;

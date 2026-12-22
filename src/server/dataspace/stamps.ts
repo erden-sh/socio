@@ -153,11 +153,20 @@ export function stampBackfillPending(db: DatabaseSync): string[] {
 export type BackfillCursor = Array<bigint | number | string | Uint8Array> | undefined;
 
 /**
+ * What a stamped row of a key `keyBytes` long takes on disk at most: the key sits in
+ * the stamp table and in both its indexes, each entry with a header and a cell
+ * pointer, and the journal or the WAL may hold the new pages once more.
+ */
+export const stampRowCost = (keyBytes: number) => (3 * keyBytes + 96) * 2;
+
+/**
  * Stamps up to `limit` live rows of `table` after `cursor`, in the caller's
  * write transaction, ordered by `rowid` (the alias `order`) or, for a
  * WITHOUT ROWID table (no alias), by primary key. A row that already has a
  * stamp (a write made it since the install) keeps it. `done`: the table has
- * no more rows, and is unlisted.
+ * no more rows, and is unlisted. `budget` is the bytes the batch may take:
+ * it stamps only as many rows as `stampRowCost` fits in it, and none (with
+ * `noSpace`) when not even the first row fits.
  */
 export function backfillBatch(
     db: DatabaseSync,
@@ -165,7 +174,8 @@ export function backfillBatch(
     order: string | undefined,
     cursor: BackfillCursor,
     limit: number,
-): { rows: number; next: BackfillCursor; done: boolean } {
+    budget?: () => number,
+): { rows: number; next: BackfillCursor; done: boolean; noSpace?: boolean } {
     const keys = keyColumns(db, table);
     const finish = () => {
         db.prepare(`DELETE FROM ${STAMP_BACKFILL_TABLE} WHERE name=?`).run(table);
@@ -178,20 +188,39 @@ export function backfillBatch(
     const marks = names.map(() => '?').join(', ');
     const tuple = (alias: string) => `(${names.map((name) => `${alias}${name}`).join(', ')})`;
     const select = db.prepare(
-        `SELECT ${names.join(', ')} FROM ${quoted(table)}${cursor ? ` WHERE ${tuple('')} > (${marks})` : ''} ORDER BY ${names.join(', ')} LIMIT ?`,
+        `SELECT ${names.map((name) => `r.${name}`).join(', ')}, length(CAST(${keyOf('r', keys)} AS BLOB)) AS keyBytes FROM ${quoted(table)} r${cursor ? ` WHERE ${tuple('r.')} > (${marks})` : ''} ORDER BY ${names.map((name) => `r.${name}`).join(', ')} LIMIT ?`,
     );
     select.setReadBigInts(true);
     select.setReturnArrays(true);
-    const batch = select.all(...(cursor ?? []), limit) as unknown as Array<NonNullable<BackfillCursor>>;
-    if (!batch.length) {
+    const fetched = select.all(...(cursor ?? []), limit) as unknown as Array<NonNullable<BackfillCursor>>;
+    if (!fetched.length) {
         return finish();
     }
+    let batch = fetched;
+    if (budget) {
+        // Shrink the batch to the rows the free space can hold; none fit: stop.
+        const room = budget();
+        let spent = 0;
+        let fits = 0;
+        for (const row of fetched) {
+            spent += stampRowCost(Number(row.at(-1)));
+            if (spent > room) {
+                break;
+            }
+            fits++;
+        }
+        if (!fits) {
+            return { rows: 0, next: cursor, done: false, noSpace: true };
+        }
+        batch = fetched.slice(0, fits);
+    }
+    batch = batch.map((row) => row.slice(0, names.length));
     const last = batch.at(-1)!;
     const range = `${cursor ? `${tuple('r.')} > (${marks}) AND ` : ''}${tuple('r.')} <= (${marks})`;
     db.prepare(
         `INSERT INTO ${quoted(stampsTable(table))} (key, stamp, gen, deleted) SELECT ${keyOf('r', keys)}, 1, g.id, 0 FROM ${quoted(table)} r, ${STAMP_SEQ_TABLE} s JOIN ${STAMP_GENERATIONS_TABLE} g ON g.generation = s.generation WHERE s.id = 1 AND ${range} ON CONFLICT (key) DO NOTHING`,
     ).run(...(cursor ?? []), ...last);
-    const done = batch.length < limit;
+    const done = fetched.length < limit && batch.length === fetched.length;
     if (done) {
         finish();
     }
