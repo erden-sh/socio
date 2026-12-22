@@ -1557,6 +1557,38 @@ describe('a draft the server never got', () => {
         });
     });
 
+    describe('an account replaced without a sign-out', () => {
+        it('never sends a waiting edit of the last person as the new one', async () => {
+            await failedChange(ada);
+            await reopen(ada, 2);
+            await until(() => !!bar(), 'restored');
+            await move('down');
+            // Replaced before the edit's pause ends.
+            render(asPerson(bob));
+            await settle();
+            await act(() => new Promise((resolve) => setTimeout(resolve, 600)));
+            expect(puts()).toHaveLength(1);
+            expect(calls.filter((c) => c.method !== 'GET' && c.method !== 'POST')).toHaveLength(1);
+        });
+
+        it('never sends a save queued behind a write as the new person', async () => {
+            await failedChange(ada);
+            await reopen(ada, 2);
+            await until(() => !!bar(), 'restored');
+            let release = () => {};
+            held[`PUT ${DRAFT}`] = new Promise((resolve) => (release = resolve));
+            click(button('Try again', host)!);
+            await until(() => puts().length === 2, 'the retry');
+            click(button('Save for everyone', host)!);
+            render(asPerson(bob));
+            delete held[`PUT ${DRAFT}`];
+            release();
+            await settle();
+            await settle();
+            expect(viewPuts()).toHaveLength(0);
+        });
+    });
+
     describe('answers from an ended session', () => {
         it('a save answered after a sign-out and sign-in leaves the new change alone', async () => {
             await failedChange(ada);

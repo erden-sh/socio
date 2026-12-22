@@ -1,5 +1,15 @@
 import { ArrowUpDown, Columns3, Download, Filter, LayoutGrid, Layers, Plus } from 'lucide-react';
-import { useCallback, useContext, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import {
+    useCallback,
+    useContext,
+    useEffect,
+    useLayoutEffect,
+    useMemo,
+    useRef,
+    useState,
+    type FormEvent,
+    type ReactNode,
+} from 'react';
 import { toast } from 'sonner';
 
 import { useTranslation } from '@socio/i18n/react';
@@ -117,13 +127,23 @@ const newKeptId = () =>
  * that stalled. The shell forgets the queue on sign-out.
  */
 let session = 0;
-forgetOnSignOut(() => {
+/** Forgets every write waiting or out: none is sent, and no answer to one changes anything. */
+function endSession() {
     session++;
     viewWrites.clear();
     draftSeqs.clear();
     draftsUnsaved.clear();
+}
+forgetOnSignOut(() => {
+    endSession();
     keptDrafts.clear();
 });
+/**
+ * The person the views here act for. The shell can replace the account without a sign-out:
+ * when it does, work begun for the last person ends before anything can send it (it is
+ * set in a layout effect, which runs before an effect's cleanup flushes a waiting edit).
+ */
+let actingFor: string | undefined;
 
 /** A write dropped because the session it was queued in has ended. */
 class SessionEnded extends Error {}
@@ -332,6 +352,14 @@ export const TableView = onDemand(
         const { t } = useTranslation(['dataspace.views']);
         const message = useErrorText(['dataspace', 'common']);
         const personId = useContext(CurrentUser)?.id;
+        useLayoutEffect(() => {
+            if (actingFor !== personId) {
+                if (actingFor !== undefined) {
+                    endSession();
+                }
+                actingFor = personId;
+            }
+        }, [personId]);
         const latest = useRef({ t, message });
         latest.current = { t, message };
         const routes = useMemo(() => viewRoutes(datasetId, table), [datasetId, table]);
