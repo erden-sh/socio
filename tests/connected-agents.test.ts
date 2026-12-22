@@ -1323,7 +1323,7 @@ it('offers data:read only while the dashboards flag is on for the person, and it
     expect((await off.platform.agentGrants.resolve(offTokens.access_token, MCP))?.scopes).toEqual(['pages:read']);
 
     // On: granted, and its tools read the person's datasets.
-    const on = await brain({ flags: { dashboards: true } });
+    const on = await brain({ flags: { dashboards: true, 'dataset-views': false } });
     const bea = await on.person('bea@example.com', 'Bea');
     expect(await consentScopes(on, bea.jar)).toEqual(['data:read', 'pages:read']);
     const tokens = await connect(on, bea.jar, { scope: 'data:read' });
