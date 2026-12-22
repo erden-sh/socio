@@ -145,7 +145,7 @@ it('lists, describes and previews the person’s datasets, and never another per
     ]);
     expect(await f.call('describe_source', { source: theirs })).toMatchObject({
         error: true,
-        value: { outcome: 'not_found', untrusted: expect.any(String) },
+        value: { outcome: 'not_found', code: expect.any(String), untrusted: expect.any(String) },
     });
 
     const preview = await f.call('preview_query', { spec: sum(mine) });
@@ -266,7 +266,9 @@ it('refuses a preview whose columns and figures alone are over the size cap', as
             totals: true,
         },
     });
-    expect(answer).toMatchObject({ value: { outcome: 'error', untrusted: expect.any(String) } });
+    expect(answer).toMatchObject({
+        value: { outcome: 'error', code: 'dashboards.preview_too_large', untrusted: expect.any(String) },
+    });
     expect(Buffer.byteLength(JSON.stringify(answer.value))).toBeLessThanOrEqual(PREVIEW_BYTES);
 });
 
@@ -531,4 +533,15 @@ it('keeps a dashboard comparison’s windows and which of them is still filling'
         expect.objectContaining({ label: 'ytd', partial: true }),
         expect.objectContaining({ label: 'previous_year', partial: false }),
     ]);
+});
+
+it('tells a grant with a data scope how the data tools work, and points to the help only with docs:read', async () => {
+    const plain = await fixture(['pages:read']);
+    expect(plain.client.getInstructions()).not.toMatch(/dashboard/i);
+    const data = await fixture(['data:read']);
+    expect(data.client.getInstructions()).toMatch(/draft only the person sees/);
+    expect(data.client.getInstructions()).toMatch(/256 KB/);
+    expect(data.client.getInstructions()).not.toMatch(/data-for-agents/);
+    const withDocs = await fixture(['data:read', 'docs:read']);
+    expect(withDocs.client.getInstructions()).toMatch(/\/docs\/data-for-agents/);
 });

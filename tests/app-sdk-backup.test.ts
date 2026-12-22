@@ -55,9 +55,15 @@ let clock = NOW;
 const cleanup: Array<() => unknown> = [];
 afterEach(async () => {
     vi.restoreAllMocks();
+    // A test's background lease renewals stay its own. One still pending can
+    // fail with ENOENT once its work directory is gone (a DELETE, or the
+    // volume removed below); the handler ignores that, but left in
+    // `renewals`, a later test that awaits the list would fail on it.
+    await Promise.allSettled(renewals.splice(0));
     for (const fn of cleanup.splice(0).reverse()) {
         await fn();
     }
+    renewals.length = 0;
     clock = NOW;
 });
 
