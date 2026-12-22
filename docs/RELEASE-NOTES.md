@@ -29,10 +29,21 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+## v0.70.1 (2026-12-22)
+
+This release lets socios read the help docs, so they can build dashboards and views from a request and answer how-to questions. Huge dashboard tile values now show in short form instead of every digit.
+
+- Socios can read the help docs and build dashboards and views from a request (CB-452)
+- Huge dashboard tile values show in short form (CB-452)
+
 ### Fixed
 
 - **Socios can read the help docs.** A socio now has the help articles (a new Help docs capability: `list_docs`, `search_docs`, `read_docs`, filtered by the role of the person it acts for), so it can build dashboards and views from a request and answer how-to questions. Its dashboard and view tools point to the format reference, and a refusal says what was expected at each path instead of "Invalid input" (CB-452)
 - Huge dashboard tile values now show in short form instead of every digit (CB-452)
+
+### Upgrading
+
+- No migrations, and no new settings.
 
 ## v0.70.0 (2026-12-22)
 
