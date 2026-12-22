@@ -33,8 +33,13 @@ export interface DashboardRepository {
     candidates(userId: string, spaceIds: readonly string[]): Promise<StoredDashboard[]>;
     /** The live drafts an agent or a socio made for `userId` (`createdFor`) that nobody has published or deleted. */
     countAgentDrafts(userId: string): Promise<number>;
-    /** A new dashboard at version 1, with its first version. */
-    insert(dashboard: StoredDashboard): Promise<void>;
+    /**
+     * A new dashboard at version 1, with its first version. With
+     * `agentDraftLimit`, the count of `countAgentDrafts` for its `createdFor`
+     * and the insert are one transaction: false, nothing written, when the
+     * person already has that many.
+     */
+    insert(dashboard: StoredDashboard, options?: { agentDraftLimit?: number }): Promise<boolean>;
     /**
      * The definition saved as `baseVersion + 1`, with its version row; false
      * when it is no longer at `baseVersion`, or, with `draftOnly`, no longer

@@ -230,3 +230,20 @@ it('caps the draft dashboards agents hold for a person, never the person’s own
     await f.service.remove('alice', made[1]!);
     await f.service.create(f.agent, { definition: definitionOf(f.granted, 'Room 2') });
 });
+
+it('lets only one of two concurrent agent creates take the last place', async () => {
+    const f = await fixture();
+    const max = AGENT_DRAFT_LIMITS.dashboards;
+    for (let i = 0; i < max - 1; i++) {
+        await f.service.create(f.agent, { definition: definitionOf(f.granted, `A${i}`) });
+    }
+    const results = await Promise.allSettled([
+        f.service.create(f.agent, { definition: definitionOf(f.granted, 'Race 1') }),
+        f.service.create(f.socio, { definition: definitionOf(f.granted, 'Race 2') }),
+    ]);
+    expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
+    expect(results.find((r) => r.status === 'rejected')).toMatchObject({
+        reason: { status: 429, code: 'dashboards.draft_limit' },
+    });
+    expect(await f.repo.countAgentDrafts('alice')).toBe(max);
+});

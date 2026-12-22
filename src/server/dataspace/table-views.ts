@@ -1235,10 +1235,6 @@ export class TableViews {
                 { draftUpdatedAt: before.updatedAt },
             );
         }
-        // Replacing the agent's own draft adds none; only a new one counts.
-        if (draftsOnly(writer) && !before && this.repo.countAgentMade(userId) >= AGENT_DRAFT_LIMITS.views) {
-            throw draftLimitRefusal();
-        }
         const definition = this.checked(t, { ...parsed.data.definition, version: parsed.data.baseVersion }, viewId);
         const draft: StoredDraft = {
             datasetId: t.dataset.id,
@@ -1250,7 +1246,14 @@ export class TableViews {
             updatedAt: Math.max(this.now(), (before?.updatedAt ?? 0) + 1),
             via: writerVia(writer),
         };
-        this.repo.saveDraftNow(draft);
+        // Replacing an agent's own draft adds none; a new one, or the person's, counts (one transaction).
+        if (draftsOnly(writer)) {
+            if (!this.repo.saveDraftCappedNow(draft, AGENT_DRAFT_LIMITS.views)) {
+                throw draftLimitRefusal();
+            }
+        } else {
+            this.repo.saveDraftNow(draft);
+        }
         // A person's own draft isn't audited; one an agent or a socio writes for them names it.
         if (draftsOnly(writer)) {
             this.sources.audit(
@@ -1297,11 +1300,8 @@ export class TableViews {
         if (definition.visibility === 'dataset' && !t.rights.saveShared) {
             throw this.readOnly(t);
         }
-        if (draftsOnly(writer) && this.repo.countAgentMade(userId) >= AGENT_DRAFT_LIMITS.views) {
-            throw draftLimitRefusal();
-        }
         const at = this.now();
-        this.repo.insertNow({
+        const stored: StoredView = {
             id,
             datasetId: t.dataset.id,
             tableName: t.table.name,
@@ -1313,7 +1313,14 @@ export class TableViews {
             createdAt: at,
             updatedAt: at,
             createdVia: writerVia(writer),
-        });
+        };
+        if (draftsOnly(writer)) {
+            if (!this.repo.insertCappedNow(stored, AGENT_DRAFT_LIMITS.views)) {
+                throw draftLimitRefusal();
+            }
+        } else {
+            this.repo.insertNow(stored);
+        }
         if (parsed.data.fromDraft) {
             this.repo.deleteDraftNow(t.dataset.id, t.table.name, parsed.data.fromDraft, userId);
         }

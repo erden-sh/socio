@@ -396,14 +396,6 @@ export class Dashboards {
         if (live.length) {
             throw invalid(live);
         }
-        if (draftsOnly(writer) && (await this.ports.repo.countAgentDrafts(userId)) >= AGENT_DRAFT_LIMITS.dashboards) {
-            throw new DashboardError(
-                `You already have ${AGENT_DRAFT_LIMITS.dashboards} draft dashboards made by agents. Delete or publish some drafts first, then try again.`,
-                429,
-                DASHBOARD_AGENT_CODES.draftLimit,
-                { max: AGENT_DRAFT_LIMITS.dashboards },
-            );
-        }
         const at = this.now();
         const d: StoredDashboard = {
             id: `db_${randomBytes(12).toString('base64url')}`,
@@ -420,7 +412,19 @@ export class Dashboards {
             updatedVia: writerVia(writer),
             publishedAt: null,
         };
-        await this.ports.repo.insert(d);
+        // The count and the insert are one transaction, so concurrent makers can't both take the last place.
+        const made = await this.ports.repo.insert(
+            d,
+            draftsOnly(writer) ? { agentDraftLimit: AGENT_DRAFT_LIMITS.dashboards } : {},
+        );
+        if (!made) {
+            throw new DashboardError(
+                `You already have ${AGENT_DRAFT_LIMITS.dashboards} draft dashboards made by agents. Delete or publish some drafts first, then try again.`,
+                429,
+                DASHBOARD_AGENT_CODES.draftLimit,
+                { max: AGENT_DRAFT_LIMITS.dashboards },
+            );
+        }
         return (await this.read(reader, d.id)).answer;
     }
 

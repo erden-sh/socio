@@ -18,6 +18,7 @@ import { Context } from 'effect';
 import { afterEach, expect, it } from 'vitest';
 
 import type { AgentScope } from '@socio/shared/agents/scopes';
+import { AGENT_DRAFT_LIMITS } from '@socio/shared/dashboards/api';
 
 import { agentMcpServer } from '../src/server/agents/mcp-tools.js';
 import { DEFAULT_MOCK_USERS } from '../src/server/auth/config.js';
@@ -323,4 +324,42 @@ it('makes personal views and writes the person’s draft of a shared one, never 
     ).toMatchObject({
         outcome: 'not_found',
     });
+});
+
+it('answers the draft limit as a refusal the agent can act on, with its code and limit', async () => {
+    const f = await fixture();
+    const sales = await f.dataset('alice', 'Acme sales', [{ id: 1, amount: 5 }]);
+    const writer = { kind: 'user' as const, userId: 'alice', agent: { grantId: 'other-grant' } };
+    for (let i = 0; i < AGENT_DRAFT_LIMITS.dashboards; i++) {
+        await f.dashboards.create(writer, { definition: definitionOf(sales, `D${i}`) });
+    }
+    const refused = await f.call('create_dashboard', { definition: definitionOf(sales) });
+    expect(refused.error).toBe(false);
+    expect(refused.value).toMatchObject({
+        outcome: 'error',
+        code: 'dashboards.draft_limit',
+        max: AGENT_DRAFT_LIMITS.dashboards,
+        message: expect.stringContaining('Delete or publish'),
+    });
+    const views = f.data.tableViews;
+    for (let i = 0; i < AGENT_DRAFT_LIMITS.views; i++) {
+        views.create(writer, sales, 'payments', {
+            schema: 1,
+            definition: { ...viewOf(`V${i}`), schema: 1, dataset: sales, table: 'payments', visibility: 'personal' },
+        });
+    }
+    const viewRefused = await f.call('create_view', { source: sales, table: 'payments', definition: viewOf('More') });
+    expect(viewRefused.value).toMatchObject({
+        outcome: 'error',
+        code: 'dataspace.view_draft_limit',
+        max: AGENT_DRAFT_LIMITS.views,
+    });
+    const draftRefused = await f.call('update_view', {
+        source: sales,
+        table: 'payments',
+        view: 'default',
+        baseVersion: 1,
+        definition: viewOf('Default'),
+    });
+    expect(draftRefused.value).toMatchObject({ outcome: 'error', code: 'dataspace.view_draft_limit' });
 });

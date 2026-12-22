@@ -231,7 +231,12 @@ it('caps the views and drafts agents hold for a person, never the person’s own
     // A socio acting for the same person counts against the same limit.
     expect(refused(() => f.create(f.socio, f.granted, 'Socio too many'))).toMatchObject(expected);
     // A new draft is refused too, but replacing the agent's own draft is not.
-    expect(refused(() => f.views.saveDraft(f.agent, f.granted, 'payments', 'default', draft('Default')))).toMatchObject(
+    const ofDefault = {
+        schema: 1,
+        definition: { ...f.definition(f.granted, 'Default', 'personal'), id: 'default', version: 1 },
+        baseVersion: 1,
+    };
+    expect(refused(() => f.views.saveDraft(f.agent, f.granted, 'payments', 'default', ofDefault))).toMatchObject(
         expected,
     );
     f.views.saveDraft(f.agent, f.granted, 'payments', shared.id, draft('Idea 2'), {
@@ -242,4 +247,29 @@ it('caps the views and drafts agents hold for a person, never the person’s own
     // Deleting the person's draft of it frees the room: the person's replacement is theirs.
     f.views.saveDraft('alice', f.granted, 'payments', shared.id, draft('Alice took it'));
     expect(() => f.create(f.agent, f.granted, 'Room again')).not.toThrow();
+});
+
+it('counts a person’s own draft an agent replaces, so the limit can’t be passed that way', async () => {
+    const f = await fixture();
+    const shared = f.create('alice', f.granted, 'Shared', 'dataset');
+    const draft = (name: string) => ({
+        schema: 1,
+        definition: { ...f.definition(f.granted, name, 'dataset'), id: shared.id, version: 1 },
+        baseVersion: 1,
+    });
+    for (let i = 0; i < AGENT_DRAFT_LIMITS.views; i++) {
+        f.create(f.agent, f.granted, `Agent ${i}`);
+    }
+    // The person's own draft is not counted; the agent names its time and still can't take a place.
+    const own = f.views.saveDraft('alice', f.granted, 'payments', shared.id, draft('Alice’s'));
+    let refusal: unknown;
+    try {
+        f.views.saveDraft(f.agent, f.granted, 'payments', shared.id, draft('Agent’s'), {
+            draftUpdatedAt: own.draft.updatedAt,
+        });
+    } catch (error) {
+        refusal = error;
+    }
+    expect(refusal).toMatchObject({ status: 429, code: 'dataspace.view_draft_limit' });
+    expect(f.views.get('alice', f.granted, 'payments', shared.id, 1).draft?.definition.name).toBe('Alice’s');
 });

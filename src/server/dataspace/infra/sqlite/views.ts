@@ -45,6 +45,19 @@ export class SqliteViews extends SqliteRepository implements ViewRepository {
         this.db.insert(v).values(view).run();
     }
 
+    insertCappedNow(view: StoredView, limit: number) {
+        return this.data.uow.transactSync(
+            () => {
+                if (this.countAgentMade(view.ownerUserId) >= limit) {
+                    return false;
+                }
+                this.insertNow(view);
+                return true;
+            },
+            { label: 'insert agent view' },
+        );
+    }
+
     saveNow(
         id: string,
         change: Pick<StoredView, 'definition' | 'visibility' | 'updatedBy' | 'updatedAt'>,
@@ -105,6 +118,32 @@ export class SqliteViews extends SqliteRepository implements ViewRepository {
                 },
             })
             .run();
+    }
+
+    saveDraftCappedNow(draft: StoredDraft, limit: number) {
+        return this.data.uow.transactSync(
+            () => {
+                const counted =
+                    this.db
+                        .select({ via: d.via })
+                        .from(d)
+                        .where(
+                            and(
+                                eq(d.datasetId, draft.datasetId),
+                                eq(d.tableName, draft.tableName),
+                                eq(d.viewId, draft.viewId),
+                                eq(d.userId, draft.userId),
+                            ),
+                        )
+                        .get()?.via != null;
+                if (!counted && this.countAgentMade(draft.userId) >= limit) {
+                    return false;
+                }
+                this.saveDraftNow(draft);
+                return true;
+            },
+            { label: 'save agent view draft' },
+        );
     }
 
     deleteDraftNow(datasetId: string, table: string, viewId: string, userId: string) {

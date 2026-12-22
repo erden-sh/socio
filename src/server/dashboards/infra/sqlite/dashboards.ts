@@ -68,8 +68,15 @@ export class SqliteDashboards implements DashboardRepository {
         return Number(row?.n ?? 0);
     }
 
-    insert(dashboard: StoredDashboard) {
+    insert(dashboard: StoredDashboard, { agentDraftLimit }: { agentDraftLimit?: number } = {}) {
         return this.write('insert dashboard', async () => {
+            if (
+                agentDraftLimit !== undefined &&
+                dashboard.createdFor !== null &&
+                (await this.countAgentDrafts(dashboard.createdFor)) >= agentDraftLimit
+            ) {
+                return false;
+            }
             await this.db.insert(d).values(dashboard).run();
             await this.db
                 .insert(dashboardVersions)
@@ -83,6 +90,7 @@ export class SqliteDashboards implements DashboardRepository {
                     savedVia: dashboard.updatedVia,
                 })
                 .run();
+            return true;
         });
     }
 
