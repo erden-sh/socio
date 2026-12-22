@@ -57,6 +57,47 @@ const PART: Record<DateBucket, string> = {
     year: 'year',
 };
 
+/** The characters JavaScript's `String.prototype.trim` removes, as `cellInstant` trims stored text. */
+const JS_SPACE = [
+    9, 10, 11, 12, 13, 32, 160, 5760, 8192, 8193, 8194, 8195, 8196, 8197, 8198, 8199, 8200, 8201, 8202, 8232, 8233,
+    8239, 8287, 12288, 65279,
+]
+    .map((code) => `chr(${code})`)
+    .join(' || ');
+/**
+ * Stored ISO 8601 text, as `cellInstant` reads it: `YYYY-MM-DD`, or the day,
+ * `T` or a space, `HH:MM`, optional seconds and fraction, and an optional
+ * `Z`, `+HH:MM` or `+HHMM`, its groups named in order by `ISO_PARTS`.
+ */
+const ISO_INSTANT = `'^([0-9]{4})-([0-9]{2})-([0-9]{2})(?:[T ]([0-9]{2}):([0-9]{2})(?::([0-9]{2})(?:\\.([0-9]+))?)?([Zz]|[+-][0-9]{2}:?[0-9]{2})?)?$'`;
+const ISO_PARTS = `['y', 'mo', 'd', 'h', 'mi', 's', 'f', 'z']`;
+
+/**
+ * `cellInstant` over a TEXT column, as ms since the epoch: the twin of
+ * SQLite's `instantOf`. Without an offset the text is UTC; a fraction past
+ * milliseconds is cut, as `Date.parse` cuts it; a day past its month's end
+ * (up to 31) runs into the next month, and `24:00` is the next midnight,
+ * as `Date.parse` reads them. Any other text, empty text included, is no
+ * instant (null), never an error.
+ */
+function instantText(c: string) {
+    const t = `trim(${c}, ${JS_SPACE})`;
+    // Every cast is a TRY_CAST: DuckDB may read the parts of text that didn't match, and that is never an error.
+    const p = `regexp_extract(${t}, ${ISO_INSTANT}, ${ISO_PARTS})`;
+    const part = (name: string) => `struct_extract(${p}, '${name}')`;
+    const n = (name: string) => `TRY_CAST(${part(name)} AS BIGINT)`;
+    const z = part('z');
+    const zone = `replace(${z}, ':', '')`;
+    const offsetMs = `CASE WHEN length(${z}) >= 5 THEN (CASE substr(${zone}, 1, 1) WHEN '-' THEN -1 ELSE 1 END) * (TRY_CAST(substr(${zone}, 2, 2) AS BIGINT) * 60 + TRY_CAST(substr(${zone}, 4, 2) AS BIGINT)) * 60000 ELSE 0 END`;
+    const fraction = `CASE WHEN ${part('f')} <> '' THEN TRY_CAST(substr(${part('f')} || '00', 1, 3) AS BIGINT) ELSE 0 END`;
+    // Hours to 23, or 24:00 exactly; minutes and seconds to 59; offsets to 23:59.
+    const clockOk = `(${part('h')} = '' OR ((${n('mi')} <= 59 AND coalesce(${n('s')}, 0) <= 59) AND (${n('h')} < 24 OR (${n('h')} = 24 AND ${n('mi')} = 0 AND coalesce(${n('s')}, 0) = 0 AND coalesce(${n('f')}, 0) = 0)) AND (length(${z}) < 5 OR (TRY_CAST(substr(${zone}, 2, 2) AS BIGINT) <= 23 AND TRY_CAST(substr(${zone}, 4, 2) AS BIGINT) <= 59))))`;
+    const dayOk = `${n('mo')} BETWEEN 1 AND 12 AND ${n('d')} BETWEEN 1 AND 31`;
+    const days = `(date_diff('day', DATE '1970-01-01', make_date(${n('y')}, greatest(1, least(12, ${n('mo')})), 1)) + ${n('d')} - 1)`;
+    const clock = `(coalesce(${n('h')}, 0) * 3600000 + coalesce(${n('mi')}, 0) * 60000 + coalesce(${n('s')}, 0) * 1000 + ${fraction})`;
+    return `CASE WHEN regexp_full_match(${t}, ${ISO_INSTANT}) THEN CASE WHEN ${dayOk} AND ${clockOk} THEN ${days} * 86400000 + ${clock} - ${offsetMs} END END`;
+}
+
 /** The number in ms of `c` when it is one an instant may be (`abs <= 8.64e15`, as `Date` holds). */
 const msNumber = (c: string, type: string) =>
     `CASE WHEN abs(${c}) <= 8.64e15 THEN ${type === 'DECIMAL' || type === 'NUMERIC' ? `CAST(${c} AS DOUBLE)` : c} END`;
@@ -148,7 +189,10 @@ export const DUCKDB: Dialect = {
         if (NUMERIC.has(type)) {
             return msNumber(c, type);
         }
-        // No field kind keeps an instant as text in an analytical table (`KIND_COLUMN_TYPES`).
+        if (type === 'TEXT') {
+            return instantText(c);
+        }
+        // No field kind keeps an instant in any other type (`KIND_COLUMN_TYPES`).
         return 'CAST(NULL AS BIGINT)';
     },
     checkedOf(c, type) {

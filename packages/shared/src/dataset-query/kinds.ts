@@ -58,7 +58,11 @@ export function baseColumnType(type: string): string {
     return 'NUMERIC';
 }
 
-/** The column types each kind may be stored as; `id` fits any primary key. */
+/**
+ * The column types each kind may be stored as; `id` fits any primary key.
+ * A `datetime` on TEXT holds ISO 8601 text (`cellInstant`): with `Z` or
+ * an offset, or without one, which reads as UTC.
+ */
 export const KIND_COLUMN_TYPES: Record<FieldKind, readonly string[]> = {
     text: ['TEXT'],
     long_text: ['TEXT'],
@@ -67,7 +71,7 @@ export const KIND_COLUMN_TYPES: Record<FieldKind, readonly string[]> = {
     percent: ['REAL', 'NUMERIC', 'DECIMAL'],
     checkbox: ['BOOLEAN', 'INTEGER'],
     date: ['TEXT', 'DATE', 'DATETIME'],
-    datetime: ['DATETIME', 'TIMESTAMP', 'INTEGER'],
+    datetime: ['DATETIME', 'TIMESTAMP', 'INTEGER', 'TEXT'],
     select: ['TEXT'],
     multi_select: ['JSON', 'TEXT'],
     person: ['TEXT'],
