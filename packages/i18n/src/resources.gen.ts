@@ -10556,6 +10556,18 @@ export interface EnglishResources {
             cancel: 'Cancel';
             open: 'Open';
         };
+        picker: {
+            title: 'Share a dataset with {{plugin}}?';
+            description: '{{plugin}} asks to read one of your datasets. Nothing is shared unless you pick one. It can only read it, and you can stop sharing it from the dataset’s page.';
+            need: '{{plugin}} says:';
+            list: 'Your datasets';
+            loading: 'Loading your datasets…';
+            empty: 'You have no datasets you can share with this extension.';
+            'load-failed': 'Could not load your datasets.';
+            'share-failed': 'Could not share the dataset.';
+            cancel: 'Cancel';
+            share: 'Share';
+        };
         missing: {
             title: 'Extension not available';
             description: 'It is not installed on this instance, it is disabled, or it is not open to you. An admin can change that from Extensions.';

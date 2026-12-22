@@ -36,10 +36,12 @@ export {
     openInHost,
     openWorkspaceSettings,
     pluginParentOrigin,
+    PluginDatasetError,
     PluginQueryError,
     postToPluginHost,
     queryHost,
+    requestDataset,
 } from './bridge';
 export { PLUGIN_SETTINGS_PATHS } from '@socio/shared/plugins/plugins';
-export type { PluginRoute, PluginSettingsPath } from '@socio/shared/plugins/plugins';
+export type { PluginPickedDataset, PluginRoute, PluginSettingsPath } from '@socio/shared/plugins/plugins';
 export type { BadgeVariant, CalendarEvent, CalendarTime, FilterAccount } from './types';
