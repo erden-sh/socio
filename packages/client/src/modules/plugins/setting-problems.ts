@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useRef } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
 import {
@@ -47,12 +47,17 @@ export function useSettingProblemText() {
  */
 export function useSettingsErrorText() {
     const errorText = useErrorText(['plugins']);
+    // The latest words, read at call time: the function stays the same
+    // across renders and language changes, as `useErrorText`'s does, so the
+    // form's save and leave effects don't run again when the language changes.
     const problemText = useSettingProblemText();
+    const latest = useRef(problemText);
+    latest.current = problemText;
     return useCallback(
         (error: unknown, fallback: string) => {
             if (error instanceof ApiError && error.code === 'plugins.setting_invalid' && !error.paramsRejected) {
                 const { reason, ...params } = error.params ?? {};
-                const problem = typeof reason === 'string' ? problemText({ code: reason, params }) : undefined;
+                const problem = typeof reason === 'string' ? latest.current({ code: reason, params }) : undefined;
                 if (problem) {
                     return errorText(
                         new ApiError(error.message, error.status, error.code, { ...error.params, problem }),
@@ -62,7 +67,7 @@ export function useSettingsErrorText() {
             }
             return errorText(error, fallback);
         },
-        [errorText, problemText],
+        [errorText],
     );
 }
 

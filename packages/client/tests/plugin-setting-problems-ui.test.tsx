@@ -151,4 +151,25 @@ it('shows the server’s English, byte for byte, in en-US', async () => {
     expect(await saveLimit('9')).toBe(`LIMIT: Choose one of: ${TRICKY}, two.`);
 });
 
+it('keeps saved settings waiting to apply when the language changes', async () => {
+    const onApply = vi.fn(async () => {});
+    const onSave = vi.fn(async () => ({ applyInMs: 60_000 }));
+    host = document.body.appendChild(document.createElement('div'));
+    root = createRoot(host);
+    await act(async () => root!.render(<PluginSettingsForm plugin={plugin()} onSave={onSave} onApply={onApply} />));
+    const input = host.querySelector<HTMLInputElement>('[data-key="LIMIT"] input')!;
+    type(input, '7');
+    await act(async () => input.dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
+    for (let tick = 0; tick < 50 && !host.querySelector('[data-slot="apply-status"][data-status="pending"]'); tick++) {
+        await act(async () => new Promise((resolve) => setTimeout(resolve, 5)));
+    }
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(host.querySelector('[data-slot="apply-status"]')?.getAttribute('data-status')).toBe('pending');
+    // A language change re-renders with new words, and leaves the save's wait alone.
+    await act(async () => void (await getI18n().changeLanguage('es-419')));
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(onApply).not.toHaveBeenCalled();
+    expect(host.querySelector('[data-slot="apply-status"]')?.getAttribute('data-status')).toBe('pending');
+});
+
 vi.setConfig({ testTimeout: 20_000 });
