@@ -513,23 +513,28 @@ function SortTab(props: {
                 <Group testID="dataset-sorts">
                     {sort.map((s, index) => (
                         <Row key={`${s.field}-${index}`} first={index === 0}>
-                            <Text className="min-w-0 flex-1">{label(s.field)}</Text>
-                            <SegmentedControl
-                                options={[
-                                    { value: 'asc', label: say(dataspaceViews('sort.asc')) },
-                                    { value: 'desc', label: say(dataspaceViews('sort.desc')) },
-                                ]}
-                                selected={s.dir ?? 'asc'}
-                                onSelect={(dir) => save(sort.map((x, i) => (i === index ? { ...x, dir } : x)))}
-                                accessibilityLabel={say(datasets('options.sort.order', { field: label(s.field) }))}
-                            />
-                            <Button
-                                label={say(datasets('options.filter.remove'))}
-                                icon="x"
-                                iconOnly
-                                variant="ghost"
-                                onPress={() => save(sort.filter((_, i) => i !== index))}
-                            />
+                            {/* The order under the field's name: a language's longer words would squeeze the name out. */}
+                            <View className="min-w-0 flex-1 gap-2">
+                                <View className="flex-row items-center gap-2">
+                                    <Text className="min-w-0 flex-1">{label(s.field)}</Text>
+                                    <Button
+                                        label={say(datasets('options.filter.remove'))}
+                                        icon="x"
+                                        iconOnly
+                                        variant="ghost"
+                                        onPress={() => save(sort.filter((_, i) => i !== index))}
+                                    />
+                                </View>
+                                <SegmentedControl
+                                    options={[
+                                        { value: 'asc', label: say(dataspaceViews('sort.asc')) },
+                                        { value: 'desc', label: say(dataspaceViews('sort.desc')) },
+                                    ]}
+                                    selected={s.dir ?? 'asc'}
+                                    onSelect={(dir) => save(sort.map((x, i) => (i === index ? { ...x, dir } : x)))}
+                                    accessibilityLabel={say(datasets('options.sort.order', { field: label(s.field) }))}
+                                />
+                            </View>
                         </Row>
                     ))}
                 </Group>
