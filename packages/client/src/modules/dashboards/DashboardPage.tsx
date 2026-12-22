@@ -21,6 +21,7 @@ import { WorkspacePage } from '../../views/WorkspacePage';
 
 import { DashboardBlocks } from './DashboardBlocks';
 import { ago } from './format';
+import { noteOpened } from './list-prefs';
 import { ParamBar } from './ParamBar';
 import './dashboards.css';
 
@@ -93,11 +94,15 @@ export function DashboardPage({ id }: { id: string }) {
     const reloadedFor = useRef<number | undefined>(undefined);
     /** Settings already answered by the latest run, after dropping choices it didn't take: no rerun. */
     const answeredKey = useRef<string | undefined>(undefined);
+    const personRef = useRef(person);
+    personRef.current = person;
 
     const load = useCallback(() => {
         api<DashboardResponse>(`/dashboards/${encodeURIComponent(id)}`).then(
             (answer) => {
                 shownVersion.current = answer.dashboard.version;
+                // First in the list's "Recently viewed" for this person.
+                noteOpened(personRef.current, answer.dashboard.id);
                 setLoadError(undefined);
                 setLoaded(answer);
                 setOpen(answer.state?.open ?? {});

@@ -27,7 +27,9 @@ import {
     type CreateDashboardBody,
     type DashboardDetailBody,
     type DashboardDetailResponse,
+    type DashboardListItem,
     type DashboardListResponse,
+    type DashboardOutlineRow,
     type DashboardResponse,
     type DashboardAgentCode,
     type DashboardRouteCode,
@@ -42,6 +44,7 @@ import {
 } from '@socio/shared/dashboards/api';
 import {
     checkDashboardDefinition,
+    DASHBOARD_BLOCK_TYPES,
     DASHBOARD_LIMITS,
     DASHBOARDS_SCHEMA,
     checkSides,
@@ -81,6 +84,8 @@ import {
     viaOf,
     type DashboardRepository,
     type StoredDashboard,
+    type StoredDashboardListing,
+    type StoredDashboardOutline,
     type StoredDashboardSummary,
 } from './domain/repositories.js';
 import { DashboardRuns, detailProbes, detailProblems } from './runs.js';
@@ -124,6 +129,72 @@ export interface DashboardsPorts {
     /** The workspace's zone, for a definition in `workspace` time. */
     workspaceTimeZone: () => string;
     now?: () => number;
+}
+
+/** JSON text the store answered, parsed; undefined for anything else. */
+function parsed(text: unknown): unknown {
+    if (typeof text !== 'string') {
+        return undefined;
+    }
+    try {
+        return JSON.parse(text) as unknown;
+    } catch {
+        return undefined;
+    }
+}
+
+const BLOCK_TYPES = new Set<string>(DASHBOARD_BLOCK_TYPES);
+
+/**
+ * What a list shows of a definition (`DashboardListItem`), from the parts
+ * the store took out of it. Read leniently, as a client reads a
+ * definition: a part that isn't the shape a save checks is left out, a
+ * block of a type this server doesn't know is `unsupported`, and nothing
+ * is longer than a definition may have.
+ */
+export function listedOutline(
+    stored: StoredDashboardOutline,
+): Pick<DashboardListItem, 'description' | 'outline' | 'datasets'> {
+    const description =
+        typeof stored.description === 'string' && stored.description.trim()
+            ? stored.description.slice(0, DASHBOARD_LIMITS.description)
+            : undefined;
+    const types = parsed(stored.blockTypes);
+    const typeOf = (name: unknown) => {
+        const type =
+            typeof name === 'string' && types && typeof types === 'object' && Object.hasOwn(types, name)
+                ? (types as Record<string, unknown>)[name]
+                : undefined;
+        return typeof type === 'string' && BLOCK_TYPES.has(type) ? type : 'unsupported';
+    };
+    const rows = parsed(stored.layout);
+    const outline: DashboardOutlineRow[] = [];
+    for (const row of Array.isArray(rows) ? rows.slice(0, DASHBOARD_LIMITS.rows) : []) {
+        const names: unknown = row && typeof row === 'object' ? (row as { blocks?: unknown }).blocks : undefined;
+        if (!Array.isArray(names) || !names.length) {
+            continue;
+        }
+        const blocks = names.slice(0, DASHBOARD_LIMITS.blocksPerRow).map(typeOf);
+        const widths: unknown = (row as { widths?: unknown }).widths;
+        const fits =
+            Array.isArray(widths) &&
+            widths.length === blocks.length &&
+            widths.every((w) => Number.isInteger(w) && (w as number) >= 1 && (w as number) <= 12);
+        outline.push(fits ? { blocks, widths: widths as number[] } : { blocks });
+    }
+    const read = parsed(stored.datasets);
+    const datasets = [
+        ...new Set(
+            (Array.isArray(read) ? read : []).filter(
+                (id): id is string => typeof id === 'string' && id.length > 0 && id.length <= 64,
+            ),
+        ),
+    ].slice(0, DASHBOARD_LIMITS.sources);
+    return {
+        ...(description ? { description } : {}),
+        ...(outline.length ? { outline } : {}),
+        ...(datasets.length ? { datasets } : {}),
+    };
 }
 
 /** The person a dashboard is for while it is a draft. */
@@ -236,7 +307,13 @@ export class Dashboards {
                 this.sees(reader, d) &&
                 (space === undefined || (space === 'none' ? d.spaceId === null : d.spaceId === space)),
         );
-        return { schema: DASHBOARDS_SCHEMA, dashboards: shown.map((d) => this.summary(reader, d)) };
+        return {
+            schema: DASHBOARDS_SCHEMA,
+            dashboards: shown.map((d: StoredDashboardListing): DashboardListItem => ({
+                ...this.summary(reader, d),
+                ...listedOutline(d.outline),
+            })),
+        };
     }
 
     /**

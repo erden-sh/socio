@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, inArray, isNull, or } from 'drizzle-orm';
+import { and, asc, count, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 
 import type { SqliteData } from '@socio/data/open';
 import type { DashboardState } from '@socio/shared/dashboards/api';
@@ -7,7 +7,7 @@ import {
     viaOf,
     type DashboardRepository,
     type StoredDashboard,
-    type StoredDashboardSummary,
+    type StoredDashboardListing,
 } from '../../domain/repositories.js';
 
 import { dashboards, dashboardState, dashboardVersions } from './schema.js';
@@ -30,6 +30,20 @@ const { definition: _definition, ...summaryColumns } = {
     publishedAt: d.publishedAt,
 };
 const columns = { ...summaryColumns, definition: d.definition };
+/**
+ * What a list shows of each definition, taken out by SQLite's JSON
+ * functions in the list's query: the definition itself (up to 256 KB)
+ * never leaves the database for a list.
+ */
+const outlineColumns = {
+    description: sql<unknown>`json_extract(${d.definition}, '$.description')`,
+    layout: sql<unknown>`json_extract(${d.definition}, '$.layout.rows')`,
+    blockTypes: sql<unknown>`(SELECT json_group_object(b.key, json_extract(b.value, '$.type'))
+        FROM json_each(${d.definition}, '$.blocks') AS b WHERE json_type(${d.definition}, '$.blocks') = 'object')`,
+    datasets: sql<unknown>`(SELECT json_group_array(DISTINCT json_extract(s.value, '$.dataset'))
+        FROM json_each(${d.definition}, '$.sources') AS s
+        WHERE json_type(${d.definition}, '$.sources') = 'object' AND json_type(s.value, '$.dataset') = 'text')`,
+};
 
 /**
  * Dashboards on the connection's data layer (CB-110): reads on the open
@@ -57,13 +71,13 @@ export class SqliteDashboards implements DashboardRepository {
             eq(d.createdFor, userId),
             ...(spaceIds.length ? [inArray(d.spaceId, [...spaceIds])] : []),
         );
-        // Without the definition: a list only needs the summary columns.
+        // Without the definition: a list needs the summary columns and the outline taken out of it.
         return (await this.db
-            .select(summaryColumns)
+            .select({ ...summaryColumns, outline: outlineColumns })
             .from(d)
             .where(and(isNull(d.deletedAt), mine))
             .orderBy(asc(d.title), asc(d.id))
-            .all()) as StoredDashboardSummary[];
+            .all()) as StoredDashboardListing[];
     }
 
     async countAgentDrafts(userId: string) {

@@ -32,6 +32,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 ### Changed
 
 - **New dashboard:** opens on asking a socio to build a draft, with the JSON editor behind Advanced (CB-452)
+- **Dashboards list:** dashboards show as cards with a small sketch of each one's layout, its description, the datasets it reads, where it is kept, its status and who made it, or as rows; search, filter by where and status, sort by recent or name, and see the ones you opened last on top. With no dashboards yet, the page says what one is and offers Ask a socio, New dashboard and the help article (CB-404)
 
 ### Fixed
 

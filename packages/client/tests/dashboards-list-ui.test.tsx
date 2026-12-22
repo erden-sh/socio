@@ -1,0 +1,252 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { createMemoryRouter, RouterProvider } from 'react-router';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+import type { DashboardListItem } from '@socio/shared/dashboards/api';
+
+import { DashboardList } from '../src/modules/dashboards/DashboardList';
+import { forgetListPrefs, noteOpened, readListView, readRecent } from '../src/modules/dashboards/list-prefs';
+import { ShellContext, type Shell } from '../src/shell/shell-context';
+
+// The dashboards list (CB-404): cards with a layout preview, search, filters, sort,
+// recently viewed, the grid or list choice, and the empty state.
+
+declare global {
+    var IS_REACT_ACT_ENVIRONMENT: boolean;
+}
+
+globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+} as unknown as typeof ResizeObserver;
+
+const shell = {
+    workspace: {
+        user: { id: 'u-ada', name: 'Ada', role: 'member' },
+        flags: { on: ['dashboards'] },
+        spaces: [{ id: 'sp-sales', name: 'Sales' }],
+        dots: [{ id: 'd-bob', name: 'Bob' }],
+    },
+} as unknown as Shell;
+
+const item = (over: Partial<DashboardListItem> & { id: string; title: string }): DashboardListItem => ({
+    spaceId: null,
+    ownerUserId: 'u-ada',
+    status: 'published',
+    version: 1,
+    updatedAt: Date.now() - 60_000,
+    canEdit: true,
+    canPublish: false,
+    ...over,
+});
+
+let dashboards: DashboardListItem[];
+let host: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    Element.prototype.scrollIntoView ??= () => {};
+    Element.prototype.hasPointerCapture ??= () => false;
+    const now = Date.now();
+    dashboards = [
+        item({
+            id: 'db-rev',
+            title: 'Revenue',
+            description: 'Monthly revenue by region',
+            spaceId: 'sp-sales',
+            updatedAt: now - 3_600_000,
+            outline: [{ blocks: ['tiles'] }, { blocks: ['bar', 'table'], widths: [8, 4] }],
+            datasets: ['ds-orders', 'ds-secret'],
+        }),
+        item({
+            id: 'db-ideas',
+            title: 'Ideas',
+            status: 'draft',
+            updatedAt: now - 60_000,
+            updatedVia: { kind: 'socio', id: 'd-bob' },
+            outline: [{ blocks: ['line'] }],
+        }),
+        item({ id: 'db-churn', title: 'Churn', updatedAt: now - 86_400_000 }),
+    ];
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/data')) {
+            // ds-secret isn't one the person reads: no card names it.
+            return Response.json({ datasets: [{ id: 'ds-orders', name: 'Orders' }], grants: [], usage: {} });
+        }
+        return Response.json({ schema: 1, dashboards });
+    });
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+});
+afterEach(() => {
+    act(() => root.unmount());
+    host.remove();
+    document.body.innerHTML = '';
+    vi.unstubAllGlobals();
+    forgetListPrefs();
+});
+
+async function until(check: () => boolean, what: string) {
+    for (let i = 0; i < 200; i++) {
+        if (check()) {
+            return;
+        }
+        await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
+    }
+    throw new Error(`Timed out waiting for ${what}: ${document.body.textContent}`);
+}
+
+function open() {
+    const router = createMemoryRouter(
+        [
+            { path: '/dashboards', element: <DashboardList /> },
+            { path: '/dashboards/new', element: <p>ask a socio</p> },
+            { path: '/dashboards/:id', element: <p>a dashboard</p> },
+        ],
+        { initialEntries: ['/dashboards'] },
+    );
+    act(() =>
+        root.render(
+            <ShellContext.Provider value={shell}>
+                <RouterProvider router={router} />
+            </ShellContext.Provider>,
+        ),
+    );
+    return router;
+}
+
+const $ = (selector: string) => document.querySelector<HTMLElement>(selector);
+const titles = (scope = '[data-slot="dashboard-items"]') =>
+    [...document.querySelectorAll(`${scope} [data-slot="dashboard-card"] h3`)].map((h) => h.textContent);
+const cardOf = (id: string) => $(`[data-slot="dashboard-items"] [data-id="${id}"]`)!;
+
+async function type(text: string) {
+    const input = $('[data-slot="dashboard-search"]') as HTMLInputElement;
+    await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+        setter.call(input, text);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+}
+
+async function pick(slot: string, label: string) {
+    const trigger = $(`[data-slot="${slot}"]`)!;
+    await act(async () => {
+        trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }));
+    });
+    const find = () =>
+        [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((o) => o.textContent === label);
+    await until(() => !!find(), label);
+    const option = find()!;
+    await act(async () => {
+        option.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerType: 'mouse' }));
+        option.click();
+    });
+}
+
+it('shows each dashboard as a card with its layout preview, datasets, where, status and maker', async () => {
+    open();
+    await until(() => titles().length === 3, 'the cards');
+    // Recently updated first.
+    expect(titles()).toEqual(['Ideas', 'Revenue', 'Churn']);
+    const revenue = cardOf('db-rev');
+    expect(revenue.querySelector('a')!.getAttribute('href')).toBe('/dashboards/db-rev');
+    expect(revenue.querySelector('[data-slot="dashboard-description"]')!.textContent).toBe('Monthly revenue by region');
+    // The preview draws the outline's blocks, in order, and nothing else.
+    const blocks = [...revenue.querySelectorAll('[data-slot="dashboard-preview"] [data-block]')].map((b) =>
+        b.getAttribute('data-block'),
+    );
+    expect(blocks).toEqual(['tiles', 'bar', 'table']);
+    const [bar, table] = [...revenue.querySelectorAll('[data-block="bar"] > rect, [data-block="table"] > rect')]
+        .filter((r) => r.parentElement!.firstElementChild === r)
+        .map((r) => Number(r.getAttribute('width')));
+    expect(bar! / table!).toBeCloseTo(2, 1);
+    await until(() => !!revenue.querySelector('[data-slot="dashboard-datasets"]'), 'the dataset names');
+    expect(revenue.querySelector('[data-slot="dashboard-datasets"]')!.textContent).toBe('Reads Orders');
+    expect(revenue.textContent).toContain('Sales ·');
+    expect(revenue.querySelector('[data-slot="dashboard-status-badge"]')!.textContent).toBe('Published');
+    const ideas = cardOf('db-ideas');
+    expect(ideas.querySelector('[data-slot="dashboard-status-badge"]')!.textContent).toBe('Draft');
+    expect(ideas.querySelector('[data-slot="dashboard-via"]')!.textContent).toBe('Made by Bob');
+    expect(ideas.textContent).toContain('Personal ·');
+    // Without an outline, a plain placeholder.
+    expect(cardOf('db-churn').querySelector('[data-slot="dashboard-preview"]')!.hasAttribute('data-empty')).toBe(true);
+});
+
+it('searches titles and descriptions, filters by where and status, and sorts by name', async () => {
+    open();
+    await until(() => titles().length === 3, 'the cards');
+    await type('REGION');
+    expect(titles()).toEqual(['Revenue']);
+    await type('');
+    await pick('dashboard-where', 'Personal');
+    expect(titles()).toEqual(['Ideas', 'Churn']);
+    await pick('dashboard-status', 'Drafts');
+    expect(titles()).toEqual(['Ideas']);
+    await pick('dashboard-where', 'Sales');
+    expect(titles()).toEqual([]);
+    expect($('[data-slot="dashboard-no-match"]')!.textContent).toContain('No dashboards match');
+    await act(async () => $('[data-slot="dashboard-no-match"] button')!.click());
+    expect(titles()).toEqual(['Ideas', 'Revenue', 'Churn']);
+    await pick('dashboard-sort', 'Name A–Z');
+    expect(titles()).toEqual(['Churn', 'Ideas', 'Revenue']);
+    expect($('[data-slot="dashboard-count"]')!.textContent).toBe('3 dashboards');
+});
+
+it('remembers the grid or list choice for the person', async () => {
+    open();
+    await until(() => titles().length === 3, 'the cards');
+    expect($('[data-slot="dashboard-items"]')!.dataset.layout).toBe('grid');
+    await act(async () => $('[data-slot="dashboard-view-list"]')!.click());
+    expect($('[data-slot="dashboard-items"]')!.dataset.layout).toBe('list');
+    expect($('[data-slot="dashboard-view-list"]')!.getAttribute('aria-pressed')).toBe('true');
+    expect(readListView('u-ada')).toBe('list');
+    expect(readListView('u-bob')).toBe('grid');
+    act(() => root.unmount());
+    root = createRoot(host);
+    open();
+    await until(() => titles().length === 3, 'the cards again');
+    expect($('[data-slot="dashboard-items"]')!.dataset.layout).toBe('list');
+});
+
+it('shows the recently viewed row once the person opened two dashboards that are still there', async () => {
+    noteOpened('u-ada', 'db-churn');
+    open();
+    await until(() => titles().length === 3, 'the cards');
+    expect($('[data-slot="dashboard-recent"]')).toBeNull();
+    act(() => root.unmount());
+
+    noteOpened('u-ada', 'db-gone');
+    noteOpened('u-ada', 'db-rev');
+    // Another person's opens are theirs.
+    noteOpened('u-bob', 'db-ideas');
+    expect(readRecent('u-ada')).toEqual(['db-rev', 'db-gone', 'db-churn']);
+    root = createRoot(host);
+    open();
+    await until(() => !!$('[data-slot="dashboard-recent"]'), 'the recent row');
+    expect(titles('[data-slot="dashboard-recent"]')).toEqual(['Revenue', 'Churn']);
+    // Searching hides it: the results are what matter then.
+    await type('rev');
+    expect($('[data-slot="dashboard-recent"]')).toBeNull();
+});
+
+it('explains dashboards and offers ways to start when there are none', async () => {
+    dashboards = [];
+    const router = open();
+    await until(() => !!$('[data-slot="dashboard-empty"]'), 'the empty state');
+    const empty = $('[data-slot="dashboard-empty"]')!;
+    expect(empty.textContent).toContain('No dashboards yet');
+    expect(empty.textContent).toContain('A dashboard puts tiles, charts and tables over your datasets on one page');
+    expect($('[data-slot="dashboard-empty-new"]')!.getAttribute('href')).toBe('/dashboards/new?advanced');
+    expect($('[data-slot="dashboard-empty-help"]')!.getAttribute('href')).toBe('/docs/dashboards');
+    expect($('[data-slot="dashboard-toolbar"]')).toBeNull();
+    await act(async () => $('[data-slot="dashboard-empty-ask"]')!.click());
+    await until(() => router.state.location.pathname === '/dashboards/new', 'the ask screen');
+    expect(router.state.location.search).toBe('');
+});
