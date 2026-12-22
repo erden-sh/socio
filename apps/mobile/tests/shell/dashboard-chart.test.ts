@@ -216,6 +216,50 @@ describe('the y axis’ labels', () => {
         expect(tickLabels([0, 1e20], cents)).toEqual(['$0', '$1E18']);
     });
 
+    const USD = { kind: 'currency', currency: 'USD', minorUnits: true } as const;
+    const PERCENT = { kind: 'percent' } as const;
+
+    it('write tiny values in scientific notation, short, for number, currency and percent columns', () => {
+        expect(tickLabels([0, 1e-100, 2e-100], undefined)).toEqual(['0', '1E-100', '2E-100']);
+        expect(tickLabels([0, 1e-100, 2e-100], USD)).toEqual(['$0', '$1E-102', '$2E-102']);
+        expect(tickLabels([0, 1e-100, 2e-100], PERCENT)).toEqual(['0%', '1E-98%', '2E-98%']);
+        // Small but readable stays compact.
+        expect(tickLabels([0, 0.0025, 0.005], undefined)).toEqual(['0', '0.0025', '0.005']);
+    });
+
+    it('never collapse distinct ticks in a currency’s minor units: rounding or underflow', () => {
+        expect(tickLabels([-1000000000000000300, -1000000000000000100], USD)).toEqual([
+            '-$1.0000000000000003E16',
+            '-$1.0000000000000001E16',
+        ]);
+        const subnormal = tickLabels([0, 5e-324, 1e-323], USD);
+        expect(subnormal).toEqual(['$0', '$4.9E-326', '$9.9E-326']);
+        expect(tickLabels([-Number.MAX_VALUE, Number.MAX_VALUE], PERCENT)).toEqual(['-1.8E310%', '1.8E310%']);
+    });
+
+    for (const [name, column] of [
+        ['number', undefined],
+        ['currency', USD],
+        ['percent', PERCENT],
+    ] as const) {
+        it(`fit a ${name} column's tiny, subnormal and huge ticks in the chart, each its own`, () => {
+            for (const values of [
+                [1e-100, 2e-100],
+                [5e-324, 1e-323, 1.5e-323],
+                [-1000000000000000300, -1000000000000000100],
+                [-1.7e308, 1.7e308],
+            ]) {
+                const geometry = chartGeometry({ ...line(values), column: column as never }, 'line', false, 360);
+                const labels = geometry.ticks.map((tick) => tick.label);
+                expect(new Set(labels).size, labels.join(' ')).toBe(labels.length);
+                const longest = Math.max(...labels.map((label) => label.length));
+                expect(longest, labels.join(' ')).toBeLessThanOrEqual(24);
+                expect(geometry.left).toBeGreaterThanOrEqual(longest * 6 + 8);
+                expect(geometry.left).toBeLessThan(180);
+            }
+        });
+    }
+
     it('gets each tick label a distinct text and the room it needs, in the chart', () => {
         for (const values of [
             [-8.9e22, -8.899999999999999e22, -8.9e22, -8.899999999999999e22],
