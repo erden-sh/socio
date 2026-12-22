@@ -6,6 +6,8 @@ import { useTranslation } from '@socio/i18n/react';
 import { readApiErrorBody } from '@socio/shared/api-error';
 import { PLUGIN_QUERY_CODES, pluginQueryPath } from '@socio/shared/plugins/plugin-query';
 import {
+    PLUGIN_DATASET_BRIDGE_CODES,
+    PLUGIN_DATASET_COOLDOWN_MS,
     PLUGIN_QUERY_BRIDGE_CODES,
     PLUGIN_QUERY_MAX_IN_FLIGHT,
     PLUGIN_SANDBOX,
@@ -28,6 +30,7 @@ import { bundledPluginPages } from '../../plugins/bundled';
 import { useShell } from '../../shell/shell-context';
 import { WorkspacePage } from '../../views/WorkspacePage';
 
+import { DatasetPickerDialog } from './DatasetPickerDialog';
 import { beginMirror } from './mirror-discovery';
 import { OpenLinkDialog } from './OpenLinkDialog';
 import { managePath, pluginPath } from './plugin-rows';
@@ -215,6 +218,15 @@ function ServicePlugin({ plugin }: { plugin: PluginLauncherEntry }) {
     const [leaving, setLeaving] = useState(false);
     const leavingNow = useRef(false);
     confirmingNow.current = confirming;
+    // A page's `request-dataset` waiting on the person (step 15f): one
+    // picker at a time, never with the link confirmation, and none for
+    // PLUGIN_DATASET_COOLDOWN_MS after they cancel one. `asker` is the
+    // window that asked: the answer goes to it alone, while it is still
+    // this frame's.
+    const [picking, setPicking] = useState<{ id: string; need?: string; asker: Window }>();
+    const pickingNow = useRef<typeof picking>(undefined);
+    pickingNow.current = picking;
+    const pickCooldownUntil = useRef(0);
     useEffect(() => {
         if (!pluginIdStable) {
             return;
@@ -343,8 +355,8 @@ function ServicePlugin({ plugin }: { plugin: PluginLauncherEntry }) {
                 setReady(true);
                 setWaiting(false);
             }
-            // While the person is deciding on a link, every other `open` is dropped, listed ones too.
-            if (data.type === 'open' && !confirmingNow.current) {
+            // While the person is deciding on a link or a dataset, every other `open` is dropped, listed ones too.
+            if (data.type === 'open' && !confirmingNow.current && !pickingNow.current) {
                 const mode = bridgeOpenMode(new URL(data.url), allow, openAnyHttps);
                 if (mode === 'direct') {
                     window.open(data.url, '_blank', 'noopener,noreferrer');
@@ -391,9 +403,40 @@ function ServicePlugin({ plugin }: { plugin: PluginLauncherEntry }) {
                     });
                 }
             }
+            // A dataset for the plugin, picked by the person in the workspace's own picker (step 15f).
+            if (data.type === 'request-dataset') {
+                const asker = event.source as Window;
+                const refuse = (code: string, error: string) => {
+                    const target = bridgeOrigin(origin);
+                    if (target && asker === frame.current?.contentWindow) {
+                        const message: HostToPluginMessage = {
+                            v: 1,
+                            source: 'socio-host',
+                            type: 'dataset-refused',
+                            id: data.id,
+                            code,
+                            error,
+                        };
+                        asker.postMessage(message, target);
+                    }
+                };
+                if (!query) {
+                    refuse(PLUGIN_QUERY_CODES.notDeclared, 'This plugin doesn’t ask to read workspace data.');
+                } else if (pickingNow.current || confirmingNow.current) {
+                    refuse(PLUGIN_DATASET_BRIDGE_CODES.busy, 'The workspace is already asking the person something.');
+                } else if (Date.now() < pickCooldownUntil.current) {
+                    refuse(PLUGIN_DATASET_BRIDGE_CODES.cooldown, 'The person just declined: ask again later.');
+                } else {
+                    const request = { id: data.id, ...(data.need ? { need: data.need } : {}), asker };
+                    pickingNow.current = request;
+                    setPicking(request);
+                }
+            }
             if (data.type === 'embed-refused') {
-                // The iframe goes; its queries go with it.
+                // The iframe goes; its queries and its picker go with it.
                 endQueries();
+                pickingNow.current = undefined;
+                setPicking(undefined);
                 setRefused(true);
                 setWaiting(false);
             }
@@ -430,6 +473,20 @@ function ServicePlugin({ plugin }: { plugin: PluginLauncherEntry }) {
         window.addEventListener('message', onMessage);
         return () => window.removeEventListener('message', onMessage);
     }, [origin, openAllow, openAnyHttps, navigate, pluginIdStable, routes, query, postAppearance, endQueries]);
+
+    // The picker's answer, to the window that asked, at the frame's own origin, while it is still this frame's.
+    const answerPick = useCallback(
+        (message: HostToPluginMessage) => {
+            const asker = pickingNow.current?.asker;
+            const target = bridgeOrigin(origin);
+            pickingNow.current = undefined;
+            setPicking(undefined);
+            if (asker && target && asker === frame.current?.contentWindow) {
+                asker.postMessage(message, target);
+            }
+        },
+        [origin],
+    );
 
     // The address moved and the app didn't (a workspace link into the open
     // plugin, Back or Forward): tell it where to go. Not for our own mirror,
@@ -519,6 +576,28 @@ function ServicePlugin({ plugin }: { plugin: PluginLauncherEntry }) {
                         setConfirming(undefined);
                     }}
                     onCancel={() => setConfirming(undefined)}
+                />
+            )}
+            {picking && src && !refused && (
+                <DatasetPickerDialog
+                    key={picking.id}
+                    pluginId={pluginIdStable}
+                    pluginName={plugin.name}
+                    need={picking.need}
+                    onPicked={(dataset) =>
+                        answerPick({ v: 1, source: 'socio-host', type: 'dataset', id: picking.id, dataset })
+                    }
+                    onCancel={() => {
+                        pickCooldownUntil.current = Date.now() + PLUGIN_DATASET_COOLDOWN_MS;
+                        answerPick({
+                            v: 1,
+                            source: 'socio-host',
+                            type: 'dataset-refused',
+                            id: picking.id,
+                            code: PLUGIN_DATASET_BRIDGE_CODES.canceled,
+                            error: 'The person didn’t share a dataset.',
+                        });
+                    }}
                 />
             )}
         </main>
