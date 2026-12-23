@@ -7,6 +7,8 @@ src/server/plugins/planner/ui/
 .turbo-ci/
 # React Router's generated route types
 .react-router/
+# The typed keys, generated from the en-US dictionaries before tsc runs (scripts/i18n-types.mjs)
+/packages/i18n/src/resources.gen.ts
 .env
 .env.*
 !.env.example

@@ -63,7 +63,7 @@
     },
     "tasks": {
         "//#build:packages": {
-            "description": "scripts/build-packages.mjs: @socio/shared, @socio/i18n, @socio/foundation and @socio/data to their dist, and shipped with the server build; then the dictionaries to dist/i18n (scripts/i18n-build.mjs).",
+            "description": "scripts/build-packages.mjs: the typed keys (scripts/i18n-types.mjs, from the en-US dictionaries), then @socio/shared, @socio/i18n, @socio/foundation and @socio/data to their dist, and shipped with the server build; then the dictionaries to dist/i18n (scripts/i18n-build.mjs).",
             "inputs": [
                 "packages/shared/**",
                 "packages/i18n/**",
@@ -72,6 +72,8 @@
                 "scripts/build-packages.mjs",
                 "scripts/workspace-packages.mjs",
                 "scripts/i18n-build.mjs",
+                "scripts/i18n-types.mjs",
+                "!packages/i18n/src/resources.gen.ts",
                 "!packages/*/tests/**",
                 "!packages/*/dist/**",
                 "!packages/*/node_modules/**",
