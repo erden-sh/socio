@@ -67,6 +67,10 @@ const T3 = './vendor/t3code/plugins';
 export const CAMERA_PURPOSE =
     'Socio uses the camera to scan the QR code from Socio on a computer, and when you take a photo to attach.';
 
+// Face ID's purpose string, which iOS shows the first time the app lock asks
+// (expo-local-authentication; src/shell/app-lock.ts). Without one iOS falls back to the passcode.
+export const FACE_ID_PURPOSE = 'Socio uses Face ID to unlock the app when the app lock is on.';
+
 // Permissions the app never holds, blocked even when a library's manifest asks
 // (expo-image-picker's asks for storage up to Android 12).
 export const BLOCKED_PERMISSIONS = [
@@ -323,6 +327,10 @@ export default ({ config }: ConfigContext): ExpoConfig => {
             ['expo-sqlite', { useSQLCipher: true, enableFTS: true }],
             // Its own Android backup rules are off: plugins/backup-rules.ts covers its prefs.
             ['expo-secure-store', { configureAndroidBackup: false }],
+            // The app lock (src/shell/app-lock.ts): Face ID's purpose string on iOS, and Android's
+            // USE_BIOMETRIC (with the deprecated USE_FINGERPRINT for Android 8 and earlier).
+            // androidx.biometric only: nothing of Google Play services.
+            ['expo-local-authentication', { faceIDPermission: FACE_ID_PURPOSE }],
             // Applies userInterfaceStyle on Android, and the root background on both.
             'expo-system-ui',
             // The camera only: the system photo picker asks for no library access, and

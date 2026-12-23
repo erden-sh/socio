@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AccessibilityInfo, Pressable, ScrollView, View } from 'react-native';
+import { Pressable, ScrollView, View } from 'react-native';
 
 import type { PersonMention } from '@socio/shared/rooms/room-people-mentions';
 
@@ -30,6 +30,7 @@ import { askForNotifications } from '../platform/notification-ask';
 import { chatDraft } from '../sync/chat-drafts';
 import type { OutboxRow } from '../sync/outbox';
 import { Text } from '../ui';
+import { announce } from '../ui/announce';
 
 import { useTray } from './attachments';
 import { Composer, useDraft, useQuotedDraft } from './chat-composer';
@@ -98,7 +99,7 @@ export function RoomComposer(props: {
     const said = picker.said === null ? '' : say(picker.said);
     useEffect(() => {
         if (said !== '') {
-            AccessibilityInfo.announceForAccessibility(said);
+            announce(said);
         }
     }, [said]);
     // A picked mention moved the caret once; the box owns it again after.
@@ -180,7 +181,7 @@ export function RoomComposer(props: {
         // Online only: a stop is never queued.
         if (syncStatus.reconnecting) {
             setNotice(STOP_NEEDS_CONNECTION);
-            AccessibilityInfo.announceForAccessibility(say(STOP_NEEDS_CONNECTION));
+            announce(say(STOP_NEEDS_CONNECTION));
             return;
         }
         setNotice(null);

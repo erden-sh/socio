@@ -32,10 +32,13 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 ### Changed
 
 - **Dataset preparation is logged:** the one-time row-stamp preparation of an existing dataset now writes `Data space:` lines to the server log (start, progress at most once a minute, finish, or why it stopped), by dataset id only (CB-451)
+- **Socios read analytical tables through query specs.** A socio now sees a plugin's analytical tables (its append-only history) in `describe_source` and reads their rows with `preview_query` and its dashboards, in the datasets granted to it that its person may read, under the same per-query limits as people; its SQL (`data_query`) points to `preview_query` for them, and the DuckDB SQL route stays closed to socios. On those tables a socio lists views and reads or writes their definitions, but no one reads rows through a view over an analytical table yet (CB-652)
+- **Dashboards list:** dashboards show as cards with a small sketch of each one's layout, its description, the datasets it reads, where it is kept, its status and who made it, or as rows; search, filter by where and status, sort by recent or name, and see the ones you opened last on top. With no dashboards yet, the page says what one is and offers Ask a socio, New dashboard and the help article (CB-404)
 
 ### Fixed
 
 - A chart's axis no longer shows the same label on two ticks: neighbors that would read alike get more digits (CB-452)
+- **Dataset views:** a view a connected agent or a socio made is marked as theirs on its tab and over its rows, and the view routes answer `createdVia` (the same type as a dashboard's `updatedVia`) for it; older clients ignore the new field (CB-451)
 
 ## v0.71.0 (2026-12-23)
 

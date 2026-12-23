@@ -351,6 +351,7 @@ export function manifestRow(manifest: WorkspaceManifest): WorkspaceManifestRow {
         serverWorkspaceId: manifest.id,
         leaseDays: manifest.policy.leaseDays,
         wipeDays: manifest.policy.wipeDays,
+        appLock: manifest.policy.appLock,
     };
 }
 

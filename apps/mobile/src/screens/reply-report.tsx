@@ -1,6 +1,6 @@
 import { useIsFocused } from '@react-navigation/native';
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { AccessibilityInfo, Alert, Pressable, View } from 'react-native';
+import { Alert, Pressable, View } from 'react-native';
 
 import type { ReactionKind, ReactionsView } from '@socio/shared/chat/reactions';
 import type { ReplyReportsState, ReportReason } from '@socio/shared/chat/reply-reports';
@@ -27,6 +27,7 @@ import { randomId } from '../platform/crypto';
 import { react } from '../sync/chat-manage';
 import type { ReactionsState } from '../sync/reactions';
 import { AppSymbol, Button, Field, Text } from '../ui';
+import { announce } from '../ui/announce';
 import { cx } from '../ui/cx';
 
 import { useReportNotice } from './report-notice';
@@ -109,7 +110,7 @@ export function useReplyReports(input: {
     };
     /** A plain reaction: `add` puts it on, else takes it off. */
     const plain = (messageId: string, kind: ReactionKind, add: boolean) => {
-        AccessibilityInfo.announceForAccessibility(say(reactionSaid(kind, !add)));
+        announce(say(reactionSaid(kind, !add)));
         if (kind === 'down' && !add) {
             chat.offer(messageId, false);
         }
@@ -195,7 +196,7 @@ export function useReplyReports(input: {
                               const { messageId } = open.sheet;
                               chat.offer(messageId, false);
                               setOpen(null);
-                              AccessibilityInfo.announceForAccessibility(say(reactionSaid('down', false)));
+                              announce(say(reactionSaid('down', false)));
                               send(messageId, 'down', true, report);
                           }}
                       />

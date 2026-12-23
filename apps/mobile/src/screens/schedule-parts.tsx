@@ -1,11 +1,12 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, Pressable, View } from 'react-native';
+import { Pressable, View } from 'react-native';
 
 import { useSyncStatus, useWorkspaceScope } from '../live';
 import { network } from '../platform/network';
 import { DETAIL_GONE, DETAIL_OFFLINE, type DetailState, OPENS_IN_BROWSER, refreshesDetail } from '../shell/schedules';
 import { type OnlineActionResult, type OnlineContext, onlineActionCopy } from '../sync/schedule-writes';
 import { AppSymbol, Text } from '../ui';
+import { announce } from '../ui/announce';
 import { cx } from '../ui/cx';
 
 import { useOpenLink } from './open-link';
@@ -130,7 +131,7 @@ export function useOnlineAction(after?: () => void): {
                     const words = onlineActionCopy(result);
                     setNotice(words);
                     if (words !== null) {
-                        AccessibilityInfo.announceForAccessibility(words);
+                        announce(words);
                     }
                     if (result.outcome === 'done') {
                         scope.scheduler.poke();

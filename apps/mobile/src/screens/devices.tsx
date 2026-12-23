@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, View } from 'react-native';
+import { View } from 'react-native';
 
 import type { DeviceSummary } from '@socio/shared/device-sign-in';
 
@@ -22,6 +22,7 @@ import {
     SESSIONS,
 } from '../shell/devices';
 import { Banner, Button, RowSeparator, Screen, separatorInset, Text } from '../ui';
+import { announce } from '../ui/announce';
 
 import { useRouteSheet } from './route-sheet';
 import { PageIntro, Section } from './shell-parts';
@@ -140,7 +141,7 @@ export function DevicesScreen() {
         } else {
             const done = await endNow(scope.fetch, ending, signal);
             if (done === true) {
-                AccessibilityInfo.announceForAccessibility(say(endedLine(ending.label, ending.erase)));
+                announce(say(endedLine(ending.label, ending.erase)));
             } else if (done === false) {
                 setProblem(DEVICES_PAGE.signOutFailed);
             }

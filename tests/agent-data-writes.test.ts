@@ -279,6 +279,12 @@ it('makes personal views and writes the person’s draft of a shared one, never 
     const made = await f.call('create_view', { source: sales, table: 'payments', definition: viewOf('Biggest') });
     expect(made.value.view).toMatchObject({ name: 'Biggest', visibility: 'personal', version: 1 });
     const mine = made.value.view.id as string;
+    // The person's list and the view itself name the agent that made it.
+    const via = { kind: 'agent', id: 'data-grant' };
+    expect(f.data.tableViews.list('alice', sales, 'payments', 1).views.find((v) => v.id === mine)?.createdVia).toEqual(
+        via,
+    );
+    expect(f.data.tableViews.get('alice', sales, 'payments', mine, 1).createdVia).toEqual(via);
     // Its own personal view saves.
     const saved = await f.call('update_view', {
         source: sales,

@@ -93,6 +93,16 @@ export const STATE_SNAPSHOT: SnapshotDefinition = {
     },
 };
 
+/**
+ * The app lock policy a `/api/state` body says (`settings.appPolicy.appLock`), or null when it
+ * says none (a server before it, or a body this build can't read).
+ */
+export function appLockPolicyOf(state: unknown): boolean | null {
+    const settings = (state as { settings?: { appPolicy?: { appLock?: unknown } } } | null)?.settings;
+    const appLock = settings?.appPolicy?.appLock;
+    return typeof appLock === 'boolean' ? appLock : null;
+}
+
 /** `GET /api/workspace`: the shell's `workspace` row, conversations, spaces and socios, under one ETag. */
 export const WORKSPACE_SNAPSHOT: SnapshotDefinition = {
     id: 'workspace',
