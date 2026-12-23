@@ -10,6 +10,7 @@ import {
     createAppLock,
     createAppLockPolicy,
 } from '../shell/app-lock';
+import { appCover } from '../shell/cover-state';
 
 import { forgetAppSnapshots } from './app-snapshots';
 import { appState } from './app-state';
@@ -27,6 +28,10 @@ export const appLock = createAppLock({
     appState,
     onError: (error) => console.warn('[app-lock]', error),
 });
+
+// Whether it covers, for what reads it outside the tree: announcements (ui/announce.ts) and push's
+// chat on screen (push-taps.ts). A disposed lock (a failed launch) is open, so it covers nothing.
+appLock.subscribe(() => appCover.set(appLock.get().kind !== 'open'));
 
 let policy: AppLockPolicy | null = null;
 

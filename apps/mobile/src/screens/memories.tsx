@@ -1,16 +1,7 @@
 import { type StaticScreenProps, useFocusEffect, useNavigation } from '@react-navigation/native';
 import * as Clipboard from 'expo-clipboard';
 import { type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import {
-    AccessibilityInfo,
-    Alert,
-    Platform,
-    Pressable,
-    ScrollView,
-    Switch,
-    type TextInputInstance,
-    View,
-} from 'react-native';
+import { Alert, Platform, Pressable, ScrollView, Switch, type TextInputInstance, View } from 'react-native';
 
 import type { EpisodesState, ProfileField, ProfileFields, UserProfile } from '@socio/shared/memory';
 import { MEMORY_TEXT_MAX } from '@socio/shared/memory';
@@ -93,6 +84,7 @@ import { overlaysOf } from '../sync/outbox-overlay';
 import { useScheme } from '../theme/scheme';
 import { colorsOf } from '../theme/theme';
 import { Banner, Button, Field, AppSymbol, keyboardScroll, Text, usePullToRefresh } from '../ui';
+import { announce } from '../ui/announce';
 
 import { useDraft } from './chat-composer';
 import { MODULE_ICONS } from './module-icons';
@@ -658,7 +650,7 @@ function Episodes({ names }: { names: MemoryNames }) {
     const say = (words: string | null) => {
         setNotice(words);
         if (words !== null) {
-            AccessibilityInfo.announceForAccessibility(words);
+            announce(words);
         }
     };
     /** Online only: offline nothing is asked or sent ("Needs a connection"). */

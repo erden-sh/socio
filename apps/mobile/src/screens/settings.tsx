@@ -1,7 +1,7 @@
 import { useNavigation } from '@react-navigation/native';
 import * as Clipboard from 'expo-clipboard';
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { AccessibilityInfo, Alert, Pressable, Switch, View } from 'react-native';
+import { Alert, Pressable, Switch, View } from 'react-native';
 
 import { MODULE_IDS } from '@socio/shared/modules';
 
@@ -82,6 +82,7 @@ import { readAnswer } from '../sync/outbox-answers';
 import { useScheme } from '../theme/scheme';
 import { colorsOf } from '../theme/theme';
 import { Button, AppSymbol, ROW_INSET, RowSeparator, Screen, SegmentedControl, separatorInset, Text } from '../ui';
+import { announce } from '../ui/announce';
 
 import { AppLockSection } from './app-lock-setting';
 import { LegalSection } from './legal-links';
@@ -247,7 +248,7 @@ function LanguageSection() {
             setSaving(false);
             setProblem(line);
             if (line !== null) {
-                AccessibilityInfo.announceForAccessibility(say(line));
+                announce(say(line));
             }
         });
     };

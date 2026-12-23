@@ -1547,6 +1547,17 @@ sign-in): it signs nothing out. The rules are `src/shell/app-lock.ts` under Node
   the lock on shows the cover at once (`covered`, the mascot alone), so the app switcher's picture is the
   cover; a short trip takes it away without asking. Not verified on a device: whether React draws it
   before iOS takes the snapshot, and Android's alerts (their own windows) over it.
+- **Nothing speaks behind it.** Hiding the screens from VoiceOver doesn't stop an announcement a
+  screen behind the cover makes (announcements are global), so every one goes through
+  `ui/announce.ts` (`announce`, which `useAnnouncement` calls too): nothing else in `src/` calls
+  AccessibilityInfo's announcements (`tests/ui/announce.test.ts`). It drops them while the lock covers,
+  never keeping them for later, reading `appCover` (`src/shell/cover-state.ts`, a small store the
+  platform's lock keeps in step, so code outside the tree reads it too). An in-app notice's card waits
+  while covered (`screens/notice-banner.tsx`), so it shows, and is said, once unlocked
+  (`tests/shell/notice-banner-lock.test.ts`); its seen mark still goes as it becomes the one showing.
+  A chat behind the cover isn't on screen for push (`shownChat`, `push-taps.ts`): its notifications
+  show as the system's banner, their text as Show message text has the extension write it, the same as
+  when Socio isn't in front; the app plays no sound of its own, and haptics say nothing.
 - **The prompt** is expo-local-authentication (`src/platform/local-authentication.ts`, the module handed
   in, `tests/platform/local-authentication.test.ts`): the passcode allowed (`disableDeviceFallback:
   false`; Android's `DEVICE_CREDENTIAL`), weak biometrics (face unlock) in, the system's own Cancel and
