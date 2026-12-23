@@ -175,6 +175,32 @@ it('stores a request’s JSON as written and decides it once', async () => {
     });
 });
 
+it('keeps a request’s words when they have a known shape, and reads none from an older or damaged row', async () => {
+    const { db, repos } = approvals();
+    const words = {
+        code: 'goal.set',
+        values: { title: 'Docs', cadence: 'every day', cadencePhrase: { kind: 'days', every: 1 }, detail: null },
+    } as const;
+    await seed(
+        repos,
+        request({ id: 'worded', words }),
+        request({ id: 'old' }),
+        request({ id: 'odd', words: { code: 'goal.set', values: { title: 1 } } as never }),
+    );
+    expect((await repos.requests.byId('worded'))?.words).toEqual(words);
+    // Words of a shape this build doesn't know are never stored: the text is shown.
+    expect(db.prepare("SELECT words FROM approval_requests WHERE id IN ('old', 'odd') ORDER BY id").all()).toEqual([
+        { words: null },
+        { words: null },
+    ]);
+    expect(await repos.requests.byId('old')).not.toHaveProperty('words');
+    // A row a newer build wrote, or a damaged one, reads as none.
+    db.prepare(`UPDATE approval_requests SET words = '{"code":"newer.code","values":{}}' WHERE id = 'old'`).run();
+    db.prepare("UPDATE approval_requests SET words = '{oops' WHERE id = 'odd'").run();
+    expect(await repos.requests.byId('old')).not.toHaveProperty('words');
+    expect(await repos.requests.byId('odd')).not.toHaveProperty('words');
+});
+
 it('lists, finds pending and overdue requests, and expires them once', async () => {
     const { repos } = approvals();
     await seed(
