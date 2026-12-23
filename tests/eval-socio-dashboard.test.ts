@@ -149,6 +149,49 @@ it('passes a run whose failed call the socio recovered from with a later call of
     expect(verdict.text).toMatch(/failed: 1 \(data_query\), not recovered: 0/);
 });
 
+it('counts preview_dashboard finding an invalid definition as a finding, not a failure', async () => {
+    const { fetchImpl } = site(
+        turn(
+            call('1', 'preview_dashboard', {
+                outcome: 'error',
+                code: 'dashboards.invalid',
+                problems: [{ path: '$.blocks.per_month', message: 'Unrecognized key' }],
+            }),
+            call('2', 'validate_dashboard', { ok: true, problems: [] }),
+            call('3', 'create_dashboard', { dashboard: { id: 'db_new' } }),
+        ),
+        true,
+    );
+    const found = await runEval({
+        site: 'https://a.example.test',
+        session: 'sid=1',
+        socio: 'soc',
+        dataset: 'ds1',
+        fetchImpl,
+    });
+    expect(found).toMatchObject({ failedCalls: 0, unrecoveredCalls: 0, checkFindings: 1 });
+    expect(report('https://a.example.test', found).ok).toBe(true);
+});
+
+it('still fails preview_dashboard refusing for another reason', async () => {
+    const { fetchImpl } = site(
+        turn(
+            call('1', 'preview_dashboard', { outcome: 'error', code: 'dashboards.forbidden', problems: [] }),
+            call('2', 'create_dashboard', { dashboard: { id: 'db_new' } }),
+        ),
+        true,
+    );
+    const found = await runEval({
+        site: 'https://a.example.test',
+        session: 'sid=1',
+        socio: 'soc',
+        dataset: 'ds1',
+        fetchImpl,
+    });
+    expect(found).toMatchObject({ failedCalls: 1, unrecoveredCalls: 1, checkFindings: 0 });
+    expect(report('https://a.example.test', found).ok).toBe(false);
+});
+
 it('still fails a check tool that refused', async () => {
     const { fetchImpl } = site(
         turn(

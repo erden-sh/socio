@@ -62,14 +62,19 @@ export function failedAnswer(content) {
  */
 const CHECK_TOOLS = new Set(['validate_dashboard', 'preview_dashboard']);
 
-/** A check tool's answer that found problems (`ok: false` with `problems`), as against a refusal. */
+/** A check tool's answer that found problems in the draft (`ok: false`, or `dashboards.invalid`, with `problems`), as against a refusal. */
 export function checkFinding(name, content) {
     if (!CHECK_TOOLS.has(name)) {
         return false;
     }
     try {
         const answer = JSON.parse(content);
-        return isObject(answer) && answer.ok === false && Array.isArray(answer.problems) && !answer.error;
+        if (!isObject(answer) || !Array.isArray(answer.problems) || answer.error) {
+            return false;
+        }
+        // validate_dashboard answers ok: false; preview_dashboard answers the invalid-definition
+        // outcome. Any other refusal (a missing source, no access) stays a failure.
+        return answer.ok === false || (answer.outcome === 'error' && answer.code === 'dashboards.invalid');
     } catch {
         return false;
     }

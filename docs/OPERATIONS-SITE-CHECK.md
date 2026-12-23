@@ -91,7 +91,7 @@ result: ok
 
 A draft counts only when the turn’s own successful `create_dashboard` answered its id, and the run must have finished (a stream that ends early fails).
 
-A `validate_dashboard` or `preview_dashboard` answer that found problems in a draft (`ok: false` with `problems`) is not a failed call: checking a draft and fixing it is how a socio is meant to work. The report counts these on their own line, `checks that found problems: N`. A check tool that refused (an error or an outcome such as `not_found`) still counts as failed.
+A `validate_dashboard` or `preview_dashboard` answer that found problems in a draft (`validate_dashboard`'s `ok: false`, or `preview_dashboard`'s `outcome: "error"` with `code: "dashboards.invalid"`, each with `problems`) is not a failed call: checking a draft and fixing it is how a socio is meant to work. The report counts these on their own line, `checks that found problems: N`. A check tool that refused (an error or an outcome such as `not_found`) still counts as failed.
 
 A failed call the socio recovered from, because a later call of the same tool worked, is still counted and reported (`not recovered: N`) but doesn't fail the run.
 
