@@ -194,6 +194,10 @@ it('narrows to a row by its groups, buckets, time bucket and segments', () => {
             { groupBy: [{ field: 'region', bucket: 'month' }] },
         ),
     ).toEqual([{ field: 'region', value: '2026-01-01', bucket: 'month' }]);
+    // A grouping by element narrows to the rows holding the element.
+    expect(
+        rowConditions(grouped, { values: { region: 'West', net: 1 } }, { groupBy: [{ field: 'region', each: true }] }),
+    ).toEqual([{ field: 'region', value: 'West', each: true }]);
     // A column the spec doesn't explain places the row by nothing the detail can read.
     expect(
         rowConditions(grouped, { values: { region: 'West', net: 1 } }, { groupBy: [{ field: 'other' }] }),
