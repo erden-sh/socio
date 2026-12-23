@@ -10,6 +10,7 @@ import {
     appLockOutcome,
     appLockRow,
     createAppLock,
+    createAppLockPolicy,
     NO_APP_LOCK,
     unmetCopy,
 } from '../../src/shell/app-lock';
@@ -323,12 +324,113 @@ describe('reads that overlap, and refreshes', () => {
         expect(lock.get()).toMatchObject({ kind: 'locked', episode: 2 });
     });
 
+    it('two returns in a row: a short one keeps the cover while the long one’s relock waits on its read', async () => {
+        const { lock, move, holdReads } = await unlocked();
+        await move('background');
+        const free = holdReads();
+        await move('active', APP_LOCK_AFTER_MS + 1);
+        expect(lock.get()).toEqual({ kind: 'covered' });
+        await move('background');
+        await move('active', 5_000);
+        expect(lock.get()).toEqual({ kind: 'covered' });
+        free();
+        await settle();
+        await settle();
+        expect(lock.get()).toMatchObject({ kind: 'locked', episode: 2 });
+    });
+
+    it('a short return after the relock is decided opens nothing it shouldn’t: the lock stays', async () => {
+        const { lock, move } = await unlocked();
+        await move('background');
+        await move('active', APP_LOCK_AFTER_MS + 1);
+        expect(lock.get()).toMatchObject({ kind: 'locked', episode: 2 });
+        await move('background');
+        await move('active', 5_000);
+        expect(lock.get()).toMatchObject({ kind: 'locked', episode: 2 });
+    });
+
     it('a refresh never opens a lock: only an unlock does', async () => {
         const { lock, store, rows } = fakes({ required: ['Acme'] });
         await lock.start(store);
         rows.length = 0;
         await lock.refresh();
         expect(lock.get()).toMatchObject({ kind: 'locked' });
+    });
+});
+
+describe('a workspace’s policy as answers say it', () => {
+    function policyFakes(appLock: number | null) {
+        const kept = { appLock };
+        const writes: boolean[] = [];
+        let refreshes = 0;
+        let free: (() => void) | null = null;
+        let holding = false;
+        const policy = createAppLockPolicy(
+            {
+                get: async (id) => (id === 'w0' ? { ...kept } : null),
+                setAppLockRequired: async (_id, required) => {
+                    writes.push(required);
+                    kept.appLock = required ? 1 : 0;
+                },
+            },
+            async () => {
+                refreshes += 1;
+                if (holding) {
+                    await new Promise<void>((resolve) => {
+                        free = resolve;
+                    });
+                }
+            },
+        );
+        return {
+            policy,
+            kept,
+            writes,
+            refreshes: () => refreshes,
+            hold: (on: boolean) => {
+                holding = on;
+            },
+            release: () => {
+                const settle = free;
+                free = null;
+                settle?.();
+            },
+        };
+    }
+
+    it('false then true while the first refresh is still running ends required', async () => {
+        const { policy, kept, writes, hold, release } = policyFakes(1);
+        hold(true);
+        const first = policy.keep('w0', false);
+        await settle();
+        const second = policy.keep('w0', true);
+        await settle();
+        // The second waits for the first, refresh included.
+        expect(writes).toEqual([false]);
+        hold(false);
+        release();
+        await Promise.all([first, second]);
+        expect(writes).toEqual([false, true]);
+        expect(kept.appLock).toBe(1);
+    });
+
+    it('writes only a change from the kept value, and reads again after each', async () => {
+        const { policy, writes, refreshes } = policyFakes(null);
+        await policy.keep('w0', true);
+        await policy.keep('w0', true);
+        await policy.keep('w0', true);
+        expect(writes).toEqual([true]);
+        expect(refreshes()).toBe(1);
+        await policy.keep('w0', false);
+        expect(writes).toEqual([true, false]);
+        expect(refreshes()).toBe(2);
+    });
+
+    it('does nothing for a workspace no longer on the phone', async () => {
+        const { policy, writes, refreshes } = policyFakes(1);
+        await policy.keep('gone', false);
+        expect(writes).toEqual([]);
+        expect(refreshes()).toBe(0);
     });
 });
 

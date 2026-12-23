@@ -1449,7 +1449,9 @@ sign-in): it signs nothing out. The rules are `src/shell/app-lock.ts` under Node
   admin's "Require the app lock" over `AUTH_APP_LOCK`, the web's `AppPolicySetting.tsx`, still hidden
   there by `WEB_APP_LOCK_SWITCH`). The manifest's `policy.appLock` is kept at sign-in (`manifestRow`,
   the registry's `setManifest`, restored exactly by a rolled-back re-sign-in), then the open workspace's
-  `/api/state` `settings.appPolicy.appLock` whenever it changes (`keepAppLockPolicy`). Only network
+  `/api/state` `settings.appPolicy.appLock` whenever it changes (`keepAppLockPolicy`, `createAppLockPolicy`:
+  one update at a time per workspace, each compared with the registry's kept value, never the lock's
+  in-memory settings, which a read may not have caught up with). Only network
   answers say it (the scope's `onAppLockPolicy`, the cache's `onAnswerRow`: a 200's body or the row a 304
   vouches for), never the cached row, which can be older than a re-sign-in's manifest. A server without
   it keeps the manifest's. A row an older build added is unknown (null) until its workspace answers. Only
@@ -1470,7 +1472,8 @@ sign-in): it signs nothing out. The rules are `src/shell/app-lock.ts` under Node
 - **Reads** of the settings (the registry, the choice, the phone's capabilities) run one after another.
   A cold start or a long return makes a relock due that only a read queued after it decides, so an
   overlapping refresh (a policy change, a root state change) can't drop it. No read opens a lock (only
-  an unlock does) or takes the background cover away (only a short return does). Every return to the
+  an unlock does) or takes the background cover away (only a short return does, and not while a relock
+  is still due: two returns in a row keep the cover until the long one's read decides). Every return to the
   foreground reads the phone's capabilities again, short trips included, keeping the cover and any
   prompt in flight. A capability read that fails is `'unknown'`, never `'none'`: the lock stays on,
   Unlock tries again (and reads again after a failure), and Settings' row is fixed with a note.

@@ -3,7 +3,13 @@ import { useSyncExternalStore } from 'react';
 import { Platform } from 'react-native';
 
 import type { Registry } from '../data/registry';
-import { type AppLockSettings, type AppLockState, createAppLock } from '../shell/app-lock';
+import {
+    type AppLockPolicy,
+    type AppLockSettings,
+    type AppLockState,
+    createAppLock,
+    createAppLockPolicy,
+} from '../shell/app-lock';
 
 import { forgetAppSnapshots } from './app-snapshots';
 import { appState } from './app-state';
@@ -22,30 +28,22 @@ export const appLock = createAppLock({
     onError: (error) => console.warn('[app-lock]', error),
 });
 
-let registry: Pick<Registry, 'setAppLockRequired'> | null = null;
+let policy: AppLockPolicy | null = null;
 
 /** The cold start: reads the policy and the person's choice, and locks when the lock is on. */
 export async function startAppLock(store: Registry): Promise<void> {
-    registry = store;
+    policy = createAppLockPolicy(store, () => appLock.refresh());
     await appLock.start(store);
 }
 
 /**
  * The open workspace's policy as a network answer of its `/api/state` says it now
  * (`settings.appPolicy.appLock`; the scope's `onAppLockPolicy`, never the cached row), kept in the
- * registry; a change is read again at once.
+ * registry one at a time per workspace, compared with the kept value (`createAppLockPolicy`); a change
+ * is read again at once.
  */
 export async function keepAppLockPolicy(id: string, required: boolean): Promise<void> {
-    if (registry === null) {
-        return;
-    }
-    // /api/state answers every few seconds: write only a change.
-    const before = appLock.settings().required.some((workspace) => workspace.id === id);
-    if (before === required) {
-        return;
-    }
-    await registry.setAppLockRequired(id, required);
-    await appLock.refresh();
+    await policy?.keep(id, required);
 }
 
 /** Settings' switch: turning it on asks first. A lock turned on forgets the switcher's old pictures (iOS). */

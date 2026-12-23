@@ -32,7 +32,9 @@ import { workspaceTitle } from './session';
 //   fails is 'unknown', never 'none': the lock stays on, and Unlock tries again.
 // - **Reads** run one after another. A cold start or a long return makes a
 //   relock due, which the next read to settle decides; no read opens a lock or
-//   takes the background cover away (only an unlock, and a short return, do).
+//   takes the background cover away (only an unlock, and a short return with no
+//   relock due, do). Otherwise the app opens without an unlock only when a fresh
+//   read says the lock is off (nothing requires it, or nothing to unlock with).
 //   Every return to the foreground reads the phone's capabilities again.
 //
 // No React Native: tests/shell runs it under Node with a fake prompt and AppState;
@@ -378,8 +380,9 @@ export function createAppLock(deps: AppLockDeps): AppLock {
             // A clock set back counts as a long trip.
             if (away < 0 || away > APP_LOCK_AFTER_MS) {
                 relockNow();
-            } else if (state.kind === 'covered') {
-                // A short trip (a picker, a share sheet): the cover goes, with no prompt.
+            } else if (state.kind === 'covered' && relockAfter === null) {
+                // A short trip (a picker, a share sheet): the cover goes, with no prompt. Not while an
+                // earlier long trip's relock waits on its read: the cover stays until that read decides.
                 set({ kind: 'open' });
             }
             // Every return reads the phone again (a passcode or Face ID set up meanwhile), keeping the
@@ -448,6 +451,52 @@ export function createAppLock(deps: AppLockDeps): AppLock {
         stop: () => {
             unsubscribe?.();
             unsubscribe = null;
+        },
+    };
+}
+
+/** Where a workspace's policy is kept (the registry). */
+export interface AppLockPolicyStore {
+    /** The row as kept now; its `appLock` is 1, 0, or null (not known). */
+    get(id: string): Promise<{ readonly appLock?: number | null } | null>;
+    setAppLockRequired(id: string, required: boolean): Promise<void>;
+}
+
+export interface AppLockPolicy {
+    /**
+     * Keeps a workspace's policy as a network answer says it. Each workspace's updates run one at a
+     * time, in order, each compared with the value kept (not the lock's settings, which a read may
+     * not have caught up with); a change is written, then the lock reads again.
+     */
+    keep(id: string, required: boolean): Promise<void>;
+}
+
+/** Keeps the policy that `/api/state` answers say, in order per workspace (platform/app-lock.ts). */
+export function createAppLockPolicy(store: AppLockPolicyStore, refresh: () => Promise<void>): AppLockPolicy {
+    const queues = new Map<string, Promise<void>>();
+    return {
+        keep: (id, required) => {
+            const next = (queues.get(id) ?? Promise.resolve()).then(async () => {
+                const row = await store.get(id);
+                if (row === null) {
+                    return;
+                }
+                const kept = row.appLock == null ? null : row.appLock !== 0;
+                // /api/state answers every few seconds: write only a change.
+                if (kept === required) {
+                    return;
+                }
+                await store.setAppLockRequired(id, required);
+                await refresh();
+            });
+            const settled = next.catch(() => {});
+            queues.set(id, settled);
+            void settled.then(() => {
+                if (queues.get(id) === settled) {
+                    queues.delete(id);
+                }
+            });
+            return next;
         },
     };
 }
