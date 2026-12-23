@@ -101,17 +101,36 @@ it('offers optional onboarding; skip is saved and remains dismissed after a fres
     expect(document.querySelector('[data-tour="onboarding-offer"]')).toBeNull();
     expect(writes).toHaveLength(1);
 });
-it('opens the offer from the header’s Help button, out of the bottom corner, and keeps it out of the way after Skip (CB-308)', async () => {
+/** The header's Help anchor, as HelpMenu renders it: a wrapper around the Help button. */
+function helpAnchor() {
+    const anchor = document.createElement('div');
+    anchor.dataset.slot = 'help-anchor';
     const help = document.createElement('button');
     help.setAttribute('aria-label', 'Help');
-    document.body.append(help);
-    act(() => setHelpAnchor(help));
+    anchor.append(help);
+    document.body.append(anchor);
+    act(() => setHelpAnchor(anchor));
+    return {
+        help,
+        remove() {
+            act(() => setHelpAnchor(null));
+            anchor.remove();
+        },
+    };
+}
+const offerNode = () => document.querySelector<HTMLElement>('[data-tour="onboarding-offer"]');
+it('opens the offer from the header’s Help button, out of the bottom corner, and keeps it out of the way after Skip (CB-308)', async () => {
+    const anchor = helpAnchor();
     try {
         mount();
-        const offer = document.querySelector<HTMLElement>('[data-tour="onboarding-offer"]')!;
-        // A popover beside the button, not the fixed panel in the corner.
-        expect(offer.dataset.slot).toBe('popover-content');
+        const offer = offerNode()!;
+        // A region beside the button, not the fixed panel in the corner, and
+        // not a popover: no focus guards to take the first Tab (socio-151).
+        expect(offer.getAttribute('role')).toBe('region');
         expect(offer.className).not.toContain('fixed');
+        expect(document.querySelector('[data-radix-focus-guard]')).toBeNull();
+        // Right after Help in the DOM, so right after it in tab order.
+        expect(anchor.help.compareDocumentPosition(offer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
         expect(offer.getAttribute('aria-label')).toBe('Getting started guide');
         expect(offer.textContent).toContain('Find your way around Socio');
         expect(offer.textContent).toContain('Later: Help → Help and guides');
@@ -124,22 +143,53 @@ it('opens the offer from the header’s Help button, out of the bottom corner, a
         act(() => openGuides());
         expect(document.body.textContent).toContain('Help & getting started');
     } finally {
-        act(() => setHelpAnchor(null));
-        help.remove();
+        anchor.remove();
     }
 });
+for (const [how, dismiss] of [
+    ['Escape', () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))],
+    [
+        'a click elsewhere',
+        () => host.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 })),
+    ],
+] as const) {
+    it(`saves dismissal by ${how} as "not now", like Skip, so a reload doesn't offer it again (socio-151)`, async () => {
+        const anchor = helpAnchor();
+        try {
+            mount();
+            expect(offerNode()).not.toBeNull();
+            // The layer listens for outside presses from the next tick.
+            await act(() => new Promise((r) => setTimeout(r, 0)));
+            act(dismiss);
+            expect(offerNode()).toBeNull();
+            await until(() => saved['getting-started']?.status === 'dismissed');
+            expect(writes).toEqual([
+                {
+                    url: '/api/preferences',
+                    body: { onboarding: { 'getting-started': { version: 1, status: 'dismissed', stepId: 'welcome' } } },
+                },
+            ]);
+            // The next page load, with what the server saved.
+            act(() => root.unmount());
+            root = createRoot(host);
+            mount(saved);
+            expect(offerNode()).toBeNull();
+            // Help → Help and guides still has it.
+            act(() => openGuides());
+            await until(() => !!button('Continue Getting started'));
+        } finally {
+            anchor.remove();
+        }
+    });
+}
 
 it('opens the offer from Help only on Home, not over another page’s controls (CB-308)', () => {
-    const help = document.createElement('button');
-    help.setAttribute('aria-label', 'Help');
-    document.body.append(help);
-    act(() => setHelpAnchor(help));
+    const anchor = helpAnchor();
     try {
         act(() => root.render(<OnboardingFixture workspace={exampleWorkspace('member')} path="/issues" />));
-        expect(document.querySelector('[data-tour="onboarding-offer"]')).toBeNull();
+        expect(offerNode()).toBeNull();
     } finally {
-        act(() => setHelpAnchor(null));
-        help.remove();
+        anchor.remove();
     }
 });
 it('waits off a chat’s or a room’s view, whose composer and status line it would cover (CB-219)', () => {

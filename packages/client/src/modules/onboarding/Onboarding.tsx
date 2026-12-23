@@ -1,4 +1,6 @@
+import { DismissableLayer, Popper } from 'radix-ui/internal';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router';
 
 import { useTranslation } from '@socio/i18n/react';
@@ -24,7 +26,6 @@ import { TourLayer } from './TourLayer';
 
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover';
 
 /**
  * A chat's or a room's own view, with its composer at the bottom: the
@@ -214,8 +215,6 @@ export function Onboarding() {
     const [active, setActive] = useState<{ id: GuideId; stepId: string }>();
     // The last save failed: shown until one succeeds.
     const [saveError, setSaveError] = useState(false);
-    // Put away with Escape, until the next page load.
-    const [hidden, setHidden] = useState(false);
     // The offer opens from the header's Help button (CB-308), where it
     // stays reachable after Skip; without a header, the bottom corner.
     const helpButton = useHelpAnchor();
@@ -319,26 +318,24 @@ export function Onboarding() {
     };
     const unseen = progress['getting-started']?.version !== GUIDE_VERSION;
     const resumable = progress['getting-started']?.status === 'in_progress';
+    // "Not now": Skip, Escape or a click elsewhere. Saved for the person like
+    // Skip always was, so the offer doesn't come back on the next page load;
+    // Help → Help and guides still has the guide (socio-151).
+    const notNow = () => {
+        remember('getting-started', {
+            version: GUIDE_VERSION,
+            status: 'dismissed',
+            stepId: progress['getting-started']?.stepId ?? 'welcome',
+        });
+    };
     const offer = (
-        <OfferContent
-            resumable={resumable}
-            hint={!!helpButton}
-            start={() => choose('getting-started')}
-            skip={() => {
-                remember('getting-started', {
-                    version: GUIDE_VERSION,
-                    status: 'dismissed',
-                    stepId: progress['getting-started']?.stepId ?? 'welcome',
-                });
-            }}
-        />
+        <OfferContent resumable={resumable} hint={!!helpButton} start={() => choose('getting-started')} skip={notNow} />
     );
     return (
         <>
             {hydrated &&
                 !active &&
                 !menu &&
-                !hidden &&
                 (unseen || resumable) &&
                 !chatView(location.pathname) &&
                 (helpButton ? (
@@ -347,35 +344,43 @@ export function Onboarding() {
                     // on Home; elsewhere Help → Help and guides has it.
                     location.pathname === '/' && (
                         <OfferFrame>
-                            {(label) => (
-                                <Popover
-                                    open
-                                    onOpenChange={(open) => {
-                                        if (!open) {
-                                            setHidden(true);
-                                        }
-                                    }}
-                                >
-                                    <PopoverAnchor virtualRef={anchorRef} />
-                                    <PopoverContent
-                                        aria-label={label}
-                                        data-tour="onboarding-offer"
-                                        align="end"
-                                        sideOffset={8}
-                                        collisionPadding={12}
-                                        // Follows the title row as it renders and reflows (CB-482).
-                                        updatePositionStrategy="always"
-                                        className="grid w-[min(300px,calc(100vw-24px))] gap-2 rounded-xl bg-card p-4 text-card-foreground shadow-lg"
-                                        // An offer, not a question: it doesn't take the focus. Anchored
-                                        // under the header it sits over the page's own controls, so a
-                                        // click elsewhere (or Escape) puts it away until the next page
-                                        // load, and the click still reaches what it was aimed at.
-                                        onOpenAutoFocus={(event) => event.preventDefault()}
-                                    >
-                                        {offer}
-                                    </PopoverContent>
-                                </Popover>
-                            )}
+                            {(label) =>
+                                // A non-modal region, not a Popover: Radix's popover adds focus
+                                // guards at the page's edges, which took the first Tab from
+                                // Skip to content (socio-151). Placed in the DOM inside the Help
+                                // anchor, it comes right after Help in tab order.
+                                createPortal(
+                                    <Popper.Root>
+                                        <Popper.Anchor virtualRef={anchorRef} />
+                                        <DismissableLayer.Root
+                                            asChild
+                                            // An offer, not a question: it doesn't take the focus.
+                                            // Anchored under the header it sits over the page's own
+                                            // controls, so a click elsewhere (or Escape) means "not
+                                            // now", like Skip, and the click still reaches what it
+                                            // was aimed at. Tabbing past it leaves it open.
+                                            onFocusOutside={(event) => event.preventDefault()}
+                                            onDismiss={notNow}
+                                        >
+                                            <Popper.Content
+                                                role="region"
+                                                aria-label={label}
+                                                data-tour="onboarding-offer"
+                                                side="bottom"
+                                                align="end"
+                                                sideOffset={8}
+                                                collisionPadding={12}
+                                                // Follows the title row as it renders and reflows (CB-482).
+                                                updatePositionStrategy="always"
+                                                className="z-50 grid w-[min(300px,calc(100vw-24px))] gap-2 rounded-xl border bg-card p-4 text-card-foreground shadow-lg outline-hidden"
+                                            >
+                                                {offer}
+                                            </Popper.Content>
+                                        </DismissableLayer.Root>
+                                    </Popper.Root>,
+                                    helpButton,
+                                )
+                            }
                         </OfferFrame>
                     )
                 ) : (
