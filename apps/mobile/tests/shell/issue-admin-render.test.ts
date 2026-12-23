@@ -38,8 +38,23 @@ vi.mock('../../src/i18n/use-t', async () => {
     return { useSay: () => (line: Parameters<typeof english>[0]) => english(line) };
 });
 
-const nav = { canGoBack: vi.fn(() => true), goBack: vi.fn(), dispatch: vi.fn(), isFocused: vi.fn(() => true) };
-vi.mock('@react-navigation/native', () => ({ useNavigation: () => nav }));
+// The issue's own (tab) stack, as React Navigation keeps it: the Board under
+// the issue. A route sheet is a root route over the tabs, so while one shows
+// the issue isn't focused, though it stays the top of its stack.
+const ISSUE = 'Issue-issue-1';
+const stack = { index: 1, routes: [{ key: 'BoardRoot-1' }, { key: ISSUE }] };
+const setStack = (keys: readonly string[]) => {
+    stack.routes = keys.map((key) => ({ key }));
+    stack.index = keys.length - 1;
+};
+const nav = {
+    getState: vi.fn(() => ({ ...stack, routes: [...stack.routes] })),
+    isFocused: vi.fn(() => sheet.content === null && stack.routes[stack.index]?.key === ISSUE),
+    canGoBack: vi.fn(() => true),
+    goBack: vi.fn(() => setStack(stack.routes.slice(0, -1).map((route) => route.key))),
+    dispatch: vi.fn(),
+};
+vi.mock('@react-navigation/native', () => ({ useNavigation: () => nav, useRoute: () => ({ key: ISSUE }) }));
 
 const sheet: { content: RouteSheetContent | null; dismiss: (() => void) | null } = { content: null, dismiss: null };
 vi.mock('../../src/screens/route-sheet', () => ({
@@ -85,13 +100,12 @@ beforeEach(() => {
     requests.length = 0;
     answers.status = 200;
     answers.hold = null;
-    nav.isFocused.mockReturnValue(true);
+    setStack(['BoardRoot-1', ISSUE]);
     scope.issueDetails.refreshKnown.mockClear();
     net.connected = true;
     sheet.content = null;
     nav.goBack.mockClear();
     nav.dispatch.mockClear();
-    nav.canGoBack.mockReturnValue(true);
     scope.cache.confirm.mockClear();
 });
 
@@ -233,7 +247,7 @@ describe('the screen’s flow', () => {
     });
 
     it('opens the Board when nothing is under the deleted issue', async () => {
-        nav.canGoBack.mockReturnValue(false);
+        setStack([ISSUE]);
         render(h(Probe));
         act(() => admin.askDeleteIssue());
         await settle();
@@ -252,7 +266,24 @@ describe('the screen’s flow', () => {
         return release;
     };
 
-    it('leaves the person where they went when the answer comes after they left', async () => {
+    it('goes back from the issue though the question’s sheet held the focus', async () => {
+        const release = holdAnswer();
+        render(h(Probe));
+        act(() => admin.askDeleteIssue());
+        await settle();
+        pressInSheet('issue-delete-sheet-confirm');
+        await settle();
+        // The sheet is still up as the answer comes: the issue isn't focused.
+        expect(sheet.content).not.toBeNull();
+        expect(nav.isFocused()).toBe(false);
+        release();
+        await settle();
+        expect(nav.goBack).toHaveBeenCalledOnce();
+        expect(stack.routes.map((route) => route.key)).toEqual(['BoardRoot-1']);
+        expect(sheet.content).toBeNull();
+    });
+
+    it('leaves the person where they went when the answer comes after Back', async () => {
         const release = holdAnswer();
         render(h(Probe));
         act(() => admin.askDeleteIssue());
@@ -260,30 +291,36 @@ describe('the screen’s flow', () => {
         pressInSheet('issue-delete-sheet-confirm');
         await settle();
         expect(requests).toEqual(['DELETE /api/issues/12']);
-        // Back to the Board before the server answers: the issue's screen goes.
+        // A swipe closes the sheet, then Back to the Board: the issue's screen goes.
+        act(() => sheet.dismiss!());
+        setStack(['BoardRoot-1']);
         act(() => renderer!.unmount());
         renderer = null;
         release();
         await settle();
         expect(nav.goBack).not.toHaveBeenCalled();
         expect(nav.dispatch).not.toHaveBeenCalled();
+        expect(stack.routes.map((route) => route.key)).toEqual(['BoardRoot-1']);
         // The issue still leaves the Board, and its held copy is read again.
         expect(scope.cache.confirm).toHaveBeenCalledWith({ collection: 'issues', scope: '', key: '12', deleted: true });
         expect(scope.issueDetails.refreshKnown).toHaveBeenCalledWith('12');
     });
 
-    it('doesn’t navigate when another page is over the issue as the answer comes', async () => {
+    it('leaves the page the person pushed over the issue as the answer comes', async () => {
         const release = holdAnswer();
         render(h(Probe));
         act(() => admin.askDeleteIssue());
         await settle();
         pressInSheet('issue-delete-sheet-confirm');
         await settle();
-        nav.isFocused.mockReturnValue(false);
+        // The sheet swiped away, then a linked issue opened in the same tab.
+        act(() => sheet.dismiss!());
+        setStack(['BoardRoot-1', ISSUE, 'Issue-issue-2']);
         release();
         await settle();
         expect(nav.goBack).not.toHaveBeenCalled();
         expect(nav.dispatch).not.toHaveBeenCalled();
+        expect(stack.routes.map((route) => route.key)).toEqual(['BoardRoot-1', ISSUE, 'Issue-issue-2']);
         expect(scope.cache.confirm).toHaveBeenCalledWith({ collection: 'issues', scope: '', key: '12', deleted: true });
         expect(scope.issueDetails.refreshKnown).toHaveBeenCalledWith('12');
         expect(en(admin.notice!.line)).toBe('Deleted CB-12');

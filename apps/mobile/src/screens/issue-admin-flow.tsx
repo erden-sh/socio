@@ -1,4 +1,4 @@
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useRoute } from '@react-navigation/native';
 import { useState } from 'react';
 import { AccessibilityInfo } from 'react-native';
 
@@ -29,9 +29,11 @@ import { useStillMounted } from './still-mounted';
 // screen goes back where it was opened from (the Board, mostly), or to the
 // Board when nothing is under it, then its held copy is read again so the
 // server's 404 drops it from the phone. Only while the issue's screen is still
-// mounted and in front: an answer that comes after the person left (Back, a
-// tab, another page over it) leaves where they are as it is, and the Board's
-// row and the held copy go all the same.
+// mounted and still the top page of its own stack (the tab's): the question's
+// sheet is a root route over the tabs, so the issue is never "focused" while
+// it shows, and only the issue's own stack says whether the person moved on.
+// An answer that comes after they left (Back, another page pushed over it)
+// leaves them where they are; the Board's row and the held copy go all the same.
 
 /** Where a notice shows: under the proposal, the files or Delete issue. */
 export type AdminPlace = 'triage' | 'files' | 'delete';
@@ -64,6 +66,7 @@ const warn = (error: unknown) => console.warn('[issue] an admin action', error);
 export function useIssueAdmin(props: { issueKey: string; number: number | null; label: string }): IssueAdmin {
     const { issueKey: key, number, label } = props;
     const navigation = useNavigation();
+    const route = useRoute();
     const scope = useWorkspaceScope();
     const say = useSay();
     // Read when a button is tapped, which may be long after the render that showed it.
@@ -119,6 +122,8 @@ export function useIssueAdmin(props: { issueKey: string; number: number | null; 
             run('files', { kind: 'delete-file' }, (context) => deleteIssueFile(context, key, fileId));
             return;
         }
+        // The issue's page as the delete goes: the answer navigates only from it.
+        const page = route.key;
         run(
             'delete',
             { kind: 'delete-issue', label },
@@ -127,8 +132,11 @@ export function useIssueAdmin(props: { issueKey: string; number: number | null; 
                 if (result.outcome !== 'done') {
                     return;
                 }
-                if (stillMounted() && navigation.isFocused()) {
-                    if (navigation.canGoBack()) {
+                // The answer's `setAsking(null)` has closed the sheet; its root route
+                // goes by itself, so only the issue's own stack decides.
+                const stack = stillMounted() ? navigation.getState() : undefined;
+                if (stack !== undefined && stack.routes[stack.index]?.key === page) {
+                    if (stack.index > 0) {
                         navigation.goBack();
                     } else {
                         navigation.dispatch(tabAction('Board'));
