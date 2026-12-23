@@ -455,7 +455,7 @@ it('ends a turn whose tool calls the output limit cuts off twice, saying why (CB
     );
 });
 
-it('keeps an answer the output limit cut off, and ends a round cut off before it wrote anything (CB-126)', async () => {
+it('keeps an answer the output limit cut off, and ends a round cut off twice before it wrote anything (CB-126, socio-133)', async () => {
     const f = fixture();
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
         completion({ role: 'assistant', content: 'A long answer that' }, 'length'),
@@ -465,11 +465,18 @@ it('keeps an answer the output limit cut off, and ends a round cut off before it
     expect(loopEnds(events)).toEqual([{ reason: 'output_limit', rounds: 1, cap: 30 }]);
     vi.restoreAllMocks();
 
+    // An empty cut-off round is sent again once, with the nudge, in the same round.
     const empty = fixture();
-    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(completion({ role: 'assistant' }, 'length'));
+    const network = vi
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(completion({ role: 'assistant' }, 'length'))
+        .mockResolvedValueOnce(completion({ role: 'assistant' }, 'length'))
+        .mockResolvedValue(completion({ role: 'assistant', content: 'Never requested.' }));
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const ended = await runStored(empty.agent, empty.input);
+    expect(network).toHaveBeenCalledTimes(2);
     expect(ended.events.find((event) => event.type === EventType.RUN_ERROR)).toMatchObject({ code: 'output_limit' });
+    expect(ended.row.errorDetail).toContain('again after it was asked to take smaller steps');
     expect(loopEnds(ended.events)).toEqual([{ reason: 'output_limit', rounds: 1, cap: 30 }]);
 });
 

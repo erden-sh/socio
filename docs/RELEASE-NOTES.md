@@ -36,6 +36,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 ### Fixed
 
 - The dashboards list now shows a dashboard a socio makes or changes in the Ask panel right away.
+- A socio on a small model asked to fill a table with hundreds of rows now writes them in batches its replies can hold, and when a reply runs out of room before it does anything, the socio tries once more in smaller steps instead of stopping with "replies kept hitting its length limit" (socio-133).
 
 ## v0.72.1 (2026-12-23)
 

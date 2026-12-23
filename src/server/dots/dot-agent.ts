@@ -9,7 +9,7 @@ import { chat, type AnyTextAdapter, type ChatMiddleware } from '@tanstack/ai';
 import { Observable, concatMap } from 'rxjs';
 import { z } from 'zod';
 
-import { fittedChars } from '@socio/foundation/context/budget';
+import { contextBudget, fittedChars } from '@socio/foundation/context/budget';
 import { conversationSpeakers, roomNote, withPrivateResultsWithheld } from '@socio/foundation/context/room-context';
 import { contextSettings } from '@socio/foundation/context/settings';
 import { speakerEchoFilter } from '@socio/foundation/context/speaker-echo';
@@ -32,6 +32,7 @@ import { turnAuthority } from '@socio/foundation/rooms/authority';
 import { searches } from '@socio/foundation/search/providers';
 import { assertSkillsFit, helpText, skillNote, type ChatSkill } from '@socio/foundation/skills/chat-skill';
 import { withoutSkillActions } from '@socio/foundation/skills/skill-actions';
+import { batchRows, smallerStepsNote } from '@socio/foundation/turns/batch-rows';
 import { DEFAULT_MAX_IMAGES, messageText, modelReadableMessages } from '@socio/foundation/turns/media-parts';
 import { limitedOutput } from '@socio/foundation/turns/output-limit';
 import { textToolCallsRecovered } from '@socio/foundation/turns/text-tool-calls';
@@ -807,6 +808,10 @@ export class DotAgentCore extends AbstractAgent {
                     // admin turned that off or they chose it for the conversation.
                     const mayFallBack =
                         model.source.type === 'byo' && initialSettings.modelFallback !== false && !choice.strict;
+                    // The room one reply has (socio-133): the rows a call should
+                    // write, in the data tools' descriptions and the note an empty
+                    // cut-off round is sent again with.
+                    const outputTokens = contextBudget(model.capabilities).reserve;
                     const adapter = checkedToolCalls(
                         textCallsWhen(
                             recovery,
@@ -845,6 +850,7 @@ export class DotAgentCore extends AbstractAgent {
                                 }),
                                 (error) => (toolCallError = error),
                                 () => (cutOff = true),
+                                smallerStepsNote(batchRows(outputTokens)),
                             ),
                         ),
                         (error) => (toolCallError = error),
@@ -867,6 +873,7 @@ export class DotAgentCore extends AbstractAgent {
                         signal: controller.signal,
                         toolNames: () => toolNames,
                         maxImages,
+                        outputTokens,
                         trace: (entry) => tracer.note(entry),
                         runId: input.runId,
                         // What its tools read, for Operations' grounding (CB-194).
