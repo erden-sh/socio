@@ -14,6 +14,7 @@ import { Link } from 'react-router';
 
 import { Trans, useTranslation } from '@socio/i18n/react';
 import type { AskContextKind, AskLookup, AskOpened } from '@socio/shared/ask';
+import type { ModelChoice } from '@socio/shared/inference';
 import type { AttachmentRef } from '@socio/shared/media-types';
 import type { Conversation } from '@socio/shared/types';
 
@@ -28,6 +29,7 @@ import { useSideDock } from '../../shell/side-dock';
 import { useUiHints } from '../../shell/ui-hints';
 import { ChatFrame, ChatIconButton, PanelHeader } from '../chat/chat-chrome';
 import { chatDraft, readDraft, writeDraft } from '../chat/chat-drafts';
+import { PendingChatActions } from '../chat/ChatHeaderActions';
 import { ClientChat } from '../chat/ClientChat';
 import { StarterComposer } from '../chat/StarterComposer';
 import { usePageFolder } from '../pages/page-events';
@@ -500,6 +502,8 @@ export function AskPanel({
         });
     }, [fillable, opening, thread, userId, params.threadId]);
 
+    // The model picked in the header before there is a conversation, for this socio.
+    const [chosen, setChosen] = useState<{ dotId: string; model: ModelChoice | null }>();
     const send = async (prompt: string, attachments: readonly AttachmentRef[]) => {
         if (!dot || busy || paused || (!prompt && !attachments.length)) {
             return false;
@@ -512,7 +516,15 @@ export function AskPanel({
                 id: ref.id,
                 dotId: dot.id,
             });
-            setOpened({ scope, conversation: next.conversation });
+            // A model picked before the first message is the conversation's from its start.
+            const inference = chosen?.dotId === dot.id ? chosen.model : null;
+            const conversation =
+                inference && JSON.stringify(inference) !== JSON.stringify(next.conversation.inference ?? null)
+                    ? await api<Conversation>(`/conversations/${next.conversation.id}`, 'PATCH', { inference }).then(
+                          () => ({ ...next.conversation, inference }),
+                      )
+                    : next.conversation;
+            setOpened({ scope, conversation });
             setPending({ threadId: next.conversation.id, text: prompt, attachments });
             setDraft('');
             void shell.refresh();
@@ -675,7 +687,21 @@ export function AskPanel({
     return (
         <div className="flex h-full min-h-0 flex-col" data-slot="ask-panel">
             <ChatFrame placement="page">
-                <PanelHeader {...header} />
+                <PanelHeader
+                    {...header}
+                    // The chat's actions, as they will be once it starts (lead review of CB-584).
+                    actions={
+                        !body && dot ? (
+                            <PendingChatActions
+                                placement="page"
+                                dot={dot}
+                                model={chosen?.dotId === dot.id ? chosen.model : null}
+                                onModel={(model) => setChosen({ dotId: dot.id, model })}
+                                disabled={busy || paused}
+                            />
+                        ) : undefined
+                    }
+                />
                 <div className="-mx-3 flex min-h-0 flex-1 flex-col overflow-y-auto px-3 py-4 [scrollbar-color:var(--border)_transparent] [scrollbar-width:thin]">
                     {body ?? (
                         // What the conversation will be, where its messages will show.

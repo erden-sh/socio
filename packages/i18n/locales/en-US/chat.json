@@ -80,7 +80,10 @@
         "voice-start-tip": "Start a voice call with your socio",
         "voice-end-tip": "End the voice call",
         "voice-start": "Start voice call",
-        "voice-end": "End voice call"
+        "voice-end": "End voice call",
+        "save-page-before": "Save as a page once the conversation starts",
+        "schedule-before": "Schedule a task once the conversation starts",
+        "voice-before": "Start a voice call once the conversation starts"
     },
     "page-context": "Working on <pageLink>{{title}}</pageLink>",
     "welcome": {

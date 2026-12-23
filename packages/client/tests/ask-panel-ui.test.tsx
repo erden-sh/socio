@@ -5,6 +5,7 @@ import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import type { AskLookup } from '@socio/shared/ask';
+import { modelChoiceKey, type ModelChoice } from '@socio/shared/inference';
 import type { Conversation, Dot } from '@socio/shared/types';
 
 import type { Shell } from '../src/shell/shell-context';
@@ -17,6 +18,12 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 Element.prototype.hasPointerCapture ??= () => false;
 Element.prototype.releasePointerCapture ??= () => {};
 Element.prototype.scrollIntoView ??= () => {};
+// The model picker's menu measures its trigger.
+globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+} as unknown as typeof ResizeObserver;
 
 // The live chat is CopilotKit's; here, what the panel hands it.
 vi.mock('../src/modules/chat/ClientChat', () => ({
@@ -76,6 +83,11 @@ const thread: Conversation = {
     createdAt: 1,
 };
 
+const choice: ModelChoice = { source: 'shared', backendId: 'b1' };
+const models = {
+    options: [{ key: modelChoiceKey(choice), group: 'Provider', label: 'Model', available: true, choice }],
+    automatic: 'Model',
+};
 let requests: { method: string; url: string; body?: unknown }[] = [];
 let existing: Conversation | null = null;
 // The pages the server says are folders (CB-426).
@@ -94,6 +106,10 @@ beforeEach(() => {
         const url = String(input);
         const method = init?.method ?? 'GET';
         const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+        // The header's model picker lists the models; the tests follow the panel's own requests.
+        if (url === '/api/me/inference/options') {
+            return Response.json(models);
+        }
         requests.push({ method, url, body });
         if (url.startsWith('/api/ask/conversation') && method === 'GET') {
             const query = new URL(url, 'http://x').searchParams;
@@ -311,6 +327,49 @@ it('opens beside a page with its context, the socios that may answer, and a focu
         prompt: 'What is missing?',
     });
     expect(refresh).toHaveBeenCalled();
+});
+
+it('shows the chat’s header controls before the first message, and starts the chat on the model picked there (CB-584 review)', async () => {
+    await render('/spaces/s1/pages/p1');
+    await act(async () => button().click());
+    await settle();
+    const actions = document.querySelector<HTMLElement>('[data-slot="chat-header-actions"]')!;
+    expect(
+        [...actions.querySelectorAll('button')].map((control) => [
+            control.getAttribute('aria-label'),
+            control.disabled,
+        ]),
+    ).toEqual([
+        ['Model for this chat', false],
+        ['Save conversation as page', true],
+        ['Schedule a task in this conversation', true],
+        ['Start voice call', true],
+    ]);
+    const trigger = actions.querySelector<HTMLElement>('[aria-label="Model for this chat"]')!;
+    await act(async () => {
+        trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }));
+    });
+    const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((item) =>
+        item.textContent?.startsWith('Model'),
+    )!;
+    await act(async () => {
+        option.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerType: 'mouse' }));
+        option.click();
+    });
+    const box = document.querySelector<HTMLTextAreaElement>('#ask-prompt')!;
+    await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box, 'What is missing?');
+        box.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+        box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    await settle();
+    expect(requests.slice(-2)).toEqual([
+        { method: 'POST', url: '/api/ask/conversation', body: { kind: 'page', id: 'p1', dotId: 'd1' } },
+        { method: 'PATCH', url: '/api/conversations/t1', body: { inference: choice } },
+    ]);
+    expect(document.querySelector('[data-testid="chat"]')).not.toBeNull();
 });
 
 it('shows the conversation there is, remembers a picked socio, and toggles on the shortcut with focus back where it was', async () => {

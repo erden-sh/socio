@@ -6,6 +6,7 @@ import { useTranslation } from '@socio/i18n/react';
 import { Mascot } from '../../locals/Mascot';
 
 import { Button } from '@/components/ui/button';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 
 /**
@@ -197,6 +198,24 @@ export function PanelHeader({ lead, actions, end, detail }: PanelHeaderParts & {
                 </div>
             )}
         </header>
+    );
+}
+
+/** The header's icon buttons: 30 px, or 32 px in a side panel. */
+export const headerButton = 'in-data-[placement=page]:size-8 in-data-[placement=page]:p-0';
+
+/**
+ * A tooltip for an icon-only header button. The span keeps it working on a
+ * disabled button, which gets no pointer events of its own.
+ */
+export function HeaderTip({ label, className, children }: { label: string; className?: string; children: ReactNode }) {
+    return (
+        <Tooltip>
+            <TooltipTrigger asChild>
+                <span className={cn('inline-flex', className)}>{children}</span>
+            </TooltipTrigger>
+            <TooltipContent side="bottom">{label}</TooltipContent>
+        </Tooltip>
     );
 }
 
