@@ -37,6 +37,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 - **Date and time fields on text columns.** A `datetime` field may now sit on a text column of ISO 8601 instants (`2026-01-31T09:30:00Z`, with an offset, or without one, which reads as UTC), as many datasets and plugin tables store them. Date windows, time buckets in the viewer's time zone, filters, sorts and formatting work on them in both table kinds; text that names no instant is left out of windows instead of failing the query (CB-646)
 - **New dashboard:** opens on asking a socio to build a draft, with the JSON editor behind Advanced (CB-452)
+- **Dataset preparation is logged:** the one-time row-stamp preparation of an existing dataset now writes `Data space:` lines to the server log (start, progress at most once a minute, finish, or why it stopped), by dataset id only (CB-451)
 
 ### Fixed
 
@@ -51,6 +52,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 ### Upgrading
 
 - **Plugin authors:** declare a `datetime` field on a `TEXT` column only in plugin versions meant for sites on this release or later: an older Socio refuses that manifest at install (CB-646)
+- A chart's axis no longer shows the same label on two ticks: neighbors that would read alike get more digits (CB-452)
 
 ## v0.70.0 (2026-12-22)
 

@@ -13,6 +13,21 @@ type PluginUiT = ReturnType<typeof useTranslation<typeof PLUGIN_UI_NAMESPACE>>['
 /** `t`'s plain call shape: a key and its options. */
 type Say = (key: string, options?: Record<string, unknown>) => string;
 
+/**
+ * i18next's `t` call forms: (key), (key, options), (key, defaultValue)
+ * and (key, defaultValue, options), as one key and its options.
+ */
+function asOptions(
+    defaultOrOptions?: string | Record<string, unknown>,
+    options?: Record<string, unknown>,
+): Record<string, unknown> | undefined {
+    if (typeof defaultOrOptions === 'string') {
+        // As in i18next, an options default value wins over the argument.
+        return { defaultValue: defaultOrOptions, ...options };
+    }
+    return defaultOrOptions ?? options;
+}
+
 let standalone: ReturnType<typeof createI18n> | undefined;
 
 /**
@@ -50,10 +65,17 @@ export function usePluginUiText(): PluginUiT {
     // Ready alone isn't enough: an instance with inline resources and no
     // backend (a plugin page's own) is ready without this namespace, and
     // a partial dictionary lacks some keys. Each key is asked for, with
-    // its options, so a plural or context form counts.
-    const say: Say = (key, options) =>
-        ready && i18n.exists(key, { ...options, ns: PLUGIN_UI_NAMESPACE })
+    // its options, so a plural or context form counts. A caller's default
+    // value is said only for a key en-US lacks too.
+    const say = (
+        key: string,
+        defaultOrOptions?: string | Record<string, unknown>,
+        more?: Record<string, unknown>,
+    ): string => {
+        const options = asOptions(defaultOrOptions, more);
+        return ready && i18n.exists(key, { ...options, ns: PLUGIN_UI_NAMESPACE })
             ? words(key, options)
             : english(key, options);
+    };
     return say as unknown as PluginUiT;
 }

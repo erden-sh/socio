@@ -218,7 +218,7 @@ export function backfillBatch(
     const margin =
         Math.max(bytes * STAMP_BATCH_MARGIN, fits * STAMP_BATCH_PAGES_PER_ROW * pageSize) + STAMP_BATCH_FIXED;
     if (room && margin > room()) {
-        return { rows: 0, next: cursor, done: false, noSpace: true };
+        return { rows: 0, next: cursor, done: false, noSpace: true, margin };
     }
     batch = fetched.slice(0, fits);
     batch = batch.map((row) => row.slice(0, names.length));

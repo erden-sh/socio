@@ -843,6 +843,7 @@ export interface EnglishResources {
         };
         screen: {
             'in-space': 'In {{space}}';
+            'in-hidden-space': 'In a Space you can’t open';
             owner: '{{name}}’s';
             intro: '{{where}} · {{tables}}';
             intro_owner: '{{where}} · {{owner}} · {{tables}}';
