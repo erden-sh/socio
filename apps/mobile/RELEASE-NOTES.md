@@ -5,7 +5,44 @@ build's "What to Test" in TestFlight (AGENTS.md, Versions). An entry is `## <ver
 <YYYY-MM-DD>)`, or `(build pending)` until it is uploaded, then a short **What to test** list in plain
 words, grouped by screen.
 
-## 0.2.16 (build pending)
+## 0.2.17 (build pending)
+
+Room admins who invite and remove people and socios, Leave room for everyone, Upload, New folder and Delete in Media, Add photo in the page editor, People in Settings for workspace admins, and more dataset screens and the iPhone's calendar in your language.
+
+**What to test**
+
+Rooms
+
+- In a room where you're an admin, open its members: Invite someone adds a person as Member or Admin. Each other person has Remove from room, or Take back invite if they haven't accepted yet. Removing a person doesn't ask first, as on the web. A socio that doesn't lead has Remove, which also turns down a socio someone asked for.
+- If you're a workspace admin, a socio someone asked for has Let in. Tap it: the socio joins the room. Its "Asked for" note goes, and the list says it can answer in this room.
+- Everyone has Leave room, in the members list and the room's menu. It always asks first. If you're the only admin and others are in the room, pick who becomes admin, then you leave. If you're the only person, it offers Archive room instead. After you leave, the room closes and is gone from Chats.
+- Members don't see Invite or Remove. Offline, nothing is sent.
+
+Media
+
+- In More, open Media. Tap New folder and name it: it opens. Upload offers Photos, Camera and Files; pick a few: it says which file is uploading ("1 of 3"), and they show in the folder. Cancel stops the upload and the ones waiting.
+- Inside a folder, its menu has Delete folder: it asks first, then removes the folder and everything in it. Long-press a file and tap Delete: it asks first.
+- Offline, these say they need a connection and nothing is sent. If the connection drops during an upload, the file says it may have uploaded, with Try again and Dismiss.
+
+Page editor
+
+- While editing a page, tap Add photo and pick Camera or Photos: the photo goes into the page. It needs a connection. If you said no to the camera before, it offers Open Settings.
+- On iPhone, the first time Socio asks for the camera, it says the camera is also used to upload to Media and add photos to a page.
+
+People (workspace admins)
+
+- In Settings, under Workspace, open People: everyone in the workspace, active first, then invited, then deactivated, with a search. Members don't see it.
+- Tap Invite and enter a name, an email and a role: a password link comes back, with Copy and Share.
+- Open a person: Password link, Send sign-in link (when they can get one), Sign out everywhere (asks first, then signs them out of every browser and device), and Deactivate, which shows what it would end before you confirm. A deactivated person has Reactivate.
+- Under these are the person's devices, each with Sign out and Sign out and erase.
+- Your own page sends you to My devices. On the workspace owner's page, other admins only have the sign-in link. Offline, these say "Needs a connection".
+
+Language
+
+- Nothing should change in English, except that the type menu of a column with no type now says "Types this column takes". If Settings offers a Language choice, pick a language other than English: a view's filter conditions (like "Room is not North" or "the past 3 days"), Field settings, New row and a date field ("Choose a date", Clear, and on iPhone Cancel and Save) speak it. Look for blank words or odd text like "app.datasets.new-row.save".
+- On iPhone, with the phone in Spanish (or any language but English), set Socio's language (Settings, Language) to Pseudo-locale (for testing): a date field's calendar shows English month and day names. On Android, the date dialog still follows the phone's language.
+
+## 0.2.16 (build 5422, 2026-12-23)
 
 An app lock with Face ID, fingerprint or your passcode, My devices and Sign out everywhere in Settings, Space editors who approve memory and manage a Space from the phone, Board admins who triage and delete issues and files, dataset links that open in the right Space, dashboard tables that fit the screen, and dataset problems said in your language.
 
@@ -13,9 +50,9 @@ An app lock with Face ID, fingerprint or your passcode, My devices and Sign out 
 
 App lock
 
-- Open Settings: an App lock section offers to lock Socio with what your phone has (Face ID, Touch ID, your fingerprint, face unlock or your passcode). Turn it on: the phone asks you first. Close Socio and open it again, or leave it for more than a minute and come back: Socio is locked until you tap Unlock. Leave it for less than a minute: it doesn't ask.
+- Open Settings: an App lock section offers to lock Socio with what your phone has (Face ID, Touch ID, your fingerprint, face unlock or your passcode). Turn it on: the phone asks you first. Close Socio and open it again, or leave it for more than a minute and come back: Socio shows that it's locked, and the phone asks for Face ID, your fingerprint or your passcode right away, without a tap. Leave it for less than a minute: it doesn't ask.
 - While the lock is on, open the app switcher: Socio's preview shows the lock cover, not your screen.
-- If unlocking fails or you cancel, it says it's still locked; tap Unlock to try again, or use your passcode.
+- If you cancel or unlocking fails, Socio stays locked and says "Still locked. Tap Unlock to try again." Tap Unlock: the phone asks again, and you can use your passcode there.
 - If a workspace on the phone requires the app lock, it's on and can't be turned off; Settings says which workspace requires it. If the phone has no passcode or screen lock, Socio says it can't lock, with Check again and Remove from this device.
 
 My devices
