@@ -336,6 +336,7 @@ function Forms() {
                 t('account.extra', 'Ignored default', { extra: 4 }),
                 t('account.missing', 'Own {{n}} default', { n: 5 }),
                 t('account.missing', { defaultValue: 'Option default' }),
+                t('account.missing', 'Argument {{n}}', { defaultValue: 'Options {{n}}', n: 6 }),
             ].join('|')}
         </p>
     );
@@ -345,7 +346,7 @@ const forms = (page: HTMLElement) => page.querySelector('[data-testid="forms"]')
 
 it("accepts t()'s call forms, with and without a default value, in each setting", () => {
     // en-US under an instance, es-419 lacking every key but one (a test fixture, not a translation), and no instance.
-    const english = 'All|+3|All|Own default|+4|Own 5 default|Option default';
+    const english = 'All|+3|All|Own default|+4|Own 5 default|Option default|Options 6';
     const instances = [
         createReactI18n({
             locale: 'en-US',
@@ -370,7 +371,9 @@ it("accepts t()'s call forms, with and without a default value, in each setting"
         return text;
     });
     expect(results[0]).toBe(english);
-    expect(results[1]).toBe('[es-419 fixture]|+3|[es-419 fixture]|Own default|+4|Own 5 default|Option default');
+    expect(results[1]).toBe(
+        '[es-419 fixture]|+3|[es-419 fixture]|Own default|+4|Own 5 default|Option default|Options 6',
+    );
 
     const global = getI18n();
     setI18n(undefined as unknown as typeof global);

@@ -22,7 +22,8 @@ function asOptions(
     options?: Record<string, unknown>,
 ): Record<string, unknown> | undefined {
     if (typeof defaultOrOptions === 'string') {
-        return { ...options, defaultValue: defaultOrOptions };
+        // As in i18next, an options default value wins over the argument.
+        return { defaultValue: defaultOrOptions, ...options };
     }
     return defaultOrOptions ?? options;
 }
