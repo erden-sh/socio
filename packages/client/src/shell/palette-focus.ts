@@ -18,6 +18,15 @@ function focusView() {
     target.focus({ preventScroll: true });
 }
 
+/**
+ * Whether the opener can take the focus back: still in the page, and not
+ * in a dialog or sheet on its way out (the phone's sidebar sheet closes
+ * as its Search opens the palette; while it fades out Search is still
+ * there, but the focus would go with it).
+ */
+const available = (opener: HTMLElement) =>
+    opener.isConnected && !opener.closest('[role="dialog"][data-state="closed"]');
+
 interface Opening {
     /** What had the focus when it opened: the ⌘K press's element, Search or ⋯. */
     opener: HTMLElement | null;
@@ -72,7 +81,7 @@ export function usePaletteFocus(open: boolean, dialog: () => Element | null | un
             return;
         }
         if (lost && current.opener) {
-            if (current.opener.isConnected) {
+            if (available(current.opener)) {
                 current.opener.focus({ preventScroll: true });
             }
             if (document.activeElement !== current.opener) {

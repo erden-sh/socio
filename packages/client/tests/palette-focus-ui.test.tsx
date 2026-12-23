@@ -265,3 +265,51 @@ it('gives the focus to the page’s main region when what opened it has gone', a
     const main = () => host.querySelector('[data-view-canvas] main') ?? host.querySelector('[data-view-canvas]');
     await until(() => document.activeElement === main(), 'the focus on the view');
 });
+
+it('gives the focus to the page’s main region when Search was in the phone’s sidebar, still closing', async () => {
+    window.innerWidth = 390;
+    // The sheet's exit animation, held until the test ends it: jsdom runs none, so Radix would unmount it at once.
+    const sheet = () => document.querySelector<HTMLElement>('[data-slot="sidebar"][data-mobile="true"]');
+    const computed = window.getComputedStyle.bind(window);
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) => {
+        const styles = computed(element, pseudo);
+        if (element !== sheet()) {
+            return styles;
+        }
+        return new Proxy(styles, {
+            get: (target, name) =>
+                name === 'animationName'
+                    ? element.getAttribute('data-state') === 'closed'
+                        ? 'exit'
+                        : 'none'
+                    : Reflect.get(target, name),
+        });
+    });
+    vi.stubGlobal('CSS', { ...globalThis.CSS, escape: (value: string) => value });
+    try {
+        await open('/chats/c1');
+        const trigger = () => header().querySelector<HTMLButtonElement>('[data-sidebar="trigger"]')!;
+        await until(() => !!trigger(), 'the sidebar button');
+        act(() => trigger().click());
+        await until(() => !!sheet()?.querySelector('[aria-label="Search"]'), 'the sidebar sheet');
+        const button = sheet()!.querySelector<HTMLButtonElement>('[aria-label="Search"]')!;
+        act(() => button.focus());
+        act(() => button.click());
+        await opened();
+        // Dismissed while the sheet is still on its way out: Search is there, but going.
+        expect(sheet()?.getAttribute('data-state')).toBe('closed');
+        key(input()!, { key: 'Escape' });
+        await closed();
+        const main = () => host.querySelector('[data-view-canvas] main') ?? host.querySelector('[data-view-canvas]');
+        await until(() => document.activeElement === main(), 'the focus on the view');
+        act(() => {
+            const end = new Event('animationend');
+            Object.assign(end, { animationName: 'exit' });
+            sheet()!.dispatchEvent(end);
+        });
+        await until(() => !sheet(), 'the sheet gone');
+        expect(document.activeElement).toBe(main());
+    } finally {
+        window.innerWidth = 1024;
+    }
+});
