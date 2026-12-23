@@ -57,7 +57,10 @@ import { LOCALE_FILES } from './locale-files';
  * their roles); `errors.spaces` and `errors.memory` the web's words for those refusals' codes.
  * `settings.devices`, `settings.account` and `settings` the web's Devices card, Sessions card and
  * sign-in providers' words My devices says as the web does (a device's line, Sign out and erase,
- * Sign out everywhere, "Google (app)").
+ * Sign out everywhere, "Google (app)"). `settings.people`, `settings.person` and
+ * `settings.person-dialogs` the web's People words an admin's People says as the web does (a person's
+ * state and role, Invite people, a password link, the sign-in link, Deactivate's preview and
+ * Reactivate); `errors.auth` and `errors.access` the web's words for those refusals' codes.
  */
 export const APP_NAMESPACES = [
     'common',
@@ -113,6 +116,11 @@ export const APP_NAMESPACES = [
     'settings.devices',
     'settings.account',
     'settings',
+    'settings.people',
+    'settings.person',
+    'settings.person-dialogs',
+    'errors.auth',
+    'errors.access',
 ] as const;
 
 export type AppNamespace = (typeof APP_NAMESPACES)[number];

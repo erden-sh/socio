@@ -3154,6 +3154,33 @@ Settings is the `Settings` route at `/settings`, from More, the drawer, Home and
   (`useOpenLink`) only where the web lists them for the person: `/settings/coding` for admins with the
   `coding-sessions` flag, `/operations/health` (the socios' computers) for admins. Raw values, never a
   cookie, key or payload. It ticks once a second.
+- **People** (socio-144, the parity audit's first wave; a workspace admin's only: the `People` and
+  `Person` pages, no paths, from Settings' Workspace row, which shows only while the shell's user is an
+  admin, shared's `isAdmin`, the server's `requireAdmin`): the web's Settings → People by its rules
+  (`src/shell/people.ts`, the web's `settings.people`, `settings.person`, `settings.person-dialogs`,
+  `settings.devices`, `settings`, `errors.auth` and `errors.access` keys, the app's own in
+  `app.settings`' `people.*`), requests in `src/net/people.ts`, held by `src/sync/people-admin.ts`
+  (one store per open scope, memory only, never cache.db: `screens/people-admin.ts`), drawn by
+  `screens/people.tsx`. The list (`GET /api/accounts/roster`, as each page opens) is active by name,
+  then invited, then deactivated (dimmed), with the web's search and expired-invites line; Invite
+  people (`POST /api/accounts {name, email, role}`) in a tall route sheet, its password link shown with
+  Copy and Share. A person's page offers what the web's row menu and page do (`personActions`): Password
+  link (an invite's resend, `POST …/password-link`), the sign-in link when `signInLinkVia` can reach them
+  (`POST …/sign-in-link`), Sign out everywhere (`DELETE …/sessions`), Deactivate (the web's impact
+  preview from `GET …/deactivation-impact`, its button off while the preview says the server would
+  refuse; Transfer stays on the web) or, deactivated, Reactivate; and their app devices (`GET
+  …/devices`) with Sign out and Sign out and erase (`DELETE …/devices/:id`, `?erase=1`). The workspace
+  owner's account to another admin keeps only the sign-in link and read-only devices; my own page
+  signs out on My devices; the owner's own has no Deactivate. Deactivate, Reactivate, the devices and
+  Sign out everywhere (which the web doesn't ask; My devices does) ask first in a route sheet. Writes
+  are online only, one at a time, never queued; offline nothing is sent ("Needs a connection"); every
+  answer but offline reads the roster (and that person's devices) again. Each write moves the store's
+  epoch as it goes and as its answer comes, and a read that began before or answers during a write is
+  dropped, so a late roster answer never shows a deactivated or signed-out person as before. A 403
+  `access.admin_only` (or with no code) hides every control, says so and pulls the shell. Outcomes show
+  under the person's header and are announced (`announce`). Emails show where the web shows them, in no
+  log. `tests/net/people.test.ts`, `tests/sync/people-admin.test.ts`, `tests/shell/people.test.ts`,
+  `tests/shell/people-render.test.ts`.
 
 ## Cold start
 

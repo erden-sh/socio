@@ -2194,6 +2194,17 @@ export interface EnglishResources {
             'everywhere-body_unsent_other': 'Every device and browser signed in to this account is signed out, this phone included. This phone then deletes everything it keeps from this workspace, including {{count, number}} unsent items.';
             'everywhere-body_unknown': 'Every device and browser signed in to this account is signed out, this phone included. This phone then deletes everything it keeps from this workspace, including anything not sent yet.';
         };
+        people: {
+            actions: 'Actions';
+            'self-note': 'This is you. Sign yourself out, or sign out a lost phone, on My devices.';
+            'sign-out-title': 'Sign {{name}} out everywhere?';
+            'sign-out-body': 'Every browser and device signed in as {{first}} is signed out now, phones with the $t(common:product) app included. They can sign in again.';
+            'deactivate-self': 'This is you: this phone is signed out too.';
+            'transfer-on-web': 'To hand what they own to someone else first, use People in $t(common:product) on the web.';
+            'share-link': 'Share';
+            'needs-connection': 'Needs a connection';
+            'no-answer': 'No answer came, so it may or may not have gone through. The list is read again.';
+        };
     };
     'app.shell': {
         tabs: {
