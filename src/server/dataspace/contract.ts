@@ -970,8 +970,11 @@ export interface DataSpecsShape {
     validate(reader: string | DataReader, body: SpecValidateBody): SpecValidation;
     /** The datasets the reader may query, by name (an agent's `list_data_sources`). */
     sources(reader: DataReader): DataSourceSummary[];
-    /** Whether the reader is a socio that reads only its own scratch dataset (CB-645). */
-    ownScratchOnly(reader: DataReader): boolean;
+    /**
+     * `sources` plus whether the reader is a socio that reads only its own
+     * scratch dataset (CB-645), from one listing: one data operation.
+     */
+    listing(reader: DataReader): { sources: DataSourceSummary[]; ownScratchOnly: boolean };
     /** One dataset's tables and fields as the reader reads them, no rows; throws the data space's 404. */
     describe(reader: DataReader, datasetId: string): DataSourceDescription;
     /**

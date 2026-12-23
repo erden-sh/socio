@@ -35,7 +35,7 @@ import {
 } from './contract.js';
 import { dataspaceViews } from './data-views.js';
 import { sharedSpecRunner } from './query-spec/run.js';
-import { describeSource, ownScratchOnly, readerSources } from './query-spec/sources.js';
+import { describeSource, readerListing, readerSources } from './query-spec/sources.js';
 import { validateSpec } from './query-spec/validate.js';
 import { DataSpace, type DataSpaceOptions } from './space.js';
 import { DataSpaceInstance } from './tags.js';
@@ -153,7 +153,7 @@ export const DataSpecsLive = Layer.effect(
         return {
             validate: (reader, body) => validateSpec(space, reader, body),
             sources: (reader) => readerSources(space, reader),
-            ownScratchOnly: (reader) => ownScratchOnly(space, reader),
+            listing: (reader) => readerListing(space, reader),
             describe: (reader, id) => describeSource(space, reader, id),
             run: (reader, body, surface, at, exact) =>
                 sharedSpecRunner(space).run(reader, body, surface, 'person', at, exact),

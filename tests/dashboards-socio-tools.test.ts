@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { Context } from 'effect';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 
 import type { DotTurn } from '@socio/foundation/turns/turn';
 
@@ -208,6 +208,15 @@ it('tells a socio with only its scratch dataset how others reach it, and names s
             description: expect.stringContaining('dataset ids from list_data_sources, not names'),
         });
     }
+});
+
+it('lists a socio its sources with one data operation, hint included', async () => {
+    const f = await fixture();
+    const list = vi.spyOn(f.platform.data, 'list');
+    const alone = await f.call('list_data_sources');
+    expect(alone).toHaveProperty('hint');
+    expect(list).toHaveBeenCalledTimes(1);
+    list.mockRestore();
 });
 
 it('tells New dashboard exactly the datasets the socio lists with its own tools', async () => {

@@ -42,22 +42,28 @@ const summary = (dataset: DatasetView, userId: string): DataSourceSummary => ({
 
 /** The datasets the reader reads, by name. */
 export function readerSources(sources: ReaderSources, reader: DataReader): DataSourceSummary[] {
-    return readerDatasets(sources, reader)
-        .map((dataset) => summary(dataset, reader.userId))
-        .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    return readerListing(sources, reader).sources;
 }
 
 /**
- * Whether a socio reads nothing but its own scratch dataset (CB-645):
- * another socio's scratch dataset granted to it counts as another dataset.
+ * The datasets the reader reads, by name, and whether the reader is a socio
+ * that reads nothing but its own scratch dataset (CB-645): another socio's
+ * scratch dataset granted to it counts as another dataset. One listing, so
+ * one data operation against the reader's budget.
  */
-export function ownScratchOnly(sources: ReaderSources, reader: DataReader): boolean {
-    return (
-        reader.kind === 'dot' &&
-        readerDatasets(sources, reader).every(
-            (dataset) => dataset.kind === 'scratch' && dataset.scratchForDotId === reader.dotId,
-        )
-    );
+export function readerListing(
+    sources: ReaderSources,
+    reader: DataReader,
+): { sources: DataSourceSummary[]; ownScratchOnly: boolean } {
+    const datasets = readerDatasets(sources, reader);
+    return {
+        sources: datasets
+            .map((dataset) => summary(dataset, reader.userId))
+            .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)),
+        ownScratchOnly:
+            reader.kind === 'dot' &&
+            datasets.every((dataset) => dataset.kind === 'scratch' && dataset.scratchForDotId === reader.dotId),
+    };
 }
 
 function readerDatasets(sources: ReaderSources, reader: DataReader): DatasetView[] {

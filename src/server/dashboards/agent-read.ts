@@ -308,10 +308,9 @@ export function dataReads({ specs, dashboards }: { specs: DataSpecsShape; dashbo
     return {
         listSources: (reader: DataReader) =>
             guarded(() => {
-                const sources = specs.sources(reader);
-                // A socio with nothing but its own scratch dataset (CB-645): say how others reach it.
-                const onlyScratch = specs.ownScratchOnly(reader);
-                return { sources, ...(onlyScratch ? { hint: SCRATCH_ONLY_HINT } : {}), untrusted: DATA_UNTRUSTED };
+                // One listing; a socio with nothing but its own scratch dataset (CB-645) is told how others reach it.
+                const { sources, ownScratchOnly } = specs.listing(reader);
+                return { sources, ...(ownScratchOnly ? { hint: SCRATCH_ONLY_HINT } : {}), untrusted: DATA_UNTRUSTED };
             }),
         describeSource: (reader: DataReader, source: string) =>
             guarded(() => ({ ...specs.describe(reader, source), untrusted: DATA_UNTRUSTED })),
