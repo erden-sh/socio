@@ -228,3 +228,76 @@ export function addTapListener(listener: (tap: PushTap) => void): { remove(): vo
         }
     });
 }
+
+/** A notification on show that Android keeps under its tag (an approval's, `approval:<id>`). */
+export interface DeliveredTag {
+    workspaceId: string;
+    tag: string;
+}
+
+/** A tag as a notification carries it: at most this long. */
+const TAG_MAX = 512;
+
+const isTag = (tag: unknown): tag is string => typeof tag === 'string' && tag !== '' && tag.length <= TAG_MAX;
+
+/**
+ * The notifications on show that Android's messaging service keeps under their tag (approvals': the
+ * settled push replaces the waiting one), each workspace and tag once; anything that isn't one is
+ * dropped. Empty on iOS, whose module has none.
+ */
+export async function deliveredTags(): Promise<DeliveredTag[]> {
+    const module = native();
+    if (!module.deliveredTags) {
+        return [];
+    }
+    const listed = await module.deliveredTags();
+    const seen = new Set<string>();
+    const delivered: DeliveredTag[] = [];
+    for (const value of Array.isArray(listed) ? listed : []) {
+        const one = parseDeliveredTag(value);
+        if (one === null) {
+            continue;
+        }
+        const key = `${one.workspaceId}\n${one.tag}`;
+        if (!seen.has(key)) {
+            seen.add(key);
+            delivered.push(one);
+        }
+    }
+    return delivered;
+}
+
+/** A workspace and tag as the native side handed them, or null when they aren't one. */
+function parseDeliveredTag(value: unknown): DeliveredTag | null {
+    const { workspaceId, tag } = (value ?? {}) as Partial<DeliveredTag>;
+    return typeof workspaceId === 'string' && ID.test(workspaceId) && isTag(tag) ? { workspaceId, tag } : null;
+}
+
+/**
+ * Calls `listener` each time Android's messaging service posts a notification it keeps under its
+ * tag (an approval's), while the app runs; never on iOS, whose module has no such event.
+ */
+export function addDeliveredListener(listener: (delivered: DeliveredTag) => void): { remove(): void } {
+    const module = native();
+    if (!module.addListener || !module.deliveredTags) {
+        return { remove() {} };
+    }
+    return module.addListener('onDelivered', (value) => {
+        const delivered = parseDeliveredTag(value);
+        if (delivered) {
+            listener(delivered);
+        }
+    });
+}
+
+/** Clears the workspace's notification Android keeps under `tag`, and its group's summary. A no-op on iOS. */
+export async function cancelTag(workspaceId: string, tag: string): Promise<void> {
+    const module = native();
+    checkId('workspace', workspaceId);
+    if (!isTag(tag)) {
+        throw new TypeError('socio-push: a tag is 1 to 512 characters.');
+    }
+    if (module.cancelTag) {
+        await module.cancelTag(workspaceId, tag);
+    }
+}
