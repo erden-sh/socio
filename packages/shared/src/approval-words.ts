@@ -84,7 +84,21 @@ const DETAIL_MAX = 8192;
 const isText = (value: unknown): value is string => typeof value === 'string';
 const isCount = (value: unknown): value is number =>
     typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 1_000_000_000;
-const isMs = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
+/** A time a `Date` can hold (±8.64e15 ms), which Intl can format. */
+const isMs = (value: unknown): value is number =>
+    typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= 8.64e15;
+/** An IANA time zone Intl knows: an unknown one would throw when the date is formatted. */
+const isZone = (value: unknown): value is string => {
+    if (typeof value !== 'string' || !value || value.length > 64) {
+        return false;
+    }
+    try {
+        dateTimeFormat({ timeZone: value }, 'en-US');
+        return true;
+    } catch {
+        return false;
+    }
+};
 const isRecord = (value: unknown): value is Record<string, unknown> =>
     typeof value === 'object' && value !== null && !Array.isArray(value);
 /** Exactly these keys, the optional ones aside. */
@@ -158,7 +172,7 @@ export function checkApprovalWords(value: unknown): ApprovalWords | undefined {
                 isText(v.title) &&
                 isText(v.cadence) &&
                 isPhraseOrNull(v.cadencePhrase) &&
-                isText(v.timezone) &&
+                isZone(v.timezone) &&
                 isMs(v.firstRun) &&
                 isAction(v.action)
                 ? (value as unknown as ScheduleCreateWords)
@@ -262,17 +276,45 @@ export function approvalText(
     locale: string,
 ): { summary: string; details: string[] } {
     const stored = view.details ?? [];
+    const fallback = { summary: view.summary, details: [...stored] };
     const words = checkApprovalWords(view.words);
-    const summary = words && summaryOf(words, t);
-    const details = words && detailsOf(words, t, locale);
-    if (!summary || !details || details.length > stored.length) {
-        return { summary: view.summary, details: [...stored] };
+    const written =
+        words &&
+        writeAll(t, (tracked) => ({
+            summary: summaryOf(words, tracked),
+            details: detailsOf(words, tracked, locale),
+        }));
+    if (!written?.summary || !written.details || written.details.length > stored.length) {
+        return fallback;
     }
-    return { summary, details: [...details, ...stored.slice(details.length)] };
+    return { summary: written.summary, details: [...written.details, ...stored.slice(written.details.length)] };
 }
 
 /** A request's one line in the reader's words (`approvalText`'s summary): for a push, which shows only that. */
 export function approvalSummary(view: Omit<ShownRequest, 'details'>, t: ApprovalWordsT): string {
     const words = checkApprovalWords(view.words);
-    return (words && summaryOf(words, t)) || view.summary;
+    return (words && writeAll(t, (tracked) => summaryOf(words, tracked))) || view.summary;
+}
+
+/**
+ * `write` with a `t` that notes every word it lacks (`''`, a cadence's
+ * clock or weekday included): undefined then, as when writing throws (a
+ * value Intl can't format), so the caller shows the stored text whole,
+ * never a sentence with a word left out.
+ */
+function writeAll<T>(t: ApprovalWordsT, write: (tracked: ApprovalWordsT) => T): T | undefined {
+    let missing = false;
+    const tracked: ApprovalWordsT = (key, values) => {
+        const said = t(key, values);
+        if (!said) {
+            missing = true;
+        }
+        return said;
+    };
+    try {
+        const written = write(tracked);
+        return missing ? undefined : written;
+    } catch {
+        return undefined;
+    }
 }

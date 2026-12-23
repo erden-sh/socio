@@ -254,6 +254,24 @@ describe('the words of a request', () => {
         const empty: typeof t = () => '';
         expect(approvalText({ ...old, words: goalWords }, empty, 'es-419')).toEqual(old);
         expect(approvalSummary({ summary: old.summary, words: goalWords }, empty)).toBe(old.summary);
+        // One word missing anywhere, a cadence's clock or weekday included: the stored text, whole.
+        const weekly = request(
+            goalSetWords({ title: NAME, cadence: 'every week on monday at 09:00', detail: 'Read the notes.' }),
+        );
+        for (const lacking of ['schedules.cadence:clock', 'schedules.cadence:notation.day.monday']) {
+            const without: typeof t = (key, values) => (key === lacking ? '' : t(key, values));
+            expect(approvalText(weekly, without, 'es-419'), lacking).toEqual({
+                summary: weekly.summary,
+                details: weekly.details,
+            });
+            expect(approvalSummary(weekly, without), lacking).toBe(weekly.summary);
+        }
+        // Damaged schedule words Intl couldn't format are never read: the stored text, never a throw.
+        for (const values of [{ timezone: 'not-a-zone' }, { firstRun: 1e20 }]) {
+            const damaged = { ...turnWords, values: { ...turnWords.values, ...values } };
+            expect(checkApprovalWords(damaged), JSON.stringify(values)).toBeUndefined();
+            expect(approvalText({ ...old, words: damaged }, t, 'es-419')).toEqual(old);
+        }
         // A line the server adds after the words' own (a room's) stays as stored.
         const room = request(goalWords, { details: [...request(goalWords).details, 'Asked in the room “Ops”.'] });
         expect(approvalText(room, t, 'es-419').details.at(-1)).toBe('Asked in the room “Ops”.');
