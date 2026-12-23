@@ -21,7 +21,6 @@ import {
     type PersonMention,
 } from '@socio/shared/rooms/room-people-mentions';
 import { personLabels } from '@socio/shared/rooms/room-speakers';
-import { keptMentions } from '@socio/shared/rooms/room-view';
 import type { User } from '@socio/shared/types';
 
 import { useErrorText } from '../../i18n/error-text';
@@ -119,7 +118,7 @@ function useCommentMentions(
         },
         limit: {
             max: PERSON_MENTIONS_MAX,
-            taken: keptMentions(text, stored).length,
+            stored,
             text: t('issues.detail:comments.mentions.limit', { count: PERSON_MENTIONS_MAX }),
         },
     });

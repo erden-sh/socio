@@ -398,3 +398,60 @@ it('sends nothing once the text no longer names them, even when an older build e
     await f.deliver();
     expect(f.send).not.toHaveBeenCalled();
 });
+
+// ── Sol's second review (PR #417) ─────────────────────────────────────────
+
+it('gives an explicit pick its name’s @ even when they are already mentioned', async () => {
+    const f = await fixture();
+    f.workspace.recordUser({ id: 'bob-2', name: 'Bob', role: 'member' });
+    const bob2 = { userId: 'bob-2', label: 'Bob' };
+    const created = await json<IssueComment>(
+        f.alice(`/issues/${f.issue.number}/comments`, 'POST', { body: '@Bob and @Bob', mentions: [bob, bob2] }),
+    );
+    expect(created.mentions).toEqual([bob, bob2]);
+    const edited = await json<IssueComment>(
+        f.alice(`/issues/${f.issue.number}/comments/${created.id}`, 'PATCH', { body: 'Just @Bob', mentions: [bob2] }),
+    );
+    expect(edited.mentions).toEqual([bob2]);
+});
+
+it('keeps a valid stored mention when a pick for them is stale', async () => {
+    const f = await fixture();
+    const created = await json<IssueComment>(
+        f.alice(`/issues/${f.issue.number}/comments`, 'POST', { body: 'Hi @Bob', mentions: [bob] }),
+    );
+    const edited = await json<IssueComment>(
+        f.alice(`/issues/${f.issue.number}/comments/${created.id}`, 'PATCH', {
+            body: 'Hi @Bob and @Robert',
+            mentions: [{ userId: 'bob', label: 'Robert' }],
+        }),
+    );
+    expect(edited.mentions).toEqual([bob]);
+});
+
+it('delivers by the rules it saved by: one @ left for two same-name members tells only the first', async () => {
+    const f = await fixture();
+    f.workspace.recordUser({ id: 'bob-2', name: 'Bob', role: 'member' });
+    f.workspace.setPreferences('bob-2', { notifications: { fixture: { enabled: true, content: 'message' } } });
+    const created = await json<IssueComment>(
+        f.alice(`/issues/${f.issue.number}/comments`, 'POST', {
+            body: '@Bob and @Bob',
+            mentions: [bob, { userId: 'bob-2', label: 'Bob' }],
+        }),
+    );
+    await f.platform.board.issues.editComment(f.issue.number, created.id, 'Only @Bob', 'alice');
+    await f.deliver();
+    expect(f.told()).toEqual(['bob']);
+});
+
+it('ignores a deactivated member’s longer name when saving and when delivering', async () => {
+    const f = await fixture();
+    f.workspace.recordUser({ id: 'bob-reyes', name: 'Bob Reyes', role: 'member' });
+    f.workspace.useDeactivated(() => ['dana', 'bob-reyes']);
+    const created = await json<IssueComment>(
+        f.alice(`/issues/${f.issue.number}/comments`, 'POST', { body: 'Ask @Bob Reyes', mentions: [bob] }),
+    );
+    expect(created.mentions).toEqual([bob]);
+    await f.deliver();
+    expect(f.told()).toEqual(['bob']);
+});

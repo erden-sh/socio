@@ -4,7 +4,7 @@ import ReactMarkdown, { type Components, type Options } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
 import { remarkIssueKeys } from '../../lib/remark-issue-keys';
-import { escapeMentionMarkup, remarkMentions, type MarkedMention } from '../../lib/remark-mentions';
+import { remarkMentions, type MarkedMention } from '../../lib/remark-mentions';
 import { AppLink } from '../../shell/AppLink';
 import { MENTION_TEXT } from '../rooms/PeopleMentions';
 
@@ -148,18 +148,16 @@ export function IssueMarkdown({
 }) {
     const base = issueChips ? WITH_CHIPS : upstreamIssueKeys ? WITH_UPSTREAM_KEYS : PLAIN;
     const plugins = useMemo(
-        // Mentions first: before an issue key in a name ("Bob CB-12") splits its text.
+        // Mentions right after parsing: before issue keys split a name ("Ops CB-12").
         () =>
             mentions?.length ? ([base[0], [remarkMentions, { mentions, others }], ...base.slice(1)] as Plugins) : base,
         [base, mentions, others],
     );
-    // A mentioned name with Markdown in it stays its words (`@Bob *QA*`).
-    const source = useMemo(() => (mentions?.length ? escapeMentionMarkup(text, mentions) : text), [text, mentions]);
     return (
         <div data-slot="issue-markdown" className={cn('text-sm leading-relaxed [overflow-wrap:anywhere]', className)}>
             <MentionNames.Provider value={names}>
                 <ReactMarkdown remarkPlugins={plugins} components={components}>
-                    {source}
+                    {text}
                 </ReactMarkdown>
             </MentionNames.Provider>
         </div>

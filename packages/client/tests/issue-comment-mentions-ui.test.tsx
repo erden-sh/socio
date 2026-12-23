@@ -365,3 +365,101 @@ it('chips a name with Markdown in it as its words, and leaves code as written', 
     expect($('em')!.textContent).toBe('really');
     expect($('code')!.textContent).toBe('@Bob *QA*');
 });
+
+// ── Sol's second review (PR #417) ─────────────────────────────────────────
+
+const chipIds = () =>
+    [...document.querySelectorAll('[data-slot="issue-mention"]')].map((chip) => chip.getAttribute('data-user'));
+
+it('lets a longer name with Markdown in it win its @ over a shorter mention', () => {
+    act(() =>
+        root.render(
+            <IssueMarkdown
+                text="@Bob *QA*, then @Bob"
+                mentions={[{ userId: 'bob', label: 'Bob' }]}
+                names={{ bob: 'Bob' }}
+                others={['Bob *QA*']}
+            />,
+        ),
+    );
+    expect(chipIds()).toEqual(['bob']);
+    expect(document.body.textContent).toContain('@Bob QA, then');
+});
+
+it('chips a name with backticks in it, and leaves code blocks exactly as written', () => {
+    act(() =>
+        root.render(
+            <IssueMarkdown
+                text={'Ask @Bob `QA` now\n\n    @Bob `QA` and @Ana *Ops*\n'}
+                mentions={[
+                    { userId: 'qa', label: 'Bob `QA`' },
+                    { userId: 'ops', label: 'Ana *Ops*' },
+                ]}
+                names={{ qa: 'Bob `QA`', ops: 'Ana *Ops*' }}
+            />,
+        ),
+    );
+    expect(chipIds()).toEqual(['qa']);
+    expect($('pre code')!.textContent).toBe('@Bob `QA` and @Ana *Ops*\n');
+});
+
+it('chips every @ of a name one member has, and shares a name’s @s in order', () => {
+    act(() =>
+        root.render(
+            <IssueMarkdown
+                text="@Bob, thanks @Bob; @Ana, @Ana and @Ana"
+                mentions={[
+                    { userId: 'bob', label: 'Bob' },
+                    { userId: 'ana-1', label: 'Ana' },
+                    { userId: 'ana-2', label: 'Ana' },
+                ]}
+                names={{ bob: 'Robert', 'ana-1': 'Ana', 'ana-2': 'Ana' }}
+            />,
+        ),
+    );
+    expect(chipIds()).toEqual(['bob', 'bob', 'ana-1', 'ana-2']);
+    expect(document.body.textContent).not.toContain('@Bob');
+});
+
+it('counts a stored member picked again once toward the limit', async () => {
+    const stored = Array.from({ length: 19 }, (_, i) => ({
+        userId: `m${i}`,
+        label: `Member ${String.fromCharCode(65 + i)}`,
+    }));
+    const many = [...stored.map((one) => ({ userId: one.userId, name: one.label })), { userId: 'zed', name: 'Zed' }];
+    detail = detailWith([{ body: stored.map((one) => `@${one.label}`).join(' '), mentions: stored }]);
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+        const url = new URL(input, 'http://app.test');
+        const method = init?.method ?? 'GET';
+        const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+        calls.push({ method, path: url.pathname, body });
+        const answer =
+            url.pathname === '/api/issues/people'
+                ? { people: many }
+                : method === 'GET'
+                  ? detail
+                  : { id: 'c0', ...body };
+        return new Response(JSON.stringify(answer), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    });
+    render();
+    await until(() => !!$('[data-slot="issue-comment"] button'), 'the comment');
+    await until(() => calls.some((call) => call.path === '/api/issues/people'), 'the members');
+    act(() => [...document.querySelectorAll('button')].find((b) => b.textContent === 'Edit')!.click());
+    const box = $<HTMLTextAreaElement>('textarea[aria-label="Edit comment"]')!;
+    act(() => box.focus());
+    type(box, `${box.value} @Member A`);
+    await until(() => options().length === 1, 'Member A again');
+    key(box, 'Enter');
+    await until(() => box.value.endsWith('@Member A '), 'Member A picked');
+    type(box, `${box.value}@Ze`);
+    await until(() => options().length === 1, 'Zed offered');
+    key(box, 'Enter');
+    await until(() => box.value.endsWith('@Zed '), 'Zed picked');
+    act(() => box.closest('form')!.requestSubmit());
+    await until(() => calls.some((call) => call.method === 'PATCH'), 'the save');
+    expect(
+        (calls.find((call) => call.method === 'PATCH')!.body as { mentions: { userId: string }[] }).mentions.map(
+            (m) => m.userId,
+        ),
+    ).toEqual(['m0', 'zed']);
+});

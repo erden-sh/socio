@@ -42,6 +42,11 @@ import { cn } from '@/lib/utils';
  * always there) anywhere, sends `payload(text)` with the message and
  * calls `reset` once it went.
  */
+/** How many people a message names: its picks and `stored` mentions still in it, each once. */
+function mentionedCount(text: string, picked: readonly PersonMention[], stored: readonly PersonMention[] = []) {
+    return new Set([...keptMentions(text, picked), ...keptMentions(text, stored)].map((one) => one.userId)).size;
+}
+
 export function usePeopleMentions({
     text,
     setText,
@@ -87,11 +92,12 @@ export function usePeopleMentions({
     };
     /**
      * At most `max` people per message (the server refuses more, CB-542),
-     * `taken` of them already (an edited comment's own still in its text).
+     * counting `stored` (an edited comment's own mentions) still in the
+     * text, each person once however often picked again.
      * At the limit the list stays closed and `text` says why, in words
      * and to a screen reader.
      */
-    limit?: { max: number; taken?: number; text: string };
+    limit?: { max: number; stored?: readonly PersonMention[]; text: string };
 }) {
     // The room's words only where they are used: another page needn't load them.
     const { t } = useTranslation(words ? [] : ['rooms']);
@@ -105,7 +111,7 @@ export function usePeopleMentions({
     const all: MentionCandidate[] = socios?.length
         ? combineMentionables(people, socios)
         : people.map((person) => ({ ...person, kind: 'person' as const }));
-    const full = !!limit && keptMentions(text, picked).length + (limit.taken ?? 0) >= limit.max;
+    const full = !!limit && mentionedCount(text, picked, limit.stored) >= limit.max;
     const asking = !!query && dismissed !== query.start;
     const candidates = asking && !full ? matchingPeople(all, query!.query) : [];
     // At the limit, an `@` being typed is told why nothing opens.
@@ -292,10 +298,11 @@ export function usePeopleMentions({
         },
         /** What the message says of its mentions, if any. */
         payload: (sent: string) => {
-            const mentions = keptMentions(sent, picked).slice(
-                0,
-                limit ? Math.max(0, limit.max - (limit.taken ?? 0)) : undefined,
-            );
+            const kept = keptMentions(sent, picked);
+            // Room for picks beside the stored mentions they don't pick again.
+            const pickedIds = new Set(kept.map((mention) => mention.userId));
+            const others = keptMentions(sent, limit?.stored ?? []).filter((one) => !pickedIds.has(one.userId));
+            const mentions = limit ? kept.slice(0, Math.max(0, limit.max - others.length)) : kept;
             return mentions.length ? { mentions } : {};
         },
         reset: () => {

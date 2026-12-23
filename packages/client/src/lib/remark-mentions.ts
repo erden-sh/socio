@@ -6,6 +6,7 @@ interface MdNode {
     value?: string;
     url?: string;
     children?: MdNode[];
+    position?: { start: { offset?: number }; end: { offset?: number } };
     data?: { hProperties?: Record<string, string> };
 }
 
@@ -16,15 +17,19 @@ export interface MarkedMention {
     label: string;
 }
 
-/** Text that is a link or code already stays as it is. */
-const KEEP = new Set(['link', 'linkReference', 'definition', 'inlineCode', 'code', 'html']);
+/** Nodes whose inline children a mention may sit among. */
+const PHRASING = new Set(['paragraph', 'heading', 'tableCell', 'emphasis', 'strong', 'delete']);
+/** Nodes a mention may sit inside one of. */
+const BLOCKS = new Set(['root', 'blockquote', 'list', 'listItem', 'table', 'tableRow', 'footnoteDefinition']);
+/** Inline nodes a mention never covers: a link, an image, raw HTML, a footnote. */
+const OPAQUE = new Set(['link', 'linkReference', 'image', 'imageReference', 'html', 'footnoteReference', 'break']);
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /**
- * `@label` for each mention, as a whole mention: not after a letter, digit
- * or underscore (an email address is no mention), nor running on into a
- * word; any case, spaces folded; the longest label first, so `@Ana Lima`
+ * `@Name` for each name, as a whole mention: not after a letter, digit or
+ * underscore (an email address is no mention), nor running on into a
+ * word; any case, spaces folded; the longest name first, so `@Ana Lima`
  * is Ana Lima's, not Ana's.
  */
 function pattern(labels: readonly string[]) {
@@ -38,99 +43,133 @@ function pattern(labels: readonly string[]) {
     return new RegExp(`(?<![\\p{L}\\p{N}_])@(${names.join('|')})(?![\\p{L}\\p{N}_])`, 'giu');
 }
 
-/** Each name's members in the order mentioned, taken one per `@` in the text. */
-type Queues = Map<string, string[]>;
+const startOf = (node: MdNode) => node.position?.start.offset;
+const endOf = (node: MdNode) => node.position?.end.offset;
 
-function mark(node: MdNode, find: RegExp, byLabel: Queues) {
-    if (!node.children || KEEP.has(node.type)) {
-        return;
+/** Where a mention at `[from, to)` of the source goes: a run of one parent's children. */
+interface Spot {
+    parent: MdNode;
+    first: number;
+    last: number;
+    from: number;
+    to: number;
+}
+
+/** Whether `at` can split this text node: it is written as it reads (no escapes or entities). */
+function splits(source: string, node: MdNode, at: number) {
+    return (
+        at === startOf(node) ||
+        at === endOf(node) ||
+        (node.type === 'text' && source.slice(startOf(node), endOf(node)) === node.value)
+    );
+}
+
+/**
+ * The run of inline children a mention at `[from, to)` of the source
+ * covers, if it can be one: inside one paragraph (or heading, cell,
+ * emphasis), never in code, a link or raw HTML, and covering whole
+ * markup (`@Bob *QA*` takes the emphasis with it) or splitting only text.
+ */
+function locate(source: string, node: MdNode, from: number, to: number): Spot | undefined {
+    const children = node.children ?? [];
+    const first = children.findIndex((child) => startOf(child)! <= from && from < endOf(child)!);
+    const last = children.findIndex((child) => startOf(child)! < to && to <= endOf(child)!);
+    if (first < 0 || last < 0) {
+        return undefined;
     }
-    node.children = node.children.flatMap((child) => {
-        if (child.type !== 'text' || !child.value) {
-            mark(child, find, byLabel);
-            return [child];
-        }
-        const text = child.value;
-        const parts: MdNode[] = [];
-        let last = 0;
-        for (const match of text.matchAll(find)) {
-            const userId = byLabel.get(foldedName(match[1]!))?.shift();
-            if (!userId) {
-                continue;
-            }
-            if (match.index > last) {
-                parts.push({ type: 'text', value: text.slice(last, match.index) });
-            }
-            parts.push({
-                type: 'link',
-                url: '#',
-                children: [{ type: 'text', value: match[0] }],
-                data: { hProperties: { dataMention: userId } },
-            });
-            last = match.index + match[0].length;
-        }
-        if (!parts.length) {
-            return [child];
-        }
-        if (last < text.length) {
-            parts.push({ type: 'text', value: text.slice(last) });
-        }
-        return parts;
-    });
+    const one = children[first]!;
+    if (first === last && (PHRASING.has(one.type) || BLOCKS.has(one.type))) {
+        return locate(source, one, from, to);
+    }
+    if (!PHRASING.has(node.type)) {
+        return undefined;
+    }
+    const run = children.slice(first, last + 1);
+    if (run.some((child) => OPAQUE.has(child.type) || (child.type === 'inlineCode' && run.length === 1))) {
+        return undefined;
+    }
+    const head = children[first]!;
+    const tail = children[last]!;
+    if (!splits(source, head, from) || !splits(source, tail, to)) {
+        return undefined;
+    }
+    return { parent: node, first, last, from, to };
 }
 
 /**
  * A remark plugin: each `@Name` in a comment that the server says
  * mentions a member (CB-542) is marked for a mention chip
- * (`data-mention`, their id). Two members with one name take its `@`s in
- * the text in the order they were mentioned, as the server keeps them.
- * `others` are the names that compete for an `@` without being mentioned
- * (`@Bob Reyes` is never Bob's). Text that only looks like a mention
- * stays text; so do code, links and raw HTML.
+ * (`data-mention`, their id). It reads the comment as written, before
+ * Markdown or issue keys split a name (`@Bob *QA*`, `@Ops CB-12`), and
+ * never marks one in code, a link or raw HTML.
+ *
+ * Every name competes for an `@`: the mentioned ones and `others` (the
+ * workspace's), so `@Bob Reyes` is never Bob's. A name one mentioned
+ * member has is theirs each time it appears. Members who share a name
+ * take its `@`s in the text in the order they were mentioned, as the
+ * server kept them.
  */
 export const remarkMentions =
     ({ mentions, others = [] }: { mentions: readonly MarkedMention[]; others?: readonly string[] }) =>
-    (tree: MdNode) => {
+    (tree: MdNode, file: { value?: unknown }) => {
+        const source = typeof file.value === 'string' ? file.value : '';
         const find = pattern([...mentions.map((mention) => mention.label), ...others]);
-        if (!find) {
+        if (!find || !source || startOf(tree) === undefined) {
             return;
         }
-        const byLabel: Queues = new Map();
+        const byLabel = new Map<string, string[]>();
         for (const mention of mentions) {
             const key = foldedName(mention.label);
             byLabel.set(key, [...(byLabel.get(key) ?? []), mention.userId]);
         }
-        mark(tree, find, byLabel);
+        const marks: (Spot & { userId: string })[] = [];
+        const used = new Map<string, number>();
+        for (const match of source.matchAll(find)) {
+            const members = byLabel.get(foldedName(match[1]!));
+            if (!members?.length) {
+                continue;
+            }
+            const spot = locate(source, tree, match.index, match.index + match[0].length);
+            if (!spot) {
+                continue;
+            }
+            // One member's name is theirs every time; a shared one's `@`s go in order, one each.
+            const key = foldedName(match[1]!);
+            const taken = used.get(key) ?? 0;
+            if (members.length > 1 && taken >= members.length) {
+                continue;
+            }
+            used.set(key, taken + 1);
+            const userId = members.length === 1 ? members[0]! : members[taken]!;
+            marks.push({ ...spot, userId });
+        }
+        // Last first, so each parent's earlier children keep their places.
+        for (const mark of marks.reverse()) {
+            const children = mark.parent.children!;
+            const head = children[mark.first]!;
+            const tail = children[mark.last]!;
+            const parts: MdNode[] = [];
+            if (mark.from > startOf(head)!) {
+                // Placed, so an earlier mention in the same text still finds it.
+                parts.push({
+                    type: 'text',
+                    value: head.value!.slice(0, mark.from - startOf(head)!),
+                    position: { start: { offset: startOf(head) }, end: { offset: mark.from } },
+                });
+            }
+            parts.push({
+                type: 'link',
+                url: '#',
+                children: [{ type: 'text', value: source.slice(mark.from, mark.to) }],
+                data: { hProperties: { dataMention: mark.userId } },
+            });
+            if (mark.to < endOf(tail)!) {
+                parts.push({
+                    type: 'text',
+                    value: tail.value!.slice(mark.to - startOf(tail)!),
+                    position: { start: { offset: mark.to }, end: { offset: endOf(tail) } },
+                });
+            }
+            children.splice(mark.first, mark.last - mark.first + 1, ...parts);
+        }
     };
-
-/** What Markdown reads as markup inside a name: emphasis, code, links, strikethrough, HTML. */
-const MARKUP = /[\\`*_[\]~<>]/g;
-/** Fenced code blocks and inline code: their text stays as written. */
-const CODE = /(```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|(`+)[\s\S]*?\2)/;
-
-/**
- * The comment's text with each mention of a name that has Markdown in it
- * (`@Bob *QA*`) escaped, so it stays one run of text the plugin can mark
- * instead of turning into emphasis. Code is left alone, and so is every
- * other name.
- */
-export function escapeMentionMarkup(text: string, mentions: readonly MarkedMention[]) {
-    const labels = mentions.map((mention) => mention.label).filter((label) => /[\\`*_[\]~<>]/.test(label));
-    const find = pattern(labels);
-    if (!find) {
-        return text;
-    }
-    return text
-        .split(CODE)
-        .map((part: string | undefined, index) => {
-            // split keeps each code run (index 1 of 3) and its backticks (2 of 3, dropped).
-            if (index % 3 === 2) {
-                return '';
-            }
-            if (index % 3 === 1) {
-                return part ?? '';
-            }
-            return (part ?? '').replace(find, (token) => token.replace(MARKUP, (char) => `\\${char}`));
-        })
-        .join('');
-}
