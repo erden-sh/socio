@@ -205,7 +205,7 @@
     },
     "dashboards": {
         "label": "Dashboards · Pages and editor",
-        "where": "The Dashboards section: the list of dashboards, a dashboard's page with its row of settings (period, basis …) above the blocks, and the editor where advanced users write a dashboard's definition as JSON. The phone app says some too: a period setting's Dates and Last, with its count and unit."
+        "where": "Dashboards: the list, a dashboard's page with its settings row (period, basis …) above the blocks, the JSON editor for advanced users, and a dashboard's card in a chat when a socio makes or changes one. The phone app says some too: a period setting's Dates and Last, with its count and unit."
     },
     "dataspace": {
         "label": "Data · Shared words",
