@@ -2,13 +2,14 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { createMemoryRouter, RouterProvider } from 'react-router';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { DashboardResponse, DashboardRunResponse } from '@socio/shared/dashboards/api';
 import { salesDashboard, salesDetail, salesRun } from '@socio/shared/dashboards/definition-fixtures';
 import type { WorkspaceState } from '@socio/shared/types';
 
 import { DashboardPage } from '../src/modules/dashboards/DashboardPage';
+import { forgetListPrefs, readRecent } from '../src/modules/dashboards/list-prefs';
 import { forgetSessionMemory } from '../src/shell/auth-channel';
 import { ShellContext, type Shell } from '../src/shell/shell-context';
 
@@ -58,7 +59,7 @@ let root: Root;
 let requests: Array<{ method: string; path: string; search: string; body: unknown }>;
 /** What the server answers next, by request. */
 let server: {
-    dashboard: () => DashboardResponse | Response;
+    dashboard: () => DashboardResponse | Response | Promise<DashboardResponse | Response>;
     state: () => Promise<unknown> | unknown;
     run: (body: { params: Record<string, unknown> }) => DashboardRunResponse | Promise<DashboardRunResponse>;
     detail: () => typeof salesDetail;
@@ -74,7 +75,7 @@ beforeEach(() => {
         const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined;
         requests.push({ method, path: url.pathname, search: url.search, body });
         if (url.pathname === '/api/dashboards/db1') {
-            const stored = server.dashboard();
+            const stored = await server.dashboard();
             return stored instanceof Response ? stored : Response.json(stored);
         }
         const answer = url.pathname.endsWith('/state')
@@ -95,6 +96,7 @@ afterEach(() => {
     host.remove();
     document.body.innerHTML = '';
     vi.unstubAllGlobals();
+    forgetListPrefs();
 });
 
 async function until(check: () => boolean, what: string) {
@@ -384,4 +386,74 @@ it('never sends a save queued before a sign-out, or for the person signed in bef
     await press('basis', 'Cash');
     await until(() => releases.length === 3, 'Bea’s save');
     expect(saves().at(-1)).toEqual({ params: { basis: 'cash' } });
+});
+
+describe('the list’s "Recently viewed"', () => {
+    const bob = {
+        ...shell,
+        workspace: { ...shell.workspace, user: { id: 'u-bob', name: 'Bob', role: 'member' } },
+    } as Shell;
+    /** The dashboard's load, answered when the test says. */
+    function held() {
+        let answer!: () => void;
+        const answered = new Promise<void>((resolve) => (answer = resolve));
+        server.dashboard = async () => {
+            await answered;
+            return stored(3);
+        };
+        return () => act(async () => answer());
+    }
+    function mount(as: Shell) {
+        const router = createMemoryRouter([{ path: '/dashboards/:id', element: <DashboardPage id="db1" /> }], {
+            initialEntries: ['/dashboards/db1'],
+        });
+        const show = (value: Shell) =>
+            act(() =>
+                root.render(
+                    <ShellContext.Provider value={value}>
+                        <RouterProvider router={router} />
+                    </ShellContext.Provider>,
+                ),
+            );
+        show(as);
+        return show;
+    }
+
+    it('records the dashboard for the person who opened it', async () => {
+        render('/dashboards/db1');
+        await until(() => title() === 'Acme sales', 'the dashboard');
+        expect(readRecent('u-ada')).toEqual(['db1']);
+    });
+
+    it('records nothing when the person signs out while it loads', async () => {
+        const answer = held();
+        render('/dashboards/db1');
+        await until(() => loads().length === 1, 'the load');
+        act(() => forgetSessionMemory());
+        await answer();
+        await until(() => title() === 'Acme sales', 'the dashboard');
+        expect(readRecent('u-ada')).toEqual([]);
+    });
+
+    it('records nothing for either person when the shell switches accounts while it loads', async () => {
+        const answer = held();
+        const show = mount(shell);
+        await until(() => loads().length === 1, 'the load');
+        show(bob);
+        await answer();
+        await until(() => title() === 'Acme sales', 'the dashboard');
+        expect(readRecent('u-ada')).toEqual([]);
+        expect(readRecent('u-bob')).toEqual([]);
+    });
+
+    it('records nothing when the page closed before the load answered', async () => {
+        const answer = held();
+        render('/dashboards/db1');
+        await until(() => loads().length === 1, 'the load');
+        act(() => root.unmount());
+        root = createRoot(host);
+        await answer();
+        await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+        expect(readRecent('u-ada')).toEqual([]);
+    });
 });

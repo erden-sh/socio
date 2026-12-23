@@ -232,6 +232,84 @@ it('makes a personal draft its owner alone sees, edits, publishes and deletes', 
     expect((await json<DashboardListResponse>(f.alice('/dashboards'))).dashboards).toEqual([]);
 });
 
+it('lists each dashboard with its description, layout outline and datasets, never its definition', async () => {
+    const f = await fixture();
+    const base = definitionOf(f.dataset.id);
+    const made = await json<DashboardResponse>(
+        f.alice('/dashboards', 'POST', {
+            definition: {
+                ...base,
+                description: 'What came in, by kind.',
+                // Two sources on one dataset: listed once.
+                sources: { ...base.sources, again: { dataset: f.dataset.id, table: 'payments' } },
+                layout: { rows: [{ blocks: ['kpis', 'by_kind'], widths: [4, 8] }, { blocks: ['note'] }] },
+                blocks: { ...base.blocks, note: { type: 'text', title: 'Note', markdown: 'Secret words' } },
+            },
+        }),
+        201,
+    );
+    const plain = await json<DashboardResponse>(
+        f.alice('/dashboards', 'POST', { definition: { ...base, title: 'Plain' } }),
+        201,
+    );
+    const listed = (await json<DashboardListResponse>(f.alice('/dashboards'))).dashboards;
+    expect(listed.find((d) => d.id === made.dashboard.id)).toEqual({
+        ...made.dashboard,
+        definition: undefined,
+        description: 'What came in, by kind.',
+        outline: [{ blocks: ['tiles', 'table'], widths: [4, 8] }, { blocks: ['text'] }],
+        datasets: [f.dataset.id],
+    });
+    expect(listed.find((d) => d.id === plain.dashboard.id)).toMatchObject({
+        outline: [{ blocks: ['tiles', 'table'] }],
+        datasets: [f.dataset.id],
+    });
+    expect(listed.find((d) => d.id === plain.dashboard.id)).not.toHaveProperty('description');
+    // No block's text, query or title reaches the list.
+    expect(JSON.stringify(listed)).not.toMatch(/Secret words|Totals|count_distinct/);
+});
+
+it('lists a stored definition it can’t fully read with what it can, never failing the list', async () => {
+    const f = await fixture();
+    const made = await json<DashboardResponse>(
+        f.alice('/dashboards', 'POST', { definition: definitionOf(f.dataset.id) }),
+        201,
+    );
+    // As a newer server might have saved it: a block type this one doesn't know, odd widths, a plugin source.
+    const stored = definitionOf(f.dataset.id, {
+        description: '   ',
+        // Scalar entries too: json_each answers them as raw values, not JSON text.
+        sources: {
+            payments: { dataset: f.dataset.id, table: 'payments' },
+            crm: { plugin: 'crm', source: 'deals' },
+            old: 'external',
+            count: 3,
+            none: null,
+        },
+        layout: { rows: [{ blocks: ['kpis', 'map'], widths: [3] }, { blocks: ['note', 'n'] }, { blocks: [] }, 'row'] },
+        blocks: { ...definitionOf(f.dataset.id).blocks, map: { type: 'map', title: 'Map' }, note: 'text', n: 7 },
+    });
+    f.db.prepare('UPDATE dashboards SET definition = ? WHERE id = ?').run(JSON.stringify(stored), made.dashboard.id);
+    const [listed] = (await json<DashboardListResponse>(f.alice('/dashboards'))).dashboards;
+    expect(listed).toMatchObject({
+        outline: [{ blocks: ['tiles', 'unsupported'] }, { blocks: ['unsupported', 'unsupported'] }],
+        datasets: [f.dataset.id],
+    });
+    expect(listed).not.toHaveProperty('description');
+    expect(listed!.outline![0]).not.toHaveProperty('widths');
+    // A definition without blocks or sources objects at all.
+    f.db
+        .prepare('UPDATE dashboards SET definition = ? WHERE id = ?')
+        .run(
+            JSON.stringify({ schema: 1, title: 'Odd', blocks: [], sources: 'x', layout: { rows: 'x' } }),
+            made.dashboard.id,
+        );
+    const [odd] = (await json<DashboardListResponse>(f.alice('/dashboards'))).dashboards;
+    expect(odd).toMatchObject({ id: made.dashboard.id, title: 'Payments' });
+    expect(odd).not.toHaveProperty('outline');
+    expect(odd).not.toHaveProperty('datasets');
+});
+
 it('shows a published Space dashboard to its readers, and lets only its editors change it', async () => {
     const f = await fixture();
     const made = await json<DashboardResponse>(
