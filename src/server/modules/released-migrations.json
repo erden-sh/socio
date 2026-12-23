@@ -1,5 +1,5 @@
 {
-    "release": "v0.71.0",
+    "release": "v0.72.0",
     "checksums": {
         "actors 1": "9fc7cb2d0be2e471",
         "agent-grants 1": "a35fe99c70199332",
@@ -9,6 +9,7 @@
         "approvals 4": "1f27ca85b1820b9a",
         "approvals 5": "d9adb62d88d0ba16",
         "approvals 6": "708e4ad672c43a29",
+        "approvals 7": "214ee2529c550a4d",
         "apps 1": "e90094edd6457553",
         "apps 2": "cdecc2ccbddfda94",
         "apps 3": "2a49f7a70371ea3c",
