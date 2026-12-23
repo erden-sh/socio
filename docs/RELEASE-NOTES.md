@@ -29,13 +29,23 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### Summary
+
+This release helps socios on small models build dashboards, makes the dashboards list easier to browse, and brings back the app lock switch now that the Socio app enforces it.
+
+- The dashboards list shows each dashboard as a card with a sketch of its layout, with search, filters and your recent ones on top (CB-404)
+- Socios use the model's whole context window when the server names it, so they read docs and data in fewer steps (socio-136)
+- Socios on small models get a short dashboard reference and recover tool calls the model gets almost right, as early access (CB-452)
+- Socios read plugins' analytical tables through query specs (CB-652)
+- Admins can require the app lock for the Socio app again (CB-379)
+
 ### New
 
 - **A short dashboard reference for agents:** the help article Dashboards for agents (`/docs/dashboards-for-agents`) starts with a complete dashboard (a monthly bar chart, a tile against last month, a top list), then the definition, the block types, the query spec and the common errors, short enough for a small model to read in one go
 
 ### Changed
 
-- Settings → General → The Socio app on phones shows the **Require the app lock** switch again, now that the Socio app enforces the lock (app 0.2.16). A workspace that turned it on while it was hidden keeps that value
+- Settings → General → The Socio app on phones shows the **Require the app lock** switch again, now that the Socio app enforces the lock (app 0.2.16). A workspace that turned it on while it was hidden keeps that value (CB-379)
 - **Socios on small models build dashboards from the short reference (early access, `agent-docs-compact`):** with the flag on, the data tools send socios and connected agents to the short reference instead of the long one, and help articles reach them without the padding of their tables, so a socio no longer pages through the long article in small pieces
 - **Tool call recovery (early access):** a new `tool-call-recovery` flag, off, for small models on OpenAI-compatible servers. With it on for a person, their socios' Chat Completions tools show optional fields as optional, a tool input sent as JSON text where an array or object belongs is read, a failed input's error tells the model each field to fix and how, and a tool call the model wrote out as `<tool_call>` text runs as a real call instead of ending the turn
 - **Dataset preparation is logged:** the one-time row-stamp preparation of an existing dataset now writes `Data space:` lines to the server log (start, progress at most once a minute, finish, or why it stopped), by dataset id only (CB-451)
@@ -44,9 +54,15 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ### Fixed
 
+- **Context window from MODEL_CONTEXT_WINDOW:** a self-hosted backend with no context window of its own, whose base URL and model are the server's `OPENAI_BASE_URL` and `OPENAI_MODEL`, now uses `MODEL_CONTEXT_WINDOW` instead of the 32,768-token default (it used to seed the first backend only, once). A window set on the Operator page still wins; the Platform page and the backend editor show which applies. A site that sets `MODEL_CONTEXT_WINDOW` gets the larger window on its next start, so long turns send longer prompts (socio-136)
 - A tool call whose arguments a model's server sent before the call's name or id (often the first of parallel calls) is repaired again when its JSON is missing a closing brace, instead of failing with "Failed to parse tool arguments as JSON" (CB-12)
 - A chart's axis no longer shows the same label on two ticks: neighbors that would read alike get more digits (CB-452)
 - **Dataset views:** a view a connected agent or a socio made is marked as theirs on its tab and over its rows, and the view routes answer `createdVia` (the same type as a dashboard's `updatedVia`) for it; older clients ignore the new field (CB-451)
+
+### Upgrading
+
+- **One migration, add only:** `approval_requests` gets a nullable `words` column (approvals 7), so an approval notice is written in its reader's language
+- **Self-hosted model settings:** a site that sets `MODEL_CONTEXT_WINDOW` and whose backend stores no window starts using it on this release (CBN: 32,768 to 262,144 tokens); expect longer prompts on long turns (socio-136)
 
 ## v0.71.0 (2026-12-23)
 
