@@ -64,7 +64,7 @@ import { createReviewDrafts, dropEdits } from './review-edits';
 import { createRoomActions, type RoomActions } from './room-actions';
 import { createRoomCreate, type RoomCreate } from './room-create';
 import { ROOM_INVITES_SNAPSHOT } from './room-invites';
-import { createRoomViews, createRoomWatch, type RoomViews, type RoomWatch } from './rooms';
+import { createRoomViews, createRoomWatch, forgetRoom, type RoomViews, type RoomWatch } from './rooms';
 import { createRunFailures, type RunFailures } from './run-failures';
 import { createRunTraces, isOwnRun } from './run-traces';
 import { RUNS, runRow } from './runs';
@@ -937,6 +937,20 @@ export async function openWorkspaceScope(options: WorkspaceScopeOptions): Promis
             hold: () => writeHold(session.state(), versions.gate()),
             invitesChanged: () => scheduler.poke([ROOM_INVITES_SNAPSHOT.id]),
             joined: (roomId) => whenListed(CONVERSATIONS, roomId),
+            viewChanged: (roomId, view) => roomViews.put(roomId, view),
+            viewStale: (roomId) => {
+                roomViews.refreshKnown(roomId).catch(onError);
+            },
+            listChanged: () => scheduler.poke([WORKSPACE_SNAPSHOT.id]),
+            // Left: out of the chat list and the room views, its waiting messages to the Unsent list, then a pull.
+            left: async (roomId) => {
+                await forgetRoom({ views: roomViews, cache }, roomId);
+                const outbox = outboxRef;
+                if (outbox !== null && !outbox.status().readOnly) {
+                    await outbox.refuseLanes(chatLanes(outbox, roomId), UNSENT_GONE).catch(onError);
+                }
+                scheduler.poke([WORKSPACE_SNAPSHOT.id]);
+            },
         });
         const spaceCreate = createSpaceCreate({
             fetch: authed,

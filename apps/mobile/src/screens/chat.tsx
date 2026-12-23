@@ -179,6 +179,7 @@ import { MessageText } from './message-text';
 import { useOpenLink } from './open-link';
 import { PageContextBanner, usePageChatContext, usePageRefreshAfterTurn } from './page-chat-context';
 import { useReplyReports } from './reply-report';
+import { useHasLeft } from './room-admin-flow';
 import { RoomComposer } from './room-composer';
 import { OthersBubbleView, RoomBar, RoomNote, SpeakerLine, useRoomFailures } from './room-parts';
 import { useRouteSheet } from './route-sheet';
@@ -445,6 +446,13 @@ function Room({
     const { data: dots } = useLiveQuery({ query: sociosQuery(collections) });
     const chats = useShownChats();
     useEffect(() => scope.rooms.show(id), [scope, id]);
+    // Left from its Members sheet or menu: the room's page goes too, back where it was opened from.
+    const left = useHasLeft(id);
+    useEffect(() => {
+        if (left && navigation.canGoBack()) {
+            navigation.goBack();
+        }
+    }, [left, navigation]);
     const roomView = useBoundedState(scope.roomViews.item(id));
     const presence = useRoomPresence(id);
     const chat = chats.find((known) => known.id === id);

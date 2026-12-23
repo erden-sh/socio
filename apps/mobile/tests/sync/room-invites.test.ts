@@ -71,6 +71,10 @@ function setup(answers: Record<string, () => Response | Promise<Response>>, opti
         hold: () => null,
         invitesChanged,
         joined,
+        viewChanged: async () => {},
+        viewStale: () => {},
+        listChanged: () => {},
+        left: async () => {},
         ...options,
     });
     return { actions, calls, network, invitesChanged, joined };
