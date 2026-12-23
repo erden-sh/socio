@@ -17,6 +17,8 @@ export const LOADING_PEOPLE = rooms('new.loading-people');
 export const NO_ONE_YET = datasets('pickers.no-one-yet');
 /** "No one matches “ad”." */
 export const noOneMatches = (query: string): Words => datasets('pickers.no-one-matches', { query });
+/** A picker row's label for a screen reader, its note after the name: "Bo, Deactivated". */
+export const personLabel = (name: string, note: Words): Words => datasets('pickers.person-label', { name, note });
 /** The hint on a deactivated person the cell holds: a tap removes them. */
 export const REMOVES_THEM = datasets('pickers.removes-them');
 export const PICKER_DONE = ACTIONS.done;

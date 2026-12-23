@@ -25,6 +25,7 @@ import {
     NO_FILES,
     NO_ONE_YET,
     noOneMatches,
+    personLabel,
     PICK_CHOICES,
     PICKER_DONE,
     REMOVES_THEM,
@@ -127,7 +128,7 @@ export function PersonPicker(props: {
     const say = useSay();
     const [query, setQuery] = useState('');
     const held = cellItems(props.raw);
-    const rows = personRows(props.directory ?? [], held, props.known, query);
+    const rows = personRows(props.directory ?? [], held, props.known, query, say);
     return (
         <View className="gap-2" testID={props.testID}>
             <SearchField
@@ -158,7 +159,9 @@ export function PersonPicker(props: {
                             }
                             accessibilityRole={props.many ? 'checkbox' : 'radio'}
                             accessibilityState={{ checked: row.chosen }}
-                            accessibilityLabel={row.note === undefined ? row.name : `${row.name}, ${row.note}`}
+                            accessibilityLabel={
+                                row.note === undefined ? row.name : say(personLabel(row.name, row.note))
+                            }
                             accessibilityHint={row.muted && row.chosen ? say(REMOVES_THEM) : undefined}
                             className={cx(
                                 'min-h-11 flex-row items-center gap-3 px-3 py-2 active:bg-accent',
@@ -182,7 +185,7 @@ export function PersonPicker(props: {
                                 </Text>
                                 {row.note === undefined ? null : (
                                     <Text variant="footnote" tone="muted">
-                                        {row.note}
+                                        {say(row.note)}
                                     </Text>
                                 )}
                             </View>

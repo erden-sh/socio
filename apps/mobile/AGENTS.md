@@ -1085,7 +1085,11 @@ fake server and a real `cache.db` (`node:sqlite`):
   reads' and writes' refusals (`READ_CODE_COPY`, `REFUSAL_COPY`, lines now) and a view's row say
   `app.datasets` too, with the web's `dataspace.views` where the words and their sense are the same
   (`tests/i18n/dataset-view-screens.test.ts`); a stored copy's time is said in the zone the rows are
-  read in (a line's `formats`, i18next's `formatParams`). The first page's `total` shows in
+  read in (a line's `formats`, i18next's `formatParams`). A filter condition in words (`conditionText`,
+  `OP_LABELS`: the web's `dataspace.views:ops.*` but "doesn’t contain" and "is within"), a typed
+  value's errors (`parseEdit`), Field settings (its kinds the web's `dataspace.fields:kinds.*`, its
+  colors, the form's problems, the options-in-use question), New row's own words and the person
+  picker's notes say `app.datasets` too (`tests/i18n/dataset-filters-fields.test.ts`). The first page's `total` shows in
   the footer ("100 of 240 rows"); a reconcile that didn't read to the end leaves it out (`withTotal`).
   The dev preview's fixtures read every layout and store nothing. Codes are the shared contract's
   (`VIEW_READ_CODES`, `VIEW_WRITE_CODES`), never written by hand: `READ_CODE_KINDS` (view-source.ts)

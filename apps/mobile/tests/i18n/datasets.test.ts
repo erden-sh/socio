@@ -69,6 +69,20 @@ const VALUES: Record<string, string | number> = {
     at: Date.UTC(2026, 11, 2, 15, 4),
     total: 140000,
     limit: 100000,
+    op: 'is not',
+    value: 'Room B',
+    kind: 'Select',
+    line: 'Select · Set by Bookings',
+    by: 'Bookings',
+    type: 'INTEGER',
+    n: 2,
+    option: 'Done',
+    color: 'Blue',
+    min: 0,
+    max: 100,
+    names: '“Done”',
+    unknown: 'Unknown option',
+    table: 'Bookings',
 };
 
 /** A leaf key as a line: its base, and a count when it is a plural form. */
@@ -190,6 +204,10 @@ const PARTS: readonly { file: string; from: string; to: string }[] = [
     { file: 'screens/dataset-sheets.tsx', from: 'export function OptionPicker(', to: '\n}\n' },
     { file: 'screens/dataset-conflicts.tsx', from: 'export function ViewConflictBody(', to: '\n}\n\nexport' },
     { file: 'screens/dataset-conflicts.tsx', from: 'export function SaveAsNewBody(', to: '\n}\n' },
+    // Field settings and New row (socio-130).
+    { file: 'screens/dataset-fields.tsx', from: 'function DatasetFields(', to: '\nfunction SwitchRow(' },
+    { file: 'screens/dataset-fields.tsx', from: 'function OptionsEditor(', to: '\n}\n' },
+    { file: 'screens/dataset-new-row.tsx', from: 'function DatasetNewRow(', to: '\n}\n' },
     // The date field the row sheet, New row and the dashboards share (socio-143).
     { file: 'screens/dataset-date-field.tsx', from: 'export function DateField(', to: '\n}\n' },
 ];
@@ -248,7 +266,7 @@ describe('the dataset views’ source', () => {
             if (/\bdatasets\b/.test(code)) {
                 // A literal straight inside another call (`dataspaceViews('conflict.part')`) is that call's.
                 for (const match of code.matchAll(
-                    /(?<!\w\(\s*)'((?:web|rows|board|calendar|view|export|options|record|conflict|save-new|reads|footer|table-note|list|writes|date-field)(?:\.[a-z-]+)+)'/g,
+                    /(?<!\w\(\s*)'((?:web|rows|board|calendar|view|export|options|record|conflict|save-new|reads|footer|table-note|list|writes|filter|edit|fields|field|new-row|date-field)(?:\.[a-z-]+)+)'/g,
                 )) {
                     named.add(match[1]!);
                 }
