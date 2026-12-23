@@ -78,12 +78,41 @@ const flush = async () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
 };
 
+/** The scheduler's shell pulls, by hand: `begin` a pull, then `answer` it by its number. */
+function fakeShell() {
+    let begun = 0;
+    let answeredFrom = 0;
+    const listeners = new Set<() => void>();
+    return {
+        begin: () => ++begun,
+        answer(began: number) {
+            answeredFrom = Math.max(answeredFrom, began);
+            listeners.forEach((listener) => listener());
+        },
+        answers: {
+            begun: () => begun,
+            answeredFrom: () => answeredFrom,
+            subscribe(listener: () => void) {
+                listeners.add(listener);
+                return () => listeners.delete(listener);
+            },
+        },
+    };
+}
+
 function setup(over: Partial<PeopleAdminDeps> = {}) {
     const server = heldServer();
     const refreshShell = vi.fn();
     const online = vi.fn(async (): Promise<boolean | null> => true);
-    const store = createPeopleAdmin({ fetch: server.fetch, online, refreshShell, ...over });
-    return { server, store, refreshShell, online };
+    const shell = fakeShell();
+    const store = createPeopleAdmin({
+        fetch: server.fetch,
+        online,
+        refreshShell,
+        shellAnswers: shell.answers,
+        ...over,
+    });
+    return { server, store, refreshShell, online, shell };
 }
 
 const ROSTER = '/api/accounts/roster';
@@ -323,8 +352,9 @@ const shownPhone = (store: ReturnType<typeof setup>['store']) => {
 
 describe('a denial latches', () => {
     it('a late roster success after a devices denial keeps the controls hidden', async () => {
-        const { server, store, refreshShell } = await withPhone();
-        store.authorize('shell-1');
+        const { server, store, refreshShell, shell } = await withPhone();
+        // A shell pull out as the denial comes began before it.
+        const before = shell.begin();
         const lateRoster = store.load();
         const devices = store.loadDevices('acc-bob');
         server.take(DEVICES).answer(403, { code: 'access.admin_only' });
@@ -337,10 +367,18 @@ describe('a denial latches', () => {
         // A read asked while denied sends nothing.
         await store.load();
         expect(server.pending).toHaveLength(0);
-        // The same shell authorization doesn't lift it; a new one does.
-        expect(store.authorize('shell-1')).toBe(false);
+        // The answer to a pull begun before the denial doesn't lift it; one begun after does.
+        shell.answer(before);
+        expect(store.liftable()).toBe(false);
+        expect(store.authorize()).toBe(false);
         expect(store.roster()).toEqual({ kind: 'not-admin' });
-        expect(store.authorize('shell-2')).toBe(true);
+        const listener = vi.fn();
+        store.subscribe(listener);
+        shell.answer(shell.begin());
+        expect(listener).toHaveBeenCalled();
+        expect(store.liftable()).toBe(true);
+        expect(store.authorize()).toBe(true);
+        expect(store.liftable()).toBe(false);
         expect(store.roster()).toEqual({ kind: 'loading' });
         const again = store.load();
         server.take(ROSTER).answer(200, { people: [person('acc-bob')] });

@@ -69,21 +69,18 @@ vi.mock('../../src/i18n/use-t', async () => {
 const net = { connected: true as boolean | null };
 vi.mock('../../src/platform/network', () => ({ network: { current: async () => ({ connected: net.connected }) } }));
 
-// The shell's workspace row, kept as one object until its role changes, as TanStack DB keeps an
-// unchanged row (People's denial latch goes by its identity).
 const shell = { role: 'admin' };
-const rows = new Map<string, { user: { role: string } }>();
 vi.mock('../../src/shell/queries', () => ({
     shellQuery: () => () => undefined,
-    shellRows: () => {
-        let row = rows.get(shell.role);
-        if (row === undefined) {
-            row = { user: { role: shell.role } };
-            rows.set(shell.role, row);
-        }
-        return { workspace: row };
-    },
+    shellRows: () => ({ workspace: { user: { role: shell.role } } }),
 }));
+
+// The scheduler's shell pulls, by hand (tests/sync/people-admin-scope.test.ts runs the real one).
+const pulls = { begun: 0, answeredFrom: 0, listeners: new Set<(source: string) => void>() };
+const answerShell = () => {
+    pulls.answeredFrom = ++pulls.begun;
+    pulls.listeners.forEach((listener) => listener('workspace'));
+};
 
 const server = {
     people: [] as unknown[],
@@ -186,14 +183,25 @@ beforeEach(() => {
     scope = {
         fetch,
         workspace: { id: 'ws-1', appUserId: 'ada' },
-        scheduler: { status: () => ({ reconnecting: false }), poke },
+        scheduler: {
+            status: () => ({ reconnecting: false }),
+            poke,
+            pullsBegun: () => pulls.begun,
+            answeredFrom: () => pulls.answeredFrom,
+            onAnswered: (listener: (source: string) => void) => {
+                pulls.listeners.add(listener);
+                return () => pulls.listeners.delete(listener);
+            },
+        },
     };
     server.people = [person('ada', { role: 'admin' }), person('bob')];
     server.devices = [];
     server.impact = { sessions: 1, refusal: null, keys: [], rooms: {}, owned: {} };
     server.calls = [];
     server.refuse = null;
-    rows.clear();
+    pulls.begun = 0;
+    pulls.answeredFrom = 0;
+    pulls.listeners.clear();
     sheet.current = null;
     net.connected = true;
     shell.role = 'admin';
@@ -480,18 +488,17 @@ describe('a person, rendered', () => {
         expect(page.has('person-devices-stale')).toBe(false);
     });
 
-    it('a denial stays until the shell’s row changes, then reads again', async () => {
+    it('a denial stays until a shell pull begun after it answers, then reads again', async () => {
         const page = await bobPage();
         server.refuse = { status: 403, body: { code: 'access.admin_only' } };
         await page.press('person-password-link');
         expect(page.has('person-not-admin')).toBe(true);
-        const element = h(PersonScreen as never, { route: { params: { id: 'acc-bob' } } });
-        await act(async () => page.renderer.update(element));
+        server.refuse = null;
+        await act(async () => page.renderer.update(h(PersonScreen as never, { route: { params: { id: 'acc-bob' } } })));
         await settle();
         expect(page.has('person-not-admin')).toBe(true);
-        // A pull brings a new workspace row that still says admin.
-        rows.delete('admin');
-        await act(async () => page.renderer.update(h(PersonScreen as never, { route: { params: { id: 'acc-bob' } } })));
+        // The shell answers, unchanged, still saying admin.
+        await act(async () => answerShell());
         await settle();
         await settle();
         expect(page.has('person-not-admin')).toBe(false);

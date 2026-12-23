@@ -13,6 +13,9 @@ import {
     type WriteResult,
 } from '../net/people';
 
+import type { SyncScheduler } from './scheduler';
+import { WORKSPACE_SNAPSHOT } from './shell';
+
 // A workspace admin's People, held in memory only (never cache.db: it is everyone's email
 // addresses, and the web reads it fresh each time too): the roster, each opened person's app
 // devices, and the admin's writes (src/net/people.ts), online only, never queued or retried, one
@@ -31,9 +34,10 @@ import {
 //   are read again; a read again that fails keeps the patched list, marked `stale`.
 // - **A denial latches.** A 403 that says the person is no longer an admin (`access.admin_only`, or
 //   a 403 with no code), to any read or write, turns the store to `not-admin`, drops every read
-//   out, and pulls the shell. Nothing loads or applies again until `authorize` is told of a shell
-//   authorization other than the one held when it was denied, so a late success can't bring the
-//   controls back. Any other refusal, and no answer (it may have landed), reads again. Offline
+//   out, and pulls the shell. Nothing loads or applies again until a pull of the shell begun after
+//   the denial has answered (`shellAnswers`: by the scheduler's pull count, never the row's identity,
+//   which an unchanged answer keeps) and the shell then says admin (`authorize`), so a late success
+//   can't bring the controls back, and a role given back is never missed. Any other refusal, and no answer (it may have landed), reads again. Offline
 //   nothing is sent.
 // - **Nothing after dispose:** reads in flight are aborted and a late answer changes nothing.
 // No React Native: tests/sync runs it under Node against a fake fetch.
@@ -65,7 +69,32 @@ export interface PeopleAdminDeps {
     readonly online: () => Promise<boolean | null>;
     /** Pulls `/api/workspace`, whose user row holds the person's role. */
     readonly refreshShell: () => void;
+    /** The shell's pulls (the scheduler's, for `/api/workspace`): what lifts a denial. */
+    readonly shellAnswers: ShellAnswers;
     readonly onError?: (error: unknown) => void;
+}
+
+export interface ShellAnswers {
+    /** The number of the last pull begun, 0 before any. */
+    begun(): number;
+    /** The begin number of the newest shell pull whose answer applied, unchanged or not; 0 before any. */
+    answeredFrom(): number;
+    /** Calls `listener` after each shell answer applied. Returns the unsubscribe. */
+    subscribe(listener: () => void): () => void;
+}
+
+/** The scheduler's pulls of `/api/workspace`, whose user row holds the person's role. */
+export function schedulerShellAnswers(scheduler: SyncScheduler): ShellAnswers {
+    return {
+        begun: () => scheduler.pullsBegun(),
+        answeredFrom: () => scheduler.answeredFrom(WORKSPACE_SNAPSHOT.id),
+        subscribe: (listener) =>
+            scheduler.onAnswered((source) => {
+                if (source === WORKSPACE_SNAPSHOT.id) {
+                    listener();
+                }
+            }),
+    };
 }
 
 export interface PeopleAdmin {
@@ -74,12 +103,13 @@ export interface PeopleAdmin {
     /** The write out: `invite`, or the account id it acts on; null when none. */
     busy(): string | null;
     subscribe(listener: () => void): () => void;
+    /** Whether a denial holds that a shell answer since could lift (`authorize`). */
+    liftable(): boolean;
     /**
-     * The shell says the person is an admin, by `authorization` (the shell's row, whose identity
-     * changes only when the server's answer does). After a denial, only another authorization
-     * than the one held then lifts it. True when this lifted a denial (read again).
+     * The shell, as it answered last, says the person is an admin. After a denial, it lifts it once
+     * a shell pull begun after the denial has answered. True when this lifted a denial (read again).
      */
-    authorize(authorization: unknown): boolean;
+    authorize(): boolean;
     /** Reads the roster (again); nothing while denied. */
     load(): Promise<void>;
     /** Reads a person's app devices (again); nothing while denied. */
@@ -157,9 +187,9 @@ export function createPeopleAdmin(deps: PeopleAdminDeps): PeopleAdmin {
     /** Every read a denial or a dispose drops: moved on each. */
     let generation = 0;
     let denied = false;
-    /** The shell authorization held now, and the one held when the store was denied. */
-    let authorization: unknown;
-    let deniedAt: unknown;
+    /** The shell's pull count as the store was denied: only an answer to a later pull lifts it. */
+    let deniedAt = 0;
+    const answeredSince = () => deps.shellAnswers.answeredFrom() > deniedAt;
     let rosterReads = 0;
     const deviceReads = new Map<string, number>();
     /** Accounts whose devices read a write dropped: read again once it settles. */
@@ -179,10 +209,17 @@ export function createPeopleAdmin(deps: PeopleAdminDeps): PeopleAdmin {
         }
     };
 
+    // A shell answer that could lift a denial re-renders the screens, which ask `authorize`.
+    const unanswered = deps.shellAnswers.subscribe(() => {
+        if (denied && answeredSince()) {
+            tell();
+        }
+    });
+
     const deny = () => {
         if (!denied) {
             denied = true;
-            deniedAt = authorization;
+            deniedAt = deps.shellAnswers.begun();
             generation++;
             deps.refreshShell();
         }
@@ -357,12 +394,9 @@ export function createPeopleAdmin(deps: PeopleAdminDeps): PeopleAdmin {
             listeners.add(listener);
             return () => listeners.delete(listener);
         },
-        authorize(next) {
-            if (denied && next === deniedAt) {
-                return false;
-            }
-            authorization = next;
-            if (!denied) {
+        liftable: () => denied && answeredSince(),
+        authorize() {
+            if (!denied || !answeredSince()) {
                 return false;
             }
             denied = false;
@@ -385,6 +419,7 @@ export function createPeopleAdmin(deps: PeopleAdminDeps): PeopleAdmin {
         },
         write,
         dispose() {
+            unanswered();
             generation++;
             controller.abort();
             listeners.clear();

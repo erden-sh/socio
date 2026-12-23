@@ -3185,8 +3185,11 @@ Settings is the `Settings` route at `/settings`, from More, the drawer, Home and
   session); a read again that fails keeps that list with "may be out of date" and Try again, and a
   devices list still loading or failed has Try again too. A 403 `access.admin_only` (or with no code)
   to any read or write hides every control, says so, drops every read out and pulls the shell; it
-  latches until the shell's workspace row is a new one that still says admin (`authorize`), so a late
-  success can't bring the controls back. Outcomes show
+  latches until a pull of `/api/workspace` begun after the denial has answered, changed or not (the
+  scheduler's `pullsBegun`, `answeredFrom` and `onAnswered`, never the row's identity, which an
+  unchanged answer keeps), and the shell then says admin (`authorize`), so a late success can't bring
+  the controls back and a role given back is never missed. `tests/sync/people-admin-scope.test.ts`
+  runs it over a real scope. Outcomes show
   under the person's header and are announced (`announce`). Emails show where the web shows them, in no
   log. `tests/net/people.test.ts`, `tests/sync/people-admin.test.ts`, `tests/shell/people.test.ts`,
   `tests/shell/people-render.test.ts`.

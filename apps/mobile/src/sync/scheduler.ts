@@ -184,6 +184,19 @@ export interface SyncScheduler {
     /** Resolves once no pull is in flight. */
     idle(): Promise<void>;
     /**
+     * Counts pulls as they begin, every source's: the number of the last begun, 0 before any. With
+     * `answeredFrom`, it says whether a source's answer is to a pull begun after a moment.
+     */
+    pullsBegun(): number;
+    /**
+     * The begin number of the newest pull of `source` whose answer applied (`changed`, `unchanged`
+     * or `not-modified`, never `superseded` or a failure), 0 before any: an unchanged answer counts,
+     * though it changes no row.
+     */
+    answeredFrom(source: string): number;
+    /** Calls `listener` with the source each time one of its pulls' answers applied. Returns the unsubscribe. */
+    onAnswered(listener: (source: string) => void): () => void;
+    /**
      * Stops for good: every timer cleared, the app's state and the network no
      * longer heard, the status listeners dropped. A pull in flight is the
      * scope's to abort; its answer then starts nothing.
@@ -257,6 +270,9 @@ export function createScheduler({
     const watch = createNetworkWatch();
     let started = false;
     let stopped = false;
+    let pullsBegun = 0;
+    const answeredFrom = new Map<string, number>();
+    const answerListeners = new Set<(source: string) => void>();
     let foreground = false;
     let backgroundedAt: number | null = null;
     /**
@@ -418,9 +434,16 @@ export function createScheduler({
         }
     };
 
-    const answered = (state: JobState, result: PullResult) => {
+    const answered = (state: JobState, result: PullResult, began: number) => {
         const at = now();
-        onPull?.(state.job.source.id, result);
+        const id = state.job.source.id;
+        onPull?.(id, result);
+        if (result.outcome !== 'superseded' && began > (answeredFrom.get(id) ?? 0)) {
+            answeredFrom.set(id, began);
+            for (const listener of [...answerListeners]) {
+                listener(id);
+            }
+        }
         if (result.outcome === 'superseded') {
             // A later answer overtook it, so it vouches for nothing: ask again.
             state.again = true;
@@ -492,12 +515,13 @@ export function createScheduler({
         state.waiting = false;
         state.again = false;
         const { source } = state.job;
+        const began = ++pullsBegun;
         const pull = async () => source.pull(state.scope, full ? null : source.cursor(state.scope));
         state.pulling = pull()
             .then(
                 (result) => {
                     if (!stopped) {
-                        answered(state, result);
+                        answered(state, result, began);
                     }
                 },
                 (error: unknown) => {
@@ -734,11 +758,20 @@ export function createScheduler({
                 await Promise.all(pulling);
             }
         },
+        pullsBegun: () => pullsBegun,
+        answeredFrom: (source) => answeredFrom.get(source) ?? 0,
+        onAnswered(listener) {
+            answerListeners.add(listener);
+            return () => {
+                answerListeners.delete(listener);
+            };
+        },
         stop() {
             if (stopped) {
                 return;
             }
             stopped = true;
+            answerListeners.clear();
             for (const unsubscribe of unsubscribes.splice(0)) {
                 unsubscribe();
             }
