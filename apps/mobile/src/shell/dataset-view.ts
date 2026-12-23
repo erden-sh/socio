@@ -1,6 +1,13 @@
 import type { FieldKind } from '@socio/shared/dataset-query/kinds';
 import { OP_VALUE_SHAPE, operatorsFor, type FilterOp, type OpValueShape } from '@socio/shared/dataset-query/operators';
-import type { FilterCondition, FilterNode, QueryGroup, QuerySort } from '@socio/shared/dataset-query/spec';
+import {
+    DATE_PERIODS,
+    RELATIVE_UNITS,
+    type FilterCondition,
+    type FilterNode,
+    type QueryGroup,
+    type QuerySort,
+} from '@socio/shared/dataset-query/spec';
 import type {
     Cell,
     FieldDisplay,
@@ -27,7 +34,7 @@ import {
 } from '@socio/shared/dataset-views/presentation';
 import { dateTimeFormat } from '@socio/shared/locale';
 
-import type { Line, Words } from '../i18n/words';
+import { datasets, dataspaceViews, type Line, type Words } from '../i18n/words';
 import type { ToneName } from '../theme/theme';
 
 import { problemWords } from './dataset-problems';
@@ -949,7 +956,7 @@ export function recordView(
 export function parseEdit(
     text: string,
     editor: FieldEditor,
-): { ok: true; value: Cell } | { ok: false; message: string } {
+): { ok: true; value: Cell } | { ok: false; message: Words } {
     const trimmed = text.trim();
     switch (editor.kind) {
         case 'text':
@@ -959,7 +966,7 @@ export function parseEdit(
                 return { ok: true, value: null };
             }
             const value = Number(trimmed.replace(/,/g, ''));
-            return Number.isFinite(value) ? { ok: true, value } : { ok: false, message: 'Type a number.' };
+            return Number.isFinite(value) ? { ok: true, value } : { ok: false, message: datasets('edit.type-number') };
         }
         case 'date': {
             if (trimmed === '') {
@@ -968,15 +975,15 @@ export function parseEdit(
             if (!editor.time) {
                 return /^\d{4}-\d{2}-\d{2}$/.test(trimmed) && cellDay(trimmed) === trimmed
                     ? { ok: true, value: trimmed }
-                    : { ok: false, message: 'Type a date as YYYY-MM-DD.' };
+                    : { ok: false, message: datasets('edit.type-date') };
             }
             const at = cellInstant(trimmed);
             return at === undefined
-                ? { ok: false, message: 'Type a date and time as YYYY-MM-DD HH:MM.' }
+                ? { ok: false, message: datasets('edit.type-datetime') }
                 : { ok: true, value: new Date(at).toISOString() };
         }
         default:
-            return { ok: false, message: 'This field isn’t edited by typing.' };
+            return { ok: false, message: datasets('edit.not-typed') };
     }
 }
 
@@ -1035,68 +1042,130 @@ export function filterNode(draft: FilterDraft): FilterNode | undefined {
 }
 
 /** The operators a field takes (every one the web has), with the value each wants. */
-export function operatorChoices(field: FieldDisplay): readonly { op: FilterOp; label: string; shape: OpValueShape }[] {
+export function operatorChoices(field: FieldDisplay): readonly { op: FilterOp; label: Words; shape: OpValueShape }[] {
     if (!fieldShowsAs(field).known) {
         return [];
     }
     return operatorsFor(field.kind as FieldKind).map((op) => ({ op, label: OP_LABELS[op], shape: OP_VALUE_SHAPE[op] }));
 }
 
-export const OP_LABELS: Readonly<Record<FilterOp, string>> = {
-    is: 'is',
-    is_not: 'is not',
-    contains: 'contains',
-    not_contains: 'doesn’t contain',
-    starts_with: 'starts with',
-    ends_with: 'ends with',
-    eq: '=',
-    neq: '≠',
-    lt: '<',
-    lte: '≤',
-    gt: '>',
-    gte: '≥',
-    between: 'is between',
-    before: 'is before',
-    after: 'is after',
-    on_or_before: 'is on or before',
-    on_or_after: 'is on or after',
-    within: 'is within',
-    is_any_of: 'is any of',
-    is_none_of: 'is none of',
-    has_any_of: 'has any of',
-    has_all_of: 'has all of',
-    has_none_of: 'has none of',
-    is_empty: 'is empty',
-    is_not_empty: 'is not empty',
+/**
+ * The operators' words: the web's (`dataspace.views:ops.*`), but for two the phone says its own way
+ * ("doesn’t contain"; "is within", its value saying "the next 3 days" itself).
+ */
+export const OP_LABELS: Readonly<Record<FilterOp, Words>> = {
+    is: dataspaceViews('ops.is'),
+    is_not: dataspaceViews('ops.is_not'),
+    contains: dataspaceViews('ops.contains'),
+    not_contains: datasets('filter.ops.not-contains'),
+    starts_with: dataspaceViews('ops.starts_with'),
+    ends_with: dataspaceViews('ops.ends_with'),
+    eq: dataspaceViews('ops.eq'),
+    neq: dataspaceViews('ops.neq'),
+    lt: dataspaceViews('ops.lt'),
+    lte: dataspaceViews('ops.lte'),
+    gt: dataspaceViews('ops.gt'),
+    gte: dataspaceViews('ops.gte'),
+    between: dataspaceViews('ops.between'),
+    before: dataspaceViews('ops.before'),
+    after: dataspaceViews('ops.after'),
+    on_or_before: dataspaceViews('ops.on_or_before'),
+    on_or_after: dataspaceViews('ops.on_or_after'),
+    within: datasets('filter.ops.within'),
+    is_any_of: dataspaceViews('ops.is_any_of'),
+    is_none_of: dataspaceViews('ops.is_none_of'),
+    has_any_of: dataspaceViews('ops.has_any_of'),
+    has_all_of: dataspaceViews('ops.has_all_of'),
+    has_none_of: dataspaceViews('ops.has_none_of'),
+    is_empty: dataspaceViews('ops.is_empty'),
+    is_not_empty: dataspaceViews('ops.is_not_empty'),
 };
 
-/** A condition said in words: "Room is not Room B". */
-export function conditionText(condition: FilterCondition, fields: ReadonlyMap<string, FieldDisplay>): string {
+const isRelativeUnit = (unit: unknown): unit is (typeof RELATIVE_UNITS)[number] =>
+    (RELATIVE_UNITS as readonly unknown[]).includes(unit);
+const isDatePeriod = (period: unknown): period is (typeof DATE_PERIODS)[number] =>
+    (DATE_PERIODS as readonly unknown[]).includes(period);
+
+/** A relative range's key ("the past 3 days"), by direction and unit: a plural by its count. */
+const RELATIVE_KEYS: Readonly<Record<'past' | 'next', Readonly<Record<(typeof RELATIVE_UNITS)[number], string>>>> = {
+    past: {
+        day: 'filter.relative.past-day',
+        week: 'filter.relative.past-week',
+        month: 'filter.relative.past-month',
+        quarter: 'filter.relative.past-quarter',
+        year: 'filter.relative.past-year',
+    },
+    next: {
+        day: 'filter.relative.next-day',
+        week: 'filter.relative.next-week',
+        month: 'filter.relative.next-month',
+        quarter: 'filter.relative.next-quarter',
+        year: 'filter.relative.next-year',
+    },
+};
+
+/** A whole calendar period's key ("this week"). */
+const PERIOD_KEYS: Readonly<Record<(typeof DATE_PERIODS)[number], string>> = {
+    this_week: 'filter.periods.this-week',
+    this_month: 'filter.periods.this-month',
+    this_quarter: 'filter.periods.this-quarter',
+    this_year: 'filter.periods.this-year',
+    previous_week: 'filter.periods.previous-week',
+    previous_month: 'filter.periods.previous-month',
+    previous_quarter: 'filter.periods.previous-quarter',
+    previous_year: 'filter.periods.previous-year',
+    next_week: 'filter.periods.next-week',
+    next_month: 'filter.periods.next-month',
+    next_quarter: 'filter.periods.next-quarter',
+    next_year: 'filter.periods.next-year',
+};
+
+/** A field's name and an operator, a condition's start: "Room is not", "Due is empty". */
+export const conditionStart = (field: string, op: Line): Words => datasets('filter.condition-start', { field, op });
+
+/**
+ * A condition said in words: "Room is not Room B". The field's name, an option's name and a typed
+ * value are data; the operator, "me", a relative range ("the past 3 days") and a period ("this
+ * week") are lines. A token from a newer version shows as it was sent.
+ */
+export function conditionText(condition: FilterCondition, fields: ReadonlyMap<string, FieldDisplay>): Line {
     const field = fields.get(condition.field);
     const label = field?.label ?? condition.field;
-    const op = OP_LABELS[condition.op] ?? condition.op;
+    const op: Line = OP_LABELS[condition.op] ?? condition.op;
     const value = condition.value;
     if (value === undefined) {
-        return `${label} ${op}`;
+        return conditionStart(label, op);
     }
-    const one = (v: unknown): string => {
+    const one = (v: unknown): Line => {
         if (v !== null && typeof v === 'object') {
             const token = v as { $me?: true; relative?: string; count?: number; unit?: string; period?: string };
             if (token.$me) {
-                return 'me';
+                return datasets('filter.me');
             }
-            if (token.relative !== undefined) {
-                return `the ${token.relative} ${token.count} ${token.unit}${token.count === 1 ? '' : 's'}`;
+            if (
+                (token.relative === 'past' || token.relative === 'next') &&
+                typeof token.count === 'number' &&
+                isRelativeUnit(token.unit)
+            ) {
+                return datasets(RELATIVE_KEYS[token.relative][token.unit], { count: token.count });
             }
-            if (token.period !== undefined) {
-                return token.period.replace(/_/g, ' ');
+            if (isDatePeriod(token.period)) {
+                return datasets(PERIOD_KEYS[token.period]);
             }
             return JSON.stringify(v);
         }
         const option = field?.settings.options?.find((o) => o.id === v);
         return option?.label ?? String(v);
     };
-    return `${label} ${op} ${Array.isArray(value) ? value.map(one).join(', ') : one(value)}`;
+    const said = Array.isArray(value)
+        ? (value as unknown[])
+              .map(one)
+              .reduce<Line | null>(
+                  (left, right) => (left === null ? right : datasets('filter.values', { left, right })),
+                  null,
+              )
+        : one(value);
+    return datasets('filter.condition', { field: label, op, value: said ?? '' });
 }
 
 /** The fields a filter, sort or grouping may name: known kinds the operators take. */

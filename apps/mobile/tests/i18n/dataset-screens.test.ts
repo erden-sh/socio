@@ -8,7 +8,7 @@ import type { SpaceDatasetItem } from '@socio/shared/spaces/space-items';
 
 import { BUNDLED } from '../../src/i18n/bundled';
 import { createAppI18n } from '../../src/i18n/instance';
-import { DATASETS, type Line, PAGES, say, type Translate, type Words } from '../../src/i18n/words';
+import { DATASETS, datasets, type Line, PAGES, say, type Translate, type Words } from '../../src/i18n/words';
 import {
     ADD_FILE,
     ADD_FILE_TITLE,
@@ -20,6 +20,7 @@ import {
     noOneMatches,
     PICK_CHOICES,
     PICKER_DONE,
+    personLabel,
     REMOVES_THEM,
     removeFileLabel,
     SEARCH_PEOPLE,
@@ -136,6 +137,10 @@ const BEFORE: readonly (readonly [Line, string])[] = [
     [NO_ONE_YET, 'No one to choose yet.'],
     [noOneMatches('ad'), 'No one matches “ad”.'],
     [REMOVES_THEM, 'Removes them'],
+    // The person picker's notes (socio-130).
+    [datasets('pickers.deactivated'), 'Deactivated'],
+    [datasets('pickers.not-in-workspace'), 'Not in this workspace'],
+    [personLabel('Bo', datasets('pickers.deactivated')), 'Bo, Deactivated'],
     [PICKER_DONE, 'Done'],
     [NO_FILES, 'No files'],
     [FILE_NOT_AVAILABLE, 'File not available'],

@@ -876,6 +876,9 @@ export interface EnglishResources {
             'add-file-title': 'Add a file';
             'add-file': 'Add file';
             uploading: 'Uploading…';
+            'not-in-workspace': 'Not in this workspace';
+            deactivated: 'Deactivated';
+            'person-label': '{{name}}, {{note}}';
         };
         view: {
             title: 'View';
@@ -1082,6 +1085,142 @@ export interface EnglishResources {
         };
         problems: {
             unknown: 'Not valid here.';
+        };
+        filter: {
+            ops: {
+                'not-contains': 'doesn’t contain';
+                within: 'is within';
+            };
+            'condition-start': '{{field}} {{op}}';
+            condition: '{{field}} {{op}} {{value}}';
+            values: '{{left}}, {{right}}';
+            me: 'me';
+            relative: {
+                day_past_one: 'the past {{count}} day';
+                day_past_other: 'the past {{count}} days';
+                day_next_one: 'the next {{count}} day';
+                day_next_other: 'the next {{count}} days';
+                week_past_one: 'the past {{count}} week';
+                week_past_other: 'the past {{count}} weeks';
+                week_next_one: 'the next {{count}} week';
+                week_next_other: 'the next {{count}} weeks';
+                month_past_one: 'the past {{count}} month';
+                month_past_other: 'the past {{count}} months';
+                month_next_one: 'the next {{count}} month';
+                month_next_other: 'the next {{count}} months';
+                quarter_past_one: 'the past {{count}} quarter';
+                quarter_past_other: 'the past {{count}} quarters';
+                quarter_next_one: 'the next {{count}} quarter';
+                quarter_next_other: 'the next {{count}} quarters';
+                year_past_one: 'the past {{count}} year';
+                year_past_other: 'the past {{count}} years';
+                year_next_one: 'the next {{count}} year';
+                year_next_other: 'the next {{count}} years';
+            };
+            periods: {
+                this_week: 'this week';
+                this_month: 'this month';
+                this_quarter: 'this quarter';
+                this_year: 'this year';
+                previous_week: 'previous week';
+                previous_month: 'previous month';
+                previous_quarter: 'previous quarter';
+                previous_year: 'previous year';
+                next_week: 'next week';
+                next_month: 'next month';
+                next_quarter: 'next quarter';
+                next_year: 'next year';
+            };
+        };
+        edit: {
+            'type-number': 'Type a number.';
+            'type-date': 'Type a date as YYYY-MM-DD.';
+            'type-datetime': 'Type a date and time as YYYY-MM-DD HH:MM.';
+            'not-typed': 'This field isn’t edited by typing.';
+        };
+        fields: {
+            intro: 'Each field’s type and settings, for every view of this table.';
+            'didnt-load': 'The fields didn’t load';
+            loading: 'Loading the fields…';
+            'read-only': 'Only people who can change this dataset change its fields.';
+            line: '{{kind}} · {{note}}';
+            'row-label': '{{field}}, {{line}}';
+            removed: 'Its column was removed from the table.';
+            'set-by': 'Set by {{by}}';
+            key: 'The table’s key';
+        };
+        field: {
+            title: 'Field';
+            'conflict-title': 'Changed by someone else';
+            'didnt-load': 'This field didn’t load';
+            loading: 'Loading the field…';
+            gone: 'This field isn’t in the table any more.';
+            declared: 'Set by {{by}}. Your changes are kept when it updates.';
+            name: 'Name';
+            type: 'Type';
+            'type-label': 'Type, {{kind}}';
+            types: 'Types a {{type}} column takes';
+            'types-untyped': 'Types a column column takes';
+            'currency-hint': 'Its ISO 4217 code, like USD or EUR.';
+            'cents-hint': 'The column holds whole minor units: 1999 shows as 19.99.';
+            decimals: 'Decimal places';
+            'decimals-hint': 'Leave empty for as many as the value has.';
+            'unit-hint': 'Shown after each value, like “kg” or “people”.';
+            shows: 'Shows';
+            socios: 'Socios can be chosen';
+            'socios-hint': 'Besides people, the workspace’s socios.';
+            column: 'Column {{column}}, {{type}}. Changing the type changes how values show and are edited, never the values themselves.';
+            'column-untyped': 'Column {{column}}. Changing the type changes how values show and are edited, never the values themselves.';
+            options: 'Options';
+            'no-options': 'No options yet.';
+            option: 'Option {{n, number}}';
+            'option-unnamed': 'option {{n, number}}';
+            'color-of': 'Color of {{option}}, {{color}}';
+            color: 'Color';
+            'move-up': 'Move {{option}} up';
+            'remove-option': 'Remove {{option}}';
+            colors: {
+                gray: 'Gray';
+                blue: 'Blue';
+                green: 'Green';
+                teal: 'Teal';
+                yellow: 'Yellow';
+                orange: 'Orange';
+                red: 'Red';
+                pink: 'Pink';
+                purple: 'Purple';
+                indigo: 'Indigo';
+            };
+            problems: {
+                'name-empty': 'A field needs a name.';
+                'name-long': 'A name is at most {{max, number}} characters.';
+                'option-empty': 'Every option needs a name.';
+                'options-many': 'A field has at most {{max, number}} options.';
+                currency: 'Use a three-letter currency code, like USD.';
+                decimals: 'Use a whole number from {{min, number}} to {{max, number}}.';
+                'unit-long': 'A unit is at most {{max, number}} characters.';
+            };
+            'in-use': {
+                name: '“{{name}}”';
+                names: '{{left}}, {{right}}';
+                'title-one': 'Remove {{name}}?';
+                'title-many_one': 'Remove {{count, number}} option?';
+                'title-many_other': 'Remove {{count, number}} options?';
+                message_one: '{{count, number}} row uses {{names}}. It keeps its value, shown as “{{unknown}}”.';
+                message_other: '{{count, number}} rows use {{names}}. They keep their values, shown as “{{unknown}}”.';
+                remove: 'Remove';
+            };
+        };
+        'new-row': {
+            required: '{{field}} is required.';
+            'fill-in': 'Fill in the fields marked below.';
+            save: 'Save';
+            'choose-person': 'Choose a person';
+            'choose-people': 'Choose people';
+            'didnt-open': 'New row didn’t open';
+            opening: 'Opening the form…';
+            in: 'In {{table}}.';
+            'in-assigned': 'In {{table}}. Its ID is given when it’s saved.';
         };
     };
     'app.getting-in': {

@@ -648,7 +648,7 @@ describe('the sheets’ drafts', () => {
             nested: false,
         });
         const fields = new Map(TABLE_FIXTURE.list.fields.map((f) => [f.field, f]));
-        expect(conditionText(draft.conditions[0]!, fields)).toBe('Room is not Room B');
+        expect(en(conditionText(draft.conditions[0]!, fields))).toBe('Room is not Room B');
         const room = fields.get('room')!;
         expect(operatorChoices(room).map((o) => o.op)).toEqual([
             'is',

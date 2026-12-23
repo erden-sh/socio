@@ -21,7 +21,7 @@ import {
 import type { ViewDefinition, ViewField } from '@socio/shared/dataset-views/definition';
 import { cellItems } from '@socio/shared/dataset-views/format';
 
-import { datasets, dataspaceViews, type Line, type Say, type Words } from '../i18n/words';
+import { datasets, dataspaceFields, dataspaceViews, type Line, type Say, type Words } from '../i18n/words';
 import { isReadCode, LOCAL_WRITE_CODES, type Refused } from '../sync/view-source';
 
 import { problemWords } from './dataset-problems';
@@ -131,22 +131,30 @@ export function newRowRefusalCopy(
     return refusalCopy(refused);
 }
 
-const count = (n: number) => n.toLocaleString('en-US');
-
 /** Whether a Save got no clear answer, so the server may have added the row: the next Save is a replay. */
 export const mayHaveSaved = (refused: Pick<Refused, 'status' | 'code'>) =>
     refused.status === null || refused.status >= 500 || refused.code === LOCAL_WRITE_CODES.unreadable;
 
 /** `options_in_use`'s question: which options, and how many rows hold each. */
 export function optionsInUseCopy(inUse: readonly { label: string; rows: number }[]): {
-    title: string;
-    message: string;
+    title: Words;
+    message: Words;
 } {
     const rows = inUse.reduce((n, o) => n + o.rows, 0);
-    const names = inUse.map((o) => `“${o.label}”`).join(', ');
+    const names = joined(
+        inUse.map((o) => datasets('field.in-use.name', { name: o.label })),
+        'field.in-use.names',
+    );
     return {
-        title: inUse.length === 1 ? `Remove ${names}?` : `Remove ${inUse.length} options?`,
-        message: `${count(rows)} ${rows === 1 ? 'row uses' : 'rows use'} ${names}. ${rows === 1 ? 'It keeps its value' : 'They keep their values'}, shown as “Unknown option”.`,
+        title:
+            inUse.length === 1
+                ? datasets('field.in-use.title-one', { name: names })
+                : datasets('field.in-use.title-many', { count: inUse.length }),
+        message: datasets('field.in-use.message', {
+            count: rows,
+            names,
+            unknown: dataspaceViews('cell.unknown-option'),
+        }),
     };
 }
 
@@ -372,30 +380,31 @@ export const copyName = (name: string, say: Say) =>
 
 // ----- Field settings -----
 
-/** The kinds' names, as the Fields screen says them. */
-export const KIND_LABELS: Readonly<Record<string, string>> = {
-    text: 'Text',
-    long_text: 'Long text',
-    number: 'Number',
-    currency: 'Currency',
-    percent: 'Percent',
-    checkbox: 'Checkbox',
-    date: 'Date',
-    datetime: 'Date and time',
-    select: 'Select',
-    multi_select: 'Multi-select',
-    person: 'Person',
-    people: 'People',
-    file: 'File',
-    url: 'URL',
-    email: 'Email',
-    phone: 'Phone',
-    json: 'JSON',
-    id: 'ID',
-    blob: 'Binary',
+/** The kinds' names, as the web's field settings say them (`dataspace.fields:kinds.*`). */
+export const KIND_LABELS: Readonly<Record<string, Words>> = {
+    text: dataspaceFields('kinds.text'),
+    long_text: dataspaceFields('kinds.long_text'),
+    number: dataspaceFields('kinds.number'),
+    currency: dataspaceFields('kinds.currency'),
+    percent: dataspaceFields('kinds.percent'),
+    checkbox: dataspaceFields('kinds.checkbox'),
+    date: dataspaceFields('kinds.date'),
+    datetime: dataspaceFields('kinds.datetime'),
+    select: dataspaceFields('kinds.select'),
+    multi_select: dataspaceFields('kinds.multi_select'),
+    person: dataspaceFields('kinds.person'),
+    people: dataspaceFields('kinds.people'),
+    file: dataspaceFields('kinds.file'),
+    url: dataspaceFields('kinds.url'),
+    email: dataspaceFields('kinds.email'),
+    phone: dataspaceFields('kinds.phone'),
+    json: dataspaceFields('kinds.json'),
+    id: dataspaceFields('kinds.id'),
+    blob: dataspaceFields('kinds.blob'),
 };
 
-export const kindLabel = (kind: string) => KIND_LABELS[kind] ?? kind;
+/** A kind's name; a kind this app doesn't know shows as it is sent. */
+export const kindLabel = (kind: string): Line => KIND_LABELS[kind] ?? kind;
 
 /** The settings each kind keeps; a save keeps only these. */
 export const KIND_SETTING_KEYS: Readonly<Record<string, readonly SettingKey[]>> = {
@@ -441,18 +450,22 @@ export const OPTION_COLORS = [
     'indigo',
 ] as const;
 
-export const COLOR_LABELS: Readonly<Record<string, string>> = {
-    gray: 'Gray',
-    blue: 'Blue',
-    green: 'Green',
-    teal: 'Teal',
-    yellow: 'Yellow',
-    orange: 'Orange',
-    red: 'Red',
-    pink: 'Pink',
-    purple: 'Purple',
-    indigo: 'Indigo',
+/** The colors' names, as the option color menu says them. */
+export const COLOR_LABELS: Readonly<Record<string, Words>> = {
+    gray: datasets('field.colors.gray'),
+    blue: datasets('field.colors.blue'),
+    green: datasets('field.colors.green'),
+    teal: datasets('field.colors.teal'),
+    yellow: datasets('field.colors.yellow'),
+    orange: datasets('field.colors.orange'),
+    red: datasets('field.colors.red'),
+    pink: datasets('field.colors.pink'),
+    purple: datasets('field.colors.purple'),
+    indigo: datasets('field.colors.indigo'),
 };
+
+/** A color's name; one this app doesn't know shows as it is sent. */
+export const colorLabel = (color: string): Line => COLOR_LABELS[color] ?? color;
 
 /** The field settings form's draft: what the person is changing. */
 export interface FieldForm {
@@ -489,32 +502,32 @@ export function fieldForm(entry: Pick<FieldSettingEntry, 'kind' | 'label' | 'set
 /** What the field form says is wrong before anything is sent, by its part; empty when it can save. */
 export function fieldFormProblems(
     form: FieldForm,
-): Partial<Record<'label' | 'options' | 'currency' | 'decimals' | 'unit', string>> {
-    const problems: Partial<Record<'label' | 'options' | 'currency' | 'decimals' | 'unit', string>> = {};
+): Partial<Record<'label' | 'options' | 'currency' | 'decimals' | 'unit', Words>> {
+    const problems: Partial<Record<'label' | 'options' | 'currency' | 'decimals' | 'unit', Words>> = {};
     const keys = KIND_SETTING_KEYS[form.kind] ?? [];
     if (form.label.trim() === '') {
-        problems.label = 'A field needs a name.';
+        problems.label = datasets('field.problems.name-empty');
     } else if (form.label.trim().length > VIEW_WRITE_LIMITS.label) {
-        problems.label = `A name is at most ${VIEW_WRITE_LIMITS.label} characters.`;
+        problems.label = datasets('field.problems.name-long', { max: VIEW_WRITE_LIMITS.label });
     }
     if (keys.includes('options')) {
         if (form.options.some((o) => o.label.trim() === '')) {
-            problems.options = 'Every option needs a name.';
+            problems.options = datasets('field.problems.option-empty');
         } else if (form.options.length > VIEW_WRITE_LIMITS.options) {
-            problems.options = `A field has at most ${VIEW_WRITE_LIMITS.options} options.`;
+            problems.options = datasets('field.problems.options-many', { max: VIEW_WRITE_LIMITS.options });
         }
     }
     if (keys.includes('currency') && !/^[A-Z]{3}$/.test(form.currency.trim().toUpperCase())) {
-        problems.currency = 'Use a three-letter currency code, like USD.';
+        problems.currency = datasets('field.problems.currency');
     }
     if (keys.includes('decimals') && form.decimals.trim() !== '') {
         const n = Number(form.decimals);
         if (!Number.isInteger(n) || n < 0 || n > 20) {
-            problems.decimals = 'Use a whole number from 0 to 20.';
+            problems.decimals = datasets('field.problems.decimals', { min: 0, max: 20 });
         }
     }
     if (keys.includes('unit') && form.unit.length > VIEW_WRITE_LIMITS.unit) {
-        problems.unit = `A unit is at most ${VIEW_WRITE_LIMITS.unit} characters.`;
+        problems.unit = datasets('field.problems.unit-long', { max: VIEW_WRITE_LIMITS.unit });
     }
     return problems;
 }
@@ -566,18 +579,21 @@ export function movedOption(options: readonly FieldDisplayOption[], id: string, 
     return next;
 }
 
+/** Who declared a field's settings, by name: an extension's id without `plugin:`. */
+export const declaredByName = (declaredBy: string) => declaredBy.replace(/^plugin:/, '');
+
 /** A field's line on the Fields screen: its kind, and why it can't be changed when it can't. */
 export function fieldLine(
     entry: FieldSettingEntry,
     canEdit: boolean,
-): { kind: string; note: string | null; editable: boolean } {
+): { kind: Line; note: Words | null; editable: boolean } {
     const note = entry.missing
-        ? 'Its column was removed from the table.'
+        ? datasets('fields.removed')
         : entry.declaredBy !== undefined
-          ? `Set by ${entry.declaredBy.replace(/^plugin:/, '')}`
+          ? datasets('fields.set-by', { by: declaredByName(entry.declaredBy) })
           : entry.kinds.length <= 1 && (KIND_SETTING_KEYS[entry.kind]?.length ?? 0) === 0
             ? entry.isKey
-                ? 'The table’s key'
+                ? datasets('fields.key')
                 : null
             : null;
     return {
@@ -596,18 +612,20 @@ export interface PersonRow {
     readonly chosen: boolean;
     /** Deactivated or unknown: kept when chosen, never offered. */
     readonly muted: boolean;
-    readonly note?: string;
+    readonly note?: Words;
 }
 
 /**
  * The picker's rows: the cell's people first (a deactivated or unknown one muted, kept until
- * removed), then the directory's active people who match `query`, by name.
+ * removed), then the directory's active people who match `query`, by name. `say` says an unknown
+ * person's name ("Unknown person") so the query matches it as shown.
  */
 export function personRows(
     directory: readonly DirectoryPerson[],
     held: readonly (string | number)[],
     known: Readonly<Record<string, ViewUser>>,
     query: string,
+    say: Say,
 ): PersonRow[] {
     const chosen = held.map(String);
     const q = query.trim().toLocaleLowerCase('en-US');
@@ -617,7 +635,7 @@ export function personRows(
     for (const id of chosen) {
         const person = listed.get(id);
         const user = known[id];
-        const name = person?.name ?? user?.name ?? 'Unknown person';
+        const name = person?.name ?? user?.name ?? say(dataspaceViews('cell.unknown-person'));
         if (!matches(name)) {
             continue;
         }
@@ -628,10 +646,10 @@ export function personRows(
             person !== undefined
                 ? null
                 : user === undefined
-                  ? 'Not in this workspace'
+                  ? datasets('pickers.not-in-workspace')
                   : user.active
                     ? null
-                    : 'Deactivated';
+                    : datasets('pickers.deactivated');
         rows.push({
             id,
             name,
@@ -771,12 +789,12 @@ export function newRowValues(values: Readonly<Record<string, WriteCell>>): Recor
 export function missingRequired(
     fields: readonly NewRowField[],
     values: Readonly<Record<string, WriteCell>>,
-): Record<string, string> {
+): Record<string, Words> {
     const sent = newRowValues(values);
     return Object.fromEntries(
         fields
             .filter((f) => f.required && f.field.kind !== 'checkbox' && sent[f.field.field] === undefined)
-            .map((f) => [f.field.field, `${f.field.label} is required.`]),
+            .map((f) => [f.field.field, datasets('new-row.required', { field: f.field.label })]),
     );
 }
 

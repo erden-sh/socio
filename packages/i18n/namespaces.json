@@ -21,7 +21,7 @@
     },
     "app.datasets": {
         "label": "Mobile app · Datasets",
-        "where": "The phone app's datasets: a dataset's screen (its tables and views), a view's screen (its layouts, Filter, Sort, Group and Fields, a row's sheet, saving and conflicts, Export, why it didn't open), why a Move was refused, a row's pickers."
+        "where": "The phone app's datasets: a dataset's screen (its tables and views), a view's screen (its layouts, Filter, Sort, Group and Fields, a row's sheet, saving and conflicts, Export, why it didn't open), Field settings, New row, why a Move was refused, a row's pickers."
     },
     "app.getting-in": {
         "label": "Mobile app · Getting in",
