@@ -98,6 +98,9 @@ export async function loadAppLocale(store: LocaleStore): Promise<void> {
         appState.subscribe((state) => {
             if (state === 'active') {
                 appLocale.setDevice(deviceLanguages());
+                // A per-app language changed in Android's Settings meanwhile may leave what the
+                // app shows as it was, so nothing above tells the listeners: check Android anyway.
+                followOnAndroid();
             }
         });
     }

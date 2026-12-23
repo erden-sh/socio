@@ -57,8 +57,10 @@ export function androidDeviceLanguages(lists: AndroidLocaleLists): string[] {
 
 /**
  * Sets Android's per-app languages to the app's chosen language, unless Android already holds
- * them; with Match my device, a per-app language from Android's Settings stays. Resolves to the
- * languages it set, or null when it called nothing.
+ * them as the app's own; with Match my device, a per-app language from Android's Settings stays.
+ * A chosen language Android already holds from its Settings is set anyway, once, so the app owns
+ * it and Match my device clears it later. Resolves to the languages it set, or null when it called
+ * nothing.
  */
 export async function followChosenLocale(native: AndroidLocaleNative, chosen: string | null): Promise<string[] | null> {
     const lists = native.appLocales();
@@ -66,7 +68,7 @@ export async function followChosenLocale(native: AndroidLocaleNative, chosen: st
         return null;
     }
     const tags = androidAppLocales(chosen);
-    if (sameTags(lists.app, tags)) {
+    if (sameTags(lists.app, tags) && (chosen === null || sameTags(lists.applied, tags))) {
         return null;
     }
     await native.setAppLocales(tags);

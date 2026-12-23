@@ -182,6 +182,20 @@ describe('Android’s per-app language', () => {
         expect(mocks.sets).toEqual([['en-US']]);
     });
 
+    it('sets the chosen language again on a return to the foreground after Android’s Settings changed it', async () => {
+        const { appLocale } = await launch();
+        appLocale.setPreference('en-XA');
+        await settled();
+        expect(mocks.sets).toEqual([['en-US']]);
+        // Settings › Apps › Language: es-419, which this build can't show, so what shows stays en-XA.
+        mocks.app = ['es-419'];
+        foreground();
+        await settled();
+        expect(appLocale.get()).toBe('en-XA');
+        expect(mocks.sets).toEqual([['en-US'], ['en-US']]);
+        expect(mocks.app).toEqual(['en-US']);
+    });
+
     it('never calls on iOS', async () => {
         mocks.os = 'ios';
         mocks.missing = true;

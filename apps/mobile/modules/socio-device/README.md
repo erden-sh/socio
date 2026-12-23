@@ -145,14 +145,15 @@ Android's own dialogs, the date picker above all, speak the language Android giv
 JavaScript shows. So the app's Language setting sets Android's per-app language (socio-147,
 `src/i18n/android-locale.ts`, bound in `src/platform/locale.ts`): a chosen language as the date picker
 reads it (en-XA as en-US: Android's own en-XA would turn every word it draws pseudo), and Match my device
-clears it. It is set at launch and whenever the chosen language changes, only when Android holds something
-else.
+clears it. It is set at launch, whenever the chosen language changes and on each return to the foreground,
+only when Android holds something else.
 
 - **The phone's languages.** Once a per-app language is set, Android, and so expo-localization's
   `getLocales()`, reports it as the app's languages, so `appLocales()` reads the phone's own as well.
 - **The person's own pick.** `setAppLocales` keeps what it set in the module's preferences (`socio-device`,
   `appLocales`). A per-app language that differs came from Android's Settings › Apps › Language: it leads the
-  device's languages, as it did before, and Match my device leaves it.
+  device's languages, as it did before, and Match my device leaves it. A language chosen in the app
+  replaces it, and becomes the app's own even when it is the same one.
 - **No restart.** A change of locale would recreate the activity, which drops unsent text and could
   bring up the app lock; `plugins/locales.ts` declares that MainActivity handles `locale` and
   `layoutDirection` itself (`android:configChanges`). A dialog opened afterwards reads the new language.

@@ -113,4 +113,15 @@ describe('following the chosen language', () => {
         // Now the app's own: Match my device clears it.
         expect(await followChosenLocale(android.native, null)).toEqual([]);
     });
+
+    it('takes over a chosen language Android already holds from its Settings, so Match my device clears it', async () => {
+        const android = fakeAndroid({ system: ['es-US'] });
+        android.settings(['en-US']);
+        expect(await followChosenLocale(android.native, 'en-XA')).toEqual(['en-US']);
+        expect(android.lists()).toEqual({ system: ['es-US'], app: ['en-US'], applied: ['en-US'] });
+        expect(await followChosenLocale(android.native, 'en-XA')).toBeNull();
+        expect(await followChosenLocale(android.native, null)).toEqual([]);
+        expect(android.lists().app).toEqual([]);
+        expect(android.native.setAppLocales.mock.calls).toEqual([[['en-US']], [[]]]);
+    });
 });
