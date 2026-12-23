@@ -52,6 +52,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 ### Upgrading
 
 - **Plugin authors:** declare a `datetime` field on a `TEXT` column only in plugin versions meant for sites on this release or later: an older Socio refuses that manifest at install (CB-646)
+- A chart's axis no longer shows the same label on two ticks: neighbors that would read alike get more digits (CB-452)
 
 ## v0.70.0 (2026-12-22)
 

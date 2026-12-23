@@ -106,18 +106,24 @@ function formatHuge(amount: number, style: Intl.NumberFormatOptions) {
 /**
  * A figure as text, by its column's kind: `full` in tiles, tables and
  * tooltips ($142,600; cents only under 1,000, and not on whole amounts; from 1e15 compact, or scientific when that stays long), `short` on
- * axes ($50K).
+ * axes ($50K). `fractionDigits` is how many digits `short` keeps after the point (1 by
+ * default; an axis asks for more when its neighboring ticks would read the same).
  */
-export function formatFigure(value: number | null, column: FigureColumn | undefined, size: 'full' | 'short' = 'full') {
+export function formatFigure(
+    value: number | null,
+    column: FigureColumn | undefined,
+    size: 'full' | 'short' = 'full',
+    fractionDigits = 1,
+) {
     if (value === null) {
         return '';
     }
     const currency = column?.kind === 'currency' && column.currency ? column.currency : undefined;
     const amount = amountOf(value, column);
     if (size === 'short') {
-        const options: Intl.NumberFormatOptions = { notation: 'compact', maximumFractionDigits: 1 };
+        const options: Intl.NumberFormatOptions = { notation: 'compact', maximumFractionDigits: fractionDigits };
         if (column?.kind === 'percent') {
-            return numberFormat({ style: 'percent', maximumFractionDigits: 1 }).format(amount);
+            return numberFormat({ style: 'percent', maximumFractionDigits: fractionDigits }).format(amount);
         }
         return numberFormat(currency ? { ...options, style: 'currency', currency } : options).format(amount);
     }

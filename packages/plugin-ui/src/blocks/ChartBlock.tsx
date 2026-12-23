@@ -167,7 +167,7 @@ function ChartBlock({ kind, ...props }: ChartBlockProps & { kind: 'bar' | 'line'
                             summary={summary}
                             stacked={props.stacked}
                             formatValue={format}
-                            formatTick={(value) => formatFigure(value, model.column, 'short')}
+                            formatTick={(value, digits) => formatFigure(value, model.column, 'short', digits)}
                             words={words}
                         />
                     ) : (
