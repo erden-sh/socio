@@ -29,6 +29,24 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### Changed
+
+- **Dataset preparation is logged:** the one-time row-stamp preparation of an existing dataset now writes `Data space:` lines to the server log (start, progress at most once a minute, finish, or why it stopped), by dataset id only (CB-451)
+
+### Fixed
+
+- A chart's axis no longer shows the same label on two ticks: neighbors that would read alike get more digits (CB-452)
+
+## v0.71.0 (2026-12-23)
+
+This release fixes data views and dashboards: charts at extreme values, the new dashboard's Ask a socio screen, which now says when the socio can't read your dataset, and help docs that socios can read. A computer that keeps failing to start now says why and tells the admins (CB-644), and more of Socio's screens and notices are in your language.
+
+- Dashboard charts draw values near the largest a number can hold (CB-452)
+- A new dashboard opens on asking a socio, and says when it can't read your dataset (CB-452)
+- Socios can read the help docs and build dashboards and views from a request (CB-452)
+- A computer that keeps failing to start is named, and the admins are told (CB-644)
+- More of Socio's screens and notices in your language
+
 ### New
 
 - **Group by the elements of an array.** A query can group a JSON field of arrays by element (`{ "field": "categories", "each": true }`), so a dashboard counts listings per category without copying totals into another dataset. A row counts once under each distinct element, rows with none are in the empty group, and totals still count each row once, on transactional and analytical tables alike. The elements are texts and whole numbers up to 9,007,199,254,740,991 (2^53 − 1); numbers are read as doubles, and decimals and larger numbers are not grouped (CB-403)
@@ -37,7 +55,6 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 - **Date and time fields on text columns.** A `datetime` field may now sit on a text column of ISO 8601 instants (`2026-01-31T09:30:00Z`, with an offset, or without one, which reads as UTC), as many datasets and plugin tables store them. Date windows, time buckets in the viewer's time zone, filters, sorts and formatting work on them in both table kinds; text that names no instant is left out of windows instead of failing the query (CB-646)
 - **New dashboard:** opens on asking a socio to build a draft, with the JSON editor behind Advanced (CB-452)
-- **Dataset preparation is logged:** the one-time row-stamp preparation of an existing dataset now writes `Data space:` lines to the server log (start, progress at most once a minute, finish, or why it stopped), by dataset id only (CB-451)
 
 ### Fixed
 
@@ -52,7 +69,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 ### Upgrading
 
 - **Plugin authors:** declare a `datetime` field on a `TEXT` column only in plugin versions meant for sites on this release or later: an older Socio refuses that manifest at install (CB-646)
-- A chart's axis no longer shows the same label on two ticks: neighbors that would read alike get more digits (CB-452)
+- **Three migrations, add only:** `notification_in_app` (notifications 4) and `issue_watch_outbox` (issues 18) each get a nullable `words` column, so a notice is written in its reader's language, and a new `computer_start_failures` table (computers 3) counts a computer's failed starts (CB-644). An older build during a deploy (or after a rollback) ignores them. One new setting, `COMPUTER_START_FAILURES_ALERT` (Settings → General → Computers), sets how many failed starts in a row tell the admins.
 
 ## v0.70.0 (2026-12-22)
 
