@@ -56,7 +56,7 @@ it('mirrors the migrated Integrations tables exactly, and only those', () => {
         )
         .all()
         .map((row) => String(row.name));
-    expect(created).toHaveLength(13);
+    expect(created).toHaveLength(14);
     expect(integrationTables.map((table) => getTableName(table)).sort()).toEqual(created);
     // As the workspace migrates them, with every other set.
     const workspace = new WorkspaceStore(testDatabase());

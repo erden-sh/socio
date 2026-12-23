@@ -171,6 +171,12 @@ export interface NotifyResult {
  */
 export type ServerNoticeWords = AppNoticeWords<ServerKey>;
 
+/**
+ * `notifyFromApp`'s report when the notice shows in the app the person is
+ * using (CB-644): it reached them, with no channel.
+ */
+export const IN_APP_REPORT: ChannelReport = { channel: 'in_app', sent: 1, failed: 0 };
+
 /** A notice from Socio itself, without a Dot (`notifyFromApp`). */
 export interface AppNotice {
     userId: string;
@@ -300,7 +306,11 @@ export interface NotifierShape {
      * they turned on that reaches them, within the daily limits.
      */
     readonly notify: (input: NotifyInput, limits?: NotificationDailyLimits) => Promise<NotifyResult>;
-    /** A notice from Socio itself; Dots' daily limits don't count it. */
+    /**
+     * A notice from Socio itself; Dots' daily limits don't count it. What
+     * reached the person: `IN_APP_REPORT` when it shows in the app they are
+     * using, else each channel's report (none when no channel reaches them).
+     */
     readonly notifyFromApp: (input: AppNotice) => Promise<ChannelReport[]>;
     /** A notice for one person (a room's member, an approval's person); the caller sends each cause once. */
     readonly notifyPerson: (input: PersonNotice) => Promise<{ presence: Presence; channels: ChannelReport[] }>;

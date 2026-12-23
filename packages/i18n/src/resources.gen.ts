@@ -4178,6 +4178,12 @@ export interface EnglishResources {
             socio: 'Socio';
             prompt: 'Build me a dashboard: ';
             'prompt-dataset': 'Build me a dashboard of {{dataset}}: ';
+            'no-reach': '{{socio}} can’t read {{dataset}} yet.';
+            give: 'Give {{socio}} read access';
+            giving: 'Giving access…';
+            given: '{{socio}} can now read {{dataset}}.';
+            'ask-owner': 'Only datasets you own can be given to {{socio}} from here. Pick one of yours, or ask the dataset’s owner to make the dashboard.';
+            'old-scratch': 'This is an older private scratch dataset of {{socio}}’s. {{socio}} now keeps its work in a shared scratch dataset and can’t be given this one.';
             submit: 'Ask a socio';
             advanced: 'Advanced: write the definition';
         };
@@ -5652,6 +5658,8 @@ export interface EnglishResources {
         conflict_control: 'Computer service returned HTTP 409: a person has control of this computer. Wait for them to hand it back; do not bypass takeover.';
         conflict_snapshot: 'Computer service returned HTTP 409: the page changed or the computer restarted. Take a new computer_snapshot, then retry with its refs.';
         conflict_state: 'Computer service returned HTTP 409: the computer refused this action in its current state. Take a computer_snapshot and try again.';
+        image_missing: 'This computer can’t start: its image isn’t on the server. An admin needs to fix the computer image.';
+        service_not_available: 'The computer service isn’t available right now.';
     };
     'errors.context': {
         conversation_not_found: 'Conversation not found.';
@@ -7960,6 +7968,13 @@ export interface EnglishResources {
                     blocked: 'blocked';
                     done: 'done';
                     wont_fix: 'won’t fix';
+                };
+            };
+            computers: {
+                startFailures: {
+                    title: 'Computers: {{name}}’s computer keeps failing to start';
+                    message_one: '{{name}}’s computer failed to start at {{first}}. Cause: {{cause}} You won’t hear about it again until it starts.';
+                    message_other: '{{name}}’s computer failed to start {{count}} times in a row, scheduled or by hand, the first at {{first}}. Cause: {{cause}} You won’t hear about it again until it starts.';
                 };
             };
         };
@@ -10978,6 +10993,27 @@ export interface EnglishResources {
             'save-failed': 'Could not save the voice.';
         };
     };
+    'plugin-ui': {
+        agenda: {
+            add: 'Add';
+            empty: 'Nothing scheduled';
+            'all-day': 'All day';
+        };
+        month: {
+            more_one: '{{count, number}} more';
+            more_other: '{{count, number}} more';
+            previous: 'Previous month';
+            next: 'Next month';
+        };
+        account: {
+            label: 'Account';
+            all: 'All';
+            extra: '+{{extra, number}}';
+        };
+        editor: {
+            preview: 'Preview';
+        };
+    };
     plugins: {
         title: 'Extensions';
         'crumb-fallback': 'Extension';
@@ -12137,6 +12173,37 @@ export interface EnglishResources {
             'month-days-or-weekdays': 'on day {{days}} of the month or on weekdays';
             'month-days-or-named': 'on day {{days}} of the month or on {{weekdays}}';
             raw: 'Cron: {{cron}}';
+        };
+        notation: {
+            minutes_one: 'every {{count}} minute';
+            minutes_other: 'every {{count}} minutes';
+            hours_one: 'every hour';
+            hours_other: 'every {{count}} hours';
+            'hours-at_one': 'every hour at {{time}}';
+            'hours-at_other': 'every {{count}} hours at {{time}}';
+            'hours-past_one': 'every hour at :{{minute}}';
+            'hours-past_other': 'every {{count}} hours at :{{minute}}';
+            days_one: 'every day';
+            days_other: 'every {{count}} days';
+            'days-at_one': 'every day at {{time}}';
+            'days-at_other': 'every {{count}} days at {{time}}';
+            weeks_one: 'every week';
+            weeks_other: 'every {{count}} weeks';
+            'weeks-at_one': 'every week at {{time}}';
+            'weeks-at_other': 'every {{count}} weeks at {{time}}';
+            'weeks-on_one': 'every week on {{day}}';
+            'weeks-on_other': 'every {{count}} weeks on {{day}}';
+            'weeks-on-at_one': 'every week on {{day}} at {{time}}';
+            'weeks-on-at_other': 'every {{count}} weeks on {{day}} at {{time}}';
+            day: {
+                sunday: 'sunday';
+                monday: 'monday';
+                tuesday: 'tuesday';
+                wednesday: 'wednesday';
+                thursday: 'thursday';
+                friday: 'friday';
+                saturday: 'saturday';
+            };
         };
     };
     'schedules.detail': {
@@ -14597,6 +14664,10 @@ export interface EnglishResources {
                 title: 'Extension backups';
                 intro: 'Extensions that keep data on their own storage are backed up with every scheduled backup. Changes apply to the next snapshot.';
             };
+            computers: {
+                title: 'Computers';
+                intro: 'Each socio’s own computer. Changes apply to the next failed start.';
+            };
         };
         limits: {
             scheduleMinIntervalMinutes: {
@@ -14793,6 +14864,11 @@ export interface EnglishResources {
                 label: 'Largest snapshot per extension';
                 unit: 'GiB';
                 help: 'The most one extension’s backup may hold: the data on its own storage. An extension over it isn’t backed up, and admins are told. Raise it for an extension that keeps more.';
+            };
+            computerStartFailuresAlert: {
+                label: 'Failed starts before admins hear';
+                unit: 'starts';
+                help: 'When one socio’s computer fails to start this many times in a row, on a schedule or by hand, every admin gets one notice with the cause. They hear again only after it has started once.';
             };
         };
         saved: '{{title}} saved';
@@ -15637,6 +15713,16 @@ export interface EnglishResources {
             name: 'Private';
             empty: 'No private datasets';
             error: 'Could not load your datasets.';
+        };
+        fresh: {
+            edited_day: 'Edited {{when, relativetime(range: day)}}';
+            edited_week: 'Edited {{when, relativetime(range: week; numeric: always)}}';
+            edited_month: 'Edited {{when, relativetime(range: month; numeric: always)}}';
+            edited_year: 'Edited {{when, relativetime(range: year; numeric: always)}}';
+            used_day: 'Used {{when, relativetime(range: day)}}';
+            used_week: 'Used {{when, relativetime(range: week)}}';
+            used_month: 'Used {{when, relativetime(range: month)}}';
+            used_months: 'Used {{when, relativetime(range: month; numeric: always)}}';
         };
     };
     'spaces.promote': {

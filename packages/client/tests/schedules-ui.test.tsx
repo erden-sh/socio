@@ -75,6 +75,7 @@ const schedule = (extra: Partial<ScheduleView> = {}): ScheduleView => ({
     prompt: 'Summarise.',
     kind: 'turn',
     cadence: 'every day at 09:00',
+    cadencePhrase: { kind: 'days', every: 1, at: { hour: 9, minute: 0 } },
     timezone: 'Europe/Paris',
     intervalSeconds: null,
     status: 'scheduled',
@@ -755,6 +756,42 @@ it('shows a schedule in full: its purpose, what it does, its goal and its runs, 
             ),
         'paused',
     );
+});
+
+it('shows cadences as written in en-US, byte for byte, and a cron or other text as stored', async () => {
+    schedules = [
+        schedule(),
+        schedule({
+            id: 'sc7',
+            cadence: 'every 2 weeks on friday at 17:00',
+            cadencePhrase: { kind: 'weeks', every: 2, weekday: 5, at: { hour: 17, minute: 0 } },
+        }),
+        schedule({ id: 'sc8', cadence: '0 9 * * 1-5', cadencePhrase: null }),
+        schedule({ id: 'sc9', cadence: 'A<b & *c_d*', cadencePhrase: null }),
+    ];
+    listedGoals = [
+        {
+            ...scheduleDetail().goal!,
+            cadence: 'every week on monday at 08:30',
+            cadencePhrase: { kind: 'weeks', every: 1, weekday: 1, at: { hour: 8, minute: 30 } },
+        },
+    ];
+    try {
+        await open('/schedules');
+        await until(() => !!host.querySelector('[data-schedule="sc9"]'), 'the schedules');
+        const runs = (id: string) => host.querySelector(`[data-schedule="${id}"] td:nth-child(3)`)!;
+        expect(runs('sc1').textContent).toBe('every day at 09:00 (Europe/Paris)');
+        expect(runs('sc7').textContent).toBe('every 2 weeks on friday at 17:00 (Europe/Paris)');
+        expect(runs('sc8').textContent).toBe('0 9 * * 1-5 (Europe/Paris)');
+        // Plain text in the page: React escapes it once, nothing else does.
+        expect(runs('sc9').textContent).toBe('A<b & *c_d* (Europe/Paris)');
+        expect(runs('sc9').innerHTML).toBe('A&lt;b &amp; *c_d* (Europe/Paris)');
+        expect(host.querySelector('[data-goal="G-0000beef"]')!.textContent).toContain(
+            'Dot · every week on monday at 08:30 · ',
+        );
+    } finally {
+        listedGoals = [];
+    }
 });
 
 it('lists a goal’s comments on the schedules page, and adds one (CB-135)', async () => {
