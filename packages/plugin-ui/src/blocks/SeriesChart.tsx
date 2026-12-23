@@ -250,7 +250,18 @@ export function SeriesChart(props: PointsProps | ModelProps) {
         w: Math.max(40, drawn - margin.left - margin.right),
         h: height - margin.top - margin.bottom,
     };
-    const sy = (v: number) => margin.top + inner.h - ((v - lo) / (hi - lo || 1)) * inner.h;
+    // The plain ratio, unless `hi - lo` overflows (data near ±Number.MAX_VALUE): then by halves,
+    // which would underflow small subnormals. Never nonfinite.
+    const span = hi - lo;
+    const halves = !Number.isFinite(span);
+    const halfSpan = hi / 2 - lo / 2 || 1;
+    const sy = (v: number) => {
+        const ratio = halves ? (v / 2 - lo / 2) / halfSpan : (v - lo) / (span || 1);
+        const y = margin.top + inner.h - ratio * inner.h;
+        return Number.isFinite(y) ? y : margin.top + inner.h;
+    };
+    // A stack's total past what a number holds: there is no scale to draw it on.
+    const tooLarge = extent.some((value) => !Number.isFinite(value));
     const band = inner.w / Math.max(1, count);
     const cx = (i: number) =>
         kind === 'bar'
@@ -619,6 +630,13 @@ export function SeriesChart(props: PointsProps | ModelProps) {
         const beside = at + 14 + tipWidth <= end ? at + 14 : at - 14 - tipWidth;
         return Math.max(start + 4, Math.min(end - tipWidth - 4, beside));
     };
+    if (tooLarge) {
+        return (
+            <div className="series-chart" ref={box} role="group" aria-label={props.label}>
+                {worded && <p className="series-chart-note">{t('charts:too-large')}</p>}
+            </div>
+        );
+    }
     if (block) {
         return (
             <div

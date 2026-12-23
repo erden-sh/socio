@@ -202,6 +202,11 @@ export interface PlatformConfig extends SearchWebConfig {
     /** `PLUGIN_BACKUP_MAX_GB`: the most one plugin's snapshot may hold (CB-458); 20 when unset. */
     pluginBackupMaxGb?: number;
     /**
+     * `COMPUTER_START_FAILURES_ALERT`: failed starts in a row of one socio's
+     * computer before every admin is told (CB-644); 3 when unset.
+     */
+    computerStartFailuresAlert?: number;
+    /**
      * `TURN_RECALL_TOKENS`: about how much recalled context a turn's note
      * carries (CB-173); 1,000 when unset.
      */
@@ -507,6 +512,16 @@ export function pluginBackupLimitsFromEnv(
     env: Record<string, string | undefined>,
 ): Partial<Record<Extract<LimitKey, 'pluginBackupMaxGb'>, number>> {
     return limitsFromEnv(env, ['pluginBackupMaxGb']);
+}
+
+/**
+ * Failed starts in a row before admins hear (CB-644) from the environment:
+ * `COMPUTER_START_FAILURES_ALERT`, in its Settings range; left out when unset.
+ */
+export function computerLimitsFromEnv(
+    env: Record<string, string | undefined>,
+): Partial<Record<Extract<LimitKey, 'computerStartFailuresAlert'>, number>> {
+    return limitsFromEnv(env, ['computerStartFailuresAlert']);
 }
 
 /** The limits of `keys` the environment set; a value out of range refuses to start. */

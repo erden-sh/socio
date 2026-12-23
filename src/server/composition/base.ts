@@ -1,3 +1,5 @@
+import { Context } from 'effect';
+
 /**
  * The layer graph's root tags: what the boot step hands the graph (the two
  * stores, the config, the runner, the modules and their context).
@@ -7,7 +9,7 @@
  * These are legacy tags: each names a class, not a slice. They go as the
  * features they hold move behind their contracts.
  */
-import { Context } from 'effect';
+import type { AppNoticeWords } from '@socio/shared/notifications';
 
 import type { ModuleContext, ServerModule } from '../modules/contract.js';
 import type { ModuleEffectRunner } from '../modules/lifecycle.js';
@@ -30,7 +32,7 @@ export class LegacyConfig extends Context.Service<LegacyConfig, PlatformConfig>(
 export class LegacyRunner extends Context.Service<LegacyRunner, LocalAgentRunner>()('socio/composition/Runner') {}
 
 /** A notice to every active admin or operator, from the app itself. */
-export type PlatformNotice = { trigger: string; title: string; message: string; path: string };
+export type PlatformNotice = { trigger: string; title: string; message: string; words?: AppNoticeWords; path: string };
 
 /**
  * The modules, the context their hooks get and the runner of their Effect

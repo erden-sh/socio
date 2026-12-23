@@ -121,6 +121,25 @@ async function fixture() {
             { id: 2, region: 'South', status: 'settled', net: 5, paid_on: `${month(-1, 2)}T09:00:00Z` },
         ],
     });
+    await data.write(socio, made.id, {
+        op: 'create_table',
+        input: {
+            table: 'listings',
+            columns: [
+                { name: 'id', type: 'INTEGER', primaryKey: true },
+                { name: 'categories', type: 'JSON' },
+            ],
+        },
+    });
+    await data.write(socio, made.id, {
+        op: 'insert',
+        table: 'listings',
+        rows: [
+            { id: 1, categories: '["sports", "outdoor"]' },
+            { id: 2, categories: '["outdoor"]' },
+            { id: 3, categories: '[]' },
+        ],
+    });
     const context = Context.get(edge.services, LegacyModuleContext);
     const turnFor = (userId: string) =>
         ({
@@ -185,6 +204,17 @@ it('validates and runs every dashboard and query example of the reference', asyn
     // The query spec example is a well-formed spec; run against the table, its fields exist.
     const spec = jsonBlocks(f.dataset).find((b) => b.groupBy && b.source)!;
     expect(parseSpec(spec).problems).toEqual([]);
+
+    // The grouping by element example counts a listing under each of its categories, top first.
+    const byElement = jsonBlocks(f.dataset).find(
+        (b) => (b.source as { table?: string } | undefined)?.table === 'listings',
+    )!;
+    const top = await f.call('preview_query', { spec: byElement });
+    expect(top.rows.map((r: Record<string, unknown>) => [r.categories, r.listings])).toEqual([
+        ['outdoor', 2],
+        ['sports', 1],
+        [null, 1],
+    ]);
 });
 
 it('reads the help docs as the turn’s person: a member never reads an admin-only article', async () => {

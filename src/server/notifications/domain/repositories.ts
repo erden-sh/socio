@@ -100,10 +100,12 @@ export interface InAppNoticeRepository {
         title: string;
         body: string;
         link: string;
+        /** `AppNoticeWords` as JSON (`words.ts`), written when shown; null to show `title` and `body`. */
+        words?: string | null;
         createdAt: number;
     }): Promise<void>;
-    /** The person's unseen ones made after `since`, oldest first, at most `limit`. */
-    unseen(userId: string, since: number, limit: number): Promise<InAppNotice[]>;
+    /** The person's unseen ones made after `since`, oldest first, at most `limit`, with their stored words. */
+    unseen(userId: string, since: number, limit: number): Promise<(InAppNotice & { words: string | null })[]>;
     markSeen(userId: string, ids: readonly string[], now: number): Promise<void>;
     removeBefore(before: number): Promise<void>;
 }

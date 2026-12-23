@@ -157,6 +157,7 @@
                 "packages/client/src/modules/onboarding/**",
                 "packages/client/src/modules/docs/**",
                 "packages/client/src/modules/help/**",
+                "packages/client/src/plugins/planner/**",
                 "packages/client/src/modules/*/module.ts",
                 "packages/client/src/modules/*/module.tsx",
                 "packages/client/src/shell/**",

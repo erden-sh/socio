@@ -191,8 +191,8 @@ describe('the issue page’s order', () => {
             expect(screen.indexOf(part), part).toBeLessThan(end);
         }
         // The issue's own files are its Attachments section (O-6), drawn in the map too.
-        expect(screen.slice(start, end)).toContain('<IssueAttachments key={section}');
-        expect(screen.split('<IssueAttachments ').length - 1).toBe(1);
+        expect(screen.slice(start, end)).toMatch(/<IssueAttachments\s+key=\{section\}/);
+        expect(screen.match(/<IssueAttachments\s/g)).toHaveLength(1);
         expect(screen.slice(0, start)).not.toContain('<Files');
     });
 

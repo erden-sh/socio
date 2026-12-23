@@ -26,6 +26,7 @@ import { createViewPages } from '../../src/sync/view-pages';
 import { createViewReader } from '../../src/sync/view-reader';
 import { createLiveViewSource, type TableRef, ViewSourceError } from '../../src/sync/view-source';
 import { createNodeSqliteDriver } from '../helpers/node-sqlite-driver';
+import { en } from '../helpers/words';
 import { CACHE_KEY } from '../sync/helpers';
 
 // The dataset views' contract test (CB-469 step 8): the live source and the
@@ -375,7 +376,7 @@ describe.skipIf(seeded === undefined)('dataset views against a local server', ()
         );
         expect(refused).toBeInstanceOf(ViewSourceError);
         expect(refused).toMatchObject({ kind: 'cursor-stale', code: 'dataspace.cursor_invalid', status: 400 });
-        expect(readErrorCopy(refused as ViewSourceError)).toBe(
+        expect(en(readErrorCopy(refused as ViewSourceError))).toBe(
             'This view changed while you scrolled. Pull to read it again.',
         );
     });
