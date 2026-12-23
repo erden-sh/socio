@@ -1,7 +1,8 @@
-import { useIsFocused, useNavigation } from '@react-navigation/native';
+import { useIsFocused, useNavigation, useRoute } from '@react-navigation/native';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 
 import { useWorkspaceScope } from '../live';
+import { ownRoute, type PageNavigation } from '../navigation/own-route';
 
 // Screens that go once the person leaves the room they show (the scope's
 // `roomLeaves`, room-leaves.ts): each notes the room's leave generation as it
@@ -23,19 +24,21 @@ export function useLeftWhileShown(roomId: string): boolean {
 }
 
 /**
- * A chat's page: pops itself once the person left its room, whatever shows
- * over it (the room's sheets close themselves). The Chat screen calls it, not
- * its Room: the leave's delete takes the room out of the chat list, which
- * unmounts the Room, while the screen stays.
+ * A chat's page: takes itself out of its stack once the person left its room,
+ * whatever shows over it (the room's sheets close themselves), and only itself:
+ * a chat opened over it while the leave was out stays (socio-155). The Chat
+ * screen calls it, not its Room: the leave's delete takes the room out of the
+ * chat list, which unmounts the Room, while the screen stays.
  */
 export function useLeaveClosesChat(roomId: string): void {
-    const navigation = useNavigation();
+    const navigation = useNavigation() as unknown as PageNavigation;
+    const { key } = useRoute();
     const left = useLeftWhileShown(roomId);
     useEffect(() => {
-        if (left && navigation.canGoBack()) {
-            navigation.goBack();
+        if (left) {
+            ownRoute(navigation, key).close();
         }
-    }, [left, navigation]);
+    }, [left, navigation, key]);
 }
 
 /** A room's sheet: closes once the person left the room, as soon as it is on top again (its own sheets gone). */
