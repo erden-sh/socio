@@ -207,6 +207,38 @@ describe('the cold start', () => {
     });
 });
 
+describe('before the cold start’s first read', () => {
+    it('covers until it is known whether a lock applies, then locks', async () => {
+        const { lock, store, holdReads } = fakes({ required: ['Acme'] });
+        const free = holdReads();
+        const started = lock.start(store);
+        expect(lock.get()).toEqual({ kind: 'covered' });
+        free();
+        await started;
+        expect(lock.get()).toMatchObject({ kind: 'locked', episode: 1 });
+    });
+
+    it('covers until it is known that none applies, then opens', async () => {
+        const { lock, store, holdReads } = fakes();
+        const free = holdReads();
+        const started = lock.start(store);
+        expect(lock.get()).toEqual({ kind: 'covered' });
+        free();
+        await started;
+        expect(lock.get()).toEqual({ kind: 'open' });
+    });
+
+    it('a registry that can’t be read fails the start, leaving the launch’s failure screen in view', async () => {
+        const { lock, store } = fakes({ required: ['Acme'] });
+        const broken = { ...store, appLockRequired: () => Promise.reject(new Error('registry closed')) };
+        await expect(lock.start(broken)).rejects.toThrow('registry closed');
+        expect(lock.get()).toEqual({ kind: 'open' });
+        // Try again starts it once more.
+        await lock.start(store);
+        expect(lock.get()).toMatchObject({ kind: 'locked' });
+    });
+});
+
 describe('a return to the foreground', () => {
     it('covers the app as it goes to the background, for the app switcher’s picture', async () => {
         const { lock, store, answers, move } = fakes({ required: ['Acme'] });
@@ -271,7 +303,7 @@ describe('a return to the foreground', () => {
         expect(prompts).toHaveLength(1);
     });
 
-    it('does nothing with the lock off, and never covers', async () => {
+    it('with the lock off, never covers going away, and opens after a long return’s read', async () => {
         const { lock, store, move } = fakes();
         await lock.start(store);
         await move('background');
@@ -347,6 +379,52 @@ describe('reads that overlap, and refreshes', () => {
         await move('background');
         await move('active', 5_000);
         expect(lock.get()).toMatchObject({ kind: 'locked', episode: 2 });
+    });
+
+    it('a long return covers at once when a policy answer turned the lock on while away', async () => {
+        const { lock, store, rows, move, holdReads } = fakes();
+        await lock.start(store);
+        expect(lock.get()).toEqual({ kind: 'open' });
+        await move('background');
+        expect(lock.get()).toEqual({ kind: 'open' });
+        // The policy arrives while away, its refresh still reading.
+        const free = holdReads();
+        rows.push({ id: 'w9', origin: 'https://acme.example.com', name: 'Acme' });
+        const refreshed = lock.refresh();
+        await move('active', APP_LOCK_AFTER_MS + 1);
+        expect(lock.get()).toEqual({ kind: 'covered' });
+        free();
+        await refreshed;
+        await settle();
+        expect(lock.get()).toMatchObject({ kind: 'locked' });
+    });
+
+    it('a long return covers at once when a passcode set while away makes the person’s choice count', async () => {
+        const { lock, store, setMethod, move, holdReads } = fakes({ chosen: true, method: 'none' });
+        await lock.start(store);
+        expect(lock.get()).toEqual({ kind: 'open' });
+        await move('background');
+        setMethod('passcode');
+        const free = holdReads();
+        await move('active', APP_LOCK_AFTER_MS + 1);
+        expect(lock.get()).toEqual({ kind: 'covered' });
+        free();
+        await settle();
+        await settle();
+        expect(lock.get()).toMatchObject({ kind: 'locked' });
+    });
+
+    it('a long return with the lock still off covers until its read, then opens', async () => {
+        const { lock, store, move, holdReads } = fakes();
+        await lock.start(store);
+        await move('background');
+        const free = holdReads();
+        await move('active', APP_LOCK_AFTER_MS + 1);
+        expect(lock.get()).toEqual({ kind: 'covered' });
+        free();
+        await settle();
+        await settle();
+        expect(lock.get()).toEqual({ kind: 'open' });
     });
 
     it('a refresh never opens a lock: only an unlock does', async () => {

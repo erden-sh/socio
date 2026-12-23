@@ -1473,7 +1473,11 @@ sign-in): it signs nothing out. The rules are `src/shell/app-lock.ts` under Node
   A cold start or a long return makes a relock due that only a read queued after it decides, so an
   overlapping refresh (a policy change, a root state change) can't drop it. No read opens a lock (only
   an unlock does) or takes the background cover away (only a short return does, and not while a relock
-  is still due: two returns in a row keep the cover until the long one's read decides). Every return to the
+  is still due: two returns in a row keep the cover until the long one's read decides). A cold start and
+  every long return put the cover up at once, whatever the state (the lock may have come on while away:
+  a policy answer, a passcode that makes the person's choice count), and the fresh read locks or opens;
+  a cold start whose registry can't be read fails the launch instead, whose screen shows nothing of a
+  workspace. Every return to the
   foreground reads the phone's capabilities again, short trips included, keeping the cover and any
   prompt in flight. A capability read that fails is `'unknown'`, never `'none'`: the lock stays on,
   Unlock tries again (and reads again after a failure), and Settings' row is fixed with a note.

@@ -35,6 +35,9 @@ import { workspaceTitle } from './session';
 //   takes the background cover away (only an unlock, and a short return with no
 //   relock due, do). Otherwise the app opens without an unlock only when a fresh
 //   read says the lock is off (nothing requires it, or nothing to unlock with).
+//   A cold start and every long return put the cover up at once, whatever the
+//   state, and the fresh read then locks or opens: nothing shows before it is
+//   known that no lock applies.
 //   Every return to the foreground reads the phone's capabilities again.
 //
 // No React Native: tests/shell runs it under Node with a fake prompt and AppState;
@@ -380,6 +383,11 @@ export function createAppLock(deps: AppLockDeps): AppLock {
             // A clock set back counts as a long trip.
             if (away < 0 || away > APP_LOCK_AFTER_MS) {
                 relockNow();
+                // At once, whatever the state was: the lock may have come on while away (a policy
+                // answer, a passcode set for the person's choice). The fresh read locks or opens it.
+                if (state.kind === 'open') {
+                    set({ kind: 'covered' });
+                }
             } else if (state.kind === 'covered' && relockAfter === null) {
                 // A short trip (a picker, a share sheet): the cover goes, with no prompt. Not while an
                 // earlier long trip's relock waits on its read: the cover stays until that read decides.
@@ -409,7 +417,22 @@ export function createAppLock(deps: AppLockDeps): AppLock {
             store = next;
             unsubscribe ??= deps.appState.subscribe(follow);
             relockNow();
-            decide(await read());
+            // Covered until the first read says whether a lock applies.
+            if (state.kind === 'open') {
+                set({ kind: 'covered' });
+            }
+            let settled: number;
+            try {
+                settled = await read();
+            } catch (error) {
+                // The registry couldn't be read, so the launch fails (device-store.ts) and no workspace
+                // opens: its failure screen, with Try again, must not be hidden. Try again starts here again.
+                if (state.kind === 'covered') {
+                    set({ kind: 'open' });
+                }
+                throw error;
+            }
+            decide(settled);
         },
         refresh: () => readThenDecide(),
         appeared: (prompt) => {
