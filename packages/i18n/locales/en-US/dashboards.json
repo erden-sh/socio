@@ -173,7 +173,7 @@
     "card": {
         "making": "Making a dashboard…",
         "changing": "Changing a dashboard…",
-        "draft": "Draft only you see, until you publish it",
+        "draft": "Draft only you see",
         "published": "Published",
         "open": "Open",
         "open-label": "Open {{title}}",

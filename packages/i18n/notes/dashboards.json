@@ -147,7 +147,7 @@
     "problems.unknown": "Problem line for a problem this version has no translation for. {{message}} is the server’s own English, shown as is. A dashboard’s definition.",
     "card.making": "In a chat, while a socio (AI teammate) is making a new dashboard for the person.",
     "card.changing": "In a chat, while a socio (AI teammate) is changing a draft dashboard.",
-    "card.draft": "On a dashboard's card in a chat: the socio made a draft, which only the person sees until they publish it.",
+    "card.draft": "On a dashboard's card in a chat, under its title: the socio (AI teammate) made a draft, which only the person sees until they publish it. Keep it short.",
     "card.published": "On a dashboard's card in a chat: the dashboard is published (others with access see it).",
     "card.open": "Link on a dashboard's card in a chat: opens the dashboard.",
     "card.open-label": "Accessible name of the Open link; {{title}} is the dashboard's title.",

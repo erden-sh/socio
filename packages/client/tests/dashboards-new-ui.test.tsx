@@ -254,7 +254,7 @@ it('shows a saved draft as a card with its title, status and Open', async () => 
     await until(() => !!$('[data-slot="dashboard-tool-card"]'), 'the card');
     const card = $('[data-slot="dashboard-tool-card"]')!;
     expect(card.textContent).toContain('Sales by month');
-    expect(card.textContent).toContain('Draft only you see, until you publish it');
+    expect(card.textContent).toContain('Draft only you see');
     const open = card.querySelector('a')!;
     expect(open.textContent).toBe('Open');
     expect(open.getAttribute('href')).toBe('/dashboards/db9');
