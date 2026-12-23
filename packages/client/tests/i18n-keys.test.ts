@@ -8,9 +8,10 @@ import { useTranslation } from '@socio/i18n/react';
 import ROUTES from '@socio/i18n/route-namespaces.json';
 
 // Every `t('ns:key')` the client writes names an en-US key, and the typed
-// keys (src/i18n/i18next.d.ts, over packages/i18n/src/resources.gen.ts) cover
-// every en-US namespace, so tsc checks
-// each call's key and variables (docs/I18N.md).
+// keys (src/i18n/i18next.d.ts, over packages/i18n/src/resources.gen.ts, which
+// scripts/i18n-types.mjs generates from every en-US namespace before tsc runs;
+// tests/i18n-types.test.ts) let tsc check each call's key and variables
+// (docs/I18N.md).
 const client = join(import.meta.dirname, '..');
 const locales = join(client, '../i18n/locales/en-US');
 
@@ -52,11 +53,7 @@ it('names only en-US keys in t() calls', () => {
     expect(unknown).toEqual([]);
 });
 
-it('types every en-US namespace', () => {
-    const generated = readFileSync(join(client, '../i18n/src/resources.gen.ts'), 'utf8');
-    for (const ns of english.keys()) {
-        expect(generated, ns).toMatch(new RegExp(`^    '?${ns.replace('.', '\\.')}'?: \\{$`, 'm'));
-    }
+it('types t() with the generated en-US resources', () => {
     expect(readFileSync(join(client, 'src/i18n/i18next.d.ts'), 'utf8')).toContain('resources: EnglishResources;');
 });
 

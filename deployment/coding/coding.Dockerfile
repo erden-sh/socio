@@ -177,8 +177,12 @@ COPY packages/shared ./packages/shared
 COPY packages/foundation ./packages/foundation
 COPY packages/data ./packages/data
 COPY packages/i18n ./packages/i18n
+# @socio/i18n's typed keys (src/resources.gen.ts) are generated from the en-US
+# dictionaries, never committed: write them before its tsc declares them for the server's.
+COPY scripts/i18n-types.mjs ./scripts/i18n-types.mjs
 RUN --mount=type=cache,target=/app/.tsbuildinfo \
-    pnpm exec tsc -p packages/shared/tsconfig.json \
+    node scripts/i18n-types.mjs \
+ && pnpm exec tsc -p packages/shared/tsconfig.json \
  && pnpm exec tsc -p packages/foundation/tsconfig.build.json \
  && pnpm exec tsc -p packages/data/tsconfig.build.json \
  && pnpm exec tsc -p packages/i18n/tsconfig.build.json \
