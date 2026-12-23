@@ -5,7 +5,12 @@ import { z, ZodError } from 'zod';
 import type { AgentActor } from '@socio/foundation/agents/actor';
 import { PageError } from '@socio/foundation/pages/page-error';
 import type { AgentScope } from '@socio/shared/agents/scopes';
-import { DASHBOARD_DOCS_PATH, DATA_DOCS_PATH, withCompactHelp } from '@socio/shared/dashboards/agent-docs';
+import {
+    DATA_DOCS_PATH,
+    DATA_SHORT_DOCS_PATH,
+    readAgentDocs,
+    withCompactHelp,
+} from '@socio/shared/dashboards/agent-docs';
 import { DASHBOARD_AGENT_CODES } from '@socio/shared/dashboards/api';
 import { paramValues } from '@socio/shared/dashboards/params';
 import {
@@ -26,7 +31,6 @@ import {
 import { freshnessLabel, PAGE_SEARCH_MAX_LIMIT, PAGE_SEARCH_MAX_OFFSET } from '@socio/shared/pages/page-search';
 import { markdownSnippet } from '@socio/shared/pages/text-snippet';
 import { isAdmin } from '@socio/shared/roles';
-import { compactMarkdownTables } from '@socio/shared/text/markdown-tables';
 import { simpleHtmlToMarkdown } from '@socio/shared/text/simple-html';
 import type { User } from '@socio/shared/types';
 
@@ -99,8 +103,8 @@ const DATA_INSTRUCTIONS =
     'Data and dashboards: list_data_sources, then describe_source, then preview_query to try a query spec; validate_dashboard or preview_dashboard to try a dashboard definition (schema 1: at most 40 blocks, 10 sources, 10 parameters, 256 KB) before create_dashboard. Everything you make is a draft only the person sees until they publish it or save it for everyone: never publish or share it for them, and tell them where to find it. Change a draft with update_dashboard at the baseVersion you read, with a whole definition or a JSON Patch; on a conflict, read it again. You read only what the person reads.';
 /** Where the data reference is read, for a grant that may read help. */
 const DATA_DOCS_NOTE = ` The full reference is the help article ${DATA_DOCS_PATH} (read_docs).`;
-/** With `agent-docs-compact` on for the person: the short reference first, the long one for the rest. */
-const DATA_DOCS_NOTE_COMPACT = ` The short reference, a complete example first, is the help article ${DASHBOARD_DOCS_PATH} (read_docs); ${DATA_DOCS_PATH} has the rest (views, parameters, checks, patches).`;
+/** With `agent-docs-compact` on for the person: the short reference first, the long one's sections for the rest. */
+const DATA_DOCS_NOTE_COMPACT = ` The short reference, worked examples first, is the help article ${DATA_SHORT_DOCS_PATH} (read_docs); it names the sections of ${DATA_DOCS_PATH} to read for details, one read each (${DATA_DOCS_PATH}/<section>).`;
 
 const issue = issueRef.describe('The item, as CB-12 (or 12).');
 /** Above this many choices, a component is a ref pattern, not an enum (CB-442). */
@@ -269,8 +273,9 @@ export function agentMcpServer({
     viewsOn?: boolean;
     /**
      * Whether `agent-docs-compact` is on for the person: the instructions
-     * and problems' help name the short reference, and `read_docs` serves
-     * articles without their tables' padding.
+     * and problems' help name the short reference, `read_docs` serves
+     * articles without their tables' padding, and `/docs/data-for-agents`
+     * answers with its short reference. Sections of it are one read either way.
      */
     compactDocs?: boolean;
     /**
@@ -382,19 +387,7 @@ export function agentMcpServer({
                 },
                 annotations: READ,
             },
-            ({ path }) => {
-                const markdown = docs.markdown(path, person.role);
-                return markdown === null
-                    ? {
-                          outcome: 'not_found',
-                          message: 'Documentation article not found.',
-                      }
-                    : {
-                          outcome: 'found',
-                          path,
-                          markdown: compactDocs ? compactMarkdownTables(markdown) : markdown,
-                      };
-            },
+            ({ path }) => readAgentDocs(path, (url) => docs.markdown(url, person.role), compactDocs),
         );
         tool(
             'search_docs',

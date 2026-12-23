@@ -29,6 +29,10 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### New
+
+- **A short data reference for socios on small models:** a socio whose model has a context window of 64k tokens or less now reads Data and dashboards for agents in short (`/docs/data-for-agents-short`, under 6,000 characters: worked examples first for looking at data, making and changing a dashboard and making a view, then the rules and the codes), and reads any detail of the long article in one call by section name (`read_docs /docs/data-for-agents/query-spec`, `…/codes`, `…/examples/monthly-chart`). `agent-docs-compact` now gives the short reference on any window, for a small model that declares a big one (socio-135, docs/SETUP.md "Feature flags")
+
 ## v0.73.0 (2026-12-23)
 
 Ask a socio now sits beside the page you are working on, and keyboard users get a Skip to content link and their place back after Search. Admins can also set a plugin's own secrets from the server's shell.

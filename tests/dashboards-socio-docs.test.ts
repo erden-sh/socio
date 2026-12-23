@@ -53,7 +53,12 @@ const month = (offset: number, day: number) => {
     return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + offset, day)).toISOString().slice(0, 10);
 };
 
-async function fixture() {
+/**
+ * A model of `contextWindow` tokens (`MODEL_CONTEXT_WINDOW`): large by
+ * default, so a socio reads the full article; at 64k or less it reads the
+ * short reference first (`data-docs-short.test.ts`).
+ */
+async function fixture({ contextWindow = 131_072 }: { contextWindow?: number } = {}) {
     const dir = mkdtempSync(join(tmpdir(), 'cb-socio-docs-'));
     cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
     const { store, workspace, platform, edge, config, dispose } = await makeTestRuntime({
@@ -61,6 +66,7 @@ async function fixture() {
             apiKey: 'fixture',
             model: 'custom-model',
             baseUrl: 'https://unused.invalid/v1',
+            contextWindow,
             sessionSecret: 'secret-0123456789abcdef-sociodocs',
             data: { userDataDir: dir },
             deploymentKind: 'internal',
@@ -308,6 +314,42 @@ it('builds the dashboard of a request from the article’s example, and the pers
         [out.create.dashboard.id, 'Listing changes', 'draft'],
     ]);
     expect((await f.dashboards.list('bob')).dashboards).toEqual([]);
+});
+
+it('sends a socio on a small window to the short reference, then a section of the long one', async () => {
+    const f = await fixture({ contextWindow: 32_768 });
+    const network = vi
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(toolCall('read_docs', { path: PATH }, 'docs'))
+        .mockResolvedValueOnce(toolCall('read_docs', { path: `${PATH}/examples/monthly-chart` }, 'section'))
+        .mockResolvedValueOnce(completion({ role: 'assistant', content: 'I read the format.' }));
+    const agent = new DotAgent(f.store, f.workspace, f.config, f.dot.id, false, undefined, {
+        extensions: f.platform.dotExtensions,
+    });
+    const input: RunAgentInput = {
+        threadId: 'thread',
+        runId: 'run-small',
+        state: {},
+        context: [],
+        messages: [{ id: 'user', role: 'user', content: 'Make me a dashboard over Listings.' }],
+        tools: [],
+        forwardedProps: {},
+    };
+    const events = await lastValueFrom(agent.run(input).pipe(toArray()));
+    expect(events.map((e) => e.type)).not.toContain(EventType.RUN_ERROR);
+    expect(network).toHaveBeenCalledTimes(3);
+    const out = Object.fromEntries(
+        events
+            .filter((e) => e.type === EventType.TOOL_CALL_RESULT)
+            .map((e) => {
+                const r = e as unknown as { toolCallId: string; content: string };
+                return [r.toolCallId, JSON.parse(r.content)];
+            }),
+    );
+    expect(out.docs).toMatchObject({ outcome: 'found', path: '/docs/data-for-agents-short' });
+    expect(out.docs.markdown).toContain('## Sections');
+    expect(out.section).toMatchObject({ outcome: 'found', section: 'examples/monthly-chart' });
+    expect(out.section.markdown).toContain('"title": "Listing changes"');
 });
 
 it('says what was expected at the path of each common shape mistake, and where to read the format', async () => {
