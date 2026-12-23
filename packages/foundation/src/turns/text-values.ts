@@ -2,7 +2,7 @@
  * Values a model sent as text, read as the type a tool's schema wants, only
  * where the reading leaves no doubt: a JSON number literal for a number
  * (plain digits for an integer), and whole JSON of an array or object for
- * one (`tool-input-repair.ts`).
+ * one (`tool-input-repair.ts`, `text-tool-calls.ts`).
  */
 
 /** The longest number text read as a number. */
@@ -49,4 +49,41 @@ export function structuredFromText(
         return Array.isArray(value) ? value : undefined;
     }
     return isObject(value) ? value : undefined;
+}
+
+/**
+ * A parameter a model wrote as text (a `<parameter=…>` of a tool call it
+ * wrote out), as the value its schema node wants: the text itself unless
+ * the node names only non-string types (with `null`), then the one number,
+ * integer, boolean, array or object the text reads as; the text when it
+ * reads as none or more than one, or the node is anything else.
+ */
+export function valueFromText(text: string, node: unknown): unknown {
+    if (!isObject(node) || 'anyOf' in node || 'oneOf' in node || 'allOf' in node || '$ref' in node) {
+        return text;
+    }
+    const types = (typeof node.type === 'string' ? [node.type] : Array.isArray(node.type) ? node.type : []).filter(
+        (type) => type !== 'null',
+    );
+    if (!types.length || types.includes('string')) {
+        return text;
+    }
+    const readings: unknown[] = [];
+    const trimmed = text.trim();
+    for (const type of types) {
+        const value =
+            type === 'number' || type === 'integer'
+                ? numberFromText(trimmed, type === 'integer')
+                : type === 'boolean'
+                  ? trimmed === 'true' || trimmed === 'false'
+                      ? trimmed === 'true'
+                      : undefined
+                  : type === 'array' || type === 'object'
+                    ? structuredFromText(trimmed, type)
+                    : undefined;
+        if (value !== undefined && !readings.some((other) => Object.is(other, value))) {
+            readings.push(value);
+        }
+    }
+    return readings.length === 1 ? readings[0] : text;
 }

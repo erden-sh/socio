@@ -4,6 +4,9 @@ import { lastValueFrom, toArray } from 'rxjs';
 import { afterEach, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
+import { textToolCalls } from '@socio/foundation/turns/text-tool-calls';
+import { valueFromText } from '@socio/foundation/turns/text-values';
+
 import { checkToolInput, toolInputRepair } from '../src/server/turns/tool-input-repair.js';
 
 import { completion, completionStream } from './fixtures/model-stream.js';
@@ -107,6 +110,13 @@ const body = (fetch: { mock: { calls: unknown[][] } }, request: number) =>
 
 const toolResults = (request: ReturnType<typeof body>) =>
     Object.fromEntries(request.messages.filter((m) => m.role === 'tool').map((m) => [m.tool_call_id, m.content]));
+
+/** The text the person saw, from the run's events. */
+const shownText = (events: Array<{ type: string; delta?: unknown }>) =>
+    events
+        .filter((event) => event.type === 'TEXT_MESSAGE_CONTENT' || event.type === 'TEXT_MESSAGE_CHUNK')
+        .map((event) => (typeof event.delta === 'string' ? event.delta : ''))
+        .join('');
 
 it('sends optional fields as optional only with tool-call-recovery; the strict form lists every field as required', async () => {
     for (const recovery of [false, true]) {
@@ -244,6 +254,133 @@ it('leaves inputs and errors as they were without tool-call-recovery', async () 
     await f.run();
     expect(f.ran).toEqual([]);
     expect(toolResults(body(fetch, 1)).c1).toContain('Input validation failed for tool query_rows');
+});
+
+const xmlBlock = [
+    '<tool_call>',
+    '<function=look_up>',
+    '<parameter=ref>',
+    'call_1',
+    '</parameter>',
+    '<parameter=offset>',
+    '3208',
+    '</parameter>',
+    '</function>',
+    '</tool_call>',
+].join('\n');
+
+it('reads complete tool_call blocks of known tools, in both forms, and leaves the rest as text', () => {
+    const tools = [
+        { name: 'look_up', inputSchema: z.toJSONSchema(lookup) },
+        { name: 'query_rows', inputSchema: z.toJSONSchema(query) },
+    ];
+    expect(textToolCalls(`Let me check.\n\n${xmlBlock}`, tools)).toEqual({
+        calls: [{ name: 'look_up', input: { ref: 'call_1', offset: 3208 } }],
+        text: 'Let me check.\n\n',
+    });
+    const json = '<tool_call>{"name": "query_rows", "arguments": {"dataset": "sales", "sql": "SELECT 1"}}</tool_call>';
+    expect(textToolCalls(`${json} and ${json}`, tools).calls).toHaveLength(2);
+    // Arguments as a JSON string are read too.
+    expect(
+        textToolCalls('<tool_call>{"name": "look_up", "arguments": "{\\"ref\\": \\"x\\"}"}</tool_call>', tools).calls,
+    ).toEqual([{ name: 'look_up', input: { ref: 'x' } }]);
+    for (const text of [
+        // Cut off.
+        xmlBlock.slice(0, -3),
+        // A tool the round doesn't have.
+        xmlBlock.replace('look_up', 'drop_table'),
+        // Text inside the function that is no parameter.
+        xmlBlock.replace('</function>', 'and more\n</function>'),
+        // The same parameter twice.
+        xmlBlock.replace('<parameter=offset>', '<parameter=ref>'),
+        // JSON with other keys, or not JSON.
+        '<tool_call>{"name": "look_up", "arguments": {}, "extra": 1}</tool_call>',
+        '<tool_call>{"name": "look_up", "arguments": {</tool_call>',
+    ]) {
+        expect(textToolCalls(text, tools)).toEqual({ calls: [], text });
+    }
+});
+
+it('reads a written parameter as its schema wants it, only without doubt', () => {
+    expect(valueFromText('42', { type: 'integer' })).toBe(42);
+    expect(valueFromText('4.5', { type: 'integer' })).toBe('4.5');
+    expect(valueFromText('true', { type: 'boolean' })).toBe(true);
+    expect(valueFromText('[1, 2]', { type: ['array', 'null'] })).toEqual([1, 2]);
+    expect(valueFromText('{"a": 1}', { type: 'object' })).toEqual({ a: 1 });
+    expect(valueFromText('42', { type: 'string' })).toBe('42');
+    expect(valueFromText('42', { type: ['string', 'number'] })).toBe('42');
+    expect(valueFromText('42', { anyOf: [{ type: 'number' }, { type: 'string' }] })).toBe('42');
+    expect(valueFromText('42', undefined)).toBe('42');
+});
+
+it('turns a tool call written as text into a real call, and the turn goes on (tool-call-recovery)', async () => {
+    const f = fixture(true);
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const fetch = vi
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(
+            completionStream(
+                [
+                    { role: 'assistant', content: 'Let me look.\n\n<tool' },
+                    { content: xmlBlock.slice(5, 40) },
+                    { content: xmlBlock.slice(40) },
+                ],
+                'stop',
+            ),
+        )
+        .mockResolvedValueOnce(completion({ role: 'assistant', content: 'Found it.' }));
+    const events = await f.run();
+    expect(f.ran).toEqual([{ tool: 'look_up', args: { ref: 'call_1', offset: 3208 } }]);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    const next = body(fetch, 1);
+    const asked = next.messages.find((m) => m.role === 'assistant' && m.tool_calls?.length);
+    expect(asked?.tool_calls).toEqual([
+        expect.objectContaining({ function: { name: 'look_up', arguments: '{"ref":"call_1","offset":3208}' } }),
+    ]);
+    expect(shownText(events as never)).toBe('Let me look.\n\nFound it.');
+    expect(errors.mock.calls.flat().join('\n')).toMatch(
+        /Model tool call look_up \(call_text_\w+_1\): written as text; recovered as a tool call/,
+    );
+});
+
+it('keeps tool calls written as text as text without tool-call-recovery, or when they don’t read', async () => {
+    for (const [recovery, text] of [
+        [false, `Let me look.\n\n${xmlBlock}`],
+        [true, `Let me look.\n\n${xmlBlock.replace('look_up', 'drop_table')}`],
+        [true, `Let me look.\n\n${xmlBlock.slice(0, -4)}`],
+    ] as const) {
+        const f = fixture(recovery);
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        const fetch = vi
+            .spyOn(globalThis, 'fetch')
+            .mockResolvedValueOnce(completion({ role: 'assistant', content: text }, 'stop'));
+        const events = await f.run();
+        expect(f.ran).toEqual([]);
+        expect(fetch).toHaveBeenCalledTimes(1);
+        expect(shownText(events as never)).toBe(text);
+        vi.restoreAllMocks();
+    }
+});
+
+it('leaves the text alone when the round made a real call', async () => {
+    const f = fixture(true);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const fetch = vi
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(
+            completionStream(
+                [
+                    { role: 'assistant', content: `Both.\n${xmlBlock}` },
+                    { tool_calls: [call(0, 'c1', 'look_up', { ref: 'call_2' })] },
+                ],
+                'tool_calls',
+            ),
+        )
+        .mockResolvedValueOnce(completion({ role: 'assistant', content: 'Done.' }));
+    const events = await f.run();
+    expect(f.ran).toEqual([{ tool: 'look_up', args: { ref: 'call_2' } }]);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(shownText(events as never)).toBe(`Both.\n${xmlBlock}Done.`);
 });
 
 it('keeps the middleware’s old behavior when called without options', async () => {
