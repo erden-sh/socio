@@ -208,6 +208,21 @@ export const FLAGS = [
             'update_view',
         ],
     },
+    {
+        // A socio on a small context window read the long data
+        // reference a page at a time and lost the thread. On: the data tools,
+        // their problems' help and the capabilities point to the short
+        // /docs/dashboards-for-agents, and read_docs serves articles with
+        // their tables' padding taken out. Connected agents follow it too.
+        key: 'agent-docs-compact',
+        title: 'Short dashboard reference for socios',
+        description:
+            'Socios and connected agents making dashboards read a short reference that fits a small model at once, and help articles reach them without the padding of their tables.',
+        stage: 'early-access',
+        default: false,
+        owner: 'server',
+        removeBy: '2027-03-01',
+    },
 ] as const satisfies readonly FlagDefinition[];
 
 export type FlagKey = (typeof FLAGS)[number]['key'];

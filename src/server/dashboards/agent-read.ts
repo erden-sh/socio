@@ -11,6 +11,7 @@
  */
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import { errorParamsOf } from '@socio/foundation/http/error-body';
+import { FORMAT_HELP } from '@socio/shared/dashboards/agent-docs';
 import {
     DASHBOARD_AGENT_CODES,
     type BlockAnswer,
@@ -194,10 +195,6 @@ function blockSummary(answer: BlockAnswer) {
         ...unsettledOf(result.rows, sample.length),
     };
 }
-
-/** Said once with any list of problems: where the format is written down. */
-export const FORMAT_HELP =
-    'Read the format reference with read_docs /docs/data-for-agents (the query spec, the dashboard definition and a worked example), then fix each problem at its path.';
 
 /**
  * Every answer as it leaves: marked as untrusted data, and a list of
