@@ -18,6 +18,8 @@ export function useApprovalText() {
     const { t, i18n } = useTranslation(['approvals.requests', 'schedules.cadence']);
     const worded = useInlinedOrOnDemand(['approvals.requests', 'schedules.cadence']);
     const translate = t as unknown as ApprovalWordsT;
-    return (view: Pick<ApprovalView, 'summary' | 'details' | 'words'>) =>
-        worded ? approvalText(view, translate, i18n.language) : { summary: view.summary, details: [...view.details] };
+    return (view: Pick<ApprovalView, 'summary' | 'words'> & Partial<Pick<ApprovalView, 'details'>>) =>
+        worded
+            ? approvalText(view, translate, i18n.language)
+            : { summary: view.summary, details: [...(view.details ?? [])] };
 }

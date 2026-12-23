@@ -28,12 +28,13 @@ function useAgo() {
 /**
  * A Dot's home page, Now (CB-89): what it asked the signed-in person and
  * is waiting for their decision. Only theirs (`/api/approvals` is). Its
- * words load on demand (approvals.card, and approvals.requests for what a
- * request says), with its data: nothing until both.
+ * words load on demand (approvals.card), with its data: nothing until both.
+ * What a request says (approvals.requests) loads on its own, its stored
+ * text shown until then, so it never holds the panel back.
  */
 export function DotApprovals({ dot }: { dot: Dot }) {
     const { data, failed } = useDotPanelData<ApprovalsState>('/approvals', 'approvals');
-    const worded = useInlinedOrOnDemand(['approvals.card', 'approvals.requests', 'schedules.cadence']);
+    const worded = useInlinedOrOnDemand(['approvals.card']);
     const requestText = useApprovalText();
     const { t } = useTranslation(['approvals.card']);
     const ago = useAgo();

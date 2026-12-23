@@ -52,7 +52,7 @@ function approvalNotice(
             causeId: view.id,
             // The request's one line, written for the person who decides it,
             // in their language when it has words (else as stored).
-            message: (t) => approvalSummary(view, t),
+            message: view.words ? (t) => approvalSummary(view, t) : view.summary,
             path: approvalPath(view.id),
             ...(dot ? { icon: dotAvatarPath(dot) } : {}),
             tag: `${APPROVAL_PUSH_TAG}${view.id}`,

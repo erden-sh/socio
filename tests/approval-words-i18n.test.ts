@@ -248,6 +248,8 @@ describe('the words of a request', () => {
         const old = { summary: 'Schedule “Old”, every day', details: ['Old line.'] };
         expect(approvalText(old, t, 'es-419')).toEqual(old);
         expect(approvalText({ ...old, words: null }, t, 'es-419')).toEqual(old);
+        // A view a client was given partly (a list's item, no details): its summary, no lines.
+        expect(approvalText({ summary: old.summary }, t, 'es-419')).toEqual({ summary: old.summary, details: [] });
         expect(approvalText({ ...old, words: { code: 'newer.code', values: {} } as never }, t, 'es-419')).toEqual(old);
         const empty: typeof t = () => '';
         expect(approvalText({ ...old, words: goalWords }, empty, 'es-419')).toEqual(old);
@@ -270,9 +272,12 @@ describe('the push of a waiting request', () => {
         const message = push.message as (t: ServerT) => string;
         expect(message(reader('ana').t)).toBe(`Programar «${NAME}», cada día a las 09:00`);
         expect(message(reader('alice').t)).toBe(view.summary);
-        // An older request, without words: its text.
-        const old = approvalPush({ ...view, words: null }, { userId: 'ana', threadId: null }, sources);
-        expect((old.message as (t: ServerT) => string)(reader('ana').t)).toBe(view.summary);
+        // Someone who never chose a language reads en-US: the stored English, exactly.
+        expect(message(reader('nobody').t)).toBe(view.summary);
+        // An older request, without words, keeps its text as a plain string, as before.
+        expect(approvalPush({ ...view, words: null }, { userId: 'ana', threadId: null }, sources).message).toBe(
+            view.summary,
+        );
     });
 });
 

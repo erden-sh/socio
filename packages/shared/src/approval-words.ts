@@ -239,7 +239,12 @@ function detailsOf(words: ApprovalWords, t: ApprovalWordsT, locale: string): str
     return lines.some((line) => !line) ? undefined : lines.map((line) => line.slice(0, DETAIL_MAX));
 }
 
-type ShownRequest = { summary: string; details: readonly string[]; words?: ApprovalWords | null | undefined };
+type ShownRequest = {
+    summary: string;
+    /** Absent in a view a client was given partly (a list's item): none then. */
+    details?: readonly string[] | undefined;
+    words?: ApprovalWords | null | undefined;
+};
 
 /**
  * What a person sees of a request, in their words: `t` reads
@@ -256,13 +261,14 @@ export function approvalText(
     t: ApprovalWordsT,
     locale: string,
 ): { summary: string; details: string[] } {
+    const stored = view.details ?? [];
     const words = checkApprovalWords(view.words);
     const summary = words && summaryOf(words, t);
     const details = words && detailsOf(words, t, locale);
-    if (!summary || !details || details.length > view.details.length) {
-        return { summary: view.summary, details: [...view.details] };
+    if (!summary || !details || details.length > stored.length) {
+        return { summary: view.summary, details: [...stored] };
     }
-    return { summary, details: [...details, ...view.details.slice(details.length)] };
+    return { summary, details: [...details, ...stored.slice(details.length)] };
 }
 
 /** A request's one line in the reader's words (`approvalText`'s summary): for a push, which shows only that. */
