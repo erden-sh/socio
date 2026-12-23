@@ -939,11 +939,21 @@ fake server and a real `cache.db` (`node:sqlite`):
   `put`; the block follows its key (`itemAt`) and asks through `createViewAsk`, once a key per mount, since a
   denial replaces the item and an effect on the item would ask forever; `VIEW_NO_ACCESS_CODE` deletes the copy, one over 4 MB never reaches disk, and a lost Space drops
   them in its bodies' transaction.
-  A Space's radar and memory (`space-sections.ts`, the store's `sections`) are one bounded kind
-  keyed `<spaceId>/radar` and `<spaceId>/memory` (`spaceSectionKey`, under the Space's body prefix),
-  `GET /api/spaces/:id/radar` and `…/memory`, read only as their tab holds them (`use()`, no poll), 100
-  on disk; a 404 drops the copy, a lost Space drops them in its bodies' transaction, and the store's
-  open sweeps a Space a kill left with only them on disk.
+  A Space's radar, memory and people (`space-sections.ts`, the store's `sections`) are one bounded kind
+  keyed `<spaceId>/radar`, `<spaceId>/memory` and `<spaceId>/people` (`spaceSectionKey`, under the
+  Space's body prefix), `GET /api/spaces/:id/radar`, `…/memory` and `…/people`, read only as their tab
+  holds them (`use()`, no poll), 150 on disk; a 404 drops the copy, a lost Space drops them in its
+  bodies' transaction, and the store's open sweeps a Space a kill left with only them on disk.
+  A Space editor's actions (`space-admin.ts`, the web's SpaceMemory and SpaceSettings) are online only,
+  never queued or retried: `decideProposal` (`POST …/memory/proposals/:id/approve` or `/reject`, `{}`,
+  then the memory read again), `renameSpace` (`PATCH /api/spaces/:id {name}`, then the shell pulled for
+  the name), `setSpaceRole` (`PUT …/people/:userId {role}`, adding or changing) and `removeFromSpace`
+  (`DELETE …`), whose answer, the people as they now are, is `put` in the held copy, the shell pulled
+  too; a removal answering `{ ok: true }` (the person removed themselves from a private Space) is
+  `left`. Offline nothing is sent; no answer or a 5xx is `no-answer` and the section is read again. A
+  refusal carries its status and `code`, never the text; a 403, or a 404 with no code or
+  `spaces.not_found` (`lostSpace`), pulls the shell and reads the section again, so a Space the person
+  lost goes the lost-Space way and a former editor's buttons go. `tests/sync/space-admin.test.ts`.
 - **Datasets' table views** (CB-469 step 8; `view-source.ts`, `view-reader.ts`, `view-pages.ts`). The
   live source reads the view routes of shared's `viewRoutes`, the rows and index with the device's
   `?timeZone=` (a cursor holds to the zone its first page was read in), and words a refused read by its
@@ -2173,16 +2183,40 @@ Account sheet is a root stack route over them:
   and covers of the Space (`pagesNotSaved`) in `NotSavedNotice`: "Couldn’t delete “Roadmap”." with
   why, Retry, Copy (a new page's title and text only) and Discard; a delete that met new subpages asks
   again, naming them, and discards the refused one once confirmed. Maestro's `space-menus.yaml`.
-- **A Space's radar and memory** (`screens/space-sections.tsx`, view models
-  `src/shell/space-sections.ts`), read-only, are tabs under the library's heading like the web's
-  `space-tabs.tsx`: Pages, Memory, Radar (Settings stays on the web), switched in place; the
-  `SpaceMemory` and `SpaceRadar` routes (`/spaces/:spaceId/memory`, `/radar`) open the Space on theirs.
-  New page shows on Pages only. Each tab holds its section (`useSpaceSection`): "Loading…", "Open it once
-  you’re online" with no copy, "Updated …" over an older one. The radar is the web's three sections
-  (Recent changes, Open decisions & experiments, Potentially stale) without its session-only
-  dismissals, each row opening the page. The memory is who reads it, the proposals waiting (an
-  editor's "Waiting for approval", a reader's "Your proposals") and the entries in use, with who
-  proposed and approved each; no retired entries and no writes: "Open on the web" (`useOpenLink`).
+- **A Space's radar, memory and settings** (`screens/space-sections.tsx`, `screens/space-settings.tsx`,
+  view models `src/shell/space-sections.ts` and `src/shell/space-settings.ts`) are tabs under the
+  library's heading like the web's `space-tabs.tsx`: Pages, Memory, Radar, Settings, the platform's
+  segmented control, switched in place (Settings is a tab as on the web, not a ⋯ item: the bar already
+  holds Keep offline and New page); the `SpaceMemory`, `SpaceRadar` and `SpaceSettings` routes
+  (`/spaces/:spaceId/memory`, `/radar`, `/settings`) open the Space on theirs. New page shows on Pages
+  only. Each tab holds its section (`useSpaceSection`; Settings holds `people`, `tabSection`):
+  "Loading…", "Open it once you’re online" with no copy, "Updated …" over an older one; pull to refresh
+  reads the tab's section again. The radar is the web's three sections (Recent changes, Open decisions &
+  experiments, Potentially stale) without its session-only dismissals, each row opening the page. The
+  memory is who reads it, the proposals waiting (an editor's "Waiting for approval", a reader's "Your
+  proposals") and the entries in use, with who proposed and approved each; no retired entries. An
+  editor (the memory's `access`, the server's word, as the web reads it) has the web's Approve and
+  Reject under each proposal (`DecideButtons`), sent at once as the web's; the rest of its writes (Edit
+  and approve, add, change, retire, withdraw) open the web ("Open on the web", `useOpenLink`, its line
+  `memoryOnTheWeb`). Settings is the web's SpaceSettings: for an editor (the people's `access`: workspace
+  admins and the Space's editor rows, shared's `spaceAccessLevel` on the server) the Space's name with
+  Rename (a `TextPrompt`; the same name sends nothing, a refusal is said by the prompt), who sees it
+  read-only (the web's audience note) with "Change it on the web" (`/spaces/:id/settings`), the people
+  with their roles, each role a menu button (`ActionMenu`: Editor, Member checked as held, then Remove,
+  which asks first in a system alert, Cancel the default, in words for a private Space and for oneself:
+  `removeQuestion`), and Add a person, a `TallSheet` with the role to give (Member first) over a search
+  of the workspace's people the server lists (`candidates`, matched as New room's picker, `fold`), a tap
+  adding one. A reader sees the people with their roles and who sees it, nothing to change. Deleting the
+  Space and who sees it stay on the web. Every change is the screen's `useSpaceAdmin`
+  (`screens/space-admin-flow.tsx`, over `src/sync/space-admin.ts`), online only, one at a time
+  (`busy`): offline nothing is asked or sent ("Needs a connection"); what came of it shows under the
+  memory's proposals, the name or the people (`spaceAdminNotice`) and a screen reader says it; refusals
+  by code with the web's `errors.spaces` and `errors.memory` words, else by status, else the web's
+  "Could not save." (`refusalWords`). A removal that leaves the person no view of the Space goes back
+  (or to the Spaces) only while the Space's page is mounted and the top of its own stack; a late answer
+  leaves them where they are, and the shell's pull shows "This Space isn't available" there. Words are
+  the web's `spaces.settings` and `spaces.memory` (bundled) and `app.spaces`' `settings.*`.
+  `tests/shell/space-settings.test.ts` and `tests/shell/space-settings-render.test.ts`.
 - **A page** is the `Page` route at `/spaces/:spaceId/pages/:pageId`
   (`screens/page.tsx`, `page-blocks.tsx`; view models `src/shell/page-reader.ts`), pushed from its library,
   other pages' links and links from outside (`pageAction`), read-only: the cover (h-50, the image cache),

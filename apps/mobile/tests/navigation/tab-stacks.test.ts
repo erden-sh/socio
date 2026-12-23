@@ -56,7 +56,7 @@ describe("the tabs' own stacks", () => {
             expect(routeTab(name), name).toBe('Home');
         }
         // The Spaces tab (CB-459): its root is the list; a Space and its pages are its pages.
-        for (const name of ['Space', 'SpaceMemory', 'SpaceRadar', 'Page']) {
+        for (const name of ['Space', 'SpaceMemory', 'SpaceRadar', 'SpaceSettings', 'Page']) {
             expect(routeTab(name), name).toBe('Spaces');
         }
         expect(routeTab('Spaces')).toBeNull();

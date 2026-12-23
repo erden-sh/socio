@@ -2018,6 +2018,7 @@ export interface EnglishResources {
             pages: 'Pages';
             memory: 'Memory';
             radar: 'Radar';
+            settings: 'Settings';
         };
         section: {
             loading_radar: 'Loading radar…';
@@ -2068,6 +2069,7 @@ export interface EnglishResources {
             'an-editor': 'an editor';
             empty: 'Nothing yet. A socio with this Space can propose a lasting team fact, convention or decision, like “Invoices go out on the 1st”.';
             'on-the-web': 'Approve, propose and change entries on the web.';
+            'on-the-web_editor': 'Edit before approving, add, change and retire entries on the web.';
             'open-web': 'Open on the web';
         };
         new: {
@@ -2103,6 +2105,18 @@ export interface EnglishResources {
             nowhere: 'You don’t edit any Space, so there’s nowhere to move it.';
             private: 'Private (out of this Space)';
             failed: 'Couldn’t move it';
+        };
+        settings: {
+            'change-on-web': 'Change it on the web';
+            'needs-connection': 'Needs a connection';
+            'no-answer': 'No answer from the workspace. It may have gone through: check before you try again.';
+            remove: 'Remove';
+            'remove-question': '{{name}} is no longer one of this Space’s people and stops approving its memory.';
+            'remove-question_private': '{{name}} stops seeing this private Space, its pages and its memory.';
+            'remove-question_self': 'You are no longer one of this Space’s people, and stop approving its memory.';
+            'remove-question_self-private': 'You stop seeing this private Space, its pages and its memory. An editor can add you again.';
+            approved: 'Approved. Socios use it now.';
+            rejected: 'Proposal rejected.';
         };
     };
     'app.unsent': {

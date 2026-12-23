@@ -10,6 +10,7 @@ import {
     sectionStatus,
     SPACE_TABS,
     spaceSectionPath,
+    tabSection,
     staleAge,
 } from '../../src/shell/space-sections';
 import type { BoundedItemState } from '../../src/sync/bounded-kind';
@@ -103,8 +104,10 @@ const state = (fields: Partial<BoundedItemState<SpaceSection>>): BoundedItemStat
 });
 
 describe('the Space’s tabs', () => {
-    it('are the web’s Pages, Memory and Radar, Settings left to the web', () => {
-        expect(SPACE_TABS.map((tab) => en(tab.label))).toEqual(['Pages', 'Memory', 'Radar']);
+    it('are the web’s Pages, Memory, Radar and Settings, Settings holding the people', () => {
+        expect(SPACE_TABS.map((tab) => en(tab.label))).toEqual(['Pages', 'Memory', 'Radar', 'Settings']);
+        expect(tabSection('settings')).toBe('people');
+        expect(tabSection('memory')).toBe('memory');
         expect(spaceSectionPath('every day', 'memory')).toBe('/spaces/every%20day/memory');
     });
 
