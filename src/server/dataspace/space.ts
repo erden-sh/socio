@@ -4780,17 +4780,26 @@ export class DataSpace implements DataSpaceShape {
             });
             return { dataset: row.name, datasetId: row.id, ...result };
         } catch (raw) {
-            // An analytical table's name (CB-369): it has a query route of its own.
+            // An analytical table's name (CB-369): it has a query route of its
+            // own; a socio in a chat, which that route doesn't take, reads it
+            // with a query spec (CB-652).
             const missing =
                 raw instanceof DataError ? /no such table: (?:main\.)?"?([A-Za-z0-9_]+)"?/i.exec(raw.message) : null;
             const error =
                 missing && this.engine.analyticalTable(this.datasetPath(row), missing[1]!)
-                    ? new DataError(
-                          `"${missing[1]}" is an analytical table: query it with POST /api/data/datasets/:id/analytics/query (DuckDB SQL), which reads both kinds of table.`,
-                          400,
-                          'dataspace.query_analytical_table',
-                          { table: missing[1]! },
-                      )
+                    ? actor.kind === 'dot'
+                        ? new DataError(
+                              `"${missing[1]}" is an analytical table, which SQL doesn’t read here: read it with a query spec (preview_query) instead.`,
+                              400,
+                              'dataspace.query_analytical_table_spec',
+                              { table: missing[1]! },
+                          )
+                        : new DataError(
+                              `"${missing[1]}" is an analytical table: query it with POST /api/data/datasets/:id/analytics/query (DuckDB SQL), which reads both kinds of table.`,
+                              400,
+                              'dataspace.query_analytical_table',
+                              { table: missing[1]! },
+                          )
                     : raw;
             this.audit(actor, 'query', error instanceof DataError && error.status === 403 ? 'denied' : 'error', {
                 datasetId: row.id,
@@ -5513,20 +5522,31 @@ export class DataSpace implements DataSpaceShape {
      * temp space, time, rows, bytes, concurrency). Only the spec compiler
      * calls this, with statements it wrote; no route takes a person's own
      * DuckDB SQL here. The runner (`SpecRunner`) adds a per-viewer rate.
+     * A socio's spec (CB-652) reads as its person too, and only a dataset
+     * it reaches (its scratch dataset or a grant, `socioReach`), counted
+     * against its statements a minute and audited as its own, as its
+     * SQLite specs are. `analyticsQuery` (DuckDB SQL of its own) stays
+     * closed to socios.
      */
     async specAnalyticsQuery(
-        userId: string,
+        who: string | Extract<DataReader, { kind: 'dot' }>,
         id: string,
         sql: string,
         params: Array<string | number | null>,
         plugin?: string,
     ): Promise<QueryResult & { dataset: string; datasetId: string }> {
-        const actor: Extract<DataActor, { kind: 'user' }> = {
-            kind: 'user',
-            userId,
-            ...(plugin !== undefined ? { plugin } : {}),
-        };
-        const row = this.readableBy(actor, id);
+        let actor: Extract<DataActor, { kind: 'user' | 'dot' }>;
+        let row: DatasetRow;
+        if (typeof who === 'string') {
+            actor = { kind: 'user', userId: who, ...(plugin !== undefined ? { plugin } : {}) };
+            row = this.readableBy(actor, id);
+        } else {
+            actor = who;
+            this.limitRate(who);
+            this.socioReach(who, id);
+            // Both: the socio's reach and the person's own read access.
+            row = this.readable(who.userId, id);
+        }
         try {
             if (!this.analytics.enabled) {
                 throw new DataError(
