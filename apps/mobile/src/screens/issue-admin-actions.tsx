@@ -67,8 +67,8 @@ export function FileDeleteButton(props: { id: string; name: string; disabled: bo
             disabled={props.disabled}
             onPress={props.onPress}
             hitSlop={FILE_HIT_SLOP}
-            className="size-7 items-center justify-center rounded-full bg-secondary active:bg-accent"
-            style={{ opacity: props.disabled ? 0.5 : 1 }}
+            className="size-7 shrink-0 items-center justify-center rounded-full bg-secondary active:bg-accent"
+            style={{ flexShrink: 0, opacity: props.disabled ? 0.5 : 1 }}
         >
             <AppSymbol name="trash-2" size={14} color="muted-foreground" />
         </Pressable>

@@ -20,6 +20,7 @@ import {
 
 import { confirmSheet } from './issue-admin-actions';
 import { useRouteSheet } from './route-sheet';
+import { useStillMounted } from './still-mounted';
 
 // An issue's admin actions on its screen (sync/issue-admin.ts, online only):
 // Apply and Ignore go at once, as on the web; a delete asks first in a native
@@ -27,7 +28,10 @@ import { useRouteSheet } from './route-sheet';
 // it shows under the action and a screen reader says it. A deleted issue's
 // screen goes back where it was opened from (the Board, mostly), or to the
 // Board when nothing is under it, then its held copy is read again so the
-// server's 404 drops it from the phone.
+// server's 404 drops it from the phone. Only while the issue's screen is still
+// mounted and in front: an answer that comes after the person left (Back, a
+// tab, another page over it) leaves where they are as it is, and the Board's
+// row and the held copy go all the same.
 
 /** Where a notice shows: under the proposal, the files or Delete issue. */
 export type AdminPlace = 'triage' | 'files' | 'delete';
@@ -67,6 +71,8 @@ export function useIssueAdmin(props: { issueKey: string; number: number | null; 
     const [busy, setBusy] = useState(false);
     const [notice, setNotice] = useState<IssueAdmin['notice']>(null);
     const [asking, setAsking] = useState<Asking | null>(null);
+    // Whether the issue's screen is still mounted, asked when an answer comes.
+    const stillMounted = useStillMounted();
 
     const show = (place: AdminPlace, line: Line | null) => {
         setNotice(line === null ? null : { place, line });
@@ -121,10 +127,12 @@ export function useIssueAdmin(props: { issueKey: string; number: number | null; 
                 if (result.outcome !== 'done') {
                     return;
                 }
-                if (navigation.canGoBack()) {
-                    navigation.goBack();
-                } else {
-                    navigation.dispatch(tabAction('Board'));
+                if (stillMounted() && navigation.isFocused()) {
+                    if (navigation.canGoBack()) {
+                        navigation.goBack();
+                    } else {
+                        navigation.dispatch(tabAction('Board'));
+                    }
                 }
                 forgetIssue({ details: scope.issueDetails, onError: warn }, number);
             },

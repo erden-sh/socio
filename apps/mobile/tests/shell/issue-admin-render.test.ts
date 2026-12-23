@@ -3,6 +3,7 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'rea
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { RouteSheetContent } from '../../src/screens/route-sheet';
+import type { DetailFile } from '../../src/shell/issue-detail';
 import { en } from '../helpers/words';
 
 // An issue's admin actions, rendered: Apply and Ignore, Delete issue, a
@@ -37,7 +38,7 @@ vi.mock('../../src/i18n/use-t', async () => {
     return { useSay: () => (line: Parameters<typeof english>[0]) => english(line) };
 });
 
-const nav = { canGoBack: vi.fn(() => true), goBack: vi.fn(), dispatch: vi.fn() };
+const nav = { canGoBack: vi.fn(() => true), goBack: vi.fn(), dispatch: vi.fn(), isFocused: vi.fn(() => true) };
 vi.mock('@react-navigation/native', () => ({ useNavigation: () => nav }));
 
 const sheet: { content: RouteSheetContent | null; dismiss: (() => void) | null } = { content: null, dismiss: null };
@@ -54,10 +55,11 @@ vi.mock('../../src/platform/network', () => ({
 }));
 
 const requests: string[] = [];
-const answers = { status: 200 };
+const answers = { status: 200, hold: null as Promise<void> | null };
 const scope = {
     fetch: async (path: string, init: { method?: string } = {}) => {
         requests.push(`${init.method ?? 'GET'} ${path}`);
+        await answers.hold;
         return new Response(JSON.stringify({ ok: true }), { status: answers.status });
     },
     cache: { confirm: vi.fn(async () => {}) },
@@ -68,6 +70,7 @@ vi.mock('../../src/live', () => ({
     useWorkspaceScope: () => scope,
 }));
 
+const { FILE_CHIP_SHRINK, FileChip } = await import('../../src/screens/issue-file-chip');
 const { ConfirmBody, confirmSheet, DecideButtons, DeleteIssueButton, FileDeleteButton } =
     await import('../../src/screens/issue-admin-actions');
 const { useIssueAdmin } = await import('../../src/screens/issue-admin-flow');
@@ -81,6 +84,9 @@ afterEach(() => {
 beforeEach(() => {
     requests.length = 0;
     answers.status = 200;
+    answers.hold = null;
+    nav.isFocused.mockReturnValue(true);
+    scope.issueDetails.refreshKnown.mockClear();
     net.connected = true;
     sheet.content = null;
     nav.goBack.mockClear();
@@ -237,6 +243,52 @@ describe('the screen’s flow', () => {
         expect(nav.dispatch).toHaveBeenCalledWith({ type: 'NAVIGATE', payload: { name: 'Board' } });
     });
 
+    /** Holds the server's answer until the returned function lets it go. */
+    const holdAnswer = () => {
+        let release = () => {};
+        answers.hold = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        return release;
+    };
+
+    it('leaves the person where they went when the answer comes after they left', async () => {
+        const release = holdAnswer();
+        render(h(Probe));
+        act(() => admin.askDeleteIssue());
+        await settle();
+        pressInSheet('issue-delete-sheet-confirm');
+        await settle();
+        expect(requests).toEqual(['DELETE /api/issues/12']);
+        // Back to the Board before the server answers: the issue's screen goes.
+        act(() => renderer!.unmount());
+        renderer = null;
+        release();
+        await settle();
+        expect(nav.goBack).not.toHaveBeenCalled();
+        expect(nav.dispatch).not.toHaveBeenCalled();
+        // The issue still leaves the Board, and its held copy is read again.
+        expect(scope.cache.confirm).toHaveBeenCalledWith({ collection: 'issues', scope: '', key: '12', deleted: true });
+        expect(scope.issueDetails.refreshKnown).toHaveBeenCalledWith('12');
+    });
+
+    it('doesn’t navigate when another page is over the issue as the answer comes', async () => {
+        const release = holdAnswer();
+        render(h(Probe));
+        act(() => admin.askDeleteIssue());
+        await settle();
+        pressInSheet('issue-delete-sheet-confirm');
+        await settle();
+        nav.isFocused.mockReturnValue(false);
+        release();
+        await settle();
+        expect(nav.goBack).not.toHaveBeenCalled();
+        expect(nav.dispatch).not.toHaveBeenCalled();
+        expect(scope.cache.confirm).toHaveBeenCalledWith({ collection: 'issues', scope: '', key: '12', deleted: true });
+        expect(scope.issueDetails.refreshKnown).toHaveBeenCalledWith('12');
+        expect(en(admin.notice!.line)).toBe('Deleted CB-12');
+    });
+
     it('stays on a refused delete and says it couldn’t', async () => {
         answers.status = 403;
         render(h(Probe));
@@ -273,5 +325,54 @@ describe('the screen’s flow', () => {
         await settle();
         expect(requests).toEqual([]);
         expect(admin.notice).toEqual({ place: 'triage', line: 'Needs a connection' });
+    });
+});
+
+describe('a file’s chip', () => {
+    const longName = `${'quarterly-report-with-a-very-long-name-'.repeat(4)}final.pdf`;
+    const file: DetailFile = {
+        id: 'f1',
+        name: longName,
+        mediaType: 'application/pdf',
+        picture: false,
+        pending: null,
+        canDelete: true,
+        accessibilityLabel: longName,
+    };
+    const chip = (canDelete: boolean) =>
+        render(h(FileChip, { file: { ...file, canDelete }, busy: false, onOpen: () => {}, onDelete: () => {} }));
+
+    it('shrinks for a long name and keeps the trash button its room', () => {
+        const shown = chip(true);
+        const row = byId(shown, 'issue-file-row-f1');
+        expect(row.props.className).toContain('flex-row');
+        expect(row.props.className).toContain('gap-1');
+        expect(row.props.className).toContain('max-w-full');
+        const tile = byId(shown, 'issue-file-f1');
+        expect(tile.props.style).toEqual({ flexShrink: 1, minWidth: 0 });
+        expect(FILE_CHIP_SHRINK).toEqual({ flexShrink: 1, minWidth: 0 });
+        expect(tile.props.className).not.toContain('max-w-full');
+        const name = byId(shown, 'issue-file-name-f1');
+        expect(name.props.numberOfLines).toBe(1);
+        expect(name.props.children).toBe(longName);
+        // The name's column gives way too, so the text truncates, not the row.
+        let column = name.parent;
+        while (column !== null && (column.type as unknown) !== 'View') {
+            column = column.parent;
+        }
+        expect(column?.props.style).toEqual({ flexShrink: 1, minWidth: 0 });
+        const trash = byId(shown, 'issue-file-delete-f1');
+        expect(trash.props.style).toMatchObject({ flexShrink: 0 });
+        // The trash button follows the tile on the row.
+        const children = row.children.filter((node) => typeof node !== 'string') as ReactTestInstance[];
+        expect(children).toHaveLength(2);
+        expect(byId(children[0]!, 'issue-file-f1')).toBe(tile);
+        expect(byId(children[1]!, 'issue-file-delete-f1')).toBe(trash);
+    });
+
+    it('has no trash button for someone who may not delete the file', () => {
+        const shown = chip(false);
+        expect(shown.root.findAll((node) => node.props.testID === 'issue-file-delete-f1')).toEqual([]);
+        expect(byId(shown, 'issue-file-f1').props.style).toEqual({ flexShrink: 1, minWidth: 0 });
     });
 });

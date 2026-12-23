@@ -78,6 +78,7 @@ import { AdminFields } from './issue-admin';
 import { AdminNotice, DeleteIssueButton, FileDeleteButton, DecideButtons } from './issue-admin-actions';
 import { type IssueAdmin, useIssueAdmin } from './issue-admin-flow';
 import { ComponentChip, ComponentChipList } from './issue-components';
+import { FileChip } from './issue-file-chip';
 import { StatusBanners, useRememberScreen } from './shell-parts';
 
 // An issue: the `Issue` route at
@@ -635,41 +636,17 @@ function Files({ files, testID, admin }: { files: readonly DetailFile[]; testID:
                         }
                     />
                 ) : (
-                    <View key={file.id} className="max-w-full flex-row items-center gap-1">
-                        <Pressable
-                            testID={`issue-file-${file.id}`}
-                            accessibilityRole="button"
-                            accessibilityLabel={file.accessibilityLabel}
-                            accessibilityHint={file.pending === null ? 'Opens the file' : undefined}
-                            disabled={file.pending !== null}
-                            onPress={() =>
-                                navigation.dispatch(
-                                    mediaFileAction({ issueFile: file.id, name: file.name, mediaType: file.mediaType }),
-                                )
-                            }
-                            className="min-h-11 max-w-full flex-row items-center gap-2 rounded-2xl border border-border bg-card p-2 active:bg-accent"
-                        >
-                            <AppSymbol name="file" size={16} color="muted-foreground" />
-                            <View className="shrink">
-                                <Text weight="medium" numberOfLines={1}>
-                                    {file.name}
-                                </Text>
-                                {file.pending === null ? null : (
-                                    <Text variant="footnote" tone="muted">
-                                        {file.pending}
-                                    </Text>
-                                )}
-                            </View>
-                        </Pressable>
-                        {file.canDelete ? (
-                            <FileDeleteButton
-                                id={file.id}
-                                name={file.name}
-                                disabled={admin.busy}
-                                onPress={() => admin.askDeleteFile(file)}
-                            />
-                        ) : null}
-                    </View>
+                    <FileChip
+                        key={file.id}
+                        file={file}
+                        busy={admin.busy}
+                        onOpen={() =>
+                            navigation.dispatch(
+                                mediaFileAction({ issueFile: file.id, name: file.name, mediaType: file.mediaType }),
+                            )
+                        }
+                        onDelete={() => admin.askDeleteFile(file)}
+                    />
                 ),
             )}
         </View>
