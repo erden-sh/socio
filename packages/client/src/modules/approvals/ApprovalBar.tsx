@@ -10,6 +10,7 @@ import { useAllowLabel } from '../settings/SocioAccessCard';
 
 import { useCapabilityWords } from './capability-words';
 import { APPROVAL_CARD_NAMESPACES } from './card-namespaces';
+import { useApprovalText } from './request-words';
 
 import { Button } from '@/components/ui/button';
 
@@ -119,6 +120,7 @@ function WordedApprovalBar({
     const { t } = useTranslation(['approvals.card']);
     const asksTo = useAsksTo();
     const allowLabel = useAllowLabel();
+    const requestText = useApprovalText();
     const first = pending[0];
     if (!first) {
         return null;
@@ -127,6 +129,7 @@ function WordedApprovalBar({
     // Actions and access beyond read are allowed on their card only: the
     // bar shows none of what the person decides on.
     const onCard = decidedOnCard(view.card);
+    const { summary } = requestText(view);
     return (
         <div
             className="mb-1 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 border-b pt-1.5 pr-0.5 pb-2 pl-1 text-[13px]/[1.4] text-foreground"
@@ -151,8 +154,8 @@ function WordedApprovalBar({
                         </span>
                     )}
                 </p>
-                <p className="m-0 truncate text-[12px]/[1.7] text-muted-foreground" title={view.summary}>
-                    {view.summary}
+                <p className="m-0 truncate text-[12px]/[1.7] text-muted-foreground" title={summary}>
+                    {summary}
                 </p>
                 {onCard ? (
                     <p

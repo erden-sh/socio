@@ -20,6 +20,7 @@ import { Context } from 'effect';
 
 import { withErrorParams } from '@socio/foundation/http/error-body';
 import type { ErrorParams } from '@socio/shared/api-error';
+import type { ApprovalWords } from '@socio/shared/approval-words';
 import type {
     ApprovalAuditEntry,
     ApprovalCapabilityView,
@@ -146,6 +147,13 @@ export interface ApprovalInput<P = unknown> {
     summary: string;
     /** Reviewable details under the summary, including complete instructions. */
     details?: string[];
+    /**
+     * `summary` and `details` as words by key (`@socio/shared/approval-words`),
+     * which whoever shows the request to its person writes in their language.
+     * In en-US they must say `summary` and `details` exactly: those stay what
+     * the socio and the auto review read, and what is shown without them.
+     */
+    words?: ApprovalWords;
     payload: P;
     /** The conversation it came from (Telegram turns get a direct message). */
     threadId?: string;
@@ -235,7 +243,10 @@ export type SettledListener = (threadId: string) => void | Promise<void>;
  * for one a bypass or an auto review decided, nor when it is used.
  */
 export type ResolvedListener = (
-    request: Pick<ApprovalRecord, 'id' | 'userId' | 'dotId' | 'summary' | 'threadId'>,
+    request: Pick<ApprovalRecord, 'id' | 'userId' | 'dotId' | 'summary' | 'threadId'> & {
+        /** Its summary as words (`ApprovalView.words`), for a notice in its person's language. */
+        words?: ApprovalWords | null;
+    },
     event: ApprovalDecisionEvent & { status: 'approved' | 'denied' | 'expired' },
 ) => void;
 

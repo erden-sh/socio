@@ -9,6 +9,7 @@ import { DatasetFieldScreen, DatasetFieldsScreen } from '../screens/dataset-fiel
 import { DatasetNewRowScreen } from '../screens/dataset-new-row';
 import { DatasetPreviewScreen } from '../screens/dataset-preview';
 import { DatasetViewScreen } from '../screens/dataset-view';
+import { DevicesScreen } from '../screens/devices';
 import { IssueScreen } from '../screens/issue';
 import { LearningScreen } from '../screens/learning';
 import { MediaScreen } from '../screens/media';
@@ -22,7 +23,7 @@ import { RunScreen, RunsScreen } from '../screens/runs';
 import { JobScreen, ScheduleScreen, SchedulesScreen } from '../screens/schedules';
 import { SettingsScreen } from '../screens/settings';
 import { SocioScreen } from '../screens/socio';
-import { SpaceMemoryScreen, SpaceRadarScreen, SpaceScreen } from '../screens/space';
+import { SpaceMemoryScreen, SpaceRadarScreen, SpaceScreen, SpaceSettingsScreen } from '../screens/space';
 import { TechnicalDetailsScreen } from '../screens/technical-details';
 import { UnsentScreen } from '../screens/unsent-list';
 
@@ -52,6 +53,7 @@ export const TAB_ROUTE_COMPONENTS = {
     Space: SpaceScreen,
     SpaceMemory: SpaceMemoryScreen,
     SpaceRadar: SpaceRadarScreen,
+    SpaceSettings: SpaceSettingsScreen,
     Page: PageScreen,
     Dataset: DatasetScreen,
     DatasetView: DatasetViewScreen,
@@ -65,6 +67,7 @@ export const TAB_ROUTE_COMPONENTS = {
     MoreItem: MoreItemScreen,
     Settings: SettingsScreen,
     Notifications: NotificationsScreen,
+    Devices: DevicesScreen,
     TechnicalDetails: TechnicalDetailsScreen,
     Unsent: UnsentScreen,
 } as const satisfies { readonly [Name in TabRouteName]: RouteComponent };

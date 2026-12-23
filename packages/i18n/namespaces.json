@@ -49,7 +49,7 @@
     },
     "app.settings": {
         "label": "Mobile app · Settings",
-        "where": "The phone app's Settings and its pages: appearance, your name, the language, sign-in methods, notifications and the question that asks to turn them on, the local cache, spaces kept offline, Advanced mode, removing the workspace from the phone, the legal links and the version footer."
+        "where": "The phone app's Settings and its pages: appearance, your name, the language, sign-in methods, My devices, notifications and the question that asks to turn them on, the local cache, spaces kept offline, Advanced mode, removing the workspace from the phone, the legal links and the version footer."
     },
     "app.shell": {
         "label": "Mobile app · Tab bar, workspaces panel, More and banners",
@@ -74,6 +74,10 @@
     "approvals.card": {
         "label": "Approvals · Request card",
         "where": "The card for one request a socio asks permission for, with Approve and Deny buttons. It shows in the chat, in the bar above the message box, on a request's own page, and in the Waiting for you panel on a socio's page. The phone app's cards and bar use some too."
+    },
+    "approvals.requests": {
+        "label": "Approvals · What a socio's request says",
+        "where": "The text of some requests a socio asks permission for (creating a schedule, taking on a goal) and their detail lines: on approval cards, the bar above the message box, the Approvals lists, push notifications and Telegram notices."
     },
     "approvals.capabilities": {
         "label": "Approvals · What a socio asks to do",
@@ -1005,7 +1009,7 @@
     },
     "telegram.bot": {
         "label": "Telegram · Bot messages",
-        "where": "What the workspace's Telegram bot writes itself: how to link an account, replies to its commands, buttons, job progress, room topic notices, sign-in codes and links, and why a message wasn't answered."
+        "where": "What the workspace's Telegram bot writes itself: how to link an account, replies to its commands, buttons, the notice of a request waiting for approval, job progress, room topic notices, sign-in codes and links, and why a message wasn't answered."
     },
     "voice": {
         "label": "Chat · Voice and dictation",

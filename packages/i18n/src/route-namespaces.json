@@ -30,7 +30,13 @@
     "settings:person": ["settings.people", "settings.person"],
     "issues": ["issues", "issues.terms", "issues.detail", "issues.form"],
     "approvals": ["approvals", "approvals.card", "settings.shared", "approvals.capabilities"],
-    "approvals:request": ["approvals.card", "settings.shared", "approvals.capabilities"],
+    "approvals:request": [
+        "approvals.card",
+        "settings.shared",
+        "approvals.capabilities",
+        "approvals.requests",
+        "schedules.cadence"
+    ],
     "plugins": ["plugins", "plugins.catalog", "plugins.config"],
     "plugins:manage": ["plugins", "plugins.manage", "plugins.settings", "plugins.config", "plugins.bindings"],
     "plugins:frame": ["plugins.frame"],
