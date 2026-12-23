@@ -9,6 +9,7 @@
     "errors.new-chat": "Toast when a new conversation couldn't be started.",
     "new-chat-title": "The title a new conversation gets when it has no text yet; people see it in their chat list until a better one is chosen. Short and friendly.",
     "paused-banner": "Banner on every page while an admin has paused all socios (the AI agents).",
+    "skip-to-content": "Link that keyboard and screen-reader users reach first on every workspace page; it skips the side navigation and the header and moves to the page's own content. Hidden until it has keyboard focus. Short, like a button label.",
     "header.home": "The first breadcrumb, linking to the home page; also the tab's title there.",
     "header.full-path": "Screen-reader label of the ⋯ button that lists every breadcrumb of a deep page.",
     "header.pause": "Header button for admins: pauses every socio (AI agent) in the workspace.",
