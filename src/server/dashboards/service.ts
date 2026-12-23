@@ -220,6 +220,27 @@ export class Dashboards {
      * `GET /dashboards`: every dashboard the person sees, by title. `space`
      * narrows it: a Space's id for that Space's, `none` for their personal ones.
      */
+    /**
+     * The datasets a socio reaches in the person's chats, exactly as the
+     * socio's own `list_data_sources` lists them (its grants, its company
+     * area, its scratch dataset, each only when the person may read it):
+     * ids only, for New dashboard's "can't read it yet" note. An unknown
+     * socio reaches none; any other failure is thrown, not read as "none".
+     */
+    socioDatasets(userId: string, dotId: string): { datasets: string[] } {
+        try {
+            return { datasets: this.ports.specs.sources({ kind: 'dot', userId, dotId }).map(({ id }) => id) };
+        } catch (error) {
+            // A socio that doesn't exist (or no longer does) reaches nothing.
+            // Anything else (a rate limit, a busy data space) is not an
+            // answer about access: it propagates, and the screen says nothing.
+            if ((error as { code?: unknown }).code === 'dataspace.socio_not_found') {
+                return { datasets: [] };
+            }
+            throw error;
+        }
+    }
+
     async list(who: string | DataReader, space?: string): Promise<DashboardListResponse> {
         const reader = readerOf(who);
         const userId = reader.userId;

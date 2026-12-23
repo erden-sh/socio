@@ -3,6 +3,8 @@ import type { DatabaseSync } from 'node:sqlite';
 
 import type { AppHealth } from '@socio/shared/apps/app-types';
 
+import type { AppNotice as NotifierAppNotice, ServerNoticeWords } from '../notifications/contract.js';
+
 import { SqliteAppHealth, type AppHealthChange, type AppHealthRow as Row } from './infra/health-store.js';
 
 /**
@@ -39,12 +41,8 @@ export interface RepairClaim {
     readonly attempt: number;
 }
 
-export interface AppNotice {
-    trigger: string;
-    title: string;
-    message: string;
-    path: string;
-}
+/** A notice to admins, in English and by key (`AppNotice` in notifications' contract). */
+export type AppNotice = Omit<NotifierAppNotice, 'userId'>;
 
 /**
  * Mini apps' self-healing state (CB-291), in `app_health` (apps 8): whether
@@ -460,11 +458,28 @@ export class AppHealthBook {
             `Apps: automatic repair of ${row.appId} gave up after ${row.attempts} attempts (${error}); admins are told.`,
         );
         const notify = this.hooks.notifyAdmins?.();
-        void notify?.({
-            trigger: 'app_recovery_failed',
-            title: `The mini app “${name}” needs attention`,
-            message: `Socio tried to repair it ${row.attempts} times and gave up: ${error}. Its data is kept. Its owner can press Start on the Apps page, or its socio can fix and update it.`,
-            path: '/apps',
-        }).catch(() => undefined);
+        void notify?.(repairGaveUpNotice(name, row.attempts, row.lastError)).catch(() => undefined);
     }
+}
+
+/** What admins are told when automatic repair of a mini app gave up: the English, and the same by key. */
+export function repairGaveUpNotice(name: string, attempts: number, lastError: string | null | undefined): AppNotice {
+    const error = lastError ?? 'it kept failing';
+    return {
+        trigger: 'app_recovery_failed',
+        title: `The mini app “${name}” needs attention`,
+        message: `Socio tried to repair it ${attempts} ${attempts === 1 ? 'time' : 'times'} and gave up: ${error}. Its data is kept. Its owner can press Start on the Apps page, or its socio can fix and update it.`,
+        words: {
+            title: { key: 'notifications:app.miniApp.repair.title', values: { app: name } },
+            message: {
+                key: 'notifications:app.miniApp.repair.message',
+                values: {
+                    count: attempts,
+                    // The error is the system's own English, kept as it is.
+                    error: lastError ?? { key: 'notifications:app.miniApp.repair.unknownError' },
+                },
+            },
+        } satisfies ServerNoticeWords,
+        path: '/apps',
+    };
 }

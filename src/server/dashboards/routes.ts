@@ -71,6 +71,10 @@ export function dashboardRoutes(service: Dashboards, flags: FlagGate) {
         '/dashboards',
         answer((c, userId) => service.list(userId, c.req.query('space') || undefined)),
     );
+    app.get(
+        '/dashboards/socio-datasets/:dotId',
+        answer((c, userId) => service.socioDatasets(userId, c.req.param('dotId')!)),
+    );
     app.post(
         '/dashboards/validate',
         limit,
