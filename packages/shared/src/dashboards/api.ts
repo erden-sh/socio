@@ -164,9 +164,40 @@ export interface DashboardSummary {
     canPublish: boolean;
 }
 
+/**
+ * A row of a dashboard's layout as a list's preview draws it: each block's
+ * type in order (`unsupported` for one this server doesn't know), and the
+ * row's relative widths when its layout gives them. Never a block's query,
+ * text or title.
+ */
+export interface DashboardOutlineRow {
+    blocks: string[];
+    widths?: number[];
+}
+
+/**
+ * A dashboard as `GET /dashboards` lists it: the summary, with what its
+ * definition says about it, read in the same query as the list (no
+ * dashboard's definition is sent). Each field is left out when the
+ * definition has nothing for it.
+ */
+export interface DashboardListItem extends DashboardSummary {
+    /** The definition's description. */
+    description?: string;
+    /** The layout's rows, at most `DASHBOARD_LIMITS.rows` of at most `blocksPerRow` blocks. */
+    outline?: DashboardOutlineRow[];
+    /**
+     * The datasets its sources read, by id, each once, at most
+     * `DASHBOARD_LIMITS.sources`. Only ids: a client names the ones the
+     * person reads from its own list of datasets, so a list never names a
+     * dataset the person can't read.
+     */
+    datasets?: string[];
+}
+
 export interface DashboardListResponse {
     schema: typeof DASHBOARDS_SCHEMA;
-    dashboards: DashboardSummary[];
+    dashboards: DashboardListItem[];
 }
 
 /** The person's remembered state: parameter values (`remember: "person"`) and each table's open rows. */
