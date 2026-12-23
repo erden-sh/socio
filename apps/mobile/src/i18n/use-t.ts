@@ -22,3 +22,8 @@ export function useSay(): (line: Line) => string {
     const t = useT() as unknown as Translate;
     return (line) => (typeof line === 'string' ? line : say(t, line));
 }
+
+/** The language the app shows now (its i18next language, en-XA included), following a change as `useT` does. */
+export function useLanguage(): string {
+    return useTranslation([...APP_NAMESPACES]).i18n.language;
+}
