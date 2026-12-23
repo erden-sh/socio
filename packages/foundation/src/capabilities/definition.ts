@@ -27,6 +27,11 @@ export interface CapabilityDefinition {
     id: string;
     label: string;
     description: string;
+    /**
+     * Its description for one turn, when that depends on the turn's person
+     * (a flag); `description` otherwise, and where no turn is at hand.
+     */
+    describe?: (turn: DotTurn) => string;
     /** The Dot tools it brings. */
     tools?: readonly string[];
     /** The approval capability ids its actions use (`data.create_dataset`). */
