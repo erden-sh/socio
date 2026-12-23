@@ -5,15 +5,9 @@
  * DuckDB give the same answer. Measures stay per row, totals count rows
  * once, filters keep their meaning, and specs without `each` are unchanged.
  */
-import { DatabaseSync } from 'node:sqlite';
-
-import { DuckDBInstance } from '@duckdb/node-api';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import type { SpecResult } from '@socio/shared/dataset-query/result';
-
-import { jsNumber as DUCKDB_NUMBER } from '../src/server/dataspace/query-spec/duckdb.js';
-import { jsNumber as sqliteNumber } from '../src/server/dataspace/query-spec/sqlite.js';
 
 import { specFixture, type SpecTable } from './helpers/spec-fixture.js';
 
@@ -185,16 +179,22 @@ describe('grouping by the elements of a JSON array', () => {
         }
     });
 
-    it('spells numbers alike on both engines, for groups, details and list filters', async () => {
+    it('groups text and whole numbers only, the same on both engines, in either order', async () => {
         // JSON text as stored, so no number is rounded on its way in.
         const rows = [
-            // Past BIGINT: a REAL, spelled as JavaScript spells it, so the same text as its digits.
-            { id: 1, categories: '[10000000000000000000, "10000000000000000000"]' },
-            { id: 2, categories: '[1.50, 1e2, -5, -2.5, 2.5e-7, 9007199254740993, 1e300, -10000000000000000000]' },
-            { id: 3, categories: '["1.5", 100, -5.0]' },
-            // A REAL that needs 17 digits: SQLite's own text is 1.2026614015030499e+19, JavaScript's this one.
-            { id: 4, categories: '[12026614015030499391, "1.2026614015030499e+19", "12026614015030500000"]' },
-            { id: 5, categories: '[0.30000000000000004, 0.1, 1e21, 1e-7]' },
+            // Two whole numbers that differ past 2^53: two elements, whichever comes first.
+            { id: 1, categories: '[1000000000000000100, 1000000000000000128.0]' },
+            { id: 2, categories: '[1000000000000000128.0, 1000000000000000100]' },
+            // Decimals are not elements.
+            { id: 3, categories: '[1.5, 2.25, -0.5]' },
+            // Nor is an infinity: never an error.
+            { id: 4, categories: '[1e400]' },
+            { id: 5, categories: '[-14531.289023787109, 7]' },
+            // Past 64 bits: not an element either.
+            { id: 6, categories: '[10000000000000000000, "x"]' },
+            { id: 7, categories: '[-9223372036854775808, 9223372036854775807]' },
+            // A whole REAL is its digits, the same element as the integer and its text.
+            { id: 8, categories: '[1000.0, 1000, "1000"]' },
         ];
         const table = (r: typeof rows): SpecTable => ({
             ...TABLE(r),
@@ -210,21 +210,14 @@ describe('grouping by the elements of a JSON array', () => {
             const [x, y] = [await a.run(spec), await b.run(spec)];
             expect(comparable(y)).toEqual(comparable(x));
             expect(groups(x)).toEqual({
-                '10000000000000000000': 1,
-                '1.5': 2,
-                '100': 2,
-                '-5': 2,
-                '-2.5': 1,
-                '2.5e-7': 1,
-                '9007199254740993': 1,
-                '1e+300': 1,
-                '-10000000000000000000': 1,
-                '12026614015030500000': 1,
-                '1.2026614015030499e+19': 1,
-                '0.30000000000000004': 1,
-                '0.1': 1,
-                '1e+21': 1,
-                '1e-7': 1,
+                '1000000000000000100': 2,
+                '1000000000000000128': 2,
+                '7': 1,
+                x: 1,
+                '-9223372036854775808': 1,
+                '9223372036854775807': 1,
+                '1000': 1,
+                null: 2,
             });
             const ids = (r: SpecResult) => r.rows.map((row) => Number(row.values.id)).sort((m, n) => m - n);
             const both = async (extra: Parameters<typeof a.run>[1], query: Record<string, unknown> = {}) => {
@@ -233,90 +226,30 @@ describe('grouping by the elements of a JSON array', () => {
                 return ids(p);
             };
             // A row's detail by an element: the same rows on both engines.
-            const detail = (value: string) => both({ exact: [{ field: 'categories', value, each: true }] });
-            expect(await detail('10000000000000000000')).toEqual([1]);
-            expect(await detail('12026614015030500000')).toEqual([4]);
-            expect(await detail('1.2026614015030499e+19')).toEqual([4]);
-            expect(await detail('100')).toEqual([2, 3]);
-            expect(await detail('1.5')).toEqual([2, 3]);
-            expect(await detail('-5')).toEqual([2, 3]);
-            expect(await detail('2.5e-7')).toEqual([2]);
-            expect(await detail('0.30000000000000004')).toEqual([5]);
-            // The list filters read the items as the grouping does.
-            const filter = (op: string, value: string[]) =>
-                both(undefined, { filter: { all: [{ field: 'labels', op, value }] } });
-            expect(await filter('has_any_of', ['12026614015030500000'])).toEqual([4]);
-            expect(await filter('has_any_of', ['1e+21', '2.5e-7'])).toEqual([2, 5]);
-            expect(await filter('has_all_of', ['1.5', '100', '-5'])).toEqual([2, 3]);
-            expect(await filter('has_all_of', ['10000000000000000000', '1.2026614015030499e+19'])).toEqual([]);
-            expect(await filter('has_none_of', ['100', '0.1'])).toEqual([1, 4]);
-            expect(await filter('has_none_of', ['1.0e+19', '1.2026614015030499e+19'])).toEqual([1, 2, 3, 5]);
+            const detail = (value: string | null) => both({ exact: [{ field: 'categories', value, each: true }] });
+            expect(await detail('1000000000000000128')).toEqual([1, 2]);
+            expect(await detail('1000000000000000100')).toEqual([1, 2]);
+            expect(await detail('1000')).toEqual([8]);
+            expect(await detail('1.5')).toEqual([]);
+            expect(await detail(null)).toEqual([3, 4]);
+            // The list filters keep their meaning, and an infinity is no item.
+            const filter = (op: string, value?: string[]) =>
+                both(undefined, { filter: { all: [{ field: 'labels', op, ...(value ? { value } : {}) }] } });
+            expect(await filter('has_any_of', ['7', '1000'])).toEqual([5, 8]);
+            expect(await filter('has_any_of', ['1.5'])).toEqual([3]);
+            expect(await filter('has_any_of', ['inf', 'Inf', 'Infinity'])).toEqual([]);
+            expect(await filter('has_all_of', ['1000000000000000100', '7'])).toEqual([]);
+            expect(await filter('has_all_of', ['1000000000000000100'])).toEqual([1, 2]);
+            // A filter spells a REAL as before (SQLite's text of it), so a large whole REAL isn't its digits there.
+            expect(await filter('has_any_of', ['1000000000000000128'])).toEqual([]);
+            expect(await filter('has_none_of', ['1000'])).toEqual([1, 2, 3, 4, 5, 6, 7]);
+            expect(await filter('is_empty')).toEqual([4]);
+            expect(await filter('is_not_empty')).toEqual([1, 2, 3, 5, 6, 7, 8]);
         } finally {
             a.close();
             b.close();
         }
     }, 60_000);
-
-    it('spells thousands of numbers the same in SQLite and DuckDB, as JavaScript does up to 15 digits', async () => {
-        // A fixed pseudo-random draw: any double's bits, and decimals of 1 to 17 digits.
-        let seed = 403;
-        const next = () => {
-            seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
-            return seed;
-        };
-        const values: number[] = [
-            0.1,
-            1 / 3,
-            0.1 + 0.2,
-            5e-324,
-            1.7976931348623157e308,
-            2 ** 63,
-            6925950000,
-            49.47,
-            -0,
-        ];
-        const view = new DataView(new ArrayBuffer(8));
-        for (let i = 0; i < 1500; i++) {
-            view.setUint32(0, next());
-            view.setUint32(4, next());
-            const v = view.getFloat64(0);
-            if (Number.isFinite(v)) {
-                values.push(v);
-            }
-            const digits = 1 + (next() % 17);
-            const decimal = Number(((next() / 2 ** 32) * 10 ** ((next() % 30) - 10)).toPrecision(digits));
-            values.push(i % 3 ? decimal : -decimal);
-        }
-        const sqlite = new DatabaseSync(':memory:');
-        const one = sqlite.prepare(`SELECT ${sqliteNumber('?1')} AS t`);
-        const instance = await DuckDBInstance.create(':memory:');
-        const connection = await instance.connect();
-        try {
-            const literal = (v: number) => `CAST('${Object.is(v, -0) ? '-0.0' : String(v)}' AS DOUBLE)`;
-            const duck: string[] = [];
-            for (let i = 0; i < values.length; i += 500) {
-                const part = values.slice(i, i + 500);
-                const sql = `SELECT ${DUCKDB_NUMBER('v')} AS t FROM (VALUES ${part.map((v, j) => `(${j}, ${literal(v)})`).join(', ')}) AS q(j, v) ORDER BY j`;
-                const read = (await (await connection.run(sql)).getRowObjectsJson()) as Array<{ t: string }>;
-                duck.push(...read.map((r) => r.t));
-            }
-            let short = 0;
-            values.forEach((v, i) => {
-                const text = (one.get(v) as { t: string }).t;
-                expect(duck[i], String(v)).toBe(text);
-                // Up to 15 digits the shortest decimal is unique: JavaScript's.
-                if (Number(v.toPrecision(15)) === v) {
-                    short++;
-                    expect(text, String(v)).toBe(String(v));
-                }
-            });
-            expect(short).toBeGreaterThan(1000);
-        } finally {
-            sqlite.close();
-            connection.closeSync();
-            instance.closeSync();
-        }
-    }, 120_000);
 
     it('refuses "each" on a field that is not JSON, in a view, or twice', async () => {
         const said = async (spec: Record<string, unknown>) =>

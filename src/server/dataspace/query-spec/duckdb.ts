@@ -110,69 +110,38 @@ const msNumber = (c: string, type: string) =>
  */
 export const isJsonArray = (t: string) => `CASE WHEN json_valid(${t}) THEN json_type(${t}) = 'ARRAY' ELSE false END`;
 
-/** Zeros for `jsNumber`'s layout: at most 20 after the digits, 5 after the point. */
-const ZEROS = `'000000000000000000000'`;
-
-/** A value named once: `body` reads it as `name`. */
-const bind = (value: string, name: string, body: string) => `list_transform([${value}], lambda ${name}: ${body})[1]`;
-
-/** SQLite's `shortestE` (`./sqlite.ts`), by the same steps: a positive DOUBLE's shortest spelling as `d.ddde±x`. */
-function shortestE(x: string) {
-    const fits = (t: string) => `CAST(${t} AS DOUBLE) = ${x}`;
-    const short = `list_filter(list_transform(range(1, 16), lambda k: printf('%.*e', k - 1, ${x})), lambda t: ${fits('t')})[1]`;
-    const long = (k: number) => {
-        const parts = `{'d': CAST(replace(substr(b, 1, instr(b, 'e') - 1), '.', '') AS BIGINT), 'e': CAST(substr(b, instr(b, 'e') + 1) AS INTEGER)}`;
-        const text = (j: string) =>
-            `substr(CAST(p.d + ${j} AS VARCHAR), 1, 1) || '.' || substr(CAST(p.d + ${j} AS VARCHAR), 2) || 'e' || CAST(p.e AS VARCHAR)`;
-        const fitting = `list_filter(list_transform(list_filter(range(-25, 26), lambda j: p.d + j >= ${10 ** (k - 1)} AND p.d + j < ${10 ** k}), lambda j: ${text('j')}), lambda t: ${fits('t')})`;
-        // The middle one (the lower of two), as SQLite's.
-        const middle = bind(fitting, 'f', `CASE WHEN len(f) = 0 THEN NULL ELSE f[(len(f) + 1) // 2] END`);
-        return bind(`printf('%.*e', ${k - 1}, ${x})`, 'b', bind(parts, 'p', middle));
-    };
-    return `coalesce(${short}, ${long(16)}, ${long(17)})`;
-}
-
-/** SQLite's `jsNumber` (`./sqlite.ts`): a DOUBLE as JavaScript lays out its shortest spelling. Null for an infinity. */
-export function jsNumber(x: string) {
-    const layout = `CASE WHEN length(p.d) <= p.e + 1 AND p.e + 1 <= 21 THEN p.d || substr(${ZEROS}, 1, p.e + 1 - length(p.d)) WHEN p.e + 1 > 0 AND p.e + 1 <= 21 THEN substr(p.d, 1, p.e + 1) || '.' || substr(p.d, p.e + 2) WHEN p.e + 1 > -6 AND p.e + 1 <= 0 THEN '0.' || substr(${ZEROS}, 1, -(p.e + 1)) || p.d ELSE substr(p.d, 1, 1) || CASE WHEN length(p.d) > 1 THEN '.' || substr(p.d, 2) ELSE '' END || 'e' || CASE WHEN p.e >= 0 THEN '+' ELSE '-' END || CAST(abs(p.e) AS VARCHAR) END`;
-    const parts = `{'d': rtrim(replace(substr(s, 1, instr(s, 'e') - 1), '.', ''), '0'), 'e': CAST(substr(s, instr(s, 'e') + 1) AS INTEGER)}`;
-    const text = bind(
-        shortestE(`abs(${x})`),
-        's',
-        `CASE WHEN s IS NULL THEN NULL ELSE ${bind(parts, 'p', `CASE WHEN ${x} < 0 THEN '-' ELSE '' END || ${layout}`)} END`,
-    );
-    return `(CASE WHEN ${x} = 0 THEN '0' ELSE ${text} END)`;
-}
-
 /**
  * `cellItems` as a VARCHAR list: a JSON array's text and number items, or
- * one item for any other non-empty value, each as SQLite spells list items
- * (`itemText`): integers in BIGINT's range as digits, every other number
- * as JavaScript spells it (`jsNumber`: `1.5`, `100` for `1e2`,
- * `10000000000000000000`).
+ * one item for any other non-empty value, each as SQLite's `textOf` spells it.
+ * An integer past BIGINT is a REAL to SQLite, so it is spelled as one; an
+ * infinity (`1e400`) is no item, on both engines.
  */
 function items(c: string, type: string) {
     const t = asText(c, type);
     // Any other text (a JSON string or object too) is one item, its text, as SQLite reads it.
     const one = `json_array(${TEXTUAL.has(type) ? t : c})`;
     const json = `CASE WHEN ${c} IS NULL OR ${t} = '' THEN '[]' WHEN ${isJsonArray(t)} THEN ${t} ELSE CAST(${one} AS VARCHAR) END`;
-    const kept = `list_filter(CAST(json_extract(${json}, '$[*]') AS JSON[]), lambda x: json_type(x) IN ('VARCHAR', 'BIGINT', 'UBIGINT', 'DOUBLE'))`;
-    // DuckDB reads a non-negative integer as UBIGINT; one past BIGINT is a REAL to SQLite.
+    const kept = `list_filter(CAST(json_extract(${json}, '$[*]') AS JSON[]), lambda x: CASE WHEN json_type(x) = 'DOUBLE' THEN isfinite(CAST(x AS DOUBLE)) ELSE json_type(x) IN ('VARCHAR', 'BIGINT', 'UBIGINT') END)`;
+    // DuckDB reads a non-negative integer as UBIGINT.
     const integer = `json_type(x) = 'BIGINT' OR (json_type(x) = 'UBIGINT' AND CAST(x AS UBIGINT) <= 9223372036854775807)`;
-    const spelled = `list_transform(${kept}, lambda x: CASE WHEN json_type(x) = 'VARCHAR' THEN json_extract_string(x, '$') WHEN ${integer} THEN CAST(x AS VARCHAR) ELSE ${jsNumber('CAST(x AS DOUBLE)')} END)`;
-    // An infinity has no spelling: it is no item, as SQLite skips it.
-    return `list_filter(${spelled}, lambda x: x IS NOT NULL)`;
+    return `list_transform(${kept}, lambda x: CASE WHEN json_type(x) = 'VARCHAR' THEN json_extract_string(x, '$') WHEN ${integer} THEN CAST(x AS VARCHAR) ELSE ${realText('CAST(x AS DOUBLE)')} END)`;
 }
 
 /**
- * A grouping by element's (`each`) list: the distinct items of a JSON
- * array that holds no object or array (`items`, so spelled as filters read
- * them), else none.
+ * A grouping by element's (`each`) list, the twin of SQLite's
+ * `elementText`: the distinct texts and whole numbers in BIGINT's range
+ * (as digits, `1000.0` as `1000`) of a JSON array that holds no object or
+ * array, else none. Any other number (a fraction, past BIGINT, an
+ * infinity) is no element.
  */
 function elements(c: string, type: string) {
     const t = asText(c, type);
-    const nested = `len(list_filter(CAST(json_extract(${t}, '$[*]') AS JSON[]), lambda x: json_type(x) IN ('OBJECT', 'ARRAY'))) = 0`;
-    return `list_distinct(CASE WHEN ${c} IS NOT NULL AND (CASE WHEN ${isJsonArray(t)} THEN ${nested} ELSE false END) THEN ${items(c, type)} ELSE CAST([] AS VARCHAR[]) END)`;
+    const list = `CAST(json_extract(${t}, '$[*]') AS JSON[])`;
+    const nested = `len(list_filter(${list}, lambda x: json_type(x) IN ('OBJECT', 'ARRAY'))) = 0`;
+    const whole = `isfinite(CAST(x AS DOUBLE)) AND CAST(x AS DOUBLE) = trunc(CAST(x AS DOUBLE)) AND CAST(x AS DOUBLE) >= -9223372036854775808.0 AND CAST(x AS DOUBLE) < 9223372036854775808.0`;
+    const text = `CASE WHEN json_type(x) = 'VARCHAR' THEN json_extract_string(x, '$') WHEN json_type(x) = 'BIGINT' OR (json_type(x) = 'UBIGINT' AND CAST(x AS UBIGINT) <= 9223372036854775807) THEN CAST(x AS VARCHAR) WHEN json_type(x) = 'DOUBLE' THEN CASE WHEN ${whole} THEN CAST(CAST(CAST(x AS DOUBLE) AS BIGINT) AS VARCHAR) END END`;
+    const all = `list_filter(list_transform(${list}, lambda x: ${text}), lambda x: x IS NOT NULL)`;
+    return `list_distinct(CASE WHEN ${c} IS NOT NULL AND (CASE WHEN ${isJsonArray(t)} THEN ${nested} ELSE false END) THEN ${all} ELSE CAST([] AS VARCHAR[]) END)`;
 }
 
 /** How far a calendar of `count` buckets reaches. */
