@@ -61,11 +61,12 @@ const VENDOR_DOMAINS: string[] = [];
 const T3 = './vendor/t3code/plugins';
 
 // The camera's purpose string, the only one the app asks for: the add-workspace QR scanner
-// (expo-camera, CB-566) and the pickers' camera (expo-image-picker) share iOS's one
-// NSCameraUsageDescription, so it names both. expo-document-picker needs none, and
+// (expo-camera, CB-566) and the pickers' camera (expo-image-picker: a chat's attachments, Media's
+// upload and the page editor's Add photo, socio-140) share iOS's one NSCameraUsageDescription,
+// so it names them all. The library picker asks for no access (`photosPermission: false`). expo-document-picker needs none, and
 // `ios.usesIcloudStorage` stays unset, so it adds no iCloud entitlement.
 export const CAMERA_PURPOSE =
-    'Socio uses the camera to scan the QR code from Socio on a computer, and when you take a photo to attach.';
+    'Socio uses the camera to scan the QR code from Socio on a computer, and when you take a photo to attach, upload to Media, or add to a page.';
 
 // Face ID's purpose string, which iOS shows the first time the app lock asks
 // (expo-local-authentication; src/shell/app-lock.ts). Without one iOS falls back to the passcode.

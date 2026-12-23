@@ -89,7 +89,7 @@ A dataset `ds_example` has an `orders` table: `id`, `region` (text), `status` (t
 Every block has a `type` and a `title`.
 
 - `tiles`: `query`, `tiles` of `{ measure, label, comparison?, comparisonLabel?, better?, highlight? }`; `better` is `up`, `down` or `none`; one tile at most is `highlight`.
-- `bar` and `line`: `query`, `series` of `{ column, label }`, `xLabel`, optionally `bucket`, and `stacked` for `bar`.
+- `bar` and `line`: `query`, `series` of `{ column, label }`, `xLabel`, optionally `bucket`, and `stacked` for `bar`. There is no `yLabel`: the series' labels name the values.
 - `table`: `query`, `label` `{ column, label }`, `columns` of `{ column, label, show? }`; `show` is `value`, `change` or `share`.
 - `text` and `notes`: `markdown`. `callout`: `tone` (`info`, `warning`, `success`), `lead`, optionally `markdown`.
 

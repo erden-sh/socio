@@ -23,7 +23,7 @@ import { type EditorCommand, type EditorState, LINK_HREF } from './bridge';
 // menu's headings, the link prompt and its notice), and `app.pages`' for what
 // the web's toolbar doesn't have (Task list, Paste image, Edit link, Remove link).
 
-export type ToolbarAction = EditorCommand | 'link' | 'pasteImage';
+export type ToolbarAction = EditorCommand | 'link' | 'pasteImage' | 'addPhoto';
 
 export interface ToolbarButton {
     readonly action: ToolbarAction;
@@ -58,6 +58,13 @@ export const FORMAT_BUTTONS: readonly ToolbarButton[] = [
 export const PASTE_IMAGE_BUTTON: ToolbarButton = {
     action: 'pasteImage',
     label: pages('editor.paste-image'),
+    toggle: false,
+};
+
+/** Add photo (socio-140): a menu of the camera and the library, after Paste image. */
+export const ADD_PHOTO_BUTTON: ToolbarButton = {
+    action: 'addPhoto',
+    label: pages('editor.add-photo'),
     toggle: false,
 };
 
@@ -105,6 +112,8 @@ export function toolbarButtons(
     ready: boolean,
     /** Paste image's: the clipboard holds an image and no paste is going. */
     canPasteImage = false,
+    /** Add photo's: no paste or photo is going. */
+    canAddPhoto = false,
 ): ToolbarButtonView[] {
     return buttons.map((button) => {
         if (state === null || !ready) {
@@ -113,7 +122,8 @@ export function toolbarButtons(
         const disabled =
             (button.action === 'undo' && !state.canUndo) ||
             (button.action === 'redo' && !state.canRedo) ||
-            (button.action === 'pasteImage' && !canPasteImage);
+            (button.action === 'pasteImage' && !canPasteImage) ||
+            (button.action === 'addPhoto' && !canAddPhoto);
         return { ...button, active: button.toggle && isActive(button.action, state), disabled };
     });
 }

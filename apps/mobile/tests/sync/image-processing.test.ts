@@ -6,6 +6,7 @@ import {
     IMAGE_MAX_BYTES,
     IMAGE_MAX_SIDE,
     jpegName,
+    MEDIA_IMAGE_PROFILE,
     needsProcessing,
     PAGE_IMAGE_PROFILE,
     pageImageProblem,
@@ -146,5 +147,23 @@ describe('the page image profile', () => {
         expect(pageImageProblem({ mime: 'image/jpeg', bytes: 5 * MB + 1 })).toBe('too-large');
         expect(pageImageProblem({ mime: 'image/png', bytes: 0 })).toBe('empty');
         expect(pageImageProblem({ mime: 'image/webp', bytes: 5 * MB })).toBeNull();
+    });
+});
+
+describe('the media image profile (socio-140)', () => {
+    it('turns a large HEIC into a JPEG at its full dimensions, as the web uploads originals', async () => {
+        const fake = fakeRender(() => 40 * MB);
+        const out = await createImageProcessor({ ...fake, profile: MEDIA_IMAGE_PROFILE })(picked({ bytes: 30 * MB }));
+        expect(fake.renders).toEqual([{ maxSide: Number.POSITIVE_INFINITY, uri: expect.any(String) }]);
+        expect(out).toMatchObject({ name: 'IMG_0001.jpg', mime: 'image/jpeg', bytes: 40 * MB });
+        // A JPEG, at any size, goes as picked.
+        const jpeg = picked({ mime: 'image/jpeg', name: 'a.jpg', bytes: 80 * MB });
+        expect(await createImageProcessor({ ...fake, profile: MEDIA_IMAGE_PROFILE })(jpeg)).toBe(jpeg);
+    });
+
+    it('leaves the page profile’s limit as it was: at most 4096 on the longest side', async () => {
+        const fake = fakeRender(() => MB);
+        await createImageProcessor({ ...fake, profile: PAGE_IMAGE_PROFILE })(picked());
+        expect(fake.renders.map((render) => render.maxSide)).toEqual([IMAGE_MAX_SIDE]);
     });
 });

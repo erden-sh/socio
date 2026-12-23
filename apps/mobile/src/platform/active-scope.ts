@@ -31,7 +31,7 @@ import { createSizeOf } from './cache-size';
 import { markScopeOpened } from './cold-start';
 import { randomId } from './crypto';
 import { appFetch } from './fetch';
-import { processImage, processIssueImage, processPageImage } from './image-processor';
+import { processImage, processIssueImage, processMediaImage, processPageImage } from './image-processor';
 import { network } from './network';
 import { followWorkspaceWords } from './server-words';
 import { APP_USER_AGENT } from './user-agent';
@@ -100,6 +100,7 @@ export const activeScope = createActiveScope({
                 processImage,
                 processPageImage,
                 processIssueImage,
+                processMediaImage,
             },
             fetch: appFetch,
             userAgent: APP_USER_AGENT,

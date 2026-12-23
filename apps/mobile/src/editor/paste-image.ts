@@ -29,6 +29,9 @@ import { FILE_UPLOAD_COPY, type FileUploads } from '../sync/upload-file';
 //   the WebView (`socio-insert-image`) at the cursor.
 // - The upload's row and copy go once it settled either way (`forget`); the
 //   file stays in the person's Files.
+// - **A photo** from the camera or the library (socio-140, the toolbar's Add
+//   photo) takes the same path from its file on (`addPickedImage`), online
+//   only too (PHOTO_NEEDS_CONNECTION).
 // - Its words are `app.pages` keys (`editor.paste.*`, and the uploads' refusals
 //   `uploads.*` through `FILE_UPLOAD_COPY`).
 
@@ -42,6 +45,8 @@ export const PASTE_FAILED = pages('editor.paste.failed');
 export const PASTE_NOTHING = pages('editor.paste.nothing');
 /** The images endpoint's 403, in its words. */
 export const PASTE_CANT_EDIT = pages('editor.paste.cant-edit');
+/** Offline, for a photo from the camera or the library (socio-140). */
+export const PHOTO_NEEDS_CONNECTION = pages('editor.photo.needs-connection');
 
 /** A picture as the paste gave it. */
 export interface PastedImage {
@@ -108,7 +113,7 @@ async function embedOf(response: Response, signal?: AbortSignal): Promise<string
 
 /** Uploads a pasted picture and makes it an image of the Space; the block to insert, or the words why not. */
 export async function addPastedImage(options: PasteImageOptions, pasted: PastedImage): Promise<PasteImageResult> {
-    const { spaceId, connected, uploads, fetch, writeTemporary, measure, onError = () => {} } = options;
+    const { connected, writeTemporary, onError = () => {} } = options;
     const now = options.now ?? (() => new Date());
     if (!connected()) {
         return { kind: 'refused', text: PASTE_NEEDS_CONNECTION };
@@ -120,6 +125,31 @@ export async function addPastedImage(options: PasteImageOptions, pasted: PastedI
         onError(error);
         return { kind: 'refused', text: FILE_UPLOAD_COPY['copy-failed'] };
     }
+    return addPageImage(options, picked, PASTE_NEEDS_CONNECTION);
+}
+
+/**
+ * A photo from the camera or the library (socio-140): the paste's path from its file on, the same
+ * page image profile, upload and Space image. `picked` is the picker's own temporary file, which the
+ * upload deletes once copied.
+ */
+export async function addPickedImage(
+    options: Omit<PasteImageOptions, 'writeTemporary'>,
+    picked: PickedFile,
+): Promise<PasteImageResult> {
+    if (!options.connected()) {
+        return { kind: 'refused', text: PHOTO_NEEDS_CONNECTION };
+    }
+    return addPageImage(options, picked, PHOTO_NEEDS_CONNECTION);
+}
+
+/** Uploads `picked` to the person's Files and makes it an image of the page's Space. */
+async function addPageImage(
+    options: Omit<PasteImageOptions, 'writeTemporary'>,
+    picked: PickedFile,
+    offline: Line,
+): Promise<PasteImageResult> {
+    const { spaceId, connected, uploads, fetch, measure, onError = () => {} } = options;
     const added = await uploads.add(picked, 'image');
     if ('problem' in added) {
         return { kind: 'refused', text: FILE_UPLOAD_COPY[added.problem] };
@@ -140,7 +170,7 @@ export async function addPastedImage(options: PasteImageOptions, pasted: PastedI
             if (error !== null && error !== 'refused' && error !== 'bad-answer') {
                 return { kind: 'refused', text: FILE_UPLOAD_COPY[error] };
             }
-            return { kind: 'refused', text: connected() ? PASTE_FAILED : PASTE_NEEDS_CONNECTION };
+            return { kind: 'refused', text: connected() ? PASTE_FAILED : offline };
         }
         const size = await (measure?.(path) ?? Promise.resolve(null)).catch((error: unknown) => {
             onError(error);
@@ -151,7 +181,7 @@ export async function addPastedImage(options: PasteImageOptions, pasted: PastedI
             response = await fetch(spaceImagesPath(spaceId), { method: 'POST', json: { fileId } });
         } catch (error) {
             onError(error);
-            return { kind: 'refused', text: connected() ? PASTE_FAILED : PASTE_NEEDS_CONNECTION };
+            return { kind: 'refused', text: connected() ? PASTE_FAILED : offline };
         }
         if (response.status !== 201) {
             await response.body?.cancel().catch(() => {});

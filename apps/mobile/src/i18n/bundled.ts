@@ -61,6 +61,9 @@ import { LOCALE_FILES } from './locale-files';
  * `settings.person-dialogs` the web's People words an admin's People says as the web does (a person's
  * state and role, Invite people, a password link, the sign-in link, Deactivate's preview and
  * Reactivate); `errors.auth` and `errors.access` the web's words for those refusals' codes.
+ * `app.media` Media's uploads and the notices of its changes; `media`, `media.dialogs` and
+ * `errors.media` the web's Media words the phone says as the web does (New folder, Upload, Delete's
+ * questions, what came of each) and the web's words for its refusals' codes.
  */
 export const APP_NAMESPACES = [
     'common',
@@ -121,6 +124,10 @@ export const APP_NAMESPACES = [
     'settings.person-dialogs',
     'errors.auth',
     'errors.access',
+    'app.media',
+    'media',
+    'media.dialogs',
+    'errors.media',
 ] as const;
 
 export type AppNamespace = (typeof APP_NAMESPACES)[number];

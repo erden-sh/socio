@@ -33,7 +33,7 @@
     "saved": "Toast after a view was saved. {{name}} is the view's name.",
     "save-as-new": "Button that saves the view as it is now as a new view. The phone app's dataset view says it too.",
     "copy-name": "The name a new view starts with in the Save as new view dialog. {{name}} is the view it was made from. The phone app's dataset view says it too.",
-    "cancel": "Button that closes a dialog without saving. The phone app's dataset view says it too. Also the phone app's Field settings, in the question before removing options rows still use.",
+    "cancel": "Button that closes a dialog without saving. The phone app's dataset view says it too. Also the phone app's Field settings, in the question before removing options rows still use. Also the phone app's date field (row sheet, New row, a dashboard's dates), under the iPhone's calendar: closes it without changing the date.",
     "tools.filter": "Toolbar button that opens the filter editor, and the editor's heading. The phone app's dataset view says it too.",
     "tools.sort": "Toolbar button that opens the sort editor, and its heading. The phone app's dataset view says it too.",
     "tools.group": "Toolbar button that opens the grouping editor, and its heading. The phone app's dataset view says it too.",

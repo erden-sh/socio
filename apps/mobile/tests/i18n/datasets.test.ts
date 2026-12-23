@@ -55,6 +55,7 @@ const VALUES: Record<string, string | number> = {
     tables: '3 tables',
     rows: '120 rows',
     field: 'Owner',
+    date: 'Nov 25, 2026',
     query: 'ad',
     theirs: 'Room A',
     mine: 'Room B',
@@ -207,6 +208,8 @@ const PARTS: readonly { file: string; from: string; to: string }[] = [
     { file: 'screens/dataset-fields.tsx', from: 'function DatasetFields(', to: '\nfunction SwitchRow(' },
     { file: 'screens/dataset-fields.tsx', from: 'function OptionsEditor(', to: '\n}\n' },
     { file: 'screens/dataset-new-row.tsx', from: 'function DatasetNewRow(', to: '\n}\n' },
+    // The date field the row sheet, New row and the dashboards share (socio-143).
+    { file: 'screens/dataset-date-field.tsx', from: 'export function DateField(', to: '\n}\n' },
 ];
 
 const withoutComments = (code: string) => code.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
@@ -263,7 +266,7 @@ describe('the dataset views’ source', () => {
             if (/\bdatasets\b/.test(code)) {
                 // A literal straight inside another call (`dataspaceViews('conflict.part')`) is that call's.
                 for (const match of code.matchAll(
-                    /(?<!\w\(\s*)'((?:web|rows|board|calendar|view|export|options|record|conflict|save-new|reads|footer|table-note|list|writes|filter|edit|fields|field|new-row)(?:\.[a-z-]+)+)'/g,
+                    /(?<!\w\(\s*)'((?:web|rows|board|calendar|view|export|options|record|conflict|save-new|reads|footer|table-note|list|writes|filter|edit|fields|field|new-row|date-field)(?:\.[a-z-]+)+)'/g,
                 )) {
                     named.add(match[1]!);
                 }

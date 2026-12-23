@@ -1,0 +1,18 @@
+{
+    "upload.progress": "Line at the top of the phone app's Media screen while files upload one at a time. name is the file's name; at is which file this is; total how many are uploading. The phone can't tell how much of a file has gone, so there is no percent.",
+    "upload.started": "What a screen reader says once when uploads into Media begin. count is how many files.",
+    "upload.cancel": "Button beside the upload line in Media: stops the upload going and the ones waiting.",
+    "upload.cancel-label": "What a screen reader adds for the Cancel button beside the upload line in Media: what tapping it does.",
+    "upload.canceled": "Short notice in Media after the person canceled the uploads before any file finished.",
+    "upload.canceled-after": "Short notice in Media after the person canceled the uploads; count files had already finished and stay in the folder.",
+    "upload.no-answer": "Line under a file in Media whose upload lost the connection before the workspace answered. name is the file's name. It may be in the folder already, so the person should look before trying again.",
+    "upload.missing": "Line under a file in Media whose upload can't go on: the phone's copy of it is gone. name is the file's name.",
+    "upload.not-copied": "Notice in Media when picked files couldn't be read on the phone to upload. names is the list of their names.",
+    "upload.try-again": "Button under a file in Media whose upload failed: uploads it again.",
+    "upload.try-again-label": "What a screen reader adds for Try again under a failed upload in Media: what tapping it does. name is the file's name.",
+    "upload.dismiss": "Button under a file in Media whose upload failed: removes it from the list without uploading.",
+    "upload.dismiss-label": "What a screen reader adds for Dismiss under a failed upload in Media: what tapping it does. name is the file's name.",
+    "needs-connection": "Notice in the phone app's Media when the person tries to upload, make a folder or delete while the phone can't reach the workspace.",
+    "no-answer": "Notice in Media when a new folder or a delete got no answer from the workspace: it may have happened anyway.",
+    "sign-in": "Notice in Media when the workspace refused a change because the person's session ended: they need to sign in again."
+}

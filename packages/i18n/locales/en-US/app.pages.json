@@ -181,6 +181,7 @@
         "merge-clashed": "A change made elsewhere touched the lines you were typing in, so your last few words were replaced. The page shows both changes up to then.",
         "task-list": "Task list",
         "paste-image": "Paste image",
+        "add-photo": "Add photo",
         "edit-link": "Edit link",
         "remove-link": "Remove link",
         "paste": {
@@ -190,6 +191,9 @@
             "nothing": "There’s no image to paste.",
             "cant-edit": "You can’t edit pages in that Space.",
             "later": "Pasting images into a page isn’t available on the phone yet."
+        },
+        "photo": {
+            "needs-connection": "Adding photos needs a connection"
         }
     },
     "uploads": {
