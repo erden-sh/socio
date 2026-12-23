@@ -81,7 +81,8 @@ describe('the tab table', () => {
         expect(attention).toContain('useTabBadge(handle, attentionCount(useAttention()));');
         // Spaces' badge: the pages changed elsewhere (CB-459).
         expect(attention).toContain('useTabBadge(handle, spacesAttention(useAllPageConflicts()));');
-        expect(attention).toContain("type: 'SET_PARAMS'");
+        // A SET_PARAMS that drops a restore's nested params once the tab's stack took them (socio-152).
+        expect(attention).toContain('dispatch(tabParamsAction(');
         // What the Inbox held is at the top of Chats, and nothing shows while it's empty.
         expect(read('screens/chats.tsx')).toContain('<AttentionSections view={attention} />');
         expect(attention).toMatch(/if \(view\.empty\) \{\n\s+return null;/);

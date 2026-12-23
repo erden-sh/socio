@@ -127,6 +127,49 @@ export const TAB_REDIRECTS = { Inbox: 'Chats' } as const satisfies Record<string
 export const TAB_WORDS_PARAM = 'words';
 
 /**
+ * The params a navigate from outside a tab's stack leaves on the tab's route (`inTabAction`, Home's
+ * restores, a link's `NAVIGATE Tabs`): React Navigation reads them as a navigate inside the tab's
+ * stack again whenever the route's params become a new object it hasn't consumed, so a later
+ * SET_PARAMS on the route (the words, a badge) pushed the restored page again over whatever the tab
+ * showed (socio-152). Once the tab's stack has mounted it has taken them, and they go.
+ */
+const NESTED_PARAMS = {
+    screen: undefined,
+    params: undefined,
+    initial: undefined,
+    state: undefined,
+    path: undefined,
+    pop: undefined,
+    merge: undefined,
+} as const;
+
+/** A tab's route, as the tab navigator's layout sees it: its stack's state once that has mounted. */
+export interface TabRoute {
+    readonly key: string;
+    readonly params?: object;
+    readonly state?: object;
+}
+
+/**
+ * Sets `params` on tab route `route` of tab navigator `navigator`, a merge as SET_PARAMS is. While
+ * the tab's stack has mounted (`route.state`), the nested navigate's params left on the route go in
+ * the same action, so the new params object never opens that page again. Before then they stay:
+ * the stack opens on them as it mounts.
+ */
+export function tabParamsAction<Params extends Readonly<Record<string, unknown>>>(
+    navigator: string,
+    route: TabRoute,
+    params: Params,
+) {
+    return {
+        type: 'SET_PARAMS',
+        payload: { params: route.state === undefined ? params : { ...NESTED_PARAMS, ...params } },
+        source: route.key,
+        target: navigator,
+    } as const;
+}
+
+/**
  * The Chats and Spaces tabs' badges ride on their routes' params (`attention`, a count): the shell's
  * TabBadge (shell-tabs.tsx) sets each from the open workspace, since a tab's options can't read the
  * live store, and a tab mounts only once it is opened.

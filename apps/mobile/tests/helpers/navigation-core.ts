@@ -19,6 +19,9 @@ export type NavigationCore = Pick<
     | 'getFocusedRouteNameFromRoute'
     | 'StackRouter'
     | 'TabRouter'
+    | 'BaseNavigationContainer'
+    | 'createNavigatorFactory'
+    | 'useNavigationBuilder'
 >;
 
 const nativeDir = realpathSync(join(import.meta.dirname, '../../node_modules/@react-navigation/native'));
