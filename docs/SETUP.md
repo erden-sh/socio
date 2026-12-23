@@ -382,6 +382,21 @@ pnpm run auth access-policy-reset   # break glass: the environment applies again
 
 `deactivate` and `reactivate` do what **People → Deactivate** and **Reactivate** do, with the same guards: you can't deactivate the last active admin. From the shell only, `deactivate` may deactivate the workspace owner (at a verified customer contact's request); ownership then passes to the earliest-created active admin. A deactivation signs the person out everywhere. It revokes the API keys they made, ends their mini app sessions, pauses their schedules and disconnects their subscriptions. It prints what ended, and the audit names `cli` as who did it. A running server stops the person's job runs within a second. The CLI can't reach what lives in the server's memory: open mini app connections stay until they close or the server restarts, and a mini app sign-in code made in the last minute still works once. So use **People** while an admin can sign in. `list` marks the workspace owner with `(owner)` and deactivated accounts with `(deactivated)`.
 
+### Plugin secrets from the shell
+
+To set a service plugin's own secret without pasting it on **Settings → Secrets** (socio-148), run the secrets command in the container with the stack's environment. It acts as a named, active workspace admin, so the change is the one that admin would make on the page, with the same checks and audit lines, each marked `with cli`:
+
+```sh
+node dist/server/server/workspace-secrets/secrets-cli.js set-plugin-secret --plugin reports-review --name REPORTS_STAFF_CLIENT_JWK --as admin@example.com < value-file
+node dist/server/server/workspace-secrets/secrets-cli.js list-plugin-secrets --plugin reports-review
+```
+
+- The value comes only from stdin: all of it, less one trailing newline. An empty value is refused, and no option takes a value. It is never printed.
+- The plugin must be an installed service plugin and declare the name in its manifest's `secrets`. If the plugin has no secret of that name yet, one is created as its own. If it has one, the value becomes a new version, and the old version stays readable for the default overlap window. A name served by a shared workspace secret is refused: replace that secret on the page.
+- `--as` needs Better Auth (`AUTH_PROVIDER=betterauth`) and an active admin's account email.
+- `list-plugin-secrets` prints each declared name, `set` or `not set`, and `required` or `optional`.
+- Exit codes: 0 done, 1 refused, 2 usage, with a one-line reason on stderr.
+
 ### Sessions and security
 
 Sessions are database-backed, in an HttpOnly, `SameSite=Strict` cookie, valid for 7 days and renewed while in use. With an https `APP_ORIGIN` it is `__Host-cb.session_token` (Secure, `Path=/`, no Domain), and so are Better Auth's other cookies (`__Host-cb.*`): the server renames Better Auth's `__Secure-cb.*` cookies on the way out and reads only `__Host-cb.*` ones on the way in, so a page on a subdomain (a mini app) can't plant a session on the app ([cookie tossing](SECURITY-ARCHITECTURE.md#cookie-tossing)). Over http (local development) it stays `cb.session_token`. **Upgrading to this version signs everyone out once**: sessions in the old `__Secure-cb.session_token` cookie are ignored, and people sign in again (their passkeys, passwords and providers still work). **Account & security** has "Sign out everywhere"; changing or resetting a password signs out other sessions; admins can sign a person out under **People**. Tabs of one browser follow each other: sign out in one and the others show sign-in at once; sign in in one (or come back from a provider or a sign-in link) and the others return to the app without a reload. A signed-out tab doesn't poll the server; it checks again when you come back to it. Sign-in endpoints are rate-limited per client address (email sign-in 30 a minute). With Better Auth, mock sign-in is off. There is no owner token any more: the server warns if `OWNER_TOKEN`, `OWNER_TOKEN_FILE` or `AUTH_MOCK_ALLOW_REMOTE` is still set, and ignores them. See [SECURITY.md](../SECURITY.md).

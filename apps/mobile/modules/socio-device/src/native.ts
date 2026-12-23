@@ -54,6 +54,23 @@ export interface SocioDeviceNative extends EventEmitter<SocioDeviceEvents> {
     previewFile(path: string, mimeType: string, name: string, contentUri: string | null): Promise<FilePreviewResult>;
     /** Asks where to keep a copy of a file of the app's, with the system's own panel, and writes it there. */
     saveFile(path: string, mimeType: string, name: string): Promise<FileSaveResult>;
+    /**
+     * Android: the phone's languages, the app's per-app languages and the ones the app last set
+     * itself (socio-147). iOS: all empty, as the app sets no language there.
+     */
+    appLocales(): AppLocaleLists;
+    /** Android: sets the app's per-app languages, BCP-47 tags ([]: the phone's). iOS: does nothing. */
+    setAppLocales(tags: string[]): Promise<void>;
+}
+
+/** What `appLocales` answers: BCP-47 tags, most preferred first. */
+export interface AppLocaleLists {
+    /** The phone's own languages, whatever the app's per-app languages are. */
+    system: string[];
+    /** The app's per-app languages ([]: none, the phone's apply). */
+    app: string[];
+    /** What `setAppLocales` last set ([]: never, or cleared). */
+    applied: string[];
 }
 
 /** `no-app`: nothing on the phone previews the file's type. `unavailable`: no screen to show it over. */

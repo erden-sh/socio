@@ -5,9 +5,9 @@ import { intlLocale, isSupportedLocale, LOCALES, SOURCE_LOCALE, SUPPORTED_LOCALE
 // names are in the app's language, not the phone's: iOS's UIDatePicker takes
 // it as `locale` (an NSLocale identifier, which reads BCP-47 tags such as
 // es-419 and pt-BR). Android's dialog has no such setting: it speaks the
-// app's per-app language as Android knows it (Settings, or the phone's own),
-// which the app's language setting doesn't change. No React Native, so
-// tests/i18n runs it under Node.
+// app's per-app language, which the app sets to the same locale
+// (android-locale.ts, socio-147). No React Native, so tests/i18n runs it
+// under Node.
 
 /** Registered locales with words of their own (the pseudo-locale left out). */
 const REAL_LOCALES = SUPPORTED_LOCALES.filter((locale) => !('pseudo' in LOCALES[locale]));

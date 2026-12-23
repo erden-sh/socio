@@ -1,4 +1,3 @@
-import { useNavigation } from '@react-navigation/native';
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, Alert, Linking, View } from 'react-native';
 
@@ -10,6 +9,7 @@ import { useSay } from '../i18n/use-t';
 import type { Words } from '../i18n/words';
 import { useWorkspaceScope } from '../live';
 import type { BarItem } from '../navigation/native-bar';
+import { useOwnRoute } from '../navigation/own-route';
 import { clearPickerCache, pick } from '../platform/pickers';
 import { parentFolder } from '../shell/media';
 import {
@@ -92,7 +92,8 @@ function ask(question: MediaQuestion, say: (line: Words) => string, onConfirm: (
 
 /** The Media screen's actions for `folder`, whose kept listing says the file size limit. */
 export function useMediaActions(folder: string, fileMaxBytes: number | null): MediaActions {
-    const navigation = useNavigation();
+    // Answers can land after the person moved on: navigate only for this page (socio-155).
+    const page = useOwnRoute();
     const changes = useMediaChanges();
     const say = useSay();
     const { scheduler } = useWorkspaceScope();
@@ -183,8 +184,8 @@ export function useMediaActions(folder: string, fileMaxBytes: number | null): Me
         }
         setNaming(false);
         if (result.outcome === 'done') {
-            // The web opens the new folder.
-            navigation.dispatch({ type: 'PUSH', payload: { name: 'Media', params: { folder: result.value.path } } });
+            // The web opens the new folder, here only while this folder still shows.
+            page.pushIfShown({ type: 'PUSH', payload: { name: 'Media', params: { folder: result.value.path } } });
         }
         return undefined;
     };
@@ -217,19 +218,14 @@ export function useMediaActions(folder: string, fileMaxBytes: number | null): Me
             }
             void changes.deleteFolder(folder).then((result) => {
                 const notice = changeNotice('delete-folder', result);
-                if (result.outcome === 'done' && live.current) {
-                    // The web opens the folder it was in.
-                    if (navigation.canGoBack()) {
-                        navigation.goBack();
-                    } else {
-                        navigation.dispatch({
-                            type: 'REPLACE',
-                            payload: { name: 'Media', params: { folder: parentFolder(folder) } },
-                        });
-                    }
-                }
+                // The web opens the folder it was in: this page goes, and only this page, never one
+                // opened over it meanwhile; at its stack's root, the folder it was in takes its place.
+                const closed =
+                    result.outcome === 'done' &&
+                    live.current &&
+                    page.close({ name: 'Media', params: { folder: parentFolder(folder) } });
                 if (notice !== null) {
-                    if (result.outcome === 'done') {
+                    if (closed) {
                         // This screen is leaving: the toast would go with it.
                         announce(say(notice.text));
                     } else {

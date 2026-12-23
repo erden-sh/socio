@@ -59,8 +59,23 @@ vi.mock('../../src/i18n/use-t', async () => {
     const { en } = await import('../helpers/words');
     return { useSay: () => en };
 });
-const navigation = { dispatch: vi.fn(), goBack: vi.fn(), canGoBack: () => true };
-vi.mock('@react-navigation/native', () => ({ useNavigation: () => navigation }));
+// A page pushed in a stack, [root, this page], unless a case runs the real React Navigation core.
+const navigation = {
+    dispatch: vi.fn(),
+    goBack: vi.fn(),
+    canGoBack: () => true,
+    isFocused: () => true,
+    getState: () => ({ key: 'stack', index: 1, routes: [{ key: 'root' }, { key: 'media-page' }] }),
+};
+const realNavigation = vi.hoisted(() => ({ on: false }));
+vi.mock('@react-navigation/native', async () => {
+    const { navigationCore } = await import('../helpers/navigation-core');
+    const core = navigationCore as unknown as { useNavigation: () => unknown; useRoute: () => unknown };
+    return {
+        useNavigation: () => (realNavigation.on ? core.useNavigation() : navigation),
+        useRoute: () => (realNavigation.on ? core.useRoute() : { key: 'media-page', name: 'Media' }),
+    };
+});
 
 const picks: { files: PickedFile[] } = { files: [] };
 const pick = vi.fn(async () => ({ kind: 'picked' as const, files: picks.files }));
@@ -139,6 +154,7 @@ beforeEach(() => {
     picks.files = [];
     uploads = { uploads: [], done: 0, total: 0, notice: null };
     vi.clearAllMocks();
+    realNavigation.on = false;
 });
 
 const settle = () => act(async () => {});
@@ -291,7 +307,12 @@ describe('deleting', () => {
         await act(async () => alerts[0]!.buttons[1]!.onPress!());
         await settle();
         expect(changes.deleteFolder).toHaveBeenCalledWith('reports/');
-        expect(navigation.goBack).toHaveBeenCalled();
+        expect(navigation.dispatch).toHaveBeenCalledWith({
+            type: 'POP',
+            payload: { count: 1 },
+            source: 'media-page',
+            target: 'stack',
+        });
         expect(announced).toEqual(['Deleted the folder and 2 files.']);
     });
 });
@@ -353,5 +374,134 @@ describe('the uploads’ line', () => {
         expect(s.all('UndoToast').map((node) => node.props.text)).toEqual(['Uploaded 2 files.']);
         await act(async () => s.all('UndoToast')[0]!.props.onHide());
         expect(changes.clearNotice).toHaveBeenCalled();
+    });
+});
+
+// Late answers (socio-155), in the real React Navigation core's stack (tests/helpers/navigation-core.ts):
+// the page that asked is gone, or another page opened over it, when the answer lands.
+describe('an answer that lands after the person moved on', () => {
+    type Route = { key: string; name: string; params?: { folder?: string } };
+    type Container = {
+        getRootState(): { routes: Route[]; index: number };
+        dispatch(action: object): void;
+    };
+    type Built = {
+        state: { routes: Route[] };
+        descriptors: Record<string, { render(): ReactNode }>;
+        NavigationContent: (props: { children: ReactNode }) => ReactNode;
+    };
+
+    async function mountStack() {
+        const { navigationCore } = await import('../helpers/navigation-core');
+        const { BaseNavigationContainer, createNavigatorFactory, useNavigationBuilder, StackRouter } = navigationCore;
+        const build = useNavigationBuilder as unknown as (router: unknown, options: object) => Built;
+        // As the native stack keeps them: every route mounted, the top last.
+        const Stack = (props: { children: ReactNode; initialRouteName?: string }) => {
+            const { state, descriptors, NavigationContent } = build(StackRouter, props);
+            return h(
+                NavigationContent,
+                null,
+                state.routes.map((route) => h('Page', { key: route.key }, descriptors[route.key]!.render())),
+            );
+        };
+        const stack = createNavigatorFactory(Stack as never)() as unknown as {
+            Navigator: (props: Record<string, unknown>) => ReactNode;
+            Screen: (props: Record<string, unknown>) => ReactNode;
+        };
+        const MediaPage = ({ route }: { route: Route }) => h(Harness, { folder: route.params?.folder ?? '' });
+        const Blank = () => null;
+        const ref: { current: Container | null } = { current: null };
+        realNavigation.on = true;
+        let renderer!: ReactTestRenderer;
+        await act(async () => {
+            renderer = create(
+                h(
+                    BaseNavigationContainer as never,
+                    { ref },
+                    h(
+                        stack.Navigator,
+                        { initialRouteName: 'Root' },
+                        h(stack.Screen, { name: 'Root', component: Blank }),
+                        h(stack.Screen, { name: 'Media', component: MediaPage }),
+                        h(stack.Screen, { name: 'Other', component: Blank }),
+                    ),
+                ),
+            );
+        });
+        rendered.push(renderer);
+        const go = (action: object) => act(async () => ref.current!.dispatch(action));
+        await go({ type: 'PUSH', payload: { name: 'Media', params: { folder: 'reports/' } } });
+        const shown = () =>
+            ref.current!.getRootState().routes.map((route) => `${route.name}${route.params?.folder ?? ''}`);
+        const all = (type: string) => renderer.root.findAll((node) => node.type === type);
+        return { go, shown, all };
+    }
+
+    function held<T>() {
+        let release: (value: T) => void = () => {};
+        const promise = new Promise<T>((resolve) => {
+            release = resolve;
+        });
+        return { promise, release };
+    }
+
+    async function startNewFolder(s: Awaited<ReturnType<typeof mountStack>>) {
+        const answer = held<{ outcome: 'done'; value: { path: string } }>();
+        changes.createFolder.mockImplementationOnce(() => answer.promise);
+        const bar = actions.bar.find((item) => item.id === 'media-new-folder') as unknown as { onPress(): void };
+        await act(async () => bar.onPress());
+        const prompt = s.all('TextPrompt')[0]!.props as { onSave: (text: string) => Promise<unknown> };
+        let saved!: Promise<unknown>;
+        await act(async () => {
+            saved = prompt.onSave('q4');
+        });
+        return async () => {
+            await act(async () => {
+                answer.release({ outcome: 'done', value: { path: 'reports/q4/' } });
+                await saved;
+            });
+        };
+    }
+
+    it('New folder opens the new folder while the page that asked still shows', async () => {
+        const s = await mountStack();
+        const land = await startNewFolder(s);
+        await land();
+        expect(s.shown()).toEqual(['Root', 'Mediareports/', 'Mediareports/q4/']);
+    });
+
+    it('New folder opens nothing once the page that asked is gone', async () => {
+        const s = await mountStack();
+        const land = await startNewFolder(s);
+        await s.go({ type: 'GO_BACK' });
+        expect(s.shown()).toEqual(['Root']);
+        await land();
+        expect(s.shown()).toEqual(['Root']);
+    });
+
+    it('New folder opens nothing over a page opened meanwhile', async () => {
+        const s = await mountStack();
+        const land = await startNewFolder(s);
+        await s.go({ type: 'PUSH', payload: { name: 'Other' } });
+        await land();
+        expect(s.shown()).toEqual(['Root', 'Mediareports/', 'Other']);
+    });
+
+    it('Delete folder closes the deleted folder’s page, never a page opened meanwhile', async () => {
+        const s = await mountStack();
+        const answer = held<{ outcome: 'done'; value: { deleted: number } }>();
+        changes.deleteFolder.mockImplementationOnce(() => answer.promise);
+        const menu = actions.bar.find((item) => item.id === 'media-folder-actions') as unknown as {
+            menu: { onAction(name: string): void };
+        };
+        await act(async () => menu.menu.onAction('delete-folder'));
+        await act(async () => alerts[0]!.buttons[1]!.onPress!());
+        await s.go({ type: 'PUSH', payload: { name: 'Other' } });
+        await act(async () => {
+            answer.release({ outcome: 'done', value: { deleted: 2 } });
+        });
+        await settle();
+        expect(s.shown()).toEqual(['Root', 'Other']);
+        expect(announced).toEqual(['Deleted the folder and 2 files.']);
     });
 });
