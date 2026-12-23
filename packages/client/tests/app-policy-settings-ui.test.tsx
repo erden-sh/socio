@@ -92,8 +92,18 @@ function workspace(initial: Record<string, unknown> = {}, { hold = false } = {})
     return { mutate, answers, other, between };
 }
 
-it('shows the app lock switch by default', () => {
+it('shows the app lock switch by default, with the saved value, and saves it', async () => {
     expect(WEB_APP_LOCK_SWITCH).toBe(true);
+    const mutate = vi.fn(async () => true);
+    // No appLockSwitch prop: the component's own default.
+    await act(async () =>
+        root.render(<AppPolicySetting policy={{ appLock: true }} readOnly={false} mutate={mutate} />),
+    );
+    expect(host.textContent).toContain('Require the app lock');
+    expect(boxes()).toHaveLength(2);
+    expect(boxes()[0].getAttribute('aria-checked')).toBe('true');
+    await act(async () => boxes()[0].click());
+    expect(mutate).toHaveBeenLastCalledWith('/settings', 'PATCH', { appPolicy: { appLock: false } });
 });
 
 it('hides the app lock switch when turned off and keeps a saved value', async () => {
