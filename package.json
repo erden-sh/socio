@@ -1,6 +1,6 @@
 {
     "name": "socio",
-    "version": "0.71.0",
+    "version": "0.72.0",
     "description": "Your team's workspace, with AI socios: chat, rooms, pages, a board and approvals in one place, on the web and on your phone.",
     "private": true,
     "homepage": "https://socio.sh",
@@ -58,7 +58,7 @@
         "check:docs-boundary": "node scripts/check-docs-boundary.mjs",
         "check:i18n": "node --import tsx scripts/i18n-build.mjs --check && node scripts/i18n-content-guard.mjs",
         "i18n:check": "pnpm run --silent check:i18n",
-        "i18n:types": "node --import tsx scripts/i18n-build.mjs --check --write-types",
+        "i18n:types": "node scripts/i18n-types.mjs",
         "classify:eval": "node --env-file-if-exists=.env --import tsx scripts/classify-eval.ts",
         "ontology:graph": "node ontology/scripts/build-repo-graph.mjs",
         "ontology:check": "erden check ontology"
