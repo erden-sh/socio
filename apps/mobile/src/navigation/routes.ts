@@ -107,7 +107,7 @@ export const ROUTES = {
     // the web's path. Its large title is its Space's name, with the Keep offline
     // toggle in the bar.
     Space: { gates: ['shell'], linking: 'spaces/:spaceId', preset: page({ header: 'large' }), tab: 'Spaces' },
-    // A Space's memory and radar, read-only, at the web's paths: the
+    // A Space's memory, radar and settings, at the web's paths: the
     // Space's screen opened on that tab, which then switches in place.
     SpaceMemory: {
         gates: ['shell'],
@@ -118,6 +118,12 @@ export const ROUTES = {
     SpaceRadar: {
         gates: ['shell'],
         linking: 'spaces/:spaceId/radar',
+        preset: page({ header: 'large' }),
+        tab: 'Spaces',
+    },
+    SpaceSettings: {
+        gates: ['shell'],
+        linking: 'spaces/:spaceId/settings',
         preset: page({ header: 'large' }),
         tab: 'Spaces',
     },

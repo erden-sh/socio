@@ -23,7 +23,7 @@ import { RunScreen, RunsScreen } from '../screens/runs';
 import { JobScreen, ScheduleScreen, SchedulesScreen } from '../screens/schedules';
 import { SettingsScreen } from '../screens/settings';
 import { SocioScreen } from '../screens/socio';
-import { SpaceMemoryScreen, SpaceRadarScreen, SpaceScreen } from '../screens/space';
+import { SpaceMemoryScreen, SpaceRadarScreen, SpaceScreen, SpaceSettingsScreen } from '../screens/space';
 import { TechnicalDetailsScreen } from '../screens/technical-details';
 import { UnsentScreen } from '../screens/unsent-list';
 
@@ -53,6 +53,7 @@ export const TAB_ROUTE_COMPONENTS = {
     Space: SpaceScreen,
     SpaceMemory: SpaceMemoryScreen,
     SpaceRadar: SpaceRadarScreen,
+    SpaceSettings: SpaceSettingsScreen,
     Page: PageScreen,
     Dataset: DatasetScreen,
     DatasetView: DatasetViewScreen,
