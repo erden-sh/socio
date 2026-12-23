@@ -188,7 +188,8 @@ export interface BoundedStore<T> {
     put(key: string, item: T): Promise<void>;
     /**
      * Drops `key`'s reads in flight that began before now, value or none (a
-     * write changed what they would answer, and there is no copy to rewrite).
+     * write changed what they would answer, and there is no copy to rewrite):
+     * the server's, and a disk load still out, whose copy is deleted too.
      * Nothing else changes; the caller reads it again.
      */
     supersede(key: string): void;
@@ -446,11 +447,18 @@ export function createBoundedStore<T>(options: BoundedStoreOptions<T>): BoundedS
         }
 
         private async load() {
+            // A `supersede` (or any value set) after the read began makes disk's copy older than what is known.
+            const began = ticks;
             try {
                 const kept = await onDisk(() => disk.read(this.key));
                 if (kept !== null && memoryOnly(this.key, kept.value)) {
                     // Kept before it had to stay in memory: it goes now.
                     onDisk(() => disk.remove(this.key)).catch(onError);
+                } else if (kept !== null && this.setAt > began) {
+                    // Superseded while it was read: dropped, and off disk unless a newer value replaced it.
+                    if (this.current.value === null && !this.disposed) {
+                        onDisk(() => disk.remove(this.key)).catch(onError);
+                    }
                 } else if (kept !== null && !this.disposed && this.current.value === null && !this.current.gone) {
                     this.set({ value: kept.value, fetchedAt: kept.fetchedAt });
                 }

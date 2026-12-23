@@ -923,7 +923,9 @@ fake server and a real `cache.db` (`node:sqlite`):
   deleted), skipping shown, preloaded and `pinned` keys; memory holds at most 8, never one a screen
   `use`s; opening drops other formats. `use()` reads the server; `preload` reads disk alone and keeps
   the item until its first `use()`; `refreshKnown` reads only what memory or disk holds; `put` (a
-  write's answer) drops reads begun before it; an item `refreshKnown` reads stays in memory until
+  write's answer) drops reads begun before it, and `supersede` does the same with no value (a write
+  whose answer carries none): the server's reads, and a disk load still out, whose copy is deleted
+  rather than shown; an item `refreshKnown` reads stays in memory until
   its read settles. A 404 or 410 (`isGone`) drops the item and calls `onGone`, even after it left
   memory; another failure keeps the copy with its age (`fetchedAt`). `memoryOnly` items never reach
   disk; a local key (`isLocal`) never reads the network. The first is `issueDetails`
@@ -2647,7 +2649,8 @@ Account sheet is a root stack route over them:
   newer than its mark (`hiddenSince`); a record stays while any older mark is open (its read out, or its
   answer still shown) and never goes because a folder was made again or uploaded into. The kept first
   pages keep the rule through the store: a delete rewrites a held copy (`put`) or supersedes the key
-  with none (`supersede`), so a first read begun before is dropped either way. Then the folder and every
+  with none (`supersede`), so a first read begun before is dropped either way, from the server or
+  from disk (a copy still loading as the delete lands is deleted, not shown). Then the folder and every
   folder above it are read again (the server derives folders from file paths, so an emptied one leaves
   its parents); a deleted folder's own pages are dropped; a folder delete with no answer, or refused
   (the server can delete part of it), reads the folder, the pages held under it and its parents again.

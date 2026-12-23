@@ -19,6 +19,7 @@ import {
     visibleListing,
 } from '../../src/sync/media-changes';
 import { createMediaListings, mediaListing, type MediaListings, readMediaListing } from '../../src/sync/media-library';
+import { heldDiskReads } from '../helpers/held-disk-reads';
 import { createNodeFileSystem } from '../helpers/node-fs';
 
 import { syncSetup } from './helpers';
@@ -69,11 +70,13 @@ interface Request {
 
 /**
  * What the next request to a path answers: a status (with a code), the
- * connection dropped, held until a promise settles, or `done` first (the
- * server does the work, then answers `status`, or loses the answer with `lost`).
+ * connection dropped, held until a promise settles, the work done and the
+ * answer lost (`lost`), or `partial`: only those files deleted (the rest and
+ * every folder marker kept), then `status`, as a folder delete that fails
+ * part way (src/server/media/service.ts).
  */
 type Answer =
-    | { status: number; code?: string; params?: Record<string, unknown>; done?: true }
+    | { status: number; code?: string; params?: Record<string, unknown>; partial?: readonly string[] }
     | { lost: true }
     | 'offline'
     | Promise<void>;
@@ -180,8 +183,11 @@ function fakeMedia() {
             work(method, url, init);
             throw new NetworkError(url.href);
         } else if (queued !== undefined) {
-            if (queued.done === true) {
-                work(method, url, init);
+            for (const id of queued.partial ?? []) {
+                items.splice(
+                    items.findIndex((one) => one.id === id),
+                    1,
+                );
             }
             return json({ error: 'no', code: queued.code, params: queued.params }, queued.status);
         }
@@ -210,6 +216,8 @@ interface Setup {
     readonly pick: (name: string, bytes?: number) => PickedFile;
     readonly copies: () => string[];
     readonly removed: string[];
+    /** cache.db's item reads, which a test can hold. */
+    readonly disk: ReturnType<typeof heldDiskReads>;
 }
 
 /** Holds a deferred: `release()` answers it. */
@@ -232,7 +240,8 @@ async function setup(options: { processImage?: (file: PickedFile) => Promise<Pic
         directory,
         attachments: join(directory, 'attachments'),
     };
-    const listings = createMediaListings({ db: sync.db, fetch: media.fetch, signal: sync.scope.signal });
+    const disk = heldDiskReads(sync.db);
+    const listings = createMediaListings({ db: disk.db, fetch: media.fetch, signal: sync.scope.signal });
     cleanups.push(() => listings.close());
     const fs = createNodeFileSystem();
     const removed: string[] = [];
@@ -268,6 +277,7 @@ async function setup(options: { processImage?: (file: PickedFile) => Promise<Pic
         },
         copies: () => (existsSync(layout.attachments) ? readdirSync(layout.attachments) : []),
         removed,
+        disk,
     };
 }
 
@@ -609,6 +619,44 @@ describe('deletes', () => {
         release();
     });
 
+    it.each(['file', 'folder'] as const)(
+        'a %s delete while the folder’s kept page is still loading from disk never brings it back',
+        async (what) => {
+            const s = await setup();
+            // The root's page is on disk only, with f1 and reports/ in it.
+            await s.listings.put('all/', await readMediaListing(s.media.fetch, { folder: '' }));
+            await s.listings.flush();
+            // Offline: the screen's read, and every read the delete asks for, get no answer.
+            s.media.answer('GET /api/media', 'offline', 'offline', 'offline', 'offline');
+            const release = s.disk.hold();
+            const root = mediaListing(s.listings, '');
+            const stop = root.use();
+            await vi.waitFor(() => expect(s.disk.waiting()).toBeGreaterThan(0));
+            expect(root.state.value).toBeNull();
+            const going =
+                what === 'file' ? s.changes.deleteFile(s.media.items[0]!) : s.changes.deleteFolder('reports/');
+            // The server took it, and the delete reached the kept pages (its other kinds wait on disk behind the hold).
+            await vi.waitFor(() => expect(s.media.requests.some((request) => request.method === 'DELETE')).toBe(true));
+            await new Promise((resolve) => setTimeout(resolve, 20));
+            release();
+            expect(await going).toMatchObject({ outcome: 'done' });
+            await root.loaded;
+            await vi.waitFor(() => expect(root.state.refreshing).toBe(false));
+            const shown = root.state.value;
+            expect(shown?.items.some((one) => one.id === 'f1') && what === 'file').toBeFalsy();
+            expect(shown?.folders.includes('reports/') && what === 'folder').toBeFalsy();
+            // Nor on disk, for the next open offline.
+            stop();
+            await s.listings.flush();
+            const kept = await s.listings.stored('all/');
+            if (kept) {
+                const copy = (await s.listings.preload('all/')).state.value;
+                expect(copy?.items.some((one) => one.id === 'f1') && what === 'file').toBeFalsy();
+                expect(copy?.folders.includes('reports/') && what === 'folder').toBeFalsy();
+            }
+        },
+    );
+
     it('rewrites a kept first page the screens don’t hold, so offline it shows without the file', async () => {
         const s = await setup();
         const root = mediaListing(s.listings, '');
@@ -690,22 +738,32 @@ describe('deletes', () => {
         expect(s.changes.hiddenSince(0).folders).toEqual([]);
     });
 
-    it('a folder refused comes back, and its folder, the pages under it and its parents are read again', async () => {
+    it('a folder refused part way comes back, and its folder, the pages under it and its parents are read again', async () => {
         const s = await setup();
+        // reports/old/ holds two files; the delete takes q3.csv and one of them, then fails.
+        s.media.items.push(
+            item({ id: 'o1', name: 'jan.csv', folder: 'reports/old/' }),
+            item({ id: 'o2', name: 'feb.csv', folder: 'reports/old/' }),
+        );
         const root = mediaListing(s.listings, '');
         const inside = mediaListing(s.listings, 'reports/');
         const old = mediaListing(s.listings, 'reports/old/');
         const releases = [root.use(), inside.use(), old.use()];
-        await vi.waitFor(() => expect(inside.state.value?.items).toHaveLength(1));
-        await vi.waitFor(() => expect(old.state.value).not.toBeNull());
-        // The server deletes the files, then fails before the markers (a partial delete).
-        s.media.answer('DELETE /api/media/folders', { status: 500, done: true });
-        s.media.markers.add('reports/');
+        await vi.waitFor(() => expect(inside.state.value?.items.map((one) => one.id)).toEqual(['f3']));
+        await vi.waitFor(() => expect(old.state.value?.items.map((one) => one.id)).toEqual(['o1', 'o2']));
+        const oldReads = () =>
+            s.media.requests.filter((request) => request.path === '/api/media?folder=reports%2Fold%2F').length;
+        const readsBefore = oldReads();
+        s.media.answer('DELETE /api/media/folders', { status: 500, partial: ['f3', 'o1'] });
         expect(await s.changes.deleteFolder('reports/')).toMatchObject({ outcome: 'refused', status: 500 });
         expect(s.changes.hidden().folders).toEqual([]);
         expect(s.changes.hiddenSince(0).folders).toEqual([]);
+        // The pages under it are read again, and say what the server kept.
+        await vi.waitFor(() => expect(oldReads()).toBeGreaterThan(readsBefore));
+        await vi.waitFor(() => expect(old.state.value?.items.map((one) => one.id)).toEqual(['o2']));
         await vi.waitFor(() => expect(inside.state.value?.items).toEqual([]));
-        expect(s.media.requests.some((request) => request.path === '/api/media?folder=reports%2Fold%2F')).toBe(true);
+        expect(inside.state.value?.folders).toEqual(['reports/old/']);
+        expect(root.state.value?.folders).toEqual(['reports/']);
         releases.forEach((release) => release());
     });
 
