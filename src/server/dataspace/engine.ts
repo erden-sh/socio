@@ -1563,15 +1563,23 @@ export class DatasetEngine {
         let loggedAt = startedAt;
         // A stopped job runs again on the next read, so its failure is logged once a minute at most.
         const warn = (line: () => string) => {
-            if (job.warnedAt === undefined || startedAt - job.warnedAt >= STAMP_LOG_INTERVAL_MS) {
-                job.warnedAt = startedAt;
-                console.warn(line());
+            if (job.warnedAt === undefined || Date.now() - job.warnedAt >= STAMP_LOG_INTERVAL_MS) {
+                const text = line();
+                // When the line was logged, not when its run started (a run can take minutes).
+                job.warnedAt = Date.now();
+                console.warn(text);
             }
         };
-        const warnNoSpace = (required: number) =>
+        // `required`: the reserve plus what the stamps need (the whole job at the
+        // start check, the refused batch's margin later); undefined when the disk
+        // filled during a batch, so only the reserve is known.
+        const warnNoSpace = (required: number | undefined) =>
             warn(
                 () =>
-                    `Data space: row stamps for dataset ${id} stopped for lack of disk space at ${rowsOf(job)} rows (free ${this.freeBytes(dirname(path))} bytes, needs a margin of ${required} bytes).`,
+                    `Data space: row stamps for dataset ${id} stopped for lack of disk space at ${rowsOf(job)} rows (free ${this.freeBytes(dirname(path))} bytes, ` +
+                    (required === undefined
+                        ? `the disk filled during a batch; keeps a reserve of ${STAMP_SPACE_RESERVE} bytes).`
+                        : `needs ${required} bytes: a reserve of ${STAMP_SPACE_RESERVE} plus ${required - STAMP_SPACE_RESERVE} for the stamps).`),
             );
         const retry = job.failed !== undefined;
         try {
@@ -1642,7 +1650,7 @@ export class DatasetEngine {
                     );
                     if (step.noSpace) {
                         job.failed = 'no_space';
-                        warnNoSpace(STAMP_SPACE_RESERVE);
+                        warnNoSpace(STAMP_SPACE_RESERVE + (step.margin ?? 0));
                         return;
                     }
                     job.done += step.rows;
@@ -1678,7 +1686,7 @@ export class DatasetEngine {
             // Only the code: an error's message can carry a row's value.
             const code = (error as { code?: unknown } | null)?.code;
             if (job.failed === 'no_space') {
-                warnNoSpace(STAMP_SPACE_RESERVE);
+                warnNoSpace(undefined);
             } else {
                 warn(
                     () =>

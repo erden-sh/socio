@@ -101,11 +101,43 @@ describe('row stamp backfill log', () => {
         }
         const warn = lines.warn();
         expect(warn).toHaveLength(1);
-        expect(warn[0]).toMatch(
-            /^Data space: row stamps for dataset ds_lowdisk stopped for lack of disk space at \d+\/\d+ rows \(free 77594624 bytes, needs a margin of 67108864 bytes\)\./,
-        );
+        const [, needs, reserve, margin] =
+            /^Data space: row stamps for dataset ds_lowdisk stopped for lack of disk space at \d+\/\d+ rows \(free 77594624 bytes, needs (\d+) bytes: a reserve of (\d+) plus (\d+) for the stamps\)\./.exec(
+                warn[0]!,
+            ) ?? [];
+        // What the refusal really needs: the reserve plus the batch's margin, more than is free.
+        expect(Number(reserve)).toBe(RESERVE);
+        expect(Number(needs)).toBe(RESERVE + Number(margin));
+        expect(Number(needs)).toBeGreaterThan(77594624);
         expect(lines.info().some((line) => line.includes('are ready'))).toBe(false);
         expectNoLeak([...warn, ...lines.info()], path);
+    });
+
+    it('throttles warnings from when the last one was logged, not from when its run started', async () => {
+        const path = dataset('ds_latefail', STAMP_BACKFILL_CHUNK * 3, 300);
+        const lines = capture('ds_latefail');
+        vi.useFakeTimers({ toFake: ['Date'] });
+        const free = engine.freeBytes;
+        // The first run takes minutes before the disk refuses it; the retry comes right after.
+        let slow = true;
+        engine.freeBytes = () => {
+            if (slow) {
+                vi.advanceTimersByTime(120_000);
+            }
+            return RESERVE + 10 * MB;
+        };
+        try {
+            engine.stampToken(path);
+            await engine.stampsReady(path);
+            expect(lines.warn()).toHaveLength(1);
+            slow = false;
+            engine.stampToken(path);
+            await engine.stampsReady(path);
+        } finally {
+            engine.freeBytes = free;
+        }
+        // The retry failed within the minute of the first warning: no second line.
+        expect(lines.warn()).toHaveLength(1);
     });
 
     it('warns when the start check refuses the file', async () => {

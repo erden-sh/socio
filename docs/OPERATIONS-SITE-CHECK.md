@@ -56,15 +56,15 @@ The first time a dataset is used for views, Socio prepares its existing rows in 
 ```text
 Data space: preparing row stamps for dataset <id>: 2 tables, 480000 rows, keeping 67108864 bytes of free space.
 Data space: row stamps for dataset <id>: 240000/480000 rows (50%).
-Data space: row stamps for dataset <id> are ready: 480000 rows, 2 tables, 41 s.
+Data space: row stamps for dataset <id> are ready: 480000 rows, 2 tables, 118 s.
 ```
 
 - **Started** gives the tables and rows to prepare (a `+` after the rows means the count was capped) and the free-space margin the job keeps.
 - **Progress** appears at most once a minute per file, and not at all for a file that finishes sooner.
-- **Ready** means the dataset's views work. Until then its views answer 503 `dataspace.stamps_preparing`.
-- **A warning** means the job stopped. `stopped for lack of disk space` gives how far it got, the free bytes and the margin it needs: free disk space, and the next read starts it again. `stopped at <done>/<total> rows: <code>` is any other failure, with its error code only; a busy or deleted file is retried on the next read. A stopped file is warned about at most once a minute.
+- **Ready** means the dataset's views work. Until then its views answer 503 `dataspace.stamps_preparing`, or 503 `dataspace.stamps_no_space` while the job is stopped for lack of disk space.
+- **A warning** means the job stopped. `stopped for lack of disk space` gives how far it got, the free bytes and what it needs (the reserve plus what the stamps need; when the disk filled in the middle of a batch, only the reserve is known): free disk space, and the next read starts it again. `stopped at <done>/<total> rows: <code>` is any other failure, with its error code only; a busy or deleted file is retried on the next read. A stopped file is warned about at most once a minute.
 
-If a dataset has a started line and nothing after it, the process was restarted mid-run; the job starts over on the next read and skips rows already stamped.
+A started line alone is normal during a job's first minute. If it stays alone for well over a minute with no warning, the process was probably restarted mid-run; the job starts over on the next read and skips rows already stamped.
 
 ## What it doesn't prove
 
