@@ -10169,6 +10169,8 @@ export interface EnglishResources {
             completion_one: '{{count, number}} completion token';
             completion_other: '{{count, number}} completion tokens';
             context: '{{tokens, number}}-token context';
+            'context-environment': '{{tokens, number}}-token context (from MODEL_CONTEXT_WINDOW)';
+            'context-default': '{{tokens, number}}-token context (default)';
             'key-stored': 'key stored';
             'no-key': 'no key';
             'test-passed': 'Test passed: {{detail}} <muted>(<when/>)</muted>';
@@ -10224,6 +10226,8 @@ export interface EnglishResources {
         'context-placeholder': 'Default: {{tokens, number}}';
         'context-hint': 'Long chats are tidied to fit about 70% of it.';
         'context-hint_default': 'Blank uses {{tokens, number}} tokens. Long chats are tidied to fit about 70% of it.';
+        'context-placeholder_environment': 'From MODEL_CONTEXT_WINDOW: {{tokens, number}}';
+        'context-hint_environment': "Blank uses the server's MODEL_CONTEXT_WINDOW, {{tokens, number}} tokens, for this address and model. Long chats are tidied to fit about 70% of it.";
         'title-options': 'Title request options (JSON, optional)';
         'json-error': 'Title request options must be a JSON object.';
         cancel: 'Cancel';
