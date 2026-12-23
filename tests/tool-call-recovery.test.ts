@@ -409,6 +409,10 @@ it('never runs a tool call a reply shows as an example: fenced, quoted, inline, 
         `<!--\n${jsonBlock}`,
         `${xmlBlock}\n\nThat is how a call looks.`,
         `Like this ${jsonBlock}`,
+        // Indented code blocks: four spaces or a tab, after a blank line.
+        `Example, do not execute:\n\n    ${xmlBlock.split('\n').join('\n    ')}`,
+        `Example, do not execute:\n\n\t${jsonBlock}\n`,
+        `Indented a little:\n  ${jsonBlock}`,
     ]) {
         expect(textToolCalls(text, tools), text).toEqual({ calls: [], text });
     }
@@ -424,6 +428,9 @@ it('runs none of the example blocks of a reply, streamed in parts (tool-call-rec
         `Quoted:\n> ${jsonBlock}`,
         `Inline: \`${jsonBlock}\``,
         `${xmlBlock}\n\nThat is the format; I won't call it.`,
+        `Example, do not execute:\n\n    ${xmlBlock.split('\n').join('\n    ')}`,
+        `Example, do not execute:\n\n    ${jsonBlock}`,
+        `Example, do not execute:\n\n\t${jsonBlock}\n`,
     ]) {
         const f = fixture(true);
         vi.spyOn(console, 'error').mockImplementation(() => {});

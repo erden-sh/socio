@@ -118,13 +118,14 @@ const FENCE = /^ {0,3}(?:`{3,}|~{3,})/;
 
 /**
  * Whether a block that starts right after `before` is the reply's own
- * prose: it starts a line, and isn't inside a code fence, an inline code
- * span or an HTML comment. A quoted line (`> <tool_call>`) or one in a
- * list doesn't start with the block, so it never is.
+ * prose: it starts a line at its first column, and isn't inside a code
+ * fence, an inline code span or an HTML comment. A quoted line
+ * (`> <tool_call>`), one in a list and an indented code block (four spaces
+ * or a tab) don't start with the block at the first column, so they never
+ * are.
  */
 function inProse(before: string) {
-    const line = before.slice(before.lastIndexOf('\n') + 1);
-    if (line.trim()) {
+    if (before.slice(before.lastIndexOf('\n') + 1) !== '') {
         return false;
     }
     let fenced = false;
