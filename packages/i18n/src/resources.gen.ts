@@ -5455,6 +5455,8 @@ export interface EnglishResources {
         conflict_control: 'Computer service returned HTTP 409: a person has control of this computer. Wait for them to hand it back; do not bypass takeover.';
         conflict_snapshot: 'Computer service returned HTTP 409: the page changed or the computer restarted. Take a new computer_snapshot, then retry with its refs.';
         conflict_state: 'Computer service returned HTTP 409: the computer refused this action in its current state. Take a computer_snapshot and try again.';
+        image_missing: 'This computer can’t start: its image isn’t on the server. An admin needs to fix the computer image.';
+        service_not_available: 'The computer service isn’t available right now.';
     };
     'errors.context': {
         conversation_not_found: 'Conversation not found.';
@@ -7763,6 +7765,13 @@ export interface EnglishResources {
                     blocked: 'blocked';
                     done: 'done';
                     wont_fix: 'won’t fix';
+                };
+            };
+            computers: {
+                startFailures: {
+                    title: 'Computers: {{name}}’s computer keeps failing to start';
+                    message_one: '{{name}}’s computer failed to start at {{first}}. Cause: {{cause}} You won’t hear about it again until it starts.';
+                    message_other: '{{name}}’s computer failed to start {{count}} times in a row, scheduled or by hand, the first at {{first}}. Cause: {{cause}} You won’t hear about it again until it starts.';
                 };
             };
         };
@@ -14400,6 +14409,10 @@ export interface EnglishResources {
                 title: 'Extension backups';
                 intro: 'Extensions that keep data on their own storage are backed up with every scheduled backup. Changes apply to the next snapshot.';
             };
+            computers: {
+                title: 'Computers';
+                intro: 'Each socio’s own computer. Changes apply to the next failed start.';
+            };
         };
         limits: {
             scheduleMinIntervalMinutes: {
@@ -14596,6 +14609,11 @@ export interface EnglishResources {
                 label: 'Largest snapshot per extension';
                 unit: 'GiB';
                 help: 'The most one extension’s backup may hold: the data on its own storage. An extension over it isn’t backed up, and admins are told. Raise it for an extension that keeps more.';
+            };
+            computerStartFailuresAlert: {
+                label: 'Failed starts before admins hear';
+                unit: 'starts';
+                help: 'When one socio’s computer fails to start this many times in a row, on a schedule or by hand, every admin gets one notice with the cause. They hear again only after it has started once.';
             };
         };
         saved: '{{title}} saved';
