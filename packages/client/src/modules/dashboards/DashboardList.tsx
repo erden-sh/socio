@@ -17,6 +17,7 @@ import { WorkspacePage } from '../../views/WorkspacePage';
 import { DashboardPreview } from './DashboardPreview';
 import { ago } from './format';
 import { readListView, readRecent, writeListView, type DashboardListView } from './list-prefs';
+import { useNewDashboard } from './new-dashboard';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -51,6 +52,7 @@ export function DashboardList() {
     const errorText = useErrorText(['dashboards']);
     const { workspace } = useShell();
     const person = workspace.user.id;
+    const newDashboard = useNewDashboard();
     const [list, setList] = useState<DashboardListItem[]>();
     const [error, setError] = useState<unknown>();
     const [datasetNames, setDatasetNames] = useState<ReadonlyMap<string, string>>(new Map());
@@ -159,11 +161,16 @@ export function DashboardList() {
             title={t('dashboards:title')}
             description={t('dashboards:list.subtitle')}
             actions={
-                <Button asChild>
-                    <Link to="/dashboards/new">
+                <>
+                    <Button asChild variant="ghost" className="text-muted-foreground">
+                        <Link to="/dashboards/new?advanced" data-slot="dashboard-advanced">
+                            {t('dashboards:ask.advanced')}
+                        </Link>
+                    </Button>
+                    <Button onClick={newDashboard} data-slot="dashboard-new">
                         <Plus /> {t('dashboards:list.new')}
-                    </Link>
-                </Button>
+                    </Button>
+                </>
             }
         >
             {error ? (
@@ -177,7 +184,7 @@ export function DashboardList() {
                     <Skeleton className="h-56" />
                 </div>
             ) : !list.length ? (
-                <NoDashboards />
+                <NoDashboards onAsk={newDashboard} />
             ) : (
                 <div className="grid gap-6" data-slot="dashboard-list">
                     <div className="flex items-center gap-2 max-[700px]:flex-wrap" data-slot="dashboard-toolbar">
@@ -447,7 +454,7 @@ function DashboardCard({
 }
 
 /** A workspace without dashboards for the person: what one is, and how to start. */
-function NoDashboards() {
+function NoDashboards({ onAsk }: { onAsk: () => void }) {
     const { t } = useTranslation(['dashboards']);
     return (
         <div
@@ -463,15 +470,8 @@ function NoDashboards() {
             <h2 className="text-lg font-medium">{t('dashboards:list.empty-title')}</h2>
             <p className="max-w-md text-sm text-muted-foreground">{t('dashboards:list.empty-line')}</p>
             <div className="mt-2 flex flex-wrap justify-center gap-2">
-                <Button asChild>
-                    <Link to="/dashboards/new" data-part="dashboard-empty-ask">
-                        <Sparkles /> {t('dashboards:list.empty-ask')}
-                    </Link>
-                </Button>
-                <Button asChild variant="outline">
-                    <Link to="/dashboards/new?advanced" data-part="dashboard-empty-new">
-                        <Plus /> {t('dashboards:list.empty-new')}
-                    </Link>
+                <Button onClick={onAsk} data-part="dashboard-empty-ask">
+                    <Sparkles /> {t('dashboards:list.empty-ask')}
                 </Button>
             </div>
             <a

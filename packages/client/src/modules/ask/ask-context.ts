@@ -34,12 +34,24 @@ export const askableSocios = (dots: readonly Dot[], spaceId?: string) =>
     dots.filter((dot) => !dot.archivedAt && (!spaceId || dot.spaceIds.includes(spaceId)));
 
 /**
+ * What an opening asks of the panel, besides opening it: text for its
+ * message box, filled in and not sent (the person edits and sends it), and
+ * an item that stands in for the screen's for this opening (a dataset a
+ * New dashboard is about). The server checks that item for the person as
+ * it does on the item's own screen.
+ */
+export interface AskOpening {
+    draft?: string;
+    context?: { kind: 'dataset'; id: string };
+}
+
+/**
  * Opens the panel from anywhere in this tab (the palette's command): once
  * the dialog it was run from has closed and given focus back (at most a
  * second), so the panel keeps the focus it takes.
  */
 export const OPEN_ASK = 'socio:open-ask';
-export function openAsk() {
+export function openAsk(opening: AskOpening = {}) {
     const start = performance.now();
     const open = () => {
         if (
@@ -48,11 +60,15 @@ export function openAsk() {
         ) {
             requestAnimationFrame(open);
         } else {
-            window.dispatchEvent(new CustomEvent(OPEN_ASK));
+            window.dispatchEvent(new CustomEvent<AskOpening>(OPEN_ASK, { detail: opening }));
         }
     };
     requestAnimationFrame(open);
 }
+
+/** `text` added to a message box holding `box`: after it, and not again once it's there. */
+export const withAskDraft = (box: string, text: string) =>
+    !text.trim() || box.includes(text.trim()) ? box : box.trim() ? `${box}\n\n${text}` : text;
 
 /**
  * Whether a key press toggles the panel: ⌘J / Ctrl+J, which no browser

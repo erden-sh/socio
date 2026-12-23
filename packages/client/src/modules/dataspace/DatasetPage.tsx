@@ -1,4 +1,4 @@
-import { Download, Play, Trash2 } from 'lucide-react';
+import { Download, LayoutDashboard, Play, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { toast } from 'sonner';
@@ -26,6 +26,7 @@ import { useLoaderSeed } from '../../lib/page-loader';
 import { useFlag } from '../../shell/flags';
 import { useRouteParams, useShell } from '../../shell/shell-context';
 import { WorkspacePage } from '../../views/WorkspacePage';
+import { openAsk } from '../ask/ask-context';
 
 import { AnalyticalRetentionControl, useRetentionLine } from './AnalyticalRetention';
 import { AuditTable, DatasetKind } from './DataPage';
@@ -314,6 +315,20 @@ export function DatasetPage({
             title={dataset.name}
             actions={
                 <>
+                    {dashboards && (
+                        <Button
+                            variant="outline"
+                            data-slot="dataset-new-dashboard"
+                            onClick={() =>
+                                openAsk({
+                                    draft: t('dataspace.dataset:dashboard-prompt', { dataset: dataset.name }),
+                                    context: { kind: 'dataset', id: dataset.id },
+                                })
+                            }
+                        >
+                            <LayoutDashboard /> {t('dataspace.dataset:new-dashboard')}
+                        </Button>
+                    )}
                     <Button variant="outline" asChild>
                         <a href={`/api${base}/export.sqlite`} download>
                             <Download /> {t('dataspace.dataset:export-sqlite')}

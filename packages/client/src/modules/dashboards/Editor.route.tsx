@@ -4,8 +4,8 @@ import { routeI18n } from '../../i18n/page-i18n';
 import { revalidateOn } from '../../lib/page-loader';
 import type { RouteHandle } from '../../shell/shell-context';
 
-import { AskSocio } from './AskSocio';
 import { DashboardEditor } from './DashboardEditor';
+import { AskForDashboard } from './new-dashboard';
 
 // dashboards, which the route inlines.
 export const handle: RouteHandle = {
@@ -13,7 +13,11 @@ export const handle: RouteHandle = {
     crumb: ({ t }) => [{ label: t('dashboards:title'), to: '/dashboards' }],
 };
 
-/** `/dashboards/new` and `/dashboards/:id/edit`: asking a socio for a new dashboard (the JSON editor is behind `?advanced`), and the JSON editor. */
+/**
+ * `/dashboards/new` and `/dashboards/:id/edit`: the JSON editor. Without
+ * `?advanced`, a new dashboard is asked of a socio in the Ask panel: the
+ * address goes to the list with the panel open (older links still work).
+ */
 export async function loader({ context, params }: LoaderFunctionArgs) {
     return { i18n: await routeI18n(context, params.id ? 'dashboards:edit' : 'dashboards:new') };
 }
@@ -24,7 +28,7 @@ export default function EditorRoute() {
     const [params] = useSearchParams();
     // A new dashboard starts by asking a socio; the JSON editor is behind "Advanced".
     if (!id && !params.has('advanced')) {
-        return <AskSocio />;
+        return <AskForDashboard />;
     }
     return <DashboardEditor key={id ?? 'new'} {...(id ? { id } : {})} />;
 }

@@ -29,6 +29,10 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### Changed
+
+- **New dashboard opens the Ask a socio panel:** New dashboard on the dashboards list, its empty state and a dataset's page open the Ask a socio panel beside the page with the request filled in and not sent (from a dataset's page, the conversation is about that dataset), instead of a screen of its own. A socio that can't read a dataset asks for access in the chat, so the screen's Give read access button is gone. A dashboard a socio makes or changes shows in the chat as a card with its title, whether it is a draft, and Open, and the data and dashboard tools read as plain steps ("Made a dashboard “Sales”"). `/dashboards/new` opens the list with the panel; `/dashboards/new?advanced` is still the JSON editor, linked as Advanced next to New dashboard (CB-452)
+
 ### Fixed
 
 - **Short dashboard reference for agents:** it now says a bar or line chart has no `yLabel` (the series' labels name the values), which a socio guessed by analogy with `xLabel`, costing a refused check.

@@ -10,6 +10,7 @@ import {
     type LucideIcon,
 } from 'lucide-react';
 import {
+    useContext,
     useEffect,
     useEffectEvent,
     useRef,
@@ -26,14 +27,25 @@ import type { Conversation } from '@socio/shared/types';
 import { useErrorText } from '../../i18n/error-text';
 import { onDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
+import { CurrentUser } from '../../shell/current-user';
 import { HeaderMenuItem } from '../../shell/header-menu';
 import { useRouteParams, useShell } from '../../shell/shell-context';
 import { useUiHints } from '../../shell/ui-hints';
+import { chatDraft, readDraft, writeDraft } from '../chat/chat-drafts';
 import { ClientChat } from '../chat/ClientChat';
 import { usePageFolder } from '../pages/page-events';
 import type { SlotProps } from '../types';
 
-import { askableSocios, askContextOf, askShortcut, isAskShortcut, OPEN_ASK, openAsk } from './ask-context';
+import {
+    askableSocios,
+    askContextOf,
+    askShortcut,
+    isAskShortcut,
+    OPEN_ASK,
+    openAsk,
+    withAskDraft,
+    type AskOpening,
+} from './ask-context';
 
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from '@/components/ui/sheet';
@@ -61,7 +73,7 @@ const kindContext = (kind: AskContextKind) => (kind === 'general' ? undefined : 
 export const AskMenuItem = onDemand(['ask'], function AskMenuItem(_props: SlotProps['header.menu']) {
     const { t } = useTranslation(['ask']);
     return (
-        <HeaderMenuItem open={openAsk} aria-keyshortcuts="Meta+J Control+J">
+        <HeaderMenuItem open={() => openAsk()} aria-keyshortcuts="Meta+J Control+J">
             <MessageCircleQuestion />
             {t('ask:title')}
         </HeaderMenuItem>
@@ -85,13 +97,24 @@ export const AskButton = onDemand(['ask'], function AskButton(_props: SlotProps[
     const shortcut = askShortcut(hints);
     const before = useRef<HTMLElement | null>(null);
     const content = useRef<HTMLDivElement>(null);
+    // What the last `openAsk` asked for (a draft, an item), for this opening only.
+    const [opening, setOpening] = useState<AskOpening & { seq: number }>();
     const change = (value: boolean) => {
         if (value && !open && document.activeElement instanceof HTMLElement) {
             before.current = document.activeElement;
         }
+        if (!value) {
+            setOpening(undefined);
+        }
         setOpen(value);
     };
     const onWindow = useEffectEvent((next?: boolean) => change(next ?? !open));
+    const onOpening = useEffectEvent((detail: AskOpening | undefined) => {
+        if (detail?.draft || detail?.context) {
+            setOpening((last) => ({ ...detail, seq: (last?.seq ?? 0) + 1 }));
+        }
+        change(true);
+    });
     useEffect(() => {
         const onKey = (event: KeyboardEvent) => {
             if (!isAskShortcut(event)) {
@@ -100,7 +123,7 @@ export const AskButton = onDemand(['ask'], function AskButton(_props: SlotProps[
             event.preventDefault();
             onWindow();
         };
-        const onOpen = () => onWindow(true);
+        const onOpen = (event: Event) => onOpening((event as CustomEvent<AskOpening | undefined>).detail);
         window.addEventListener('keydown', onKey);
         window.addEventListener(OPEN_ASK, onOpen);
         return () => {
@@ -150,7 +173,7 @@ export const AskButton = onDemand(['ask'], function AskButton(_props: SlotProps[
                     }
                 }}
             >
-                <AskPanel shortcut={shortcut} onLeave={() => mobile && setOpen(false)} />
+                <AskPanel shortcut={shortcut} opening={opening} onLeave={() => mobile && change(false)} />
             </SheetContent>
         </Sheet>
     );
@@ -163,9 +186,12 @@ export const AskButton = onDemand(['ask'], function AskButton(_props: SlotProps[
  */
 export function AskPanel({
     shortcut,
+    opening,
     onLeave,
 }: {
     shortcut: string;
+    /** What this opening asked for: a draft for the box, an item instead of the screen's. */
+    opening?: AskOpening & { seq: number };
     /** A link in the panel was followed (closes the sheet on phones). */
     onLeave: () => void;
 }) {
@@ -179,7 +205,9 @@ export function AskPanel({
     const shell = useShell();
     const { workspace, state } = shell;
     const params = useRouteParams();
-    const screen = askContextOf(params);
+    const userId = useContext(CurrentUser)?.id;
+    // An item the opening named stands in for the screen's; the server checks it the same way.
+    const screen: ReturnType<typeof askContextOf> = opening?.context ?? askContextOf(params);
     // A folder (CB-426) hides its body: no "Ask about this page" on it, so the panel asks as on
     // a screen with no item of its own. Whether the page is one comes from the page this tab
     // shows (it follows a switch here or in another tab), else from the server's last answer
@@ -267,6 +295,34 @@ export function AskPanel({
             box.current.focus();
         }
     }, [ready]);
+
+    // The opening's draft goes in the box once the panel knows which box is
+    // shown: the conversation's (its kept draft), or the box that starts one.
+    // Filled in, never sent; once per opening.
+    const [filled, setFilled] = useState<number>();
+    const fillable = !!opening?.draft && filled !== opening.seq && !!dot && !!current.data && !current.error;
+    useEffect(() => {
+        if (!fillable || !opening?.draft) {
+            return;
+        }
+        setFilled(opening.seq);
+        const text = opening.draft;
+        if (thread) {
+            if (userId && params.threadId !== thread.id) {
+                const scope = chatDraft(thread.id);
+                writeDraft(userId, scope, withAskDraft(readDraft(userId, scope).text, text));
+            }
+            return;
+        }
+        setDraft((box) => withAskDraft(box, text));
+        requestAnimationFrame(() => {
+            const field = box.current;
+            if (field && !field.disabled) {
+                field.focus();
+                field.setSelectionRange(field.value.length, field.value.length);
+            }
+        });
+    }, [fillable, opening, thread, userId, params.threadId]);
 
     const send = async (event?: FormEvent) => {
         event?.preventDefault();
