@@ -40,7 +40,7 @@ People (workspace admins)
 Language
 
 - Nothing should change in English, except that the type menu of a column with no type now says "Types this column takes". If Settings offers a Language choice, pick a language other than English: a view's filter conditions (like "Room is not North" or "the past 3 days"), Field settings, New row and a date field ("Choose a date", Clear, and on iPhone Cancel and Save) speak it. Look for blank words or odd text like "app.datasets.new-row.save".
-- On iPhone, with the phone in Spanish (or any language but English), set Socio's language (Settings, Language) to Pseudo-locale (for testing): a date field's calendar shows English month and day names. On Android, the date dialog still follows the phone's language.
+- On iPhone, with the phone set to Spanish (or any language but English), open a date field: the calendar's month and day names are in English, Socio's language, not the phone's. On Android, the date dialog still follows the phone's language.
 
 ## 0.2.16 (build 5422, 2026-12-23)
 
