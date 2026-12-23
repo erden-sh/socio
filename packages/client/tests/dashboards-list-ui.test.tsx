@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { DashboardListItem } from '@socio/shared/dashboards/api';
 
 import { DashboardList } from '../src/modules/dashboards/DashboardList';
-import { DashboardPreview } from '../src/modules/dashboards/DashboardPreview';
+import { DashboardPreview, PREVIEW_MIN_HEIGHT } from '../src/modules/dashboards/DashboardPreview';
 import { forgetListPrefs, noteOpened, readListView, readRecent } from '../src/modules/dashboards/list-prefs';
 import { ShellContext, type Shell } from '../src/shell/shell-context';
 
@@ -369,5 +369,35 @@ it('draws every block of a row at any valid widths, never a negative shape', () 
                 );
             }
         }
+    }
+});
+
+it('fills a card’s preview even for a one-block dashboard, and shows a clean placeholder without blocks: no thin row over an empty box', () => {
+    // One text block (a dashboard a socio just started): its row is stretched to the box.
+    act(() => root.render(<DashboardPreview outline={[{ blocks: ['text'] }]} />));
+    const svg = document.querySelector('svg[data-slot="dashboard-preview"]')!;
+    const [, , , height] = svg.getAttribute('viewBox')!.split(' ').map(Number);
+    expect(height).toBe(PREVIEW_MIN_HEIGHT);
+    const box = document.querySelector('[data-block="text"]')!.firstElementChild!;
+    // The block takes the drawing's height but its two gaps.
+    expect(Number(box.getAttribute('height'))).toBeCloseTo(PREVIEW_MIN_HEIGHT - 6);
+    // More than one line of text in it, not a lone bar.
+    expect(document.querySelectorAll('[data-block="text"] rect').length).toBeGreaterThan(3);
+    // A block of a type this client doesn't know is drawn as text lines, not an empty dashed box.
+    act(() => root.render(<DashboardPreview outline={[{ blocks: ['unsupported'] }]} />));
+    expect(document.querySelectorAll('[data-block="unsupported"] rect').length).toBeGreaterThan(3);
+    // A tall dashboard keeps its own heights.
+    act(() =>
+        root.render(<DashboardPreview outline={[{ blocks: ['bar'] }, { blocks: ['table'] }, { blocks: ['line'] }]} />),
+    );
+    const tall = document.querySelector('svg[data-slot="dashboard-preview"]')!.getAttribute('viewBox')!;
+    expect(Number(tall.split(' ')[3])).toBe(3 + 3 * (26 + 3));
+    // No blocks (or rows without any): the dashboard icon on a small card, and nothing else drawn.
+    for (const outline of [undefined, [], [{ blocks: [] }]]) {
+        act(() => root.render(<DashboardPreview outline={outline} />));
+        const empty = document.querySelector('[data-slot="dashboard-preview"]')!;
+        expect(empty.hasAttribute('data-empty')).toBe(true);
+        expect(empty.querySelector('svg.lucide-layout-dashboard')).not.toBeNull();
+        expect(empty.querySelectorAll('[data-block]')).toHaveLength(0);
     }
 });
