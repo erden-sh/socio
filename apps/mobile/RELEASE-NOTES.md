@@ -5,7 +5,56 @@ build's "What to Test" in TestFlight (AGENTS.md, Versions). An entry is `## <ver
 <YYYY-MM-DD>)`, or `(build pending)` until it is uploaded, then a short **What to test** list in plain
 words, grouped by screen.
 
-## 0.2.15 (build pending)
+## 0.2.16 (build pending)
+
+An app lock with Face ID, fingerprint or your passcode, My devices and Sign out everywhere in Settings, Space editors who approve memory and manage a Space from the phone, Board admins who triage and delete issues and files, dataset links that open in the right Space, dashboard tables that fit the screen, and dataset problems said in your language.
+
+**What to test**
+
+App lock
+
+- Open Settings: an App lock section offers to lock Socio with what your phone has (Face ID, Touch ID, your fingerprint, face unlock or your passcode). Turn it on: the phone asks you first. Close Socio and open it again, or leave it for more than a minute and come back: Socio is locked until you tap Unlock. Leave it for less than a minute: it doesn't ask.
+- While the lock is on, open the app switcher: Socio's preview shows the lock cover, not your screen.
+- If unlocking fails or you cancel, it says it's still locked; tap Unlock to try again, or use your passcode.
+- If a workspace on the phone requires the app lock, it's on and can't be turned off; Settings says which workspace requires it. If the phone has no passcode or screen lock, Socio says it can't lock, with Check again and Remove from this device.
+
+My devices
+
+- In Settings, under Account safety, open My devices: every device signed in to your account is listed, this phone first and marked "(this device)", with how it signed in and when it was last seen.
+- Pick another device in the list and tap Sign out this device, or Sign out and erase. It asks first; Cancel leaves it as it was.
+- On this phone, Sign out asks first and says what the phone would lose, including anything not sent yet.
+- Sign out everywhere asks first, then signs out every device and browser, this phone included.
+
+Spaces
+
+- If you edit a Space, its waiting memory proposals have Approve and Reject. Tap one: the memory updates.
+- A Space now has a Settings tab next to Pages, Memory and Radar. Editors can rename the Space, change a person's role (Editor or Member), remove a person (it asks first) and add people from the workspace. Who sees the Space shows there; change it on the web.
+- If you only read the Space, Settings shows its people and who sees it, with nothing to change.
+- Offline, these say "Needs a connection" and nothing is sent.
+
+Board (admins)
+
+- Open an issue with a waiting triage proposal: Apply and Ignore are under it. Tap one: the issue's fields update right away.
+- Delete issue asks first, with Keep. After you delete it, the issue leaves the Board and you go back to where you opened it.
+- Delete a file on an issue: it asks first. Whoever uploaded a file can delete it too.
+- Members don't see these. Offline, they say "Needs a connection". Linking issues still happens on the web.
+
+Datasets
+
+- Open a dataset link that doesn't name a Space, for a dataset in a shared Space: it opens in that Space. In 0.2.15 it said the dataset isn't here unless it was in Private.
+- A link to a dataset you can't read still says it isn't here.
+- Make a cell edit or a new row the server refuses, such as a title that's too long: the reason is said in the app's words, in your language, not the server's English.
+- In a view's Sort options, a sort's Ascending or Descending now sits under the field's name, so long names stay in view.
+
+Dashboard tables
+
+- On a phone-sized screen, names in a dashboard table stay on one line and end in "…" when they're too long, with the Unverified tag under the name. A table with two figure columns fits without scrolling; wider ones still scroll sideways, and on Android a scroll bar shows that they do.
+
+Language
+
+- Nothing should change in English. If Settings offers a Language choice, pick a language other than English: a dataset view's screen, its Filter, Sort, Group and Fields options, a row's sheet and the save and conflict sheets speak it. Look for blank words or odd text like "app.datasets.view.title".
+
+## 0.2.15 (build 5235, 2026-12-22)
 
 Dataset views that say when a dataset is being made ready for them, dashboard charts that no longer close the app over very large values and keep the numbers on their side readable, Dates and Last in a dashboard's period setting, and a Space's untitled pages named and sorted in your language.
 
