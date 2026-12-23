@@ -471,12 +471,74 @@ const RECEIVED: Record<TraceInputType, string> = {
     missing: 'nothing',
 };
 
+/** The structured fields of a zod 4 issue the error reads; never its message. */
+interface IssueFields {
+    code?: unknown;
+    expected?: unknown;
+    origin?: unknown;
+    minimum?: unknown;
+    maximum?: unknown;
+    inclusive?: unknown;
+    values?: unknown;
+    format?: unknown;
+    divisor?: unknown;
+}
+
+/** Characters of the allowed values an error lists. */
+const MAX_VALUES_TEXT = 200;
+/** Formats an error names: zod 4's own, never a schema's free text. */
+const FORMATS = new Set(['email', 'url', 'uuid', 'date', 'datetime', 'time', 'duration', 'ipv4', 'ipv6', 'base64']);
+
+/** What a limit counts, by the issue's origin. */
+const unit = (origin: unknown) =>
+    origin === 'string' ? ' characters' : origin === 'array' || origin === 'set' ? ' items' : '';
+
+/**
+ * How to fix an issue that is not a type error, from its structured
+ * fields only: its code, limits, allowed values and format. Never the
+ * issue's message, which a schema's own wording may fill with the rejected
+ * value; a custom check, or a code not read here, gets a line that names
+ * no value at all.
+ */
+function issueFix(issue: IssueFields): string {
+    const { code, origin } = issue;
+    const limit = (value: unknown) =>
+        typeof value === 'number' || typeof value === 'bigint' ? String(value) : undefined;
+    if (code === 'unrecognized_keys') {
+        return 'remove the fields this tool does not have';
+    }
+    if (code === 'too_big' && limit(issue.maximum) !== undefined) {
+        return `send ${issue.inclusive === false ? 'less than' : 'at most'} ${limit(issue.maximum)}${unit(origin)}`;
+    }
+    if (code === 'too_small' && limit(issue.minimum) !== undefined) {
+        return `send ${issue.inclusive === false ? 'more than' : 'at least'} ${limit(issue.minimum)}${unit(origin)}`;
+    }
+    if (code === 'not_multiple_of' && limit(issue.divisor) !== undefined) {
+        return `send a multiple of ${limit(issue.divisor)}`;
+    }
+    if (code === 'invalid_value' && Array.isArray(issue.values) && issue.values.length) {
+        // The schema's own options (an enum, a literal), never the input.
+        const options = issue.values
+            .filter((value) => ['string', 'number', 'boolean'].includes(typeof value) || value === null)
+            .map((value) => JSON.stringify(value))
+            .join(', ');
+        if (options && options.length <= MAX_VALUES_TEXT) {
+            return `send one of ${options}`;
+        }
+    }
+    if (code === 'invalid_format' && typeof issue.format === 'string' && FORMATS.has(issue.format)) {
+        return `send a valid ${issue.format}`;
+    }
+    return "not accepted; check the tool's description for its format";
+}
+
 /**
  * A failed input's error, for the model (`tool-call-recovery`): one short
  * line a field, with what it wanted, what it got and how to fix it
- * (`params: send a JSON array such as [], not a string`). Names only the
- * property names the schema declares (`tracePath`) and the schema's own
- * words, never a value the model sent.
+ * (`params: send a JSON array such as [], not a string`). Built from each
+ * issue's structured fields only (`issueFix`): the property names the
+ * schema declares (`tracePath`), types, limits and allowed options, never
+ * an issue's message nor a value the model sent.
  */
 export function toolInputError(
     tool: string,
@@ -488,18 +550,13 @@ export function toolInputError(
         const path = issuePath(issue) ?? [];
         const field = shownPath(tracePath(path, schema));
         const received = typeAt(input, path);
-        const { code, expected } = issue as { code?: unknown; expected?: unknown };
+        const { code, expected } = issue as IssueFields;
         if (code === 'invalid_type' && typeof expected === 'string' && SEND[expected]) {
             return received === 'missing'
                 ? `${field}: required; send ${SEND[expected]}`
                 : `${field}: send ${SEND[expected]}, not ${RECEIVED[received]}`;
         }
-        if (code === 'unrecognized_keys') {
-            return `${field}: remove the fields this tool does not have`;
-        }
-        // The schema's own words (a limit, the allowed values), never the input.
-        const message = typeof issue.message === 'string' ? issue.message.slice(0, 160) : 'invalid';
-        return `${field}: ${message}`;
+        return `${field}: ${issueFix(issue as IssueFields)}`;
     });
     const rest = issues.length - lines.length;
     return [
