@@ -1,7 +1,7 @@
 /**
  * Query specs read for an agent or a socio (CB-452, build step 13a): a
  * socio reaches only its scratch dataset and the datasets granted to it,
- * within the person's own access and without analytical tables; a
+ * within the person's own access, analytical tables included; a
  * connected agent reads as its person. Their runs are recorded as the
  * `agent` surface, with only the kind of asker.
  */
@@ -80,7 +80,7 @@ it('records a socio’s and a connected agent’s runs as the agent surface, by 
     expect(recorded).not.toContain(f.socio.dotId);
 });
 
-it('leaves analytical tables out of what a socio reads', () => {
+it('gives a socio every table of a dataset it reaches, analytical ones too (CB-652)', () => {
     const detail = {
         dataset: { id: 'd1', name: 'Acme events' },
         tables: [
@@ -93,5 +93,5 @@ it('leaves analytical tables out of what a socio reads', () => {
         readerDetail(sources, reader, 'd1').tables.map((t) => t.name);
     expect(names({ kind: 'user', userId: 'u_ana' })).toEqual(['orders', 'events']);
     expect(names({ kind: 'user', userId: 'u_ana', agent: true })).toEqual(['orders', 'events']);
-    expect(names(f.socio)).toEqual(['orders']);
+    expect(names(f.socio)).toEqual(['orders', 'events']);
 });
