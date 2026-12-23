@@ -29,6 +29,12 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### Summary
+
+Socios on small models now get a short version of the data and dashboards reference, so it fits their context window and leaves room for the work.
+
+- A short data reference for socios on small models (socio-135)
+
 ### New
 
 - **A short data reference for socios on small models:** a socio whose model has a context window of 64k tokens or less now reads Data and dashboards for agents in short (`/docs/data-for-agents-short`, under 6,000 characters: worked examples first for looking at data, making and changing a dashboard and making a view, then the rules and the codes), and reads any detail of the long article in one call by section name (`read_docs /docs/data-for-agents/query-spec`, `…/codes`, `…/examples/monthly-chart`). `agent-docs-compact` now gives the short reference on any window, for a small model that declares a big one (socio-135, docs/SETUP.md "Feature flags")
