@@ -116,7 +116,7 @@ const texts = (renderer: ReactTestRenderer) =>
         .map((node) => node.props.children)
         .filter((child) => typeof child === 'string');
 
-const app = () => h(AppLockLayer, { children: h('View', { testID: 'workspace' }) });
+const app = (launched = true) => h(AppLockLayer, { launched, children: h('View', { testID: 'workspace' }) });
 
 describe('the app lock’s cover', () => {
     let renderer: ReactTestRenderer | undefined;
@@ -141,6 +141,21 @@ describe('the app lock’s cover', () => {
         });
         expect(has(renderer!, 'app-lock-cover')).toBe(false);
         expect(byId(renderer!, 'app-lock-underneath').props.importantForAccessibility).toBe('auto');
+    });
+
+    it('covers nothing while the launch hasn’t succeeded, so its failure screen keeps Try again in reach', async () => {
+        fake.state = { kind: 'locked', episode: 1, asking: false, failed: false };
+        await act(async () => {
+            renderer = create(app(false));
+        });
+        expect(has(renderer!, 'app-lock-cover')).toBe(false);
+        expect(has(renderer!, 'workspace')).toBe(true);
+        expect(byId(renderer!, 'app-lock-underneath').props.importantForAccessibility).toBe('auto');
+        expect(fake.appeared).toEqual([]);
+        // Once launched, the same state covers.
+        await act(async () => renderer!.update(app(true)));
+        expect(has(renderer!, 'app-lock-cover')).toBe(true);
+        expect(has(renderer!, 'workspace')).toBe(true);
     });
 
     it('shows the lock screen over everything, nothing underneath reachable, and asks once as it appears', async () => {

@@ -1482,9 +1482,14 @@ sign-in): it signs nothing out. The rules are `src/shell/app-lock.ts` under Node
   sequences (starts in either state, trips of every length, policy and capability changes, held and
   failing reads, every prompt outcome) against a model kept apart from the code. A stay in the
   background counts from when it began, one from before the start and one after an unlock made there
-  (Android's passcode screen) included. A cold start whose registry can't be read fails the launch
-  instead, whose screen shows nothing of a workspace; a later read that fails keeps the lock on until
-  one succeeds. Reads of the settings (the registry, the choice, the phone's capabilities) run one
+  (Android's passcode screen) included. **The lock exists only for a launched app:** any launch failure
+  (the lock's own first read, or a later step such as the language, `device-store.ts`) disposes it
+  (`stopAppLock`, the lock's `dispose`: AppState unfollowed, the store let go, every fact cleared, a read
+  or prompt still out ignored once it ends) with its root gate listener, and `AppLockLayer` covers only
+  once the launch is open (`launched`), so `LaunchFailed`, which shows nothing of a workspace, keeps Try
+  again in reach; Try again starts a fresh lock with the launch, as does every `start`. The property
+  test fails launches and tries again too. A later read that fails keeps the lock on until one
+  succeeds. Reads of the settings (the registry, the choice, the phone's capabilities) run one
   after another, and every return to the foreground reads the capabilities again, short trips
   included. A capability read that fails is `'unknown'`, never `'none'`: the lock stays on,
   Unlock tries again (and reads again after a failure), and Settings' row is fixed with a note.

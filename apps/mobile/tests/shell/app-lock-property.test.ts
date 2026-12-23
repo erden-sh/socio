@@ -21,6 +21,9 @@ import {
 // - no dead end: with the app active, reads finished and no prompt showing, no
 //   bare cover is left (a lock offers Unlock, the unmet cover Check again), and
 //   a lock's "asking" always has a prompt showing;
+// - a failed launch (its first read, or a step after the lock started) leaves
+//   no lock: nothing covers Try again and nothing follows AppState, and Try
+//   again starts a fresh one;
 // - at the end, the person can always get in: reads finish, the phone gets a
 //   passcode, and Unlock opens it.
 
@@ -76,6 +79,8 @@ function world() {
     // The model: rounds of asking for the lock (the start, each long return), and whether the app may show.
     let round = 0;
     let mayShow = false;
+    /** Whether the launch got as far as the lock and didn't fail: the lock exists only then. */
+    let launched = false;
     let backgroundedAt: number | null = null;
     const reads: ReadRecord[] = [];
     const asked = () => {
@@ -143,7 +148,9 @@ function world() {
     const move = (next: string, after = 0) => {
         clock += after;
         current = next;
-        if (next === 'background') {
+        if (!launched) {
+            // No lock follows AppState while the launch has failed.
+        } else if (next === 'background') {
             backgroundedAt ??= clock;
         } else if (backgroundedAt !== null) {
             const away = clock - backgroundedAt;
@@ -192,22 +199,59 @@ function world() {
             held?.free();
             held = null;
         },
-        start: () => {
-            if (current === 'background') {
-                backgroundedAt ??= clock;
-            }
+        get launched() {
+            return launched;
+        },
+        get following() {
+            return listeners.size;
+        },
+        /** A launch: its lock starts afresh; a broken registry fails it, and the lock with it. */
+        start: async (broken = false) => {
+            backgroundedAt = current === 'background' ? clock : null;
             asked();
-            return lock.start(store);
+            launched = true;
+            const used: AppLockStore = broken
+                ? {
+                      ...store,
+                      appLockRequired: () => {
+                          // The read's capability call still pairs with a record.
+                          reads.push({ round: -1, required: 0, chosen: false });
+                          return Promise.reject(new Error('registry closed'));
+                      },
+                  }
+                : store;
+            try {
+                await lock.start(used);
+            } catch (error) {
+                launched = false;
+                backgroundedAt = null;
+                throw error;
+            }
+        },
+        /** A launch that fails after the lock started (the language, the scope): the lock goes with it. */
+        fail: () => {
+            for (const answer of prompts.splice(0)) {
+                answer('canceled');
+            }
+            lock.dispose();
+            launched = false;
+            backgroundedAt = null;
         },
     };
 }
 
 type World = ReturnType<typeof world>;
 
-/** The two invariants, after a step. */
+/** The invariants, after a step. */
 function check(w: World, log: readonly string[]) {
     const state: AppLockState = w.lock.get();
     const where = () => `${log.join(' → ')}: ${JSON.stringify(state)}`;
+    if (!w.launched) {
+        // A failed launch has no lock: nothing covers its Try again, and nothing follows AppState.
+        expect(state, `a lock left after a failed launch, ${where()}`).toEqual({ kind: 'open' });
+        expect(w.following, `AppState followed after a failed launch, ${where()}`).toBe(0);
+        return;
+    }
     if (state.kind === 'open') {
         expect(w.mayShow, `open with a lock applying and no unlock, ${where()}`).toBe(true);
     }
@@ -232,14 +276,21 @@ async function run(seed: number) {
         log.push('required');
     }
     w.setMethod(random.pick(METHODS));
-    const started = w.start().catch(() => {});
-    log.push('start');
+    const brokenFirst = random.next() < 0.2;
+    const started = w.start(brokenFirst).catch(() => {});
+    log.push(brokenFirst ? 'start fails' : 'start');
     await flush();
     await started;
     check(w, log);
 
     for (let step = 0; step < STEPS; step += 1) {
-        const action = Math.floor(random.next() * 13);
+        const action = Math.floor(random.next() * 14);
+        // The cover's buttons, Settings and the refreshes exist only for a launched app.
+        if (!w.launched && [3, 8, 9, 10, 11, 12].includes(action)) {
+            await flush();
+            check(w, log);
+            continue;
+        }
         switch (action) {
             case 0:
                 w.move('background', random.pick([0, 1_000]));
@@ -311,9 +362,19 @@ async function run(seed: number) {
                     log.push(`choice ${on ? 'on' : 'off'}`);
                 }
                 break;
-            default:
+            case 12:
                 void w.lock.refresh();
                 log.push('refresh');
+                break;
+            default:
+                if (w.launched) {
+                    w.fail();
+                    log.push('launch fails');
+                } else {
+                    const broken = random.next() < 0.3;
+                    void w.start(broken).catch(() => {});
+                    log.push(broken ? 'Try again, fails' : 'Try again');
+                }
         }
         await flush();
         check(w, log);
@@ -330,6 +391,11 @@ async function run(seed: number) {
     // Outcomes Settings' switch queued but never took (nothing to unlock with skips the prompt).
     w.queued.length = 0;
     await flush();
+    if (!w.launched) {
+        await w.start();
+        await flush();
+        log.push('Try again');
+    }
     w.move('active', 1_000);
     await w.lock.refresh();
     await flush();

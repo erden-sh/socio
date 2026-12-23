@@ -25,10 +25,14 @@ import { askThenRemoveWorkspace } from './remove-workspace';
 //   with: what to do (set a passcode, then Check again), and each requiring
 //   workspace's Remove from this device, which asks first.
 
-export function AppLockLayer({ children }: { children: ReactNode }) {
+/**
+ * The lock's cover over `children`, only while `launched`: a launch that failed shows nothing of a
+ * workspace, and its Try again must stay in reach (the lock is disposed with it too).
+ */
+export function AppLockLayer({ children, launched }: { children: ReactNode; launched: boolean }) {
     const state = useAppLockState();
     return (
-        <CoverLayer closed={state.kind !== 'open'} cover={<AppLockCover state={state} />} testID="app-lock">
+        <CoverLayer closed={launched && state.kind !== 'open'} cover={<AppLockCover state={state} />} testID="app-lock">
             {children}
         </CoverLayer>
     );

@@ -38,6 +38,9 @@ import { workspaceTitle } from './session';
 //   open. So the app opens only after an unlock or once a read found no lock
 //   applying, and no sequence leaves a bare cover in the foreground
 //   (tests/shell/app-lock-property.test.ts runs random sequences against a model).
+// - **One lock per launch:** `start` begins afresh and `dispose` (a failed
+//   launch) ends it, covering nothing and following nothing; what an older
+//   start still has out is ignored.
 // - **Reads** run one after another; every return to the foreground reads the
 //   phone's capabilities again. A stay in the background (from before the start
 //   too, and from an unlock made there) counts from when it began.
@@ -216,8 +219,12 @@ export interface AppLock {
      * unlocked; off is kept at once. Resolves whether the choice was kept.
      */
     setChoice(on: boolean, prompt: string): Promise<boolean>;
-    /** Stops following AppState. */
-    stop(): void;
+    /**
+     * Ends this launch's lock (a launch that failed, device-store.ts): stops following AppState,
+     * lets go of the store and clears every fact, so it covers nothing; a read or prompt still out
+     * changes nothing once it ends. `start` begins a new one.
+     */
+    dispose(): void;
 }
 
 /** The settings before launch read them: off. */
@@ -255,6 +262,8 @@ export function createAppLock(deps: AppLockDeps): AppLock {
     let reads: Promise<void> = Promise.resolve();
     let queued = 0;
     let unsubscribe: (() => void) | null = null;
+    /** Each start and dispose begins a new life; what an older one still has out is dropped. */
+    let life = 0;
     const listeners = new Set<() => void>();
 
     const emit = () => {
@@ -311,8 +320,9 @@ export function createAppLock(deps: AppLockDeps): AppLock {
      */
     const read = (): Promise<{ readonly n: number; readonly error?: unknown }> => {
         const mine = ++queued;
+        const born = life;
         const next = reads.then(async () => {
-            if (store === null) {
+            if (store === null || life !== born) {
                 return;
             }
             const kept = store;
@@ -324,6 +334,9 @@ export function createAppLock(deps: AppLockDeps): AppLock {
                     return 'unknown';
                 }),
             ]);
+            if (life !== born) {
+                return;
+            }
             lock = { required: rows.map((row) => ({ id: row.id, name: workspaceTitle(row) })), chosen, method };
             stale = false;
             emit();
@@ -333,7 +346,9 @@ export function createAppLock(deps: AppLockDeps): AppLock {
             () => ({ n: mine }),
             (error: unknown) => {
                 onError(error);
-                stale = true;
+                if (life === born) {
+                    stale = true;
+                }
                 return { n: mine, error };
             },
         );
@@ -354,8 +369,11 @@ export function createAppLock(deps: AppLockDeps): AppLock {
         settle();
     };
     const readThenDecide = async () => {
+        const born = life;
         const { n } = await read();
-        decide(n);
+        if (life === born) {
+            decide(n);
+        }
     };
 
     const ask = async (prompt: string) => {
@@ -363,6 +381,7 @@ export function createAppLock(deps: AppLockDeps): AppLock {
             return;
         }
         const mine = state.episode;
+        const born = life;
         asking = true;
         failed = false;
         state = { kind: 'locked', episode: mine, asking: true, failed: false };
@@ -371,6 +390,9 @@ export function createAppLock(deps: AppLockDeps): AppLock {
             onError(error);
             return 'failed' as const;
         });
+        if (life !== born) {
+            return;
+        }
         asking = false;
         if (outcome === 'unlocked' && state.kind === 'locked' && state.episode === mine) {
             // Android's passcode screen is a trip to the background: it doesn't count, but a stay in
@@ -390,9 +412,31 @@ export function createAppLock(deps: AppLockDeps): AppLock {
         settle();
         if (outcome === 'unavailable' || lock.method === 'unknown') {
             // The phone may have changed, or its capabilities couldn't be read: read them again.
-            const { n } = await read();
-            decide(n);
+            await readThenDecide();
         }
+    };
+
+    /** Back to before any start: nothing followed, no store, no fact kept, nothing covered. */
+    const reset = () => {
+        life += 1;
+        unsubscribe?.();
+        unsubscribe = null;
+        store = null;
+        lock = NO_APP_LOCK;
+        backgroundedAt = null;
+        askedThisEpisode = false;
+        askWhenActive = null;
+        asking = false;
+        failed = false;
+        relockAfter = null;
+        cleared = false;
+        stale = false;
+        renew = false;
+        reads = Promise.resolve();
+        if (state.kind !== 'open') {
+            state = { kind: 'open' };
+        }
+        emit();
     };
 
     const follow = (appState: string) => {
@@ -432,8 +476,11 @@ export function createAppLock(deps: AppLockDeps): AppLock {
             };
         },
         start: async (next) => {
+            // A start is always a fresh lock: a retry after a failed launch keeps nothing of it.
+            reset();
+            const born = life;
             store = next;
-            unsubscribe ??= deps.appState.subscribe(follow);
+            unsubscribe = deps.appState.subscribe(follow);
             // Launched (or sent) to the background before this: that trip counts from now.
             if (inBackground()) {
                 backgroundedAt ??= now();
@@ -443,13 +490,13 @@ export function createAppLock(deps: AppLockDeps): AppLock {
             relockNow();
             settle();
             const { n, error } = await read();
+            if (life !== born) {
+                return;
+            }
             if (error !== undefined) {
                 // The registry couldn't be read, so the launch fails (device-store.ts) and no workspace
-                // opens: its failure screen, with Try again, must not be hidden. Try again starts here again.
-                stale = false;
-                relockAfter = null;
-                lock = NO_APP_LOCK;
-                settle();
+                // opens: the lock ends with it, so its failure screen, with Try again, is never covered.
+                reset();
                 throw error;
             }
             decide(n);
@@ -472,6 +519,7 @@ export function createAppLock(deps: AppLockDeps): AppLock {
                 return false;
             }
             const kept = store;
+            const born = life;
             if (on) {
                 if (lock.method === 'none') {
                     return false;
@@ -480,25 +528,25 @@ export function createAppLock(deps: AppLockDeps): AppLock {
                     onError(error);
                     return 'failed' as const;
                 });
-                if (outcome !== 'unlocked') {
-                    if (outcome === 'unavailable' || lock.method === 'unknown') {
-                        decide((await read()).n);
+                if (outcome !== 'unlocked' || life !== born) {
+                    if (life === born && (outcome === 'unavailable' || lock.method === 'unknown')) {
+                        await readThenDecide();
                     }
                     return false;
                 }
             }
             await kept.setAppLockChoice(on);
             const { n, error } = await read();
+            if (life !== born) {
+                return true;
+            }
             decide(n);
             if (error !== undefined) {
                 throw error;
             }
             return true;
         },
-        stop: () => {
-            unsubscribe?.();
-            unsubscribe = null;
-        },
+        dispose: reset,
     };
 }
 

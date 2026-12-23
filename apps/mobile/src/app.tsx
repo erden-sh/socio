@@ -96,7 +96,7 @@ export function App() {
                 {/* The keyboard's movement, for the chat's list and composer. */}
                 <KeyboardProvider>
                     <SafeAreaProvider>
-                        <AppLockLayer>
+                        <AppLockLayer launched={launch.kind === 'open'}>
                             {launch.kind !== 'open' ? (
                                 <LaunchFailed />
                             ) : signingOut.kind !== 'idle' ? (

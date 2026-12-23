@@ -36,6 +36,12 @@ export async function startAppLock(store: Registry): Promise<void> {
     await appLock.start(store);
 }
 
+/** A launch that failed: the lock ends with it (its failure screen shows nothing of a workspace). */
+export function stopAppLock(): void {
+    policy = null;
+    appLock.dispose();
+}
+
 /**
  * The open workspace's policy as a network answer of its `/api/state` says it now
  * (`settings.appPolicy.appLock`; the scope's `onAppLockPolicy`, never the cached row), kept in the

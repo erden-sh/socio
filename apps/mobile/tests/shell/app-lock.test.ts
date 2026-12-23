@@ -265,6 +265,76 @@ describe('before the cold start’s first read', () => {
         expect(lock.get()).toMatchObject({ kind: 'locked' });
     });
 
+    it('a failed start ends the lock: long and short returns after it cover nothing', async () => {
+        const { lock, store, move, listeners, prompts } = fakes({ required: ['Acme'], method: 'none' });
+        const broken = { ...store, appLockRequired: () => Promise.reject(new Error('registry closed')) };
+        await expect(lock.start(broken)).rejects.toThrow('registry closed');
+        expect(listeners.size).toBe(0);
+        expect(lock.settings()).toEqual(NO_APP_LOCK);
+        await move('background');
+        await move('active', APP_LOCK_AFTER_MS + 1);
+        expect(lock.get()).toEqual({ kind: 'open' });
+        await move('background');
+        await move('active', 1_000);
+        expect(lock.get()).toEqual({ kind: 'open' });
+        await lock.refresh();
+        expect(lock.get()).toEqual({ kind: 'open' });
+        expect(prompts).toEqual([]);
+    });
+
+    it('a launch that fails after the lock started (the language) disposes it: nothing covers, nothing follows', async () => {
+        const { lock, store, move, listeners, answer, holdReads } = fakes({ required: ['Acme'] });
+        await lock.start(store);
+        expect(lock.get()).toMatchObject({ kind: 'locked' });
+        lock.appeared(PROMPT);
+        await settle();
+        // A read and a prompt still out when the launch gives up.
+        const free = holdReads();
+        const refreshed = lock.refresh();
+        lock.dispose();
+        expect(lock.get()).toEqual({ kind: 'open' });
+        expect(listeners.size).toBe(0);
+        free();
+        await refreshed;
+        answer('canceled');
+        await settle();
+        expect(lock.get()).toEqual({ kind: 'open' });
+        expect(lock.settings()).toEqual(NO_APP_LOCK);
+        await move('background');
+        await move('active', APP_LOCK_AFTER_MS + 1);
+        expect(lock.get()).toEqual({ kind: 'open' });
+    });
+
+    it('Try again after a failure starts a fresh lock, which locks as a cold start does', async () => {
+        const { lock, store, move, listeners, answers, prompts } = fakes({ required: ['Acme'] });
+        const broken = { ...store, appLockRequired: () => Promise.reject(new Error('registry closed')) };
+        await expect(lock.start(broken)).rejects.toThrow('registry closed');
+        await move('background');
+        await move('active', APP_LOCK_AFTER_MS + 1);
+        const started = lock.start(store);
+        expect(lock.get()).toEqual({ kind: 'covered' });
+        await started;
+        expect(listeners.size).toBe(1);
+        expect(lock.get()).toMatchObject({ kind: 'locked' });
+        answers.push('unlocked');
+        lock.appeared(PROMPT);
+        await settle();
+        expect(lock.get()).toEqual({ kind: 'open' });
+        expect(prompts).toEqual([PROMPT]);
+        // It follows AppState once, as a first start does.
+        await move('background');
+        expect(lock.get()).toEqual({ kind: 'covered' });
+        await move('active', APP_LOCK_AFTER_MS + 1);
+        expect(lock.get()).toMatchObject({ kind: 'locked' });
+    });
+
+    it('a start after a start begins afresh, never two AppState listeners', async () => {
+        const { lock, store, listeners } = fakes();
+        await lock.start(store);
+        await lock.start(store);
+        expect(listeners.size).toBe(1);
+    });
+
     it('a registry that can’t be read fails the start, leaving the launch’s failure screen in view', async () => {
         const { lock, store } = fakes({ required: ['Acme'] });
         const broken = { ...store, appLockRequired: () => Promise.reject(new Error('registry closed')) };
@@ -721,7 +791,7 @@ describe('the person’s choice', () => {
         const { lock, store, listeners } = fakes();
         await lock.start(store);
         expect(listeners.size).toBe(1);
-        lock.stop();
+        lock.dispose();
         expect(listeners.size).toBe(0);
     });
 });
