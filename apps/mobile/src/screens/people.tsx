@@ -11,9 +11,10 @@ import type { Words } from '../i18n/words';
 import { useHasWorkspaceScope, useWorkspaceScope } from '../live';
 import { useNativeBar } from '../navigation/native-bar';
 import { inviteLink, type PeopleWrite, parsePasswordLink, type Read } from '../net/people';
-import { actionButton as deviceButton, type DeviceRow, deviceRows } from '../shell/devices';
+import { actionButton as deviceButton, type DeviceRow } from '../shell/devices';
 import {
     actionButton,
+    adminDeviceRows,
     canInvite,
     deactivateIntro,
     deviceQuestion,
@@ -57,7 +58,7 @@ import {
 } from '../ui';
 import { announce } from '../ui/announce';
 
-import { usePeopleAdmin, useRosterRead, useWorkspaceAdmin } from './people-admin';
+import { usePeopleAdmin, useRosterRead } from './people-admin';
 import { useRouteSheet } from './route-sheet';
 import { PageIntro, Section } from './shell-parts';
 import { useStillMounted } from './still-mounted';
@@ -86,9 +87,8 @@ function People() {
     const say = useSay();
     const navigation = useNavigation();
     const store = usePeopleAdmin();
-    const admin = useWorkspaceAdmin();
     useNativeBar({ title: say(PEOPLE_PAGE.title) });
-    useRosterRead(store, admin);
+    const admin = useRosterRead(store);
     const [query, setQuery] = useState('');
     const [inviting, setInviting] = useState(false);
     const roster = store.roster();
@@ -362,10 +362,9 @@ function Person({ id }: { id: string }) {
     const navigation = useNavigation();
     const scope = useWorkspaceScope();
     const store = usePeopleAdmin();
-    const admin = useWorkspaceAdmin();
+    const admin = useRosterRead(store);
     const stillMounted = useStillMounted();
     const me = scope.workspace.appUserId;
-    useRosterRead(store, admin);
     const devices = useSyncExternalStore(store.subscribe, () => store.devices(id));
     const roster = store.roster();
     const person = roster.kind === 'ready' ? (roster.people.find((entry) => entry.id === id) ?? null) : null;
@@ -375,11 +374,12 @@ function Person({ id }: { id: string }) {
     const allowed = admin && roster.kind !== 'not-admin';
     const busy = store.busy() !== null;
 
+    const denied = roster.kind === 'not-admin';
     useEffect(() => {
-        if (admin) {
+        if (admin && !denied) {
             void store.loadDevices(id);
         }
-    }, [store, id, admin]);
+    }, [store, id, admin, denied]);
 
     const run = async (write: PeopleWrite, device?: string) => {
         setAsking(null);
@@ -522,7 +522,7 @@ function Person({ id }: { id: string }) {
     const actions = personActions(person, me);
     const self = isSelf(person, me);
     const editable = devicesEditable(person, me);
-    const rows = devices?.kind === 'ready' ? deviceRows(devices.devices, Date.now()) : [];
+    const rows = devices?.kind === 'ready' ? adminDeviceRows(devices.devices, editable, Date.now()) : [];
     const facts = [
         say(roleLabel(person.role)),
         say(stateLabel(person)),
@@ -588,11 +588,30 @@ function Person({ id }: { id: string }) {
                 </View>
             </Section>
             <Section title={say(PEOPLE_PAGE.devices)} testID="person-devices" footer={say(PEOPLE_PAGE.devicesIntro)}>
+                {devices?.kind === 'ready' && devices.stale ? (
+                    <View className="gap-2 p-3">
+                        <Text variant="footnote" tone="destructive" testID="person-devices-stale">
+                            {say(PEOPLE_PAGE.devicesStale)}
+                        </Text>
+                        <Button
+                            variant="secondary"
+                            label={say(PEOPLE_PAGE.tryAgain)}
+                            onPress={() => void store.loadDevices(id)}
+                            testID="person-devices-refresh"
+                        />
+                    </View>
+                ) : null}
                 {devices === null || devices.kind === 'loading' ? (
-                    <View className="p-3">
-                        <Text variant="footnote" tone="muted">
+                    <View className="gap-2 p-3">
+                        <Text variant="footnote" tone="muted" testID="person-devices-loading">
                             {say(PEOPLE_PAGE.loading)}
                         </Text>
+                        <Button
+                            variant="secondary"
+                            label={say(PEOPLE_PAGE.tryAgain)}
+                            onPress={() => void store.loadDevices(id)}
+                            testID="person-devices-loading-try-again"
+                        />
                     </View>
                 ) : devices.kind === 'failed' ? (
                     <View className="gap-2 p-3">
@@ -618,7 +637,6 @@ function Person({ id }: { id: string }) {
                             key={row.id}
                             row={row}
                             first={index === 0}
-                            editable={editable}
                             disabled={busy}
                             onAction={(erase) =>
                                 setAsking({
@@ -639,20 +657,18 @@ function Person({ id }: { id: string }) {
 function PersonDeviceRow({
     row,
     first,
-    editable,
     disabled,
     onAction,
 }: {
     row: DeviceRow;
     first: boolean;
-    editable: boolean;
     disabled: boolean;
     onAction: (erase: boolean) => void;
 }) {
     const say = useSay();
     const details = row.details.map((part) => say(part)).join(' · ');
-    // An admin's list marks no device as this one: every signed-in one has both, as the web's card.
-    const shown = editable ? row.actions : [];
+    // The admin's rules (`adminDeviceRows`): every active device has both, as the web's card.
+    const shown = row.actions;
     return (
         <View className="gap-2 p-3" testID={row.testID}>
             {first ? null : <RowSeparator inset={separatorInset(0)} />}

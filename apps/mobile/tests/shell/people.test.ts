@@ -4,6 +4,7 @@ import type { DeactivationImpact, RosterPerson } from '@socio/shared/auth';
 
 import {
     actionButton,
+    adminDeviceRows,
     canInvite,
     deactivateIntro,
     deviceQuestion,
@@ -284,5 +285,34 @@ describe('invite', () => {
         expect(
             en(linkFor({ url: 'u', expiresAt: '2026-12-30T00:00:00Z', emailed: false, email: 'ada@example.com' })),
         ).toMatch(/^Password link for ada@example\.com \(one use, until /);
+    });
+});
+
+describe('a person’s devices, as an admin sees them', () => {
+    const device = (over: Record<string, unknown>) =>
+        ({
+            id: 'p',
+            label: 'Pixel',
+            platform: 'android',
+            variant: 'production',
+            state: 'active',
+            signInMethod: 'password',
+            createdAt: '2026-10-02T12:00:00.000Z',
+            lastSeenAt: null,
+            current: false,
+            ...over,
+        }) as never;
+    it('an active device has both, with or without a live session (signed out everywhere, expired)', () => {
+        expect(adminDeviceRows([device({})], true, NOW)[0]!.actions).toEqual(['sign-out', 'erase']);
+        const signedOut = adminDeviceRows([device({ signInMethod: null })], true, NOW)[0]!;
+        expect(signedOut.actions).toEqual(['sign-out', 'erase']);
+        expect(signedOut.details.map(en)).toContain('Signed out');
+    });
+    it('a revoked or erasing device has none, and none at all when not editable', () => {
+        expect(adminDeviceRows([device({ state: 'revoked', signInMethod: null })], true, NOW)[0]!.actions).toEqual([]);
+        expect(
+            adminDeviceRows([device({ state: 'revoked_and_erase', signInMethod: null })], true, NOW)[0]!.actions,
+        ).toEqual([]);
+        expect(adminDeviceRows([device({})], false, NOW)[0]!.actions).toEqual([]);
     });
 });

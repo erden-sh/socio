@@ -17,16 +17,24 @@ import {
 // addresses, and the web reads it fresh each time too): the roster, each opened person's app
 // devices, and the admin's writes (src/net/people.ts), online only, never queued or retried, one
 // at a time. The rules:
-// - **Late answers never show an old state.** Every write moves `epoch` as it goes and again as
-//   its answer comes. A read notes the epoch it began at and is dropped if the epoch moved
-//   meanwhile, if it answers while a write is out, or if a newer read of the same thing began: a
-//   roster read that began before a deactivation (or during it) can't put the person back as
-//   active. The write's own answer patches the person at once (deactivated, signed out), then
-//   the roster (and that person's devices, when read) are read again after it.
-// - **A refusal reads again.** A 403 that says the person is no longer an admin
-//   (`access.admin_only`, or a 403 with no code) turns the store to `not-admin`, which hides every
-//   control, and pulls the shell so the role there follows; any other refusal, and no answer (it
-//   may have landed), reads the roster again. Offline nothing is sent.
+// - **Late answers never show an old state.** Each account has an epoch, and so has the roster:
+//   a write moves its account's and the roster's as it goes and again as its answer comes (an
+//   invite only the roster's). A read notes the epoch it began at and is dropped if that epoch
+//   moved meanwhile, if it answers while a write on it is out (an odd epoch), or if a newer read
+//   of the same thing began: a roster read that began before a deactivation (or during it) can't
+//   put the person back as active, and a write on Ada never drops a read of Bob's devices.
+// - **A write's known effect shows at once.** Its answer patches the person (deactivated, signed
+//   out) and their device list as the server leaves it (src/server/auth/better-auth.ts
+//   `endDevicesNow`): a device signed out is `revoked`, an erase or a deactivation
+//   `revoked_and_erase` (never taken back), Sign out everywhere leaves active devices active with
+//   no session. Then the roster, that person's devices and every devices read the write dropped
+//   are read again; a read again that fails keeps the patched list, marked `stale`.
+// - **A denial latches.** A 403 that says the person is no longer an admin (`access.admin_only`, or
+//   a 403 with no code), to any read or write, turns the store to `not-admin`, drops every read
+//   out, and pulls the shell. Nothing loads or applies again until `authorize` is told of a shell
+//   authorization other than the one held when it was denied, so a late success can't bring the
+//   controls back. Any other refusal, and no answer (it may have landed), reads again. Offline
+//   nothing is sent.
 // - **Nothing after dispose:** reads in flight are aborted and a late answer changes nothing.
 // No React Native: tests/sync runs it under Node against a fake fetch.
 
@@ -38,7 +46,8 @@ export type RosterState =
 
 export type DevicesState =
     | { readonly kind: 'loading' }
-    | { readonly kind: 'ready'; readonly devices: readonly DeviceSummary[] }
+    /** `stale`: the last read again failed; the list is what the server last said, with what writes since did. */
+    | { readonly kind: 'ready'; readonly devices: readonly DeviceSummary[]; readonly stale: boolean }
     | { readonly kind: 'failed' };
 
 /** What a write came to: the server's outcome, or why nothing was sent. */
@@ -46,7 +55,7 @@ export type PeopleOutcome =
     | WriteResult
     /** No connection: nothing was sent. */
     | { readonly outcome: 'offline' }
-    /** Another write is out: nothing was sent. */
+    /** Another write is out, or the person isn't an admin now: nothing was sent. */
     | { readonly outcome: 'busy' };
 
 export interface PeopleAdminDeps {
@@ -65,11 +74,17 @@ export interface PeopleAdmin {
     /** The write out: `invite`, or the account id it acts on; null when none. */
     busy(): string | null;
     subscribe(listener: () => void): () => void;
-    /** Reads the roster (again); after a `not-admin`, only once the shell says admin again. */
+    /**
+     * The shell says the person is an admin, by `authorization` (the shell's row, whose identity
+     * changes only when the server's answer does). After a denial, only another authorization
+     * than the one held then lifts it. True when this lifted a denial (read again).
+     */
+    authorize(authorization: unknown): boolean;
+    /** Reads the roster (again); nothing while denied. */
     load(): Promise<void>;
-    /** Reads a person's app devices (again). */
+    /** Reads a person's app devices (again); nothing while denied. */
     loadDevices(accountId: string): Promise<void>;
-    /** What deactivating would end; null once a write moved things meanwhile or the store went. */
+    /** What deactivating would end; null once a write moved things meanwhile, a denial, or the store went. */
     impact(accountId: string): Promise<Read<DeactivationImpact> | null>;
     write(write: PeopleWrite): Promise<PeopleOutcome>;
     dispose(): void;
@@ -100,15 +115,55 @@ function patched(person: RosterPerson, write: PeopleWrite): RosterPerson {
     }
 }
 
+const ended = (device: DeviceSummary, state: 'revoked' | 'revoked_and_erase'): DeviceSummary => ({
+    ...device,
+    // An erase already asked for is never taken back by a plain sign-out.
+    state: device.state === 'revoked_and_erase' ? device.state : state,
+    signInMethod: null,
+});
+
+/** A device list as the write's answer leaves it (the server's `endDevicesNow`), or null when it changes none. */
+export function patchedDevices(list: readonly DeviceSummary[], write: PeopleWrite): readonly DeviceSummary[] | null {
+    switch (write.kind) {
+        case 'end-device':
+            return list.map((device) =>
+                device.id !== write.deviceId
+                    ? device
+                    : write.erase
+                      ? ended(device, 'revoked_and_erase')
+                      : device.state === 'active'
+                        ? ended(device, 'revoked')
+                        : device,
+            );
+        case 'sign-out':
+            // Signed out, not revoked: active devices stay active, their sessions gone.
+            return list.map((device) => (device.state === 'active' ? { ...device, signInMethod: null } : device));
+        case 'deactivate':
+            return list.map((device) => ended(device, 'revoked_and_erase'));
+        default:
+            return null;
+    }
+}
+
 export function createPeopleAdmin(deps: PeopleAdminDeps): PeopleAdmin {
     const controller = new AbortController();
     const listeners = new Set<() => void>();
     let roster: RosterState = { kind: 'loading' };
     const devices = new Map<string, DevicesState>();
     let busy: string | null = null;
-    let epoch = 0;
+    /** The roster's epoch, and each account's (odd while a write on it is out). */
+    let rosterEpoch = 0;
+    const epochs = new Map<string, number>();
+    /** Every read a denial or a dispose drops: moved on each. */
+    let generation = 0;
+    let denied = false;
+    /** The shell authorization held now, and the one held when the store was denied. */
+    let authorization: unknown;
+    let deniedAt: unknown;
     let rosterReads = 0;
     const deviceReads = new Map<string, number>();
+    /** Accounts whose devices read a write dropped: read again once it settles. */
+    const replay = new Set<string>();
 
     const tell = () => {
         for (const listener of [...listeners]) {
@@ -116,29 +171,65 @@ export function createPeopleAdmin(deps: PeopleAdminDeps): PeopleAdmin {
         }
     };
     const gone = () => controller.signal.aborted;
+    const epochOf = (accountId: string) => epochs.get(accountId) ?? 0;
+    const bump = (accountId: string | null) => {
+        rosterEpoch++;
+        if (accountId !== null) {
+            epochs.set(accountId, epochOf(accountId) + 1);
+        }
+    };
 
-    /** Runs a read; its value, or null when it should be dropped (stale, aborted, the store gone). */
-    async function guarded<T>(run: (signal: AbortSignal) => Promise<Read<T>>, isNewest: () => boolean) {
-        const began = epoch;
+    const deny = () => {
+        if (!denied) {
+            denied = true;
+            deniedAt = authorization;
+            generation++;
+            deps.refreshShell();
+        }
+        roster = { kind: 'not-admin' };
+        replay.clear();
+    };
+
+    /**
+     * Runs a read; its value, or null when it should be dropped: the store gone or denied since,
+     * its epoch moved or odd (a write on it out), or a newer read of the same thing.
+     */
+    async function guarded<T>(
+        run: (signal: AbortSignal) => Promise<Read<T>>,
+        epoch: () => number,
+        isNewest: () => boolean,
+    ): Promise<{ readonly read: Read<T> | null; readonly dropped: boolean }> {
+        const began = epoch();
+        const ran = generation;
+        let read: Read<T>;
         try {
-            const result = await run(controller.signal);
-            // An odd epoch is a write out: what this read saw may be from before it lands.
-            return gone() || began !== epoch || epoch % 2 === 1 || !isNewest() ? null : result;
+            read = await run(controller.signal);
         } catch (error) {
             if (!(error instanceof AbortedError)) {
                 deps.onError?.(error);
             }
-            return null;
+            return { read: null, dropped: false };
         }
+        if (gone() || denied || ran !== generation) {
+            return { read: null, dropped: false };
+        }
+        if (!read.ok && notAdminNow(read.status, read.code)) {
+            deny();
+            tell();
+            return { read: null, dropped: false };
+        }
+        const moved = began !== epoch() || epoch() % 2 === 1;
+        return moved || !isNewest() ? { read: null, dropped: moved } : { read, dropped: false };
     }
 
     const load = async () => {
-        if (gone()) {
+        if (gone() || denied) {
             return;
         }
         const token = ++rosterReads;
-        const read = await guarded(
+        const { read } = await guarded(
             (signal) => readRoster(deps.fetch, signal),
+            () => rosterEpoch,
             () => token === rosterReads,
         );
         if (read === null) {
@@ -146,9 +237,6 @@ export function createPeopleAdmin(deps: PeopleAdminDeps): PeopleAdmin {
         }
         if (read.ok) {
             roster = { kind: 'ready', people: read.value };
-        } else if (notAdminNow(read.status, read.code)) {
-            roster = { kind: 'not-admin' };
-            deps.refreshShell();
         } else if (roster.kind !== 'ready') {
             // A failed read again keeps the list it holds.
             roster = { kind: 'failed', status: read.status };
@@ -157,35 +245,53 @@ export function createPeopleAdmin(deps: PeopleAdminDeps): PeopleAdmin {
     };
 
     const loadDevices = async (accountId: string) => {
-        if (gone()) {
+        if (gone() || denied) {
             return;
         }
         const token = (deviceReads.get(accountId) ?? 0) + 1;
         deviceReads.set(accountId, token);
-        if (!devices.has(accountId)) {
+        const held = devices.get(accountId);
+        if (held === undefined || held.kind === 'failed') {
             devices.set(accountId, { kind: 'loading' });
             tell();
         }
-        const read = await guarded(
+        const { read, dropped } = await guarded(
             (signal) => readPersonDevices(deps.fetch, accountId, signal),
+            () => epochOf(accountId),
             () => deviceReads.get(accountId) === token,
         );
+        if (dropped) {
+            replay.add(accountId);
+            if (busy === null) {
+                // The write that dropped it has settled already: read again now.
+                replayDropped();
+            }
+            return;
+        }
         if (read === null) {
             return;
         }
+        const now = devices.get(accountId);
         if (read.ok) {
-            devices.set(accountId, { kind: 'ready', devices: read.value });
-        } else if (notAdminNow(read.status, read.code)) {
-            roster = { kind: 'not-admin' };
-            deps.refreshShell();
-        } else if (devices.get(accountId)?.kind !== 'ready') {
+            devices.set(accountId, { kind: 'ready', devices: read.value, stale: false });
+        } else if (now?.kind === 'ready') {
+            devices.set(accountId, { ...now, stale: true });
+        } else {
             devices.set(accountId, { kind: 'failed' });
         }
         tell();
     };
 
+    const replayDropped = () => {
+        const accounts = [...replay];
+        replay.clear();
+        for (const accountId of accounts) {
+            void loadDevices(accountId);
+        }
+    };
+
     const write = async (change: PeopleWrite): Promise<PeopleOutcome> => {
-        if (busy !== null || gone()) {
+        if (busy !== null || gone() || denied) {
             return { outcome: 'busy' };
         }
         const target = targetOf(change);
@@ -197,7 +303,7 @@ export function createPeopleAdmin(deps: PeopleAdminDeps): PeopleAdmin {
             if (connected === false) {
                 result = { outcome: 'offline' };
             } else {
-                epoch++;
+                bump(target);
                 try {
                     result = await sendWrite(deps.fetch, change, controller.signal);
                 } catch (error) {
@@ -206,7 +312,7 @@ export function createPeopleAdmin(deps: PeopleAdminDeps): PeopleAdmin {
                     }
                     result = { outcome: 'no-answer' };
                 }
-                epoch++;
+                bump(target);
             }
         } finally {
             busy = null;
@@ -214,23 +320,32 @@ export function createPeopleAdmin(deps: PeopleAdminDeps): PeopleAdmin {
         if (gone()) {
             return result;
         }
-        if (result.outcome === 'done' && target !== null && roster.kind === 'ready') {
-            roster = {
-                kind: 'ready',
-                people: roster.people.map((person) => (person.id === target ? patched(person, change) : person)),
-            };
-        }
         if (result.outcome === 'refused' && notAdminNow(result.status, result.code)) {
-            roster = { kind: 'not-admin' };
-            deps.refreshShell();
+            deny();
+            tell();
+            return result;
         }
-        tell();
-        if (result.outcome !== 'offline' && roster.kind !== 'not-admin') {
-            void load();
-            if (target !== null && devices.has(target)) {
-                void loadDevices(target);
+        if (result.outcome === 'done' && target !== null) {
+            if (roster.kind === 'ready') {
+                roster = {
+                    kind: 'ready',
+                    people: roster.people.map((person) => (person.id === target ? patched(person, change) : person)),
+                };
+            }
+            const held = devices.get(target);
+            const patch = held?.kind === 'ready' ? patchedDevices(held.devices, change) : null;
+            if (held?.kind === 'ready' && patch !== null) {
+                devices.set(target, { ...held, devices: patch });
             }
         }
+        tell();
+        if (result.outcome !== 'offline' && !denied) {
+            void load();
+            if (target !== null && devices.has(target)) {
+                replay.add(target);
+            }
+        }
+        replayDropped();
         return result;
     };
 
@@ -242,25 +357,35 @@ export function createPeopleAdmin(deps: PeopleAdminDeps): PeopleAdmin {
             listeners.add(listener);
             return () => listeners.delete(listener);
         },
+        authorize(next) {
+            if (denied && next === deniedAt) {
+                return false;
+            }
+            authorization = next;
+            if (!denied) {
+                return false;
+            }
+            denied = false;
+            roster = { kind: 'loading' };
+            tell();
+            return true;
+        },
         load,
         loadDevices,
         async impact(accountId) {
-            if (gone()) {
+            if (gone() || denied) {
                 return null;
             }
-            const read = await guarded(
+            const { read } = await guarded(
                 (signal) => readImpact(deps.fetch, accountId, signal),
+                () => epochOf(accountId),
                 () => true,
             );
-            if (read !== null && !read.ok && notAdminNow(read.status, read.code)) {
-                roster = { kind: 'not-admin' };
-                deps.refreshShell();
-                tell();
-            }
             return read;
         },
         write,
         dispose() {
+            generation++;
             controller.abort();
             listeners.clear();
         },

@@ -5,11 +5,14 @@ import {
     type RosterPerson,
     type SignInLinkVia,
 } from '@socio/shared/auth';
+import type { DeviceSummary } from '@socio/shared/device-sign-in';
 import { compareText } from '@socio/shared/locale';
 
 import { settings, type Words } from '../i18n/words';
 import type { PeopleWrite } from '../net/people';
 import type { PeopleOutcome } from '../sync/people-admin';
+
+import { type DeviceAction, deviceDetails, type DeviceRow } from './devices';
 
 // A workspace admin's People on the phone (Settings → People, the web's PeopleList.tsx,
 // PersonPage.route.tsx, InviteDialog.tsx, DeactivateDialog.tsx and DevicesCard.tsx with an
@@ -56,6 +59,7 @@ export const PEOPLE_PAGE = {
     devicesIntro: line(DEVICES, 'intro', { context: 'admin' }),
     devicesEmpty: line(DEVICES, 'empty', { context: 'admin' }),
     devicesFailed: line(DEVICES, 'loadFailed'),
+    devicesStale: app('devices-stale'),
     selfNote: app('self-note'),
     myDevices: settings('devices.title'),
 } as const;
@@ -171,6 +175,28 @@ export const isSelf = (person: RosterPerson, me: string) => person.userId !== ''
 /** Whether an admin may sign a person's devices out (the web's DevicesCard `locked`, and never my own here). */
 export const devicesEditable = (person: RosterPerson, me: string) =>
     ownerLock(person, me) !== 'others' && !isSelf(person, me) && person.status !== 'deactivated';
+
+/**
+ * A person's devices as an admin sees them (the web's DevicesCard with an account): in the
+ * server's order, each `active` one with Sign out and Sign out and erase, whether or not a session
+ * is live, as the web offers them. A device signed out everywhere, or whose session expired, stays
+ * `active` with no session (the server's `endDevicesNow`, src/server/auth/better-auth.ts): it
+ * keeps both, so a lost phone signed out first can still be erased. A revoked or erasing one has
+ * none. None at all while `editable` is false (the owner's account to another admin, my own).
+ */
+export function adminDeviceRows(list: readonly DeviceSummary[], editable: boolean, now: number): readonly DeviceRow[] {
+    return list.map((device) => ({
+        id: device.id,
+        label: device.label,
+        current: false,
+        details: deviceDetails(device, now),
+        actions:
+            editable && device.state === 'active'
+                ? (['sign-out', 'erase'] as const satisfies readonly DeviceAction[])
+                : [],
+        testID: `device-${device.id}`,
+    }));
+}
 
 const signInVia = (person: RosterPerson): SignInLinkVia | null =>
     person.status === 'deactivated' ? null : person.signInLinkVia;

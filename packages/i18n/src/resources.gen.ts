@@ -2204,6 +2204,7 @@ export interface EnglishResources {
             'share-link': 'Share';
             'needs-connection': 'Needs a connection';
             'no-answer': 'No answer came, so it may or may not have gone through. The list is read again.';
+            'devices-stale': 'Could not load the devices again. This list may be out of date.';
         };
     };
     'app.shell': {

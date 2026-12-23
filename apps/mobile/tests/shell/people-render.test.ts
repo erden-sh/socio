@@ -69,10 +69,20 @@ vi.mock('../../src/i18n/use-t', async () => {
 const net = { connected: true as boolean | null };
 vi.mock('../../src/platform/network', () => ({ network: { current: async () => ({ connected: net.connected }) } }));
 
+// The shell's workspace row, kept as one object until its role changes, as TanStack DB keeps an
+// unchanged row (People's denial latch goes by its identity).
 const shell = { role: 'admin' };
+const rows = new Map<string, { user: { role: string } }>();
 vi.mock('../../src/shell/queries', () => ({
     shellQuery: () => () => undefined,
-    shellRows: () => ({ workspace: { user: { role: shell.role } } }),
+    shellRows: () => {
+        let row = rows.get(shell.role);
+        if (row === undefined) {
+            row = { user: { role: shell.role } };
+            rows.set(shell.role, row);
+        }
+        return { workspace: row };
+    },
 }));
 
 const server = {
@@ -83,6 +93,7 @@ const server = {
     /** A refusal for the next write: status and body. */
     refuse: null as { status: number; body: unknown } | null,
 };
+const failDevices = { next: false };
 const fetch: AuthedFetch = async (path: string, init?: AuthedRequestInit) => {
     const method = init?.method ?? 'GET';
     server.calls.push(init?.json === undefined ? { path, method } : { path, method, json: init.json });
@@ -92,6 +103,10 @@ const fetch: AuthedFetch = async (path: string, init?: AuthedRequestInit) => {
             return answer(200, { people: server.people });
         }
         if (path.endsWith('/devices')) {
+            if (failDevices.next) {
+                failDevices.next = false;
+                return answer(500, {});
+            }
             return answer(200, { devices: server.devices });
         }
         if (path.endsWith('/deactivation-impact')) {
@@ -178,6 +193,7 @@ beforeEach(() => {
     server.impact = { sessions: 1, refusal: null, keys: [], rooms: {}, owned: {} };
     server.calls = [];
     server.refuse = null;
+    rows.clear();
     sheet.current = null;
     net.connected = true;
     shell.role = 'admin';
@@ -427,5 +443,58 @@ describe('a person, rendered', () => {
         await page.pressInSheet('person-device-erase-sheet-confirm');
         expect(page.writes()).toEqual([{ path: '/api/accounts/acc-bob/devices/p1?erase=1', method: 'DELETE' }]);
         expect(page.byId('person-notice').props.children).toBe('Phone p1 signed out; it erases its copy');
+    });
+
+    it('after Sign out everywhere, their still-active phone can be erased', async () => {
+        server.devices = [device('p1')];
+        const page = await bobPage();
+        await page.press('person-sign-out');
+        server.devices = [{ ...device('p1'), signInMethod: null }];
+        await page.pressInSheet('person-sign-out-sheet-confirm');
+        expect(page.byId('device-p1-details').props.children).toMatch(/Signed out/);
+        expect(page.has('device-p1-erase')).toBe(true);
+        await page.press('device-p1-erase');
+        await page.pressInSheet('person-device-erase-sheet-confirm');
+        expect(page.writes().at(-1)).toEqual({ path: '/api/accounts/acc-bob/devices/p1?erase=1', method: 'DELETE' });
+    });
+
+    it('a phone whose session expired still offers Sign out and erase', async () => {
+        server.devices = [{ ...device('p2'), signInMethod: null }];
+        const page = await bobPage();
+        expect(page.has('device-p2-sign-out')).toBe(true);
+        expect(page.has('device-p2-erase')).toBe(true);
+    });
+
+    it('a devices read that fails after an erase keeps the erased phone, with Try again', async () => {
+        server.devices = [device('p1')];
+        const page = await bobPage();
+        await page.press('device-p1-erase');
+        failDevices.next = true;
+        await page.pressInSheet('person-device-erase-sheet-confirm');
+        expect(page.byId('device-p1-details').props.children).toMatch(/erase requested/);
+        expect(page.has('device-p1-erase')).toBe(false);
+        expect(page.byId('person-devices-stale').props.children).toBe(
+            'Could not load the devices again. This list may be out of date.',
+        );
+        await page.press('person-devices-refresh');
+        expect(page.has('person-devices-stale')).toBe(false);
+    });
+
+    it('a denial stays until the shell’s row changes, then reads again', async () => {
+        const page = await bobPage();
+        server.refuse = { status: 403, body: { code: 'access.admin_only' } };
+        await page.press('person-password-link');
+        expect(page.has('person-not-admin')).toBe(true);
+        const element = h(PersonScreen as never, { route: { params: { id: 'acc-bob' } } });
+        await act(async () => page.renderer.update(element));
+        await settle();
+        expect(page.has('person-not-admin')).toBe(true);
+        // A pull brings a new workspace row that still says admin.
+        rows.delete('admin');
+        await act(async () => page.renderer.update(h(PersonScreen as never, { route: { params: { id: 'acc-bob' } } })));
+        await settle();
+        await settle();
+        expect(page.has('person-not-admin')).toBe(false);
+        expect(page.byId('person-password-link').props.label).toBe('Password link');
     });
 });

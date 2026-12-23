@@ -53,16 +53,37 @@ export function usePeopleAdmin(): PeopleAdmin {
 
 /** Whether the shell says the person is a workspace admin now. */
 export function useWorkspaceAdmin(): boolean {
-    const collections = useCollections();
-    const { data: shell } = useLiveQuery({ query: shellQuery(collections) });
-    return isAdmin(shellRows(shell).workspace?.user);
+    return useShellAuthorization().admin;
 }
 
-/** Reads the roster as a People screen shows, and again once the shell says admin again. */
-export function useRosterRead(store: PeopleAdmin, admin: boolean) {
+/**
+ * The shell's word on the person: whether they are an admin, and the workspace row that says so,
+ * whose identity changes only when an answer from the server changes it (TanStack DB keeps an
+ * unchanged row as it was): what lifts a People denial (`authorize`).
+ */
+export function useShellAuthorization(): { readonly admin: boolean; readonly authorization: unknown } {
+    const collections = useCollections();
+    const { data: shell } = useLiveQuery({ query: shellQuery(collections) });
+    const workspace = shellRows(shell).workspace;
+    return { admin: isAdmin(workspace?.user), authorization: workspace };
+}
+
+/**
+ * Reads the roster as a People screen shows, telling the store of the shell's authorization
+ * first: after a denial, a read goes again only once the shell's row has changed.
+ */
+export function useRosterRead(store: PeopleAdmin): boolean {
+    const { admin, authorization } = useShellAuthorization();
     useEffect(() => {
         if (admin) {
             void store.load();
         }
     }, [store, admin]);
+    // Only a lifted denial reads again here, and a denial takes a server's 403: never a loop.
+    useEffect(() => {
+        if (admin && store.authorize(authorization)) {
+            void store.load();
+        }
+    }, [store, admin, authorization]);
+    return admin;
 }

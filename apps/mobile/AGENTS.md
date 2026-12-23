@@ -3169,15 +3169,24 @@ Settings is the `Settings` route at `/settings`, from More, the drawer, Home and
   (`POST …/sign-in-link`), Sign out everywhere (`DELETE …/sessions`), Deactivate (the web's impact
   preview from `GET …/deactivation-impact`, its button off while the preview says the server would
   refuse; Transfer stays on the web) or, deactivated, Reactivate; and their app devices (`GET
-  …/devices`) with Sign out and Sign out and erase (`DELETE …/devices/:id`, `?erase=1`). The workspace
+  …/devices`) with Sign out and Sign out and erase (`DELETE …/devices/:id`, `?erase=1`) on every
+  `active` one, a live session or not, as the web's card (`adminDeviceRows`): Sign out everywhere and an
+  expired session leave a device active with no session, which can still be erased. The workspace
   owner's account to another admin keeps only the sign-in link and read-only devices; my own page
   signs out on My devices; the owner's own has no Deactivate. Deactivate, Reactivate, the devices and
   Sign out everywhere (which the web doesn't ask; My devices does) ask first in a route sheet. Writes
   are online only, one at a time, never queued; offline nothing is sent ("Needs a connection"); every
-  answer but offline reads the roster (and that person's devices) again. Each write moves the store's
-  epoch as it goes and as its answer comes, and a read that began before or answers during a write is
-  dropped, so a late roster answer never shows a deactivated or signed-out person as before. A 403
-  `access.admin_only` (or with no code) hides every control, says so and pulls the shell. Outcomes show
+  answer but offline reads the roster (and that person's devices) again. Each write moves its
+  account's epoch and the roster's (an invite only the roster's) as it goes and as its answer comes,
+  and a read that began before or answers during a write on it is dropped, so a late roster answer
+  never shows a deactivated or signed-out person as before, while another person's reads go on; a
+  devices read a write dropped goes again once it settles. A done write patches the person and their
+  devices at once as the server leaves them (`patchedDevices`: revoked, erasing, or active with no
+  session); a read again that fails keeps that list with "may be out of date" and Try again, and a
+  devices list still loading or failed has Try again too. A 403 `access.admin_only` (or with no code)
+  to any read or write hides every control, says so, drops every read out and pulls the shell; it
+  latches until the shell's workspace row is a new one that still says admin (`authorize`), so a late
+  success can't bring the controls back. Outcomes show
   under the person's header and are announced (`announce`). Emails show where the web shows them, in no
   log. `tests/net/people.test.ts`, `tests/sync/people-admin.test.ts`, `tests/shell/people.test.ts`,
   `tests/shell/people-render.test.ts`.

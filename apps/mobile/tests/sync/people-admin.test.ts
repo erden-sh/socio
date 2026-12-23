@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import type { AuthedFetch, AuthedRequestInit } from '../../src/net/authed-fetch';
-import { createPeopleAdmin, notAdminNow, type PeopleAdminDeps } from '../../src/sync/people-admin';
+import { createPeopleAdmin, notAdminNow, type PeopleAdminDeps, patchedDevices } from '../../src/sync/people-admin';
 
 // An admin's People store (src/sync/people-admin.ts) against a fake server whose answers the test
 // holds and releases: the roster read, each write once, offline sending nothing, one write at a
@@ -61,6 +61,14 @@ function heldServer() {
         return pending.splice(index, 1)[0]!;
     };
     return { fetch, calls, pending, take };
+}
+
+/** Answers every request waiting for `path`, the ones they start included. */
+function answerAll(server: ReturnType<typeof heldServer>, path: string, code: number, body: unknown) {
+    for (const entry of server.pending.filter((waiting) => waiting.path === path)) {
+        server.pending.splice(server.pending.indexOf(entry), 1);
+        entry.answer(code, body);
+    }
 }
 
 const flush = async () => {
@@ -249,10 +257,10 @@ describe('late answers', () => {
         };
         server.take(devicesPath).answer(200, { devices: [live] });
         await stale;
-        expect(store.devices('acc-bob')).toEqual({ kind: 'ready', devices: [] });
-        // The write reads them again; that answer counts.
+        expect(store.devices('acc-bob')).toEqual({ kind: 'ready', devices: [], stale: false });
+        // The write reads them again (and the dropped read goes again); those answers count.
         await flush();
-        server.take(devicesPath).answer(200, { devices: [{ ...live, state: 'revoked' }] });
+        answerAll(server, devicesPath, 200, { devices: [{ ...live, state: 'revoked' }] });
         await flush();
         const shown = store.devices('acc-bob');
         expect(shown?.kind === 'ready' && shown.devices[0]!.state).toBe('revoked');
@@ -279,5 +287,168 @@ describe('late answers', () => {
         await read;
         expect(status(store, 'acc-bob')).toBe('active');
         expect(listener).not.toHaveBeenCalled();
+    });
+});
+
+const DEVICES = '/api/accounts/acc-bob/devices';
+const phone = (over: Record<string, unknown> = {}) => ({
+    id: 'dev-1',
+    label: 'Bob’s phone',
+    platform: 'ios',
+    variant: 'production',
+    state: 'active',
+    signInMethod: 'password',
+    createdAt: '2026-10-02T12:00:00.000Z',
+    lastSeenAt: null,
+    current: false,
+    ...over,
+});
+
+/** A store with Bob on the roster and his phone signed in. */
+async function withPhone() {
+    const ctx = setup();
+    const load = ctx.store.load();
+    ctx.server.take(ROSTER).answer(200, { people: [person('acc-bob')] });
+    await load;
+    const devices = ctx.store.loadDevices('acc-bob');
+    ctx.server.take(DEVICES).answer(200, { devices: [phone()] });
+    await devices;
+    return ctx;
+}
+
+const shownPhone = (store: ReturnType<typeof setup>['store']) => {
+    const state = store.devices('acc-bob');
+    return state?.kind === 'ready' ? { ...state.devices[0]!, stale: state.stale } : state;
+};
+
+describe('a denial latches', () => {
+    it('a late roster success after a devices denial keeps the controls hidden', async () => {
+        const { server, store, refreshShell } = await withPhone();
+        store.authorize('shell-1');
+        const lateRoster = store.load();
+        const devices = store.loadDevices('acc-bob');
+        server.take(DEVICES).answer(403, { code: 'access.admin_only' });
+        await devices;
+        expect(store.roster()).toEqual({ kind: 'not-admin' });
+        expect(refreshShell).toHaveBeenCalledTimes(1);
+        server.take(ROSTER).answer(200, { people: [person('acc-bob')] });
+        await lateRoster;
+        expect(store.roster()).toEqual({ kind: 'not-admin' });
+        // A read asked while denied sends nothing.
+        await store.load();
+        expect(server.pending).toHaveLength(0);
+        // The same shell authorization doesn't lift it; a new one does.
+        expect(store.authorize('shell-1')).toBe(false);
+        expect(store.roster()).toEqual({ kind: 'not-admin' });
+        expect(store.authorize('shell-2')).toBe(true);
+        expect(store.roster()).toEqual({ kind: 'loading' });
+        const again = store.load();
+        server.take(ROSTER).answer(200, { people: [person('acc-bob')] });
+        await again;
+        expect(status(store, 'acc-bob')).toBe('active');
+    });
+
+    it('an impact denial latches too, and drops the devices read out', async () => {
+        const { server, store } = await withPhone();
+        const devices = store.loadDevices('acc-bob');
+        const impact = store.impact('acc-bob');
+        server.take('/api/accounts/acc-bob/deactivation-impact').answer(403, {});
+        expect(await impact).toBeNull();
+        server.take(DEVICES).answer(200, { devices: [] });
+        await devices;
+        expect(store.roster()).toEqual({ kind: 'not-admin' });
+        expect(shownPhone(store)).toMatchObject({ state: 'active' });
+        expect(await store.write({ kind: 'sign-out', id: 'acc-bob' })).toEqual({ outcome: 'busy' });
+    });
+});
+
+describe('invalidation is per person', () => {
+    it('a write on Ada pending doesn’t drop Bob’s first devices read', async () => {
+        const { server, store } = setup();
+        const write = store.write({ kind: 'sign-out', id: 'acc-ada' });
+        await flush();
+        const bob = store.loadDevices('acc-bob');
+        expect(store.devices('acc-bob')).toEqual({ kind: 'loading' });
+        server.take(DEVICES).answer(200, { devices: [phone()] });
+        await bob;
+        expect(shownPhone(store)).toMatchObject({ id: 'dev-1', state: 'active', stale: false });
+        server.take('/api/accounts/acc-ada/sessions', 'DELETE').answer(200, { ok: true });
+        await write;
+    });
+
+    it('a devices read a write on the same person dropped goes again once it settles', async () => {
+        const { server, store } = setup();
+        const write = store.write({ kind: 'deactivate', id: 'acc-bob' });
+        await flush();
+        const read = store.loadDevices('acc-bob');
+        server.take(DEVICES).answer(200, { devices: [phone()] });
+        await read;
+        expect(store.devices('acc-bob')).toEqual({ kind: 'loading' });
+        server.take('/api/accounts/acc-bob/deactivate', 'POST').answer(200, {});
+        await write;
+        await flush();
+        answerAll(server, DEVICES, 200, { devices: [phone({ state: 'revoked_and_erase', signInMethod: null })] });
+        await flush();
+        expect(shownPhone(store)).toMatchObject({ state: 'revoked_and_erase', stale: false });
+    });
+
+    it('an invite drops no devices read', async () => {
+        const { server, store } = setup();
+        const invite = store.write({ kind: 'invite', name: 'Ada', email: 'ada@example.com', role: 'member' });
+        await flush();
+        const read = store.loadDevices('acc-bob');
+        server.take(DEVICES).answer(200, { devices: [phone()] });
+        await read;
+        expect(shownPhone(store)).toMatchObject({ state: 'active' });
+        server.take('/api/accounts', 'POST').answer(201, {});
+        await invite;
+    });
+});
+
+describe('a write’s effect on the devices shows at once', () => {
+    it('an erase marks the phone erasing, and a failed read again keeps it, stale', async () => {
+        const { server, store } = await withPhone();
+        const write = store.write({ kind: 'end-device', id: 'acc-bob', deviceId: 'dev-1', erase: true });
+        await flush();
+        server.take('/api/accounts/acc-bob/devices/dev-1?erase=1', 'DELETE').answer(200, { ok: true });
+        await write;
+        expect(shownPhone(store)).toMatchObject({ state: 'revoked_and_erase', signInMethod: null, stale: false });
+        await flush();
+        server.take(DEVICES).fail();
+        await flush();
+        expect(shownPhone(store)).toMatchObject({ state: 'revoked_and_erase', stale: true });
+    });
+
+    it('a sign-out marks it revoked; an erase asked for is never taken back', async () => {
+        const { server, store } = await withPhone();
+        const write = store.write({ kind: 'end-device', id: 'acc-bob', deviceId: 'dev-1', erase: false });
+        await flush();
+        server.take('/api/accounts/acc-bob/devices/dev-1', 'DELETE').answer(200, { ok: true });
+        await write;
+        expect(shownPhone(store)).toMatchObject({ state: 'revoked', signInMethod: null });
+        const erasing = phone({ state: 'revoked_and_erase', signInMethod: null }) as never;
+        expect(
+            patchedDevices([erasing], { kind: 'end-device', id: 'acc-bob', deviceId: 'dev-1', erase: false })![0]!
+                .state,
+        ).toBe('revoked_and_erase');
+        expect(patchedDevices([erasing], { kind: 'reactivate', id: 'acc-bob' })).toBeNull();
+    });
+
+    it('Sign out everywhere leaves it active with no session', async () => {
+        const { server, store } = await withPhone();
+        const write = store.write({ kind: 'sign-out', id: 'acc-bob' });
+        await flush();
+        server.take('/api/accounts/acc-bob/sessions', 'DELETE').answer(200, { ok: true });
+        await write;
+        expect(shownPhone(store)).toMatchObject({ state: 'active', signInMethod: null });
+    });
+
+    it('a deactivation erases every device', async () => {
+        const { server, store } = await withPhone();
+        const write = store.write({ kind: 'deactivate', id: 'acc-bob' });
+        await flush();
+        server.take('/api/accounts/acc-bob/deactivate', 'POST').answer(200, {});
+        await write;
+        expect(shownPhone(store)).toMatchObject({ state: 'revoked_and_erase', signInMethod: null });
     });
 });
