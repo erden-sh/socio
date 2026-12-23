@@ -139,5 +139,13 @@
     "methods.question.title": "Title of the question asked before unlinking; {{provider}} is Google or Apple.",
     "methods.question.message": "Body of the question asked before unlinking: what happens. {{provider}} is Google or Apple.",
     "methods.question.cancel": "Button in the unlink question: keeps the link. The safe default.",
-    "methods.question.confirm": "Button in the unlink question: unlinks. Shown in red."
+    "methods.question.confirm": "Button in the unlink question: unlinks. Shown in red.",
+    "devices.title": "Name of the Settings row and title of the page that lists the devices signed in to your account, where you can sign them out.",
+    "devices.row-note": "Under the My devices row in Settings: what the page is for. \"Everywhere\" means every device at once.",
+    "devices.try-again": "Button shown when the device list couldn't be loaded: loads it again.",
+    "devices.cancel": "Button in the question asked before signing a device out: keeps everything as it is. The safe default.",
+    "devices.this-body": "Body of the question asked before signing out this phone from the device list: what happens to the phone's copy. The _unsent forms add how many unsent items it loses ({{count}}); _unknown when they couldn't be counted.",
+    "devices.everywhere-title": "Title of the question asked before signing the account out on every device.",
+    "devices.everywhere-body": "Body of the question asked before signing out everywhere: every device and browser is signed out, this phone too, and this phone deletes its copy. The _unsent forms add how many unsent items it loses ({{count}}); _unknown when they couldn't be counted.",
+    "devices.section": "Heading of the Settings section that holds the My devices row: keeping your account safe when a device is lost or someone else may be signed in."
 }

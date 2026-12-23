@@ -125,13 +125,15 @@ export async function unsubscribePush(
 
 /**
  * Runs `task` with authedFetch on a jar in memory that holds the record's
- * cookie alone, at most SIGN_OUT_TIMEOUT_MS. 'answered' for any HTTP answer,
- * 'unanswered' when none came.
+ * cookie alone, at most `timeoutMs` (SIGN_OUT_TIMEOUT_MS). 'answered' for any
+ * HTTP answer, 'unanswered' when none came. Nothing of the workspace's scope is
+ * in it: its jar, its signal and its 401 handling are its own.
  */
-async function withSession(
+export async function withSession(
     record: PendingRevocation,
     deps: RevokeDeps,
     task: (request: AuthedFetch, signal: AbortSignal) => Promise<void>,
+    timeoutMs = SIGN_OUT_TIMEOUT_MS,
 ): Promise<'answered' | 'unanswered'> {
     const url = new URL(LOGOUT_PATH, record.origin);
     const secure = url.protocol === 'https:' ? '; Secure' : '';
@@ -142,7 +144,7 @@ async function withSession(
     });
     await jar.apply(url, [`${record.cookie.name}=${record.cookie.value}; Path=/${secure}`], null);
     const stop = new AbortController();
-    const timer = setTimeout(() => stop.abort(), SIGN_OUT_TIMEOUT_MS);
+    const timer = setTimeout(() => stop.abort(), timeoutMs);
     try {
         await task(createAuthedFetch({ ...deps, origin: record.origin, jar, signal: stop.signal }), stop.signal);
         return 'answered';
@@ -172,6 +174,22 @@ export async function retryRevocations(keys: Keys, deps: RevokeDeps): Promise<nu
         }
     }
     return left;
+}
+
+/**
+ * Workspace `id`'s origin and session cookie, from a copy of its stored jar in memory (nothing
+ * here writes the stored one); null with no row or no session.
+ */
+export async function sessionOf(store: Store, id: string): Promise<PendingRevocation | null> {
+    const row = await store.registry.get(id);
+    const stored = row === null ? null : await store.keys.read(workspaceKeyName(id, 'jar'));
+    if (row === null || stored === null) {
+        return null;
+    }
+    const jar = await openCookieJar({ origin: row.origin, store: memoryJarStore(stored) });
+    const session = jar.session();
+    await jar.close();
+    return session === null ? null : { origin: row.origin, cookie: { name: session.name, value: session.value } };
 }
 
 /** The sign-out's steps, as each ends. */
@@ -229,17 +247,10 @@ export async function signOutWorkspace(deps: SignOutDeps, id: string): Promise<S
     await store.registry.markWiping(id, 'sign-out');
     await after('marked');
 
-    // A copy of the jar in memory: nothing here writes the stored one.
-    const stored = row === null ? null : await store.keys.read(workspaceKeyName(id, 'jar'));
-    let session: { readonly name: string; readonly value: string } | null = null;
-    if (row !== null && stored !== null) {
-        const jar = await openCookieJar({ origin: row.origin, store: memoryJarStore(stored) });
-        session = jar.session();
-        await jar.close();
-    }
+    const session = await sessionOf(store, id);
     let record: { readonly name: string; readonly value: PendingRevocation } | null = null;
-    if (row !== null && session !== null) {
-        const value = { origin: row.origin, cookie: { name: session.name, value: session.value } };
+    if (session !== null) {
+        const value = session;
         record = { name: `${REVOCATION_PREFIX}${newDbKey(deps.randomBytes).slice(0, 32)}`, value };
         await store.keys.write(record.name, formatRevocation(value));
     }
