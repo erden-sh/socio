@@ -28,12 +28,47 @@ import { valueFromText } from './text-values.js';
  * fence, inline code, a quote or an HTML comment), names one of the round's
  * tools and reads cleanly becomes a real call (stripped from the text), and
  * the round ends as a tool round, so the turn goes on. A block a reply
- * shows as an example, anywhere else, stays text. A parameter is its text, unless the
+ * shows as an example, anywhere else, stays text.
+ *
+ * Even so, a reply can end with an example no reading tells from a call
+ * ("Example, do not run it:" and the block). So only a read-only tool's
+ * call runs (`READ_ONLY_TEXT_CALL_TOOLS`). A call of another tool doesn't:
+ * it leaves the reply as a call that failed before it ran, whose result
+ * tells the model to make it as a real call (`textCallNotRun`), and the
+ * turn goes on. That happens once a turn; after it, such a block stays
+ * text and the turn ends on it. A parameter is its text, unless the
  * tool's schema wants a number, boolean, array or object the text reads as
  * without doubt (`valueFromText`). A block that is cut off, names a tool the
  * round doesn't have, or doesn't read cleanly stays text, as does
  * everything when a real call came; nothing is guessed.
  */
+
+/**
+ * The tools a call written as text may run as (read-only: none changes
+ * saved data or anything outside the turn). A reply can show a call as an
+ * example in ways no reading of its text tells apart from a call, so only
+ * these run; a call of any other tool is sent back to the model to make
+ * as a real call (`TEXT_CALL_NOT_RUN`). `data_query` runs one SELECT on a
+ * dataset opened read-only. The recovery tests check each is a socio tool.
+ */
+export const READ_ONLY_TEXT_CALL_TOOLS: ReadonlySet<string> = new Set([
+    'read_docs',
+    'search_docs',
+    'recall',
+    'list_data_sources',
+    'describe_source',
+    'preview_query',
+    'data_query',
+    'list_dashboards',
+    'read_dashboard',
+    'validate_dashboard',
+    'preview_dashboard',
+    'list_views',
+]);
+
+/** What the model gets for a call of another tool written as text: it did not run. */
+export const textCallNotRun = (tool: string) =>
+    `Your last reply contained a tool call written as text; it was not run. If you meant to call ${tool}, call it as a tool call.`;
 
 const OPEN = '<tool_call>';
 const CLOSE = '</tool_call>';
@@ -168,15 +203,22 @@ function trailingBlocks(text: string) {
  * them. Every other block stays in the text: in a code fence, inline code,
  * a quote or a comment, followed by more text, or not a call of `tools`.
  */
-export function textToolCalls(text: string, tools: readonly RoundTool[], before = '') {
+export function textToolCalls(
+    text: string,
+    tools: readonly RoundTool[],
+    before = '',
+    /** Which tools' calls leave the text; the rest stay in it. All when unset. */
+    accept: (tool: string) => boolean = () => true,
+) {
     const calls: Array<{ name: string; input: Record<string, unknown> }> = [];
     let kept = '';
     let at = 0;
     for (const { open, close } of trailingBlocks(text)) {
-        const call =
+        const read =
             calls.length < MAX_CALLS && inProse(before + text.slice(0, open))
                 ? textToolCall(text.slice(open + OPEN.length, close), tools)
                 : undefined;
+        const call = read && accept(read.name) ? read : undefined;
         if (call) {
             kept += text.slice(at, open);
             at = close + CLOSE.length;
@@ -215,6 +257,8 @@ interface Chunk {
  */
 export function textToolCallsRecovered(adapter: AnyTextAdapter): AnyTextAdapter {
     let recovered = 0;
+    // A call of another tool was sent back already: once a turn.
+    let sentBack = false;
     const wrapped = Object.create(adapter) as AnyTextAdapter;
     wrapped.chatStream = async function* (options) {
         const tools = ((options as { tools?: readonly RoundTool[] }).tools ?? []).filter(
@@ -298,7 +342,7 @@ export function textToolCallsRecovered(adapter: AnyTextAdapter): AnyTextAdapter 
             }
             const found =
                 holding && !called && chunk.type === 'RUN_FINISHED' && chunk.finishReason !== 'length'
-                    ? textToolCalls(pending, tools, shown)
+                    ? textToolCalls(pending, tools, shown, (tool) => READ_ONLY_TEXT_CALL_TOOLS.has(tool) || !sentBack)
                     : { calls: [], text: pending };
             if (!found.calls.length) {
                 yield* flush();
@@ -310,9 +354,12 @@ export function textToolCallsRecovered(adapter: AnyTextAdapter): AnyTextAdapter 
             for (const [index, call] of found.calls.entries()) {
                 recovered += 1;
                 const id = `call_text_${Date.now().toString(36)}_${recovered}`;
-                const args = JSON.stringify(call.input);
+                const runs = READ_ONLY_TEXT_CALL_TOOLS.has(call.name);
+                const args = runs ? JSON.stringify(call.input) : '{}';
                 reportFailure(`Model tool call ${call.name.slice(0, 64)} (${id})`, [
-                    'written as text; recovered as a tool call',
+                    runs
+                        ? 'written as text; recovered as a tool call'
+                        : 'written as text; not run (not a read-only tool), the model was asked to call it',
                 ]);
                 const base = { toolCallId: id, ...(chunk.model ? { model: chunk.model } : {}), timestamp: Date.now() };
                 yield {
@@ -323,7 +370,22 @@ export function textToolCallsRecovered(adapter: AnyTextAdapter): AnyTextAdapter 
                     index,
                 } as never;
                 yield { ...base, type: 'TOOL_CALL_ARGS', delta: args } as never;
-                yield { ...base, type: 'TOOL_CALL_END', toolCallName: call.name, args, input: call.input } as never;
+                yield (
+                    runs
+                        ? { ...base, type: 'TOOL_CALL_END', toolCallName: call.name, args, input: call.input }
+                        : {
+                              // The library's own form of a call that failed before
+                              // it ran: the tool is skipped, the model gets this.
+                              ...base,
+                              type: 'TOOL_CALL_END',
+                              toolCallName: call.name,
+                              args,
+                              input: {},
+                              state: 'output-error',
+                              result: JSON.stringify({ error: textCallNotRun(call.name.slice(0, 64)) }),
+                          }
+                ) as never;
+                sentBack ||= !runs;
             }
             yield { ...chunk, finishReason: 'tool_calls' } as never;
         }

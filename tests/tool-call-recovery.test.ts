@@ -1,10 +1,12 @@
+import { readFileSync } from 'node:fs';
+
 import type { RunAgentInput } from '@ag-ui/client';
 import { defineTool } from '@copilotkit/runtime/v2';
 import { lastValueFrom, toArray } from 'rxjs';
 import { afterEach, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
-import { textToolCalls } from '@socio/foundation/turns/text-tool-calls';
+import { READ_ONLY_TEXT_CALL_TOOLS, textCallNotRun, textToolCalls } from '@socio/foundation/turns/text-tool-calls';
 import { valueFromText } from '@socio/foundation/turns/text-values';
 
 import { checkToolInput, toolInputRepair } from '../src/server/turns/tool-input-repair.js';
@@ -37,7 +39,7 @@ const query = z.object({
 });
 const lookup = z.object({ ref: z.string().min(1), query: z.string().optional(), offset: z.number().int().optional() });
 
-/** A socio with `query_rows` and `look_up`, and `tool-call-recovery` on or off for its person. */
+/** A socio with `query_rows`, `recall` (read-only) and `create_dashboard` (writes), and `tool-call-recovery` on or off for its person. */
 function fixture(recovery: boolean) {
     const ran: Array<{ tool: string; args: unknown }> = [];
     const tools = [
@@ -51,12 +53,21 @@ function fixture(recovery: boolean) {
             },
         }),
         defineTool({
-            name: 'look_up',
+            name: 'recall',
             description: 'Look up an earlier result.',
             parameters: lookup,
             execute: async (args) => {
-                ran.push({ tool: 'look_up', args });
+                ran.push({ tool: 'recall', args });
                 return { text: 'found' };
+            },
+        }),
+        defineTool({
+            name: 'create_dashboard',
+            description: 'Create a dashboard draft.',
+            parameters: z.object({ title: z.string().min(1) }),
+            execute: async (args) => {
+                ran.push({ tool: 'create_dashboard', args });
+                return { id: 'dash-1' };
             },
         }),
     ];
@@ -300,7 +311,7 @@ it('leaves inputs and errors as they were without tool-call-recovery', async () 
 
 const xmlBlock = [
     '<tool_call>',
-    '<function=look_up>',
+    '<function=recall>',
     '<parameter=ref>',
     'call_1',
     '</parameter>',
@@ -313,11 +324,11 @@ const xmlBlock = [
 
 it('reads complete tool_call blocks of known tools, in both forms, and leaves the rest as text', () => {
     const tools = [
-        { name: 'look_up', inputSchema: z.toJSONSchema(lookup) },
+        { name: 'recall', inputSchema: z.toJSONSchema(lookup) },
         { name: 'query_rows', inputSchema: z.toJSONSchema(query) },
     ];
     expect(textToolCalls(`Let me check.\n\n${xmlBlock}`, tools)).toEqual({
-        calls: [{ name: 'look_up', input: { ref: 'call_1', offset: 3208 } }],
+        calls: [{ name: 'recall', input: { ref: 'call_1', offset: 3208 } }],
         text: 'Let me check.\n\n',
     });
     const json = '<tool_call>{"name": "query_rows", "arguments": {"dataset": "sales", "sql": "SELECT 1"}}</tool_call>';
@@ -331,20 +342,20 @@ it('reads complete tool_call blocks of known tools, in both forms, and leaves th
     expect(textToolCalls(`${json}\nThat is the format.`, tools).calls).toEqual([]);
     // Arguments as a JSON string are read too.
     expect(
-        textToolCalls('<tool_call>{"name": "look_up", "arguments": "{\\"ref\\": \\"x\\"}"}</tool_call>', tools).calls,
-    ).toEqual([{ name: 'look_up', input: { ref: 'x' } }]);
+        textToolCalls('<tool_call>{"name": "recall", "arguments": "{\\"ref\\": \\"x\\"}"}</tool_call>', tools).calls,
+    ).toEqual([{ name: 'recall', input: { ref: 'x' } }]);
     for (const text of [
         // Cut off.
         xmlBlock.slice(0, -3),
         // A tool the round doesn't have.
-        xmlBlock.replace('look_up', 'drop_table'),
+        xmlBlock.replace('recall', 'drop_table'),
         // Text inside the function that is no parameter.
         xmlBlock.replace('</function>', 'and more\n</function>'),
         // The same parameter twice.
         xmlBlock.replace('<parameter=offset>', '<parameter=ref>'),
         // JSON with other keys, or not JSON.
-        '<tool_call>{"name": "look_up", "arguments": {}, "extra": 1}</tool_call>',
-        '<tool_call>{"name": "look_up", "arguments": {</tool_call>',
+        '<tool_call>{"name": "recall", "arguments": {}, "extra": 1}</tool_call>',
+        '<tool_call>{"name": "recall", "arguments": {</tool_call>',
     ]) {
         expect(textToolCalls(text, tools)).toEqual({ calls: [], text });
     }
@@ -379,23 +390,23 @@ it('turns a tool call written as text into a real call, and the turn goes on (to
         )
         .mockResolvedValueOnce(completion({ role: 'assistant', content: 'Found it.' }));
     const events = await f.run();
-    expect(f.ran).toEqual([{ tool: 'look_up', args: { ref: 'call_1', offset: 3208 } }]);
+    expect(f.ran).toEqual([{ tool: 'recall', args: { ref: 'call_1', offset: 3208 } }]);
     expect(fetch).toHaveBeenCalledTimes(2);
     const next = body(fetch, 1);
     const asked = next.messages.find((m) => m.role === 'assistant' && m.tool_calls?.length);
     expect(asked?.tool_calls).toEqual([
-        expect.objectContaining({ function: { name: 'look_up', arguments: '{"ref":"call_1","offset":3208}' } }),
+        expect.objectContaining({ function: { name: 'recall', arguments: '{"ref":"call_1","offset":3208}' } }),
     ]);
     expect(shownText(events as never)).toBe('Let me look.\n\nFound it.');
     expect(errors.mock.calls.flat().join('\n')).toMatch(
-        /Model tool call look_up \(call_text_\w+_1\): written as text; recovered as a tool call/,
+        /Model tool call recall \(call_text_\w+_1\): written as text; recovered as a tool call/,
     );
 });
 
-const jsonBlock = '<tool_call>{"name": "look_up", "arguments": {"ref": "call_1"}}</tool_call>';
+const jsonBlock = '<tool_call>{"name": "recall", "arguments": {"ref": "call_1"}}</tool_call>';
 
 it('never runs a tool call a reply shows as an example: fenced, quoted, inline, in a comment or followed by text', () => {
-    const tools = [{ name: 'look_up', inputSchema: z.toJSONSchema(lookup) }];
+    const tools = [{ name: 'recall', inputSchema: z.toJSONSchema(lookup) }];
     for (const text of [
         `Here is the format, do not run it:\n\n\`\`\`xml\n${xmlBlock}\n\`\`\``,
         `As JSON:\n~~~json\n${jsonBlock}\n~~~\n`,
@@ -454,10 +465,104 @@ it('runs none of the example blocks of a reply, streamed in parts (tool-call-rec
     }
 });
 
+const writeBlock = '<tool_call>{"name": "create_dashboard", "arguments": {"title": "Sales"}}</tool_call>';
+
+it('never runs a write tool’s call written as text: an example, unindented, is sent back unrun', async () => {
+    const f = fixture(true);
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const fetch = vi
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(
+            completionStream(
+                [{ role: 'assistant', content: 'Example, do not execute:\n\n' }, { content: writeBlock }],
+                'stop',
+            ),
+        )
+        .mockResolvedValueOnce(completion({ role: 'assistant', content: 'That was only an example.' }));
+    const events = await f.run();
+    expect(f.ran).toEqual([]);
+    // The model is told it did not run, once, and the turn goes on.
+    expect(fetch).toHaveBeenCalledTimes(2);
+    const next = body(fetch, 1);
+    const asked = next.messages.find((m) => m.role === 'assistant' && m.tool_calls?.length);
+    const sent = asked!.tool_calls![0] as { id: string; function: { name: string } };
+    expect(sent.function.name).toBe('create_dashboard');
+    expect(toolResults(next)[sent.id]).toContain(textCallNotRun('create_dashboard'));
+    expect(shownText(events as never)).toBe('Example, do not execute:\n\nThat was only an example.');
+    expect(errors.mock.calls.flat().join('\n')).toMatch(
+        /Model tool call create_dashboard \(call_text_\w+_1\): written as text; not run \(not a read-only tool\)/,
+    );
+});
+
+it('sends a write tool’s text call back once a turn; the next ends the turn with its text', async () => {
+    const f = fixture(true);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const fetch = vi
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(completion({ role: 'assistant', content: `Creating it.\n${writeBlock}` }, 'stop'))
+        .mockResolvedValueOnce(completion({ role: 'assistant', content: `Again.\n${writeBlock}` }, 'stop'))
+        .mockResolvedValue(completion({ role: 'assistant', content: 'Never requested.' }));
+    const events = await f.run();
+    expect(f.ran).toEqual([]);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(shownText(events as never)).toBe(`Creating it.\nAgain.\n${writeBlock}`);
+});
+
+it('runs a read-only tool’s trailing text call, as a small model ended a turn with recall', async () => {
+    const f = fixture(true);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const fetch = vi
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(
+            completion({ role: 'assistant', content: `Let me peek at that dataset first.\n\n\n\n${xmlBlock}` }, 'stop'),
+        )
+        .mockResolvedValueOnce(completion({ role: 'assistant', content: 'Read it.' }));
+    await f.run();
+    expect(f.ran).toEqual([{ tool: 'recall', args: { ref: 'call_1', offset: 3208 } }]);
+    expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+it('lists only socio tools that read, never write, as runnable from text', () => {
+    const where: Record<string, string> = {
+        read_docs: 'src/server/docs/module.ts',
+        search_docs: 'src/server/docs/module.ts',
+        recall: 'src/server/context/recall.ts',
+        list_data_sources: 'src/server/dashboards/socio-tools.ts',
+        describe_source: 'src/server/dashboards/socio-tools.ts',
+        preview_query: 'src/server/dashboards/socio-tools.ts',
+        data_query: 'src/server/dataspace/tools.ts',
+        list_dashboards: 'src/server/dashboards/socio-tools.ts',
+        read_dashboard: 'src/server/dashboards/socio-tools.ts',
+        validate_dashboard: 'src/server/dashboards/socio-tools.ts',
+        preview_dashboard: 'src/server/dashboards/socio-tools.ts',
+        list_views: 'src/server/dashboards/socio-tools.ts',
+    };
+    expect([...READ_ONLY_TEXT_CALL_TOOLS].sort()).toEqual(Object.keys(where).sort());
+    for (const [tool, file] of Object.entries(where)) {
+        expect(readFileSync(file, 'utf8'), tool).toContain(`name: '${tool}'`);
+    }
+    // The writing tools beside them are not listed.
+    for (const tool of [
+        'create_dashboard',
+        'update_dashboard',
+        'create_view',
+        'update_view',
+        'data_insert',
+        'data_upsert',
+    ]) {
+        expect(READ_ONLY_TEXT_CALL_TOOLS.has(tool)).toBe(false);
+    }
+    // data_query runs one SELECT on a dataset opened read-only.
+    expect(readFileSync('src/server/dataspace/engine.ts', 'utf8')).toMatch(/const statement = singleQuery\(sql\);/);
+    expect(readFileSync('src/server/dataspace/query-runner.ts', 'utf8')).toContain(
+        'new DatabaseSync(job.path, { readOnly: true, allowExtension: false })',
+    );
+});
+
 it('keeps tool calls written as text as text without tool-call-recovery, or when they don’t read', async () => {
     for (const [recovery, text] of [
         [false, `Let me look.\n\n${xmlBlock}`],
-        [true, `Let me look.\n\n${xmlBlock.replace('look_up', 'drop_table')}`],
+        [true, `Let me look.\n\n${xmlBlock.replace('recall', 'drop_table')}`],
         [true, `Let me look.\n\n${xmlBlock.slice(0, -4)}`],
     ] as const) {
         const f = fixture(recovery);
@@ -482,14 +587,14 @@ it('leaves the text alone when the round made a real call', async () => {
             completionStream(
                 [
                     { role: 'assistant', content: `Both.\n${xmlBlock}` },
-                    { tool_calls: [call(0, 'c1', 'look_up', { ref: 'call_2' })] },
+                    { tool_calls: [call(0, 'c1', 'recall', { ref: 'call_2' })] },
                 ],
                 'tool_calls',
             ),
         )
         .mockResolvedValueOnce(completion({ role: 'assistant', content: 'Done.' }));
     const events = await f.run();
-    expect(f.ran).toEqual([{ tool: 'look_up', args: { ref: 'call_2' } }]);
+    expect(f.ran).toEqual([{ tool: 'recall', args: { ref: 'call_2' } }]);
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(shownText(events as never)).toBe(`Both.\n${xmlBlock}Done.`);
 });
