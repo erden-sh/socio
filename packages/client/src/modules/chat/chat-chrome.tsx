@@ -436,14 +436,17 @@ export function ComposerRow({
                 {text}
             </div>
             <div data-slot="composer-toolbar" className="flex min-w-0 flex-wrap items-center gap-1">
-                <div
-                    data-slot="composer-tools"
-                    role="group"
-                    aria-label={t('chat.composer:tools')}
-                    className="flex shrink-0 items-center gap-0 [&_button]:size-11 [&_button]:p-0"
-                >
-                    {tools}
-                </div>
+                {/* None while their words are still on their way. */}
+                {tools && (
+                    <div
+                        data-slot="composer-tools"
+                        role="group"
+                        aria-label={t('chat.composer:tools')}
+                        className="flex shrink-0 items-center gap-0 [&_button]:size-11 [&_button]:p-0"
+                    >
+                        {tools}
+                    </div>
+                )}
                 <div data-slot="composer-send" className="ml-auto flex shrink-0 items-center">
                     {send}
                 </div>

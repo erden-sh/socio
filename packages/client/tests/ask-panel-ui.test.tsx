@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, useState, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { getI18n } from 'react-i18next';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -97,10 +98,11 @@ beforeEach(() => {
     existing = null;
     folders = new Set(['f1', 'f2', 'f3']);
     window.innerWidth = 1280;
+    media.clear();
     vi.stubGlobal('matchMedia', () => ({
         matches: false,
-        addEventListener: () => {},
-        removeEventListener: () => {},
+        addEventListener: (_type: string, listener: () => void) => media.add(listener),
+        removeEventListener: (_type: string, listener: () => void) => media.delete(listener),
     }));
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
         const url = String(input);
@@ -162,6 +164,21 @@ afterEach(() => {
 });
 
 const refresh = vi.fn(async () => {});
+/** Signs another person in under the open shell, as another tab can. */
+let switchUser: (id: string) => void = () => {};
+function Person({ children }: { children: ReactNode }) {
+    const [id, setId] = useState('alice');
+    switchUser = setId;
+    return <CurrentUser.Provider value={{ id, name: id, role: 'member' } as never}>{children}</CurrentUser.Provider>;
+}
+/** The window's width, and the media query the app's phone check follows. */
+const media = new Set<() => void>();
+function widthTo(width: number) {
+    window.innerWidth = width;
+    for (const listener of media) {
+        listener();
+    }
+}
 /** The app's body as the shell lays it out: the view, then the side dock (AppShell). */
 function Body({ children }: { children: ReactNode }) {
     const [dock, setDock] = useState<HTMLElement | null>(null);
@@ -190,14 +207,14 @@ async function render(path: string) {
         setPane: () => {},
     } as unknown as Shell;
     const element = (
-        <CurrentUser.Provider value={{ id: 'alice', name: 'Alice', role: 'member' } as never}>
+        <Person>
             <ShellContext.Provider value={shell}>
                 <Body>
                     <button type="button">Elsewhere in the view</button>
                     <AskButton />
                 </Body>
             </ShellContext.Provider>
-        </CurrentUser.Provider>
+        </Person>
     );
     const router = createMemoryRouter(
         [
@@ -733,4 +750,196 @@ it('has one compact header with the socio picker, the context and Close, no “H
     expect(composer.className).toContain('rounded-2xl');
     expect(composer.className).toContain('has-[textarea:focus-visible]:ring-[3px]');
     expect(document.querySelector('#ask-prompt')!.className).toContain('focus-visible:outline-none');
+});
+
+it('keeps the draft, the model, the source link and a first message on its way when the window crosses the phone width, both ways (review of #410)', async () => {
+    await render('/spaces/s1/pages/p1');
+    await act(async () => button().click());
+    await settle();
+    expect(dialog()!.dataset.slot).toBe('ask-dock');
+    const box = document.querySelector<HTMLTextAreaElement>('#ask-prompt')!;
+    await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box, 'What is missing?');
+        box.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    // A source link, and a model picked before the first message.
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Add source page link"]')!.click());
+    const link = document.querySelector<HTMLInputElement>('[data-slot="source-input"] input')!;
+    await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(link, 'https://example.com/a');
+        link.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const trigger = document.querySelector<HTMLElement>('[aria-label="Model for this chat"]')!;
+    await act(async () => {
+        trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }));
+    });
+    const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((item) =>
+        item.textContent?.startsWith('Model'),
+    )!;
+    await act(async () => {
+        option.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerType: 'mouse' }));
+        option.click();
+    });
+    const model = () => document.querySelector('[data-slot="model-picker-label"]')!.textContent;
+    const picked = model();
+
+    // To a phone: the sheet holds the same panel, nothing lost.
+    await act(async () => widthTo(390));
+    await settle();
+    expect(dialog()!.dataset.slot).toBe('sheet-content');
+    expect(document.querySelector('#ask-prompt')).toBe(box);
+    expect(box.value).toBe('What is missing?');
+    expect(document.querySelector<HTMLInputElement>('[data-slot="source-input"] input')!.value).toBe(
+        'https://example.com/a',
+    );
+    expect(model()).toBe(picked);
+
+    // And back: docked again, still the same.
+    await act(async () => widthTo(1280));
+    await settle();
+    expect(dialog()!.dataset.slot).toBe('ask-dock');
+    expect(document.querySelector('#ask-prompt')).toBe(box);
+    expect(box.value).toBe('What is missing?');
+    expect(model()).toBe(picked);
+
+    // Sent docked, the first message waits for the chat; a rotation keeps it on its way.
+    await act(async () => {
+        box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    await settle();
+    const chat = document.querySelector<HTMLElement>('[data-testid="chat"]')!;
+    expect(chat.dataset.prompt).toBe('From https://example.com/a:\n\nWhat is missing?');
+    await act(async () => widthTo(390));
+    await settle();
+    expect(document.querySelector('[data-testid="chat"]')).toBe(chat);
+    expect(chat.dataset.prompt).toBe('From https://example.com/a:\n\nWhat is missing?');
+    await act(async () => widthTo(1280));
+    await settle();
+    expect(document.querySelector('[data-testid="chat"]')).toBe(chat);
+    expect(requests.filter((request) => request.method === 'POST')).toHaveLength(1);
+});
+
+it('closes the dock on Escape from the view beside it, focus back where it was, but not an Escape a list over the page takes (review of #410)', async () => {
+    await render('/spaces/s1/pages/p1');
+    const before = button();
+    before.focus();
+    await act(async () => before.click());
+    await settle();
+    expect(dialog()).not.toBeNull();
+    // An open list takes its Escape: the panel stays.
+    await pickerOpen();
+    await act(async () => {
+        document.activeElement!.dispatchEvent(
+            new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+        );
+    });
+    await settle();
+    expect(dialog()).not.toBeNull();
+    expect(document.querySelector('[role="listbox"]')).toBeNull();
+    // The person works in the page, then presses Escape there.
+    const elsewhere = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+        (item) => item.textContent === 'Elsewhere in the view',
+    )!;
+    elsewhere.focus();
+    await act(async () => {
+        elsewhere.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    await settle();
+    expect(dialog()).toBeNull();
+    expect(document.activeElement).toBe(button());
+});
+/** Opens the header's socio picker. */
+async function pickerOpen() {
+    const trigger = document.querySelector<HTMLElement>('[aria-label="Socio to ask"]')!;
+    await act(async () => {
+        trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }));
+    });
+    expect(document.querySelector('[role="listbox"]')).not.toBeNull();
+}
+
+it('takes the width the person signed in gave it when the account changes under the open panel (review of #410)', async () => {
+    localStorage.setItem(askWidthKey('alice'), '500');
+    localStorage.setItem(askWidthKey('bob'), '600');
+    try {
+        await render('/spaces/s1/pages/p1');
+        await act(async () => button().click());
+        await settle();
+        const width = () => document.querySelector<HTMLElement>('[data-slot="ask-dock"]')!.style.width;
+        expect(width()).toBe('500px');
+        await act(async () => switchUser('bob'));
+        await settle();
+        expect(width()).toBe('600px');
+        await act(async () => switchUser('alice'));
+        await settle();
+        expect(width()).toBe('500px');
+    } finally {
+        localStorage.removeItem(askWidthKey('alice'));
+        localStorage.removeItem(askWidthKey('bob'));
+    }
+});
+
+/** Holds back a namespace's en-US words for a test, as a cold load does. */
+async function withoutWords(namespace: string, run: (arrive: () => Promise<void>) => Promise<void>) {
+    const i18n = getI18n();
+    const words = i18n.getResourceBundle('en-US', namespace) as Record<string, unknown>;
+    i18n.removeResourceBundle('en-US', namespace);
+    try {
+        await run(async () => {
+            await act(async () => {
+                i18n.addResourceBundle('en-US', namespace, words);
+                i18n.emit('loaded', { 'en-US': [namespace] });
+            });
+            await settle();
+        });
+    } finally {
+        if (!i18n.hasResourceBundle('en-US', namespace)) {
+            i18n.addResourceBundle('en-US', namespace, words);
+        }
+    }
+}
+/** Every name and text in the panel that reads like a dictionary key. */
+const rawKeys = () =>
+    [...dialog()!.querySelectorAll<HTMLElement>('*')]
+        .flatMap((element) => [element.getAttribute('aria-label'), element.getAttribute('title'), element.textContent])
+        .filter((text): text is string => !!text && /\b(source|attachments|dictation|send|tools)\.[a-z-]+/.test(text));
+
+it('shows the starter box with no raw keys while the composer’s words are on their way, then its tools (review of #410)', async () => {
+    await withoutWords('chat.composer', async (arrive) => {
+        await render('/spaces/s1/pages/p1');
+        await act(async () => button().click());
+        await settle();
+        const box = document.querySelector<HTMLTextAreaElement>('#ask-prompt')!;
+        expect(box).not.toBeNull();
+        expect(document.activeElement).toBe(box);
+        expect(document.querySelector('[data-slot="composer-tools"]')).toBeNull();
+        expect(rawKeys()).toEqual([]);
+        await arrive();
+        expect(document.querySelector('[aria-label="Add source page link"]')).not.toBeNull();
+        expect(document.querySelector('#ask-prompt')).toBe(box);
+        expect(rawKeys()).toEqual([]);
+    });
+});
+
+it('keeps the starter box usable with no raw keys when the composer’s words fail to load (review of #410)', async () => {
+    await withoutWords('chat.composer', async () => {
+        await render('/spaces/s1/pages/p1');
+        await act(async () => button().click());
+        await settle();
+        await act(async () => {
+            getI18n().emit('failedLoading', 'en-US', 'chat.composer', 'offline');
+        });
+        await settle();
+        expect(document.querySelector('[data-slot="composer-tools"]')).toBeNull();
+        expect(rawKeys()).toEqual([]);
+        const box = document.querySelector<HTMLTextAreaElement>('#ask-prompt')!;
+        await act(async () => {
+            Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box, 'Still asks');
+            box.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        await act(async () => {
+            box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        });
+        await settle();
+        expect(document.querySelector<HTMLElement>('[data-testid="chat"]')!.dataset.prompt).toBe('Still asks');
+    });
 });

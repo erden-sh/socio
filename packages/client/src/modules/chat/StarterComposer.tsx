@@ -65,7 +65,10 @@ export function StarterComposer({
     notice?: ReactNode;
     className?: string;
 }) {
-    useOnDemand(['chat.composer']);
+    // The tools' words load on demand: until they are in (or if they never
+    // come), the box and its send button only, both named by the caller,
+    // so no raw key shows. The box stays the same element, focus and all.
+    const worded = useOnDemand(['chat.composer', 'voice']);
     const { t } = useTranslation(['chat.composer']);
     const { state, workspace, refresh } = useShell();
     const fit = useFitComposer(value);
@@ -133,30 +136,32 @@ export function StarterComposer({
             data-starter=""
             data-drop-active={attachments.dropActive || undefined}
             className={cn(composerBox, className)}
-            {...(disabled ? {} : attachments.dropProps)}
+            {...(disabled || !worded ? {} : attachments.dropProps)}
             onSubmit={(event) => {
                 event.preventDefault();
                 void send();
             }}
         >
             {notice}
-            <AttachmentTray attachments={attachments} />
-            <DictationPanel
-                dictation={dictation}
-                choosing={choosing && mode === 'ask'}
-                methods={methods}
-                onCloseChooser={() => setChoosing(false)}
-                onChoose={(method) => {
-                    setPicked(method);
-                    dictate(method);
-                    // Saved for every device; it is only a default if this fails.
-                    void api('/preferences', 'PATCH', { dictation: method }).then(
-                        () => refresh(),
-                        () => {},
-                    );
-                }}
-            />
-            {sourceOpen && (
+            {worded && <AttachmentTray attachments={attachments} />}
+            {worded && (
+                <DictationPanel
+                    dictation={dictation}
+                    choosing={choosing && mode === 'ask'}
+                    methods={methods}
+                    onCloseChooser={() => setChoosing(false)}
+                    onChoose={(method) => {
+                        setPicked(method);
+                        dictate(method);
+                        // Saved for every device; it is only a default if this fails.
+                        void api('/preferences', 'PATCH', { dictation: method }).then(
+                            () => refresh(),
+                            () => {},
+                        );
+                    }}
+                />
+            )}
+            {worded && sourceOpen && (
                 <div
                     data-slot="source-input"
                     className="mt-1 mb-0.5 flex items-center gap-1.5 rounded-[14px] bg-muted py-0.5 pr-1.5 pl-2.5 text-muted-foreground"
@@ -184,25 +189,27 @@ export function StarterComposer({
             )}
             <ComposerRow
                 tools={
-                    <>
-                        <ChatIconButton
-                            aria-label={t('chat.composer:source.add')}
-                            aria-pressed={sourceOpen}
-                            title={t('chat.composer:source.add-hint')}
-                            disabled={disabled}
-                            onClick={() => setSourceOpen(!sourceOpen)}
-                        >
-                            <Link2 size={19} />
-                        </ChatIconButton>
-                        <AttachButton attachments={attachments} disabled={disabled} />
-                        {mode && (
-                            <DictationButton
-                                dictation={dictation}
+                    worded && (
+                        <>
+                            <ChatIconButton
+                                aria-label={t('chat.composer:source.add')}
+                                aria-pressed={sourceOpen}
+                                title={t('chat.composer:source.add-hint')}
                                 disabled={disabled}
-                                onStart={() => (mode === 'ask' ? setChoosing(!choosing) : dictate(mode))}
-                            />
-                        )}
-                    </>
+                                onClick={() => setSourceOpen(!sourceOpen)}
+                            >
+                                <Link2 size={19} />
+                            </ChatIconButton>
+                            <AttachButton attachments={attachments} disabled={disabled} />
+                            {mode && (
+                                <DictationButton
+                                    dictation={dictation}
+                                    disabled={disabled}
+                                    onStart={() => (mode === 'ask' ? setChoosing(!choosing) : dictate(mode))}
+                                />
+                            )}
+                        </>
+                    )
                 }
                 text={
                     <Textarea
@@ -221,7 +228,7 @@ export function StarterComposer({
                         value={value}
                         maxLength={4000}
                         onChange={(event) => onChange(event.target.value)}
-                        onPaste={disabled ? undefined : attachments.onPaste}
+                        onPaste={disabled || !worded ? undefined : attachments.onPaste}
                         onKeyDown={(event) => {
                             if (shouldSubmitComposerOnKeyDown(event)) {
                                 event.preventDefault();
@@ -236,7 +243,7 @@ export function StarterComposer({
                     <SendButton
                         type="submit"
                         aria-label={sendLabel}
-                        title={attachments.uploading ? t('chat.composer:send.waiting-uploads') : undefined}
+                        title={worded && attachments.uploading ? t('chat.composer:send.waiting-uploads') : undefined}
                         disabled={disabled || sending || attachments.uploading || !ready}
                     >
                         <ArrowUp size={19} />

@@ -8,7 +8,7 @@ import {
     X,
     type LucideIcon,
 } from 'lucide-react';
-import { useContext, useEffect, useEffectEvent, useRef, useState, type ReactNode, type Ref } from 'react';
+import { useContext, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router';
 
@@ -55,7 +55,7 @@ import {
 
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from '@/components/ui/sheet';
+import { Sheet, SheetContent, SheetTitle, SheetTrigger } from '@/components/ui/sheet';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useIsMobile } from '@/hooks/use-mobile';
 
@@ -148,8 +148,31 @@ export const AskButton = onDemand(['ask'], function AskButton(_props: SlotProps[
             window.removeEventListener(OPEN_ASK, onOpen);
         };
     }, []);
+    // One panel, whatever holds it: its tree renders into this element, which
+    // moves between the dock and the phone's sheet, so crossing the phone
+    // width (a resize, a rotation) keeps the draft, the model, the link, the
+    // attachments and a first message on its way.
+    const [host] = useState(() => {
+        const element = document.createElement('div');
+        element.className = 'flex min-h-0 flex-1 flex-col';
+        element.dataset.slot = 'ask-host';
+        return element;
+    });
+    const hold = (holder: HTMLElement | null) => {
+        if (holder && host.parentElement !== holder) {
+            holder.append(host);
+        }
+    };
+    const close = () => {
+        // Focus goes back where it was before the panel opened.
+        const back = before.current;
+        change(false);
+        if (back?.isConnected) {
+            back.focus();
+        }
+    };
     // Docked, the panel moves the focus itself, as the sheet does: into it
-    // on opening, back where it was on closing.
+    // on opening (or on coming from the sheet), back where it was on closing.
     const dockedOpen = open && !mobile;
     useEffect(() => {
         if (dockedOpen) {
@@ -157,15 +180,34 @@ export const AskButton = onDemand(['ask'], function AskButton(_props: SlotProps[
             (panel?.querySelector<HTMLElement>('textarea:not([disabled])') ?? panel)?.focus();
             return;
         }
+        if (open) {
+            return;
+        }
         const back = before.current;
         if (back?.isConnected && (!document.activeElement || document.activeElement === document.body)) {
             back.focus();
         }
-        if (!open) {
-            before.current = null;
-        }
+        before.current = null;
         // Only when the docked panel opens or closes.
         // oxlint-disable-next-line react-hooks/exhaustive-deps
+    }, [dockedOpen]);
+    // Escape closes the docked panel from anywhere, as the sheet's does: in
+    // it or in the view beside it. Not one a menu, a dialog or a list over
+    // the page takes for itself (they mark it handled, or are still open).
+    const onEscape = useEffectEvent((event: KeyboardEvent) => {
+        if (event.key !== 'Escape' || event.defaultPrevented || overlayOpen()) {
+            return;
+        }
+        event.preventDefault();
+        close();
+    });
+    useEffect(() => {
+        if (!dockedOpen) {
+            return;
+        }
+        const listener = (event: KeyboardEvent) => onEscape(event);
+        document.addEventListener('keydown', listener);
+        return () => document.removeEventListener('keydown', listener);
     }, [dockedOpen]);
     const trigger = (
         <Button
@@ -180,63 +222,90 @@ export const AskButton = onDemand(['ask'], function AskButton(_props: SlotProps[
             <MessageCircleQuestion className="size-4.5" />
         </Button>
     );
+    // The panel's one tree, in the same place whichever box holds it.
+    const panel =
+        open &&
+        createPortal(
+            <AskPanel
+                shortcut={shortcut}
+                opening={opening}
+                onLeave={mobile ? () => change(false) : () => {}}
+                onClose={close}
+                sheet={mobile}
+            />,
+            host,
+        );
     if (!mobile) {
-        const close = () => {
-            // Focus goes back where it was before the panel opened.
-            const back = before.current;
-            change(false);
-            if (back?.isConnected) {
-                back.focus();
-            }
-        };
-        const panel = open && (
-            <AskDock ref={docked} onClose={close}>
-                <AskPanel shortcut={shortcut} opening={opening} onLeave={() => {}} onClose={close} />
-            </AskDock>
+        const box = open && (
+            <AskDock
+                ref={(element) => {
+                    docked.current = element;
+                    hold(element);
+                }}
+            />
         );
         return (
             <>
                 {trigger}
-                {panel && (dock ? createPortal(panel, dock) : panel)}
+                {box && (dock ? createPortal(box, dock) : box)}
+                {panel}
             </>
         );
     }
     return (
-        <Sheet open={open} onOpenChange={change}>
-            <SheetTrigger asChild>{trigger}</SheetTrigger>
-            <SheetContent
-                ref={content}
-                side="bottom"
-                showCloseButton={false}
-                className="h-[85dvh] gap-0 rounded-t-2xl p-0 outline-none motion-reduce:animate-none! motion-reduce:transition-none!"
-                onOpenAutoFocus={(event) => {
-                    event.preventDefault();
-                    (
-                        content.current?.querySelector<HTMLElement>('textarea:not([disabled])') ?? content.current
-                    )?.focus();
-                }}
-                onCloseAutoFocus={(event) => {
-                    const back = before.current;
-                    before.current = null;
-                    if (back?.isConnected) {
+        <>
+            <Sheet open={open} onOpenChange={change}>
+                <SheetTrigger asChild>{trigger}</SheetTrigger>
+                <SheetContent
+                    ref={(element) => {
+                        content.current = element;
+                        hold(element);
+                    }}
+                    side="bottom"
+                    showCloseButton={false}
+                    aria-describedby={ASK_CONTEXT_ID}
+                    className="h-[85dvh] gap-0 rounded-t-2xl p-0 outline-none motion-reduce:animate-none! motion-reduce:transition-none!"
+                    onOpenAutoFocus={(event) => {
                         event.preventDefault();
-                        back.focus();
-                    }
-                }}
-            >
-                <AskPanel shortcut={shortcut} opening={opening} onLeave={() => change(false)} sheet />
-            </SheetContent>
-        </Sheet>
+                        (
+                            content.current?.querySelector<HTMLElement>('textarea:not([disabled])') ?? content.current
+                        )?.focus();
+                    }}
+                    onCloseAutoFocus={(event) => {
+                        const back = before.current;
+                        before.current = null;
+                        if (back?.isConnected) {
+                            event.preventDefault();
+                            back.focus();
+                        }
+                    }}
+                >
+                    <SheetTitle className="sr-only">{t('ask:title')}</SheetTitle>
+                </SheetContent>
+            </Sheet>
+            {null}
+            {panel}
+        </>
     );
 });
+
+/** Whether a menu, a dialog or a list is open over the page: an Escape is theirs. */
+function overlayOpen() {
+    return !!document.querySelector(
+        '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"], [role="menu"][data-state="open"], [role="listbox"][data-state="open"], [data-radix-popper-content-wrapper]',
+    );
+}
+
+/** The panel's line about what it is about: the sheet's description. */
+const ASK_CONTEXT_ID = 'ask-context';
 
 /**
  * The docked panel's box (CB-584): beside the view at the width the
  * person gave it, with a handle on its inner edge to resize it by
  * pointer or keyboard, from its first width (the narrowest) to half the
- * window. Escape inside it closes it.
+ * window. The panel's tree goes in it (`ref`); Escape is the button's.
  */
-function AskDock({ ref, onClose, children }: { ref: Ref<HTMLElement>; onClose: () => void; children: ReactNode }) {
+function AskDock({ ref }: { ref: (element: HTMLElement | null) => void }) {
     const { t } = useTranslation(['ask']);
     const userId = useContext(CurrentUser)?.id;
     const [viewport, setViewport] = useState(() => window.innerWidth);
@@ -245,7 +314,13 @@ function AskDock({ ref, onClose, children }: { ref: Ref<HTMLElement>; onClose: (
         window.addEventListener('resize', resized);
         return () => window.removeEventListener('resize', resized);
     }, []);
+    // The width this person gave it; another person's once the account changes under it.
     const [wanted, setWanted] = useState(() => readAskWidth(userId));
+    const [reader, setReader] = useState(userId);
+    if (reader !== userId) {
+        setReader(userId);
+        setWanted(readAskWidth(userId));
+    }
     const width = clampAskWidth(wanted, viewport);
     const resize = (next: number) => {
         const clamped = clampAskWidth(next, viewport);
@@ -253,34 +328,14 @@ function AskDock({ ref, onClose, children }: { ref: Ref<HTMLElement>; onClose: (
         writeAskWidth(userId, clamped);
     };
     const drag = useRef<{ x: number; width: number }>(undefined);
-    const box = useRef<HTMLElement>(null);
     return (
         <aside
-            ref={(element) => {
-                box.current = element;
-                if (typeof ref === 'function') {
-                    ref(element);
-                } else if (ref) {
-                    ref.current = element;
-                }
-            }}
+            ref={ref}
             data-slot="ask-dock"
             aria-label={t('ask:title')}
             tabIndex={-1}
             style={{ width }}
             className="relative flex h-full min-h-0 shrink-0 flex-col border-l bg-background outline-none"
-            onKeyDown={(event) => {
-                // Not a key meant for a list over it (a picker's, portaled out of the panel).
-                if (
-                    event.key === 'Escape' &&
-                    !event.defaultPrevented &&
-                    event.target instanceof Node &&
-                    box.current?.contains(event.target)
-                ) {
-                    event.preventDefault();
-                    onClose();
-                }
-            }}
         >
             <div
                 role="separator"
@@ -340,7 +395,6 @@ function AskDock({ ref, onClose, children }: { ref: Ref<HTMLElement>; onClose: (
                     className="absolute inset-y-0 left-1/2 w-0.5 -translate-x-1/2 bg-transparent transition-colors group-hover/resize:bg-ring/50 group-focus-visible/resize:bg-ring group-active/resize:bg-ring motion-reduce:transition-none"
                 />
             </div>
-            {children}
         </aside>
     );
 }
@@ -363,8 +417,8 @@ export function AskPanel({
     opening?: AskOpening & { seq: number };
     /** A link in the panel was followed (closes the sheet on phones). */
     onLeave: () => void;
-    /** Closes the docked panel (the sheet closes itself). */
-    onClose?: () => void;
+    /** Closes the panel, docked or in the sheet. */
+    onClose: () => void;
     /** In the phone's sheet (a dialog), rather than docked. */
     sheet?: boolean;
 }) {
@@ -547,11 +601,8 @@ export function AskPanel({
     // conversation is about (its description, in the sheet).
     const lead = (
         <div className="flex min-w-0 items-center gap-1.5">
-            {sheet ? (
-                <SheetTitle className="sr-only">{t('ask:title')}</SheetTitle>
-            ) : (
-                <h2 className="sr-only">{t('ask:title')}</h2>
-            )}
+            {/* In the sheet, the sheet's own title names it. */}
+            {!sheet && <h2 className="sr-only">{t('ask:title')}</h2>}
             {dots.length > 0 ? (
                 <>
                     {/* Beside the picker, not in it: its icon rule would shrink the avatar. */}
@@ -599,7 +650,7 @@ export function AskPanel({
             className="size-8 p-0"
             aria-label={t('ask:close')}
             title={t('ask:close-title', { shortcut })}
-            onClick={sheet ? undefined : onClose}
+            onClick={onClose}
         >
             <X size={17} />
         </ChatIconButton>
@@ -609,11 +660,15 @@ export function AskPanel({
             <kbd className="mx-1 rounded border bg-muted px-1.5 font-sans text-[10px] text-muted-foreground max-md:hidden">
                 {shortcut}
             </kbd>
-            {sheet ? <SheetClose asChild>{closeButton}</SheetClose> : closeButton}
+            {closeButton}
         </>
     );
     const about = (
-        <div data-slot="ask-context" className="flex min-w-0 items-center gap-1.5 text-[11px]/4 text-muted-foreground">
+        <div
+            id={ASK_CONTEXT_ID}
+            data-slot="ask-context"
+            className="flex min-w-0 items-center gap-1.5 text-[11px]/4 text-muted-foreground"
+        >
             <Icon aria-hidden className="size-3.5 shrink-0" />
             {current.error ? (
                 <span>{t('ask:unavailable', { context: kind })}</span>
@@ -642,7 +697,7 @@ export function AskPanel({
             )}
         </div>
     );
-    const header = { lead, end, detail: sheet ? <SheetDescription asChild>{about}</SheetDescription> : about };
+    const header = { lead, end, detail: about };
 
     const body = current.error ? (
         <Notice text={current.error} action={t('ask:retry')} onAction={() => setAttempt((value) => value + 1)} />
