@@ -50,7 +50,7 @@ afterEach(() => {
 const source = (ns: string) => JSON.parse(readFileSync(`packages/i18n/locales/en-US/${ns}.json`, 'utf8'));
 
 /**
- * Latin American Spanish with a schedule's summary and turn line only
+ * Latin American Spanish with a schedule's summary, cadence and turn lines and a daily phrase only
  * (the rest falls back to en-US key by key), and the Telegram notice
  * without its card line and buttons.
  */
@@ -62,6 +62,14 @@ const SPANISH = {
             turn: 'Ejecuta un turno de este socio en tu nombre:\n{{prompt}}',
         },
         goal: { summary: 'Trabajar en «{{title}}», {{cadence}}' },
+    },
+    // Only a daily phrase at a time: a weekly one falls back to en-US's words.
+    'schedules.cadence': {
+        notation: {
+            'days-at_one': 'cada día a las {{time}}',
+            'days-at_many': 'cada {{count}} días a las {{time}}',
+            'days-at_other': 'cada {{count}} días a las {{time}}',
+        },
     },
     'telegram.bot': {
         approval: {
@@ -83,7 +91,7 @@ function catalog() {
         mkdirSync(join(dir, locale), { recursive: true });
         writeFileSync(join(dir, locale, `${ns}.json`), JSON.stringify(body));
     };
-    for (const ns of ['approvals.requests', 'telegram.bot', 'common', 'notifications']) {
+    for (const ns of ['approvals.requests', 'schedules.cadence', 'telegram.bot', 'common', 'notifications']) {
         write('en-US', ns, source(ns));
     }
     for (const [ns, body] of Object.entries(SPANISH)) {
@@ -218,14 +226,17 @@ describe('the words of a request', () => {
         const { t, locale } = reader('ana');
         expect(locale).toBe('es-419');
         expect(approvalText(request(turnWords), t, locale)).toEqual({
-            summary: `Programar «${NAME}», every day at 09:00`,
+            summary: `Programar «${NAME}», cada día a las 09:00`,
             details: [
-                `Frecuencia: every day at 09:00 (Europe/Paris); primera vez el ${SPANISH_FIRST_RUN} (Europe/Paris).`,
+                `Frecuencia: cada día a las 09:00 (Europe/Paris); primera vez el ${SPANISH_FIRST_RUN} (Europe/Paris).`,
                 `Ejecuta un turno de este socio en tu nombre:\nCheck ${NAME} and {{this}}.`,
                 // Missing in es-419: en-US's.
                 'Pause or cancel it any time under Schedules & jobs.',
             ],
         });
+        expect(approvalText(request(goalWords), t, locale).summary).toBe(
+            `Trabajar en «${NAME}», every week on monday at 08:30`,
+        );
         expect(approvalText(request(goalWords), t, locale).details).toEqual([
             'Read the notes.',
             'It runs in a conversation of its own, as you, until it is done.',
@@ -257,7 +268,7 @@ describe('the push of a waiting request', () => {
         const view = request(turnWords);
         const push = approvalPush(view, { userId: 'ana', threadId: null }, sources);
         const message = push.message as (t: ServerT) => string;
-        expect(message(reader('ana').t)).toBe(`Programar «${NAME}», every day at 09:00`);
+        expect(message(reader('ana').t)).toBe(`Programar «${NAME}», cada día a las 09:00`);
         expect(message(reader('alice').t)).toBe(view.summary);
         // An older request, without words: its text.
         const old = approvalPush({ ...view, words: null }, { userId: 'ana', threadId: null }, sources);
@@ -328,8 +339,8 @@ describe('the Telegram notice of a waiting request', () => {
         >;
         expect(spanish![1]).toBe(
             [
-                `Aprobación pendiente: Programar «${NAME}», every day at 09:00.`,
-                `Frecuencia: every day at 09:00 (Europe/Paris); primera vez el ${SPANISH_FIRST_RUN} (Europe/Paris).`,
+                `Aprobación pendiente: Programar «${NAME}», cada día a las 09:00.`,
+                `Frecuencia: cada día a las 09:00 (Europe/Paris); primera vez el ${SPANISH_FIRST_RUN} (Europe/Paris).`,
                 `Ejecuta un turno de este socio en tu nombre:\nCheck ${NAME} and {{this}}.`,
                 'Pause or cancel it any time under Schedules & jobs.',
                 `Apruébalo o recházalo abajo, o en Socio: ${ORIGIN}/approvals/ap1`,

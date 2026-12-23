@@ -65,8 +65,8 @@ const own = (ns: string) => /^(?:issues|approvals)(?:\.|$)/.test(ns);
 const ON_DEMAND = ['issues.report', 'issues.slots'];
 // What the issues and approvals routes inline and other pages load on demand
 // (a chat's issue cards and approval cards, a socio's home page), and what a
-// request says, which a request's page inlines and the Approvals page loads.
-const ELSEWHERE = ['approvals.card', 'approvals.requests', 'issues.form', 'issues.terms'];
+// request says and its cadence, which a request's page inlines and the Approvals page loads.
+const ELSEWHERE = ['approvals.card', 'approvals.requests', 'issues.form', 'issues.terms', 'schedules.cadence'];
 // What this server serves on demand, per test: only ON_DEMAND unless a test
 // reads other pages, so a namespace a route should inline but doesn't stays
 // missing, and its keys show.
@@ -242,9 +242,17 @@ const pending = approval('ap1');
 const NAME = 'A<b & *c_d*';
 const worded = approval('ap4', {
     capability: 'goal.set',
-    summary: `Work toward “${NAME}”, 0 9 * * 1-5`,
+    summary: `Work toward “${NAME}”, every day at 09:00`,
     details: ['Iota', 'It runs in a conversation of its own, as you, until it is done.'],
-    words: { code: 'goal.set', values: { title: NAME, cadence: '0 9 * * 1-5', cadencePhrase: null, detail: 'Iota' } },
+    words: {
+        code: 'goal.set',
+        values: {
+            title: NAME,
+            cadence: 'every day at 09:00',
+            cadencePhrase: { kind: 'days', every: 1, at: { hour: 9, minute: 0 } },
+            detail: 'Iota',
+        },
+    },
 });
 // A socio's request for app access: its card body's words are `settings.shared`.
 const access = approval('ap3', {
@@ -542,11 +550,13 @@ it.each(['/approvals/ap4', '/approvals'])(
             );
             expect(card, 'the goal’s card').toBeDefined();
             expect(card!.textContent).not.toContain('Work toward');
+            // The cadence too, from its phrase.
+            expect(card!.textContent).not.toContain('every day');
             // Plain text in the page: React escapes it once, nothing else does.
             expect(card!.innerHTML).toContain('A&lt;b &amp; *c_d*');
             expect(untranslated(readable(card!))).toEqual([]);
             if (path === '/approvals') {
-                expect(fetched).toContain('approvals.requests');
+                expect(fetched).toEqual(expect.arrayContaining(['approvals.requests', 'schedules.cadence']));
             }
         } finally {
             approvals.pending.pop();

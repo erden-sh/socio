@@ -5,7 +5,7 @@
  * computer, without the model.
  */
 import type { ApprovalPolicy } from './approvals.js';
-import type { CadenceWords } from './schedules/cadence-words.js';
+import type { CadencePhraseWords, CadenceWords } from './schedules/cadence-words.js';
 import type { Status } from './types.js';
 
 export const JOB_ENTRIES = ['main.ts', 'main.sh'] as const;
@@ -100,6 +100,12 @@ export interface ScheduleView {
     kind: 'turn' | 'job';
     /** Normalized (`every day at 09:00`), or a repeat interval for older tasks. */
     cadence: string | null;
+    /**
+     * A phrase `cadence` as structured words, which the web shows as written
+     * in the reader's language (`cadenceNotation`); null or absent for a
+     * cron, which shows as itself. Only `GET /api/schedules` sends it.
+     */
+    cadencePhrase?: CadencePhraseWords | null;
     timezone: string | null;
     intervalSeconds: number | null;
     status: Status;
@@ -151,6 +157,8 @@ export interface GoalView {
     /** The conversation its turns run in, the person's. */
     threadId: string | null;
     cadence: string | null;
+    /** As on `ScheduleView`: `cadence` as structured words, when it is a phrase. */
+    cadencePhrase?: CadencePhraseWords | null;
     nextRunAt: number | null;
     createdAt: number;
     updatedAt: number;

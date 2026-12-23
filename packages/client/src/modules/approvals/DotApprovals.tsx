@@ -33,7 +33,7 @@ function useAgo() {
  */
 export function DotApprovals({ dot }: { dot: Dot }) {
     const { data, failed } = useDotPanelData<ApprovalsState>('/approvals', 'approvals');
-    const worded = useInlinedOrOnDemand(['approvals.card', 'approvals.requests']);
+    const worded = useInlinedOrOnDemand(['approvals.card', 'approvals.requests', 'schedules.cadence']);
     const requestText = useApprovalText();
     const { t } = useTranslation(['approvals.card']);
     const ago = useAgo();

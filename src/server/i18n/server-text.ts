@@ -20,6 +20,7 @@ const NAMESPACES: readonly (ServerNamespace | 'common')[] = [
     'telegram.bot',
     'emails',
     'approvals.requests',
+    'schedules.cadence',
     'common',
 ];
 

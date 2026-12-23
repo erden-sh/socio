@@ -13,15 +13,15 @@
  * prompt, a job's name, a goal's details) is a value, never translated.
  */
 import { dateTimeFormat } from './locale.js';
-import type { CadenceWords } from './schedules/cadence-words.js';
+import { cadenceNotation, type CadenceKey, type CadencePhraseWords } from './schedules/cadence-words.js';
 
 /**
  * A cadence written as a phrase (`every day at 09:00`), not a cron, as
- * structured words: kept with the request so that it can be put in the
- * reader's words; null for a cron or text that isn't a phrase's normalized
- * form, which is shown as written.
+ * structured words (`cadencePhrase`, as `GET /api/schedules` gives it):
+ * written in the reader's words with `cadenceNotation`; null for a cron or
+ * text that isn't a phrase's normalized form, which is shown as written.
  */
-export type ApprovalCadencePhrase = Extract<CadenceWords, { kind: 'minutes' | 'hours' | 'days' | 'weeks' }>;
+export type ApprovalCadencePhrase = CadencePhraseWords;
 
 /** A schedule's request (`schedule.create`): what `schedule_create` asks. */
 export interface ScheduleCreateWords {
@@ -65,8 +65,14 @@ export type ApprovalWordsKey = `approvals.requests:${
     | 'goal.summary'
     | 'goal.runs'}`;
 
-/** A translate function for `approvals.requests` (the client's `t`, or the server's). */
-export type ApprovalWordsT = (key: ApprovalWordsKey, values?: Record<string, unknown>) => string;
+/** A translate function for `approvals.requests` and `schedules.cadence` (the client's `t`, or the server's). */
+export type ApprovalWordsT = (key: ApprovalWordsKey | CadenceKey, values?: Record<string, unknown>) => string;
+
+/** The cadence in `t`'s words when it is a phrase (`cadenceNotation`), else as written. */
+const cadenceOf = (words: ApprovalWords, t: ApprovalWordsT) => {
+    const { cadence, cadencePhrase } = words.values;
+    return (cadencePhrase && cadenceNotation(cadencePhrase, t)) || cadence;
+};
 
 /** The namespace of the requests' words. */
 export const APPROVAL_WORDS_NAMESPACE = 'approvals.requests';
@@ -196,7 +202,8 @@ const firstRunText = (at: number, zone: string, locale: string) =>
 
 /** The summary in `t`'s language; '' when a word is missing from every dictionary. */
 function summaryOf(words: ApprovalWords, t: ApprovalWordsT): string {
-    const { title, cadence } = words.values;
+    const { title } = words.values;
+    const cadence = cadenceOf(words, t);
     const said =
         words.code === 'schedule.create'
             ? t('approvals.requests:schedule.summary', { title, cadence })
@@ -208,7 +215,8 @@ function summaryOf(words: ApprovalWords, t: ApprovalWordsT): string {
 function detailsOf(words: ApprovalWords, t: ApprovalWordsT, locale: string): string[] | undefined {
     let lines: string[];
     if (words.code === 'schedule.create') {
-        const { cadence, timezone, firstRun, action } = words.values;
+        const { timezone, firstRun, action } = words.values;
+        const cadence = cadenceOf(words, t);
         lines = [
             t('approvals.requests:schedule.cadence', {
                 cadence,
@@ -235,12 +243,12 @@ type ShownRequest = { summary: string; details: readonly string[]; words?: Appro
 
 /**
  * What a person sees of a request, in their words: `t` reads
- * `approvals.requests` in their locale, and `locale` formats the first run's
+ * `approvals.requests` and `schedules.cadence` in their locale, and `locale` formats the first run's
  * date. A request without words, or words this build can't read or that a
  * dictionary lacks in every locale (`t` gave ''), shows its stored English,
  * summary and details together, never half of each. Detail lines the words
  * don't cover (a room's line the server adds after them) stay as stored.
- * The cadence shows as written. Plain text: a caller writing HTML escapes it,
+ * A phrase cadence is in their words too; a cron shows as written. Plain text: a caller writing HTML escapes it,
  * as it escapes the stored English.
  */
 export function approvalText(

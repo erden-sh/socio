@@ -6,7 +6,8 @@ import { useInlinedOrOnDemand } from '../../i18n/on-demand';
 
 /**
  * A request's summary and details in the reader's language: its words
- * (`approvals.requests`, a schedule's or a goal's request) when the server
+ * (`approvals.requests`, a schedule's or a goal's request, its cadence in
+ * `schedules.cadence`) when the server
  * sends them, else the text as stored, which an older request or a
  * capability without words has. A request's own page inlines the
  * namespace; the Approvals page (over its route's budget with it), a
@@ -14,8 +15,8 @@ import { useInlinedOrOnDemand } from '../../i18n/on-demand';
  * until it is in, which in en-US is the same text.
  */
 export function useApprovalText() {
-    const { t, i18n } = useTranslation(['approvals.requests']);
-    const worded = useInlinedOrOnDemand(['approvals.requests']);
+    const { t, i18n } = useTranslation(['approvals.requests', 'schedules.cadence']);
+    const worded = useInlinedOrOnDemand(['approvals.requests', 'schedules.cadence']);
     const translate = t as unknown as ApprovalWordsT;
     return (view: Pick<ApprovalView, 'summary' | 'details' | 'words'>) =>
         worded ? approvalText(view, translate, i18n.language) : { summary: view.summary, details: [...view.details] };
