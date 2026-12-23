@@ -310,6 +310,41 @@ it('never lets an item the viewer cannot see into the panel or its socio’s tur
     expect(await f.note(planThread, 'alice')).not.toContain('Quarterly');
 });
 
+it('checks a dataset a New dashboard opens the panel about as on the dataset’s own page', async () => {
+    // From the dashboards list or a dataset's page, `openAsk` names the dataset
+    // instead of the screen's item. The request is the same either way (the
+    // kind and id, never the screen), so the same check answers it.
+    const f = await fixture();
+    const created = await f.alice<DatasetView>('/data/datasets', 'POST', { name: 'Orders', description: '' });
+    const dataset = created.body;
+    for (const answer of [
+        await f.bob(query('dataset', dataset.id)),
+        await f.bob('/ask/conversation', 'POST', { kind: 'dataset', id: dataset.id, dotId: f.dot.id }),
+    ]) {
+        expect(answer.status).toBe(404);
+        expect(answer.text).not.toContain('Orders');
+    }
+    expect(f.rows('bob')).toHaveLength(0);
+    const looked = await f.alice<AskLookup>(query('dataset', dataset.id));
+    expect(looked.status).toBe(200);
+    expect(looked.body.context).toEqual({
+        kind: 'dataset',
+        id: dataset.id,
+        title: 'Orders',
+        path: `/data/datasets/${dataset.id}`,
+    });
+    const opened = await f.alice<AskOpened>('/ask/conversation', 'POST', {
+        kind: 'dataset',
+        id: dataset.id,
+        dotId: f.dot.id,
+    });
+    expect(opened.status).toBe(200);
+    // Each turn checks it again: once the dataset is gone, the socio is told so, not its old name.
+    expect(await f.note(opened.body.conversation.id, 'alice')).toContain('Orders');
+    expect((await f.alice(`/data/datasets/${dataset.id}`, 'DELETE')).status).toBe(200);
+    expect(await f.note(opened.body.conversation.id, 'alice')).not.toContain('Orders');
+});
+
 it('keeps personal socios private to their owner', async () => {
     const f = await fixture();
     const own: Dot = f.workspace.createDot(

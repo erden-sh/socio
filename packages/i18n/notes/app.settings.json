@@ -161,5 +161,15 @@
     "devices.this-body": "Body of the question asked before signing out this phone from the device list: what happens to the phone's copy. The _unsent forms add how many unsent items it loses ({{count}}); _unknown when they couldn't be counted.",
     "devices.everywhere-title": "Title of the question asked before signing the account out on every device.",
     "devices.everywhere-body": "Body of the question asked before signing out everywhere: every device and browser is signed out, this phone too, and this phone deletes its copy. The _unsent forms add how many unsent items it loses ({{count}}); _unknown when they couldn't be counted.",
-    "devices.section": "Heading of the Settings section that holds the My devices row: keeping your account safe when a device is lost or someone else may be signed in."
+    "devices.section": "Heading of the Settings section that holds the My devices row: keeping your account safe when a device is lost or someone else may be signed in.",
+    "people.actions": "Heading of the section on a person's page (an admin's People) that holds what an admin can do to them: password link, sign-in link, sign out everywhere, deactivate.",
+    "people.self-note": "On an admin's own page in People: they sign themselves out on the My devices page instead. \"My devices\" is that page's name; keep it matching devices.title.",
+    "people.sign-out-title": "Title of the question asked before an admin signs another person out of every browser and device. {{name}} is the person's full name.",
+    "people.sign-out-body": "Body of that question: every session of the person ends now, the Socio app on their phones too, and they can sign in again. {{first}} is their first name; \"Socio\" is the product name.",
+    "people.deactivate-self": "Added to the deactivate question when an admin deactivates their own account: this phone gets signed out as well.",
+    "people.transfer-on-web": "Under the list of what a person owns in the deactivate question: moving it to another person first is done on the web.",
+    "people.share-link": "Button beside Copy under a password link just made: opens the phone's share sheet to send the link (Messages, mail).",
+    "people.needs-connection": "Said when an admin's action on a person is tapped with no connection: nothing was sent.",
+    "people.no-answer": "Said when an admin's action on a person got no answer from the server: it may have happened; the list of people is loaded again to show what is true.",
+    "people.devices-stale": "Over a person's device list on an admin's People page when reading it again failed: the list shown is the last one read, with the admin's own changes since, and may not be current. A Try again button follows."
 }
