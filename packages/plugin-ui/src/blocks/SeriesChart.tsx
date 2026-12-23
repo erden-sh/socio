@@ -54,7 +54,8 @@ interface ModelProps {
     stacked?: boolean;
     /** A value in full (tooltip, end label) and on the axis. */
     formatValue: (value: number) => string;
-    formatTick: (value: number) => string;
+    /** An axis tick; `fractionDigits` (1 by default) is how many digits it keeps after the point. */
+    formatTick: (value: number, fractionDigits?: number) => string;
     /** The tooltip's words, in the reader's language. */
     words: TooltipWords;
     points?: undefined;
@@ -89,6 +90,31 @@ export interface TooltipWords {
 /** The narrowest a block's bar is drawn, and the closest its line's points come, before it scrolls. */
 const MIN_BAR = 6;
 const MIN_POINT_GAP = 12;
+
+/** The most fraction digits an axis tries to tell its neighboring ticks apart. */
+const MAX_TICK_DIGITS = 8;
+/** The widest the value axis' labels may make the left margin. */
+const MAX_AXIS_ROOM = 160;
+
+/**
+ * The axis' tick labels, all different: where neighbors format the same (a narrow
+ * range of huge values reads "89T" twice), more fraction digits are tried up to a
+ * limit, and if they still repeat, the repeated labels are left out (the gridline stays).
+ */
+export function tickLabelsOf(ticks: readonly number[], format: (value: number, fractionDigits?: number) => string) {
+    let labels = ticks.map((tick) => format(tick));
+    for (let digits = 2; digits <= MAX_TICK_DIGITS && new Set(labels).size < labels.length; digits++) {
+        labels = ticks.map((tick) => format(tick, digits));
+    }
+    const seen = new Set<string>();
+    return labels.map((label) => {
+        if (seen.has(label)) {
+            return '';
+        }
+        seen.add(label);
+        return label;
+    });
+}
 
 export function SeriesChart(props: PointsProps | ModelProps) {
     const { t } = useTranslation(['charts']);
@@ -154,11 +180,14 @@ export function SeriesChart(props: PointsProps | ModelProps) {
     const formatTick = block
         ? props.formatTick
         : exact
-          ? (value: number) => {
-                const rounded = Number(value.toPrecision(4));
+          ? (value: number, fractionDigits = 1) => {
+                const rounded = Number(value.toPrecision(3 + fractionDigits));
                 return rounded !== 0 && Math.abs(rounded) < 0.001 ? rounded.toExponential() : String(rounded);
             }
-          : (value: number) => compact.format(value);
+          : (value: number, fractionDigits = 1) =>
+                fractionDigits === 1
+                    ? compact.format(value)
+                    : numberFormat({ notation: 'compact', maximumFractionDigits: fractionDigits }).format(value);
     const formatReadout = exact ? (value: number) => String(value) : (value: number) => full.format(value);
     const formatRange = exact ? (value: number) => String(value) : (value: number) => compact.format(value);
 
@@ -192,8 +221,23 @@ export function SeriesChart(props: PointsProps | ModelProps) {
     }
     const values = series.flatMap((s) => s.values).filter((value): value is number => value !== null);
 
+    const ticks = niceTicks(Math.min(0, ...extent), Math.max(0, ...extent), 4, block ? BLOCK_STEPS : PAGE_STEPS);
+    const lo = ticks[0];
+    const hi = ticks[ticks.length - 1];
+    const tickLabels = tickLabelsOf(ticks, formatTick);
+
     const height = block ? 260 : 240;
-    const margin = { top: 12, right: block && kind === 'line' ? 56 : 16, bottom: 30, left: 52 };
+    // The left margin holds the longest tick label (11px text, about 6.5px a character, an
+    // 8px gap and 4px to spare), so a long label (a sign, many digits, a currency) isn't clipped.
+    const margin = {
+        top: 12,
+        right: block && kind === 'line' ? 56 : 16,
+        bottom: 30,
+        left: Math.min(
+            MAX_AXIS_ROOM,
+            Math.max(52, Math.ceil(Math.max(0, ...tickLabels.map((l) => l.length)) * 6.5) + 12),
+        ),
+    };
     const groups = stacked ? 1 : series.length;
     const perBand = groups + (comparison ? 1 : 0);
     // A block fits its box and thins its labels; it scrolls sideways only when a
@@ -206,9 +250,6 @@ export function SeriesChart(props: PointsProps | ModelProps) {
         w: Math.max(40, drawn - margin.left - margin.right),
         h: height - margin.top - margin.bottom,
     };
-    const ticks = niceTicks(Math.min(0, ...extent), Math.max(0, ...extent), 4, block ? BLOCK_STEPS : PAGE_STEPS);
-    const lo = ticks[0];
-    const hi = ticks[ticks.length - 1];
     // The plain ratio, unless `hi - lo` overflows (data near ±Number.MAX_VALUE): then by halves,
     // which would underflow small subnormals. Never nonfinite.
     const span = hi - lo;
@@ -349,11 +390,11 @@ export function SeriesChart(props: PointsProps | ModelProps) {
                 />
             )}
             <g className="grid">
-                {ticks.map((tick) => (
+                {ticks.map((tick, ti) => (
                     <g key={tick}>
                         <line x1={margin.left} x2={margin.left + inner.w} y1={sy(tick)} y2={sy(tick)} />
                         <text x={margin.left - 8} y={sy(tick)} dy="0.32em" textAnchor="end">
-                            {formatTick(tick)}
+                            {tickLabels[ti]}
                         </text>
                     </g>
                 ))}
