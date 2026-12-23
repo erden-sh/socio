@@ -15,6 +15,7 @@
     },
     "new-chat-title": "A new thought",
     "paused-banner": "All socios are paused. Active compute stops and scheduled tasks wait.",
+    "skip-to-content": "Skip to content",
     "header": {
         "home": "Home",
         "full-path": "Show full breadcrumb path",
