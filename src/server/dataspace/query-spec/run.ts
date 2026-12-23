@@ -4,9 +4,9 @@
  * answer shaped into a `SpecResult`. A transactional table's spec is
  * SQLite, run through `DataSpace.query`; an analytical table's is DuckDB,
  * run by the analytics process under its limits (`specAnalyticsQuery`),
- * with a stricter per-viewer rate of its own. People reach analytical
- * tables only this way, through the compiler: never with DuckDB SQL of
- * their own (decision 5). Answers are kept briefly per dataset version, statement
+ * with a stricter per-viewer rate of its own. People, and their socios
+ * within their reach, read analytical tables only this way, through the
+ * compiler: never with DuckDB SQL of their own (decision 5). Answers are kept briefly per dataset version, statement
  * and viewer (the embedded views' model, with the viewer in the key,
  * because `$me` and access differ per person), and runs that miss the
  * cache are limited per viewer.
@@ -85,11 +85,13 @@ export interface SpecRunSources {
     /**
      * A compiled spec's DuckDB statement on an analytical table, as the
      * person (their read access), in the analytics process under its
-     * memory, temp, time and row limits. Only the compiler's statements
-     * come here. Without it, specs on analytical tables are refused.
+     * memory, temp, time and row limits; a socio's (`who` a socio reader)
+     * also within the socio's own reach, audited as its own. Only the
+     * compiler's statements come here. Without it, specs on analytical
+     * tables are refused.
      */
     specAnalyticsQuery?(
-        userId: string,
+        who: string | Extract<DataReader, { kind: 'dot' }>,
         datasetId: string,
         sql: string,
         params: Array<string | number | null>,
@@ -161,8 +163,8 @@ export function withParams(spec: unknown, params: Record<string, FilterValue> | 
 /**
  * A dataset and its tables as the reader may read them: through the
  * person's own read access, and for a socio also its own reach (its
- * scratch dataset or a grant), without analytical tables, which socios
- * don't reach yet (CB-369); for a plugin's page also the plugin's reach (a
+ * scratch dataset or a grant), with every table of the dataset, analytical
+ * ones too (CB-652); for a plugin's page also the plugin's reach (a
  * declared binding or the person's grant). Throws the data space's 404
  * otherwise, the same as for a dataset that doesn't exist.
  */
@@ -186,8 +188,7 @@ export function readerDetail(
         throw new DataError('Dataset not found.', 404, 'dataspace.dataset_not_found');
     }
     sources.socioReach(reader, datasetId);
-    const detail = sources.detailFor(reader.userId, datasetId, { counts });
-    return { ...detail, tables: detail.tables.filter((table) => table.kind !== 'analytical') };
+    return sources.detailFor(reader.userId, datasetId, { counts });
 }
 
 /**
@@ -473,7 +474,13 @@ export class SpecRunner {
         const abort = new AbortController();
         const read =
             engine === 'duckdb'
-                ? analyticsQuery!(userId, source.dataset, compiled.sql, compiled.params, plugin)
+                ? analyticsQuery!(
+                      reader.kind === 'dot' ? reader : userId,
+                      source.dataset,
+                      compiled.sql,
+                      compiled.params,
+                      plugin,
+                  )
                 : this.sources.query(
                       reader.kind === 'dot'
                           ? reader

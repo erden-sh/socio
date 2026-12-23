@@ -1,5 +1,7 @@
 import { and, asc, count, desc, eq, gt, inArray, isNotNull, isNull, lte, ne, or, sql } from 'drizzle-orm';
 
+import { checkApprovalWords, parseApprovalWords } from '@socio/shared/approval-words';
+
 import type {
     ApprovalRequest,
     ApprovalRequestFilter,
@@ -14,11 +16,16 @@ import { approvalAutoDecisions, approvalRequests } from './schema.js';
 type Row = typeof approvalRequests.$inferSelect;
 
 /** A stored row as the domain reads it: its JSON fields parsed. */
-const request = ({ payload, undoData, ...row }: Row): ApprovalRequest => ({
-    ...row,
-    payload: JSON.parse(payload) as unknown,
-    undoData: undoData ? (JSON.parse(undoData) as unknown) : null,
-});
+const request = ({ payload, undoData, words, ...row }: Row): ApprovalRequest => {
+    // Words this build can't read (a newer build's, a damaged value) are left out: the text is shown.
+    const read = parseApprovalWords(words);
+    return {
+        ...row,
+        payload: JSON.parse(payload) as unknown,
+        undoData: undoData ? (JSON.parse(undoData) as unknown) : null,
+        ...(read ? { words: read } : {}),
+    };
+};
 
 /** Approval requests: the decision, outcome and continuation. */
 export class SqliteRequests extends SqliteRepository implements ApprovalRequestRepository {
@@ -31,6 +38,8 @@ export class SqliteRequests extends SqliteRepository implements ApprovalRequestR
         return this.write('request approval', async () => {
             await this.db.insert(approvalRequests).values({
                 ...input,
+                // Only words of a shape this build knows are kept; else none, and the text is shown.
+                words: input.words && checkApprovalWords(input.words) ? JSON.stringify(input.words) : null,
                 digest: input.digest ?? null,
                 bindingId: input.bindingId ?? null,
                 payload: JSON.stringify(input.payload ?? null),

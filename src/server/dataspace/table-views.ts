@@ -109,6 +109,7 @@ import {
     rowKey,
     type KeyValue,
 } from '@socio/shared/dataset-views/schema';
+import { viaOf } from '@socio/shared/dataspace/write-via';
 import { canonicalJson } from '@socio/shared/jcs';
 import { csvRow } from '@socio/shared/text/csv';
 
@@ -578,7 +579,9 @@ export class TableViews {
     /**
      * The table as a reader opens it: a person's through the data space; a
      * socio's only within its reach too (its scratch dataset or a grant),
-     * and never an analytical table, as its specs read (step 13).
+     * every table of it, analytical ones too, as its specs read (step 13,
+     * CB-652): their views' definitions, not rows, which no view reads
+     * from an analytical table yet (`requireTransactional`).
      */
     private tableFor(who: string | DataReader, datasetId: string, table: string): ViewTable {
         const reader = readerOf(who);
@@ -588,11 +591,7 @@ export class TableViews {
             }
             this.sources.socioReach(reader, datasetId);
         }
-        const t = this.sources.table(reader.userId, datasetId, table);
-        if (reader.kind === 'dot' && t.table.kind === 'analytical') {
-            throw notFound();
-        }
-        return t;
+        return this.sources.table(reader.userId, datasetId, table);
     }
 
     /** The audit's detail for a write: what it came through, when an agent or a socio made it. */
@@ -606,19 +605,23 @@ export class TableViews {
         const userId = readerOf(who).userId;
         const t = this.tableFor(who, datasetId, table);
         const drafts = new Set(this.repo.draftsOf(t.dataset.id, t.table.name, userId).map((d) => d.viewId));
-        const summary = (view: ViewDefinition): ViewSummary => ({
-            id: view.id,
-            name: view.name,
-            layout: view.layout,
-            visibility: view.visibility,
-            version: view.version,
-            hasDraft: drafts.has(view.id),
-        });
+        const summary = (view: ViewDefinition, stored?: StoredView): ViewSummary => {
+            const via = viaOf(stored?.createdVia);
+            return {
+                id: view.id,
+                name: view.name,
+                layout: view.layout,
+                visibility: view.visibility,
+                version: view.version,
+                hasDraft: drafts.has(view.id),
+                ...(via ? { createdVia: via } : {}),
+            };
+        };
         const stored = this.visible(t, userId);
         const views = [
             summary(this.defaultView(t)),
-            ...stored.filter((v) => v.visibility === 'dataset').map((v) => summary(this.loaded(t, v))),
-            ...stored.filter((v) => v.visibility === 'personal').map((v) => summary(this.loaded(t, v))),
+            ...stored.filter((v) => v.visibility === 'dataset').map((v) => summary(this.loaded(t, v), v)),
+            ...stored.filter((v) => v.visibility === 'personal').map((v) => summary(this.loaded(t, v), v)),
         ];
         const last = this.repo.lastUsed(userId, t.dataset.id, t.table.name);
         return {
@@ -648,7 +651,8 @@ export class TableViews {
     ): ViewDefinitionResponse {
         const userId = readerOf(who).userId;
         const t = this.tableFor(who, datasetId, table);
-        const { view, draft } = this.resolve(t, userId, viewId);
+        const { view, draft, stored } = this.resolve(t, userId, viewId);
+        const via = viaOf(stored?.createdVia);
         return {
             schema: answerSchema(schema),
             view,
@@ -663,6 +667,7 @@ export class TableViews {
                 : {}),
             skipped: this.effective(t, view).skipped,
             fields: t.fields,
+            ...(via ? { createdVia: via } : {}),
         };
     }
 

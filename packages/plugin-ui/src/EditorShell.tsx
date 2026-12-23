@@ -11,6 +11,8 @@
  */
 import type { ReactNode } from 'react';
 
+import { usePluginUiText } from './text';
+
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 
 export function EditorShell({
@@ -36,6 +38,7 @@ export function EditorShell({
     previewMeta?: ReactNode;
     footer?: ReactNode;
 }) {
+    const t = usePluginUiText();
     return (
         <Dialog open onOpenChange={(open) => !open && onClose()}>
             <DialogContent className="flex h-[min(880px,94vh)] w-[min(1080px,96vw)] max-w-none flex-col gap-0 overflow-hidden p-0 sm:max-w-none">
@@ -58,7 +61,7 @@ export function EditorShell({
                     </div>
                     <aside className="min-h-0 overflow-y-auto bg-muted/40 px-4 py-4">
                         <div className="mb-3 flex items-center justify-between">
-                            <h2 className="text-sm font-medium">Preview</h2>
+                            <h2 className="text-sm font-medium">{t('editor.preview')}</h2>
                             {previewMeta}
                         </div>
                         {preview}

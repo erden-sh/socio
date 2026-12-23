@@ -197,6 +197,16 @@ export const queryGroup = z.union([
             field: fieldName,
             /** A date bucket for date fields; `{ step }` for numbers. */
             bucket: z.union([z.enum(DATE_BUCKETS), z.object({ step: z.number().positive() }).strict()]).optional(),
+            /**
+             * A JSON field of arrays, by element (an aggregate's only): each
+             * row counts once under each distinct element it holds, a text or
+             * a whole number below 2^53 in magnitude (read as a double, as
+             * digits), so the groups' counts may add up to more than the rows.
+             * Decimals and other values are no element; a row with none (null,
+             * `[]`, or a value that isn't an array of scalars) is in the empty
+             * group.
+             */
+            each: z.literal(true).optional(),
         })
         .strict(),
     z.object({ segment: name }).strict(),
@@ -329,7 +339,8 @@ export type QuerySpecInput = z.input<typeof querySpec>;
 /**
  * A group's value, as a result holds it: the rows that have it.
  * - `field` (with `bucket`: the date's bucket start or the number's step
- *   floor, as the grouping computes it): rows whose grouping value is `value`.
+ *   floor, as the grouping computes it): rows whose grouping value is `value`
+ *   (with `each`: rows whose JSON array holds the element `value`).
  * - `time`: the rows whose day, the first non-empty of these date fields
  *   in the query's zone, falls in the time bucket that starts on `value`.
  * - `segment`: the rows a segment puts in the rules at these places (a
@@ -340,6 +351,8 @@ export type ExactGroup =
           field: string;
           value: string | number | boolean | null;
           bucket?: DateBucket | { step: number };
+          /** A grouping by element (`each`): the rows holding `value`, or holding none for `null`. */
+          each?: true;
       }
     | { time: string[]; bucket: DateBucket; value: string }
     | { segment: QuerySegment; places: number[] };
@@ -380,7 +393,10 @@ const SHAPE_HINTS: ReadonlyArray<readonly [RegExp, string]> = [
         /\.measures\[\d+\]$/,
         'a measure object: { "name", "op": "count" | "count_distinct" | "sum" | "avg" | "min" | "max", "field"? } (count takes an optional "field": without it, rows; with it, the rows where the field is not empty; the other ops need one), { "name", "expr": { "div": ["a", "b"] } } or { "name", "running": { "of": "<measure>" } }, never a bare string',
     ],
-    [/\.groupBy\[\d+\]$/, 'a grouping object: { "field": "<column>", "bucket"?: "month" } or { "segment": "<name>" }'],
+    [
+        /\.groupBy\[\d+\]$/,
+        'a grouping object: { "field": "<column>", "bucket"?: "month" }, { "field": "<JSON array column>", "each": true } or { "segment": "<name>" }',
+    ],
     [/\.sort\[\d+\]$/, 'a sort object: { "field": "<column or measure>", "dir"?: "asc" | "desc" }'],
     [
         /\.source$/,

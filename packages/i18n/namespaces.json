@@ -21,7 +21,7 @@
     },
     "app.datasets": {
         "label": "Mobile app · Datasets",
-        "where": "The phone app's datasets, opened from a Space or Private: a dataset's screen (its tables and views), why a Move was refused, a row's person and file pickers, and a table's views: list, board, calendar and gallery layouts, Move to, ranges and days, and a view that opens on the web."
+        "where": "The phone app's datasets: a dataset's screen (its tables and views), a view's screen (its layouts, Filter, Sort, Group and Fields, a row's sheet, saving and conflicts, Export, why it didn't open), why a Move was refused, a row's pickers."
     },
     "app.getting-in": {
         "label": "Mobile app · Getting in",
@@ -49,7 +49,7 @@
     },
     "app.settings": {
         "label": "Mobile app · Settings",
-        "where": "The phone app's Settings and its pages: appearance, your name, the language, sign-in methods, notifications and the question that asks to turn them on, the local cache, spaces kept offline, Advanced mode, removing the workspace from the phone, the legal links and the version footer."
+        "where": "The phone app's Settings and its pages: appearance, your name, the language, sign-in methods, My devices, notifications and the question that asks to turn them on, the local cache, spaces kept offline, Advanced mode, removing the workspace from the phone, the legal links and the version footer."
     },
     "app.shell": {
         "label": "Mobile app · Tab bar, workspaces panel, More and banners",
@@ -74,6 +74,10 @@
     "approvals.card": {
         "label": "Approvals · Request card",
         "where": "The card for one request a socio asks permission for, with Approve and Deny buttons. It shows in the chat, in the bar above the message box, on a request's own page, and in the Waiting for you panel on a socio's page. The phone app's cards and bar use some too."
+    },
+    "approvals.requests": {
+        "label": "Approvals · What a socio's request says",
+        "where": "The text of some requests a socio asks permission for (creating a schedule, taking on a goal) and their detail lines: on approval cards, the bar above the message box, the Approvals lists, push notifications and Telegram notices."
     },
     "approvals.capabilities": {
         "label": "Approvals · What a socio asks to do",
@@ -695,6 +699,10 @@
         "label": "Social strategy · Planner page",
         "where": "The Social strategy extension's planner for X posts: the week, month, agenda and table views with their filters, the post editor with its preview and queue slots, the replies list, and the voice notes panel."
     },
+    "plugin-ui": {
+        "label": "Extensions · Calendar and editor parts",
+        "where": "Words of the calendar and editor parts an extension's page can use (such as the social planner's): the agenda's Add and All day, a month's More and arrows, the account picker, and the editor's Preview heading."
+    },
     "plugins": {
         "label": "Extensions · Shared words",
         "where": "Words the Extensions page and an extension's admin page share: the page title, badges for how an extension opens and runs and whether its storage is backed up, what each permission lets it do, who can use it, and the Open button."
@@ -773,7 +781,7 @@
     },
     "schedules.cadence": {
         "label": "Schedules · How often a schedule runs",
-        "where": "The sentence that says when a schedule runs (Every weekday at 09:00, Every 2 weeks on Friday), shown under Runs in the What it does card of a schedule's page."
+        "where": "When a schedule runs: the sentence under Runs on a schedule's page (Every weekday at 09:00), and the cadence as written (every day at 09:00) in the Schedules list, goal lines and a socio's Scheduled panel."
     },
     "schedules.detail": {
         "label": "Schedules · Schedule page",
@@ -981,7 +989,7 @@
     },
     "spaces.nav": {
         "label": "Spaces · Sidebar and breadcrumbs",
-        "where": "The Spaces list in the left sidebar with its button to create a Space, and the breadcrumbs in the header on a Space's tabs."
+        "where": "The Spaces list in the left sidebar with its button to create a Space, the breadcrumbs in the header on a Space's tabs, and when a page found by search was last edited or used."
     },
     "spaces.promote": {
         "label": "Spaces · Follow-up dialog",
@@ -1001,7 +1009,7 @@
     },
     "telegram.bot": {
         "label": "Telegram · Bot messages",
-        "where": "What the workspace's Telegram bot writes itself: how to link an account, replies to its commands, buttons, job progress, room topic notices, sign-in codes and links, and why a message wasn't answered."
+        "where": "What the workspace's Telegram bot writes itself: how to link an account, replies to its commands, buttons, the notice of a request waiting for approval, job progress, room topic notices, sign-in codes and links, and why a message wasn't answered."
     },
     "voice": {
         "label": "Chat · Voice and dictation",

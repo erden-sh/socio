@@ -12,6 +12,7 @@ import { MODULE_IDS } from '@socio/shared/modules';
  * CB-209 (migration 5) records the work cycle each request was asked in.
  * CB-232 (migration 6) adds consumable requests: bound to an intent digest
  * and a grant, used once, and a record of the person opening long details.
+ * Migration 7 keeps a request's summary and details as words by key too.
  */
 export const approvalsSchema: SchemaSet = {
     id: MODULE_IDS.approvals,
@@ -77,6 +78,18 @@ export const approvalsSchema: SchemaSet = {
       ALTER TABLE approval_requests ADD COLUMN consumedAt INTEGER;
       ALTER TABLE approval_requests ADD COLUMN openedAt INTEGER;
       CREATE INDEX approval_requests_binding ON approval_requests(bindingId, status);`,
+        },
+        {
+            // A request's summary and details as structured words
+            // (`@socio/shared/approval-words`), so that whoever shows it writes
+            // them in the reader's language; the stored text stays the
+            // English the socio and the auto review read.
+            version: 7,
+            name: 'request words',
+            phase: 'expand',
+            compatible:
+                'It adds a nullable column: an older build never reads it and shows the summary and details, which the newer one keeps writing in English.',
+            up: 'ALTER TABLE approval_requests ADD COLUMN words TEXT;',
         },
     ],
 };

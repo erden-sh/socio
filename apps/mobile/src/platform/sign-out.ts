@@ -5,6 +5,8 @@ import type { Store } from '../data';
 import { leaveWorkspace, type LeaveOutcome } from '../data/leave-workspace';
 import { countUnsentItems } from '../data/person-check';
 import { retryRevocations, signOutWorkspace } from '../data/sign-out';
+import { createSignOutEverywhere, type EverywhereOutcome, revokeEverywhere } from '../data/sign-out-everywhere';
+import { createSignOutQueue, type SignOutStatus } from '../data/sign-out-queue';
 import { rootState } from '../navigation/root-gate';
 import type { AuthedFetch } from '../net/authed-fetch';
 
@@ -27,10 +29,7 @@ import { APP_USER_AGENT } from './user-agent';
 // Pending revocations (a logout that got no answer) are tried again once the
 // store has opened at launch, and on each return to the foreground.
 
-export type SignOutStatus =
-    | { readonly kind: 'idle' }
-    | { readonly kind: 'signing-out'; readonly workspaceId: string }
-    | { readonly kind: 'failed'; readonly workspaceId: string; readonly error: unknown };
+export type { SignOutStatus } from '../data/sign-out-queue';
 
 let status: SignOutStatus = { kind: 'idle' };
 const listeners = new Set<() => void>();
@@ -66,16 +65,8 @@ export function unsentItems(id: string): Promise<number | null> {
     return countUnsentItems(store(), id).catch(() => null);
 }
 
-/**
- * Signs out of workspace `id`. Resolves once it is wiped and the gate shows
- * what comes next; a failure leaves the status 'failed' (Try again runs it
- * again). Never rejects.
- */
-export async function signOut(id: string): Promise<void> {
-    if (status.kind === 'signing-out') {
-        return;
-    }
-    set({ kind: 'signing-out', workspaceId: id });
+/** One workspace's sign-out on the launched store; rejects when it didn't finish. */
+async function runSignOut(id: string): Promise<void> {
     try {
         // Removing another workspace (the drawer's long-press, CB-573) leaves the open one open.
         const wasActive = (await store().registry.active()) === id;
@@ -103,11 +94,22 @@ export async function signOut(id: string): Promise<void> {
         }
         await rootState.refresh();
         await releaseScope(id);
-        set({ kind: 'idle' });
     } catch (error) {
         console.warn('[sign-out] the sign-out did not finish', error);
-        set({ kind: 'failed', workspaceId: id, error });
+        throw error;
     }
+}
+
+const queue = createSignOutQueue(runSignOut, set);
+
+/**
+ * Signs out of workspace `id`, after any sign-out queued before it (src/data/sign-out-queue.ts;
+ * asked again while it waits or runs, it joins that one). Resolves once it is wiped and the gate
+ * shows what comes next, or once it failed, which leaves the status 'failed' (Try again runs it
+ * again). Never rejects.
+ */
+export function signOut(id: string): Promise<void> {
+    return queue.signOut(id);
 }
 
 let retrying: Promise<unknown> | null = null;
@@ -147,4 +149,18 @@ export function startRevocations(launched: Store): void {
  */
 export function leave(id: string, fetch: AuthedFetch): Promise<LeaveOutcome> {
     return leaveWorkspace({ fetch, wipe: () => signOut(id) });
+}
+
+const everywhere = createSignOutEverywhere({
+    revoke: (id) => revokeEverywhere(store(), id, { fetch: appFetch, userAgent: APP_USER_AGENT }),
+    signOut,
+});
+
+/**
+ * Sign out everywhere (My devices) for workspace `id`: the revoke on the stored session, then, on a
+ * 2xx alone, this phone's sign-out (`signOut`, queued after any other), whatever became of the screen or the copy meanwhile.
+ * Never rejects; asking again while it runs gets the same run.
+ */
+export function signOutEverywhere(id: string): Promise<EverywhereOutcome> {
+    return everywhere(id);
 }

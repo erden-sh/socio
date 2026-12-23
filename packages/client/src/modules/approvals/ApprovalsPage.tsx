@@ -23,6 +23,7 @@ import { WorkspacePage } from '../../views/WorkspacePage';
 
 import { ApprovalCard, AutoReview, useStatusLabel } from './ApprovalCard';
 import { useCapabilityWords } from './capability-words';
+import { useApprovalText } from './request-words';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -82,6 +83,7 @@ export function ApprovalsPage({
     const { t } = useTranslation(['approvals', 'approvals.card']);
     const errorText = useErrorText(['approvals', 'actors']);
     const statusLabel = useStatusLabel();
+    const requestText = useApprovalText();
     const capabilityWords = useCapabilityWords();
     const shell = useShell();
     const [params, setParams] = useSearchParams();
@@ -388,7 +390,7 @@ export function ApprovalsPage({
                                                 </TableCell>
                                                 <TableCell>{item.dotName}</TableCell>
                                                 <TableCell className="max-w-96 whitespace-normal">
-                                                    <span className="line-clamp-2">{item.summary}</span>
+                                                    <span className="line-clamp-2">{requestText(item).summary}</span>
                                                     <AutoReview view={item} />
                                                 </TableCell>
                                                 <TableCell>

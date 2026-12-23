@@ -1,3 +1,4 @@
+import type { ApprovalWords } from './approval-words.js';
 import type { SocioAccessCard } from './socio-access.js';
 
 /**
@@ -107,6 +108,13 @@ export interface ApprovalView {
     summary: string;
     /** Short, human-readable detail lines (never secrets). */
     details: string[];
+    /**
+     * `summary` and the first of `details` as structured words, for a
+     * client to write them in the reader's language (`approvalText`,
+     * `@socio/shared/approval-words`); null or absent for a request whose
+     * capability has none, or one from before them, which shows its text.
+     */
+    words?: ApprovalWords | null;
     /**
      * The chat it was asked in, or null when it came from no chat (an app,
      * a schedule). Clients use it to mark that chat as waiting on the person.

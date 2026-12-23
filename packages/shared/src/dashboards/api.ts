@@ -22,6 +22,7 @@ import { z } from 'zod';
 
 import type { SpecResult } from '../dataset-query/result.js';
 import type { SpecProblem } from '../dataset-query/spec.js';
+import type { WriteVia } from '../dataspace/write-via.js';
 
 import { dashboardName, DASHBOARD_LIMITS, DASHBOARDS_SCHEMA } from './definition.js';
 import type { DashboardCheckResult } from './evaluate.js';
@@ -241,12 +242,10 @@ export interface DashboardValidation {
 
 /**
  * The connected agent (its grant) or the socio a save came through, for
- * the person it acted for: shown as "through <agent>".
+ * the person it acted for: shown as "through <agent>". The same type as
+ * a view's `createdVia`.
  */
-export interface DashboardVia {
-    kind: 'agent' | 'socio';
-    id: string;
-}
+export type DashboardVia = WriteVia;
 
 export interface DashboardVersion {
     version: number;

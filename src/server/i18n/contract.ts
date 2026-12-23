@@ -49,8 +49,12 @@ export class I18nCatalog extends Context.Service<I18nCatalog, I18nCatalogShape>(
 
 // ── Text the server writes to people ─────────────────────────────────────
 
-/** The namespaces the server writes text from (`ServerTextShape`), never a page's. */
-export type ServerNamespace = 'notifications' | 'telegram.bot' | 'emails';
+/**
+ * The namespaces the server writes text from (`ServerTextShape`): its own,
+ * and `approvals.requests` and `schedules.cadence`, a request's words and
+ * its cadence, which the web's approval cards say too.
+ */
+export type ServerNamespace = 'notifications' | 'telegram.bot' | 'emails' | 'approvals.requests' | 'schedules.cadence';
 
 /** A dictionary's dotted keys (`room.mention.title`). */
 type Leaves<T, Prefix extends string = ''> = {

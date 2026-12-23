@@ -49,6 +49,23 @@ result: ok
 
 Exit status: 0 when no check failed (a skipped check isn't a failure), 1 when one did, 2 for a usage error or an unreadable credential file.
 
+## Reading the server log after an upgrade
+
+The first time a dataset is used for views, Socio prepares its existing rows in the background (row stamps). Each file logs a few `Data space:` lines, naming the dataset by its id only (never its name, path, owner or any row value):
+
+```text
+Data space: preparing row stamps for dataset <id>: 2 tables, 480000 rows, keeping 67108864 bytes of free space.
+Data space: row stamps for dataset <id>: 240000/480000 rows (50%).
+Data space: row stamps for dataset <id> are ready: 480000 rows, 2 tables, 118 s.
+```
+
+- **Started** gives the tables and rows to prepare (a `+` after the rows means the count was capped) and the free-space margin the job keeps.
+- **Progress** appears at most once a minute per file, and not at all for a file that finishes sooner.
+- **Ready** means the dataset's views work. Until then its views answer 503 `dataspace.stamps_preparing`, or 503 `dataspace.stamps_no_space` while the job is stopped for lack of disk space.
+- **A warning** means the job stopped. `stopped for lack of disk space` gives how far it got, the free bytes and what it needs (the reserve plus what the stamps need; when the disk filled in the middle of a batch, only the reserve is known): free disk space, and the next read starts it again. `stopped at <done>/<total> rows: <code>` is any other failure, with its error code only; a busy or deleted file is retried on the next read. A stopped file is warned about at most once a minute.
+
+A started line alone is normal during a job's first minute. If it stays alone for well over a minute with no warning, the process was probably restarted mid-run; the job starts over on the next read and skips rows already stamped.
+
 ## Socio dashboard eval
 
 `scripts/eval-socio-dashboard.mjs` asks a socio, as a person would, to build a dashboard, and reports how it went. Use it after a release that changes what socios are told, to see that a socio can build from a request. It reads nothing but the test person's dashboard list, and it makes only what the request makes: a chat and a draft dashboard (and whatever a failed attempt leaves). It deletes neither; the test person removes them.

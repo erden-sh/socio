@@ -4,7 +4,7 @@ import { useTranslation } from '@socio/i18n/react';
 import { MODULE_IDS } from '@socio/shared/modules';
 import type { PageTitle } from '@socio/shared/pages/page-library';
 import { pageReviewTool } from '@socio/shared/pages/page-review';
-import type { PageSearchResult } from '@socio/shared/pages/page-search';
+import { freshnessLabel, freshnessWhen, type PageSearchResult } from '@socio/shared/pages/page-search';
 
 import { api } from '../../lib/api';
 import { useFlag } from '../../shell/flags';
@@ -19,10 +19,19 @@ import { NavPrivate, NavSpace } from '@/components/nav-spaces';
 import { useSidebarNav } from '@/components/sidebar-nav';
 import { SidebarGroup, SidebarGroupAction, SidebarGroupLabel, SidebarMenu } from '@/components/ui/sidebar';
 
-/** A palette page entry's words; spaces.nav is in on every page (the sidebar's), so its fallback name is too. */
+/** A palette page entry's words; spaces.nav is in on every page (the sidebar's), so its fallback name and freshness line are too. */
 const pageWords = (context: ModuleContext): PageWords => ({
     keywords: searchWords(context, 'modules.details:keywords.page'),
     untitled: context.t('spaces.nav:untitled-page'),
+    fresh: (freshness) => {
+        const { basis, range, when } = freshnessWhen(freshness);
+        // English (the models' words) if the words were ever missing, never a key.
+        return context.t(`spaces.nav:fresh.${basis}`, {
+            context: range,
+            when,
+            defaultValue: freshnessLabel(freshness),
+        });
+    },
 });
 
 /** The sidebar's Spaces, each with its page tree. */

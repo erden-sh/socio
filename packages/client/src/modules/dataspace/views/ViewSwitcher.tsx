@@ -10,7 +10,7 @@ import { cn } from '@/lib/utils';
 /**
  * The views of a table as tabs (CB-451): the default view, the
  * shared ones, then the person's own, each marked when the person has a
- * draft of it. Left and Right move between them and open the one landed
+ * draft of it, and when a connected agent or a socio made it. Left and Right move between them and open the one landed
  * on; Home and End go to the ends.
  */
 export function ViewSwitcher({
@@ -87,6 +87,7 @@ export function ViewSwitcher({
                             {view.visibility === 'personal' && (
                                 <span className="sr-only"> {t('dataspace.views:personal-mark')}</span>
                             )}
+                            {view.createdVia && <ViaMark kind={view.createdVia.kind} />}
                             {view.hasDraft && (
                                 <span className="ml-1" title={t('dataspace.views:draft-mark')} data-part="draft-mark">
                                     <span aria-hidden>•</span>
@@ -98,5 +99,24 @@ export function ViewSwitcher({
                 );
             })}
         </div>
+    );
+}
+
+/** On a view tab: a connected agent or a socio made the view (`createdVia`). */
+function ViaMark({ kind }: { kind: 'agent' | 'socio' }) {
+    const { t } = useTranslation(['dataspace.views']);
+    const words = kind === 'agent' ? t('dataspace.views:made-by.agent') : t('dataspace.views:made-by.socio');
+    return (
+        <span
+            className="ml-1 rounded border border-current/40 px-1 text-xs"
+            title={words}
+            data-part="via-mark"
+            data-via={kind}
+        >
+            <span aria-hidden>
+                {kind === 'agent' ? t('dataspace.views:made-by.agent-mark') : t('dataspace.views:made-by.socio-mark')}
+            </span>
+            <span className="sr-only"> {words}</span>
+        </span>
     );
 }

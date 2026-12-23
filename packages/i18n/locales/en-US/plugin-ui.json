@@ -1,0 +1,21 @@
+{
+    "agenda": {
+        "add": "Add",
+        "empty": "Nothing scheduled",
+        "all-day": "All day"
+    },
+    "month": {
+        "more_one": "{{count, number}} more",
+        "more_other": "{{count, number}} more",
+        "previous": "Previous month",
+        "next": "Next month"
+    },
+    "account": {
+        "label": "Account",
+        "all": "All",
+        "extra": "+{{extra, number}}"
+    },
+    "editor": {
+        "preview": "Preview"
+    }
+}

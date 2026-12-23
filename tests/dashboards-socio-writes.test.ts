@@ -174,6 +174,12 @@ it('makes personal views and the person’s draft of a shared one, only on datas
     const ungranted = await f.dataset('Acme ledger', false);
     const made = await f.call('create_view', { source: granted, table: 'payments', definition: viewOf('Mine') });
     expect(made.view).toMatchObject({ visibility: 'personal', version: 1 });
+    // The person's list and the view itself name the socio that made it.
+    const via = { kind: 'socio', id: f.dotId };
+    expect(f.views.list('alice', granted, 'payments', 1).views.find((v) => v.id === made.view.id)?.createdVia).toEqual(
+        via,
+    );
+    expect(f.views.get('alice', granted, 'payments', made.view.id, 1).createdVia).toEqual(via);
     const shared = f.views.create('alice', granted, 'payments', {
         schema: 1,
         definition: { ...viewOf('Shared'), schema: 1, dataset: granted, table: 'payments', visibility: 'dataset' },
@@ -186,6 +192,8 @@ it('makes personal views and the person’s draft of a shared one, only on datas
         definition: viewOf('Shared, by socio'),
     });
     expect(drafted).toMatchObject({ saved: 'draft' });
+    // A person's own view names nobody, even with a socio's draft of it.
+    expect(f.views.get('alice', granted, 'payments', shared.id, 1)).not.toHaveProperty('createdVia');
     expect(f.views.get('alice', granted, 'payments', shared.id, 1)).toMatchObject({
         view: { name: 'Shared', version: 1 },
         draft: { definition: { name: 'Shared, by socio' } },
