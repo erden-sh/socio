@@ -44,12 +44,18 @@ export class CapabilityRegistry implements CapabilitiesShape {
             } catch {
                 status = { enabled: false, note: 'Its status could not be read.' };
             }
+            let description = definition.description;
+            try {
+                description = definition.describe?.(turn) ?? description;
+            } catch {
+                // Its own description, as before the turn's reading failed.
+            }
             const tools = (definition.tools ?? []).filter((tool) => available.has(tool));
             capabilities.push({
                 id: definition.id,
                 label: definition.label,
                 enabled: status.enabled && (!definition.tools?.length || !!tools.length),
-                description: definition.description,
+                description,
                 tools,
                 ...(status.note ? { note: status.note } : {}),
                 ...(status.limits ? { limits: status.limits } : {}),

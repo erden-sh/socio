@@ -3,7 +3,13 @@ import { Link, useNavigate } from 'react-router';
 import { toast } from 'sonner';
 
 import { useTranslation } from '@socio/i18n/react';
-import { DEFAULT_WIRE_API, type BackendInput, type InferenceBackendView, type WireApi } from '@socio/shared/inference';
+import {
+    DEFAULT_WIRE_API,
+    type BackendInput,
+    type EnvironmentContextWindow,
+    type InferenceBackendView,
+    type WireApi,
+} from '@socio/shared/inference';
 import { formatNumber } from '@socio/shared/locale';
 
 import { useErrorText } from '../../i18n/error-text';
@@ -58,9 +64,12 @@ const optionalNumber = (value: string) => (value.trim() ? Number(value.trim()) :
  */
 export function BackendEditor({
     backend,
+    environmentWindow,
 }: {
     /** The backend to edit; none adds one. */
     backend?: InferenceBackendView;
+    /** The server's MODEL_CONTEXT_WINDOW and the backend it describes (socio-136). */
+    environmentWindow?: EnvironmentContextWindow;
 }) {
     const { t } = useTranslation(['operator.backend']);
     const message = useErrorText(['inference']);
@@ -75,6 +84,14 @@ export function BackendEditor({
     const [maxImages, setMaxImages] = useState(initial?.maxImages ? String(initial.maxImages) : '');
     const [maxTokens, setMaxTokens] = useState(initial?.maxCompletionTokens ? String(initial.maxCompletionTokens) : '');
     const [contextWindow, setContextWindow] = useState(initial?.contextWindow ? String(initial.contextWindow) : '');
+    // What a blank window comes to (socio-136): the server's MODEL_CONTEXT_WINDOW
+    // when this backend is the model it describes, else the default.
+    const fromEnvironment =
+        !!environmentWindow && environmentWindow.baseUrl === baseUrl.trim() && environmentWindow.model === model.trim();
+    const blankWindow = {
+        tokens: fromEnvironment ? environmentWindow.tokens : DEFAULT_CONTEXT_WINDOW,
+        fromEnvironment,
+    };
     const [titleOptions, setTitleOptions] = useState(
         initial?.titleModelOptions ? JSON.stringify(initial.titleModelOptions) : '',
     );
@@ -246,13 +263,18 @@ export function BackendEditor({
                                 value={contextWindow}
                                 onChange={(e) => setContextWindow(e.target.value)}
                                 placeholder={t('operator.backend:context-placeholder', {
-                                    tokens: DEFAULT_CONTEXT_WINDOW,
+                                    tokens: blankWindow.tokens,
+                                    context: blankWindow.fromEnvironment ? 'environment' : undefined,
                                 })}
                             />
                             <span className={hint}>
                                 {t('operator.backend:context-hint', {
-                                    tokens: DEFAULT_CONTEXT_WINDOW,
-                                    context: contextWindow.trim() ? undefined : 'default',
+                                    tokens: blankWindow.tokens,
+                                    context: contextWindow.trim()
+                                        ? undefined
+                                        : blankWindow.fromEnvironment
+                                          ? 'environment'
+                                          : 'default',
                                 })}
                             </span>
                         </label>

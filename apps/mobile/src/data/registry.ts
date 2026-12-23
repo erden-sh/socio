@@ -19,8 +19,10 @@ import type { Migration } from './schema';
 // policy (migration 10), and each workspace's place in the drawer's order,
 // which the person sets (migration 11, CB-590), and the phone's language: the
 // device's own and the one the app last showed (migration 12, `locales`), so
-// the first frame is in the right language. The root gate reads it before
-// the first frame.
+// the first frame is in the right language, and the app lock (migration 13):
+// whether each workspace's policy requires it, from its manifest at sign-in
+// and then its `/api/state`, and whether the person turned it on for the
+// phone (src/shell/app-lock.ts). The root gate reads it before the first frame.
 //
 // It is SQLCipher with a key of its own (`socio.registry`, keys.ts), opened
 // fail-closed by open.ts, with `secure_delete = ON`, so a deleted row's bytes
@@ -120,6 +122,11 @@ export interface WorkspaceRow {
      * on a row an older build added, which goes after those with one.
      */
     readonly position?: number | null;
+    /**
+     * Whether its policy requires the app lock (migration 13): 1 yes, 0 no, null not known yet (a row
+     * an older build added, or a file before it). Optional so a row a test makes needn't name it.
+     */
+    readonly appLock?: number | null;
 }
 
 /** What a workspace's manifest gave the registry (migration 10): its id and its lease policy. */
@@ -127,6 +134,11 @@ export interface WorkspaceManifestRow {
     readonly serverWorkspaceId: string | null;
     readonly leaseDays: number | null;
     readonly wipeDays: number | null;
+    /**
+     * Whether its policy requires the app lock (`policy.appLock`, migration 13); null: not known (a
+     * rollback putting back a row that had none). Left out, the stored value stays.
+     */
+    readonly appLock?: boolean | null;
 }
 
 /**
@@ -389,6 +401,17 @@ export const REGISTRY_MIGRATIONS: readonly Migration[] = [
             'ALTER TABLE settings ADD COLUMN shownLocale TEXT',
         ],
     },
+    {
+        version: 13,
+        // The app lock (src/shell/app-lock.ts): whether each workspace's policy requires it (1), from
+        // its manifest at sign-in and then its /api/state; null until either said, which an older
+        // build's rows keep until the workspace is open. And the person's own choice for the phone,
+        // off until turned on. An older build ignores both and never locks.
+        statements: [
+            'ALTER TABLE workspaces ADD COLUMN appLock INTEGER',
+            'ALTER TABLE settings ADD COLUMN appLock INTEGER NOT NULL DEFAULT 0',
+        ],
+    },
 ];
 
 /** The migration that adds Appearance's column. */
@@ -399,6 +422,8 @@ const MANIFEST_VERSION = 10;
 const ORDER_VERSION = 11;
 /** The migration that adds the phone's language. */
 const LOCALE_VERSION = 12;
+/** The migration that adds the app lock. */
+const APP_LOCK_VERSION = 13;
 
 /** The registry couldn't be used: a pragma didn't take, or a migration failed. */
 export class RegistryError extends Error {
@@ -522,6 +547,20 @@ export interface Registry {
      * order after them. An id with no row is skipped.
      */
     setOrder(ids: readonly string[]): Promise<void>;
+    /**
+     * The ready workspaces whose policy requires the app lock (migration 13), in the drawer's
+     * order; none on a file before it.
+     */
+    appLockRequired(): Promise<WorkspaceRow[]>;
+    /**
+     * Stores whether workspace `id`'s policy requires the app lock, as its `/api/state` says it
+     * now. Nothing happens when there's no such row, or on a file before migration 13.
+     */
+    setAppLockRequired(id: string, required: boolean): Promise<void>;
+    /** Whether the person turned the app lock on for this phone (migration 13); off before. */
+    appLockChoice(): Promise<boolean>;
+    /** Stores the person's choice. Throws RegistryError on a file before migration 13. */
+    setAppLockChoice(on: boolean): Promise<void>;
     close(): Promise<void>;
 }
 
@@ -554,6 +593,9 @@ const NO_MANIFEST_COLUMNS = 'NULL AS serverWorkspaceId, NULL AS leaseDays, NULL 
 /** A file still before migration 11 has no order: every row reads as null, the order they were added in. */
 const ORDER_COLUMNS = 'position';
 const NO_ORDER_COLUMNS = 'NULL AS position';
+/** A file still before migration 13 has no app lock: every row reads as not known. */
+const APP_LOCK_COLUMNS = 'appLock';
+const NO_APP_LOCK_COLUMNS = 'NULL AS appLock';
 const VERSION_COLUMNS = 'serverVersion, lowerVersion, lowerSince, lastVersion, versionGate, versionGateVote';
 
 /**
@@ -636,7 +678,8 @@ function registryOn(db: SqlConnection, version: number, now: () => number): Regi
         );
     const COLUMNS =
         `${BASE_COLUMNS}, ${version >= MANIFEST_VERSION ? MANIFEST_COLUMNS : NO_MANIFEST_COLUMNS}, ` +
-        (version >= ORDER_VERSION ? ORDER_COLUMNS : NO_ORDER_COLUMNS);
+        (version >= ORDER_VERSION ? ORDER_COLUMNS : NO_ORDER_COLUMNS) +
+        `, ${version >= APP_LOCK_VERSION ? APP_LOCK_COLUMNS : NO_APP_LOCK_COLUMNS}`;
     const get = (id: string) => db.get<WorkspaceRow>(`SELECT ${COLUMNS} FROM workspaces WHERE id = ?`, [id]);
     return {
         version,
@@ -674,7 +717,7 @@ function registryOn(db: SqlConnection, version: number, now: () => number): Regi
                 ],
             );
             if (manifest) {
-                await writeManifest(db, workspace.id, manifest);
+                await writeManifest(db, version, workspace.id, manifest);
             }
         },
         markReady: async (id) => {
@@ -915,7 +958,7 @@ function registryOn(db: SqlConnection, version: number, now: () => number): Regi
                 await db.run('UPDATE settings SET askPromptedAt = ?', [change.askPromptedAt]);
             }
         },
-        setManifest: (id, manifest) => writeManifest(db, id, manifest),
+        setManifest: (id, manifest) => writeManifest(db, version, id, manifest),
         setInstallSet: async (id, at) => {
             await db.run('UPDATE workspaces SET installSetAt = ? WHERE id = ?', [at, id]);
         },
@@ -939,16 +982,56 @@ function registryOn(db: SqlConnection, version: number, now: () => number): Regi
                 }
             });
         },
+        appLockRequired: async () =>
+            version < APP_LOCK_VERSION
+                ? []
+                : db.all<WorkspaceRow>(
+                      `SELECT ${COLUMNS} FROM workspaces WHERE state = 'ready' AND appLock = 1
+                       ORDER BY position IS NULL, position, createdAt, rowid`,
+                  ),
+        setAppLockRequired: async (id, required) => {
+            if (version >= APP_LOCK_VERSION) {
+                await db.run('UPDATE workspaces SET appLock = ? WHERE id = ?', [required ? 1 : 0, id]);
+            }
+        },
+        appLockChoice: async () => {
+            if (version < APP_LOCK_VERSION) {
+                return false;
+            }
+            const row = await db.get<{ appLock: unknown }>('SELECT appLock FROM settings');
+            return row !== null && Number(row.appLock) !== 0;
+        },
+        setAppLockChoice: async (on) => {
+            if (version < APP_LOCK_VERSION) {
+                throw new RegistryError('the file has no app lock yet (migration 13).');
+            }
+            await db.run(
+                `INSERT INTO settings (slot, appLock) VALUES (1, ?)
+                 ON CONFLICT (slot) DO UPDATE SET appLock = excluded.appLock`,
+                [on ? 1 : 0],
+            );
+        },
         close: () => db.close(),
     };
 }
 
-/** Writes a row's manifest columns whole (migration 10). */
-async function writeManifest(db: SqlConnection, id: string, manifest: WorkspaceManifestRow): Promise<void> {
+/** Writes a row's manifest columns whole (migration 10), and its app lock when the manifest gave one (13). */
+async function writeManifest(
+    db: SqlConnection,
+    version: number,
+    id: string,
+    manifest: WorkspaceManifestRow,
+): Promise<void> {
     await db.run('UPDATE workspaces SET serverWorkspaceId = ?, leaseDays = ?, wipeDays = ? WHERE id = ?', [
         manifest.serverWorkspaceId,
         manifest.leaseDays,
         manifest.wipeDays,
         id,
     ]);
+    if (manifest.appLock !== undefined && version >= APP_LOCK_VERSION) {
+        await db.run('UPDATE workspaces SET appLock = ? WHERE id = ?', [
+            manifest.appLock === null ? null : manifest.appLock ? 1 : 0,
+            id,
+        ]);
+    }
 }

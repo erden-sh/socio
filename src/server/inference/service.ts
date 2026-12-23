@@ -4,11 +4,14 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { z } from 'zod';
 
 import { sqliteData, type SqliteData } from '@socio/data/open';
+import { DEFAULT_CONTEXT_WINDOW } from '@socio/foundation/context/budget';
 import { SecretBox, type DataKeyring } from '@socio/foundation/keys/secret-box';
 import { reportFailure, safeFailure } from '@socio/foundation/observability/failures';
 import type {
     BackendStatus,
+    ContextWindowSource,
     InferenceAvailability,
+    InferenceCapabilities,
     InferenceBackendView,
     ModelChoice,
     ModelOption,
@@ -119,6 +122,14 @@ export class InferenceService implements InferenceShape {
      * switches every such backend back to Chat Completions.
      */
     private defaultWireApi: WireApi = DEFAULT_WIRE_API;
+    /**
+     * `MODEL_CONTEXT_WINDOW` and the backend it describes (socio-136).
+     * Unlike the other seeded settings it keeps applying, but only to a
+     * stored backend with no window of its own whose base URL and model are
+     * the environment's: a backend seeded before the setting was added, or
+     * saved without a window, would otherwise fall to the 32k default.
+     */
+    private envWindow?: { baseUrl: string; model: string; tokens: number };
     constructor(db: DatabaseSync, options: InferenceServiceOptions) {
         const data = sqliteData(db);
         const repos = sqliteInferenceRepositories(data);
@@ -161,6 +172,7 @@ export class InferenceService implements InferenceShape {
      */
     seed(settings: ModelSettings): Promise<'seeded' | 'kept' | 'none'> {
         this.defaultWireApi = settings.wireApi ?? DEFAULT_WIRE_API;
+        this.rememberEnvWindow(settings);
         const seeding = this.seedOnce(settings);
         const settled = (this.seeding = seeding.catch(() => undefined));
         void settled.then(() => {
@@ -178,6 +190,35 @@ export class InferenceService implements InferenceShape {
     seedOnFirstUse(settings: ModelSettings) {
         this.seedFrom = settings;
         this.defaultWireApi = settings.wireApi ?? DEFAULT_WIRE_API;
+        this.rememberEnvWindow(settings);
+    }
+    private rememberEnvWindow(settings: ModelSettings) {
+        this.envWindow =
+            settings.contextWindow && settings.baseUrl && settings.model
+                ? { baseUrl: settings.baseUrl, model: settings.model, tokens: settings.contextWindow }
+                : undefined;
+    }
+    /** The context window a backend's turns use, and where it comes from (socio-136). */
+    contextWindowOf(backend: Pick<BackendRecord, 'config' | 'capabilities'>): {
+        tokens: number;
+        source: ContextWindowSource;
+    } {
+        const stored = backend.capabilities.contextWindow;
+        if (stored) {
+            return { tokens: stored, source: 'stored' };
+        }
+        const env = this.envWindow;
+        if (env && env.baseUrl === backend.config.baseUrl && env.model === backend.config.model) {
+            return { tokens: env.tokens, source: 'environment' };
+        }
+        return { tokens: DEFAULT_CONTEXT_WINDOW, source: 'default' };
+    }
+    /** A backend's capabilities as turns use them: the stored ones, with the effective window. */
+    private capabilitiesOf(backend: Pick<BackendRecord, 'config' | 'capabilities'>): InferenceCapabilities {
+        const window = this.contextWindowOf(backend);
+        return window.source === 'environment'
+            ? { ...backend.capabilities, contextWindow: window.tokens }
+            : backend.capabilities;
     }
     /** A backend's wire API: its own choice, else the deployment's default. */
     wireApiOf(backend: Pick<BackendRecord, 'config'>): WireApi {
@@ -238,10 +279,16 @@ export class InferenceService implements InferenceShape {
             return step.result;
         }
         const { seeded } = step;
+        // MODEL_CONTEXT_WINDOW does apply to a backend with no window of its own (socio-136).
+        const windowApplies = (await this.store.backends()).some(
+            (backend) => this.contextWindowOf(backend).source === 'environment',
+        );
         if (!Object.keys(seeded).length) {
             if (settings.baseUrl) {
                 this.log(
-                    'Inference: OPENAI_BASE_URL and the other model settings are ignored; backends are managed on the Operator page.',
+                    windowApplies
+                        ? 'Inference: OPENAI_BASE_URL and the other model settings are ignored, except MODEL_CONTEXT_WINDOW for the backend with that base URL and model and no window of its own; backends are managed on the Operator page.'
+                        : 'Inference: OPENAI_BASE_URL and the other model settings are ignored; backends are managed on the Operator page.',
                 );
             }
             return 'kept';
@@ -249,7 +296,9 @@ export class InferenceService implements InferenceShape {
         const current = snapshot(settings);
         const changed = SEEDED_FIELDS.filter(
             ([field]) => JSON.stringify(seeded[field] ?? null) !== JSON.stringify(current[field]),
-        ).map(([, name]) => name);
+        )
+            .map(([, name]) => name)
+            .filter((name) => !(windowApplies && name === 'MODEL_CONTEXT_WINDOW'));
         if (changed.length) {
             this.log(
                 `Inference: ${changed.join(', ')} changed since the first backend was seeded; the database wins, so the change does not apply. Edit backends on the Operator page instead.`,
@@ -277,7 +326,7 @@ export class InferenceService implements InferenceShape {
             baseUrl: backend.config.baseUrl,
             model: backend.config.model,
             apiKey: backend.apiKey,
-            capabilities: backend.capabilities,
+            capabilities: this.capabilitiesOf(backend),
             titleModelOptions: backend.config.titleModelOptions,
             wireApi: this.wireApiOf(backend),
         });
@@ -705,6 +754,7 @@ export class InferenceService implements InferenceShape {
             wireApi: this.wireApiOf(backend),
             hasApiKey: backend.hasApiKey,
             capabilities: backend.capabilities,
+            contextWindow: this.contextWindowOf(backend),
             status: this.backendStatus(backend),
             isDefault: defaultId === backend.id,
             lastTest: backend.lastTest,
@@ -720,6 +770,7 @@ export class InferenceService implements InferenceShape {
         return {
             backends: (await this.store.backends()).map((backend) => this.view(backend, defaultId)),
             defaultBackendId: defaultId,
+            ...(this.envWindow ? { environmentContextWindow: { ...this.envWindow } } : {}),
             byoKinds: this.byoKinds().map((kind) => ({
                 id: kind.id,
                 label: kind.label,
