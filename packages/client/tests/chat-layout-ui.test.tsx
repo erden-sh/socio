@@ -504,20 +504,40 @@ it('lays the chat view’s header across the workspace frame, one row (CB-120, C
     expect(text.querySelector('strong')!.className).toContain('truncate');
 });
 
-it('gives the chat view’s frame the page chrome’s edges (CB-120)', () => {
+it('gives the chat view’s frame the page chrome’s edges (CB-120), and a side panel one 12 px edge (CB-584)', () => {
     const frame = mount(<ChatFrame />).firstElementChild!;
     expect(frame.className).toContain('pt-(--page-top)');
     expect(frame.className).toContain('md:px-6');
     const panel = mount(<ChatFrame placement="page" />).firstElementChild!;
-    expect(panel.className).toContain('px-[35px]');
+    expect(panel.className).toContain('px-3');
+    expect(panel.className).toContain('pb-3');
+    expect(panel.className).not.toContain('max-w-');
 });
 
-it('keeps the page panel’s actions on a row above the Dot', () => {
-    const element = header('page');
-    const actions = element.querySelector('[data-slot="chat-header-actions"]')!;
-    expect(element.className).toContain('@max-[47.5rem]/chat:pt-12.5');
-    expect(element.className).not.toContain('flex-nowrap');
-    expect(actions.className).not.toContain('chat:static');
+it('gives a side panel one compact header: the socio at the start, the actions and the panel’s buttons at the end, a small detail under them (CB-584)', () => {
+    const element = mount(
+        <div className="@container/chat">
+            <ChatHeader
+                placement="page"
+                identity="dot-1"
+                mascotName="Issue Collector"
+                title="Issue Collector"
+                status={undefined}
+                actions={<button type="button">Save</button>}
+                end={<button type="button">Close</button>}
+                detail={<span>About this page</span>}
+            />
+        </div>,
+    ).querySelector<HTMLElement>('[data-slot="chat-header"]')!;
+    const [row, detail] = [...element.children];
+    // Two tight rows: no centered block, no floating row of actions.
+    expect(element.children).toHaveLength(2);
+    expect(element.className).not.toContain('justify-center');
+    expect(element.querySelector('[data-slot="chat-header-actions"]')!.className).not.toContain('absolute');
+    expect(row!.textContent).toContain('Issue Collector');
+    expect(row!.textContent).toMatch(/Issue Collector.*Save.*Close/);
+    expect(detail!.textContent).toBe('About this page');
+    expect(element.textContent).not.toContain('Here with you');
 });
 
 it('keeps what a message positions inside the transcript (CB-102)', () => {

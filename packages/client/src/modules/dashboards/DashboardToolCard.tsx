@@ -1,5 +1,6 @@
 import { useRenderTool } from '@copilotkit/react-core/v2';
 import { LayoutDashboard } from 'lucide-react';
+import { useEffect } from 'react';
 import { Link } from 'react-router';
 import { z } from 'zod';
 
@@ -7,6 +8,8 @@ import { useTranslation } from '@socio/i18n/react';
 
 import { onDemand } from '../../i18n/on-demand';
 import type { ToolRenderProps } from '../types';
+
+import { dashboardSaved } from './events';
 
 import { Button } from '@/components/ui/button';
 
@@ -111,6 +114,14 @@ const DashboardToolLine = onDemand(
     },
 );
 
+/** A saved result's card; says once per tool call that the dashboard changed, for a list on screen. */
+function SavedResult({ toolCallId, dashboard }: { toolCallId: string; dashboard: SavedDashboard }) {
+    useEffect(() => {
+        dashboardSaved(toolCallId, dashboard.id);
+    }, [toolCallId, dashboard.id]);
+    return <DashboardSavedCard dashboard={dashboard} />;
+}
+
 function OneTool({ name }: { name: CardTool }) {
     useRenderTool(
         {
@@ -122,7 +133,7 @@ function OneTool({ name }: { name: CardTool }) {
                 }
                 const dashboard = savedDashboard(props.result);
                 if (dashboard) {
-                    return <DashboardSavedCard dashboard={dashboard} />;
+                    return <SavedResult toolCallId={props.toolCallId} dashboard={dashboard} />;
                 }
                 return refused(props.result) ? <DashboardToolLine tool={name} state="refused" /> : null;
             },

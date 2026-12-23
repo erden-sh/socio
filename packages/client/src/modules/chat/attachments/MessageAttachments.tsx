@@ -55,7 +55,7 @@ export function MessageAttachments({ parts }: { parts: readonly AttachmentPart[]
     return (
         <>
             <ul
-                className="mx-0 mt-2 mb-0 flex list-none flex-wrap gap-2 p-0 first:mt-0"
+                className="mx-0 mt-2 mb-0 flex max-w-full min-w-0 list-none flex-wrap gap-2 p-0 first:mt-0"
                 aria-label={t('chat:attachment.list')}
             >
                 {parts.map((part) =>
@@ -89,11 +89,12 @@ function ImageThumb({ part, onOpen }: { part: AttachmentPart; onOpen: () => void
         return <Removed name={part.filename} />;
     }
     return (
-        <li>
+        // Never wider than the column (a side panel's too): it scales down, never clipped (CB-584).
+        <li className="min-w-0 max-w-full">
             <button
                 type="button"
                 className={cn(
-                    'block cursor-zoom-in overflow-hidden rounded-[8px] border-0 bg-transparent p-0',
+                    'block max-w-full cursor-zoom-in overflow-hidden rounded-[8px] border-0 bg-transparent p-0',
                     plainHover,
                 )}
                 data-attachment="image"
@@ -103,7 +104,7 @@ function ImageThumb({ part, onOpen }: { part: AttachmentPart; onOpen: () => void
                 onClick={onOpen}
             >
                 <img
-                    className="block max-h-60 min-h-12 max-w-60 min-w-12 rounded-[8px] object-contain"
+                    className="block h-auto max-h-60 min-h-12 w-auto max-w-[min(15rem,100%)] min-w-12 rounded-[8px] object-contain"
                     src={attachmentContentUrl(part.id)}
                     alt={part.filename ?? ''}
                     loading="lazy"

@@ -182,7 +182,10 @@ it('opens the Ask panel beside the list with the request filled in and nothing s
     await until(() => !!box()?.value, 'the filled-in box');
     expect(box()!.value).toBe('Build me a dashboard: ');
     expect($('[data-slot="ask-panel"]')).not.toBeNull();
-    expect(requests.at(-1)?.url).toBe('/api/ask/conversation?kind=general&id=');
+    // The panel's own request; the header's model picker lists the models too.
+    expect(requests.filter((request) => request.url.startsWith('/api/ask/')).at(-1)?.url).toBe(
+        '/api/ask/conversation?kind=general&id=',
+    );
     expect(sent()).toEqual([]);
     expect($('[data-slot="dashboards-page"]')).not.toBeNull();
 });

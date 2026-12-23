@@ -11,11 +11,11 @@ description: 'Ask a socio about the page, issue, dataset or schedule on your scr
 - Press **⌘J** on a Mac, or **Ctrl+J** elsewhere. Press it again to close the panel.
 - Or open search with **⌘K** or **Ctrl+K** and choose **Ask a socio about this screen**.
 
-On a wide screen the panel opens beside the view and stays open while you scroll, edit or click in the view. Press **Escape** or **Close** to put it away; the keyboard focus goes back where it was. On a phone it opens as a sheet from the bottom of the screen.
+On a wide screen the panel opens beside the view, which narrows to make room, so nothing is covered. It stays open while you scroll, edit, click in the view or move to another screen. To make it wider or narrower, drag its left edge, or focus the edge and use the arrow keys: it can take up to half the window, and it keeps the width you gave it next time. Press **Escape** or **Close** to put it away; the keyboard focus goes back where it was. On a phone it opens as a sheet from the bottom of the screen.
 
 ## What the socio sees
 
-The panel shows what it is about, under its title:
+The panel shows what it is about, under the socio's name at its top:
 
 - a **page** you have open;
 - an **issue** on the [Improvements board](/docs/improvements);
@@ -28,7 +28,7 @@ The socio sees the item as **you** can see it, read again with every message you
 
 ## Choose a socio
 
-The panel starts with the socio you asked last. Pick another in the **Socio** list. Your own socios are marked **(yours)**: nobody else can see or use them. Each socio has its own conversation with you about each item, so changing the socio switches to that conversation, or a new one.
+The panel starts with the socio you asked last. Pick another by selecting the socio's name at the top of the panel. Your own socios are marked **(yours)**: nobody else can see or use them. Each socio has its own conversation with you about each item, so changing the socio switches to that conversation, or a new one.
 
 ## Your conversation is yours
 

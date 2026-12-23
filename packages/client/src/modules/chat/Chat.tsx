@@ -1,7 +1,7 @@
 import type { Message, ToolCall } from '@ag-ui/core';
 import { CopilotChatToolCallsView, useRenderTool, useAgent, useCopilotKit } from '@copilotkit/react-core/v2';
-import { FilePlus, ArrowUp, Clock3, Link2, Phone, PhoneOff, Square, X } from 'lucide-react';
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { ArrowUp, Clock3, Link2, Square, X } from 'lucide-react';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { Trans, useTranslation } from '@socio/i18n/react';
 import { approvalCardId } from '@socio/shared/approvals';
@@ -56,9 +56,11 @@ import {
     ChatScroller,
     chatColumn,
     ComposerRow,
+    composerBox,
     composerText,
     SendButton,
     type ChatPlacement,
+    type PanelHeaderParts,
 } from './chat-chrome';
 import {
     refusedForSize,
@@ -71,9 +73,17 @@ import {
 import { chatDraft, joinDraft, useDraft } from './chat-drafts';
 import { fetchNameSuggestion, type NameSuggestion } from './chat-name-suggestions';
 import { skillFirst } from './chat-skills';
+import {
+    HeaderActions,
+    ModelAction,
+    SavePageAction,
+    ScheduleAction,
+    useVoiceSetupTip,
+    VoiceAction,
+} from './ChatHeaderActions';
 import { ChatTranscript, isInternalNote, messageParts, type MessageDelivery } from './ChatTranscript';
 import { EarlierTurns } from './EarlierTurns';
-import { ModelPicker, useInheritedModelLabel, useModelOptions } from './ModelSelect';
+import { useInheritedModelLabel, useModelOptions } from './ModelSelect';
 import { NameSuggestionCard } from './NameSuggestionCard';
 import { placeOutgoing, type Outgoing } from './outgoing';
 import { QueuedMessages } from './QueuedMessages';
@@ -101,7 +111,6 @@ import { useTraceTimes } from './use-trace-times';
 
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 
 /** Array content with text or attachments (CB-54) shows as a bubble too. */
@@ -128,11 +137,14 @@ export function Chat({
     onSchedule,
     onComputer,
     placement = 'column',
+    header,
 }: {
     thread: Conversation;
     dot: Dot;
     /** The chat view's column, or the page's side panel. */
     placement?: ChatPlacement;
+    /** In a side panel: what the panel adds to the chat's one compact header. */
+    header?: PanelHeaderParts;
     initialPrompt?: string;
     /** Sent with the first message (attached in the new-chat composer). */
     initialAttachments?: readonly AttachmentRef[];
@@ -151,6 +163,7 @@ export function Chat({
     const errorText = useErrorText(['turns', 'workspace']);
     const runErrorMessage = useRunErrorMessage();
     const inheritedModelLabel = useInheritedModelLabel();
+    const voiceSetupTip = useVoiceSetupTip();
     const { agent, isReady } = useAgent({
         agentId: `chat-${thread.id}`,
         runtimeAgentId: dot.id,
@@ -1136,101 +1149,79 @@ export function Chat({
                               ? t('chat:status.offline')
                               : t('chat:status.updating')
                           : (loaded || joined.current) && contextReady
-                            ? t('chat:status.here')
+                            ? // A side panel says nothing while all is well (CB-584).
+                              placement === 'page'
+                                ? undefined
+                                : t('chat:status.here')
                             : t('chat:status.connecting')
                 }
+                {...header}
                 actions={
-                    <TooltipProvider delayDuration={300}>
-                        <HeaderTip label={t('chat:header.model-tip')} className="min-w-0">
-                            <ModelPicker
-                                aria-label={t('chat:header.model')}
-                                className="max-w-55 @max-[47.5rem]/chat:max-w-[9.5rem]"
-                                value={model}
-                                options={models?.options ?? []}
-                                disabled={!models || running}
-                                inheritLabel={inheritedModelLabel(dot.inference, models)}
-                                requireAvailable
-                                onChange={async (next) => {
-                                    const previous = model;
-                                    setModel(next);
-                                    try {
-                                        await api(`/conversations/${thread.id}`, 'PATCH', {
-                                            inference: next,
-                                        });
-                                        onSaved();
-                                    } catch (e) {
-                                        setModel(previous);
-                                        setError(errorText(e, t('chat:header.model-failed')));
-                                    }
-                                }}
-                            />
-                        </HeaderTip>
-                        <HeaderTip label={running ? t('chat:header.save-page-later') : t('chat:header.save-page')}>
-                            <ChatIconButton
-                                className={headerButton}
-                                aria-label={t('chat:header.save-page')}
-                                disabled={running}
-                                onClick={async () => {
-                                    const title = window.prompt(t('chat:header.page-title'), thread.title);
-                                    if (!title) {
-                                        return;
-                                    }
-                                    try {
-                                        const page = await api<Page>(`/conversations/${thread.id}/page`, 'POST', {
-                                            title,
-                                        });
-                                        openAppPath(spacePath(page.spaceId, page.id));
-                                    } catch (e) {
-                                        setError(errorText(e, t('chat:header.save-page-failed')));
-                                    }
-                                }}
-                            >
-                                <FilePlus size={18} />
-                            </ChatIconButton>
-                        </HeaderTip>
-                        <HeaderTip label={t('chat:header.schedule')}>
-                            <ChatIconButton
-                                className={headerButton}
-                                aria-label={t('chat:header.schedule')}
-                                onClick={onSchedule}
-                            >
-                                <Clock3 size={18} />
-                            </ChatIconButton>
-                        </HeaderTip>
-                        <HeaderTip
+                    <HeaderActions>
+                        <ModelAction
+                            placement={placement}
+                            value={model}
+                            options={models?.options ?? []}
+                            disabled={!models || running}
+                            inheritLabel={inheritedModelLabel(dot.inference, models)}
+                            onChange={async (next) => {
+                                const previous = model;
+                                setModel(next);
+                                try {
+                                    await api(`/conversations/${thread.id}`, 'PATCH', {
+                                        inference: next,
+                                    });
+                                    onSaved();
+                                } catch (e) {
+                                    setModel(previous);
+                                    setError(errorText(e, t('chat:header.model-failed')));
+                                }
+                            }}
+                        />
+                        <SavePageAction
+                            label={running ? t('chat:header.save-page-later') : t('chat:header.save-page')}
+                            disabled={running}
+                            onClick={async () => {
+                                const title = window.prompt(t('chat:header.page-title'), thread.title);
+                                if (!title) {
+                                    return;
+                                }
+                                try {
+                                    const page = await api<Page>(`/conversations/${thread.id}/page`, 'POST', {
+                                        title,
+                                    });
+                                    openAppPath(spacePath(page.spaceId, page.id));
+                                } catch (e) {
+                                    setError(errorText(e, t('chat:header.save-page-failed')));
+                                }
+                            }}
+                        />
+                        <ScheduleAction label={t('chat:header.schedule')} disabled={false} onClick={onSchedule} />
+                        <VoiceAction
                             label={
                                 !voiceReady
-                                    ? shell?.workspace.setup.voiceBackend === 'self-hosted'
-                                        ? t('chat:header.voice-needs-self-hosted')
-                                        : t('chat:header.voice-needs-cloud')
+                                    ? voiceSetupTip
                                     : voice.status === 'idle'
                                       ? t('chat:header.voice-start-tip')
                                       : t('chat:header.voice-end-tip')
                             }
-                        >
-                            <ChatIconButton
-                                className={cn(
-                                    headerButton,
-                                    voice.status === 'active' &&
-                                        'bg-brand/15 text-brand hover:bg-brand/20 hover:text-brand dark:text-brand dark:hover:text-brand',
-                                )}
-                                aria-label={
-                                    voice.status === 'idle' ? t('chat:header.voice-start') : t('chat:header.voice-end')
-                                }
-                                disabled={!voiceReady || paused || !loaded || !contextReady}
-                                onClick={() => (voice.status === 'idle' ? void voice.start() : void voice.end())}
-                            >
-                                {voice.status === 'idle' ? <Phone size={18} /> : <PhoneOff size={18} />}
-                            </ChatIconButton>
-                        </HeaderTip>
-                    </TooltipProvider>
+                            inCall={voice.status !== 'idle'}
+                            live={voice.status === 'active'}
+                            disabled={!voiceReady || paused || !loaded || !contextReady}
+                            onClick={() => (voice.status === 'idle' ? void voice.start() : void voice.end())}
+                        />
+                    </HeaderActions>
                 }
             />
             {shell && <NoInferenceNotice choice={model ?? dot.inference} options={models} />}
             {pageContext && (
                 <div
                     data-slot="page-chat-context"
-                    className={cn(chatColumn, 'bg-brand/10 px-5 py-2.5 text-xs/[normal] text-foreground/80')}
+                    className={cn(
+                        chatColumn,
+                        'bg-brand/10 px-5 py-2.5 text-xs/[normal] text-foreground/80',
+                        placement === 'page' && 'mt-3 rounded-lg px-3 py-2',
+                    )}
                 >
                     <Trans
                         i18nKey="chat:page-context"
@@ -1255,14 +1246,10 @@ export function Chat({
                     oldest={history.runs[0]?.seq}
                     onLoad={() => void store?.loadEarlier()}
                 />
-                {!visible.length && (!store || history.ready) && (
+                {/* Not in a side panel: its header already names the socio (CB-584). */}
+                {placement === 'column' && !visible.length && (!store || history.ready) && (
                     <div data-slot="chat-welcome" className="mx-auto my-15 max-w-110 text-center max-[700px]:my-10">
-                        <h1
-                            className={cn(
-                                'my-[15px] font-medium tracking-[-0.04em] text-foreground',
-                                placement === 'page' ? 'text-[28px]/[normal]' : 'text-2xl/[normal]',
-                            )}
-                        >
+                        <h1 className="my-[15px] text-2xl/[normal] font-medium tracking-[-0.04em] text-foreground">
                             {t('chat:welcome.title')}
                         </h1>
                         <p className={welcomeText}>{dot.instructions}</p>
@@ -1407,11 +1394,7 @@ export function Chat({
             <form
                 data-slot="chat-composer"
                 data-drop-active={attachments.dropActive || undefined}
-                className={cn(
-                    chatColumn,
-                    'shrink-0 rounded-2xl border border-input bg-card px-2 pt-1.5 pb-1.5 text-foreground shadow-[0_3px_14px_rgb(0_0_0/0.024)] has-[textarea:focus-visible]:border-ring/60 data-drop-active:outline-2 data-drop-active:outline-offset-4 data-drop-active:outline-ring data-drop-active:outline-dashed',
-                    placement === 'page' && 'm-3 w-auto',
-                )}
+                className={cn(chatColumn, composerBox)}
                 {...attachments.dropProps}
                 onSubmit={(e) => {
                     e.preventDefault();
@@ -1613,23 +1596,5 @@ export function Chat({
 /** The most a message from the box may hold, its quote and source line included. */
 const CHAT_MESSAGE_MAX = 4000;
 
-/** The header's icon buttons: 30 px, or 32 px in the page's panel. */
-const headerButton = 'in-data-[placement=page]:size-8 in-data-[placement=page]:p-0';
-
 /** The welcome's two lines, under its heading. */
 const welcomeText = 'mt-0 mb-[13px] text-[13px]/[1.9] text-muted-foreground';
-
-/**
- * A tooltip for an icon-only header button. The span keeps it working on a
- * disabled button, which gets no pointer events of its own.
- */
-function HeaderTip({ label, className, children }: { label: string; className?: string; children: ReactNode }) {
-    return (
-        <Tooltip>
-            <TooltipTrigger asChild>
-                <span className={cn('inline-flex', className)}>{children}</span>
-            </TooltipTrigger>
-            <TooltipContent side="bottom">{label}</TooltipContent>
-        </Tooltip>
-    );
-}
