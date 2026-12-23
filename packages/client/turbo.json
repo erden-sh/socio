@@ -3,11 +3,14 @@
     "extends": ["//"],
     "tasks": {
         "typecheck": {
+            "description": "tsc over the source and tests, after scripts/i18n-types.mjs writes the typed keys from the en-US dictionaries (generated, never committed: not an input).",
             "inputs": [
                 "$TURBO_DEFAULT$",
                 "$TURBO_ROOT$/packages/shared/src/**",
                 "$TURBO_ROOT$/packages/i18n/src/**",
+                "!$TURBO_ROOT$/packages/i18n/src/resources.gen.ts",
                 "$TURBO_ROOT$/packages/i18n/locales/**",
+                "$TURBO_ROOT$/scripts/i18n-types.mjs",
                 "$TURBO_ROOT$/packages/plugin-ui/src/**",
                 "$TURBO_ROOT$/vendor/**"
             ],
@@ -23,6 +26,7 @@
                 "$TURBO_DEFAULT$",
                 "$TURBO_ROOT$/packages/shared/src/**",
                 "$TURBO_ROOT$/packages/i18n/src/**",
+                "!$TURBO_ROOT$/packages/i18n/src/resources.gen.ts",
                 "$TURBO_ROOT$/packages/i18n/locales/**",
                 "$TURBO_ROOT$/packages/plugin-ui/src/**",
                 "$TURBO_ROOT$/public/**",
@@ -38,6 +42,7 @@
                 "!tests/**",
                 "$TURBO_ROOT$/packages/shared/src/**",
                 "$TURBO_ROOT$/packages/i18n/src/**",
+                "!$TURBO_ROOT$/packages/i18n/src/resources.gen.ts",
                 "$TURBO_ROOT$/packages/i18n/locales/**",
                 "$TURBO_ROOT$/packages/plugin-ui/src/**",
                 "$TURBO_ROOT$/public/**",

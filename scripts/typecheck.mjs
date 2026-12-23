@@ -28,6 +28,8 @@
 //   node scripts/typecheck.mjs client     # some of them
 import { spawn } from 'node:child_process';
 
+import { writeTypes } from './i18n-types.mjs';
+
 const cached = (name) => ['--incremental', '--tsBuildInfoFile', `node_modules/.cache/tsc/${name}.tsbuildinfo`];
 const PARTS = {
     root: ['--noEmit', ...cached('tsconfig')],
@@ -45,6 +47,9 @@ const PARTS = {
     site: ['-p', 'apps/site/tsconfig.json', '--noEmit'],
     'site-build': ['-p', 'apps/site/tsconfig.build.json', '--noEmit'],
 };
+
+// The typed keys the root, client and mixed projects read: generated, never committed.
+writeTypes();
 
 const wanted = process.argv.slice(2);
 for (const name of wanted) {

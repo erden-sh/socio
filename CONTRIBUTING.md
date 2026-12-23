@@ -22,7 +22,7 @@ For a feature, describe the workflow you want before proposing an implementation
 - Keep credentials, local databases, generated reports and personal data out of commits.
 - Keep the app free of vendor telemetry, and don't add a control that looks like it connects a service when nothing behind it does.
 
-Text: there is no i18n yet. Sort and format text with the helpers in `packages/shared/src/locale.ts`, which use `en-US` on the server and in every browser so server-rendered pages hydrate without a mismatch, and show times with `<LocalTime>` (`packages/client/src/lib/local-time.tsx`).
+Text: people read it in their language; write it as `t()` keys in `packages/i18n/locales/en-US` (docs/I18N.md). Only en-US is written here; other locales come from the translation app. The typed keys (`packages/i18n/src/resources.gen.ts`) are generated and never committed. Sort and format text with the helpers in `packages/shared/src/locale.ts`, which use `en-US` on the server and in every browser so server-rendered pages hydrate without a mismatch, and show times with `<LocalTime>` (`packages/client/src/lib/local-time.tsx`).
 
 ## Contributor License Agreement
 

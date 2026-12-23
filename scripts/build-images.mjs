@@ -444,6 +444,8 @@ targets['socio-coding'] = () => {
             '.npmrc',
             'tsconfig.json',
             'tsconfig.server.json',
+            // Generates the typed keys (packages/i18n/src/resources.gen.ts), which git ignores.
+            'scripts/i18n-types.mjs',
         ]);
         execFileSync('tar', ['-x', '-C', dir], { input: tar, maxBuffer: 1 << 30 });
         const config = buildConfig('socio-coding', {
