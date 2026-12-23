@@ -1,6 +1,6 @@
 {
     "name": "@socio/mobile",
-    "version": "0.2.15",
+    "version": "0.2.16",
     "private": true,
     "description": "Socio's native app for iOS and Android (Expo, React Native). A skeleton for now.",
     "main": "index.ts",
@@ -48,6 +48,7 @@
         "expo-image": "58.0.18",
         "expo-image-manipulator": "58.0.16",
         "expo-image-picker": "58.0.10",
+        "expo-local-authentication": "58.0.3",
         "expo-localization": "58.0.5",
         "expo-notifications": "58.1.9",
         "expo-paste-input": "0.2.2",

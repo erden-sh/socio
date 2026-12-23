@@ -233,7 +233,20 @@ export function checkedToolCalls(adapter: AnyTextAdapter, onStop: (error: TurnFa
                     typeof args === 'string' && args ? args : (streamed.get(chunk.toolCallId) ?? '') + chunk.delta,
                 );
             }
-            const raw = chunk.type === 'TOOL_CALL_END' ? streamed.get(chunk.toolCallId) : '';
+            // What the library runs: the END's own `args` (the adapter's whole
+            // arguments) win over the streamed ones. The Chat Completions
+            // adapter (TanStack AI 1.x) streams a call's arguments only once
+            // it has both its id and name, so the arguments a provider sends
+            // before them (the first of parallel calls, often) are in the END
+            // alone: reading only the stream, a broken call there went to the
+            // library unrepaired and failed to parse.
+            const ended = chunk.type === 'TOOL_CALL_END' ? (chunk as { args?: unknown }).args : undefined;
+            const raw =
+                chunk.type !== 'TOOL_CALL_END'
+                    ? ''
+                    : typeof ended === 'string' && ended.trim()
+                      ? ended
+                      : streamed.get(chunk.toolCallId);
             // No arguments is a call without any, as the library has it; a call
             // the adapter already failed keeps its own error.
             if (

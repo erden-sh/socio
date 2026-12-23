@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import { AccessibilityInfo } from 'react-native';
 
 import { REPORT_NOTICE_MS, reportNotice } from '../chat/reply-reports';
 import type { ReactionsState } from '../sync/reactions';
+import { announce } from '../ui/announce';
 
 // The quiet line under a reply about its report (CB-382, §3): a report's
 // outcome that has words (`reportNotice`), or what the screen says itself
@@ -24,7 +24,7 @@ export function useReportNotice(
     const [notice, setNotice] = useState<ReportNotice | null>(null);
     const say = (messageId: string, text: string) => {
         setNotice({ messageId, text });
-        AccessibilityInfo.announceForAccessibility(text);
+        announce(text);
     };
     useEffect(() => {
         if (outcome === undefined) {
@@ -35,7 +35,7 @@ export function useReportNotice(
             return;
         }
         setNotice({ messageId: outcome.messageId, text });
-        AccessibilityInfo.announceForAccessibility(text);
+        announce(text);
         onOutcome().catch(() => {});
         // A new outcome is a new object (its `seq`): the same outcome twice shows twice.
     }, [outcome, onOutcome]);

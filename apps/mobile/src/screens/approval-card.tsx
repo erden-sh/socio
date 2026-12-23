@@ -1,7 +1,7 @@
 import { useNavigation } from '@react-navigation/native';
 import type { StaticScreenProps } from '@react-navigation/native';
 import { type ReactNode, useEffect, useState } from 'react';
-import { AccessibilityInfo, Platform, ScrollView, View } from 'react-native';
+import { Platform, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { ApprovalView } from '@socio/shared/approvals';
@@ -43,6 +43,7 @@ import { approvalAction } from '../navigation/tabs';
 import { sayNow } from '../platform/locale';
 import type { ApprovalActions } from '../sync/approval-actions';
 import { Button, GlassSurface, AppSymbol, Text } from '../ui';
+import { announce } from '../ui/announce';
 import { cx } from '../ui/cx';
 
 // The approval card and bar in a chat (src/chat/approval-card.ts says what
@@ -152,7 +153,7 @@ export function useChatApprovals(
                 const text = outcomeNotice(outcome);
                 setNotice(id, text);
                 if (text !== null) {
-                    AccessibilityInfo.announceForAccessibility(sayNow(text));
+                    announce(sayNow(text));
                 }
             },
             () => setNotice(id, outcomeNotice({ kind: 'failed', status: null })),

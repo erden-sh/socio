@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, Alert, Pressable, View } from 'react-native';
+import { Alert, Pressable, View } from 'react-native';
 
 import type { Page } from '@socio/shared/pages/page-library';
 
@@ -31,6 +31,7 @@ import {
 import { spacesQuery } from '../shell/queries';
 import { keepTheirs, type PageConflict, saveMineAsNewPage, takeMine } from '../sync/page-conflicts';
 import { Button, GlassSurface, AppSymbol, Text } from '../ui';
+import { announce } from '../ui/announce';
 import { cx } from '../ui/cx';
 
 import { BottomOverlay } from './action-menu';
@@ -74,7 +75,7 @@ export function PageConflictBanner(props: {
     const heading = banner === null ? undefined : say(banner.heading);
     useEffect(() => {
         if (heading !== undefined) {
-            AccessibilityInfo.announceForAccessibility(heading);
+            announce(heading);
         }
     }, [heading]);
     if (banner === null) {
@@ -353,7 +354,7 @@ function PageToast({
     action?: { label: string; onPress: () => void };
 }) {
     useEffect(() => {
-        AccessibilityInfo.announceForAccessibility(text);
+        announce(text);
         const timer = setTimeout(onHide, TOAST_MS);
         return () => clearTimeout(timer);
     }, [text, onHide]);

@@ -1,6 +1,6 @@
 import { type StaticScreenProps, useNavigation } from '@react-navigation/native';
 import { useEffect, useState } from 'react';
-import { AccessibilityInfo, Pressable, ScrollView, View } from 'react-native';
+import { Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { RoomNotifyLevel } from '@socio/shared/rooms/room-notices';
@@ -23,6 +23,7 @@ import {
     whenRoomFree,
 } from '../shell/room-invites';
 import { Button, AppSymbol, Text } from '../ui';
+import { announce } from '../ui/announce';
 import type { SymbolName } from '../ui/symbols';
 
 import { useOpenLink } from './open-link';
@@ -114,7 +115,7 @@ function RoomMenu({ id }: { id: string }) {
                 const words = roomActionCopy(outcome, 'room');
                 setNotice(words);
                 if (words !== null) {
-                    AccessibilityInfo.announceForAccessibility(say(words));
+                    announce(say(words));
                 }
             })
             .catch(() => {});

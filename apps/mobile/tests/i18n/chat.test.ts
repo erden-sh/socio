@@ -174,7 +174,7 @@ const PLURALS = new Set(['zero', 'one', 'two', 'few', 'many', 'other']);
 const NOV_8 = Date.UTC(2026, 10, 8, 15, 5);
 
 /** Values for any key's variables: names and texts as data, dates and numbers as numbers. */
-const VALUES: Record<string, string | number> = {
+const VALUES: Record<string, string | number | readonly string[]> = {
     socio: 'Mingo',
     status: 'Here with you',
     name: 'report.pdf',
@@ -212,6 +212,8 @@ const VALUES: Record<string, string | number> = {
     when: -3,
     position: 2,
     total: 3,
+    // The app lock's workspaces, a list.
+    names: ['Acme', 'Globex'],
     count: 2,
     number: 12,
     value: 34_436,
@@ -226,7 +228,7 @@ const VALUES: Record<string, string | number> = {
 function lineOf(ns: string, leaf: string): Words {
     const [base = '', ...rest] = leaf.split('_');
     const plural = rest.length > 0 && PLURALS.has(rest.at(-1)!) ? rest.pop() : undefined;
-    const values: Record<string, string | number> = { ...VALUES };
+    const values: Record<string, string | number | readonly string[]> = { ...VALUES };
     if (plural !== undefined) {
         values.count = plural === 'one' ? 1 : 3;
     }

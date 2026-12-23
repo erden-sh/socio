@@ -42,6 +42,7 @@ import {
 } from '../shell/text-prompt';
 import { useColors, useScheme } from '../theme/scheme';
 import { Button, GlassSurface, Text, textMetrics } from '../ui';
+import { announce } from '../ui/announce';
 
 // The menus (CB-421, the owner's 2026-11-18 rule: each platform's own
 // components). Every ⋯ and every long-press is `ActionMenu`, the system's
@@ -516,7 +517,7 @@ function MaterialTextButton(props: { label: string; onPress: () => void; disable
 export function UndoToast(props: { text: string; action?: string; onAction?: () => void; onHide: () => void }) {
     const { text, onHide } = props;
     useEffect(() => {
-        AccessibilityInfo.announceForAccessibility(text);
+        announce(text);
         const timer = setTimeout(onHide, TOAST_MS);
         return () => clearTimeout(timer);
     }, [text, onHide]);
@@ -581,7 +582,7 @@ export function NotSavedNotice(props: {
     const say = useSay();
     const text = say(item.text);
     useEffect(() => {
-        AccessibilityInfo.announceForAccessibility(text);
+        announce(text);
     }, [text]);
     return (
         <GlassSurface
