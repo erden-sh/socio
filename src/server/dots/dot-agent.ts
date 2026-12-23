@@ -190,6 +190,7 @@ async function* noteRunError(stream: AsyncIterable<{ type: string }>, onError: (
         yield chunk;
     }
 }
+
 /**
  * A Dot's agent for one turn. What it calls of other features comes in
  * `services`, built by the composition root over the same store, workspace
@@ -660,6 +661,10 @@ export class DotAgentCore extends AbstractAgent {
                         );
                     }
                     const textOnly = !!this.options.textOnly;
+                    // Tool calls a small model gets slightly wrong, recovered for
+                    // the turn's person when the flag is on for them: inputs sent
+                    // as text, and errors worded for the model.
+                    const recovery = !textOnly && !!this.options.extensions?.flagOn?.('tool-call-recovery', actingUser);
                     // Long chats' notes (CB-137, CB-134), as in force when the turn starts.
                     const context = contextSettings(initialSettings, this.config.context);
                     // How much recalled context the turn's note carries (CB-173): the
@@ -744,7 +749,13 @@ export class DotAgentCore extends AbstractAgent {
                         assertSkillsFit(skillNotes, turnModel.capabilities);
                         return this.services.fitContext(
                             retried(
-                                tracer.adapter(turnModel.adapter({ maxRetries: 0, toolCallExtras })),
+                                tracer.adapter(
+                                    turnModel.adapter({
+                                        maxRetries: 0,
+                                        toolCallExtras,
+                                        ...(recovery ? { looseToolSchemas: true } : {}),
+                                    }),
+                                ),
                                 tracer.retries,
                             ),
                             {
@@ -1017,8 +1028,11 @@ export class DotAgentCore extends AbstractAgent {
                             ),
                     });
                     // A server tool input that fails its schema: traced, and only
-                    // numbers and booleans sent as text repaired, never `null`.
-                    const inputRepair = this.services.turns.toolInputRepair((entry) => tracer.toolInput(entry));
+                    // numbers and booleans sent as text repaired, never `null`;
+                    // with the flag, JSON text too, and the error worded for the model.
+                    const inputRepair = this.services.turns.toolInputRepair((entry) => tracer.toolInput(entry), {
+                        recovery,
+                    });
                     tracer.start({
                         label: model.label,
                         model: model.model,

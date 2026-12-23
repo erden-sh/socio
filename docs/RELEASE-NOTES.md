@@ -31,6 +31,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ### Changed
 
+- **Tool call recovery (early access):** a new `tool-call-recovery` flag, off, for small models on OpenAI-compatible servers. With it on for a person, their socios' Chat Completions tools show optional fields as optional, a tool input sent as JSON text where an array or object belongs is read, and a failed input's error tells the model each field to fix and how
 - **Dataset preparation is logged:** the one-time row-stamp preparation of an existing dataset now writes `Data space:` lines to the server log (start, progress at most once a minute, finish, or why it stopped), by dataset id only (CB-451)
 
 ### Fixed

@@ -71,9 +71,16 @@ export interface InferenceModel {
      * client's own retries (one when unset); a turn sets 0 and retries itself.
      * `toolCallExtras` keeps the provider data on tool calls a Chat
      * Completions model sends back with them (`withToolCallExtras`) beyond
-     * the turn; other kinds ignore it.
+     * the turn; other kinds ignore it. `looseToolSchemas` sends a Chat
+     * Completions model each tool's own schema, its optional fields
+     * optional, instead of the strict form (`withLooseToolSchemas`,
+     * `tool-call-recovery`); other kinds ignore it.
      */
-    adapter: (options?: { maxRetries?: number; toolCallExtras?: ToolCallExtrasStore }) => AnyTextAdapter;
+    adapter: (options?: {
+        maxRetries?: number;
+        toolCallExtras?: ToolCallExtrasStore;
+        looseToolSchemas?: boolean;
+    }) => AnyTextAdapter;
     /** `chat()` model options for a Dot turn (the completion cap, …). */
     modelOptions: Record<string, unknown>;
     /** Present when the model also speaks plain Chat Completions. */
