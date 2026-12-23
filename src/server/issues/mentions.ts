@@ -3,13 +3,9 @@ import { randomUUID } from 'node:crypto';
 import type { DomainEvents } from '@socio/data/events';
 import type { UnitOfWork } from '@socio/data/uow';
 import { issuePath } from '@socio/shared/issues/issue-board';
+import { reconcileMentions, type MentionCandidate as Candidate } from '@socio/shared/issues/issue-mentions';
 import { issueKey, type Issue, type IssueComment, type IssueCommentMention } from '@socio/shared/issues/issue-types';
-import {
-    foldedName,
-    PERSON_MENTIONS_MAX,
-    tokenCounts,
-    type PersonMention,
-} from '@socio/shared/rooms/room-people-mentions';
+import { foldedName, type PersonMention } from '@socio/shared/rooms/room-people-mentions';
 import { reservedOwnerId } from '@socio/shared/rooms/rooms';
 
 import type { ServerNoticeWords } from '../notifications/contract.js';
@@ -21,38 +17,6 @@ import type { IssueStore } from './store.js';
 
 /** How many notices one pass sends. */
 const FLUSH_BATCH = 20;
-
-/** A mention that may be kept: valid on its own, before the text is checked. */
-interface Candidate {
-    userId: string;
-    label: string;
-    /** Picked in this save: it comes first for a name it shares. */
-    picked: boolean;
-    /** When it was mentioned (a stored row's `ord`; after those, a new pick's). */
-    ord: number;
-}
-
-/**
- * Which candidates a comment's text keeps (CB-542), for saving and again
- * for delivery. Every name in `competitors` competes for each `@`, so
- * `@Bob Reyes` is never Bob's. A name several candidates share keeps as
- * many as it has `@`s: picks first, then by when mentioned. What is kept
- * is in the order mentioned, at most `PERSON_MENTIONS_MAX`.
- */
-export function reconcileMentions(body: string, candidates: readonly Candidate[], competitors: readonly string[]) {
-    const counts = tokenCounts(body, [...competitors, ...candidates.map((one) => one.label)]);
-    const byLabel = new Map<string, Candidate[]>();
-    for (const one of candidates) {
-        const key = foldedName(one.label);
-        byLabel.set(key, [...(byLabel.get(key) ?? []), one]);
-    }
-    const kept: Candidate[] = [];
-    for (const [label, group] of byLabel) {
-        const ranked = [...group].sort((a, b) => Number(b.picked) - Number(a.picked) || a.ord - b.ord);
-        kept.push(...ranked.slice(0, counts.get(label) ?? 0));
-    }
-    return kept.sort((a, b) => a.ord - b.ord).slice(0, PERSON_MENTIONS_MAX);
-}
 
 /** What mentions read of the workspace's people. */
 export interface MentionPeople {
@@ -191,11 +155,13 @@ export class CommentMentions implements BoardMentions {
                     const live = row?.removedAt === null ? row : undefined;
                     const pick = picks.get(userId);
                     // A pick is held to the person's name now; a stored
-                    // mention, to the name it was written with. A pick that
-                    // fails leaves a stored one that holds as it was.
+                    // mention, to the name it was written with.
+                    // A stored one stays a candidate beside its pick: it stands
+                    // if the text doesn't keep the pick.
                     if (pick && sameName(pick.label, this.people.name(userId))) {
                         candidates.push({ userId, label: tidy(pick.label), picked: true, ord: live?.ord ?? next++ });
-                    } else if (live) {
+                    }
+                    if (live) {
                         candidates.push({ userId, label: live.label, picked: false, ord: live.ord });
                     }
                 }

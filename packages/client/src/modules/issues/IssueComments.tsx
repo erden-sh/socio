@@ -3,6 +3,7 @@ import { toast } from 'sonner';
 
 import { useTranslation } from '@socio/i18n/react';
 import { canDeleteAttachment, canDeleteComment, canEditComment } from '@socio/shared/issues/issue-board';
+import { reconcileMentions } from '@socio/shared/issues/issue-mentions';
 import type {
     IssueArea,
     IssueAttachment,
@@ -94,7 +95,7 @@ function useCommentMentions(
     text: string,
     setText: (text: string) => void,
     people: readonly MentionablePerson[],
-    /** An edited comment's own mentions, which count toward the limit while their text stays. */
+    /** An edited comment's own mentions, which count toward the limit while the text keeps them. */
     stored: readonly PersonMention[] = [],
 ) {
     const { t } = useTranslation(['issues.detail']);
@@ -118,11 +119,47 @@ function useCommentMentions(
         },
         limit: {
             max: PERSON_MENTIONS_MAX,
-            stored,
+            kept: (body, picks) => commentMentions(body, picks, stored, people),
             text: t('issues.detail:comments.mentions.limit', { count: PERSON_MENTIONS_MAX }),
         },
     });
     return { box, ...mentions };
+}
+
+/**
+ * What a comment's text keeps of its stored mentions and this edit's
+ * picks, by the server's rules (`reconcileMentions`): how many people it
+ * names, and the picks to send, within the limit.
+ */
+function commentMentions(
+    body: string,
+    picks: readonly PersonMention[],
+    stored: readonly PersonMention[],
+    people: readonly MentionablePerson[],
+) {
+    const rank = new Map(stored.map((mention, index) => [mention.userId, index]));
+    const candidates = [
+        ...stored.map((mention, index) => ({ ...mention, picked: false, ord: index })),
+        ...picks.map((mention, index) => ({
+            userId: mention.userId,
+            label: mention.label,
+            picked: true,
+            ord: rank.get(mention.userId) ?? stored.length + index,
+        })),
+    ];
+    const all = reconcileMentions(
+        body,
+        candidates,
+        people.map((person) => person.name),
+        Number.POSITIVE_INFINITY,
+    );
+    return {
+        count: all.length,
+        send: all
+            .slice(0, PERSON_MENTIONS_MAX)
+            .filter((one) => one.picked)
+            .map(({ userId, label }) => ({ userId, label })),
+    };
 }
 
 /**

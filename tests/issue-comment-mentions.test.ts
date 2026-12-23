@@ -455,3 +455,20 @@ it('ignores a deactivated member’s longer name when saving and when delivering
     await f.deliver();
     expect(f.told()).toEqual(['bob']);
 });
+
+// ── Sol's third review (PR #417) ──────────────────────────────────────────
+
+it('keeps a stored mention when the text doesn’t keep a renamed pick for them', async () => {
+    const f = await fixture();
+    const created = await json<IssueComment>(
+        f.alice(`/issues/${f.issue.number}/comments`, 'POST', { body: 'Hi @Bob', mentions: [bob] }),
+    );
+    f.workspace.recordUser({ id: 'bob', name: 'Robert', role: 'member' });
+    const edited = await json<IssueComment>(
+        f.alice(`/issues/${f.issue.number}/comments/${created.id}`, 'PATCH', {
+            body: 'Hi @Bob',
+            mentions: [{ userId: 'bob', label: 'Robert' }],
+        }),
+    );
+    expect(edited.mentions).toEqual([bob]);
+});

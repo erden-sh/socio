@@ -463,3 +463,68 @@ it('counts a stored member picked again once toward the limit', async () => {
         ),
     ).toEqual(['m0', 'zed']);
 });
+
+// ── Sol's third review (PR #417) ──────────────────────────────────────────
+
+it('chips a mention beside Markdown escapes and character references', () => {
+    for (const text of [
+        'Thanks &amp; @Bob!',
+        'Thanks \\* @Bob!',
+        '@Bob &amp; thanks',
+        '@Bob\\!',
+        '> quoted\n> and @Bob',
+    ]) {
+        act(() =>
+            root.render(
+                <IssueMarkdown
+                    key={text}
+                    text={text}
+                    mentions={[{ userId: 'bob', label: 'Bob' }]}
+                    names={{ bob: 'Robert' }}
+                />,
+            ),
+        );
+        expect(chipIds(), text).toEqual(['bob']);
+        expect(document.body.textContent, text).not.toContain('@Bob');
+    }
+    expect(document.body.textContent).toContain('and Robert');
+});
+
+it('replaces a same-name stored mention with a pick without counting both toward the limit', async () => {
+    const stored = [
+        { userId: 'bob-a', label: 'Bob' },
+        ...Array.from({ length: 19 }, (_, i) => ({ userId: `m${i}`, label: `Member ${String.fromCharCode(65 + i)}` })),
+    ];
+    const many = [...stored.map((one) => ({ userId: one.userId, name: one.label })), { userId: 'bob-b', name: 'Bob' }];
+    detail = detailWith([{ body: stored.map((one) => `@${one.label}`).join(' '), mentions: stored }]);
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+        const url = new URL(input, 'http://app.test');
+        const method = init?.method ?? 'GET';
+        const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+        calls.push({ method, path: url.pathname, body });
+        const answer =
+            url.pathname === '/api/issues/people'
+                ? { people: many }
+                : method === 'GET'
+                  ? detail
+                  : { id: 'c0', ...body };
+        return new Response(JSON.stringify(answer), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    });
+    render();
+    await until(() => !!$('[data-slot="issue-comment"] button'), 'the comment');
+    await until(() => calls.some((call) => call.path === '/api/issues/people'), 'the members');
+    act(() => [...document.querySelectorAll('button')].find((b) => b.textContent === 'Edit')!.click());
+    const box = $<HTMLTextAreaElement>('textarea[aria-label="Edit comment"]')!;
+    act(() => box.focus());
+    // Bob A's `@Bob` taken out, and the other Bob picked in its place.
+    type(box, `${box.value.replace('@Bob ', '')} @Bo`);
+    await until(() => options().length === 2, 'both Bobs');
+    key(box, 'ArrowDown');
+    key(box, 'Enter');
+    await until(() => box.value.endsWith('@Bob '), 'Bob B picked');
+    act(() => box.closest('form')!.requestSubmit());
+    await until(() => calls.some((call) => call.method === 'PATCH'), 'the save');
+    expect(
+        (calls.find((call) => call.method === 'PATCH')!.body as { mentions: { userId: string }[] }).mentions,
+    ).toEqual([{ userId: 'bob-b', label: 'Bob' }]);
+});

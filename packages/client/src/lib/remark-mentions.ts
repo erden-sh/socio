@@ -55,13 +55,110 @@ interface Spot {
     to: number;
 }
 
-/** Whether `at` can split this text node: it is written as it reads (no escapes or entities). */
+/** ASCII punctuation, which a backslash escapes in Markdown. */
+const PUNCTUATION = /[!-/:-@[-`{-~]/;
+/** A character reference (`&amp;`, `&#38;`, `&#x26;`). */
+const REFERENCE = /^&(?:#\d{1,7}|#[xX][\da-fA-F]{1,6}|[A-Za-z][A-Za-z\d]{1,31});/;
+
+/** Whether `S[i]` follows only indentation or quote markers since a line break. */
+function atLineStart(S: string, i: number) {
+    let k = i - 1;
+    while (k >= 0 && (S[k] === ' ' || S[k] === '\t' || S[k] === '>')) {
+        k--;
+    }
+    return k >= 0 && S[k] === '\n';
+}
+
+/**
+ * For each offset into a text node's source, the offset into its text
+ * (-1 inside an escape or a character reference), or undefined if the two
+ * can't be lined up. The source differs from the text by backslash
+ * escapes, character references, and indentation or quote markers on
+ * continued lines.
+ */
+function align(S: string, V: string): Int32Array | undefined {
+    const map = new Int32Array(S.length + 1).fill(-1);
+    const failed = new Set<number>();
+    const go = (i: number, j: number): boolean => {
+        for (;;) {
+            map[i] = j;
+            if (i === S.length) {
+                return j === V.length;
+            }
+            const c = S[i]!;
+            if (c === '\\' && i + 1 < S.length && PUNCTUATION.test(S[i + 1]!) && V[j] === S[i + 1]) {
+                map[i + 1] = -1;
+                i += 2;
+                j += 1;
+                continue;
+            }
+            if (c === '&') {
+                const reference = REFERENCE.exec(S.slice(i, i + 40));
+                if (reference) {
+                    const key = i * (V.length + 1) + j;
+                    if (failed.has(key)) {
+                        return false;
+                    }
+                    // A reference reads as one or two characters, or as itself if it names none.
+                    for (const width of [1, 2]) {
+                        if (j + width <= V.length && go(i + reference[0].length, j + width)) {
+                            map.fill(-1, i + 1, i + reference[0].length);
+                            map[i] = j;
+                            return true;
+                        }
+                    }
+                    if (V[j] === '&' && go(i + 1, j + 1)) {
+                        map[i] = j;
+                        return true;
+                    }
+                    failed.add(key);
+                    return false;
+                }
+            }
+            if (j < V.length && c === V[j]) {
+                i++;
+                j++;
+                continue;
+            }
+            const space = c === ' ' || c === '\t';
+            if (
+                ((space || c === '>') && atLineStart(S, i)) ||
+                (space && /^[ \t]*\r?\n/.test(S.slice(i, i + 80))) ||
+                c === '\r'
+            ) {
+                i++;
+                continue;
+            }
+            return false;
+        }
+    };
+    return go(0, 0) ? map : undefined;
+}
+
+const alignments = new WeakMap<MdNode, Int32Array | null>();
+
+/** Where source offset `at` falls in a text node's text, if it falls between characters. */
+function textOffset(source: string, node: MdNode, at: number) {
+    const start = startOf(node)!;
+    if (at === start) {
+        return 0;
+    }
+    if (node.type !== 'text' || node.value === undefined) {
+        return at === endOf(node) ? 0 : undefined;
+    }
+    if (at === endOf(node)) {
+        return node.value.length;
+    }
+    if (!alignments.has(node)) {
+        alignments.set(node, align(source.slice(start, endOf(node)), node.value) ?? null);
+    }
+    const offset = alignments.get(node)?.[at - start];
+    return offset === undefined || offset < 0 ? undefined : offset;
+}
+
+/** Whether `at` can split this node: at its edges, or between two characters of its text. */
 function splits(source: string, node: MdNode, at: number) {
-    return (
-        at === startOf(node) ||
-        at === endOf(node) ||
-        (node.type === 'text' && source.slice(startOf(node), endOf(node)) === node.value)
-    );
+    return textOffset(source, node, at) !== undefined;
 }
 
 /**
@@ -153,7 +250,7 @@ export const remarkMentions =
                 // Placed, so an earlier mention in the same text still finds it.
                 parts.push({
                     type: 'text',
-                    value: head.value!.slice(0, mark.from - startOf(head)!),
+                    value: head.value!.slice(0, textOffset(source, head, mark.from)),
                     position: { start: { offset: startOf(head) }, end: { offset: mark.from } },
                 });
             }
@@ -166,7 +263,7 @@ export const remarkMentions =
             if (mark.to < endOf(tail)!) {
                 parts.push({
                     type: 'text',
-                    value: tail.value!.slice(mark.to - startOf(tail)!),
+                    value: tail.value!.slice(textOffset(source, tail, mark.to)),
                     position: { start: { offset: mark.to }, end: { offset: endOf(tail) } },
                 });
             }
