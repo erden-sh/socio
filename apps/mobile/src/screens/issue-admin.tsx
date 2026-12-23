@@ -4,6 +4,7 @@ import { Pressable, View } from 'react-native';
 import { issuePath } from '@socio/shared/issues/issue-board';
 import type { IssueLabel } from '@socio/shared/issues/issue-types';
 
+import { useSay } from '../i18n/use-t';
 import { useIssueAssignees, useWorkspaceScope } from '../live';
 import { randomId } from '../platform/crypto';
 import type { ComponentLabels } from '../shell/issue-components';
@@ -33,8 +34,8 @@ import { type RouteSheetContent, useRouteSheet } from './route-sheet';
 // picker as File an issue, each tap one folded edit); the resolution is edited in place,
 // under the rows, so the screen lifts it over the keyboard. Every change goes
 // through `editIssue`, so it works offline and folds into a queued edit;
-// the server decides (a 403 shows in place as "Couldn't save"). Proposals,
-// links and delete open the web for now.
+// the server decides (a 403 shows in place as "Couldn't save"). Linking issues
+// opens the web for now; the proposal and delete are the screen's (issue-admin-flow.tsx).
 
 export function AdminFields(props: {
     admin: AdminView;
@@ -48,6 +49,7 @@ export function AdminFields(props: {
     const { admin, issueKey: key, number, users } = props;
     const { outbox } = useWorkspaceScope();
     const openLink = useOpenLink();
+    const say = useSay();
     const [open, setOpen] = useState<Exclude<AdminFieldName, 'resolution'> | null>(null);
     // The picker's set while it shows: each tap edits from it, never from a screen drawn before the last.
     const [components, setComponents] = useState<string[] | null>(null);
@@ -108,13 +110,13 @@ export function AdminFields(props: {
                     <Pressable
                         testID="issue-admin-web"
                         accessibilityRole="link"
-                        accessibilityLabel={ADMIN_ON_WEB}
+                        accessibilityLabel={say(ADMIN_ON_WEB)}
                         accessibilityHint={OPENS_IN_BROWSER}
                         onPress={() => openLink(issuePath(number), { web: true })}
                         className="min-h-11 flex-row items-center gap-3 p-3 active:bg-accent"
                     >
                         <View className="min-w-0 flex-1">
-                            <Text>{ADMIN_ON_WEB}</Text>
+                            <Text>{say(ADMIN_ON_WEB)}</Text>
                             <Text variant="footnote" tone="muted">
                                 {OPENS_IN_BROWSER}
                             </Text>

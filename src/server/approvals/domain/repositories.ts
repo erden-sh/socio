@@ -1,3 +1,4 @@
+import type { ApprovalWords } from '@socio/shared/approval-words';
 import type {
     ApprovalAuditEntry,
     ApprovalAutoView,
@@ -55,6 +56,11 @@ export interface ApprovalRequest {
     consumedAt: number | null;
     /** When its person opened its full details. */
     openedAt: number | null;
+    /**
+     * The summary and details as words, when the capability gave them and
+     * this build reads them; else undefined (the text is shown).
+     */
+    words?: ApprovalWords;
 }
 
 export type NewApprovalRequest = Pick<
@@ -71,7 +77,7 @@ export type NewApprovalRequest = Pick<
     | 'createdAt'
     | 'expiresAt'
 > &
-    Partial<Pick<ApprovalRequest, 'cycleId' | 'digest' | 'bindingId'>>;
+    Partial<Pick<ApprovalRequest, 'cycleId' | 'digest' | 'bindingId' | 'words'>>;
 
 /** Which of a person's requests a list shows. */
 export interface ApprovalRequestFilter {

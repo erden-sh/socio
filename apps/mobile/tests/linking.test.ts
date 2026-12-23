@@ -38,6 +38,7 @@ const SPACES_PAGES = {
     Space: { path: 'spaces/:spaceId' },
     SpaceMemory: { path: 'spaces/:spaceId/memory' },
     SpaceRadar: { path: 'spaces/:spaceId/radar' },
+    SpaceSettings: { path: 'spaces/:spaceId/settings' },
     Page: { path: 'spaces/:spaceId/pages/:pageId' },
     // CB-469: a dataset, at the web's path, pushed from its Space's tree or the Private group.
     Dataset: { path: 'data/datasets/:datasetId' },
@@ -294,7 +295,12 @@ describe('the route table as React Navigation reads it', () => {
         expect(leaf(state)).toEqual({ name: 'Space', params: { spaceId: 'ops' }, path: '/spaces/ops' });
     });
 
-    it("opens a Space's memory and radar at the web's paths for them", () => {
+    it("opens a Space's memory, radar and settings at the web's paths for them", () => {
+        expect(leaf(getStateFromPath('/spaces/ops/settings', pathConfig))).toEqual({
+            name: 'SpaceSettings',
+            params: { spaceId: 'ops' },
+            path: '/spaces/ops/settings',
+        });
         expect(leaf(getStateFromPath('/spaces/ops/memory', pathConfig))).toEqual({
             name: 'SpaceMemory',
             params: { spaceId: 'ops' },

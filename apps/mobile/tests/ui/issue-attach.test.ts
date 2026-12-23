@@ -41,7 +41,7 @@ describe('the issue’s Attachments section', () => {
         expect(words.section.attachments).toBe('Attachments');
         expect(words.attach).toBe(ATTACH_TO_ISSUE);
         expect(words['no-files']).toMatch(/^None yet\. /);
-        expect(body(issue, 'function Detail')).toContain('<IssueAttachments key={section}');
+        expect(body(issue, 'function Detail')).toMatch(/<IssueAttachments\s+key=\{section\}/);
         expect(section).toContain('<SectionTitle>Attachments</SectionTitle>');
         expect(section).toContain('testID="issue-attach"');
         expect(section).toContain('accessibilityLabel={ATTACH_TO_ISSUE}');

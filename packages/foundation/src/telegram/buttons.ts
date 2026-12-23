@@ -69,12 +69,15 @@ const button = (text: string, action: TelegramButton): CallbackButton => ({
     callback_data: buttonData(action),
 });
 
-/** Approve and Deny, under an approval request's notice. */
-export const approvalButtons = (id: string): CallbackKeyboard => ({
+/** Approve and Deny, under an approval request's notice; `labels` in the reader's words. */
+export const approvalButtons = (
+    id: string,
+    labels: { approve: string; deny: string } = { approve: 'Approve', deny: 'Deny' },
+): CallbackKeyboard => ({
     inline_keyboard: [
         [
-            button('Approve', { kind: 'approval', approve: true, id }),
-            button('Deny', { kind: 'approval', approve: false, id }),
+            button(labels.approve, { kind: 'approval', approve: true, id }),
+            button(labels.deny, { kind: 'approval', approve: false, id }),
         ],
     ],
 });

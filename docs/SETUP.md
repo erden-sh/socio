@@ -176,6 +176,7 @@ Every variable the server reads is one of four kinds:
 | `ROOM_CYCLE_TOKENS`, `ROOM_MESSAGES_PER_MINUTE`, `ROOM_CYCLE_SPEND_USD` and `ROOM_HANDOFFS_PER_CYCLE` (socio handoffs in rooms)     | Settings → General → Work per message                                          |
 | `LITESTREAM_LAG_WARN_MINUTES`, `LITESTREAM_LAG_CRITICAL_MINUTES`, `LITESTREAM_WAL_WARN_MB`, `LITESTREAM_WAL_CRITICAL_MB`            | Settings → General → Continuous copy alerts                                    |
 | `PLUGIN_BACKUP_MAX_GB`                                                                                                              | Settings → General → Extension backups                                         |
+| `COMPUTER_START_FAILURES_ALERT`                                                                                                     | Settings → General → Computers                                                 |
 | `CONTEXT_SUMMARY_MODEL`, `CONTEXT_SELECTION`                                                                                        | Settings → General → Long chats                                                |
 | `OPS_TIME_ZONE`                                                                                                                     | Operations → Settings → Reporting time zone                                    |
 | `OPS_SESSION_GAP_MINUTES`                                                                                                           | Operations → Settings → Sessions                                               |

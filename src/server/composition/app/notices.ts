@@ -31,11 +31,22 @@ export interface AdminNoticesShape {
     deliverToAdmins?(notice: PlatformNotice): Promise<NoticeDelivery>;
 }
 
-/** How a notice went: the people it reached, and those it couldn't. */
+/**
+ * How a notice went: `sent`, the people it was handed to; `failed`, those
+ * it couldn't be; `reached`, those it actually reached (CB-644): shown in
+ * the app they were using, or sent by one of their channels. A notice
+ * handed to an away admin whose every channel failed, or who has none, is
+ * sent but not reached.
+ */
 export interface NoticeDelivery {
     sent: number;
     failed: number;
+    reached: number;
 }
+
+/** Whether `notifyFromApp`'s reports say the notice reached the person. */
+const reachedBy = (reports: unknown) =>
+    Array.isArray(reports) && reports.some((report: { sent?: unknown }) => Number(report?.sent) > 0);
 
 /** The admins' and operators' notices (`composition/app/notices.ts`). */
 export class AdminNotices extends Context.Service<AdminNotices, AdminNoticesShape>()(
@@ -52,12 +63,17 @@ export function adminNotices(sources: {
         picked: (user: Parameters<typeof isAdmin>[0]) => boolean,
         notice: PlatformNotice,
     ): Promise<NoticeDelivery> => {
-        const delivery = { sent: 0, failed: 0 };
+        const delivery = { sent: 0, failed: 0, reached: 0 };
         const deactivated = workspace.deactivatedUsers();
         for (const user of workspace.users()) {
             if (picked(user) && !deactivated.has(user.id)) {
                 await notifications.notifyFromApp({ userId: user.id, ...notice }).then(
-                    () => void delivery.sent++,
+                    (reports) => {
+                        delivery.sent++;
+                        if (reachedBy(reports)) {
+                            delivery.reached++;
+                        }
+                    },
                     () => void delivery.failed++,
                 );
             }

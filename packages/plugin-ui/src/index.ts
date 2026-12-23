@@ -24,6 +24,7 @@ export { MiniMonth, markedDayKeys } from './MiniMonth';
 export { MonthGrid } from './MonthGrid';
 export { PluginPage } from './PluginPage';
 export { PreviewCard } from './PreviewCard';
+export { PLUGIN_UI_NAMESPACE, usePluginUiText } from './text';
 export { WeekGrid } from './WeekGrid';
 export type { DropHint } from './WeekGrid';
 export {

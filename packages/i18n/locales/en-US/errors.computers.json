@@ -25,5 +25,7 @@
     "principal_required": "A signed-in execution principal is required.",
     "conflict_control": "Computer service returned HTTP 409: a person has control of this computer. Wait for them to hand it back; do not bypass takeover.",
     "conflict_snapshot": "Computer service returned HTTP 409: the page changed or the computer restarted. Take a new computer_snapshot, then retry with its refs.",
-    "conflict_state": "Computer service returned HTTP 409: the computer refused this action in its current state. Take a computer_snapshot and try again."
+    "conflict_state": "Computer service returned HTTP 409: the computer refused this action in its current state. Take a computer_snapshot and try again.",
+    "image_missing": "This computer can’t start: its image isn’t on the server. An admin needs to fix the computer image.",
+    "service_not_available": "The computer service isn’t available right now."
 }

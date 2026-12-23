@@ -29,6 +29,7 @@ import { Conversations, People, Socios } from '../workspace/contract.js';
 
 import { LegacyConfig, LegacyModuleContext, LegacyWorkspace } from './base.js';
 import { LegacyCycles } from './cycles.js';
+import { serverText } from './i18n.js';
 import { type PlatformPorts, Ports } from './ports.js';
 
 /**
@@ -127,9 +128,12 @@ export const approvalsLayers = {
     notices: Layer.unwrap(
         Effect.gen(function* () {
             const ports = yield* Ports;
-            return ApprovalNoticesLive({ telegram: () => ports.telegram.peek() }).pipe(
-                Layer.provide(ApprovalsLinksLive),
-            );
+            const workspace = yield* LegacyWorkspace;
+            return ApprovalNoticesLive({
+                telegram: () => ports.telegram.peek(),
+                // Each notice in its person's language.
+                text: serverText((userId) => workspace.preferences(userId).locale),
+            }).pipe(Layer.provide(ApprovalsLinksLive));
         }),
     ),
     continuations: Layer.unwrap(

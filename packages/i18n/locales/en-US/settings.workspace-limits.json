@@ -39,6 +39,10 @@
         "plugin-backups": {
             "title": "Extension backups",
             "intro": "Extensions that keep data on their own storage are backed up with every scheduled backup. Changes apply to the next snapshot."
+        },
+        "computers": {
+            "title": "Computers",
+            "intro": "Each socio’s own computer. Changes apply to the next failed start."
         }
     },
     "limits": {
@@ -236,6 +240,11 @@
             "label": "Largest snapshot per extension",
             "unit": "GiB",
             "help": "The most one extension’s backup may hold: the data on its own storage. An extension over it isn’t backed up, and admins are told. Raise it for an extension that keeps more."
+        },
+        "computerStartFailuresAlert": {
+            "label": "Failed starts before admins hear",
+            "unit": "starts",
+            "help": "When one socio’s computer fails to start this many times in a row, on a schedule or by hand, every admin gets one notice with the cause. They hear again only after it has started once."
         }
     },
     "saved": "{{title}} saved",

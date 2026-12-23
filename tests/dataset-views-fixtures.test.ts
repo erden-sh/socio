@@ -2,6 +2,7 @@
 // test the web client and Socio Mobile both run: see
 // packages/shared/src/dataset-views/fixtures/types.ts.
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 
 import {
     rowChanges,
@@ -168,6 +169,51 @@ describe.each(VIEW_FIXTURES.map((f) => [f.name, f] as const))('view fixture %s',
         expect(Math.max(...older)).toBeLessThanOrEqual(Math.min(...current, token.value));
         for (const row of sync.lookup.rows) {
             expect(row.stamp).toBe(sync.index.entries.find((e) => e.key === row.key)?.stamp);
+        }
+    });
+});
+
+describe('a view’s createdVia', () => {
+    const fixture = VIEW_FIXTURES[0]!;
+    const via = { kind: 'agent' as const, id: 'grant-1' };
+    const withVia = {
+        list: { ...fixture.list, views: fixture.list.views.map((v) => ({ ...v, createdVia: via })) },
+        definition: { ...fixture.definition, createdVia: via },
+    };
+    // The view contract as a client built before `createdVia` parses it.
+    const olderSummary = z.looseObject({
+        id: z.string(),
+        name: z.string(),
+        layout: z.string(),
+        visibility: z.string(),
+        version: z.number(),
+        hasDraft: z.boolean(),
+    });
+    const olderList = z.looseObject({ schema: z.number(), views: z.array(olderSummary) });
+    const olderDefinition = z.looseObject({ schema: z.number(), view: z.looseObject({ id: z.string() }) });
+
+    it('parses on an older client, which keeps it as an unknown key', () => {
+        const list = olderList.parse(json(withVia.list));
+        expect(list.views[0]).toMatchObject({ id: fixture.list.views[0]!.id, createdVia: via });
+        expect(olderDefinition.parse(json(withVia.definition))).toMatchObject({ createdVia: via });
+    });
+
+    it('parses unchanged on this client, and is absent from an older server’s answers', () => {
+        expect(viewListResponse.parse(json(withVia.list))).toEqual(withVia.list);
+        expect(viewDefinitionResponse.parse(json(withVia.definition))).toEqual(withVia.definition);
+        expect(viewListResponse.parse(json(fixture.list)).views[0]).not.toHaveProperty('createdVia');
+        expect(viewDefinitionResponse.parse(json(fixture.definition))).not.toHaveProperty('createdVia');
+    });
+
+    it('reads one of a later kind, a null or another shape as absent, never refusing the answer', () => {
+        for (const odd of [{ kind: 'plugin', id: 'p1' }, null, 'agent:grant-1', { kind: 'agent' }]) {
+            const list = viewListResponse.parse(
+                json({ ...fixture.list, views: fixture.list.views.map((v) => ({ ...v, createdVia: odd })) }),
+            );
+            expect(list.views[0]!.createdVia).toBeUndefined();
+            expect(viewDefinitionResponse.parse(json({ ...fixture.definition, createdVia: odd })).createdVia).toBe(
+                undefined,
+            );
         }
     });
 });

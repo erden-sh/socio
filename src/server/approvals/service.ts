@@ -355,6 +355,7 @@ export class ApprovalService implements ApprovalsShape {
                         ...(roomLine ? [roomLine] : []),
                     ],
                     payload: input.payload,
+                    ...(input.words ? { words: input.words } : {}),
                     threadId: input.threadId ?? null,
                     runId,
                     cycleId,
@@ -769,6 +770,7 @@ export class ApprovalService implements ApprovalsShape {
                 userId: row.userId,
                 dotId: row.dotId,
                 summary: row.summary,
+                words: row.words ?? null,
                 threadId: row.threadId,
             };
             this.uow.afterCommit(() => {
@@ -1229,6 +1231,7 @@ export class ApprovalService implements ApprovalsShape {
             capabilityLabel: this.handlers.get(row.capability)?.label ?? row.capability,
             summary: row.summary,
             details: row.details,
+            words: row.words ?? null,
             threadId: row.threadId,
             status: row.status,
             decidedVia: row.decidedVia ?? null,

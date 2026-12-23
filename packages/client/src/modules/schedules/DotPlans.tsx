@@ -9,7 +9,7 @@ import { useInlinedOrOnDemand } from '../../i18n/on-demand';
 import { LocalTime } from '../../lib/local-time';
 import { DotPanel, DotPanelItem, DotPanelAction, useDotPanelData } from '../../shell/DotPanel';
 
-import { useScheduleWords } from './schedule-words';
+import { useCadenceNotation, useScheduleWords } from './schedule-words';
 
 /** "Mon, Oct 19, 09:00", in the reader's words once hydrated. */
 const nextRunFormat = dateTimeFormat({
@@ -34,13 +34,15 @@ const goalOrder: Record<GoalStatus, number> = {
  * with status and the latest progress note, and its schedules that will
  * run again, soonest first. A goal's own schedule is the goal's, not
  * listed twice. Only theirs (`/api/schedules` is). Its words load on
- * demand (schedules.plans, schedules), with its data: nothing until both.
+ * demand (schedules.plans, schedules, schedules.cadence), with its data:
+ * nothing until both.
  */
 export function DotPlans({ dot }: { dot: Dot }) {
     const { data, failed } = useDotPanelData<SchedulesState>('/schedules', 'schedules');
-    const worded = useInlinedOrOnDemand(['schedules.plans', 'schedules']);
+    const worded = useInlinedOrOnDemand(['schedules.plans', 'schedules', 'schedules.cadence']);
     const { t } = useTranslation(['schedules.plans']);
     const words = useScheduleWords();
+    const notation = useCadenceNotation();
     const loading = !data && !failed;
     const goals = (data?.goals ?? [])
         .filter((goal) => goal.dotId === dot.id && goal.status !== 'cancelled')
@@ -120,7 +122,7 @@ export function DotPlans({ dot }: { dot: Dot }) {
                                 <LocalTime value={item.nextRunAt} format={nextRun} />
                             ) : undefined
                         }
-                        detail={item.cadence ?? undefined}
+                        detail={notation(item) ?? undefined}
                     />
                 ))}
             </DotPanel>

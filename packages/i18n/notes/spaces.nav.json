@@ -18,5 +18,7 @@
     "tree.collapse": "Screen-reader label of the small arrow button that closes a group in the sidebar. {{name}} is the Space’s name (a name, not to translate) or “Private”.",
     "private.name": "Name of the sidebar group, at the top of the Spaces, holding the person’s own datasets that belong to no Space. Only that person sees it.",
     "private.empty": "Short note in the open Private group of the sidebar when the person has no datasets of their own outside a Space.",
-    "private.error": "Short note in the Private group of the sidebar when the list of the person’s datasets can’t be loaded."
+    "private.error": "Short note in the Private group of the sidebar when the list of the person’s datasets can’t be loaded.",
+    "fresh.edited": "Short line by a page found by search (a Space's library and the command palette): how long ago it was last edited. {{when}} is written by the browser's language settings, such as \"today\", \"yesterday\", \"3 days ago\", \"2 weeks ago\", \"5 months ago\" or \"1 year ago\"; keep it where the sentence needs it.",
+    "fresh.used": "Short line by a page found by search (a Space's library and the command palette): roughly when someone last opened it from a search or a socio read it, never who. {{when}} is written by the browser's language settings, such as \"today\", \"this week\", \"this month\" or, in the _months form, \"2 months ago\"; keep it where the sentence needs it."
 }
