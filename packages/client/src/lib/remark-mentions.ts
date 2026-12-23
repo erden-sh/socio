@@ -115,17 +115,32 @@ function align(S: string, V: string): Int32Array | undefined {
                     return false;
                 }
             }
+            // Indentation and quote markers on a continued line aren't text;
+            // one that could also be the text's own character is tried both ways.
+            if ((c === ' ' || c === '\t' || c === '>') && atLineStart(S, i)) {
+                if (j < V.length && c === V[j]) {
+                    const key = -(i * (V.length + 1) + j) - 1;
+                    if (failed.has(key)) {
+                        return false;
+                    }
+                    if (go(i + 1, j) || go(i + 1, j + 1)) {
+                        map[i] = j;
+                        return true;
+                    }
+                    failed.add(key);
+                    return false;
+                }
+                i++;
+                continue;
+            }
             if (j < V.length && c === V[j]) {
                 i++;
                 j++;
                 continue;
             }
             const space = c === ' ' || c === '\t';
-            if (
-                ((space || c === '>') && atLineStart(S, i)) ||
-                (space && /^[ \t]*\r?\n/.test(S.slice(i, i + 80))) ||
-                c === '\r'
-            ) {
+            // Spaces before a line break aren't text either.
+            if ((space && /^[ \t]*\r?\n/.test(S.slice(i, i + 80))) || c === '\r') {
                 i++;
                 continue;
             }

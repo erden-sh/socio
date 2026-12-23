@@ -528,3 +528,17 @@ it('replaces a same-name stored mention with a pick without counting both toward
         (calls.find((call) => call.method === 'PATCH')!.body as { mentions: { userId: string }[] }).mentions,
     ).toEqual([{ userId: 'bob-b', label: 'Bob' }]);
 });
+
+it('chips a mention in a quote whose continued line has an escape', () => {
+    act(() =>
+        root.render(
+            <IssueMarkdown
+                text={'> quoted\n> \\> @Bob\n>   and \\* @Bob'}
+                mentions={[{ userId: 'bob', label: 'Bob' }]}
+                names={{ bob: 'Robert' }}
+            />,
+        ),
+    );
+    expect(chipIds()).toEqual(['bob', 'bob']);
+    expect(document.body.textContent).toContain('> Robert');
+});

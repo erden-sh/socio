@@ -472,3 +472,33 @@ it('keeps a stored mention when the text doesn’t keep a renamed pick for them'
     );
     expect(edited.mentions).toEqual([bob]);
 });
+
+it('lets each displaced pick fall back to its stored mention until none is lost', async () => {
+    const f = await fixture();
+    f.workspace.recordUser({ id: 'bob', name: 'Bob Reyes', role: 'member' });
+    const created = await json<IssueComment>(
+        f.alice(`/issues/${f.issue.number}/comments`, 'POST', {
+            body: '@Bob Reyes @Carol Lima',
+            mentions: [
+                { userId: 'bob', label: 'Bob Reyes' },
+                { userId: 'carol', label: 'Carol Lima' },
+            ],
+        }),
+    );
+    expect(created.mentions).toHaveLength(2);
+    f.workspace.recordUser({ id: 'bob', name: 'Alice New', role: 'member' });
+    f.workspace.recordUser({ id: 'carol', name: 'Bob', role: 'member' });
+    const edited = await json<IssueComment>(
+        f.alice(`/issues/${f.issue.number}/comments/${created.id}`, 'PATCH', {
+            body: '@Bob Reyes @Carol Lima',
+            mentions: [
+                { userId: 'bob', label: 'Alice New' },
+                { userId: 'carol', label: 'Bob' },
+            ],
+        }),
+    );
+    expect(edited.mentions).toEqual([
+        { userId: 'bob', label: 'Bob Reyes' },
+        { userId: 'carol', label: 'Carol Lima' },
+    ]);
+});

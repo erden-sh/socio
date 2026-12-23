@@ -41,7 +41,7 @@ function allocate(body: string, chosen: readonly MentionCandidate[], competitors
  * - A person may have two candidates, a pick and their stored mention:
  *   the pick is tried first, and the stored one stands if the text does
  *   not keep the pick (a renamed person picked as `@Robert` while the
- *   text still says `@Bob`).
+ *   text still says `@Bob`), until no one else is displaced.
  * - The limit applies to what is kept, after the text was checked.
  */
 export function reconcileMentions(
@@ -63,12 +63,22 @@ export function reconcileMentions(
             fallback.set(one.userId, one);
         }
     }
-    const chosen = [...preferred.values()];
+    // Until it settles: a pick the text doesn't keep gives way to the
+    // stored mention, which may displace another pick, which then gives
+    // way to its own. Each person falls back once at most.
+    let chosen = [...preferred.values()];
     let kept = allocate(body, chosen, competitors);
-    const keptIds = new Set(kept.map((one) => one.userId));
-    const retry = chosen.map((one) => (keptIds.has(one.userId) ? one : (fallback.get(one.userId) ?? one)));
-    if (retry.some((one, index) => one !== chosen[index])) {
-        kept = allocate(body, retry, competitors);
+    for (;;) {
+        const keptIds = new Set(kept.map((one) => one.userId));
+        const next = chosen.map((one) => {
+            const stored = fallback.get(one.userId);
+            return !keptIds.has(one.userId) && one.picked && stored ? stored : one;
+        });
+        if (next.every((one, index) => one === chosen[index])) {
+            break;
+        }
+        chosen = next;
+        kept = allocate(body, chosen, competitors);
     }
     return kept.sort((a, b) => a.ord - b.ord).slice(0, max);
 }
