@@ -29,7 +29,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
-### Summary
+## v0.74.0 (2026-12-23)
 
 Socios on small models now get a short version of the data and dashboards reference, so it fits their context window and leaves room for the work.
 
