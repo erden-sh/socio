@@ -9,6 +9,7 @@ import type { Dictionary } from '@socio/i18n/keys';
 
 import { BUNDLED } from '../../src/i18n/bundled';
 import { createAppI18n } from '../../src/i18n/instance';
+import { pickerLocale } from '../../src/i18n/picker-locale';
 import { datasets, DATASETS, dataspaceViews, say, type Translate } from '../../src/i18n/words';
 import { DateField } from '../../src/screens/dataset-date-field';
 
@@ -35,9 +36,11 @@ vi.mock('react-native', () => {
     };
 });
 
+const androidOpen = vi.hoisted(() => ({ calls: [] as Record<string, unknown>[] }));
+
 vi.mock('@react-native-community/datetimepicker', () => ({
     default: (props: Record<string, unknown>): ReactNode => h('DateTimePicker', props),
-    DateTimePickerAndroid: { open: () => undefined },
+    DateTimePickerAndroid: { open: (params: Record<string, unknown>) => void androidOpen.calls.push(params) },
 }));
 
 vi.mock('../../src/ui', () => {
@@ -53,13 +56,14 @@ vi.mock('../../src/theme/scheme', () => ({
     useColors: () => ({ primary: '#000' }),
 }));
 
-const language = vi.hoisted(() => ({ t: undefined as unknown }));
+const language = vi.hoisted(() => ({ t: undefined as unknown, locale: 'en-US' }));
 
 vi.mock('../../src/i18n/use-t', async () => {
     const words = await import('../../src/i18n/words');
     return {
         useSay: () => (line: unknown) =>
             typeof line === 'string' ? line : words.say(language.t as never, line as never),
+        useLanguage: () => language.locale,
     };
 });
 
@@ -75,6 +79,8 @@ afterEach(() => {
         act(() => renderer.unmount());
     }
     os.value = 'ios';
+    language.locale = 'en-US';
+    androidOpen.calls.length = 0;
 });
 
 /** The field rendered in `t`'s language: what it shows and says, as text. */
@@ -105,6 +111,7 @@ function render(t: Translate, props: { label: string; text: string; time: boolea
         clear: () => String(byId('due-clear').props.label),
         hasClear: () => root.findAll((node) => node.props.testID === 'due-clear').length > 0,
         press: () => act(() => open.props.onPress()),
+        picker: () => root.find((node) => (node.type as unknown) === 'DateTimePicker'),
         buttons: () => root.findAll((node) => (node.type as unknown) === 'Button').map((b) => String(b.props.label)),
     };
 }
@@ -202,5 +209,73 @@ describe('the date field’s keys', () => {
         for (const key of ['choose', 'choose-time', 'hint', 'hint-time', 'label', 'label-empty', 'clear', 'save']) {
             expect(all[`date-field.${key}`], key).toMatch(/date field/);
         }
+    });
+});
+
+// socio-145: the system picker's month and day names follow the app's language, not the phone's.
+describe('the date picker’s locale', () => {
+    it('is the app’s language, or its closest registered locale, else en-US', () => {
+        expect(pickerLocale('en-US')).toBe('en-US');
+        expect(pickerLocale('es-419')).toBe('es-419');
+        expect(pickerLocale('es-US')).toBe('es-US');
+        expect(pickerLocale('pt-BR')).toBe('pt-BR');
+        // The pseudo-locale's dates are en-US's (Android's and iOS's own en-XA aren't Socio's).
+        expect(pickerLocale('en-XA')).toBe('en-US');
+        // No exact match: the closest registered locale, then en-US, the words' own fallback.
+        expect(pickerLocale('es-MX')).toBe('es-419');
+        expect(pickerLocale('es')).toBe('es-419');
+        expect(pickerLocale('pt-PT')).toBe('pt-BR');
+        expect(pickerLocale('en-GB')).toBe('en-US');
+        expect(pickerLocale('fr-FR')).toBe('en-US');
+        expect(pickerLocale('')).toBe('en-US');
+        expect(pickerLocale(undefined)).toBe('en-US');
+    });
+
+    it('iOS: the calendar gets the app’s language as its locale', () => {
+        for (const [app, locale] of [
+            ['en-US', 'en-US'],
+            ['es-419', 'es-419'],
+            ['pt-BR', 'pt-BR'],
+            ['en-XA', 'en-US'],
+            ['es-MX', 'es-419'],
+            ['fr-FR', 'en-US'],
+        ] as const) {
+            language.locale = app;
+            for (const time of [false, true]) {
+                const field = render(en, { label: 'Due', text: '', time });
+                field.press();
+                expect(field.picker().props.locale, `${app}, time ${time}`).toBe(locale);
+            }
+        }
+    });
+
+    it('iOS: the calendar follows a change of the app’s language', () => {
+        language.locale = 'en-US';
+        const field = render(en, { label: 'Due', text: '', time: false });
+        field.press();
+        expect(field.picker().props.locale).toBe('en-US');
+        language.locale = 'es-419';
+        act(() =>
+            rendered.at(-1)!.update(
+                h(DateField, {
+                    label: 'Due',
+                    text: '',
+                    value: null,
+                    time: false,
+                    timeZone: 'UTC',
+                    onChange: () => undefined,
+                    testID: 'due',
+                }),
+            ),
+        );
+        expect(field.picker().props.locale).toBe('es-419');
+    });
+
+    it('Android: the system dialog opens as before, with no locale (it has no such setting)', () => {
+        os.value = 'android';
+        language.locale = 'es-419';
+        render(en, { label: 'Due', text: '', time: false }).press();
+        expect(androidOpen.calls).toHaveLength(1);
+        expect(Object.keys(androidOpen.calls[0]!).sort()).toEqual(['mode', 'onValueChange', 'timeZoneName', 'value']);
     });
 });

@@ -4,7 +4,8 @@ import { Platform, Pressable, View } from 'react-native';
 
 import type { WriteCell } from '@socio/shared/dataset-views/contract';
 
-import { useSay } from '../i18n/use-t';
+import { pickerLocale } from '../i18n/picker-locale';
+import { useLanguage, useSay } from '../i18n/use-t';
 import { datasets, dataspaceViews } from '../i18n/words';
 import { pickedValue, pickerDate } from '../shell/dataset-writes';
 import { useColors, useScheme } from '../theme/scheme';
@@ -17,7 +18,10 @@ import { AppSymbol, Button, Text } from '../ui';
 // for a datetime, and sets the value as the dialog is confirmed. A calendar
 // date is picked in UTC so it is the same day in any zone; a datetime in the
 // view's zone (`timeZone`). Clear empties it. Its words are `app.datasets`'s
-// `date-field.*`, with the web's Cancel (`dataspace.views:cancel`).
+// `date-field.*`, with the web's Cancel (`dataspace.views:cancel`). iOS's
+// calendar names its months and days in the app's language (`pickerLocale`,
+// socio-145); Android's dialog has no locale setting, so it keeps the
+// language Android gives the app (the phone's, or its per-app language).
 
 export function DateField(props: {
     label: string;
@@ -33,6 +37,7 @@ export function DateField(props: {
     testID: string;
 }) {
     const say = useSay();
+    const locale = pickerLocale(useLanguage());
     const scheme = useScheme();
     const colors = useColors();
     const zone = props.time ? props.timeZone : 'UTC';
@@ -108,6 +113,7 @@ export function DateField(props: {
                         value={draft}
                         mode={props.time ? 'datetime' : 'date'}
                         display="inline"
+                        locale={locale}
                         timeZoneName={zone}
                         themeVariant={scheme}
                         accentColor={colors.primary}
