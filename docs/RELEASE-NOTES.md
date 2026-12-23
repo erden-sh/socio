@@ -29,7 +29,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
-## v0.70.1 (2026-12-22)
+## v0.71.0 (2026-12-23)
 
 This release fixes data views and dashboards: charts at extreme values, the new dashboard's Ask a socio screen, which now says when the socio can't read your dataset, and help docs that socios can read. A computer that keeps failing to start now says why and tells the admins (CB-644), and more of Socio's screens and notices are in your language.
 
