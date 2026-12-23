@@ -70,6 +70,7 @@ This release fixes data views and dashboards: charts at extreme values, the new 
 
 - **Plugin authors:** declare a `datetime` field on a `TEXT` column only in plugin versions meant for sites on this release or later: an older Socio refuses that manifest at install (CB-646)
 - **Three migrations, add only:** `notification_in_app` (notifications 4) and `issue_watch_outbox` (issues 18) each get a nullable `words` column, so a notice is written in its reader's language, and a new `computer_start_failures` table (computers 3) counts a computer's failed starts (CB-644). An older build during a deploy (or after a rollback) ignores them. One new setting, `COMPUTER_START_FAILURES_ALERT` (Settings → General → Computers), sets how many failed starts in a row tell the admins.
+- **Dataset views:** a view a connected agent or a socio made is marked as theirs on its tab and over its rows, and the view routes answer `createdVia` (the same type as a dashboard's `updatedVia`) for it; older clients ignore the new field (CB-451)
 
 ## v0.70.0 (2026-12-22)
 

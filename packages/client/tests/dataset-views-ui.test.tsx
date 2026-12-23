@@ -155,6 +155,40 @@ it('lists the default view, shared views, then the person’s own, and moves bet
     expect(chosen).toEqual(['v1', 'mine', 'mine', 'v1']);
 });
 
+it('marks a view a connected agent or a socio made, and no view a person made', () => {
+    const views: ViewSummary[] = [
+        ...VIEWS,
+        {
+            id: 'agent',
+            name: 'Biggest',
+            layout: 'table',
+            visibility: 'personal',
+            version: 1,
+            hasDraft: false,
+            createdVia: { kind: 'agent', id: 'grant-1' },
+        },
+        {
+            id: 'socio',
+            name: 'Late ones',
+            layout: 'table',
+            visibility: 'personal',
+            version: 1,
+            hasDraft: false,
+            createdVia: { kind: 'socio', id: 'dot-1' },
+        },
+    ];
+    render(<ViewSwitcher views={views} current="default" label="Views of deals" onSelect={() => {}} />);
+    const tab = (id: string) => host.querySelector<HTMLElement>(`[role="tab"][data-view-id="${id}"]`)!;
+    expect(tab('agent').querySelector('[data-part="via-mark"]')!.getAttribute('data-via')).toBe('agent');
+    expect(tab('agent').textContent).toContain('Made by a connected agent.');
+    expect(tab('agent').querySelector('[aria-hidden]:not(.sr-only)')?.textContent).toBe('Agent');
+    expect(tab('socio').querySelector('[data-part="via-mark"]')!.getAttribute('data-via')).toBe('socio');
+    expect(tab('socio').textContent).toContain('Made by a socio.');
+    for (const id of ['default', 'mine', 'v1']) {
+        expect(tab(id).querySelector('[data-part="via-mark"]')).toBeNull();
+    }
+});
+
 it('builds a filter from finished conditions only, by each field’s kind', () => {
     const changes: Array<FilterNode | undefined> = [];
     render(<FilterEditor filter={undefined} fields={FIELDS} users={{}} onChange={(f) => changes.push(f)} />);
@@ -721,6 +755,23 @@ it('opens the last-used view with typed read-only cells, pages by cursor and mov
     // A later page has no totals of its own: the first page's stay.
     expect(table.querySelector('tfoot')!.textContent).toContain('$3,000.00');
     expect(host.querySelector('[data-slot="view-count"]')!.textContent).toBe('3 rows');
+});
+
+it('says over the open view that an agent made it, and nothing over a person’s', async () => {
+    stubRoutes();
+    const list = replies['GET /api/data/datasets/d1/tables/deals/views']![0]!.body as ViewListResponse;
+    list.views = list.views.map((v) => (v.id === 'v1' ? { ...v, createdVia: { kind: 'agent', id: 'grant-1' } } : v));
+    render(<TableView datasetId="d1" table="deals" />);
+    await until(() => !!host.querySelector('[data-slot="view-made-by"]'), 'the made-by note');
+    const note = host.querySelector('[data-slot="view-made-by"]')!;
+    expect(note.getAttribute('data-via')).toBe('agent');
+    expect(note.textContent).toBe('Made by a connected agent.');
+    act(() => root.unmount());
+    root = createRoot(host);
+    stubRoutes();
+    render(<TableView datasetId="d1" table="deals" />);
+    await until(() => !!host.querySelector('table[aria-label="Pipeline: rows of deals"] tbody tr[data-key]'), 'rows');
+    expect(host.querySelector('[data-slot="view-made-by"]')).toBeNull();
 });
 
 it('says the dataset is being prepared, with its progress, and reads the rows once the server is ready', async () => {
