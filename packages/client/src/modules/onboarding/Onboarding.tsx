@@ -34,6 +34,31 @@ import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
  */
 export const chatView = (pathname: string) => /^\/(chats\/[^/]+|dots\/[^/]+\/new)\/?$/.test(pathname);
 
+/**
+ * Where the offer opens from the header's Help button (CB-308): under the
+ * button, and below the page's own title row when it has one
+ * (`[data-offer-clear]`: Home's title and its New chat button), so the
+ * offer never covers New chat at any width (CB-482). Measured each time
+ * the popover places itself, so a row that renders or reflows later is
+ * still cleared; a row scrolled up under the header leaves it under Help.
+ */
+export function offerAnchor(help: HTMLElement): { getBoundingClientRect: () => DOMRect } {
+    return {
+        getBoundingClientRect() {
+            const button = help.getBoundingClientRect();
+            const row = document.querySelector('[data-offer-clear]')?.getBoundingClientRect();
+            // The popover's top is the anchor's bottom (plus its offset).
+            const bottom = Math.max(button.bottom, row?.bottom ?? button.bottom);
+            return DOMRect.fromRect({
+                x: button.left,
+                y: bottom - button.height,
+                width: button.width,
+                height: button.height,
+            });
+        },
+    };
+}
+
 /** The offer's words: start or continue the guide, or skip it (`onboarding`, on demand). */
 const OfferContent = onDemand(
     ['onboarding'],
@@ -190,7 +215,7 @@ export function Onboarding() {
     // The offer opens from the header's Help button (CB-308), where it
     // stays reachable after Skip; without a header, the bottom corner.
     const helpButton = useHelpAnchor();
-    const anchorRef = useMemo(() => ({ current: helpButton }), [helpButton]);
+    const anchorRef = useMemo(() => ({ current: helpButton && offerAnchor(helpButton) }), [helpButton]);
     const queue = useRef(Promise.resolve());
     const alive = useRef(true);
     useEffect(() => {
@@ -334,6 +359,8 @@ export function Onboarding() {
                                         align="end"
                                         sideOffset={8}
                                         collisionPadding={12}
+                                        // Follows the title row as it renders and reflows (CB-482).
+                                        updatePositionStrategy="always"
                                         className="grid w-[min(300px,calc(100vw-24px))] gap-2 rounded-xl bg-card p-4 text-card-foreground shadow-lg"
                                         // An offer, not a question: it doesn't take the focus. Anchored
                                         // under the header it sits over the page's own controls, so a
