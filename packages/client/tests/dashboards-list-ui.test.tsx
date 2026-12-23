@@ -245,7 +245,7 @@ it('explains dashboards and offers ways to start when there are none', async () 
     const empty = $('[data-slot="dashboard-empty"]')!;
     expect(empty.textContent).toContain('No dashboards yet');
     expect(empty.textContent).toContain('A dashboard puts tiles, charts and tables over your datasets on one page');
-    expect($('[data-slot="dashboard-advanced"]')!.getAttribute('href')).toBe('/dashboards/new?advanced');
+    expect($('[data-part="dashboard-advanced"]')!.getAttribute('href')).toBe('/dashboards/new?advanced');
     expect($('[data-slot="dashboard-empty-help"]')!.getAttribute('href')).toBe('/docs/dashboards');
     expect($('[data-slot="dashboard-toolbar"]')).toBeNull();
     // Ask a socio opens the Ask panel here (dashboards-new-ui.test.tsx): the list stays.

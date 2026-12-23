@@ -163,11 +163,11 @@ export function DashboardList() {
             actions={
                 <>
                     <Button asChild variant="ghost" className="text-muted-foreground">
-                        <Link to="/dashboards/new?advanced" data-slot="dashboard-advanced">
+                        <Link to="/dashboards/new?advanced" data-part="dashboard-advanced">
                             {t('dashboards:ask.advanced')}
                         </Link>
                     </Button>
-                    <Button onClick={newDashboard} data-slot="dashboard-new">
+                    <Button onClick={newDashboard} data-part="dashboard-new">
                         <Plus /> {t('dashboards:list.new')}
                     </Button>
                 </>

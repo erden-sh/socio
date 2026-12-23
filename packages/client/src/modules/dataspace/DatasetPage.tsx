@@ -318,7 +318,7 @@ export function DatasetPage({
                     {dashboards && (
                         <Button
                             variant="outline"
-                            data-slot="dataset-new-dashboard"
+                            data-part="dataset-new-dashboard"
                             onClick={() =>
                                 openAsk({
                                     draft: t('dataspace.dataset:dashboard-prompt', { dataset: dataset.name }),

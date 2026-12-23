@@ -174,10 +174,10 @@ const sent = () => requests.filter((request) => request.method !== 'GET');
 
 it('opens the Ask panel beside the list with the request filled in and nothing sent', async () => {
     await render('/dashboards');
-    await until(() => !!$('[data-slot="dashboard-new"]'), 'the list');
+    await until(() => !!$('[data-part="dashboard-new"]'), 'the list');
     // The JSON editor stays a link away.
-    expect($('[data-slot="dashboard-advanced"]')!.getAttribute('href')).toBe('/dashboards/new?advanced');
-    await act(async () => $('[data-slot="dashboard-new"]')!.click());
+    expect($('[data-part="dashboard-advanced"]')!.getAttribute('href')).toBe('/dashboards/new?advanced');
+    await act(async () => $('[data-part="dashboard-new"]')!.click());
     await until(() => !!box()?.value, 'the filled-in box');
     expect(box()!.value).toBe('Build me a dashboard: ');
     expect($('[data-slot="ask-panel"]')).not.toBeNull();
@@ -198,8 +198,8 @@ it('opens it from the empty state too', async () => {
 
 it('opens it from a dataset’s page about that dataset', async () => {
     await render('/data/datasets/ds1');
-    await until(() => !!$('[data-slot="dataset-new-dashboard"]'), 'the dataset page');
-    await act(async () => $('[data-slot="dataset-new-dashboard"]')!.click());
+    await until(() => !!$('[data-part="dataset-new-dashboard"]'), 'the dataset page');
+    await act(async () => $('[data-part="dataset-new-dashboard"]')!.click());
     await until(() => !!box()?.value, 'the filled-in box');
     expect(box()!.value).toBe('Build me a dashboard of Orders: ');
     expect(requests.filter((request) => request.url.startsWith('/api/ask/')).at(-1)?.url).toBe(

@@ -226,5 +226,5 @@ it('draws nothing for tools no module renders, and needs no module by name', asy
 });
 
 it('collects renderers from the modules that declare them', () => {
-    expect(toolRenderers(clientModules).map((renderer) => renderer.moduleId)).toEqual(['spaces', 'dots']);
+    expect(toolRenderers(clientModules).map((renderer) => renderer.moduleId)).toEqual(['spaces', 'dashboards', 'dots']);
 });
