@@ -388,65 +388,130 @@ describe('a late read', () => {
         expect(s.actions.view('a2')).toMatchObject({ status: 'approved' });
     });
 
-    /** A setup whose GETs for a request are answered as the server stood when sent, and wait for `release`. */
-    async function heldReads() {
-        const waiting: (() => void)[] = [];
+    /**
+     * A setup whose request reads (`GET /api/approvals/:id`) and whose list
+     * pulls (`pull`, a second source over the same cache) are answered as the
+     * server stood when sent, and wait while held: a race of either order.
+     */
+    async function racing(options: { pull?: boolean } = {}) {
+        const waiting = { reads: [] as (() => void)[], lists: [] as (() => void)[] };
+        const holding = { reads: true, lists: true };
         let authed: AuthedFetch | null = null;
-        let holding = true;
+        const held = async (answer: Response, kind: 'reads' | 'lists') => {
+            if (holding[kind]) {
+                await new Promise<void>((resolve) => waiting[kind].push(resolve));
+            }
+            return answer;
+        };
         const s = await setup({
+            ...options,
             fetch: async (input, init) => {
                 const answer = await authed!(input, init);
-                if (holding && (init?.method ?? 'GET') === 'GET' && input.startsWith('/api/approvals/')) {
-                    await new Promise<void>((resolve) => waiting.push(resolve));
-                }
-                return answer;
+                const read = (init?.method ?? 'GET') === 'GET' && input.startsWith('/api/approvals/');
+                return read ? held(answer, 'reads') : answer;
             },
         });
         authed = s.authed;
+        const lists = createSnapshotSource({
+            definition: APPROVALS_SNAPSHOT,
+            cache: s.cache,
+            fetch: async (input, init) => held(await s.authed(input, init), 'lists'),
+            signal: s.scope.signal,
+        });
+        const release = (kind: 'reads' | 'lists') => {
+            holding[kind] = false;
+            for (const resolve of waiting[kind].splice(0)) {
+                resolve();
+            }
+        };
         return Object.assign(s, {
-            async sent() {
-                await vi.waitFor(() => expect(waiting).toHaveLength(1));
+            /** Starts a list pull, answered now and applied on `releaseList` (wrapped: awaiting it waits for that). */
+            async heldList() {
+                const done = lists.pull('', null);
+                await vi.waitFor(() => expect(waiting.lists).toHaveLength(1));
+                return { done };
             },
-            release() {
-                holding = false;
-                for (const resolve of waiting.splice(0)) {
-                    resolve();
-                }
+            /** Starts a request read, answered now and kept on `releaseRead`. */
+            async heldRead(id: string) {
+                const done = s.actions.refresh(id);
+                await vi.waitFor(() => expect(waiting.reads).toHaveLength(1));
+                return { done };
             },
+            releaseList: () => release('lists'),
+            releaseRead: () => release('reads'),
         });
     }
 
-    it('never puts back a request a pull saw decided while it was out', async () => {
-        const s = await heldReads();
-        const read = s.actions.refresh('a2');
-        await s.sent();
+    it('never puts back a request a pull saw decided while a read was out', async () => {
+        const s = await racing();
+        const read = await s.heldRead('a2');
         s.item('a2').status = 'denied';
         await s.source.pull('', null);
         expect(s.row('a2')).toMatchObject({ status: 'denied' });
-        s.release();
-        expect(await read).toMatchObject({ id: 'a2', status: 'denied' });
+        s.releaseRead();
+        expect(await read.done).toMatchObject({ id: 'a2', status: 'denied' });
         expect(s.row('a2')).toMatchObject({ status: 'denied' });
         expect(s.actions.view('a2')).toMatchObject({ status: 'denied' });
     });
 
-    it('never brings back a request a pull removed while it was out', async () => {
-        const s = await heldReads();
-        const read = s.actions.refresh('a2');
-        await s.sent();
-        s.server.data.approvals = s.server.data.approvals.filter((entry) => entry.id !== 'a2');
+    it('keeps a settled read over an older list that applies while it is out', async () => {
+        // A cold start: the list brings the request in.
+        const s = await racing({ pull: false });
+        const list = await s.heldList();
+        // Denied on another device after the list was answered, before the read was.
+        s.item('a2').status = 'denied';
+        const read = await s.heldRead('a2');
+        s.releaseList();
+        await list.done;
+        s.releaseRead();
+        expect(await read.done).toMatchObject({ id: 'a2', status: 'denied' });
+        expect(s.row('a2')).toMatchObject({ status: 'denied' });
+        expect(s.actions.view('a2')).toMatchObject({ status: 'denied' });
+    });
+
+    it('keeps a read whose request a list left out while it was out', async () => {
+        const s = await racing();
+        const read = await s.heldRead('a2');
+        // Still waiting, past the list's 100 most recent.
+        const item = s.item('a2');
+        s.server.data.approvals = s.server.data.approvals.filter((entry) => entry !== item);
         await s.source.pull('', null);
+        s.server.data.approvals.push(item);
         expect(s.row('a2')).toBeNull();
-        s.release();
-        // No copy left, and not a 404: nothing to answer with.
-        expect(await read).toBeUndefined();
-        expect(s.row('a2')).toBeNull();
-        expect(s.actions.view('a2')).toBeUndefined();
+        s.releaseRead();
+        expect(await read.done).toMatchObject({ id: 'a2', status: 'pending' });
+        expect(s.row('a2')).toMatchObject({ status: 'pending' });
         expect(s.actions.gone('a2')).toBe(false);
     });
 
+    it('never shows a settled request waiting again after an older list says it waits', async () => {
+        const s = await racing({ pull: false });
+        s.releaseRead();
+        const list = await s.heldList();
+        s.item('a2').status = 'denied';
+        // Not held yet, and decided: kept in memory.
+        expect(await s.actions.refresh('a2')).toMatchObject({ status: 'denied' });
+        s.releaseList();
+        await list.done;
+        expect(s.row('a2')).toMatchObject({ status: 'pending' });
+        expect(s.actions.view('a2')).toMatchObject({ status: 'denied' });
+    });
+
+    it('keeps a late settled answer over a waiting copy kept meanwhile (details opened)', async () => {
+        const s = await racing({ pull: false });
+        s.server.data.approvals = [approval('long', 'pending', { review: { mustOpen: true, opened: false } })];
+        await s.source.pull('', null);
+        s.item('long').status = 'denied';
+        const read = await s.heldRead('long');
+        expect(await s.actions.openDetails('long')).toMatchObject({ kind: 'opened', view: { status: 'pending' } });
+        s.releaseRead();
+        expect(await read.done).toMatchObject({ id: 'long', status: 'denied' });
+        expect(s.row('long')).toMatchObject({ status: 'denied' });
+    });
+
     it('keeps the answer of a read sent after the pull', async () => {
-        const s = await heldReads();
-        s.release();
+        const s = await racing();
+        s.releaseRead();
         s.item('a2').status = 'denied';
         await s.source.pull('', null);
         s.item('a2').status = 'expired';

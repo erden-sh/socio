@@ -126,8 +126,6 @@ export interface CacheChange {
     readonly removes: readonly RowRemove[];
     /** One of this device's writes the server confirmed (`confirm`), not a pull's answer. */
     readonly confirmed: boolean;
-    /** Rows read from cache.db (`load`): no newer than any answer since the open. */
-    readonly loaded?: true;
 }
 
 export interface SnapshotCache {
@@ -492,7 +490,7 @@ export async function openSnapshotCache({
         if (!definitions.includes(definition)) {
             definitions.push(definition);
         }
-        tell({ upserts, removes: [], confirmed: false, loaded: true });
+        tell({ upserts, removes: [], confirmed: false });
     };
     const superseded = (definition: SnapshotDefinition, scope: string): PullResult => ({
         outcome: 'superseded',
