@@ -3,9 +3,11 @@
  * article `/docs/dashboards-for-agents` arrives whole in one `read_docs`
  * result on a 32,768-token window, every JSON example in it validates and
  * runs, and with the flag on the socios' and connected agents' data tools
- * point to it instead of `/docs/data-for-agents`, and `read_docs` serves
- * articles without their tables' padding, the same cells. Off, nothing
- * an agent reads changes.
+ * point to the short data reference (`/docs/data-for-agents-short`, see
+ * `data-docs-short.test.ts`) instead of `/docs/data-for-agents`, and
+ * `read_docs` serves articles without their tables' padding, the same
+ * cells. Off (on a window this fixture doesn't name), nothing an agent
+ * reads changes.
  */
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -25,6 +27,7 @@ import type { DotTurn } from '@socio/foundation/turns/turn';
 import {
     DASHBOARD_DOCS_PATH,
     DATA_DOCS_PATH,
+    DATA_SHORT_DOCS_PATH,
     FORMAT_HELP,
     FORMAT_HELP_COMPACT,
 } from '@socio/shared/dashboards/agent-docs';
@@ -54,6 +57,9 @@ afterEach(async () => {
 const DOCS = new URL('../content/docs/', import.meta.url);
 const SHORT = readFileSync(new URL('user/dashboards-for-agents.md', DOCS), 'utf8');
 const LONG = readFileSync(new URL('user/data-for-agents.md', DOCS), 'utf8');
+const DATA_SHORT = readFileSync(new URL('user/data-for-agents-short.md', DOCS), 'utf8');
+/** An article with a table, as people read it. */
+const VIEWS = readFileSync(new URL('user/views.md', DOCS), 'utf8');
 
 /** Every JSON block of the short reference, with the example dataset's id swapped for a real one. */
 const jsonBlocks = (dataset: string) =>
@@ -237,17 +243,20 @@ it('points socios to the short reference with the flag on, and to the long one w
             // The description and the parameters' (a view's definition says where its format is).
             .map((tool) => `${tool.description} ${JSON.stringify(z.toJSONSchema(tool.parameters))}`)
             .join('\n');
-    // On: the dashboard tools name only the short reference; the view tools the long one, for views.
-    expect(descriptions(on.dataTools, false)).toContain(DASHBOARD_DOCS_PATH);
-    expect(descriptions(on.dataTools, false)).not.toContain(DATA_DOCS_PATH);
-    expect(descriptions(on.dataTools, true)).toContain(`Views section of read_docs ${DATA_DOCS_PATH}`);
-    expect(on.describe(dashboardsModule, 'dashboards')).toContain(DASHBOARD_DOCS_PATH);
-    expect(on.describe(helpDocsModule, 'docs')).toContain(DASHBOARD_DOCS_PATH);
+    // On: the dashboard tools name the short reference first, the long one only
+    // by its sections; the view tools its views section.
+    expect(descriptions(on.dataTools, false)).toContain(`read_docs ${DATA_SHORT_DOCS_PATH}`);
+    expect(descriptions(on.dataTools, false)).not.toContain(`read_docs ${DATA_DOCS_PATH} `);
+    expect(descriptions(on.dataTools, true)).toContain(`read_docs ${DATA_DOCS_PATH}/views`);
+    expect(on.describe(dashboardsModule, 'dashboards')).toContain(DATA_SHORT_DOCS_PATH);
+    expect(on.describe(helpDocsModule, 'docs')).toContain(DATA_SHORT_DOCS_PATH);
     // Off: as before.
     expect(descriptions(off.dataTools, false)).toContain(DATA_DOCS_PATH);
-    expect(descriptions(off.dataTools, false)).not.toContain(DASHBOARD_DOCS_PATH);
-    expect(off.describe(dashboardsModule, 'dashboards')).not.toContain(DASHBOARD_DOCS_PATH);
-    expect(off.describe(helpDocsModule, 'docs')).not.toContain(DASHBOARD_DOCS_PATH);
+    for (const short of [DASHBOARD_DOCS_PATH, DATA_SHORT_DOCS_PATH]) {
+        expect(descriptions(off.dataTools, false)).not.toContain(short);
+        expect(off.describe(dashboardsModule, 'dashboards')).not.toContain(short);
+        expect(off.describe(helpDocsModule, 'docs')).not.toContain(short);
+    }
 
     // A definition's problems say where to read the format: the short one with the flag on.
     const broken = { schema: 1, title: 'Broken', sources: {}, blocks: {} };
@@ -260,26 +269,34 @@ it('points socios to the short reference with the flag on, and to the long one w
 it('serves articles without their tables’ padding with the flag on, and as written with it off', async () => {
     const on = await fixture(true);
     const off = await fixture(false);
-    const compacted = (await on.help('read_docs', { path: DATA_DOCS_PATH })).markdown as string;
-    expect(compacted).toBe(compactMarkdownTables(LONG));
-    expect(compacted.length).toBeLessThan(LONG.length * 0.85);
+    const compacted = (await on.help('read_docs', { path: '/docs/views' })).markdown as string;
+    expect(compacted).toBe(compactMarkdownTables(VIEWS));
+    expect(compacted.length).toBeLessThan(VIEWS.length);
+    expect((await off.help('read_docs', { path: '/docs/views' })).markdown).toBe(VIEWS);
+    // The long reference: its short one with the flag on, as written with it off.
+    expect(await on.help('read_docs', { path: DATA_DOCS_PATH })).toMatchObject({
+        outcome: 'found',
+        path: DATA_SHORT_DOCS_PATH,
+        markdown: compactMarkdownTables(DATA_SHORT),
+    });
     expect((await off.help('read_docs', { path: DATA_DOCS_PATH })).markdown).toBe(LONG);
 });
 
 it('lets a connected agent follow the flag: instructions, problems’ help and read_docs', async () => {
     expect(instructionsFor(['data:read', 'docs:read'])).toContain(DATA_DOCS_PATH);
-    expect(instructionsFor(['data:read', 'docs:read'])).not.toContain(DASHBOARD_DOCS_PATH);
-    expect(instructionsFor(['data:read', 'docs:read'], true)).toContain(DASHBOARD_DOCS_PATH);
+    expect(instructionsFor(['data:read', 'docs:read'])).not.toContain(DATA_SHORT_DOCS_PATH);
+    expect(instructionsFor(['data:read', 'docs:read'], true)).toContain(DATA_SHORT_DOCS_PATH);
     expect(instructionsFor(['data:read'], true)).not.toContain('/docs/');
 
     const on = await fixture(true);
     const off = await fixture(false);
-    expect(on.client.getInstructions()).toContain(DASHBOARD_DOCS_PATH);
-    expect(off.client.getInstructions()).not.toContain(DASHBOARD_DOCS_PATH);
+    expect(on.client.getInstructions()).toContain(DATA_SHORT_DOCS_PATH);
+    expect(off.client.getInstructions()).not.toContain(DATA_SHORT_DOCS_PATH);
     const broken = { definition: { schema: 1, title: 'Broken', sources: {}, blocks: {} } };
     expect((await on.mcp('validate_dashboard', broken)).help).toBe(FORMAT_HELP_COMPACT);
     expect((await off.mcp('validate_dashboard', broken)).help).toBe(FORMAT_HELP);
-    expect((await on.mcp('read_docs', { path: DATA_DOCS_PATH })).markdown).toBe(compactMarkdownTables(LONG));
+    expect((await on.mcp('read_docs', { path: DATA_DOCS_PATH })).markdown).toBe(compactMarkdownTables(DATA_SHORT));
+    expect((await on.mcp('read_docs', { path: '/docs/views' })).markdown).toBe(compactMarkdownTables(VIEWS));
     expect((await off.mcp('read_docs', { path: DATA_DOCS_PATH })).markdown).toBe(LONG);
 });
 

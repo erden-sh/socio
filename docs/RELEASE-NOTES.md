@@ -32,6 +32,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 ### New
 
 - **Plugin secrets from the shell:** `secrets-cli.js set-plugin-secret` sets a service plugin's own secret from stdin, as a named workspace admin, audited as theirs with cli; `list-plugin-secrets` shows what is set (socio-148, docs/SETUP.md "Plugin secrets from the shell").
+- **A short data reference for socios on small models:** a socio whose model has a context window of 64k tokens or less now reads Data and dashboards for agents in short (`/docs/data-for-agents-short`, under 6,000 characters: worked examples first for looking at data, making and changing a dashboard and making a view, then the rules and the codes), and reads any detail of the long article in one call by section name (`read_docs /docs/data-for-agents/query-spec`, `…/codes`, `…/examples/monthly-chart`). `agent-docs-compact` now gives the short reference on any window, for a small model that declares a big one (socio-135, docs/SETUP.md "Feature flags")
 
 ### Fixed
 

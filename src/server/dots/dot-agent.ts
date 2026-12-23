@@ -9,7 +9,7 @@ import { chat, type AnyTextAdapter, type ChatMiddleware } from '@tanstack/ai';
 import { Observable, concatMap } from 'rxjs';
 import { z } from 'zod';
 
-import { fittedChars } from '@socio/foundation/context/budget';
+import { contextBudget, fittedChars } from '@socio/foundation/context/budget';
 import { conversationSpeakers, roomNote, withPrivateResultsWithheld } from '@socio/foundation/context/room-context';
 import { contextSettings } from '@socio/foundation/context/settings';
 import { speakerEchoFilter } from '@socio/foundation/context/speaker-echo';
@@ -867,6 +867,9 @@ export class DotAgentCore extends AbstractAgent {
                         signal: controller.signal,
                         toolNames: () => toolNames,
                         maxImages,
+                        // The window the prompt is fitted to: the help docs and data
+                        // tools send a small one to the short data reference.
+                        contextWindow: contextBudget(model.capabilities).window,
                         trace: (entry) => tracer.note(entry),
                         runId: input.runId,
                         // What its tools read, for Operations' grounding (CB-194).

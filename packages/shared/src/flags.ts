@@ -225,14 +225,18 @@ export const FLAGS = [
     },
     {
         // A socio on a small context window read the long data
-        // reference a page at a time and lost the thread. On: the data tools,
-        // their problems' help and the capabilities point to the short
-        // /docs/dashboards-for-agents, and read_docs serves articles with
-        // their tables' padding taken out. Connected agents follow it too.
+        // reference a page at a time and lost the thread. A turn on a
+        // window of at most 64k tokens reads the short
+        // /docs/data-for-agents-short without the flag (`compactAgentDocs`);
+        // on, every window does: a small model may declare a big one. The
+        // data tools, their problems' help, the capabilities and
+        // read_docs /docs/data-for-agents then point to it, and read_docs
+        // serves articles with their tables' padding taken out. Connected
+        // agents, whose window isn't known, follow the flag alone.
         key: 'agent-docs-compact',
-        title: 'Short dashboard reference for socios',
+        title: 'Short data reference for socios',
         description:
-            'Socios and connected agents making dashboards read a short reference that fits a small model at once, and help articles reach them without the padding of their tables.',
+            'Socios and connected agents reading data and making dashboards read a short reference that fits a small model at once, whatever the model’s window, and help articles reach them without the padding of their tables.',
         stage: 'early-access',
         default: false,
         owner: 'server',
