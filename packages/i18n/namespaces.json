@@ -695,6 +695,10 @@
         "label": "Social strategy · Planner page",
         "where": "The Social strategy extension's planner for X posts: the week, month, agenda and table views with their filters, the post editor with its preview and queue slots, the replies list, and the voice notes panel."
     },
+    "plugin-ui": {
+        "label": "Extensions · Calendar and editor parts",
+        "where": "Words of the calendar and editor parts an extension's page can use (such as the social planner's): the agenda's Add and All day, a month's More and arrows, the account picker, and the editor's Preview heading."
+    },
     "plugins": {
         "label": "Extensions · Shared words",
         "where": "Words the Extensions page and an extension's admin page share: the page title, badges for how an extension opens and runs and whether its storage is backed up, what each permission lets it do, who can use it, and the Open button."
@@ -981,7 +985,7 @@
     },
     "spaces.nav": {
         "label": "Spaces · Sidebar and breadcrumbs",
-        "where": "The Spaces list in the left sidebar with its button to create a Space, and the breadcrumbs in the header on a Space's tabs."
+        "where": "The Spaces list in the left sidebar with its button to create a Space, the breadcrumbs in the header on a Space's tabs, and when a page found by search was last edited or used."
     },
     "spaces.promote": {
         "label": "Spaces · Follow-up dialog",

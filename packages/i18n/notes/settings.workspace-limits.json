@@ -140,5 +140,10 @@
     "reset": "Toast: {{title}} is the card's title from groups.",
     "invalid": "Error: {{label}} is the field's label, {{min}} and {{max}} its range, {{units}} its unit.",
     "startsAt": "Follows a limit's help: the value the server uses when nobody changed it here.",
-    "useDefaults": "Button on each limits card: puts every limit on that card back to the value the server starts with."
+    "useDefaults": "Button on each limits card: puts every limit on that card back to the value the server starts with.",
+    "groups.computers.title": "Heading of a limits card on the General settings page: settings for each socio’s own computer (a browser, files and a terminal the socio works in).",
+    "groups.computers.intro": "Intro under the \"Computers\" limits card heading on the General settings page. A socio is an AI agent of the workspace; a failed start is one try to start its computer that didn’t work.",
+    "limits.computerStartFailuresAlert.label": "Field label on the \"Computers\" limits card, followed by a number field: how many failed starts in a row of one socio’s computer before every admin gets a notice.",
+    "limits.computerStartFailuresAlert.unit": "Unit shown after the number field of \"Failed starts before admins hear\", and as {{units}} in the invalid error: tries to start a computer. Plural.",
+    "limits.computerStartFailuresAlert.help": "Help line under the \"Failed starts before admins hear\" field on the \"Computers\" limits card; \"The server starts at …\" (startsAt) follows it. \"On a schedule\": started by a scheduled job; \"by hand\": a person pressed Start computer"
 }

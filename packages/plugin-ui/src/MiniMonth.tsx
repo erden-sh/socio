@@ -5,6 +5,7 @@
  */
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 
+import { usePluginUiText } from './text';
 import type { CalendarTime } from './types';
 
 import { Button } from '@/components/ui/button';
@@ -23,6 +24,7 @@ export function MiniMonth({
     time: CalendarTime;
     onPick: (utc: number) => void;
 }) {
+    const t = usePluginUiText();
     const keys = time.monthKeys(anchor);
     const selected = new Set(time.weekKeys(anchor));
     const heads = keys.slice(0, 7).map((key) => time.formatWeekday(key).slice(0, 1));
@@ -35,7 +37,7 @@ export function MiniMonth({
                         type="button"
                         variant="ghost"
                         size="icon-sm"
-                        aria-label="Previous month"
+                        aria-label={t('month.previous')}
                         onClick={() => onPick(time.shiftAnchor(anchor, 'month', -1))}
                     >
                         <ChevronLeft />
@@ -44,7 +46,7 @@ export function MiniMonth({
                         type="button"
                         variant="ghost"
                         size="icon-sm"
-                        aria-label="Next month"
+                        aria-label={t('month.next')}
                         onClick={() => onPick(time.shiftAnchor(anchor, 'month', 1))}
                     >
                         <ChevronRight />

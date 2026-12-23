@@ -105,6 +105,8 @@ const TABLES: Record<string, string> = {
     dispatch_settings: 'settings',
     inference_settings: 'settings',
     web_identity: 'settings',
+    // CB-644: a computer's failed starts in a row, ended by a start that works; every start is in computer_audit.
+    computer_start_failures: 'a run of failed starts, ended by a start that works; every start is in computer_audit',
     learning_container_pins: 'settings',
     domain_hosts: 'infrastructure state; domain_ops records the removal',
     inference_timings: 'performance samples, 200 per key',

@@ -615,6 +615,11 @@ describe('a table’s columns on a phone (CB-452)', () => {
         expect(layout.label + 2 * (layout.figure + TABLE_GAP)).toBeCloseTo(400);
     });
 
+    it('fits two figure columns in a 390-point phone’s card, with no scroll (#349)', () => {
+        // 390 points less the screen's and the card's padding.
+        expect(tableLayout(323, 2).scrolls).toBe(false);
+    });
+
     it('keeps every column usable past the screen, and scrolls sideways', () => {
         for (const columns of [6, 20]) {
             const layout = tableLayout(360, columns);

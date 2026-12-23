@@ -250,6 +250,7 @@ export function rowConditions(
                 field: group.field,
                 value,
                 ...(group.bucket !== undefined ? { bucket: group.bucket } : {}),
+                ...(group.each ? { each: true as const } : {}),
             });
         } else {
             return null;
