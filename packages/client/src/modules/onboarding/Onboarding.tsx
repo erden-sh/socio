@@ -38,9 +38,13 @@ export const chatView = (pathname: string) => /^\/(chats\/[^/]+|dots\/[^/]+\/new
  * Where the offer opens from the header's Help button (CB-308): under the
  * button, and below the page's own title row when it has one
  * (`[data-offer-clear]`: Home's title and its New chat button), so the
- * offer never covers New chat at any width (CB-482). Measured each time
- * the popover places itself, so a row that renders or reflows later is
- * still cleared; a row scrolled up under the header leaves it under Help.
+ * offer never covers New chat at any width (CB-482). The anchor spans
+ * from Help down to the row's bottom, so in a window too short for the
+ * offer below, flipping above the anchor would leave it off screen: it
+ * stays below, cut at the window's edge, and New chat stays clear.
+ * Measured each time the popover places itself, so a row that renders or
+ * reflows later is still cleared; a row scrolled up under the header
+ * leaves it under Help.
  */
 export function offerAnchor(help: HTMLElement): { getBoundingClientRect: () => DOMRect } {
     return {
@@ -51,9 +55,9 @@ export function offerAnchor(help: HTMLElement): { getBoundingClientRect: () => D
             const bottom = Math.max(button.bottom, row?.bottom ?? button.bottom);
             return DOMRect.fromRect({
                 x: button.left,
-                y: bottom - button.height,
+                y: button.top,
                 width: button.width,
-                height: button.height,
+                height: bottom - button.top,
             });
         },
     };

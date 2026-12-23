@@ -68,6 +68,8 @@ const respond = (path: string): [number, unknown] => {
     }
     return [404, { error: 'Not found.' }];
 };
+// The chats New chat created (POST /api/conversations).
+let created: unknown[] = [];
 
 /** A box as the browser would measure it. */
 const box = (left: number, top: number, width: number, height: number) =>
@@ -84,6 +86,9 @@ const layouts = {
     },
     // New chat under the title, at the left: the offer covered most of it.
     narrow: { help: box(340, 16, 36, 32), row: box(16, 80, 358, 108), offer: box(0, 0, 300, 171), window: [390, 844] },
+    // A window too short for the offer below the row: it stays below, cut at
+    // the edge, rather than flipping up over the header and New chat.
+    short: { help: box(340, 16, 36, 32), row: box(16, 80, 358, 108), offer: box(0, 0, 300, 171), window: [390, 330] },
 };
 
 let root: Root;
@@ -107,8 +112,15 @@ beforeEach(() => {
             disconnect() {}
         },
     );
-    vi.stubGlobal('fetch', async (input: string) => {
-        const [status, body] = respond(new URL(input, 'http://app.test').pathname);
+    created = [];
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+        const path = new URL(input, 'http://app.test').pathname;
+        if (path === '/api/conversations' && init?.method === 'POST') {
+            created.push(JSON.parse(String(init.body)));
+            const chat = { id: 'c-new', dotId: 'd1', ownerId: 'alice', title: 'New chat', createdAt: 3 };
+            return Response.json(chat);
+        }
+        const [status, body] = respond(path);
         return new Response(JSON.stringify(body), {
             status,
             headers: { 'Content-Type': 'application/json' },
@@ -150,7 +162,20 @@ function measure(layout: (typeof layouts)[keyof typeof layouts]) {
         }
         return original.call(this);
     });
-    // The window, which the offer flips to stay inside.
+    // Its layout size too: Floating UI measures the offer by offsetWidth/offsetHeight.
+    const offerSize = (this_: HTMLElement, side: 'width' | 'height', fallback: number) =>
+        this_.matches('[data-radix-popper-content-wrapper], [data-tour="onboarding-offer"]')
+            ? layout.offer[side]
+            : fallback;
+    const offsetWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth')!.get!;
+    const offsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')!.get!;
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) {
+        return offerSize(this, 'width', offsetWidth.call(this) as number);
+    });
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+        return offerSize(this, 'height', offsetHeight.call(this) as number);
+    });
+    // The window, which the offer flips or shifts to stay inside.
     const [width, height] = layout.window;
     vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(width);
     vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(height);
@@ -159,7 +184,8 @@ function measure(layout: (typeof layouts)[keyof typeof layouts]) {
 for (const [name, layout] of Object.entries(layouts)) {
     it(`keeps Home's New chat visible and reachable while it offers the guide, ${name} (CB-482)`, async () => {
         measure(layout);
-        act(() => root.render(<RouterProvider router={createTestRouter('/')} />));
+        const router = createTestRouter('/');
+        act(() => root.render(<RouterProvider router={router} />));
         await until(
             () =>
                 !!host.querySelector('[data-slot="home"]') &&
@@ -183,13 +209,21 @@ for (const [name, layout] of Object.entries(layouts)) {
         expect(offer.contains(newChat!)).toBe(false);
         // The offer opens below that row, so it can't cover New chat.
         const wrapper = offer.closest<HTMLElement>('[data-radix-popper-content-wrapper]')!;
-        await until(() => /translate\([^,]+, [\d.]+px\)/.test(wrapper.style.transform), 'the offer placed');
-        const top = Number(/translate\([^,]+, ([\d.]+)px\)/.exec(wrapper.style.transform)![1]);
+        await until(() => /translate\([^,]+, -?[\d.]+px\)/.test(wrapper.style.transform), 'the offer placed');
+        const top = Number(/translate\([^,]+, (-?[\d.]+)px\)/.exec(wrapper.style.transform)![1]);
+        expect(offer.dataset.side).toBe('bottom');
         expect(top).toBeGreaterThanOrEqual(layout.row.bottom);
         expect(top).toBeGreaterThan(layout.help.bottom);
-        // A click on New chat reaches it, and the offer stays until put away.
-        act(() => newChat!.click());
-        expect(document.querySelector('[data-tour="onboarding-offer"]')).not.toBeNull();
+        expect(wrapper.offsetHeight).toBe(layout.offer.height);
+        // A press on New chat, as a pointer makes it: the offer puts itself away
+        // (until the next page load) and the press still starts the chat.
+        act(() => {
+            newChat!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 }));
+            newChat!.click();
+        });
+        await until(() => router.state.location.pathname === '/chats/c-new', 'the new chat');
+        expect(created).toEqual([{ dotId: 'd1', title: expect.any(String) }]);
+        expect(document.querySelector('[data-tour="onboarding-offer"]')).toBeNull();
     });
 }
 
@@ -206,7 +240,7 @@ it('anchors the offer under Help, below a title row only when the page has one (
         // The row under the header: the anchor moves down to its bottom, Help's column kept.
         vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(box(16, 80, 358, 108));
         const below = offerAnchor(help).getBoundingClientRect();
-        expect([below.left, below.right, below.bottom]).toEqual([340, 376, 188]);
+        expect([below.left, below.right, below.top, below.bottom]).toEqual([340, 376, 16, 188]);
         // Scrolled up under the header: back to Help's own box.
         vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(box(16, -200, 358, 108));
         expect(offerAnchor(help).getBoundingClientRect().bottom).toBe(48);
