@@ -29,6 +29,10 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### Fixed
+
+- **Short dashboard reference for agents:** it now says a bar or line chart has no `yLabel` (the series' labels name the values), which a socio guessed by analogy with `xLabel`, costing a refused check.
+
 ## v0.72.0 (2026-12-23)
 
 This release helps socios on small models build dashboards, makes the dashboards list easier to browse, and brings back the app lock switch now that the Socio app enforces it.

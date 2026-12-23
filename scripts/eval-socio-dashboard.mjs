@@ -15,8 +15,10 @@
 // SOCIO_CHECK_SESSION holds the same in the environment. Nothing secret is
 // printed. The dataset must be one that socio may read.
 //
-// Exit 0 when a draft was made and no tool call failed, 1 when not, 2 for a
-// usage error.
+// Exit 0 when a draft was made and every failed tool call was recovered from (a
+// later call of the same tool worked; a validate or preview answer that found
+// problems in the draft is a finding, not a failure), 1 when not, 2 for a usage
+// error.
 import console from 'node:console';
 import process from 'node:process';
 import { pathToFileURL } from 'node:url';
@@ -54,7 +56,31 @@ export function failedAnswer(content) {
     );
 }
 
-/** What a turn's events add up to: its tool calls, the failed ones, and the reply. */
+/**
+ * Tools whose `ok: false` is a finding, not a failure: they check a draft the socio wrote, and a
+ * socio that reads their problems and fixes the draft is doing the job (validate, then create).
+ */
+const CHECK_TOOLS = new Set(['validate_dashboard', 'preview_dashboard']);
+
+/** A check tool's answer that found problems in the draft (`ok: false`, or `dashboards.invalid`, with `problems`), as against a refusal. */
+export function checkFinding(name, content) {
+    if (!CHECK_TOOLS.has(name)) {
+        return false;
+    }
+    try {
+        const answer = JSON.parse(content);
+        if (!isObject(answer) || !Array.isArray(answer.problems) || answer.error) {
+            return false;
+        }
+        // validate_dashboard answers ok: false; preview_dashboard answers the invalid-definition
+        // outcome. Any other refusal (a missing source, no access) stays a failure.
+        return answer.ok === false || (answer.outcome === 'error' && answer.code === 'dashboards.invalid');
+    } catch {
+        return false;
+    }
+}
+
+/** What a turn's events add up to: its tool calls, the failed ones, the checks that found problems, and the reply. */
 export function summarize(events) {
     const names = new Map();
     const results = [];
@@ -67,8 +93,10 @@ export function summarize(events) {
             names.set(event.toolCallId, event.toolCallName);
         } else if (event.type === 'TOOL_CALL_RESULT') {
             const name = names.get(event.toolCallId) ?? 'tool';
-            const failed = failedAnswer(String(event.content ?? ''));
-            results.push({ name, failed });
+            const content = String(event.content ?? '');
+            const finding = checkFinding(name, content);
+            const failed = !finding && failedAnswer(content);
+            results.push({ name, failed, finding });
             // A draft this turn made: the id its successful create_dashboard answered.
             if (name === 'create_dashboard' && !failed) {
                 try {
@@ -93,9 +121,15 @@ export function summarize(events) {
         }
     }
     const failed = results.filter((r) => r.failed);
+    // A failed call the socio recovered from: a later call of the same tool worked.
+    const unrecovered = failed.filter(
+        (r) => !results.slice(results.indexOf(r) + 1).some((later) => later.name === r.name && !later.failed),
+    );
     return {
         toolCalls: results.length,
         failedCalls: failed.length,
+        unrecoveredCalls: unrecovered.length,
+        checkFindings: results.filter((r) => r.finding).length,
         failedTools: [...new Set(failed.map((r) => r.name))],
         created,
         readDocs: results.some((r) => r.name === 'read_docs'),
@@ -190,13 +224,17 @@ export async function runEval({ site, session, socio, dataset, fetchImpl = fetch
 /** The report: one line per finding, then the verdict. */
 export function report(site, found) {
     // A stream that ended before RUN_FINISHED proves nothing.
-    const ok = found.finished && found.drafts.length > 0 && found.failedCalls === 0 && !found.error;
+    // A failed call the socio recovered from (a later call of the same tool worked) doesn't fail the run.
+    const ok = found.finished && found.drafts.length > 0 && found.unrecoveredCalls === 0 && !found.error;
     return {
         ok,
         text: [
             `socio dashboard eval: ${new URL(site).origin}`,
             `draft dashboard: ${found.drafts.length ? `yes (${found.drafts.map((d) => `${d.id} "${d.title}"`).join(', ')})` : 'no'}`,
-            `tool calls: ${found.toolCalls}, failed: ${found.failedCalls}${found.failedTools.length ? ` (${found.failedTools.join(', ')})` : ''}`,
+            `tool calls: ${found.toolCalls}, failed: ${found.failedCalls}${found.failedTools.length ? ` (${found.failedTools.join(', ')})` : ''}${found.failedCalls ? `, not recovered: ${found.unrecoveredCalls}` : ''}`,
+            ...(found.checkFindings
+                ? [`checks that found problems: ${found.checkFindings} (validate or preview; not failures)`]
+                : []),
             `read the docs: ${found.readDocs ? 'yes' : 'no'}`,
             ...(found.finished ? [] : ['run finished: no (the stream ended early)']),
             ...(found.error ? [`run error: ${found.error}`] : []),
