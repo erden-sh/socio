@@ -143,6 +143,8 @@ const VALUES: Record<string, string | number | readonly string[]> = {
     reports: ['Telegram (1 sent)'],
     counts: ['2 sent', '1 failed'],
     provider: 'Google',
+    // The app lock's workspaces, a list.
+    names: ['Acme', 'Globex'],
     count: 2,
 };
 
