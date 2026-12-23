@@ -51,6 +51,25 @@ export interface AskOpening {
  * second), so the panel keeps the focus it takes.
  */
 export const OPEN_ASK = 'socio:open-ask';
+
+/** How long an opening waits for the panel to be ready (its words still loading). */
+export const PENDING_ASK_MS = 30_000;
+/**
+ * The last opening the panel hasn't taken yet: the header's button mounts
+ * its listener only once the panel's words are in (`onDemand`), so an
+ * opening asked for before then (a redirect, a click on a cold load) waits
+ * here and the button takes it when it mounts. One at a time: the latest
+ * wins.
+ */
+let pending: { opening: AskOpening; at: number } | undefined;
+
+/** The opening still waiting for the panel, if any and recent; taken once. */
+export function takePendingAsk(now = performance.now()): AskOpening | undefined {
+    const waiting = pending;
+    pending = undefined;
+    return waiting && now - waiting.at < PENDING_ASK_MS ? waiting.opening : undefined;
+}
+
 export function openAsk(opening: AskOpening = {}) {
     const start = performance.now();
     const open = () => {
@@ -60,6 +79,7 @@ export function openAsk(opening: AskOpening = {}) {
         ) {
             requestAnimationFrame(open);
         } else {
+            pending = { opening, at: performance.now() };
             window.dispatchEvent(new CustomEvent<AskOpening>(OPEN_ASK, { detail: opening }));
         }
     };

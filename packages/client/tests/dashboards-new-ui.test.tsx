@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { getI18n } from 'react-i18next';
 import { createMemoryRouter, Outlet, RouterProvider, type RouteObject } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -216,6 +217,68 @@ it('takes the old /dashboards/new address to the list with the panel open', asyn
     await until(() => !!box()?.value, 'the filled-in box');
     expect(box()!.value).toBe('Build me a dashboard: ');
     expect(sent()).toEqual([]);
+});
+
+/**
+ * A cold load: the panel's words (`ask`, on demand) arrive after the
+ * opening was asked for, so the header's button isn't listening yet. The
+ * opening waits and the panel opens with it once they are in.
+ */
+async function withAskWordsLate(run: () => Promise<void>) {
+    const i18n = getI18n();
+    const words = i18n.getResourceBundle('en-US', 'ask') as Record<string, unknown>;
+    i18n.removeResourceBundle('en-US', 'ask');
+    try {
+        await run();
+    } finally {
+        if (!i18n.hasResourceBundle('en-US', 'ask')) {
+            i18n.addResourceBundle('en-US', 'ask', words);
+        }
+    }
+}
+const askWordsArrive = async () => {
+    const i18n = getI18n();
+    const words = JSON.parse(
+        JSON.stringify((await import('../../i18n/locales/en-US/ask.json', { with: { type: 'json' } })).default),
+    ) as Record<string, unknown>;
+    await act(async () => {
+        i18n.addResourceBundle('en-US', 'ask', words);
+        i18n.emit('loaded', { 'en-US': ['ask'] });
+    });
+    await settle();
+};
+
+it('opens the panel from the old address once its words arrive late (cold load)', async () => {
+    await withAskWordsLate(async () => {
+        const router = await render('/dashboards/new');
+        await until(() => router.state.location.pathname === '/dashboards', 'the list');
+        await settle();
+        await settle();
+        // The opening was asked for; nothing is listening yet.
+        expect($('[data-slot="ask-panel"]')).toBeNull();
+        await askWordsArrive();
+        await until(() => !!box()?.value, 'the filled-in box');
+        expect(box()!.value).toBe('Build me a dashboard: ');
+        expect(sent()).toEqual([]);
+    });
+});
+
+it('opens the panel from a click made before its words arrive (cold load)', async () => {
+    await withAskWordsLate(async () => {
+        await render('/data/datasets/ds1');
+        await until(() => !!$('[data-part="dataset-new-dashboard"]'), 'the dataset page');
+        await act(async () => $('[data-part="dataset-new-dashboard"]')!.click());
+        await settle();
+        await settle();
+        expect($('[data-slot="ask-panel"]')).toBeNull();
+        await askWordsArrive();
+        await until(() => !!box()?.value, 'the filled-in box');
+        expect(box()!.value).toBe('Build me a dashboard of Orders: ');
+        expect(requests.filter((request) => request.url.startsWith('/api/ask/')).at(-1)?.url).toBe(
+            '/api/ask/conversation?kind=dataset&id=ds1',
+        );
+        expect(sent()).toEqual([]);
+    });
 });
 
 it('keeps ?advanced the JSON editor', async () => {

@@ -43,6 +43,7 @@ import {
     isAskShortcut,
     OPEN_ASK,
     openAsk,
+    takePendingAsk,
     withAskDraft,
     type AskOpening,
 } from './ask-context';
@@ -123,9 +124,17 @@ export const AskButton = onDemand(['ask'], function AskButton(_props: SlotProps[
             event.preventDefault();
             onWindow();
         };
-        const onOpen = (event: Event) => onOpening((event as CustomEvent<AskOpening | undefined>).detail);
+        const onOpen = (event: Event) => {
+            takePendingAsk();
+            onOpening((event as CustomEvent<AskOpening | undefined>).detail);
+        };
         window.addEventListener('keydown', onKey);
         window.addEventListener(OPEN_ASK, onOpen);
+        // An opening asked for before the listener was here (its words still loading).
+        const waiting = takePendingAsk();
+        if (waiting) {
+            onOpening(waiting);
+        }
         return () => {
             window.removeEventListener('keydown', onKey);
             window.removeEventListener(OPEN_ASK, onOpen);
