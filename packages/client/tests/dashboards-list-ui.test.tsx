@@ -107,7 +107,6 @@ function open(as: Shell = shell) {
     const router = createMemoryRouter(
         [
             { path: '/dashboards', element: <DashboardList /> },
-            { path: '/dashboards/new', element: <p>ask a socio</p> },
             { path: '/dashboards/:id', element: <p>a dashboard</p> },
         ],
         { initialEntries: ['/dashboards'] },
@@ -246,12 +245,17 @@ it('explains dashboards and offers ways to start when there are none', async () 
     const empty = $('[data-slot="dashboard-empty"]')!;
     expect(empty.textContent).toContain('No dashboards yet');
     expect(empty.textContent).toContain('A dashboard puts tiles, charts and tables over your datasets on one page');
-    expect($('[data-part="dashboard-empty-new"]')!.getAttribute('href')).toBe('/dashboards/new?advanced');
+    expect($('[data-part="dashboard-advanced"]')!.getAttribute('href')).toBe('/dashboards/new?advanced');
     expect($('[data-slot="dashboard-empty-help"]')!.getAttribute('href')).toBe('/docs/dashboards');
     expect($('[data-slot="dashboard-toolbar"]')).toBeNull();
+    // Ask a socio opens the Ask panel here (dashboards-new-ui.test.tsx): the list stays.
+    const asked = vi.fn();
+    window.addEventListener('socio:open-ask', asked);
     await act(async () => $('[data-part="dashboard-empty-ask"]')!.click());
-    await until(() => router.state.location.pathname === '/dashboards/new', 'the ask screen');
-    expect(router.state.location.search).toBe('');
+    await until(() => asked.mock.calls.length > 0, 'the Ask panel');
+    window.removeEventListener('socio:open-ask', asked);
+    expect((asked.mock.calls[0]![0] as CustomEvent).detail).toEqual({ draft: 'Build me a dashboard: ' });
+    expect(router.state.location.pathname).toBe('/dashboards');
 });
 
 it('starts over for another person in the shell, dropping what was asked for the one before', async () => {

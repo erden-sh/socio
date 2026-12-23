@@ -8,6 +8,8 @@
         "title": "Dataset not found",
         "description": "It was deleted, or it isn’t yours. <back>Back to Data</back>"
     },
+    "new-dashboard": "New dashboard",
+    "dashboard-prompt": "Build me a dashboard of {{dataset}}: ",
     "export-sqlite": "Export SQLite",
     "delete": "Delete",
     "no-description": "No description.",

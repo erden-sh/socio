@@ -4,6 +4,8 @@ import { MODULE_IDS } from '@socio/shared/modules';
 
 import type { ClientModule } from '../types';
 
+import { DASHBOARD_CARD_TOOLS, DashboardToolRenderer } from './DashboardToolCard';
+
 /**
  * Dashboards (CB-452): tiles, charts, tables and checks over the
  * person's datasets, personal or in a Space. Behind the `dashboards`
@@ -19,4 +21,9 @@ export const dashboardsModule: ClientModule = {
     opens: { path: '/dashboards' },
     sidebar: 'workspace',
     access: ({ workspace }) => !!workspace.flags?.on.includes('dashboards'),
+    // A draft a socio saved shows in the chat as a card with Open (the other data tools stay steps).
+    toolRenderers: {
+        cards: DASHBOARD_CARD_TOOLS,
+        Register: DashboardToolRenderer,
+    },
 };

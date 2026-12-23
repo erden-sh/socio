@@ -86,6 +86,13 @@ const host = (value: unknown) => {
     }
 };
 const titleOf = (args: Args, result: Args) => quote(result.title) ?? quote(args.title);
+const fields = (value: unknown): Args => (value && typeof value === 'object' ? (value as Args) : {});
+/** A dashboard definition's title, from a tool's `definition`. */
+const definitionTitle = (args: Args) => quote(fields(args.definition).title);
+/** A view definition's name, from a tool's `definition`. */
+const definitionName = (args: Args) => quote(fields(args.definition).name);
+/** The title of the dashboard a result names (`{ dashboard: { title } }`). */
+const dashboardTitle = (result: Args) => quote(fields(result.dashboard).title);
 
 /**
  * An icon and plain verbs per tool,
@@ -234,6 +241,65 @@ const labels: Record<string, ToolLabel> = {
         icon: 'key-round',
         verbs: ['Asking for access', 'Asked for access'],
         detail: (args) => prefixed('to', args.dataset ?? args.folder),
+    },
+    // Data sources, dashboards and views (CB-452).
+    list_data_sources: {
+        icon: 'database',
+        verbs: ['Listing data sources', 'Listed data sources'],
+    },
+    describe_source: {
+        icon: 'database',
+        verbs: ['Describing', 'Described'],
+        detail: (args) => text(args.source) ?? 'a dataset',
+    },
+    preview_query: {
+        icon: 'database',
+        verbs: ['Trying a query', 'Tried a query'],
+        detail: (args) => prefixed('on', fields(fields(args.spec).source).table),
+    },
+    list_dashboards: {
+        icon: 'chart-column',
+        verbs: ['Listing dashboards', 'Listed dashboards'],
+    },
+    read_dashboard: {
+        icon: 'chart-column',
+        verbs: ['Reading', 'Read'],
+        detail: (_args, result) => dashboardTitle(result) ?? 'a dashboard',
+    },
+    validate_dashboard: {
+        icon: 'file-check',
+        verbs: ['Checking a dashboard', 'Checked a dashboard'],
+        detail: (args) => definitionTitle(args),
+    },
+    preview_dashboard: {
+        icon: 'chart-column',
+        verbs: ['Previewing a dashboard', 'Previewed a dashboard'],
+        detail: (args) => definitionTitle(args),
+    },
+    create_dashboard: {
+        icon: 'chart-column',
+        verbs: ['Making a dashboard', 'Made a dashboard'],
+        detail: (args, result) => dashboardTitle(result) ?? definitionTitle(args),
+    },
+    update_dashboard: {
+        icon: 'chart-column',
+        verbs: ['Changing a dashboard', 'Changed a dashboard'],
+        detail: (args, result) => dashboardTitle(result) ?? definitionTitle(args),
+    },
+    list_views: {
+        icon: 'table',
+        verbs: ['Listing views', 'Listed views'],
+        detail: (args) => prefixed('of', args.table),
+    },
+    create_view: {
+        icon: 'table',
+        verbs: ['Making a view', 'Made a view'],
+        detail: (args) => definitionName(args) ?? prefixed('of', args.table),
+    },
+    update_view: {
+        icon: 'table',
+        verbs: ['Changing a view', 'Changed a view'],
+        detail: (args) => definitionName(args) ?? prefixed('of', args.table),
     },
     files_put: {
         icon: 'file-up',

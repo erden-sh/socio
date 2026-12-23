@@ -68,6 +68,45 @@ it('names tools in plain words, with a fallback for unknown ones', () => {
     expect(formatDuration(72_000)).toBe('1m 12s');
 });
 
+it('names the data and dashboard tools, with the title they acted on (CB-452)', () => {
+    const names = [
+        'list_data_sources',
+        'describe_source',
+        'preview_query',
+        'list_dashboards',
+        'read_dashboard',
+        'validate_dashboard',
+        'preview_dashboard',
+        'create_dashboard',
+        'update_dashboard',
+        'list_views',
+        'create_view',
+        'update_view',
+    ];
+    for (const name of names) {
+        expect(toolLabel(name, {}, {}, true).verb, name).not.toMatch(/^Used /);
+    }
+    expect(
+        toolLabel(
+            'create_dashboard',
+            { definition: { title: 'Sales' } },
+            { dashboard: { title: 'Sales by month' } },
+            true,
+        ),
+    ).toMatchObject({ icon: 'chart-column', verb: 'Made a dashboard', detail: '“Sales by month”' });
+    expect(toolLabel('validate_dashboard', { definition: { title: 'Sales' } }, {}, false)).toMatchObject({
+        verb: 'Checking a dashboard',
+        detail: '“Sales”',
+    });
+    expect(
+        toolLabel('preview_query', { spec: { source: { dataset: 'ds1', table: 'orders' } } }, {}, true),
+    ).toMatchObject({ verb: 'Tried a query', detail: 'on orders' });
+    expect(toolLabel('update_view', { table: 'orders', definition: {} }, {}, true)).toMatchObject({
+        verb: 'Changed a view',
+        detail: 'of orders',
+    });
+});
+
 it('names only icons in its list, so each client can map them all', () => {
     const names = new Set<string>(TOOL_ICONS);
     expect(names.size).toBe(TOOL_ICONS.length);
