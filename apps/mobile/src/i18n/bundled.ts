@@ -49,6 +49,8 @@ import { LOCALE_FILES } from './locale-files';
  * words a dashboard's settings say as the web's ParamBar does (a window's Dates and Last, its count and unit).
  * `dataspace.views` and `errors.dataspace` the web's words a dataset view says as the web's does (its
  * stamps being prepared after an upgrade, or refused for lack of disk space).
+ * `issues.detail` and `issues.form` the web's issue words an issue's admin actions say as the web does
+ * (Apply, Ignore, Delete issue and its question, a file's "Delete <name>", what came of each).
  */
 export const APP_NAMESPACES = [
     'common',
@@ -94,6 +96,8 @@ export const APP_NAMESPACES = [
     'dashboards',
     'dataspace.views',
     'errors.dataspace',
+    'issues.detail',
+    'issues.form',
 ] as const;
 
 export type AppNamespace = (typeof APP_NAMESPACES)[number];
