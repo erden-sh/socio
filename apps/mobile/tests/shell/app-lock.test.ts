@@ -228,6 +228,43 @@ describe('before the cold start’s first read', () => {
         expect(lock.get()).toEqual({ kind: 'open' });
     });
 
+    it('a start that finishes in the background, with the lock off, opens on the return', async () => {
+        const { lock, store, move } = fakes();
+        await move('background');
+        await lock.start(store);
+        expect(lock.get()).toEqual({ kind: 'open' });
+        await move('active', 2_000);
+        expect(lock.get()).toEqual({ kind: 'open' });
+    });
+
+    it('a start that finishes in the background, with the lock on, locks, and asks once active', async () => {
+        const { lock, store, move, prompts, answers } = fakes({ required: ['Acme'] });
+        await move('background');
+        const started = lock.start(store);
+        expect(lock.get()).toEqual({ kind: 'covered' });
+        await started;
+        expect(lock.get()).toMatchObject({ kind: 'locked', episode: 1 });
+        lock.appeared(PROMPT);
+        expect(prompts).toEqual([]);
+        answers.push('unlocked');
+        await move('active', 2_000);
+        expect(prompts).toEqual([PROMPT]);
+        expect(lock.get()).toEqual({ kind: 'open' });
+    });
+
+    it('a stay in the background from before the start counts: a long one relocks', async () => {
+        const { lock, store, rows, move } = fakes();
+        await move('background');
+        await lock.start(store);
+        expect(lock.get()).toEqual({ kind: 'open' });
+        // The policy comes on while still away; the long return covers at once, then locks.
+        rows.push({ id: 'w9', origin: 'https://acme.example.com', name: 'Acme' });
+        await lock.refresh();
+        expect(lock.get()).toEqual({ kind: 'covered' });
+        await move('active', APP_LOCK_AFTER_MS + 1);
+        expect(lock.get()).toMatchObject({ kind: 'locked' });
+    });
+
     it('a registry that can’t be read fails the start, leaving the launch’s failure screen in view', async () => {
         const { lock, store } = fakes({ required: ['Acme'] });
         const broken = { ...store, appLockRequired: () => Promise.reject(new Error('registry closed')) };
@@ -296,11 +333,25 @@ describe('a return to the foreground', () => {
         lock.appeared(PROMPT);
         await move('background');
         expect(lock.get()).toMatchObject({ kind: 'locked', asking: true });
+        // However long the passcode screen takes, the unlock counts.
+        await move('background', APP_LOCK_AFTER_MS * 2);
         answer('unlocked');
         await settle();
-        await move('active', APP_LOCK_AFTER_MS * 2);
+        await move('active', 1_000);
         expect(lock.get()).toEqual({ kind: 'open' });
         expect(prompts).toHaveLength(1);
+    });
+
+    it('counts a stay in the background after an unlock there, from the unlock', async () => {
+        const { lock, store, answer, move } = fakes({ required: ['Acme'] });
+        await lock.start(store);
+        lock.appeared(PROMPT);
+        await move('background');
+        answer('unlocked');
+        await settle();
+        expect(lock.get()).toEqual({ kind: 'covered' });
+        await move('active', APP_LOCK_AFTER_MS + 1);
+        expect(lock.get()).toMatchObject({ kind: 'locked', episode: 2 });
     });
 
     it('with the lock off, never covers going away, and opens after a long return’s read', async () => {
@@ -427,12 +478,15 @@ describe('reads that overlap, and refreshes', () => {
         expect(lock.get()).toEqual({ kind: 'open' });
     });
 
-    it('a refresh never opens a lock: only an unlock does', async () => {
-        const { lock, store, rows } = fakes({ required: ['Acme'] });
+    it('a refresh opens a lock only once no lock applies any more', async () => {
+        const { lock, store, rows } = fakes({ required: ['Acme', 'Globex'] });
         await lock.start(store);
+        rows.splice(0, 1);
+        await lock.refresh();
+        expect(lock.get()).toMatchObject({ kind: 'locked', episode: 1 });
         rows.length = 0;
         await lock.refresh();
-        expect(lock.get()).toMatchObject({ kind: 'locked' });
+        expect(lock.get()).toEqual({ kind: 'open' });
     });
 });
 

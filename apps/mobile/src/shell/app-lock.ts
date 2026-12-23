@@ -30,15 +30,17 @@ import { workspaceTitle } from './session';
 //   and coming back opens it. The person's own choice can't be turned on there,
 //   and one made before the passcode went is not kept to. A capability read that
 //   fails is 'unknown', never 'none': the lock stays on, and Unlock tries again.
-// - **Reads** run one after another. A cold start or a long return makes a
-//   relock due, which the next read to settle decides; no read opens a lock or
-//   takes the background cover away (only an unlock, and a short return with no
-//   relock due, do). Otherwise the app opens without an unlock only when a fresh
-//   read says the lock is off (nothing requires it, or nothing to unlock with).
-//   A cold start and every long return put the cover up at once, whatever the
-//   state, and the fresh read then locks or opens: nothing shows before it is
-//   known that no lock applies.
-//   Every return to the foreground reads the phone's capabilities again.
+// - **One rule for the state** (`settle`), from facts, never from the state
+//   before: a prompt in flight stays; a relock due (a cold start, a long return,
+//   queued before the read that decides it) covers; a required lock the phone
+//   can't meet says so; a lock that applies and isn't cleared (by an unlock, or
+//   a read finding no lock) locks; a cleared one covers in the background; else
+//   open. So the app opens only after an unlock or once a read found no lock
+//   applying, and no sequence leaves a bare cover in the foreground
+//   (tests/shell/app-lock-property.test.ts runs random sequences against a model).
+// - **Reads** run one after another; every return to the foreground reads the
+//   phone's capabilities again. A stay in the background (from before the start
+//   too, and from an unlock made there) counts from when it began.
 //
 // No React Native: tests/shell runs it under Node with a fake prompt and AppState;
 // src/platform/app-lock.ts binds expo-local-authentication and the registry.
@@ -233,11 +235,22 @@ export function createAppLock(deps: AppLockDeps): AppLock {
     /** The screen appeared while the app wasn't active: ask with this prompt once it is. */
     let askWhenActive: string | null = null;
     let asking = false;
+    /** The current lock's last prompt didn't unlock: it says so. */
+    let failed = false;
     /**
      * A cold start or a long return asked for the lock: the reads queued before it can't decide it,
      * only one queued after (`relockAfter` is the last read queued then). Null when none is due.
      */
     let relockAfter: number | null = null;
+    /**
+     * Whether the app may show with the lock on: the person unlocked since the lock was last asked
+     * for, or a read since found no lock applying. A relock that applies clears it.
+     */
+    let cleared = false;
+    /** The last read failed (the registry): the lock applies until one succeeds. */
+    let stale = false;
+    /** The next lock is a new episode (it asks by itself once more), even over the current lock. */
+    let renew = false;
     /** Reads run one after another, so each holds settings no older than the one before. */
     let reads: Promise<void> = Promise.resolve();
     let queued = 0;
@@ -249,22 +262,54 @@ export function createAppLock(deps: AppLockDeps): AppLock {
             listener();
         }
     };
-    const set = (next: AppLockState) => {
-        state = next;
-        emit();
-    };
-    const lockNow = () => {
+    const inBackground = () => deps.appState.current() === 'background';
+    const applies = () => stale || appLockOn(lock);
+
+    /**
+     * The one place the state changes (prompts aside): from the facts, never from the state before,
+     * so no sequence of events can leave a cover nothing removes. In order: a prompt in flight stays;
+     * a relock due covers (or keeps the lock) until its read; a required lock the phone can't meet
+     * says so; a lock that applies and isn't cleared locks; a cleared one covers in the background;
+     * otherwise the app is open.
+     */
+    const settle = () => {
         if (state.kind === 'locked' && asking) {
             return;
         }
-        episode += 1;
-        askedThisEpisode = false;
-        askWhenActive = null;
-        set({ kind: 'locked', episode, asking: false, failed: false });
+        if (!applies()) {
+            cleared = true;
+        }
+        let next: AppLockState;
+        if (relockAfter !== null) {
+            next = state.kind === 'locked' && !renew ? state : { kind: 'covered' };
+        } else if (!stale && appLockUnmet(lock)) {
+            cleared = false;
+            next = { kind: 'unmet', workspaces: lock.required };
+        } else if (applies() && !cleared) {
+            if (state.kind !== 'locked' || renew) {
+                episode += 1;
+                askedThisEpisode = false;
+                askWhenActive = null;
+                failed = false;
+                renew = false;
+            }
+            next = { kind: 'locked', episode, asking: false, failed };
+        } else if (applies() && inBackground()) {
+            next = { kind: 'covered' };
+        } else {
+            next = { kind: 'open' };
+        }
+        if (!sameState(state, next)) {
+            state = next;
+            emit();
+        }
     };
 
-    /** Reads the settings, after any read still running. A failed capability read is 'unknown', never 'none'. */
-    const read = (): Promise<number> => {
+    /**
+     * Reads the settings, after any read still running; resolves its place in the queue, and the
+     * error when the registry couldn't be read. A failed capability read is 'unknown', never 'none'.
+     */
+    const read = (): Promise<{ readonly n: number; readonly error?: unknown }> => {
         const mine = ++queued;
         const next = reads.then(async () => {
             if (store === null) {
@@ -280,54 +325,38 @@ export function createAppLock(deps: AppLockDeps): AppLock {
                 }),
             ]);
             lock = { required: rows.map((row) => ({ id: row.id, name: workspaceTitle(row) })), chosen, method };
+            stale = false;
             emit();
         });
         reads = next.catch(() => {});
-        return next.then(() => mine);
+        return next.then(
+            () => ({ n: mine }),
+            (error: unknown) => {
+                onError(error);
+                stale = true;
+                return { n: mine, error };
+            },
+        );
     };
     const relockNow = () => {
         relockAfter = queued;
     };
 
-    /**
-     * Settles the state after a read. It never opens a lock (only an unlock does) and never takes the
-     * background cover away (only a return does); it locks when a relock is due, and turns the unmet
-     * cover into the lock, or away, once the phone or the policy changed.
-     */
-    const decide = (read: number) => {
-        const due = relockAfter !== null && read > relockAfter;
-        if (appLockUnmet(lock)) {
-            if (!(state.kind === 'locked' && asking)) {
-                if (due) {
-                    relockAfter = null;
-                }
-                set({ kind: 'unmet', workspaces: lock.required });
-            }
-            return;
-        }
-        const on = appLockOn(lock);
-        if (due) {
+    /** After a read: one queued after a relock was asked for decides it (a failed one locks), then settle. */
+    const decide = (n: number) => {
+        if (relockAfter !== null && n > relockAfter) {
             relockAfter = null;
-            if (on) {
-                lockNow();
-            } else if (state.kind === 'covered' && !inBackground()) {
-                // A long return with the lock off now.
-                set({ kind: 'open' });
+            if (applies()) {
+                cleared = false;
+                renew = true;
             }
         }
-        if (state.kind === 'unmet') {
-            // Met now (a passcode set) or no longer required (the workspace removed).
-            if (on) {
-                lockNow();
-            } else {
-                set({ kind: 'open' });
-            }
-        }
+        settle();
     };
-
-    const inBackground = () => deps.appState.current() === 'background';
-
-    const readThenDecide = () => read().then(decide).catch(onError);
+    const readThenDecide = async () => {
+        const { n } = await read();
+        decide(n);
+    };
 
     const ask = async (prompt: string) => {
         if (state.kind !== 'locked' || asking) {
@@ -335,67 +364,56 @@ export function createAppLock(deps: AppLockDeps): AppLock {
         }
         const mine = state.episode;
         asking = true;
-        set({ kind: 'locked', episode: mine, asking: true, failed: false });
+        failed = false;
+        state = { kind: 'locked', episode: mine, asking: true, failed: false };
+        emit();
         const outcome = await deps.auth.authenticate(prompt).catch((error: unknown) => {
             onError(error);
             return 'failed' as const;
         });
         asking = false;
-        if (state.kind !== 'locked' || state.episode !== mine) {
-            return;
-        }
-        if (outcome === 'unlocked') {
-            // Android's passcode screen is a trip to the background: it doesn't count.
-            backgroundedAt = null;
+        if (outcome === 'unlocked' && state.kind === 'locked' && state.episode === mine) {
+            // Android's passcode screen is a trip to the background: it doesn't count, but a stay in
+            // the background after it does, from now.
+            backgroundedAt = inBackground() ? now() : null;
             relockAfter = null;
-            set({ kind: 'open' });
+            cleared = true;
+            failed = false;
+            state = { kind: 'locked', episode: mine, asking: false, failed: false };
+            settle();
             return;
         }
+        // Said at once, with Unlock to try again, whatever a read below still has to settle.
+        failed = true;
+        state = { kind: 'locked', episode: mine, asking: false, failed: true };
+        emit();
+        settle();
         if (outcome === 'unavailable' || lock.method === 'unknown') {
             // The phone may have changed, or its capabilities couldn't be read: read them again.
-            await read().catch(onError);
-            if (outcome === 'unavailable') {
-                if (appLockUnmet(lock)) {
-                    set({ kind: 'unmet', workspaces: lock.required });
-                    return;
-                }
-                if (!appLockOn(lock)) {
-                    // Nothing requires it, and the phone has nothing to unlock with.
-                    set({ kind: 'open' });
-                    return;
-                }
-            }
+            const { n } = await read();
+            decide(n);
         }
-        set({ kind: 'locked', episode: mine, asking: false, failed: true });
     };
 
     const follow = (appState: string) => {
         if (appState === 'background') {
             backgroundedAt ??= now();
-            if (state.kind === 'open' && appLockOn(lock)) {
-                set({ kind: 'covered' });
-            }
+            settle();
             return;
         }
         if (backgroundedAt !== null) {
             const away = now() - backgroundedAt;
             backgroundedAt = null;
-            // A clock set back counts as a long trip.
+            // A clock set back counts as a long trip. Covered at once, whatever the state: the lock may
+            // have come on while away (a policy answer, a passcode set for the person's choice).
             if (away < 0 || away > APP_LOCK_AFTER_MS) {
                 relockNow();
-                // At once, whatever the state was: the lock may have come on while away (a policy
-                // answer, a passcode set for the person's choice). The fresh read locks or opens it.
-                if (state.kind === 'open') {
-                    set({ kind: 'covered' });
-                }
-            } else if (state.kind === 'covered' && relockAfter === null) {
-                // A short trip (a picker, a share sheet): the cover goes, with no prompt. Not while an
-                // earlier long trip's relock waits on its read: the cover stays until that read decides.
-                set({ kind: 'open' });
             }
-            // Every return reads the phone again (a passcode or Face ID set up meanwhile), keeping the
-            // cover and any lock due.
+            settle();
+            // Every return reads the phone again (a passcode or Face ID set up meanwhile).
             void readThenDecide();
+        } else {
+            settle();
         }
         if (appState === 'active' && askWhenActive !== null && state.kind === 'locked') {
             const prompt = askWhenActive;
@@ -416,23 +434,25 @@ export function createAppLock(deps: AppLockDeps): AppLock {
         start: async (next) => {
             store = next;
             unsubscribe ??= deps.appState.subscribe(follow);
-            relockNow();
-            // Covered until the first read says whether a lock applies.
-            if (state.kind === 'open') {
-                set({ kind: 'covered' });
+            // Launched (or sent) to the background before this: that trip counts from now.
+            if (inBackground()) {
+                backgroundedAt ??= now();
             }
-            let settled: number;
-            try {
-                settled = await read();
-            } catch (error) {
+            // Covered until the first read says whether a lock applies.
+            cleared = false;
+            relockNow();
+            settle();
+            const { n, error } = await read();
+            if (error !== undefined) {
                 // The registry couldn't be read, so the launch fails (device-store.ts) and no workspace
                 // opens: its failure screen, with Try again, must not be hidden. Try again starts here again.
-                if (state.kind === 'covered') {
-                    set({ kind: 'open' });
-                }
+                stale = false;
+                relockAfter = null;
+                lock = NO_APP_LOCK;
+                settle();
                 throw error;
             }
-            decide(settled);
+            decide(n);
         },
         refresh: () => readThenDecide(),
         appeared: (prompt) => {
@@ -462,13 +482,17 @@ export function createAppLock(deps: AppLockDeps): AppLock {
                 });
                 if (outcome !== 'unlocked') {
                     if (outcome === 'unavailable' || lock.method === 'unknown') {
-                        await read().catch(onError);
+                        decide((await read()).n);
                     }
                     return false;
                 }
             }
             await kept.setAppLockChoice(on);
-            await read();
+            const { n, error } = await read();
+            decide(n);
+            if (error !== undefined) {
+                throw error;
+            }
             return true;
         },
         stop: () => {
@@ -476,6 +500,26 @@ export function createAppLock(deps: AppLockDeps): AppLock {
             unsubscribe = null;
         },
     };
+}
+
+/** Whether two states show the same thing (a new object for the same lock is no change). */
+function sameState(a: AppLockState, b: AppLockState): boolean {
+    if (a.kind !== b.kind) {
+        return false;
+    }
+    if (a.kind === 'locked' && b.kind === 'locked') {
+        return a.episode === b.episode && a.asking === b.asking && a.failed === b.failed;
+    }
+    if (a.kind === 'unmet' && b.kind === 'unmet') {
+        return (
+            a.workspaces.length === b.workspaces.length &&
+            a.workspaces.every(
+                (workspace, index) =>
+                    workspace.id === b.workspaces[index]?.id && workspace.name === b.workspaces[index]?.name,
+            )
+        );
+    }
+    return true;
 }
 
 /** Where a workspace's policy is kept (the registry). */

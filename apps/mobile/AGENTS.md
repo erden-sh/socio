@@ -1469,17 +1469,24 @@ sign-in): it signs nothing out. The rules are `src/shell/app-lock.ts` under Node
   locks at the next cold start or long trip, not at once. The lock screen asks by itself once each time
   it appears (each lock is an `episode`), only while AppState is 'active' (or not known yet at launch),
   so never over a system prompt; Unlock asks again; a cancel or a failure stays locked and says so.
-- **Reads** of the settings (the registry, the choice, the phone's capabilities) run one after another.
-  A cold start or a long return makes a relock due that only a read queued after it decides, so an
-  overlapping refresh (a policy change, a root state change) can't drop it. No read opens a lock (only
-  an unlock does) or takes the background cover away (only a short return does, and not while a relock
-  is still due: two returns in a row keep the cover until the long one's read decides). A cold start and
-  every long return put the cover up at once, whatever the state (the lock may have come on while away:
-  a policy answer, a passcode that makes the person's choice count), and the fresh read locks or opens;
-  a cold start whose registry can't be read fails the launch instead, whose screen shows nothing of a
-  workspace. Every return to the
-  foreground reads the phone's capabilities again, short trips included, keeping the cover and any
-  prompt in flight. A capability read that fails is `'unknown'`, never `'none'`: the lock stays on,
+- **One rule for the state** (`settle` in `src/shell/app-lock.ts`), worked out from facts each time,
+  never from the state before: a prompt in flight stays; a relock due covers (or keeps the lock); a
+  required lock the phone can't meet is `unmet`; a lock that applies and isn't cleared locks; a cleared
+  one covers in the background; otherwise the app is open. A cold start and a long return make a relock
+  due that only a read queued after it decides, so an overlapping refresh (a policy change, a root
+  state change) can't drop it, and they cover at once, whatever the state (the lock may have come on
+  while away: a policy answer, a passcode that makes the person's choice count). A due read that finds
+  the lock applying clears `cleared`, a new episode; an unlock, or a read finding no lock applying,
+  sets it. So the app opens only after an unlock or once a read found no lock applying, and no sequence
+  leaves a bare cover in the foreground: `tests/shell/app-lock-property.test.ts` runs 400 seeded random
+  sequences (starts in either state, trips of every length, policy and capability changes, held and
+  failing reads, every prompt outcome) against a model kept apart from the code. A stay in the
+  background counts from when it began, one from before the start and one after an unlock made there
+  (Android's passcode screen) included. A cold start whose registry can't be read fails the launch
+  instead, whose screen shows nothing of a workspace; a later read that fails keeps the lock on until
+  one succeeds. Reads of the settings (the registry, the choice, the phone's capabilities) run one
+  after another, and every return to the foreground reads the capabilities again, short trips
+  included. A capability read that fails is `'unknown'`, never `'none'`: the lock stays on,
   Unlock tries again (and reads again after a failure), and Settings' row is fixed with a note.
 - **The cover** (`screens/app-lock.tsx`, `AppLockLayer` around everything in `src/app.tsx` but the system
   bars) is `CoverLayer` (`screens/cover-layer.tsx`, Update Socio's too): the screens stay mounted, take
