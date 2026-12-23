@@ -343,6 +343,19 @@ describe('decisions, online only', () => {
     });
 });
 
+describe('a pull that settles a request', () => {
+    it('tells the listeners, so the notification cleanup hears what `view` now says', async () => {
+        const s = await setup();
+        const told = vi.fn();
+        disposers.push(s.actions.subscribe(told));
+        expect(s.actions.view('a2')).toMatchObject({ status: 'pending' });
+        s.item('a2').status = 'denied';
+        await s.source.pull('', null);
+        expect(s.actions.view('a2')).toMatchObject({ status: 'denied' });
+        expect(told).toHaveBeenCalled();
+    });
+});
+
 describe('a late read', () => {
     it('never puts a decided request back to waiting: a read sent before Approve answers with the decision', async () => {
         let held: (() => void) | null = null;

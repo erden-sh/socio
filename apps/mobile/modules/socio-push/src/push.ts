@@ -254,17 +254,40 @@ export async function deliveredTags(): Promise<DeliveredTag[]> {
     const seen = new Set<string>();
     const delivered: DeliveredTag[] = [];
     for (const value of Array.isArray(listed) ? listed : []) {
-        const { workspaceId, tag } = (value ?? {}) as Partial<DeliveredTag>;
-        if (typeof workspaceId !== 'string' || !ID.test(workspaceId) || !isTag(tag)) {
+        const one = parseDeliveredTag(value);
+        if (one === null) {
             continue;
         }
-        const key = `${workspaceId}\n${tag}`;
+        const key = `${one.workspaceId}\n${one.tag}`;
         if (!seen.has(key)) {
             seen.add(key);
-            delivered.push({ workspaceId, tag });
+            delivered.push(one);
         }
     }
     return delivered;
+}
+
+/** A workspace and tag as the native side handed them, or null when they aren't one. */
+function parseDeliveredTag(value: unknown): DeliveredTag | null {
+    const { workspaceId, tag } = (value ?? {}) as Partial<DeliveredTag>;
+    return typeof workspaceId === 'string' && ID.test(workspaceId) && isTag(tag) ? { workspaceId, tag } : null;
+}
+
+/**
+ * Calls `listener` each time Android's messaging service posts a notification it keeps under its
+ * tag (an approval's), while the app runs; never on iOS, whose module has no such event.
+ */
+export function addDeliveredListener(listener: (delivered: DeliveredTag) => void): { remove(): void } {
+    const module = native();
+    if (!module.addListener || !module.deliveredTags) {
+        return { remove() {} };
+    }
+    return module.addListener('onDelivered', (value) => {
+        const delivered = parseDeliveredTag(value);
+        if (delivered) {
+            listener(delivered);
+        }
+    });
 }
 
 /** Clears the workspace's notification Android keeps under `tag`, and its group's summary. A no-op on iOS. */

@@ -833,8 +833,8 @@ fake server and a real `cache.db` (`node:sqlite`):
   undo only for an automatic approval that can be); `openDetails` answers `{ kind: 'opened', full, view }`
   (the server's `{ full }`, and the request marked opened, else read again); one request at a time per request; one that breaks off (no answer, or a 5xx) leaves it
   `unconfirmed`, read again once online, never sent again; a 409 or 404 reads it again, by status alone
-  (the 409s carry no `code`). Its listeners hear each change of state, of a view kept in memory and of
-  the connection NetInfo reports. `watch(id)` reads a shown request every 5 s while it waits, every 2 s while
+  (the 409s carry no `code`). Its listeners hear each change of state, of a view kept in memory, of the
+  `approvals` rows (a pull's too) and of the connection NetInfo reports. `watch(id)` reads a shown request every 5 s while it waits, every 2 s while
   its socio carries on (the web's rule), in the foreground and online only; a return from the background
   asks about each request still waiting, four at a time with a 10 s timeout. Every answer updates its
   row (`cache.confirm`) when the collection holds it or it waits, else `view(id)` keeps it in memory. A
@@ -1375,7 +1375,9 @@ in `src/platform/push-taps.ts`, which launch starts after push:
   and `inbox.test.ts`; Maestro's `link-cold-room.yaml` (Android).
 - **Settled approvals leave the tray** (`src/push/approval-cleanup.ts`, listed and cleared by
   `src/platform/approval-notifications.ts`): after each inbox read, on each change the open scope's
-  approvals tell (a decision made here clears at once, by what the scope holds, with no read) and after a
+  approvals tell (a decision made here, or a pull that settled a request, clears at once, by what the
+  scope holds, with no read), on Android as socio-push's service posts an approval's push (`onDelivered`,
+  `addDeliveredListener`: a settled push that came after the decision's pass) and after a
   tap on an approval's notification (its request opens as it is, settled or not), a pass clears every
   delivered notification tagged `approval:<id>` whose request is no longer pending (approved, denied,
   expired, or a 404). Each is read through its own workspace's open scope only and skipped while another

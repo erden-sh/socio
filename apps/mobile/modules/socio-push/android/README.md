@@ -58,7 +58,8 @@ relay's generic alert, for a push too large for FCM), with no JavaScript running
   so a second mention never replaces the first; an approval's (tag `approval:<id>`) goes under the
   notify() tag `socio.push.tagged:<workspace>:<tag>` instead, so its settled push replaces its waiting
   one, and `deliveredTags()` lists those on show and `cancelTag(workspace, tag)` clears one with its
-  group's summary (the app's cleanup, src/push/approval-cleanup.ts); the workspace's name is the sub-text when more than one
+  group's summary (the app's cleanup, src/push/approval-cleanup.ts); each one posted is told to
+  JavaScript as the `onDelivered` event (`{workspaceId, tag}`) while it listens; the workspace's name is the sub-text when more than one
   workspace has a registration; the public version says "New message in <workspace>". The channels,
   `socio.messages` ("Mentions and room activity", high) and `socio.reports` ("Reports from socios",
   default, for a later `kind: "report"`), are made as the app starts (`SocioPushPackage`), before any
@@ -89,7 +90,7 @@ only the shell holds, so only adb can call it. `SEED` makes a workspace's keys a
 `PushNotifier` under Robolectric 4.16.1 at SDK 24 and 34 (the newest it runs on JDK 17), after T3 Code's
 `AgentNotificationsTest`: decryption, retries and the 64-id history, the chat on screen, grouping, the
 flags and the lease, the relay's text, the tap token, notifications turned off, and an approval's key
-(the settled push replacing the waiting one, `deliveredTags`, `cancelTag`); and `PushStore`'s
+(the settled push replacing the waiting one, `deliveredTags`, `cancelTag`, the delivered listener); and `PushStore`'s
 seen ids and taps under Robolectric, and `TapRelay` (a tap before the listener) on the plain JVM. Robolectric fetches its Android runtime from Maven Central on its
 first run. It also runs `WebPushCrypto` against `../vectors.json`, the file iOS's XCTest reads: RFC 8291 Appendix A,
 the web-push 3.6.7 body and web-push's two-record body, a flipped byte, a record size below the record, the

@@ -299,6 +299,33 @@ describe("Android's approval notifications", () => {
         expect(extra.cancelTag).toHaveBeenCalledOnce();
     });
 
+    it('hands the delivered listener what is one, and nothing on iOS', async () => {
+        const listeners: ((value: unknown) => void)[] = [];
+        mocks.requireNativeModule.mockImplementation(() => ({
+            ...mocks.native,
+            deliveredTags: vi.fn(async () => []),
+            addListener: vi.fn((_event: string, listener: (value: unknown) => void) => {
+                listeners.push(listener);
+                return { remove: vi.fn() };
+            }),
+        }));
+        const push = await load();
+        const heard: unknown[] = [];
+        push.addDeliveredListener((value) => heard.push(value));
+        for (const listener of listeners) {
+            listener({ workspaceId: WORKSPACE, tag: 'approval:ap-1' });
+            listener({ workspaceId: '../x', tag: 'approval:ap-1' });
+            listener({ workspaceId: WORKSPACE, tag: '' });
+            listener('nope');
+        }
+        expect(heard).toEqual([{ workspaceId: WORKSPACE, tag: 'approval:ap-1' }]);
+
+        vi.resetModules();
+        mocks.requireNativeModule.mockImplementation(() => mocks.native);
+        const ios = await load();
+        expect(() => ios.addDeliveredListener(() => {}).remove()).not.toThrow();
+    });
+
     it('lists nothing and cancels nothing on iOS, whose module has neither', async () => {
         const push = await load();
         expect(await push.deliveredTags()).toEqual([]);

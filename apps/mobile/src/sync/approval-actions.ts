@@ -95,7 +95,7 @@ export type ApprovalFeedback = (kind: 'success' | 'error') => void;
 
 export interface ApprovalActionsOptions {
     readonly fetch: AuthedFetch;
-    readonly cache: Pick<SnapshotCache, 'rows' | 'confirm'>;
+    readonly cache: Pick<SnapshotCache, 'rows' | 'confirm' | 'subscribe'>;
     readonly appState: AppStateSource;
     readonly network: NetworkSource;
     /** Whether the server is away (the scheduler's status). */
@@ -119,8 +119,10 @@ export interface ApprovalActions {
     /** A request's state on this device: the same object until it changes. */
     state(id: string): ApprovalRequestState;
     /**
-     * Calls `listener` after each change of a state, of a view kept in memory
-     * or of the connection NetInfo reports (`blocked()`). Returns the unsubscribe.
+     * Calls `listener` after each change of a state, of a view kept in memory,
+     * of the `approvals` collection's rows (a pull's too: a request a shell pull
+     * turned denied or expired) or of the connection NetInfo reports
+     * (`blocked()`). Returns the unsubscribe.
      */
     subscribe(listener: () => void): () => void;
     /** Approve or Deny (`POST …/decision`), with a haptic. */
@@ -502,6 +504,15 @@ export function createApprovalActions(options: ApprovalActionsOptions): Approval
     };
 
     const unsubscribes = [
+        // The rows `view` reads: a pull that changes a request tells the listeners too.
+        cache.subscribe((change) => {
+            if (
+                change.upserts.some((row) => row.collection === APPROVALS) ||
+                change.removes.some((row) => row.collection === APPROVALS)
+            ) {
+                tell();
+            }
+        }),
         appState.subscribe((next) => {
             if (!isForeground(next)) {
                 backgroundedAt ??= now();

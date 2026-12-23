@@ -152,6 +152,29 @@ class PushNotifierTest {
   }
 
   @Test
+  fun anApprovalsPostTellsTheDeliveredListenerAndNothingElseDoes() {
+    val heard = mutableListOf<Pair<String, String>>()
+    PushNotifier.setDeliveredListener { workspaceId, tag -> heard += workspaceId to tag }
+    try {
+      receive(approval("ap-1", "Ana asks you to approve"))
+      receive(source.push("reg-a"))
+      receive(approval("ap-1", "Approved"))
+      assertEquals(listOf("ws-a" to "approval:ap-1", "ws-a" to "approval:ap-1"), heard)
+      // Not posted (notifications off): nothing is told.
+      shadowOf(manager).setNotificationsEnabled(false)
+      receive(approval("ap-2", "Bo asks you to approve"))
+      assertEquals(2, heard.size)
+      // Unset, nothing is told.
+      shadowOf(manager).setNotificationsEnabled(true)
+      PushNotifier.setDeliveredListener(null)
+      receive(approval("ap-3", "Cy asks you to approve"))
+      assertEquals(2, heard.size)
+    } finally {
+      PushNotifier.setDeliveredListener(null)
+    }
+  }
+
+  @Test
   fun cancelTagClearsOnlyThatWorkspacesApprovalAndItsSummary() {
     source.register("reg-b", "ws-b", "Beta")
     receive(approval("ap-1", "Ana asks you to approve"))

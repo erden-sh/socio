@@ -10,7 +10,14 @@ import {
 } from 'expo-notifications';
 import { Platform } from 'react-native';
 
-import { addTapListener, deleteInbox, readInbox, setScreen, takeLaunchTap } from '../../modules/socio-push';
+import {
+    addDeliveredListener,
+    addTapListener,
+    deleteInbox,
+    readInbox,
+    setScreen,
+    takeLaunchTap,
+} from '../../modules/socio-push';
 import type { Store } from '../data';
 import { screenPath } from '../navigation/presence-path';
 import { rootState } from '../navigation/root-gate';
@@ -52,7 +59,8 @@ import {
 //   `setScreen`.
 // - Both: the inbox files are read once launch has opened the first scope, on
 //   each return, as another workspace's scope opens, and (iOS) as a
-//   notification comes while the app is in front. After each read, a pass
+//   notification comes while the app is in front (Android: as socio-push's
+//   service posts an approval's push, `onDelivered`). After each read, a pass
 //   clears the delivered notifications of approvals no longer pending
 //   (src/push/approval-cleanup.ts, through approval-notifications.ts); a
 //   change the open scope's approvals tell (a decision made here) runs one by
@@ -165,15 +173,25 @@ if (Platform.OS === 'ios') {
 }
 
 let started = false;
-/** What the taps, the inbox and the cleanup have started and not finished: for the tests, which await it. */
-let work: Promise<unknown> = Promise.resolve();
+/**
+ * What the taps, the inbox and the cleanup have started and not finished, for the tests, which
+ * await it. Only that it settles is kept, never a result, so the chain holds nothing as it grows.
+ */
+let work: Promise<undefined> = Promise.resolve(undefined);
 const track = (next: Promise<unknown>) => {
-    work = Promise.all([work, next]);
+    const settled = next.then(
+        () => undefined,
+        () => undefined,
+    );
+    work = work.then(() => settled);
 };
+
+/** The tracked chain itself (tests/platform/push-taps.test.ts: it resolves to undefined). */
+export const pushTapsWork = (): Promise<undefined> => work;
 
 /** Resolves once everything started so far has finished (tests/platform/push-taps.test.ts). */
 export async function pushTapsIdle(): Promise<void> {
-    let seen: Promise<unknown>;
+    let seen: Promise<undefined>;
     do {
         seen = work;
         await seen;
@@ -280,6 +298,12 @@ export function startPushTaps(store: Store): void {
     } else if (hasSocioPush()) {
         const tapped = (target: PushTarget) => tap(target);
         addTapListener(tapped);
+        // The service posted an approval's push (a settled one after a decision here, say): a pass that reads.
+        addDeliveredListener(({ tag }) => {
+            if (approvalIdOf(tag) !== null) {
+                track(cleanup.run());
+            }
+        });
         // The launch's tap, then one on the intent at each return (a recreated activity, a tap before the listener).
         followLaunchTaps({ take: takeLaunchTap, tapped, appState, onError: warn });
         // The service holds back a push for the chat on screen while the app is resumed.

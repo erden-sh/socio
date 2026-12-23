@@ -4,6 +4,7 @@
 // the tap and screen calls.
 export type { PushKeys, PushState, PushStorage } from './src/native';
 export {
+    addDeliveredListener,
     addTapListener,
     cancelTag,
     createKeys,

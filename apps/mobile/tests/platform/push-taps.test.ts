@@ -17,6 +17,7 @@ const m = vi.hoisted(() => {
         received: new Set<() => void>(),
         response: new Set<(response: unknown) => void>(),
         tap: new Set<(tap: unknown) => void>(),
+        delivered: new Set<(delivered: { workspaceId: string; tag: string }) => void>(),
     };
     const state = {
         os: 'ios' as 'ios' | 'android',
@@ -74,6 +75,10 @@ vi.mock('../../modules/socio-push', () => ({
     addTapListener: (listener: (tap: unknown) => void) => {
         m.listeners.tap.add(listener);
         return { remove: () => m.listeners.tap.delete(listener) };
+    },
+    addDeliveredListener: (listener: (delivered: { workspaceId: string; tag: string }) => void) => {
+        m.listeners.delivered.add(listener);
+        return { remove: () => m.listeners.delivered.delete(listener) };
     },
     deliveredTags: vi.fn(async () => [...m.state.tagged]),
     cancelTag: vi.fn(async (workspaceId: string, tag: string) => {
@@ -156,7 +161,10 @@ function workspaceScope(id: string, statuses: Record<string, Status>) {
         scope: { workspace: { id }, approvals, scheduler: { poke: () => {} } },
         statuses,
         reads,
-        /** A decision made in the app: the view changes and the listeners hear it (approval-actions.ts's keep). */
+        /**
+         * A decision made in the app, or a shell pull that settled it: the view changes and the
+         * listeners hear it (approval-actions.ts's keep, and its forwarding of the cache's changes).
+         */
         decide(approvalId: string, status: Status) {
             statuses[approvalId] = status;
             views.set(approvalId, { status });
@@ -303,6 +311,31 @@ describe('on iOS', () => {
     });
 });
 
+describe('the snapshot and the tracker', () => {
+    it('clears a request a shell pull settles after the last pass, with no read', async () => {
+        m.state.presented = [presented('b-waiting', ACME, 'approval:b')];
+        const taps = await start();
+        expect(ids()).toEqual(['b-waiting']);
+        const acme = scopes.get(ACME)!;
+        const before = acme.reads.length;
+        // The shell's pull brings b as expired: the scope's approvals tell (approval-actions.ts).
+        acme.decide('b', 'expired');
+        await taps.pushTapsIdle();
+        expect(ids()).toEqual([]);
+        expect(acme.reads.length).toBe(before);
+    });
+
+    it('keeps no result of the work it tracks, however much there was', async () => {
+        const taps = await start();
+        const acme = scopes.get(ACME)!;
+        for (let index = 0; index < 200; index += 1) {
+            acme.decide('b', 'pending');
+        }
+        await taps.pushTapsIdle();
+        await expect(taps.pushTapsWork()).resolves.toBeUndefined();
+    });
+});
+
 describe('on Android', () => {
     beforeEach(() => {
         m.state.os = 'android';
@@ -334,6 +367,30 @@ describe('on Android', () => {
         expect(m.state.opened).toEqual(['/approvals/x']);
         expect(scopes.get(BETA)!.reads).toContain('x');
         expect(m.state.tagged).toEqual([]);
+    });
+
+    it("clears a settled push the service posts after the decision's cleanup ended", async () => {
+        m.state.tagged = [{ workspaceId: ACME, tag: 'approval:b' }];
+        const taps = await start();
+        const acme = scopes.get(ACME)!;
+        acme.decide('b', 'approved');
+        await taps.pushTapsIdle();
+        expect(m.state.tagged).toEqual([]);
+        // The server's settled push lands afterward and is posted under the same key.
+        m.state.tagged = [{ workspaceId: ACME, tag: 'approval:b' }];
+        for (const listener of [...m.listeners.delivered]) {
+            listener({ workspaceId: ACME, tag: 'approval:b' });
+        }
+        await taps.pushTapsIdle();
+        expect(m.state.tagged).toEqual([]);
+        // Another tag's delivery runs no pass.
+        const push = await import('../../modules/socio-push');
+        const listed = vi.mocked(push.deliveredTags).mock.calls.length;
+        for (const listener of [...m.listeners.delivered]) {
+            listener({ workspaceId: ACME, tag: 'room-1' });
+        }
+        await taps.pushTapsIdle();
+        expect(vi.mocked(push.deliveredTags).mock.calls.length).toBe(listed);
     });
 
     it('keeps one whose cancel failed for the next pass', async () => {

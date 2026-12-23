@@ -44,6 +44,17 @@ object PushNotifier {
     screen = if (workspaceId != null && path != null) workspaceId to path else null
   }
 
+  /**
+   * Told each workspace and tag a notification kept under its tag (an approval's) was just posted
+   * under, while JavaScript listens (the module's `onDelivered`), so the app's cleanup can clear a
+   * settled push that came after it last looked. Called on the poster's thread.
+   */
+  @Volatile private var delivered: ((workspaceId: String, tag: String) -> Unit)? = null
+
+  fun setDeliveredListener(listener: ((workspaceId: String, tag: String) -> Unit)?) {
+    delivered = listener
+  }
+
   /** Mentions and room activity (high), socios' reports (default). Made at app start (SocioPushPackage), before any prompt. */
   fun createChannels(context: Context) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -95,7 +106,15 @@ object PushNotifier {
     }
     if (target != null && onScreen(target)) return
     val key = taggedKey(target)
-    post(context, source, content, key ?: TAG, (key ?: id ?: java.util.UUID.randomUUID().toString()).hashCode())
+    val posted = post(context, source, content, key ?: TAG, (key ?: id ?: java.util.UUID.randomUUID().toString()).hashCode())
+    val tag = target?.tag
+    if (posted && key != null && target != null && tag != null) {
+      try {
+        delivered?.invoke(target.workspaceId, tag)
+      } catch (error: Exception) {
+        Log.w(LOG, "the delivered listener failed: ${error.javaClass.simpleName}")
+      }
+    }
   }
 
   /** The notify() tag of a push kept under its tag (an approval's), or null for one under its own id. */
@@ -134,7 +153,8 @@ object PushNotifier {
       PackageManager.PERMISSION_GRANTED
   }
 
-  private fun post(context: Context, source: PushSource, content: PushContent, tag: String, id: Int) {
+  /** Posts it; false when the system refused it. */
+  private fun post(context: Context, source: PushSource, content: PushContent, tag: String, id: Int): Boolean {
     createChannels(context)
     val tap = content.target?.let { source.putTap(it) }
     val publicText =
@@ -175,7 +195,9 @@ object PushNotifier {
       }
     } catch (error: SecurityException) {
       Log.w(LOG, "notifications aren't allowed")
+      return false
     }
+    return true
   }
 
   // The badge (the notification count) is never set here: the app sets it from its own counts.
