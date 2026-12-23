@@ -9,6 +9,8 @@ import type { RoomView } from '@socio/shared/rooms/rooms';
 import { openCacheDb } from '../../src/data';
 import type { AuthedFetch, AuthedRequestInit } from '../../src/net/authed-fetch';
 import { createRoomActions, type RoomActionsOptions } from '../../src/sync/room-actions';
+import { createRoomLeaves, followMembership } from '../../src/sync/room-leaves';
+import { roomReadKind } from '../../src/sync/room-send';
 import { createRoomViews, forgetRoom } from '../../src/sync/rooms';
 import { CONVERSATIONS, SHELL_SNAPSHOTS, WORKSPACE_SNAPSHOT } from '../../src/sync/shell';
 import { openSnapshotCache } from '../../src/sync/snapshot-cache';
@@ -60,7 +62,9 @@ function setup(answers: Record<string, () => Response | Promise<Response>>, opti
     const viewStale = vi.fn((_roomId: string) => {});
     const listChanged = vi.fn();
     const left = vi.fn(async (_roomId: string) => {});
+    const leaves = createRoomLeaves();
     const actions = createRoomActions({
+        leaves,
         fetch,
         network,
         away: () => false,
@@ -73,7 +77,7 @@ function setup(answers: Record<string, () => Response | Promise<Response>>, opti
         left,
         ...options,
     });
-    return { actions, calls, network, viewChanged, viewStale, listChanged, left };
+    return { actions, leaves, calls, network, viewChanged, viewStale, listChanged, left };
 }
 
 const path = (what: string) => `/api/rooms/${ROOM}/${what}`;
@@ -164,12 +168,13 @@ describe('leaving', () => {
     it('leaves, then the room goes from the phone and its screens', async () => {
         const s = setup({ [`POST ${path('leave')}`]: () => json(200, { ok: true }) });
         const heard = vi.fn();
-        s.actions.subscribe(() => heard(s.actions.hasLeft(ROOM)));
+        s.leaves.subscribe(() => heard(s.leaves.generation(ROOM), s.left.mock.calls.length));
         expect(await s.actions.leave(ROOM, { kind: 'leave' })).toEqual({ kind: 'done', value: null });
         expect(s.calls).toEqual([{ url: path('leave'), init: { method: 'POST', json: {} } }]);
         expect(s.left).toHaveBeenCalledWith(ROOM);
-        expect(s.actions.hasLeft(ROOM)).toBe(true);
-        expect(heard).toHaveBeenLastCalledWith(true);
+        expect(s.leaves.standing(ROOM)).toBe(true);
+        // Marked before `left` drops the room: no confirmation can write it back in between.
+        expect(heard).toHaveBeenCalledExactlyOnceWith(1, 0);
     });
 
     it('the only admin hands the role on first, then leaves', async () => {
@@ -199,7 +204,8 @@ describe('leaving', () => {
         expect(s.calls).toHaveLength(1);
         expect(await s.actions.leave(ROOM, { kind: 'leave' })).toEqual({ kind: 'refused', reason: 'last_admin' });
         expect(s.left).not.toHaveBeenCalled();
-        expect(s.actions.hasLeft(ROOM)).toBe(false);
+        expect(s.leaves.generation(ROOM)).toBe(0);
+        expect(s.leaves.standing(ROOM)).toBe(false);
         expect(s.viewStale).toHaveBeenCalledTimes(2);
     });
 
@@ -212,15 +218,16 @@ describe('leaving', () => {
         expect(s.left).not.toHaveBeenCalled();
     });
 
-    it('joining the room again lets its screen open', async () => {
+    it('accepting an invite to the room again here ends the leave; its generation stays', async () => {
         const s = setup({
             [`POST ${path('leave')}`]: () => json(200, { ok: true }),
             [`POST ${path('accept')}`]: () => json(200, view()),
         });
         await s.actions.leave(ROOM, { kind: 'leave' });
-        expect(s.actions.hasLeft(ROOM)).toBe(true);
+        expect(s.leaves.standing(ROOM)).toBe(true);
         await s.actions.accept(ROOM, 1);
-        expect(s.actions.hasLeft(ROOM)).toBe(false);
+        expect(s.leaves.standing(ROOM)).toBe(false);
+        expect(s.leaves.generation(ROOM)).toBe(1);
     });
 });
 
@@ -236,15 +243,32 @@ describe('a leave’s late answers', () => {
                 answer = resolve;
             });
         };
-        const views = createRoomViews({ db, fetch });
-        const cache = await openSnapshotCache({ db, definitions: SHELL_SNAPSHOTS, now: () => 1_000 });
+        // As the scope wires them: the cache asks the leaves before each confirmation, and a view
+        // answer or a pull that lists the room again ends a leave.
+        const leaves = createRoomLeaves();
+        const views = createRoomViews({ db, fetch, onValue: (roomId) => leaves.member(roomId) });
+        const cache = await openSnapshotCache({
+            db,
+            definitions: SHELL_SNAPSHOTS,
+            now: () => 1_000,
+            admits: leaves.admits,
+        });
+        const stop = followMembership(leaves, cache);
+        /** What the scope does once the server took a leave. */
+        const leave = async () => {
+            leaves.leave(ROOM);
+            await forgetRoom({ views, cache }, ROOM);
+        };
         return {
             db,
             views,
             cache,
+            leaves,
+            leave,
             answer: (response: Response) => answer(response),
             reads: () => reads,
             async close() {
+                stop();
                 await views.close();
                 await cache.close();
                 await db.close();
@@ -255,7 +279,7 @@ describe('a leave’s late answers', () => {
 
     const workspace = (conversations: unknown[]) =>
         WORKSPACE_SNAPSHOT.split({ user: { id: 'u-ana' }, conversations, spaces: [], dots: [] });
-    const roomRow = { id: ROOM, kind: 'room', title: 'Launch', dotId: 'sebas' };
+    const roomRow = { id: ROOM, kind: 'room', title: 'Launch', dotId: 'sebas', unread: 4 };
 
     it('a view read that started before the leave stores nothing', async () => {
         const s = await stores();
@@ -287,6 +311,86 @@ describe('a leave’s late answers', () => {
         // A pull after it no longer lists it.
         s.cache.applySnapshot(WORKSPACE_SNAPSHOT, '', s.cache.beginPull(), workspace([]), null);
         expect(s.cache.rows(CONVERSATIONS).has(ROOM)).toBe(false);
+        await s.close();
+    });
+
+    it('a read mark’s hand-off captured before the leave doesn’t bring the room back', async () => {
+        const s = await stores();
+        s.cache.applySnapshot(WORKSPACE_SNAPSHOT, '', s.cache.beginPull(), workspace([roomRow]), null);
+        const kind = roomReadKind({ cache: s.cache });
+        const write = { row: {}, payload: { roomId: ROOM, seq: 30 } } as never;
+        const context = {
+            fetch: async () => json(200, { lastSeq: 30, unread: 0 }),
+            signal: new AbortController().signal,
+            resolve: () => null,
+            claimed: () => false,
+        } as never;
+        // The mark went and its answer came; the outbox applies the hand-off later, after the leave.
+        const done = (await kind.send(write, context)) as { action: string; handOff?: () => Promise<void> };
+        expect(done.handOff).toBeDefined();
+        await s.leave();
+        await done.handOff!();
+        expect(s.cache.rows(CONVERSATIONS).has(ROOM)).toBe(false);
+        await s.cache.flush();
+        const reopened = await openSnapshotCache({ db: s.db, definitions: SHELL_SNAPSHOTS, now: () => 2_000 });
+        expect(reopened.rows(CONVERSATIONS).has(ROOM)).toBe(false);
+        await reopened.close();
+        await s.close();
+    });
+
+    it('no confirmation writes a left room’s row back (a rename’s answer), others’ and deletes still apply', async () => {
+        const s = await stores();
+        const other = { ...roomRow, id: 'room-2' };
+        s.cache.applySnapshot(WORKSPACE_SNAPSHOT, '', s.cache.beginPull(), workspace([roomRow, other]), null);
+        await s.leave();
+        await s.cache.confirm({
+            collection: CONVERSATIONS,
+            scope: '',
+            key: ROOM,
+            value: { ...roomRow, title: 'Late' },
+        });
+        await s.cache.confirm({
+            collection: CONVERSATIONS,
+            scope: '',
+            key: 'room-2',
+            value: { ...other, title: 'Ok' },
+        });
+        expect(s.cache.rows(CONVERSATIONS).has(ROOM)).toBe(false);
+        expect(JSON.parse(s.cache.rows(CONVERSATIONS).get('room-2')!.json).title).toBe('Ok');
+        await s.cache.confirm({ collection: CONVERSATIONS, scope: '', key: 'room-2', deleted: true });
+        expect(s.cache.rows(CONVERSATIONS).has('room-2')).toBe(false);
+        await s.close();
+    });
+
+    it('joined again on another client: a pull begun after the leave lists the room and ends it', async () => {
+        const s = await stores();
+        s.cache.applySnapshot(WORKSPACE_SNAPSHOT, '', s.cache.beginPull(), workspace([roomRow]), null);
+        const before = s.cache.beginPull();
+        await s.leave();
+        // An answer made before the leave: the room stays gone and the leave stands.
+        s.cache.applySnapshot(WORKSPACE_SNAPSHOT, '', before, workspace([roomRow]), null);
+        expect(s.leaves.standing(ROOM)).toBe(true);
+        // Accepted on the web, then the phone refreshes: the list holds it, and its confirmations apply again.
+        s.cache.applySnapshot(WORKSPACE_SNAPSHOT, '', s.cache.beginPull(), workspace([roomRow]), null);
+        expect(s.cache.rows(CONVERSATIONS).has(ROOM)).toBe(true);
+        expect(s.leaves.standing(ROOM)).toBe(false);
+        expect(s.leaves.generation(ROOM)).toBe(1);
+        await s.cache.confirm({ collection: CONVERSATIONS, scope: '', key: ROOM, value: { ...roomRow, unread: 0 } });
+        expect(JSON.parse(s.cache.rows(CONVERSATIONS).get(ROOM)!.json).unread).toBe(0);
+        await s.close();
+    });
+
+    it('a view read begun after the leave answering is a member’s answer: the leave ends', async () => {
+        const s = await stores();
+        await s.leave();
+        const item = s.views.item(ROOM);
+        const release = item.use();
+        const reading = item.refresh();
+        await vi.waitFor(() => expect(s.reads()).toBe(1));
+        s.answer(json(200, view()));
+        await reading;
+        release();
+        expect(s.leaves.standing(ROOM)).toBe(false);
         await s.close();
     });
 });

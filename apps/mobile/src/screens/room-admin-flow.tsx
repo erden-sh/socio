@@ -1,5 +1,4 @@
-import { useIsFocused, useNavigation } from '@react-navigation/native';
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useState } from 'react';
 import { Pressable, View } from 'react-native';
 
 import type { RoomPerson, RoomRole } from '@socio/shared/rooms/rooms';
@@ -12,6 +11,7 @@ import {
     INVITE_LOADING,
     INVITE_NOTE,
     INVITE_PERSON,
+    INVITE_RETRY,
     INVITE_ROLE,
     INVITE_ROLES,
     INVITE_SOMEONE,
@@ -44,8 +44,11 @@ import { useStillMounted } from './still-mounted';
 // native sheet with the web's words: plainly, picking who takes the admin role
 // on (the only admin), or archiving the room (the only person). Once the
 // server took a leave, the room goes from the phone (`roomActions.left`) and
-// the screens go: this sheet as soon as it is on top again, the room's page by
-// itself (`useLeftRoom`).
+// the screens go (room-left.ts): the sheets as soon as they are on top again,
+// the room's page by itself from the Chat screen. The invite picker shows a
+// failed read over the people it holds with Try again, reads again as the
+// connection comes back, drops each person invited at once, and closes once
+// the person is no longer the room's admin.
 
 /** Where an admin's notice shows. */
 export type RoomAdminPlace = 'people' | 'socios' | 'invite' | 'leave';
@@ -99,24 +102,6 @@ export function AdminLine({ admin, place }: { admin: RoomAdmin; place: RoomAdmin
             {say(admin.notice.line)}
         </Text>
     ) : null;
-}
-
-/** Whether the person left room `roomId` from this phone (until they join it again). */
-export function useHasLeft(roomId: string): boolean {
-    const { roomActions } = useWorkspaceScope();
-    return useSyncExternalStore(roomActions.subscribe, () => roomActions.hasLeft(roomId));
-}
-
-/** Closes the screen once the person left the room, as soon as it is on top again (its own sheets gone). */
-export function useCloseWhenLeft(roomId: string, waiting: boolean): void {
-    const navigation = useNavigation();
-    const focused = useIsFocused();
-    const left = useHasLeft(roomId);
-    useEffect(() => {
-        if (left && focused && !waiting && navigation.canGoBack()) {
-            navigation.goBack();
-        }
-    }, [left, focused, waiting, navigation]);
 }
 
 /** Leave room: its question in a native sheet, then the request. `open` shows it; `asking` while it shows. */
@@ -241,18 +226,31 @@ function leaveSheet(props: {
 }
 
 /** Invite someone: its sheet, the people read as it opens. `open` shows it. */
-export function useInviteSheet(roomId: string, admin: RoomAdmin): { readonly open: () => void } {
+/**
+ * Invite someone: the people a room admin may invite in a tall native sheet, while `manage` holds (a
+ * refusal that took the role away closes it). `open` shows it; `showing` while it shows.
+ */
+export function useInviteSheet(
+    roomId: string,
+    admin: RoomAdmin,
+    manage: boolean,
+): { readonly open: () => void; readonly showing: boolean } {
     const scope = useWorkspaceScope();
     const say = useSay();
+    const { blocked } = useRoomActions(roomId);
+    const offline = blocked === 'offline' || blocked === 'away';
     const [open, setOpen] = useState(false);
     const [people, setPeople] = useState<readonly RoomPerson[] | null>(null);
     const [problem, setProblem] = useState<Words | null>(null);
+    // A read that failed (no answer, refused) offers Try again; offline reads again as the connection comes back.
+    const [failed, setFailed] = useState(false);
     const [role, setRole] = useState<RoomRole>('member');
     const [query, setQuery] = useState('');
-    // Read as the sheet opens, and again after each invite (who is left to invite).
+    // Read as the sheet opens, again after each invite (who is left to invite), on Try again and online again.
     const [reads, setReads] = useState(0);
+    const showing = open && manage;
     useEffect(() => {
-        if (!open) {
+        if (!showing || offline) {
             return undefined;
         }
         let live = true;
@@ -266,11 +264,14 @@ export function useInviteSheet(roomId: string, admin: RoomAdmin): { readonly ope
                 if (outcome.kind === 'done') {
                     setPeople(outcome.value);
                     setProblem(null);
+                    setFailed(false);
                 } else if (outcome.kind === 'busy') {
                     // Another request for the room is going: read once it ends.
                     waiting = whenRoomFree(scope.roomActions, roomId, () => setReads((count) => count + 1));
                 } else {
+                    // Shown over the people held too, which may be out of date now.
                     setProblem(roomAdminNotice({ kind: 'invitable' }, outcome));
+                    setFailed(outcome.kind !== 'blocked');
                 }
             })
             .catch(() => {});
@@ -278,13 +279,24 @@ export function useInviteSheet(roomId: string, admin: RoomAdmin): { readonly ope
             live = false;
             waiting?.();
         };
-    }, [scope, roomId, open, reads]);
-    const close = () => {
+    }, [scope, roomId, showing, offline, reads]);
+    const reset = () => {
         setOpen(false);
         setPeople(null);
         setProblem(null);
+        setFailed(false);
         setQuery('');
     };
+    // No longer the room's admin (the view read after a refusal says so): the picker goes with the button.
+    useEffect(() => {
+        if (open && !manage) {
+            setOpen(false);
+            setPeople(null);
+            setProblem(null);
+            setFailed(false);
+            setQuery('');
+        }
+    }, [open, manage]);
     const pick = (person: RoomPerson) => {
         if (admin.busy) {
             return;
@@ -295,12 +307,18 @@ export function useInviteSheet(roomId: string, admin: RoomAdmin): { readonly ope
             )
             .then((outcome) => {
                 if (outcome?.kind === 'done') {
+                    // Invited: off the list at once, then the list read again.
+                    setPeople((held) => held?.filter((known) => known.userId !== person.userId) ?? null);
                     setReads((count) => count + 1);
                 }
             });
     };
+    const shownProblem: Words | null =
+        offline && blocked !== null
+            ? roomAdminNotice({ kind: 'invitable' }, { kind: 'blocked', reason: blocked })
+            : problem;
     useRouteSheet(
-        open
+        showing
             ? {
                   testID: 'room-invite-sheet',
                   title: say(INVITE_SOMEONE),
@@ -335,19 +353,40 @@ export function useInviteSheet(roomId: string, admin: RoomAdmin): { readonly ope
                                   {say(admin.notice.line)}
                               </Text>
                           ) : null}
+                          {shownProblem !== null && people !== null ? (
+                              <Text
+                                  variant="footnote"
+                                  tone="muted"
+                                  accessibilityLiveRegion="polite"
+                                  testID="room-invite-problem"
+                              >
+                                  {say(shownProblem)}
+                              </Text>
+                          ) : null}
+                          {failed && !offline ? (
+                              <View className="items-start">
+                                  <Button
+                                      variant="ghost"
+                                      label={say(INVITE_RETRY)}
+                                      onPress={() => setReads((count) => count + 1)}
+                                      disabled={admin.busy}
+                                      testID="room-invite-retry"
+                                  />
+                              </View>
+                          ) : null}
                           <InviteList
                               people={people}
-                              problem={problem}
+                              problem={shownProblem}
                               query={query}
                               role={role}
-                              busy={admin.busy}
+                              busy={admin.busy || offline}
                               onPick={pick}
                           />
                       </>
                   ),
               }
             : null,
-        close,
+        reset,
     );
     return {
         open: () => {
@@ -355,6 +394,7 @@ export function useInviteSheet(roomId: string, admin: RoomAdmin): { readonly ope
             setRole('member');
             setOpen(true);
         },
+        showing,
     };
 }
 

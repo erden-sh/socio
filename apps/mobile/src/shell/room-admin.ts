@@ -86,6 +86,8 @@ export const INVITE_SOMEONE = roomMembers('invite-someone');
 export const INVITE_NOTE = roomMembers('invite.note');
 export const INVITE_LOADING = roomMembers('invite.loading');
 export const INVITE_EVERYONE = roomMembers('invite.everyone');
+/** Try again, under a read of whom to invite that failed (the room menu's words). */
+export const INVITE_RETRY = rooms('menu.try-again');
 export const INVITE_PERSON = roomMembers('invite.person');
 export const INVITE_ROLE = roomMembers('invite.role');
 export const INVITE_ROLES: readonly RoomRole[] = ['member', 'admin'];

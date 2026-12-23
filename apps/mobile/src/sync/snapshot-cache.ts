@@ -179,7 +179,8 @@ export interface SnapshotCache {
      * it (merge.ts), and is written straight away with whatever else is
      * pending; resolves once cache.db has it, so the outbox row goes only then.
      * A change to the row drops the ETag of the sources that feed it, in the
-     * same write: the next pull of theirs is a full one.
+     * same write: the next pull of theirs is a full one. One the `admits`
+     * option refuses as it comes (a left room's row) changes nothing.
      */
     confirm(change: ConfirmedChange): Promise<void>;
     /**
@@ -236,6 +237,12 @@ export interface SnapshotCacheOptions {
      * a meta row keeps the `serverVersion` it had.
      */
     readonly versions?: Pick<ServerVersions, 'observe' | 'highest'>;
+    /**
+     * Whether a confirmation may apply, asked as each `confirm` comes (room-leaves.ts:
+     * never a conversation row of a room the person left). One it refuses changes
+     * nothing and resolves at once. Unset: every one applies.
+     */
+    readonly admits?: (change: ConfirmedChange) => boolean;
 }
 
 interface PendingRow extends RowScope {
@@ -259,6 +266,7 @@ export async function openSnapshotCache({
     onWriteError,
     now = Date.now,
     versions,
+    admits = () => true,
 }: SnapshotCacheOptions): Promise<SnapshotCache> {
     const rows = new Map<string, Map<string, CachedRow>>();
     const metas = new Map<string, SyncMeta | null>();
@@ -623,6 +631,9 @@ export async function openSnapshotCache({
 
         confirm(change) {
             assertOpen();
+            if (!admits(change)) {
+                return Promise.resolve();
+            }
             const { collection, scope, key } = change;
             const id = scopeId(collection, scope);
             const held = confirmations.get(id) ?? new Map<string, Confirmation>();

@@ -37,14 +37,8 @@ import { AppSymbol, Button, Text } from '../ui';
 
 import { ActionMenu } from './action-menu';
 import { useOpenLink } from './open-link';
-import {
-    AdminLine,
-    type RoomAdmin,
-    useCloseWhenLeft,
-    useInviteSheet,
-    useLeaveRoom,
-    useRoomAdmin,
-} from './room-admin-flow';
+import { AdminLine, type RoomAdmin, useInviteSheet, useLeaveRoom, useRoomAdmin } from './room-admin-flow';
+import { useCloseWhenLeft } from './room-left';
 import { PersonAvatar, SocioMark } from './room-parts';
 
 // A room's Members sheet, from the room header's socios: the people (the
@@ -76,11 +70,11 @@ function RoomMembers({ id }: { id: string }) {
     const { value } = useBoundedState(scope.roomViews.item(id));
     const me = scope.workspace.appUserId;
     const admin = useRoomAdmin(id);
-    const invite = useInviteSheet(id, admin);
+    const abilities = roomAbilities(value, workspaceAdmin);
+    const invite = useInviteSheet(id, admin, abilities.manage);
     const leave = useLeaveRoom(id, value, value?.title ?? '', admin);
     useCloseWhenLeft(id, leave.asking);
     const members = value === null ? null : membersView(id, value, dots, me);
-    const abilities = roomAbilities(value, workspaceAdmin);
     return (
         <ScrollView
             testID="room-members"
@@ -122,6 +116,8 @@ function RoomMembers({ id }: { id: string }) {
                             </View>
                         ) : null}
                         <AdminLine admin={admin} place="people" />
+                        {/* An invite refused as the picker closed (the role taken away) says so here. */}
+                        {invite.showing ? null : <AdminLine admin={admin} place="invite" />}
                     </View>
                     <View className="gap-2">
                         <Section title={SOCIOS_TITLE}>

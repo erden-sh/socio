@@ -85,6 +85,8 @@ export interface RoomViewsOptions {
     readonly signal?: AbortSignal;
     /** A room the server says is gone for the reader (404): its writes go to the Unsent list. */
     readonly onGone?: (roomId: string) => void;
+    /** Each view the room takes (an answer, or a `put`): the reader is a member (room-leaves.ts). */
+    readonly onValue?: (roomId: string, view: RoomView) => void;
     readonly onError?: (error: unknown) => void;
     readonly now?: () => number;
 }

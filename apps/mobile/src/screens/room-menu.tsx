@@ -26,8 +26,9 @@ import { Button, AppSymbol, Text } from '../ui';
 import type { SymbolName } from '../ui/symbols';
 
 import { useOpenLink } from './open-link';
-import { useCloseWhenLeft, useLeaveRoom, useRoomAdmin } from './room-admin-flow';
+import { useLeaveRoom, useRoomAdmin } from './room-admin-flow';
 import { useRoomActions } from './room-invite';
+import { useCloseWhenLeft } from './room-left';
 
 // A room's menu, from the room header's menu button:
 // the reader's notification level there (`GET` as it opens, `PUT` on a pick,

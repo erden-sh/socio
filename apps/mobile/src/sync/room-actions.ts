@@ -5,6 +5,7 @@ import type { RoomPerson, RoomRole, RoomView } from '@socio/shared/rooms/rooms';
 import type { AuthedFetch } from '../net/authed-fetch';
 
 import { readAnswer } from './outbox-answers';
+import type { RoomLeaves } from './room-leaves';
 import type { WriteHold } from './session';
 import type { NetworkSource } from './triggers';
 
@@ -35,10 +36,12 @@ import type { NetworkSource } from './triggers';
 // - **An admin change's answer** goes to the room's view: a view answer is
 //   `put` in it, any other answer (and every refusal, a role that changed
 //   meanwhile among them) reads it again, so the buttons follow the server.
-// - **Leaving** tells `left` once the server took it: the scope drops the
+// - **Leaving** marks the leave in `leaves` once the server took it (its
+//   generation rises, room-leaves.ts), then tells `left`: the scope drops the
 //   room from the chat list and the room views (a confirmed delete, so a pull
 //   that started before it can't bring it back). From then on no answer of an
-//   earlier request is put in the room's view.
+//   earlier request is put in the room's view. An accept the server took
+//   ends the leave (`leaves.member`).
 // - Refusals are told by status and `code`, never the server's text.
 // No React Native: tests/sync runs it under Node against a fake fetch.
 
@@ -61,6 +64,8 @@ export type RoomActionOutcome<T> =
     | { readonly kind: 'no-answer' };
 
 export interface RoomActionsOptions {
+    /** The rooms left from this phone (the scope's `roomLeaves`). */
+    readonly leaves: RoomLeaves;
     readonly fetch: AuthedFetch;
     readonly network: NetworkSource;
     /** Whether the server is away (the scheduler's status). */
@@ -120,8 +125,6 @@ export interface RoomActions {
      * once the server took it; an archive puts the view and pulls the shell.
      */
     leave(roomId: string, plan: LeavePlan): Promise<RoomActionOutcome<null>>;
-    /** Whether the person left the room from this phone (until they join it again): its screen goes. */
-    hasLeft(roomId: string): boolean;
     /** Stops listening to the network. */
     dispose(): void;
 }
@@ -157,13 +160,10 @@ const peopleOf = (body: unknown): RoomPerson[] | null =>
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 export function createRoomActions(options: RoomActionsOptions): RoomActions {
-    const { fetch, network, away, hold, invitesChanged, joined, viewChanged, viewStale, listChanged, left } = options;
+    const { leaves, fetch, network, away, hold, invitesChanged, joined, viewChanged, viewStale, listChanged, left } =
+        options;
     const listeners = new Set<() => void>();
     const inFlight = new Set<string>();
-    /** Bumped as the person leaves a room: an answer to a request from before stores nothing. */
-    const leaves = new Map<string, number>();
-    /** Rooms left from here, until joined again: the subscribers hear it as `busy` ends. */
-    const gone = new Set<string>();
     let connected: boolean | null = null;
     const tell = () => {
         for (const listener of [...listeners]) {
@@ -265,7 +265,7 @@ export function createRoomActions(options: RoomActionsOptions): RoomActions {
      * nothing at all once the person left the room since the request went.
      */
     const settle = async (roomId: string, since: number, outcome: RoomActionOutcome<RoomView | null>) => {
-        if ((leaves.get(roomId) ?? 0) !== since || outcome.kind === 'blocked' || outcome.kind === 'busy') {
+        if (leaves.generation(roomId) !== since || outcome.kind === 'blocked' || outcome.kind === 'busy') {
             return;
         }
         if (outcome.kind === 'done' && outcome.value !== null) {
@@ -281,7 +281,7 @@ export function createRoomActions(options: RoomActionsOptions): RoomActions {
         path: string,
         init: { method: Method; json?: unknown },
     ): Promise<RoomActionOutcome<null>> => {
-        const since = leaves.get(roomId) ?? 0;
+        const since = leaves.generation(roomId);
         const outcome = await gated(roomId, true, async () => {
             const taken = await request(path, init, viewOf);
             await settle(roomId, since, taken);
@@ -304,14 +304,14 @@ export function createRoomActions(options: RoomActionsOptions): RoomActions {
                 { method: 'POST', json: { disclosureVersion } },
                 (body) => (body !== null && typeof body === 'object' ? (body as RoomView) : null),
                 // Busy until the chat list holds the room: Decline can't follow a Join the server took.
-                // Joined again: the room's screen no longer goes as it opens.
+                // Joined again: the room's confirmations (read marks, renames) apply again.
                 {
                     writes: true,
                     after: (taken) => {
                         if (taken.kind !== 'done') {
                             return Promise.resolve();
                         }
-                        gone.delete(roomId);
+                        leaves.member(roomId);
                         return joined(roomId);
                     },
                 },
@@ -385,7 +385,7 @@ export function createRoomActions(options: RoomActionsOptions): RoomActions {
             return change(roomId, roomPath(roomId, `socios/${encodeURIComponent(dotId)}`), { method: 'DELETE' });
         },
         async leave(roomId, plan) {
-            const since = leaves.get(roomId) ?? 0;
+            const since = leaves.generation(roomId);
             const outcome = await gated(roomId, true, async (): Promise<RoomActionOutcome<null>> => {
                 if (plan.kind === 'archive') {
                     const archived = await request(roomPath(roomId, 'archive'), { method: 'POST', json: {} }, viewOf);
@@ -411,15 +411,14 @@ export function createRoomActions(options: RoomActionsOptions): RoomActions {
                     viewStale(roomId);
                     return taken;
                 }
-                // From here no answer of an earlier request is put in the room's view.
-                leaves.set(roomId, since + 1);
-                gone.add(roomId);
+                // From here no answer of an earlier request is put in the room's view, and no
+                // confirmation writes its row; `left`'s delete applies in the same turn, before any pull.
+                leaves.leave(roomId);
                 await left(roomId).catch(() => {});
                 return taken;
             });
             return outcome;
         },
-        hasLeft: (roomId) => gone.has(roomId),
         dispose() {
             unsubscribe();
             listeners.clear();
