@@ -243,12 +243,16 @@ it('runs as a process: the value on stdin, exit codes 0, 1 and 2, the value neve
     expect(done.code).toBe(0);
     expect(done.output).toMatch(/^Created REPORTS_STAFF_CLIENT_JWK for reports-review: version 1\./);
     expect(w.served()).toMatchObject({ value: VALUE });
+    // Every byte but the one trailing newline is the value, a leading U+FEFF too.
+    const bom = await proc(args, `\uFEFF${NEXT}\n`);
+    expect(bom.code).toBe(0);
+    expect(w.served()).toMatchObject({ value: `\uFEFF${NEXT}`, version: 2 });
     const refused = await proc([...args.slice(0, -1), 'bob@example.com'], NEXT);
     expect(refused).toEqual({ code: 1, output: 'bob@example.com is not a workspace admin.\n' });
     const usage = await proc([...args, '--value', NEXT], '');
     expect(usage.code).toBe(2);
     expect(usage.output).toMatch(/^Use: /);
-    for (const output of [done.output, refused.output, usage.output]) {
+    for (const output of [done.output, bom.output, refused.output, usage.output]) {
         expect(output).not.toContain(VALUE);
         expect(output).not.toContain(NEXT);
     }

@@ -32,7 +32,8 @@ async function readStdin(): Promise<string> {
         chunks.push(buffer);
     }
     try {
-        return new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks));
+        // Byte for byte: a leading U+FEFF is part of the value, not a mark to drop.
+        return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(Buffer.concat(chunks));
     } catch {
         throw new SecretsCliExit('The value is not UTF-8 text.', 1);
     }
