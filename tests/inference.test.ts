@@ -220,8 +220,8 @@ it('uses MODEL_CONTEXT_WINDOW for the seeded backend when it stores no window (s
     const stored = await view();
     await inference.updateBackend(stored.id, {
         ...backend,
-        baseUrl: MODEL_CONFIG.baseUrl,
-        model: MODEL_CONFIG.model,
+        baseUrl: 'https://model.invalid/v1',
+        model: 'custom-model',
         contextWindow: 65_536,
     });
     expect((await view()).contextWindow).toEqual({ tokens: 65_536, source: 'stored' });

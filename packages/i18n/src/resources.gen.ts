@@ -10104,6 +10104,8 @@ export interface EnglishResources {
             completion_one: '{{count, number}} completion token';
             completion_other: '{{count, number}} completion tokens';
             context: '{{tokens, number}}-token context';
+            'context-environment': '{{tokens, number}}-token context (from MODEL_CONTEXT_WINDOW)';
+            'context-default': '{{tokens, number}}-token context (default)';
             'key-stored': 'key stored';
             'no-key': 'no key';
             'test-passed': 'Test passed: {{detail}} <muted>(<when/>)</muted>';
