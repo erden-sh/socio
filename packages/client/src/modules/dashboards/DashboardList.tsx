@@ -66,14 +66,51 @@ export function DashboardList() {
     const [sort, setSort] = useState<Sort>('recent');
     const [view, setView] = useState<DashboardListView>(() => readListView(person));
     const [recentIds, setRecentIds] = useState<string[]>(() => readRecent(person));
-    // Each read of the list counts: only the latest one's answer is shown, so a slow
-    // answer can't undo a newer one.
-    const reads = useRef(0);
+    // The reads of the list for the person shown. A read's answer shows unless a newer
+    // read's answer already did, so a slow answer can't undo a newer one, and an older
+    // success still shows when the newer reads failed. A failure shows only while no
+    // list has loaded and nothing else is on the way; with cards shown, they stay.
+    const reads = useRef({ person: 0, next: 0, shown: 0, pending: 0 });
+    const readList = useCallback(() => {
+        const state = reads.current;
+        const person = state.person;
+        const read = ++state.next;
+        state.pending += 1;
+        const names = api<DataSpaceState>('/data?files=false').then(
+            (answer) => person === state.person && setDatasetNames(new Map(answer.datasets.map((d) => [d.id, d.name]))),
+            () => {},
+        );
+        const dashboards = api<DashboardListResponse>('/dashboards').then(
+            (answer) => {
+                if (person !== state.person) {
+                    return;
+                }
+                state.pending -= 1;
+                if (read > state.shown) {
+                    state.shown = read;
+                    setList(answer.dashboards);
+                    setError(undefined);
+                }
+            },
+            (failure: unknown) => {
+                if (person !== state.person) {
+                    return;
+                }
+                state.pending -= 1;
+                if (state.shown === 0 && state.pending === 0) {
+                    setError(failure);
+                }
+            },
+        );
+        return Promise.all([dashboards, names]);
+    }, []);
     // Everything on the page is the person's: another person in the shell (the shell can switch
     // without unmounting the page) starts from nothing, and an answer asked for the one before is dropped.
     useEffect(() => {
-        let live = true;
-        const read = ++reads.current;
+        const state = reads.current;
+        state.person += 1;
+        state.shown = 0;
+        state.pending = 0;
         setView(readListView(person));
         setRecentIds(readRecent(person));
         setList(undefined);
@@ -82,54 +119,27 @@ export function DashboardList() {
         setQuery('');
         setWhere(EVERYWHERE);
         setStatus('all');
-        api<DashboardListResponse>('/dashboards').then(
-            (answer) => live && read === reads.current && setList(answer.dashboards),
-            (failure: unknown) => live && read === reads.current && setError(failure),
-        );
-        // The names of the datasets the person reads: a card names only those.
-        api<DataSpaceState>('/data?files=false').then(
-            (state) => live && setDatasetNames(new Map(state.datasets.map((d) => [d.id, d.name]))),
-            () => {},
-        );
+        void readList();
         return () => {
-            live = false;
+            // Unmounted: no answer asked for until now applies.
+            state.person += 1;
         };
-    }, [person]);
-    // Reads the list again quietly: the cards shown stay until the answer, and a failure keeps them.
-    const reread = useCallback(() => {
-        const read = ++reads.current;
-        const asked = [
-            api<DashboardListResponse>('/dashboards').then(
-                (answer) => {
-                    if (read === reads.current) {
-                        setList(answer.dashboards);
-                        setError(undefined);
-                    }
-                },
-                () => {},
-            ),
-            api<DataSpaceState>('/data?files=false').then(
-                (state) =>
-                    read === reads.current && setDatasetNames(new Map(state.datasets.map((d) => [d.id, d.name]))),
-                () => {},
-            ),
-        ];
-        return Promise.all(asked);
-    }, []);
-    // A socio saved a dashboard in the Ask panel beside the list: show it.
+    }, [person, readList]);
+    // A socio saved a dashboard in the Ask panel beside the list: read it again quietly (the cards
+    // shown stay until the answer).
     useEffect(() => {
         let timer: ReturnType<typeof setTimeout> | undefined;
         const stop = onDashboardSaved(() => {
             clearTimeout(timer);
-            timer = setTimeout(() => void reread(), SAVED_COALESCE_MS);
+            timer = setTimeout(() => void readList(), SAVED_COALESCE_MS);
         });
         return () => {
             clearTimeout(timer);
             stop();
         };
-    }, [reread]);
+    }, [readList]);
     // The tab coming back into view reads it again too, as other pages do.
-    useLiveTopic('dashboards', reread);
+    useLiveTopic('dashboards', readList);
 
     const spaceName = (id: string | null) =>
         id ? (workspace.spaces.find((space) => space.id === id)?.name ?? id) : t('dashboards:list.personal');

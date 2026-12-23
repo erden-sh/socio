@@ -38,6 +38,7 @@ vi.mock('../src/modules/chat/ClientChat', () => ({ ClientChat: () => <div data-t
 const { AskButton } = await import('../src/modules/ask/AskPanel');
 const { DashboardList } = await import('../src/modules/dashboards/DashboardList');
 const { DashboardToolRenderer } = await import('../src/modules/dashboards/DashboardToolCard');
+const { dashboardSaved } = await import('../src/modules/dashboards/events');
 const { ShellContext } = await import('../src/shell/shell-context');
 
 const dot: Dot = {
@@ -68,9 +69,12 @@ const shell = {
 
 let requests: string[] = [];
 let dashboards: unknown[] = [];
+// While set, each read of the list waits here for the test to answer it.
+let held: ((response: Response) => void)[] | undefined;
 beforeEach(() => {
     requests = [];
     dashboards = [];
+    held = undefined;
     window.innerWidth = 1280;
     vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }));
     vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
@@ -84,6 +88,10 @@ beforeEach(() => {
             } satisfies AskLookup);
         }
         if (url.startsWith('/api/dashboards')) {
+            if (held) {
+                const waiting = held;
+                return new Promise<Response>((resolve) => waiting.push(resolve));
+            }
             return Response.json({ schema: 1, dashboards });
         }
         return Response.json({ datasets: [], grants: [], usage: {} });
@@ -239,4 +247,47 @@ it('reads nothing for a refused or withheld result', async () => {
     await settle(300);
     expect(listReads()).toBe(1);
     expect($('[data-slot="dashboard-empty"]')).not.toBeNull();
+});
+
+for (const first of ['succeeds', 'fails'] as const) {
+    it(`ends in a list or an error when a refresh fails during the first load, and the first load ${first}`, async () => {
+        held = [];
+        await render();
+        await until(() => held!.length === 1, 'the first read');
+        expect($('[data-slot="skeleton"]')).not.toBeNull();
+        // A socio saves a dashboard while the list is still loading; that read fails first.
+        act(() => dashboardSaved(`call-overlap-${first}`, 'db9'));
+        await until(() => held!.length === 2, 'the refresh');
+        await act(async () => held![1]!(Response.json({ error: 'Down for a moment.' }, { status: 503 })));
+        await settle();
+        await act(async () =>
+            held![0]!(
+                first === 'succeeds'
+                    ? Response.json({ schema: 1, dashboards: [listed('Sales by month', 2)] })
+                    : Response.json({ error: 'Down for a moment.' }, { status: 503 }),
+            ),
+        );
+        await settle();
+        expect($('[data-slot="skeleton"]')).toBeNull();
+        if (first === 'succeeds') {
+            expect(cards().map((card) => card.textContent)).toEqual([expect.stringContaining('Sales by month')]);
+            expect($('[role="alert"]')).toBeNull();
+        } else {
+            expect($('[role="alert"]')).not.toBeNull();
+            expect(cards()).toEqual([]);
+        }
+    });
+}
+
+it('keeps the cards shown when a refresh fails', async () => {
+    dashboards = [listed('Sales by month', 2)];
+    await render();
+    await until(() => cards().length === 1, 'the card');
+    held = [];
+    act(() => dashboardSaved('call-keep', 'db9'));
+    await until(() => held!.length === 1, 'the refresh');
+    await act(async () => held![0]!(Response.json({ error: 'Down for a moment.' }, { status: 503 })));
+    await settle();
+    expect(cards()[0]!.textContent).toContain('Sales by month');
+    expect($('[role="alert"]')).toBeNull();
 });
