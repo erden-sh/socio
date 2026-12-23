@@ -159,13 +159,16 @@ const IssueComponentSourcesLive = Layer.effectDiscard(
                 return { attachmentId: saved.id };
             },
         });
-        // Service accounts are never mentioned on a comment (CB-542).
-        board.mentions.useAccounts(yield* LegacyServiceAccounts);
+        // Comments' @mentions (CB-542): every person's name competes for an
+        // `@`, and service accounts are never mentioned.
+        const people = yield* People;
+        const accounts = yield* LegacyServiceAccounts;
+        board.mentions.useSources({ users: () => people.users(), isService: (id) => accounts.isService(id) });
         board.components.useSources(
             issueComponentSources({
                 apps: yield* LegacyApps,
                 plugins: yield* Plugins,
-                people: yield* People,
+                people,
                 grants: (yield* Actors).grants,
             }),
         );

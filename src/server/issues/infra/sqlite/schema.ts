@@ -294,6 +294,7 @@ export const issueCommentMentions = sqliteTable(
         issueId: id().notNull(),
         userId: str().notNull(),
         label: str().notNull(),
+        ord: int().notNull(),
         authorId: str().notNull(),
         createdAt: ms().notNull(),
         removedAt: ms(),

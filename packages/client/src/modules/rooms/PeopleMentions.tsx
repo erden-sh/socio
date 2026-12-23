@@ -52,6 +52,7 @@ export function usePeopleMentions({
     socios,
     renderSocio,
     words,
+    limit,
 }: {
     text: string;
     setText: (text: string) => void;
@@ -84,6 +85,13 @@ export function usePeopleMentions({
         list: string;
         status: (count: number) => string;
     };
+    /**
+     * At most `max` people per message (the server refuses more, CB-542),
+     * `taken` of them already (an edited comment's own still in its text).
+     * At the limit the list stays closed and `text` says why, in words
+     * and to a screen reader.
+     */
+    limit?: { max: number; taken?: number; text: string };
 }) {
     // The room's words only where they are used: another page needn't load them.
     const { t } = useTranslation(words ? [] : ['rooms']);
@@ -97,7 +105,11 @@ export function usePeopleMentions({
     const all: MentionCandidate[] = socios?.length
         ? combineMentionables(people, socios)
         : people.map((person) => ({ ...person, kind: 'person' as const }));
-    const candidates = query && dismissed !== query.start ? matchingPeople(all, query.query) : [];
+    const full = !!limit && keptMentions(text, picked).length + (limit.taken ?? 0) >= limit.max;
+    const asking = !!query && dismissed !== query.start;
+    const candidates = asking && !full ? matchingPeople(all, query!.query) : [];
+    // At the limit, an `@` being typed is told why nothing opens.
+    const limited = asking && full && !!limit;
     const open = candidates.length > 0;
     const current = Math.min(active, Math.max(candidates.length - 1, 0));
 
@@ -231,30 +243,43 @@ export function usePeopleMentions({
     // The text box is a textbox, not a combobox (a <textarea> takes no other
     // role), so its list opening is said in words, politely: how many fit,
     // once per change, never per key (CB-219). Socios are named too (CB-284).
-    const said = !open
-        ? ''
-        : words
-          ? words.status(candidates.length)
-          : (() => {
-                const peopleCount = candidates.filter((c) => c.kind === 'person').length;
-                const socioCount = candidates.filter((c) => c.kind === 'socio').length;
-                const parts: string[] = [];
-                if (peopleCount) {
-                    parts.push(t('rooms:mentions.people', { count: peopleCount }));
-                }
-                if (socioCount) {
-                    parts.push(t('rooms:mentions.socios', { count: socioCount }));
-                }
-                return t('rooms:mentions.status', { parts });
-            })();
+    const said = limited
+        ? limit!.text
+        : !open
+          ? ''
+          : words
+            ? words.status(candidates.length)
+            : (() => {
+                  const peopleCount = candidates.filter((c) => c.kind === 'person').length;
+                  const socioCount = candidates.filter((c) => c.kind === 'socio').length;
+                  const parts: string[] = [];
+                  if (peopleCount) {
+                      parts.push(t('rooms:mentions.people', { count: peopleCount }));
+                  }
+                  if (socioCount) {
+                      parts.push(t('rooms:mentions.socios', { count: socioCount }));
+                  }
+                  return t('rooms:mentions.status', { parts });
+              })();
     const status = (
         <span role="status" className="sr-only" data-slot="people-mentions-status">
             {said}
         </span>
     );
 
+    const shown = limited ? (
+        <p
+            data-slot="people-mentions-limit"
+            className="mb-1 rounded-lg border bg-popover px-2 py-1.5 text-xs text-muted-foreground"
+        >
+            {limit!.text}
+        </p>
+    ) : (
+        list
+    );
+
     return {
-        list,
+        list: shown,
         status,
         onKeyDown,
         inputProps: {
@@ -267,7 +292,10 @@ export function usePeopleMentions({
         },
         /** What the message says of its mentions, if any. */
         payload: (sent: string) => {
-            const mentions = keptMentions(sent, picked);
+            const mentions = keptMentions(sent, picked).slice(
+                0,
+                limit ? Math.max(0, limit.max - (limit.taken ?? 0)) : undefined,
+            );
             return mentions.length ? { mentions } : {};
         },
         reset: () => {

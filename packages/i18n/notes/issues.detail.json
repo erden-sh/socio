@@ -68,6 +68,7 @@
     "comments.delete-failed": "Error toast when a comment couldn't be deleted and the server gave no reason.",
     "comments.mentions.list": "Accessible name of the list that opens under a comment box as you type @: the workspace's members you can mention, who are told of the comment.",
     "comments.mentions.status": "Screen-reader line as that @mention list opens or changes: count is how many members match what was typed.",
+    "comments.mentions.limit": "Shown under a comment box, and said to a screen reader, when @ is typed but the comment already mentions as many members as allowed; count is that limit (20).",
     "history.for": "A history row's author: {{name}} is a socio or a connected agent, {{person}} the person it acted for.",
     "history.none": "A field's value when it had none, inside the history.* rows.",
     "history.a-file": "Stands for a file whose name the history didn't keep.",

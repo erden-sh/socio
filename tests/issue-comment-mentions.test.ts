@@ -296,3 +296,105 @@ it('writes the notice by key with its values, links the issue and never names th
         { userId: 'bob', trigger: 'issue_mention', title: 'Alice mentioned you' },
     ]);
 });
+
+// ── Sol's first review (PR #417) ──────────────────────────────────────────
+
+it('lets a longer name win its @: `@Bob Reyes` is never Bob’s, picked or after an edit', async () => {
+    const f = await fixture();
+    f.workspace.recordUser({ id: 'bob-reyes', name: 'Bob Reyes', role: 'member' });
+    const post = (body: string, mentions: unknown) =>
+        json<IssueComment>(f.alice(`/issues/${f.issue.number}/comments`, 'POST', { body, mentions }));
+    expect((await post('Ask @Bob Reyes', [bob])).mentions).toBeUndefined();
+    const both = await post('Ask @Bob', [bob]);
+    expect(both.mentions).toEqual([bob]);
+    const edited = await json<IssueComment>(
+        f.alice(`/issues/${f.issue.number}/comments/${both.id}`, 'PATCH', { body: 'Ask @Bob Reyes instead' }),
+    );
+    expect(edited.mentions).toBeUndefined();
+});
+
+it('checks the text before the limit: an edit down to one new pick keeps it and tells them', async () => {
+    const f = await fixture();
+    const many = Array.from({ length: 20 }, (_, i) => ({
+        userId: `m${i}`,
+        label: `Member ${String.fromCharCode(65 + i)}`,
+    }));
+    for (const one of many) {
+        f.workspace.recordUser({ id: one.userId, name: one.label, role: 'member' });
+        f.workspace.setPreferences(one.userId, { notifications: { fixture: { enabled: true, content: 'message' } } });
+    }
+    const created = await json<IssueComment>(
+        f.alice(`/issues/${f.issue.number}/comments`, 'POST', {
+            body: many.map((one) => `@${one.label}`).join(' '),
+            mentions: many,
+        }),
+    );
+    expect(created.mentions).toHaveLength(20);
+    await f.deliver();
+    expect(f.send).toHaveBeenCalledTimes(20);
+    f.send.mockClear();
+    const edited = await json<IssueComment>(
+        f.alice(`/issues/${f.issue.number}/comments/${created.id}`, 'PATCH', {
+            body: 'Only @Carol Lima now',
+            mentions: [carol],
+        }),
+    );
+    expect(edited.mentions).toEqual([carol]);
+    await f.deliver();
+    expect(f.told()).toEqual(['carol']);
+});
+
+it('keeps two members with one name apart: picking the other replaces the first, and both stay in order', async () => {
+    const f = await fixture();
+    f.workspace.recordUser({ id: 'bob-2', name: 'Bob', role: 'member' });
+    f.workspace.setPreferences('bob-2', { notifications: { fixture: { enabled: true, content: 'message' } } });
+    const bob2 = { userId: 'bob-2', label: 'Bob' };
+    const created = await json<IssueComment>(
+        f.alice(`/issues/${f.issue.number}/comments`, 'POST', { body: 'Hi @Bob', mentions: [bob] }),
+    );
+    // The other Bob picked over the same one `@Bob`: he replaces the first.
+    const swapped = await json<IssueComment>(
+        f.alice(`/issues/${f.issue.number}/comments/${created.id}`, 'PATCH', { body: 'Hi @Bob', mentions: [bob2] }),
+    );
+    expect(swapped.mentions).toEqual([bob2]);
+    // The first Bob's notice, not sent yet, goes with his mention.
+    await f.deliver();
+    expect(f.told()).toEqual(['bob-2']);
+    // Both, each with an `@`, in the order mentioned.
+    const both = await json<IssueComment>(
+        f.alice(`/issues/${f.issue.number}/comments`, 'POST', { body: '@Bob and @Bob', mentions: [bob2, bob] }),
+    );
+    expect(both.mentions).toEqual([bob2, bob]);
+    const detail = await json<IssueDetail>(f.bob(`/issues/${f.issue.number}`));
+    expect(detail.comments.find((c) => c.id === both.id)!.mentions).toEqual([bob2, bob]);
+});
+
+it('renews a mention picked again under the person’s new name, without telling them again', async () => {
+    const f = await fixture();
+    const created = await json<IssueComment>(
+        f.alice(`/issues/${f.issue.number}/comments`, 'POST', { body: 'Ping @Bob', mentions: [bob] }),
+    );
+    await f.deliver();
+    f.workspace.recordUser({ id: 'bob', name: 'Robert', role: 'member' });
+    const renewed = await json<IssueComment>(
+        f.alice(`/issues/${f.issue.number}/comments/${created.id}`, 'PATCH', {
+            body: 'Ping @Robert',
+            mentions: [{ userId: 'bob', label: 'Robert' }],
+        }),
+    );
+    expect(renewed.mentions).toEqual([{ userId: 'bob', label: 'Robert' }]);
+    await f.deliver();
+    expect(f.told()).toEqual(['bob']);
+    expect(f.count('issue_mention_outbox')).toBe(1);
+});
+
+it('sends nothing once the text no longer names them, even when an older build edited it without the rows', async () => {
+    const f = await fixture();
+    const created = await json<IssueComment>(
+        f.alice(`/issues/${f.issue.number}/comments`, 'POST', { body: 'Ping @Bob', mentions: [bob] }),
+    );
+    // The previous release's edit handler: the text only.
+    await f.platform.board.issues.editComment(f.issue.number, created.id, 'Never mind', 'alice');
+    await f.deliver();
+    expect(f.send).not.toHaveBeenCalled();
+});

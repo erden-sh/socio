@@ -15,8 +15,13 @@ import type {
     IssueStatus,
 } from '@socio/shared/issues/issue-types';
 import { dateTimeFormat, listFormat } from '@socio/shared/locale';
-import type { MentionablePerson } from '@socio/shared/rooms/room-people-mentions';
+import {
+    PERSON_MENTIONS_MAX,
+    type MentionablePerson,
+    type PersonMention,
+} from '@socio/shared/rooms/room-people-mentions';
 import { personLabels } from '@socio/shared/rooms/room-speakers';
+import { keptMentions } from '@socio/shared/rooms/room-view';
 import type { User } from '@socio/shared/types';
 
 import { useErrorText } from '../../i18n/error-text';
@@ -86,7 +91,13 @@ function useMentionPeople() {
  * move, Enter or Tab picks, Escape closes; how many fit is said politely.
  * Two members with one name get their number in the list.
  */
-function useCommentMentions(text: string, setText: (text: string) => void, people: readonly MentionablePerson[]) {
+function useCommentMentions(
+    text: string,
+    setText: (text: string) => void,
+    people: readonly MentionablePerson[],
+    /** An edited comment's own mentions, which count toward the limit while their text stays. */
+    stored: readonly PersonMention[] = [],
+) {
     const { t } = useTranslation(['issues.detail']);
     const box = useRef<HTMLTextAreaElement>(null);
     const labels = useMemo(
@@ -105,6 +116,11 @@ function useCommentMentions(text: string, setText: (text: string) => void, peopl
         words: {
             list: t('issues.detail:comments.mentions.list'),
             status: (count) => t('issues.detail:comments.mentions.status', { count }),
+        },
+        limit: {
+            max: PERSON_MENTIONS_MAX,
+            taken: keptMentions(text, stored).length,
+            text: t('issues.detail:comments.mentions.limit', { count: PERSON_MENTIONS_MAX }),
         },
     });
     return { box, ...mentions };
@@ -134,6 +150,11 @@ export function IssueComments({
     const [busy, setBusy] = useState(false);
     const people = useMentionPeople();
     const mentions = useCommentMentions(text, setText, people);
+    // Every name a chip's `@` competes with (CB-542).
+    const names = useMemo(
+        () => [...people.map((person) => person.name), ...Object.values(detail.users)],
+        [people, detail.users],
+    );
     const addFiles = (picked: File[]) => {
         const { accepted, refused } = acceptFiles(picked, detail.attachments.length + files.length);
         if (accepted.length) {
@@ -180,6 +201,7 @@ export function IssueComments({
                             detail={detail}
                             user={user}
                             people={people}
+                            names={names}
                             refresh={refresh}
                             deleteAttachment={deleteAttachment}
                         />
@@ -255,6 +277,7 @@ function CommentItem({
     detail,
     user,
     people,
+    names,
     refresh,
     deleteAttachment,
 }: {
@@ -264,6 +287,8 @@ function CommentItem({
     user: User;
     /** Whom an edit may @mention (CB-542). */
     people: readonly MentionablePerson[];
+    /** Every member's name, which a mention chip's `@` competes with. */
+    names: readonly string[];
     refresh: () => Promise<void>;
     deleteAttachment: (file: IssueAttachment) => void;
 }) {
@@ -273,7 +298,7 @@ function CommentItem({
     const [editing, setEditing] = useState<string>();
     const [confirming, setConfirming] = useState(false);
     // An edit's new picks; the server keeps the comment's own while their `@Name` stays.
-    const mentions = useCommentMentions(editing ?? '', setEditing, people);
+    const mentions = useCommentMentions(editing ?? '', setEditing, people, comment.mentions);
     const [busy, setBusy] = useState(false);
     const files = detail.attachments.filter((file) => file.commentId === comment.id);
     const act = async (call: () => Promise<unknown>, fallback: string) => {
@@ -408,7 +433,13 @@ function CommentItem({
                     </div>
                 </form>
             ) : (
-                <IssueMarkdown text={comment.body} issueChips mentions={comment.mentions} names={detail.users} />
+                <IssueMarkdown
+                    text={comment.body}
+                    issueChips
+                    mentions={comment.mentions}
+                    names={detail.users}
+                    others={names}
+                />
             )}
             <AttachmentGrid
                 className="mt-2"

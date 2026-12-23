@@ -27,18 +27,21 @@ const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
  * word; any case, spaces folded; the longest label first, so `@Ana Lima`
  * is Ana Lima's, not Ana's.
  */
-function pattern(mentions: readonly MarkedMention[]) {
-    const labels = [...new Set(mentions.map((mention) => mention.label.trim()).filter(Boolean))].sort(
+function pattern(labels: readonly string[]) {
+    const unique = [...new Set(labels.map((label) => label.trim()).filter(Boolean))].sort(
         (a, b) => b.length - a.length,
     );
-    if (!labels.length) {
+    if (!unique.length) {
         return undefined;
     }
-    const names = labels.map((label) => label.split(/\s+/).map(escape).join('\\s+'));
+    const names = unique.map((label) => label.split(/\s+/).map(escape).join('\\s+'));
     return new RegExp(`(?<![\\p{L}\\p{N}_])@(${names.join('|')})(?![\\p{L}\\p{N}_])`, 'giu');
 }
 
-function mark(node: MdNode, find: RegExp, byLabel: Map<string, string>) {
+/** Each name's members in the order mentioned, taken one per `@` in the text. */
+type Queues = Map<string, string[]>;
+
+function mark(node: MdNode, find: RegExp, byLabel: Queues) {
     if (!node.children || KEEP.has(node.type)) {
         return;
     }
@@ -51,7 +54,7 @@ function mark(node: MdNode, find: RegExp, byLabel: Map<string, string>) {
         const parts: MdNode[] = [];
         let last = 0;
         for (const match of text.matchAll(find)) {
-            const userId = byLabel.get(foldedName(match[1]!));
+            const userId = byLabel.get(foldedName(match[1]!))?.shift();
             if (!userId) {
                 continue;
             }
@@ -79,16 +82,55 @@ function mark(node: MdNode, find: RegExp, byLabel: Map<string, string>) {
 /**
  * A remark plugin: each `@Name` in a comment that the server says
  * mentions a member (CB-542) is marked for a mention chip
- * (`data-mention`, their id). Text that only looks like a mention stays
- * text; so do code, links and raw HTML.
+ * (`data-mention`, their id). Two members with one name take its `@`s in
+ * the text in the order they were mentioned, as the server keeps them.
+ * `others` are the names that compete for an `@` without being mentioned
+ * (`@Bob Reyes` is never Bob's). Text that only looks like a mention
+ * stays text; so do code, links and raw HTML.
  */
 export const remarkMentions =
-    ({ mentions }: { mentions: readonly MarkedMention[] }) =>
+    ({ mentions, others = [] }: { mentions: readonly MarkedMention[]; others?: readonly string[] }) =>
     (tree: MdNode) => {
-        const find = pattern(mentions);
+        const find = pattern([...mentions.map((mention) => mention.label), ...others]);
         if (!find) {
             return;
         }
-        const byLabel = new Map(mentions.map((mention) => [foldedName(mention.label), mention.userId]));
+        const byLabel: Queues = new Map();
+        for (const mention of mentions) {
+            const key = foldedName(mention.label);
+            byLabel.set(key, [...(byLabel.get(key) ?? []), mention.userId]);
+        }
         mark(tree, find, byLabel);
     };
+
+/** What Markdown reads as markup inside a name: emphasis, code, links, strikethrough, HTML. */
+const MARKUP = /[\\`*_[\]~<>]/g;
+/** Fenced code blocks and inline code: their text stays as written. */
+const CODE = /(```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|(`+)[\s\S]*?\2)/;
+
+/**
+ * The comment's text with each mention of a name that has Markdown in it
+ * (`@Bob *QA*`) escaped, so it stays one run of text the plugin can mark
+ * instead of turning into emphasis. Code is left alone, and so is every
+ * other name.
+ */
+export function escapeMentionMarkup(text: string, mentions: readonly MarkedMention[]) {
+    const labels = mentions.map((mention) => mention.label).filter((label) => /[\\`*_[\]~<>]/.test(label));
+    const find = pattern(labels);
+    if (!find) {
+        return text;
+    }
+    return text
+        .split(CODE)
+        .map((part: string | undefined, index) => {
+            // split keeps each code run (index 1 of 3) and its backticks (2 of 3, dropped).
+            if (index % 3 === 2) {
+                return '';
+            }
+            if (index % 3 === 1) {
+                return part ?? '';
+            }
+            return (part ?? '').replace(find, (token) => token.replace(MARKUP, (char) => `\\${char}`));
+        })
+        .join('');
+}

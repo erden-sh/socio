@@ -4,7 +4,7 @@ import ReactMarkdown, { type Components, type Options } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
 import { remarkIssueKeys } from '../../lib/remark-issue-keys';
-import { remarkMentions, type MarkedMention } from '../../lib/remark-mentions';
+import { escapeMentionMarkup, remarkMentions, type MarkedMention } from '../../lib/remark-mentions';
 import { AppLink } from '../../shell/AppLink';
 import { MENTION_TEXT } from '../rooms/PeopleMentions';
 
@@ -133,6 +133,7 @@ export function IssueMarkdown({
     issueChips,
     mentions,
     names,
+    others,
 }: {
     text: string;
     className?: string;
@@ -142,17 +143,23 @@ export function IssueMarkdown({
     mentions?: readonly MarkedMention[];
     /** Members' names now, by id, for the chips. */
     names?: Record<string, string>;
+    /** Other members' names, which compete for an `@` (`@Bob Reyes` is never Bob's). */
+    others?: readonly string[];
 }) {
     const base = issueChips ? WITH_CHIPS : upstreamIssueKeys ? WITH_UPSTREAM_KEYS : PLAIN;
     const plugins = useMemo(
-        () => (mentions?.length ? ([...base, [remarkMentions, { mentions }]] as Plugins) : base),
-        [base, mentions],
+        // Mentions first: before an issue key in a name ("Bob CB-12") splits its text.
+        () =>
+            mentions?.length ? ([base[0], [remarkMentions, { mentions, others }], ...base.slice(1)] as Plugins) : base,
+        [base, mentions, others],
     );
+    // A mentioned name with Markdown in it stays its words (`@Bob *QA*`).
+    const source = useMemo(() => (mentions?.length ? escapeMentionMarkup(text, mentions) : text), [text, mentions]);
     return (
         <div data-slot="issue-markdown" className={cn('text-sm leading-relaxed [overflow-wrap:anywhere]', className)}>
             <MentionNames.Provider value={names}>
                 <ReactMarkdown remarkPlugins={plugins} components={components}>
-                    {text}
+                    {source}
                 </ReactMarkdown>
             </MentionNames.Provider>
         </div>

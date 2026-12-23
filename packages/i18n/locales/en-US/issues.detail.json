@@ -89,7 +89,9 @@
         "mentions": {
             "list": "Members to mention",
             "status_one": "{{count, number}} member to mention",
-            "status_other": "{{count, number}} members to mention"
+            "status_other": "{{count, number}} members to mention",
+            "limit_one": "You can mention {{count, number}} member in a comment.",
+            "limit_other": "You can mention up to {{count, number}} members in a comment."
         }
     },
     "history": {

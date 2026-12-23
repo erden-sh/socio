@@ -250,7 +250,9 @@ export const issuesSchema: SchemaSet = {
         },
         {
             // CB-542: the members a comment @mentions, by id with the name its
-            // text gives them. A row is never deleted: `removedAt` marks one an
+            // text gives them, in the order they were mentioned (`ord`: two
+            // members with one name take that name's `@`s in this order). A
+            // row is never deleted: `removedAt` marks one an
             // edit took out, so a person is told of a comment once, however
             // often it is edited. `issue_mention_outbox` is that one notice,
             // written with the comment and claimed when it goes.
@@ -258,7 +260,7 @@ export const issuesSchema: SchemaSet = {
             name: 'issue comment mentions',
             phase: 'expand',
             compatible: 'It adds two tables: an older build never reads them, and its comments simply mention nobody.',
-            up: `CREATE TABLE issue_comment_mentions(commentId TEXT NOT NULL CHECK(length(commentId) > 0), issueId TEXT NOT NULL CHECK(length(issueId) > 0), userId TEXT NOT NULL CHECK(length(userId) > 0), label TEXT NOT NULL CHECK(length(label) > 0), authorId TEXT NOT NULL CHECK(length(authorId) > 0), createdAt INTEGER NOT NULL, removedAt INTEGER CHECK(removedAt IS NULL OR removedAt >= createdAt), PRIMARY KEY(commentId, userId));
+            up: `CREATE TABLE issue_comment_mentions(commentId TEXT NOT NULL CHECK(length(commentId) > 0), issueId TEXT NOT NULL CHECK(length(issueId) > 0), userId TEXT NOT NULL CHECK(length(userId) > 0), label TEXT NOT NULL CHECK(length(label) > 0), ord INTEGER NOT NULL CHECK(ord >= 0), authorId TEXT NOT NULL CHECK(length(authorId) > 0), createdAt INTEGER NOT NULL, removedAt INTEGER CHECK(removedAt IS NULL OR removedAt >= createdAt), PRIMARY KEY(commentId, userId));
       CREATE INDEX issue_comment_mentions_issue ON issue_comment_mentions(issueId) WHERE removedAt IS NULL;
       CREATE TABLE issue_mention_outbox(id TEXT PRIMARY KEY, commentId TEXT NOT NULL CHECK(length(commentId) > 0), userId TEXT NOT NULL CHECK(length(userId) > 0), title TEXT NOT NULL, message TEXT NOT NULL, words TEXT, path TEXT NOT NULL, createdAt INTEGER NOT NULL, claimedAt INTEGER, UNIQUE(commentId, userId));
       CREATE INDEX issue_mention_outbox_pending ON issue_mention_outbox(claimedAt, createdAt);`,

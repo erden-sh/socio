@@ -465,6 +465,11 @@ export interface CommentMentionRow {
     userId: string;
     /** The name the comment's text gives them (`@label`). */
     label: string;
+    /**
+     * When they were first mentioned on the comment, as a rank: members
+     * sharing a name take that name's `@`s in the text in this order.
+     */
+    ord: number;
     authorId: string;
     createdAt: number;
     removedAt: number | null;
@@ -489,8 +494,8 @@ export interface CommentMentionRepository {
     current(issueId: string): Promise<CommentMentionRow[]>;
     /** A new mention and its one notice, together. */
     add(row: CommentMentionRow, notice: MentionOutboxRow): Promise<void>;
-    /** Back in the text after an edit took it out: its notice stays as it was. */
-    restore(commentId: string, userId: string, label: string): Promise<void>;
+    /** Current again (or still), under `label`: its notice stays as it was. */
+    restore(commentId: string, userId: string, label: string, ord: number): Promise<void>;
     remove(commentId: string, userId: string, now: number): Promise<void>;
     get(commentId: string, userId: string): Promise<CommentMentionRow | undefined>;
     /** Unclaimed notices, oldest first. */

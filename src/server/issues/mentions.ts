@@ -4,7 +4,12 @@ import type { DomainEvents } from '@socio/data/events';
 import type { UnitOfWork } from '@socio/data/uow';
 import { issuePath } from '@socio/shared/issues/issue-board';
 import { issueKey, type Issue, type IssueComment, type IssueCommentMention } from '@socio/shared/issues/issue-types';
-import { confirmedMentions, type PersonMention } from '@socio/shared/rooms/room-people-mentions';
+import {
+    foldedName,
+    PERSON_MENTIONS_MAX,
+    tokenCounts,
+    type PersonMention,
+} from '@socio/shared/rooms/room-people-mentions';
 import { reservedOwnerId } from '@socio/shared/rooms/rooms';
 
 import type { ServerNoticeWords } from '../notifications/contract.js';
@@ -65,6 +70,7 @@ export function mentionNotice(person: string, number: number, title: string) {
  */
 export class CommentMentions implements BoardMentions {
     private isService: (userId: string) => boolean = (userId) => userId.startsWith('svc_');
+    private users: () => readonly { id: string; name: string }[] = () => [];
 
     constructor(
         private uow: UnitOfWork,
@@ -74,9 +80,17 @@ export class CommentMentions implements BoardMentions {
         private bus: DomainEvents<BoardEvents>,
     ) {}
 
-    /** Service accounts, as their feature knows them (bound by the composition root). */
-    useAccounts(accounts: { isService(userId: string): boolean }) {
-        this.isService = (userId) => userId.startsWith('svc_') || accounts.isService(userId);
+    /**
+     * The workspace's people (whose names compete for each `@`) and its
+     * service accounts (never mentioned), as their features know them;
+     * bound by the composition root.
+     */
+    useSources(sources: {
+        users: () => readonly { id: string; name: string }[];
+        isService: (userId: string) => boolean;
+    }) {
+        this.users = sources.users;
+        this.isService = (userId) => userId.startsWith('svc_') || sources.isService(userId);
     }
 
     /** Whether `userId` may be mentioned on an issue, and so be told of it. */
@@ -99,7 +113,19 @@ export class CommentMentions implements BoardMentions {
      * Records whom a saved comment mentions: its stored mentions and the
      * author's new picks, checked against its text now. New ones get their
      * notice; ones the text lost are stamped. Run it in the comment's unit
-     * of work. What is kept, in the order picked.
+     * of work. What is kept, in the order they were mentioned.
+     *
+     * The checks are `confirmedMentions`' (CB-216), with three differences
+     * a comment that is edited needs:
+     * - every member who may be mentioned competes for each `@`, picked or
+     *   not, so `@Bob Reyes` is never Bob's;
+     * - a name several kept people share keeps as many of them as it has
+     *   `@`s, this save's picks first (picking the other Bob replaces the
+     *   one before), then the stored ones by when they were mentioned;
+     * - the limit applies to what is kept, after the text was checked.
+     * A stored mention is held to the name it was written with (a rename
+     * since keeps it); a pick, to the person's name now, which also renews
+     * a stored one picked again under a new name.
      */
     async record(
         issue: Pick<Issue, 'id' | 'number' | 'title'>,
@@ -116,40 +142,83 @@ export class CommentMentions implements BoardMentions {
                 const rows = await this.repo.forComment(comment.id);
                 const stored = new Map(rows.map((row) => [row.userId, row]));
                 const current = rows.filter((row) => row.removedAt === null);
-                // A new pick is held to the person's name now; a stored one to
-                // the name it was written with, so a rename since keeps it.
-                const fresh = picked.filter((mention) => stored.get(mention.userId)?.removedAt !== null);
-                const names = new Map<string, string>();
+                const picks = new Map<string, PersonMention>();
+                for (const mention of picked) {
+                    if (!picks.has(mention.userId)) {
+                        picks.set(mention.userId, mention);
+                    }
+                }
+                /** A candidate, with the name its label must be. */
+                type Candidate = { userId: string; label: string; expected?: string; fresh: boolean };
+                const candidates: Candidate[] = [];
                 for (const row of current) {
-                    if (this.mayMention(row.userId)) {
-                        names.set(row.userId, row.label);
+                    const pick = picks.get(row.userId);
+                    if (pick && foldedName(pick.label) !== foldedName(row.label)) {
+                        candidates.push({ ...pick, expected: this.people.name(row.userId), fresh: true });
+                    } else {
+                        candidates.push({ userId: row.userId, label: row.label, expected: row.label, fresh: false });
                     }
                 }
-                for (const mention of fresh) {
-                    const name = this.mayMention(mention.userId) ? this.people.name(mention.userId) : undefined;
-                    if (name) {
-                        names.set(mention.userId, name);
+                for (const pick of picks.values()) {
+                    if (stored.get(pick.userId)?.removedAt !== null) {
+                        candidates.push({ ...pick, expected: this.people.name(pick.userId), fresh: true });
                     }
                 }
-                const kept = confirmedMentions(
-                    comment.body,
-                    [...current.map(({ userId, label }) => ({ userId, label })), ...fresh],
-                    { names, authorId },
+                const valid = candidates.filter(
+                    (one) =>
+                        one.userId !== authorId &&
+                        this.mayMention(one.userId) &&
+                        !!one.expected &&
+                        !!foldedName(one.label) &&
+                        foldedName(one.label) === foldedName(one.expected),
                 );
-                const keptIds = new Set(kept.map((mention) => mention.userId));
+                // Every member's name competes, so `@Bob Reyes` is never Bob's.
+                const competitors = [
+                    ...this.users()
+                        .filter((user) => this.mayMention(user.id))
+                        .map((user) => user.name),
+                    ...valid.map((one) => one.label),
+                ];
+                const counts = tokenCounts(comment.body, competitors);
+                const byLabel = new Map<string, Candidate[]>();
+                for (const one of [...valid.filter((c) => c.fresh), ...valid.filter((c) => !c.fresh)]) {
+                    const key = foldedName(one.label);
+                    byLabel.set(key, [...(byLabel.get(key) ?? []), one]);
+                }
+                const keptIds = new Set<string>();
+                for (const [label, group] of byLabel) {
+                    for (const one of group.slice(0, counts.get(label) ?? 0)) {
+                        keptIds.add(one.userId);
+                    }
+                }
+                // In the order mentioned: stored ones by rank, then this save's picks.
+                const ordered = [
+                    ...valid.filter((one) => !one.fresh || stored.get(one.userId)?.removedAt === null),
+                    ...valid.filter((one) => one.fresh && stored.get(one.userId)?.removedAt !== null),
+                ].filter((one) => keptIds.has(one.userId));
+                const kept = ordered.slice(0, PERSON_MENTIONS_MAX).map(({ userId, label }) => ({
+                    userId,
+                    label: label.trim().replace(/\s+/g, ' '),
+                }));
+                const keep = new Set(kept.map((mention) => mention.userId));
                 for (const row of current) {
-                    if (!keptIds.has(row.userId)) {
+                    if (!keep.has(row.userId)) {
                         await this.repo.remove(comment.id, row.userId, now);
                     }
                 }
+                let rank = rows.reduce((max, row) => Math.max(max, row.ord + 1), 0);
                 let added = false;
                 for (const mention of kept) {
                     const before = stored.get(mention.userId);
                     if (before?.removedAt === null) {
+                        if (before.label !== mention.label) {
+                            await this.repo.restore(comment.id, mention.userId, mention.label, before.ord);
+                        }
                         continue;
                     }
                     if (before) {
-                        await this.repo.restore(comment.id, mention.userId, mention.label);
+                        // Back after an edit took it out: mentioned again, now.
+                        await this.repo.restore(comment.id, mention.userId, mention.label, rank++);
                         continue;
                     }
                     const person = this.people.name(authorId) ?? 'Someone';
@@ -159,6 +228,7 @@ export class CommentMentions implements BoardMentions {
                             issueId: issue.id,
                             userId: mention.userId,
                             label: mention.label,
+                            ord: rank++,
                             authorId,
                             createdAt: now,
                             removedAt: null,
@@ -178,7 +248,9 @@ export class CommentMentions implements BoardMentions {
                 if (added) {
                     this.bus.publish('mentioned', { commentId: comment.id });
                 }
-                return kept.map(({ userId, label }) => ({ userId, label }));
+                return (await this.repo.forComment(comment.id))
+                    .filter((row) => row.removedAt === null)
+                    .map(({ userId, label }) => ({ userId, label }));
             },
             { label: 'record comment mentions' },
         );
@@ -211,7 +283,11 @@ export class CommentMentions implements BoardMentions {
         if (!issue) {
             return true;
         }
-        return !(await this.issues.comments(issue.id)).some((comment) => comment.id === row.commentId);
+        const comment = (await this.issues.comments(issue.id)).find((one) => one.id === row.commentId);
+        // Its text must still name them: a build from before mentions
+        // (during a deploy) edits the text without the rows.
+        const names = [...this.users().map((user) => user.name), row.label];
+        return !comment || !tokenCounts(comment.body, names).get(foldedName(row.label));
     }
 
     /**

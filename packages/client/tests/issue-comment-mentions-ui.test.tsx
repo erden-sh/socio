@@ -276,3 +276,92 @@ it('passes axe with the list open and with a chip', async () => {
     const result = await axe.run(host, { rules: { 'color-contrast': { enabled: false } } });
     expect(result.violations.map((violation) => violation.id)).toEqual([]);
 });
+
+// ── Sol's first review (PR #417) ──────────────────────────────────────────
+
+it('gives two members with one name their own chips, in the order mentioned, and lets a longer name win', () => {
+    act(() =>
+        root.render(
+            <IssueMarkdown
+                text="@Bob first, @Bob second, and @Bob Reyes"
+                mentions={[
+                    { userId: 'bob-2', label: 'Bob' },
+                    { userId: 'bob', label: 'Bob' },
+                ]}
+                names={{ bob: 'Bob', 'bob-2': 'Bob' }}
+                others={['Bob Reyes']}
+            />,
+        ),
+    );
+    expect(
+        [...document.querySelectorAll('[data-slot="issue-mention"]')].map((chip) => chip.getAttribute('data-user')),
+    ).toEqual(['bob-2', 'bob']);
+    expect(document.body.textContent).toContain('@Bob Reyes');
+});
+
+it('chips a name with an issue key in it', () => {
+    act(() =>
+        root.render(
+            <IssueMarkdown
+                text="Ask @Ops CB-12 team"
+                issueChips
+                mentions={[{ userId: 'ops', label: 'Ops CB-12 team' }]}
+                names={{ ops: 'Ops CB-12 team' }}
+            />,
+        ),
+    );
+    expect($('[data-slot="issue-mention"]')?.getAttribute('data-user')).toBe('ops');
+});
+
+it('stops offering members at the limit, says why, and never sends more than the server takes', async () => {
+    const many = Array.from({ length: 21 }, (_, i) => ({
+        userId: `m${i}`,
+        name: `Member ${String.fromCharCode(65 + i)}`,
+    }));
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+        const url = new URL(input, 'http://app.test');
+        const method = init?.method ?? 'GET';
+        const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+        calls.push({ method, path: url.pathname, body });
+        const answer = url.pathname === '/api/issues/people' ? { people: many } : { id: 'new', ...body };
+        return new Response(JSON.stringify(answer), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    });
+    render();
+    await until(() => calls.some((call) => call.path === '/api/issues/people'), 'the members');
+    const box = $<HTMLTextAreaElement>('textarea[aria-label="Add a comment"]')!;
+    act(() => box.focus());
+    for (const person of many.slice(0, 20)) {
+        type(box, `${box.value}@${person.name}`);
+        await until(() => options().length === 1, person.name);
+        key(box, 'Enter');
+        await until(() => box.value.endsWith(`@${person.name} `), `${person.name} picked`);
+    }
+    type(box, `${box.value}@Member`);
+    await until(() => !!$('[data-slot="people-mentions-limit"]'), 'the limit');
+    expect($('[role="listbox"]')).toBeNull();
+    expect($('[data-slot="people-mentions-limit"]')!.textContent).toBe(
+        'You can mention up to 20 members in a comment.',
+    );
+    expect($('[data-slot="people-mentions-status"]')!.textContent).toBe(
+        'You can mention up to 20 members in a comment.',
+    );
+    act(() => $<HTMLFormElement>('[data-slot="issue-comment-form"]')!.requestSubmit());
+    await until(() => calls.some((call) => call.method === 'POST'), 'the post');
+    expect((calls.find((call) => call.method === 'POST')!.body as { mentions: unknown[] }).mentions).toHaveLength(20);
+});
+
+it('chips a name with Markdown in it as its words, and leaves code as written', () => {
+    act(() =>
+        root.render(
+            <IssueMarkdown
+                text={'Ask @Bob *QA* and *really* soon; `@Bob *QA*` stays code'}
+                mentions={[{ userId: 'qa', label: 'Bob *QA*' }]}
+                names={{ qa: 'Bob *QA*' }}
+            />,
+        ),
+    );
+    const chips = [...document.querySelectorAll('[data-slot="issue-mention"]')];
+    expect(chips.map((chip) => chip.textContent)).toEqual(['Bob *QA*']);
+    expect($('em')!.textContent).toBe('really');
+    expect($('code')!.textContent).toBe('@Bob *QA*');
+});
