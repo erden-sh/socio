@@ -77,6 +77,8 @@ const changes = {
     uploads: () => uploads,
     hidden: () => ({ ids: new Set<string>(), folders: [] }),
     seq: () => 0,
+    beginRead: () => ({ seq: 0, end: () => {} }),
+    version: () => 0,
     hiddenSince: () => ({ ids: new Set<string>(), folders: [] }),
     subscribe: (listener: () => void) => {
         listeners.add(listener);
@@ -97,8 +99,8 @@ const changes = {
     close: vi.fn(async () => {}),
 } satisfies MediaChanges;
 vi.mock('../../src/live', () => ({
-    useWorkspaceScope: () => ({ mediaChanges: changes }),
-    useSyncStatus: () => status,
+    // The actions read the connection as they submit, not as last drawn.
+    useWorkspaceScope: () => ({ mediaChanges: changes, scheduler: { status: () => status } }),
 }));
 
 const { MediaUploads, useMediaActions } = await import('../../src/screens/media-changes');
@@ -121,7 +123,7 @@ const file: MediaItem = {
 let actions: ReturnType<typeof useMediaActions>;
 function Harness({ folder }: { folder: string }) {
     actions = useMediaActions(folder, 100);
-    return h('View', null, actions.element, h(MediaUploads, { fileMaxBytes: 100 }));
+    return h('View', null, actions.element, h(MediaUploads, { fileMaxBytes: 100, onRetry: actions.retry }));
 }
 
 const rendered: ReactTestRenderer[] = [];
@@ -191,6 +193,31 @@ describe('the bar', () => {
         expect(s.all('UndoToast').map((node) => node.props.text)).toEqual(['Changing your files needs a connection.']);
         expect(changes.deleteFile).not.toHaveBeenCalled();
         expect(changes.deleteFolder).not.toHaveBeenCalled();
+    });
+
+    it('offline by the time a question is answered, or a pick comes back, sends nothing and says so', async () => {
+        const s = await render('reports/');
+        await act(async () => actions.fileMenu(file).onAccessibilityAction('delete'));
+        await act(async () => s.bar('media-folder-actions').menu!.onAction('delete-folder'));
+        expect(alerts).toHaveLength(2);
+        status.reconnecting = true;
+        await act(async () => alerts[0]!.buttons[1]!.onPress!());
+        await act(async () => alerts[1]!.buttons[1]!.onPress!());
+        expect(changes.deleteFile).not.toHaveBeenCalled();
+        expect(changes.deleteFolder).not.toHaveBeenCalled();
+        expect(s.all('UndoToast').map((node) => node.props.text)).toEqual(['Changing your files needs a connection.']);
+
+        // The picker shows while the connection goes.
+        status.reconnecting = false;
+        picks.files = [{ uri: 'file:///tmp/a.jpg', name: 'a.jpg', mime: 'image/jpeg', bytes: 3, temporary: true }];
+        pick.mockImplementationOnce(async () => {
+            status.reconnecting = true;
+            return { kind: 'picked' as const, files: picks.files };
+        });
+        await act(async () => s.bar('media-upload').menu!.onAction('files'));
+        await settle();
+        expect(changes.upload).not.toHaveBeenCalled();
+        expect(announced).toEqual([]);
     });
 
     it('uploads what was picked into the open folder, and says the uploads started', async () => {
@@ -300,6 +327,24 @@ describe('the uploads’ line', () => {
         expect(changes.cancel).toHaveBeenCalled();
         expect(changes.retry).toHaveBeenCalledWith('m1');
         expect(changes.dismiss).toHaveBeenCalledWith('m1');
+    });
+
+    it('Try again offline sends nothing and says it needs a connection', async () => {
+        const s = await render('');
+        await act(async () =>
+            setUploads({
+                uploads: [
+                    { id: 'm1', name: 'a.jpg', folder: '', bytes: 3, state: 'failed', failure: { kind: 'no-answer' } },
+                ],
+                done: 0,
+                total: 0,
+                notice: null,
+            }),
+        );
+        status.reconnecting = true;
+        await act(async () => s.byId('media-upload-retry').props.onPress());
+        expect(changes.retry).not.toHaveBeenCalled();
+        expect(s.all('UndoToast').map((node) => node.props.text)).toEqual(['Changing your files needs a connection.']);
     });
 
     it('says what the last run came to once, as a toast', async () => {

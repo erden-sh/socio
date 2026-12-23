@@ -69,7 +69,7 @@ export const processIssueImage = createImageProcessor({
     onError: (error) => console.warn('[issues] the image was not converted', error),
 });
 
-/** Media's photos (socio-140): HEIC to JPEG, nothing scaled down. */
+/** Media's photos (socio-140): HEIC to JPEG at full dimensions (the profile's `maxSide` is unbounded). */
 export const processMediaImage = createImageProcessor({
     render,
     remove,

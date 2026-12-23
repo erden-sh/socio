@@ -18,7 +18,7 @@ import {
     visibleItems,
     visibleListing,
 } from '../../src/sync/media-changes';
-import { createMediaListings, mediaListing, type MediaListings } from '../../src/sync/media-library';
+import { createMediaListings, mediaListing, type MediaListings, readMediaListing } from '../../src/sync/media-library';
 import { createNodeFileSystem } from '../helpers/node-fs';
 
 import { syncSetup } from './helpers';
@@ -67,48 +67,55 @@ interface Request {
     readonly init: AuthedRequestInit;
 }
 
-/** What the next request to a path answers: a status (with a code), the connection dropped, or held. */
-type Answer = { status: number; code?: string; params?: Record<string, unknown> } | 'offline' | Promise<void>;
+/**
+ * What the next request to a path answers: a status (with a code), the
+ * connection dropped, held until a promise settles, or `done` first (the
+ * server does the work, then answers `status`, or loses the answer with `lost`).
+ */
+type Answer =
+    | { status: number; code?: string; params?: Record<string, unknown>; done?: true }
+    | { lost: true }
+    | 'offline'
+    | Promise<void>;
 
-/** A fake `/api/media`: files by id and folders by path, answering as the server's routes do. */
+/**
+ * A fake `/api/media`: files by id, and folders as the server derives them,
+ * the explicit ones (`markers`, a new folder's) and every folder a file's path
+ * runs through. A search (`q`) looks under the folder, its subfolders too.
+ */
 function fakeMedia() {
     const items: MediaItem[] = [
         item({ id: 'f1', name: 'notes.txt' }),
         item({ id: 'f2', name: 'plan.pdf', kind: 'pdf', mediaType: 'application/pdf' }),
         item({ id: 'f3', name: 'q3.csv', folder: 'reports/' }),
     ];
-    const folders = new Set(['reports/', 'reports/old/']);
+    const markers = new Set(['reports/', 'reports/old/']);
     const requests: Request[] = [];
     /** One-shot answers, by `METHOD pathname`. */
     const next = new Map<string, Answer[]>();
     let ids = 10;
-    const listing = (folder: string): MediaListing =>
+    const folders = () => {
+        const all = new Set(markers);
+        for (const one of items) {
+            for (let at = one.folder; at !== ''; at = parentOf(at)) {
+                all.add(at);
+            }
+        }
+        return [...all].sort();
+    };
+    const listing = (folder: string, q: string): MediaListing =>
         ({
             folder,
-            folders: [...folders].filter((path) => parentOf(path) === folder).sort(),
-            tree: [...folders].sort(),
-            items: items.filter((one) => one.folder === folder),
+            folders: folders().filter((path) => parentOf(path) === folder),
+            tree: folders(),
+            items:
+                q === ''
+                    ? items.filter((one) => one.folder === folder)
+                    : items.filter((one) => one.folder.startsWith(folder) && one.name.includes(q)),
             usage: { totalBytes: items.reduce((sum, one) => sum + one.size, 0) },
             limits: { userMaxBytes: 1000, fileMaxBytes: 100 },
         }) as MediaListing;
-    const fetch: AuthedFetch = async (input, init = {}) => {
-        const url = new URL(input, 'https://acme.example.test');
-        const method = init.upload ? 'POST' : (init.method ?? 'GET');
-        requests.push({ method, path: `${url.pathname}${url.search}`, init });
-        const queued = next.get(`${method} ${url.pathname}`)?.shift();
-        // A held listing says what the server had as it was asked, whenever it is answered.
-        const asked =
-            method === 'GET' && url.pathname === '/api/media' ? listing(url.searchParams.get('folder') ?? '') : null;
-        if (queued instanceof Promise) {
-            await new Promise<void>((resolve, reject) => {
-                void queued.then(resolve);
-                init.signal?.addEventListener('abort', () => reject(new AbortedError(url.href)));
-            });
-        } else if (queued === 'offline') {
-            throw new NetworkError(url.href);
-        } else if (queued !== undefined) {
-            return json({ error: 'no', code: queued.code, params: queued.params }, queued.status);
-        }
+    const work = (method: string, url: URL, init: AuthedRequestInit): Response => {
         if (url.pathname === '/api/media/uploads') {
             const body = init.upload!.body as Uint8Array;
             const made = item({
@@ -120,15 +127,12 @@ function fakeMedia() {
             items.push(made);
             return json({ item: made }, 201);
         }
-        if (asked !== null) {
-            return json(asked);
-        }
         if (url.pathname === '/api/media/folders' && method === 'POST') {
             const path = (init.json as { path: string }).path;
-            if (folders.has(path)) {
+            if (folders().includes(path)) {
                 return json({ error: 'exists', code: 'media.folder_exists', params: { path } }, 409);
             }
-            folders.add(path);
+            markers.add(path);
             return json({ path }, 201);
         }
         if (url.pathname === '/api/media/folders' && method === 'DELETE') {
@@ -137,9 +141,9 @@ function fakeMedia() {
             for (const one of gone) {
                 items.splice(items.indexOf(one), 1);
             }
-            for (const folder of [...folders]) {
+            for (const folder of [...markers]) {
                 if (folder.startsWith(path)) {
-                    folders.delete(folder);
+                    markers.delete(folder);
                 }
             }
             return json({ deleted: gone.length });
@@ -155,12 +159,41 @@ function fakeMedia() {
         }
         return json({ error: 'nope' }, 404);
     };
+    const fetch: AuthedFetch = async (input, init = {}) => {
+        const url = new URL(input, 'https://acme.example.test');
+        const method = init.upload ? 'POST' : (init.method ?? 'GET');
+        requests.push({ method, path: `${url.pathname}${url.search}`, init });
+        const queued = next.get(`${method} ${url.pathname}`)?.shift();
+        // A held listing says what the server had as it was asked, whenever it is answered.
+        const asked =
+            method === 'GET' && url.pathname === '/api/media'
+                ? listing(url.searchParams.get('folder') ?? '', url.searchParams.get('q') ?? '')
+                : null;
+        if (queued instanceof Promise) {
+            await new Promise<void>((resolve, reject) => {
+                void queued.then(resolve);
+                init.signal?.addEventListener('abort', () => reject(new AbortedError(url.href)));
+            });
+        } else if (queued === 'offline') {
+            throw new NetworkError(url.href);
+        } else if (queued !== undefined && 'lost' in queued) {
+            work(method, url, init);
+            throw new NetworkError(url.href);
+        } else if (queued !== undefined) {
+            if (queued.done === true) {
+                work(method, url, init);
+            }
+            return json({ error: 'no', code: queued.code, params: queued.params }, queued.status);
+        }
+        return asked !== null ? json(asked) : work(method, url, init);
+    };
     const answer = (route: string, ...answers: Answer[]) => {
         next.set(route, [...(next.get(route) ?? []), ...answers]);
     };
     return {
         fetch,
         items,
+        markers,
         folders,
         requests,
         answer,
@@ -299,7 +332,7 @@ describe('uploads', () => {
         expect(readdirSync(s.picker)).toEqual([]);
     });
 
-    it('runs a photo through the processor and checks the size it comes to', async () => {
+    it('runs a photo through the processor', async () => {
         const s = await setup({
             processImage: async () => {
                 const uri = join(s.picker, 'photo.jpg');
@@ -307,13 +340,44 @@ describe('uploads', () => {
                 return { uri, name: 'photo.jpg', mime: 'image/jpeg', bytes: 4, temporary: true };
             },
         });
-        const added = await s.changes.upload('', [{ ...s.pick('photo.HEIC', 300), mime: 'image/heic' }], {
+        const added = await s.changes.upload('', [{ ...s.pick('photo.HEIC', 30), mime: 'image/heic' }], {
             fileMaxBytes: 100,
             photo: true,
         });
         expect(added.queued).toBe(1);
         await idle(s.changes);
         expect(s.media.uploads()[0]!.init.upload).toMatchObject({ name: 'photo.jpg', type: 'image/jpeg' });
+        expect(readdirSync(s.picker)).toEqual([]);
+    });
+
+    it('refuses a photo over the limit as picked before processing or copying it', async () => {
+        const processImage = vi.fn(async (file: PickedFile) => file);
+        const s = await setup({ processImage });
+        const added = await s.changes.upload('', [{ ...s.pick('big.jpg', 300), mime: 'image/jpeg' }], {
+            fileMaxBytes: 100,
+            photo: true,
+        });
+        expect(added).toEqual({ queued: 0, tooBig: ['big.jpg'], notCopied: [] });
+        expect(processImage).not.toHaveBeenCalled();
+        expect(s.copies()).toEqual([]);
+        expect(readdirSync(s.picker)).toEqual([]);
+    });
+
+    it('refuses a converted photo that came out over the limit before copying it', async () => {
+        const s = await setup({
+            processImage: async () => {
+                const uri = join(s.picker, 'photo.jpg');
+                writeFileSync(uri, 'j'.repeat(200));
+                return { uri, name: 'photo.jpg', mime: 'image/jpeg', bytes: 200, temporary: true };
+            },
+        });
+        const added = await s.changes.upload('', [{ ...s.pick('photo.HEIC', 50), mime: 'image/heic' }], {
+            fileMaxBytes: 100,
+            photo: true,
+        });
+        expect(added).toEqual({ queued: 0, tooBig: ['photo.HEIC'], notCopied: [] });
+        expect(s.copies()).toEqual([]);
+        // The picked file and the conversion are both gone.
         expect(readdirSync(s.picker)).toEqual([]);
     });
 
@@ -498,11 +562,50 @@ describe('deletes', () => {
         const listings = s.media.requests.filter((request) => request.path === '/api/media');
         expect(listings.length).toBeGreaterThanOrEqual(3);
 
-        // A search asked before the delete settled hides it too; one asked after says what the server has.
-        const before = s.changes.seq() - 1;
+        release();
+    });
+
+    it('a search asked before a delete hides its file while it is open; one asked after says what the server has', async () => {
+        const s = await setup();
+        const before = s.changes.beginRead();
+        await s.changes.deleteFile(s.media.items[0]!);
+        const after = s.changes.beginRead();
         const stale = [item({ id: 'f1', name: 'notes.txt' }), item({ id: 'f2', name: 'plan.pdf' })];
-        expect(visibleItems(stale, s.changes.hiddenSince(before)).map((one) => one.id)).toEqual(['f2']);
-        expect(visibleItems(stale, s.changes.hiddenSince(s.changes.seq()))).toHaveLength(2);
+        expect(visibleItems(stale, s.changes.hiddenSince(before.seq)).map((one) => one.id)).toEqual(['f2']);
+        expect(visibleItems(stale, s.changes.hiddenSince(after.seq))).toHaveLength(2);
+        // Kept until no read older than the delete is open, then let go.
+        after.end();
+        expect(s.changes.hiddenSince(before.seq).ids.has('f1')).toBe(true);
+        before.end();
+        before.end();
+        expect(s.changes.hiddenSince(before.seq).ids.size).toBe(0);
+    });
+
+    it('a first listing still out when a search found the file and it was deleted never brings it back', async () => {
+        const s = await setup();
+        // The folder's first read is slow; the read the delete asks for after it fails.
+        const slow = hold();
+        s.media.answer('GET /api/media', slow.promise);
+        const root = mediaListing(s.listings, '');
+        const release = root.use();
+        await vi.waitFor(() => expect(s.media.requests.filter((r) => r.path === '/api/media')).toHaveLength(1));
+        expect(root.state.value).toBeNull();
+        // A search answers first, and its file is deleted.
+        const search = s.changes.beginRead();
+        const found = await readMediaListing(s.media.fetch, { folder: '', q: 'notes' });
+        expect(found.items.map((one) => one.id)).toEqual(['f1']);
+        s.media.answer('GET /api/media', 'offline');
+        expect(await s.changes.deleteFile(found.items[0]!)).toMatchObject({ outcome: 'done' });
+        expect(visibleItems(found.items, s.changes.hiddenSince(search.seq))).toEqual([]);
+        // The first read lands, with f1: dropped, and the read after it fails.
+        slow.release();
+        await vi.waitFor(() => expect(root.state.refreshing).toBe(false));
+        await vi.waitFor(() => expect(root.state.settled).toBe(true));
+        expect(root.state.value?.items.some((one) => one.id === 'f1') ?? false).toBe(false);
+        // Online again, it says what the server has.
+        await root.refresh();
+        expect(root.state.value!.items.map((one) => one.id)).toEqual(['f2']);
+        search.end();
         release();
     });
 
@@ -565,20 +668,110 @@ describe('deletes', () => {
         releaseInside();
     });
 
-    it('a folder made again after its delete shows again', async () => {
+    it('a folder made again, or uploaded into, never brings back the old files in an answer from before the delete', async () => {
         const s = await setup();
+        const old = s.changes.beginRead();
+        const stale = await readMediaListing(s.media.fetch, { folder: '', q: 'q3' });
+        expect(stale.items.map((one) => one.id)).toEqual(['f3']);
         await s.changes.deleteFolder('reports/');
-        expect(s.changes.hiddenSince(0).folders).toEqual(['reports/']);
-        await s.changes.createFolder('reports/');
+        expect(await s.changes.createFolder('reports/')).toMatchObject({ outcome: 'done' });
+        await s.changes.upload('reports/', [s.pick('q3-new.csv')], { fileMaxBytes: 100 });
+        await idle(s.changes);
+        // The old answer still hides the deleted file.
+        expect(visibleItems(stale.items, s.changes.hiddenSince(old.seq))).toEqual([]);
+        // A read begun now shows the folder made again, with what was uploaded.
+        const now = s.changes.beginRead();
+        const fresh = await readMediaListing(s.media.fetch, { folder: '', q: 'q3' });
+        expect(visibleItems(fresh.items, s.changes.hiddenSince(now.seq)).map((one) => one.name)).toEqual([
+            'q3-new.csv',
+        ]);
+        now.end();
+        old.end();
         expect(s.changes.hiddenSince(0).folders).toEqual([]);
     });
 
-    it('a folder refused comes back', async () => {
+    it('a folder refused comes back, and its folder, the pages under it and its parents are read again', async () => {
         const s = await setup();
-        s.media.answer('DELETE /api/media/folders', { status: 403 });
-        expect(await s.changes.deleteFolder('reports/')).toMatchObject({ outcome: 'refused', status: 403 });
+        const root = mediaListing(s.listings, '');
+        const inside = mediaListing(s.listings, 'reports/');
+        const old = mediaListing(s.listings, 'reports/old/');
+        const releases = [root.use(), inside.use(), old.use()];
+        await vi.waitFor(() => expect(inside.state.value?.items).toHaveLength(1));
+        await vi.waitFor(() => expect(old.state.value).not.toBeNull());
+        // The server deletes the files, then fails before the markers (a partial delete).
+        s.media.answer('DELETE /api/media/folders', { status: 500, done: true });
+        s.media.markers.add('reports/');
+        expect(await s.changes.deleteFolder('reports/')).toMatchObject({ outcome: 'refused', status: 500 });
         expect(s.changes.hidden().folders).toEqual([]);
         expect(s.changes.hiddenSince(0).folders).toEqual([]);
+        await vi.waitFor(() => expect(inside.state.value?.items).toEqual([]));
+        expect(s.media.requests.some((request) => request.path === '/api/media?folder=reports%2Fold%2F')).toBe(true);
+        releases.forEach((release) => release());
+    });
+
+    it('a folder delete whose answer was lost reads the open folder and its parents again', async () => {
+        const s = await setup();
+        const root = mediaListing(s.listings, '');
+        const inside = mediaListing(s.listings, 'reports/');
+        const releases = [root.use(), inside.use()];
+        await vi.waitFor(() => expect(inside.state.value?.items).toHaveLength(1));
+        s.media.answer('DELETE /api/media/folders', { lost: true });
+        expect(await s.changes.deleteFolder('reports/')).toEqual({ outcome: 'no-answer' });
+        await vi.waitFor(() => expect(inside.state.value?.items).toEqual([]));
+        await vi.waitFor(() => expect(root.state.value?.folders).toEqual([]));
+        releases.forEach((release) => release());
+    });
+
+    it('a folder that was only a file’s path leaves its parents once that file is deleted', async () => {
+        const s = await setup();
+        s.media.items.push(item({ id: 'deep', name: 'c.txt', folder: 'a/b/' }));
+        const root = mediaListing(s.listings, '');
+        const a = mediaListing(s.listings, 'a/');
+        const releases = [root.use(), a.use()];
+        await vi.waitFor(() => expect(root.state.value?.folders).toEqual(['a/', 'reports/']));
+        await vi.waitFor(() => expect(a.state.value?.folders).toEqual(['a/b/']));
+        expect(await s.changes.deleteFile(s.media.items.at(-1)!)).toMatchObject({ outcome: 'done' });
+        await vi.waitFor(() => expect(a.state.value?.folders).toEqual([]));
+        await vi.waitFor(() => expect(root.state.value?.folders).toEqual(['reports/']));
+        releases.forEach((release) => release());
+    });
+
+    it('a subfolder deleted from an implicit folder leaves the folders above it too', async () => {
+        const s = await setup();
+        s.media.markers.clear();
+        // reports/ holds q3.csv; reports/old/ only x.txt.
+        s.media.items.push(item({ id: 'x', name: 'x.txt', folder: 'reports/old/' }));
+        s.media.items.splice(
+            s.media.items.findIndex((one) => one.id === 'f3'),
+            1,
+        );
+        const root = mediaListing(s.listings, '');
+        const reports = mediaListing(s.listings, 'reports/');
+        const releases = [root.use(), reports.use()];
+        await vi.waitFor(() => expect(reports.state.value?.folders).toEqual(['reports/old/']));
+        await vi.waitFor(() => expect(root.state.value?.folders).toEqual(['reports/']));
+        expect(await s.changes.deleteFolder('reports/old/')).toMatchObject({ outcome: 'done' });
+        await vi.waitFor(() => expect(reports.state.value?.folders).toEqual([]));
+        await vi.waitFor(() => expect(root.state.value?.folders).toEqual([]));
+        releases.forEach((release) => release());
+    });
+
+    it('every change the server took moves the version, so an open search reads again', async () => {
+        const s = await setup();
+        const start = s.changes.version();
+        await s.changes.upload('', [s.pick('a.txt')], { fileMaxBytes: 100 });
+        await idle(s.changes);
+        const uploaded = s.changes.version();
+        expect(uploaded).toBeGreaterThan(start);
+        await s.changes.deleteFile(s.media.items[0]!);
+        const deleted = s.changes.version();
+        expect(deleted).toBeGreaterThan(uploaded);
+        await s.changes.createFolder('new/');
+        expect(s.changes.version()).toBeGreaterThan(deleted);
+        // A refusal that changed nothing doesn't.
+        const before = s.changes.version();
+        await s.changes.createFolder('new/');
+        expect(s.changes.version()).toBe(before);
     });
 });
 

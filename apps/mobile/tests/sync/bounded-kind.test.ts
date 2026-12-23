@@ -298,6 +298,24 @@ describe('a bounded kind', () => {
         expect((await relaunched.store.preload('a')).state.value?.text).toBe('from the write');
     });
 
+    it('drops an answer to a read that began before a supersede, with no value held', async () => {
+        const s = await setup();
+        s.server.set('a', 'old', 1);
+        const item = s.store.item('a');
+        s.server.hold();
+        const reading = item.refresh();
+        await vi.waitFor(() => expect(s.server.requests).toHaveLength(1));
+        expect(item.state.value).toBeNull();
+        s.store.supersede('a');
+        // A key not in memory has no read to drop.
+        s.store.supersede('elsewhere');
+        s.server.release();
+        expect(await reading).toEqual({ outcome: 'superseded' });
+        expect(item.state.value).toBeNull();
+        expect(await item.refresh()).toEqual({ outcome: 'fresh' });
+        expect(item.state.value?.text).toBe('old');
+    });
+
     it('makes calls while a read runs one more read after it', async () => {
         const s = await setup();
         s.server.set('a', 'one');

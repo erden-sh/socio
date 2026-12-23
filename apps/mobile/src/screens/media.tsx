@@ -44,7 +44,7 @@ import {
 import { moduleEntry } from '../shell/modules';
 import { LONG_PRESS_TO_MENU } from '../shell/native-menu';
 import { sociosQuery } from '../shell/queries';
-import { visibleItems, visibleListing } from '../sync/media-changes';
+import { type MediaReadMark, visibleItems, visibleListing } from '../sync/media-changes';
 import { readMediaListing } from '../sync/media-library';
 import { useScheme } from '../theme/scheme';
 import { theme } from '../theme/theme';
@@ -52,7 +52,7 @@ import { AppSymbol, Button, Screen, SearchField, SegmentedControl, Squircle, Tex
 import { EmptyState } from '../ui/empty-state';
 
 import { ActionMenu, type MenuRequest } from './action-menu';
-import { MediaUploads, useMediaActions, useMediaChanges, useMediaHidden } from './media-changes';
+import { MediaUploads, useMediaActions, useMediaChanges, useMediaHidden, useMediaVersion } from './media-changes';
 import { MODULE_ICONS } from './module-icons';
 import { ListRow, PageIntro, Section, StatusBanners, useRememberScreen } from './shell-parts';
 
@@ -93,8 +93,10 @@ function Unscoped() {
 /** What a search holds: the query and kind it answered, and its listing, or that it failed. */
 interface Found {
     readonly key: string;
-    /** The changes' `seq` as it was asked: deletes settled after it hide their files. */
-    readonly seq: number;
+    /** Which answer it is: the pages after it belong to it alone. */
+    readonly id: number;
+    /** Its read's mark: deletes settled after it began hide their files. */
+    readonly read: MediaReadMark;
     readonly listing: MediaListing | null;
     readonly failed: boolean;
 }
@@ -102,13 +104,16 @@ interface Found {
 /** The pages loaded after the first, for the listing they follow. */
 interface More {
     readonly key: string;
-    /** The changes' `seq` as its last page was asked. */
-    readonly seq: number;
+    /** The first of its pages' read mark: a delete settled after any page was asked hides its file. */
+    readonly read: MediaReadMark;
     readonly items: readonly MediaItem[];
     readonly cursor: string | null;
     readonly failed: boolean;
     readonly loading: boolean;
 }
+
+/** Counts search answers, so each has its own id. */
+let answers = 0;
 
 function useSocioName() {
     const collections = useCollections();
@@ -132,6 +137,8 @@ function Media({ folder }: { folder: string }) {
     const changes = useMediaChanges();
     // Re-rendered as a delete goes out or settles.
     useMediaHidden();
+    // Every change the server took (an upload, a delete, a new folder): an open search reads again.
+    const version = useMediaVersion();
     // Kept as the last screen whatever the folder: a relaunch opens Media at its root.
     useRememberScreen('Media');
 
@@ -152,36 +159,54 @@ function Media({ folder }: { folder: string }) {
             return undefined;
         }
         const controller = new AbortController();
-        const seq = scope.mediaChanges.seq();
+        const read = scope.mediaChanges.beginRead();
+        let landed = false;
         readMediaListing(scope.fetch, { folder, q: query, kind }, controller.signal)
             .then((listing) => {
                 if (!controller.signal.aborted) {
-                    setFound({ key: searchKey, seq, listing, failed: false });
+                    landed = true;
+                    setFound({ key: searchKey, id: (answers += 1), read, listing, failed: false });
                 }
             })
             .catch((error: unknown) => {
                 if (!controller.signal.aborted) {
                     console.warn('[media] the search did not answer', error);
-                    setFound({ key: searchKey, seq, listing: null, failed: true });
+                    landed = true;
+                    setFound({ key: searchKey, id: (answers += 1), read, listing: null, failed: true });
                 }
             });
-        return () => controller.abort();
-    }, [scope, folder, query, kind, searchKey]);
+        return () => {
+            controller.abort();
+            // An answer that landed is shown until the next replaces it: its mark ends then.
+            if (!landed) {
+                read.end();
+            }
+        };
+    }, [scope, folder, query, kind, searchKey, version]);
+    // A shown answer's mark ends once another answer replaces it, or the screen goes.
+    const foundRead = found?.read;
+    useEffect(() => (foundRead === undefined ? undefined : () => foundRead.end()), [foundRead]);
+    const moreRead = more?.read;
+    useEffect(() => (moreRead === undefined ? undefined : () => moreRead.end()), [moreRead]);
 
+    // An answer of an earlier version stays up while the search reads again.
     const answer = searching ? (found?.key === searchKey ? found : null) : null;
     const rawListing = searching ? (answer?.listing ?? null) : held.value;
-    // A kept page is rewritten once a delete settles (`put` drops older reads): only deletes still out hide.
+    // A kept page follows the same rule through the store (a delete drops reads begun before it): only deletes still out hide.
     const listing =
         rawListing === null
             ? null
-            : visibleListing(rawListing, searching ? changes.hiddenSince(answer?.seq ?? 0) : changes.hidden());
+            : visibleListing(
+                  rawListing,
+                  searching && answer !== null ? changes.hiddenSince(answer.read.seq) : changes.hidden(),
+              );
     // The pages after the first belong to one answer: a new first page drops them.
-    const listingKey = `${searching ? searchKey : `${kind}|${held.fetchedAt ?? ''}`}`;
+    const listingKey = searching ? `${searchKey}|${answer?.id ?? ''}` : `${kind}|${held.fetchedAt ?? ''}`;
     const extra = more?.key === listingKey ? more : null;
     const cursor = extra === null ? (listing?.nextCursor ?? null) : extra.cursor;
     const items = [
         ...(listing?.items ?? []),
-        ...visibleItems(extra?.items ?? [], changes.hiddenSince(extra?.seq ?? 0)),
+        ...(extra === null ? [] : visibleItems(extra.items, changes.hiddenSince(extra.read.seq))),
     ];
     const state = mediaListState({
         listing,
@@ -197,14 +222,14 @@ function Media({ folder }: { folder: string }) {
             return;
         }
         const before = extra?.items ?? [];
-        // The oldest read's: a delete settled after any page was asked hides its file.
-        const since = extra?.seq ?? changes.seq();
-        setMore({ key: listingKey, seq: since, items: before, cursor, failed: false, loading: true });
+        // The oldest page's mark: a delete settled after any page was asked hides its file.
+        const since = extra?.read ?? changes.beginRead();
+        setMore({ key: listingKey, read: since, items: before, cursor, failed: false, loading: true });
         readMediaListing(scope.fetch, { folder, q: query, kind, cursor }, scope.signal)
             .then((next) =>
                 setMore({
                     key: listingKey,
-                    seq: since,
+                    read: since,
                     items: [...before, ...next.items],
                     cursor: next.nextCursor ?? null,
                     failed: false,
@@ -213,7 +238,7 @@ function Media({ folder }: { folder: string }) {
             )
             .catch((error: unknown) => {
                 console.warn('[media] more files did not load', error);
-                setMore({ key: listingKey, seq: since, items: before, cursor, failed: true, loading: false });
+                setMore({ key: listingKey, read: since, items: before, cursor, failed: true, loading: false });
             });
     };
 
@@ -267,7 +292,7 @@ function Media({ folder }: { folder: string }) {
                     testID="media-heading"
                 />
                 {usage === null ? null : <UsageBar share={usage.share} line={usage.line} />}
-                <MediaUploads fileMaxBytes={fileMaxBytes} />
+                <MediaUploads fileMaxBytes={fileMaxBytes} onRetry={actions.retry} />
                 {inBar ? null : (
                     <SearchField label={label} value={typed} onChangeText={setTyped} testID="media-search" />
                 )}

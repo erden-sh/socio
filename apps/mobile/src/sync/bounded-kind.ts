@@ -187,6 +187,12 @@ export interface BoundedStore<T> {
      */
     put(key: string, item: T): Promise<void>;
     /**
+     * Drops `key`'s reads in flight that began before now, value or none (a
+     * write changed what they would answer, and there is no copy to rewrite).
+     * Nothing else changes; the caller reads it again.
+     */
+    supersede(key: string): void;
+    /**
      * Drops every item whose key starts with `prefix`: those in memory turn
      * gone and leave it, and disk's copies go in one transaction, run by
      * `within` when given (so the caller's statements share it). Resolves once
@@ -611,6 +617,11 @@ export function createBoundedStore<T>(options: BoundedStoreOptions<T>): BoundedS
             tellValue(this.key, item);
         }
 
+        /** Reads begun before now are dropped. */
+        supersede() {
+            this.setAt = ticks += 1;
+        }
+
         /** Gone, or never this person's: forget it, here and on disk. */
         private drop(at: number) {
             this.setAt = at;
@@ -727,6 +738,10 @@ export function createBoundedStore<T>(options: BoundedStoreOptions<T>): BoundedS
             }
             tellValue(key, value);
             return store(key, value, now());
+        },
+        supersede(key) {
+            // Only an item in memory has reads in flight.
+            open.get(key)?.supersede();
         },
         dropPrefix(prefix, within) {
             if (closed) {

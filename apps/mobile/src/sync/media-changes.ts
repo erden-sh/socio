@@ -9,7 +9,7 @@ import { readJson } from '../net/read-body';
 
 import type { AttachmentFiles, ImageProcessor, PickedFile } from './attachments';
 import { httpError } from './errors';
-import { mediaItemPath, type MediaListings, mediaListingKey, MEDIA_PATH } from './media-library';
+import { mediaItemPath, type MediaListings, mediaListingKey, MEDIA_PATH, parseMediaListingKey } from './media-library';
 
 // Changes to the Media library (socio-140; the web's MediaPage): uploads into
 // a folder, a new folder, and deleting a file or a folder, through the
@@ -29,17 +29,27 @@ import { mediaItemPath, type MediaListings, mediaListingKey, MEDIA_PATH } from '
 //   upload progress, so the screen says which file of how many, not a percent.
 //   Cancel stops the one going and drops the rest; a refusal or a dropped
 //   connection keeps the file with Try again and Dismiss. A file over the
-//   listing's `fileMaxBytes` is refused before anything is copied (the web's
-//   `too-big`). Uploads stop with the scope (a workspace switch, sign-out).
+//   listing's `fileMaxBytes` is refused before it is processed or copied (the
+//   web's `too-big`), and a converted photo is checked again before its copy.
+//   Uploads stop with the scope (a workspace switch, sign-out).
 // - **Deletes hide at once:** the file or folder leaves every listing the
 //   screens show while its request is out, and comes back if it's refused.
-//   Once the server took it, the kept first pages of its folder are written
-//   without it (`put`, which drops every read that began before it), the
-//   deleted folder's own pages are dropped, and the folder is read again. A
-//   search or a later page the screen read itself is filtered with
-//   `hiddenSince(seq)`: a delete that settled after that read began hides its
-//   file, so a late answer never brings back what was just removed, while a
-//   read begun after it says what the server has.
+// - **One rule for late answers,** every Media read's: a read is marked with
+//   the change counter as it starts (`beginRead`), each delete the server took
+//   is recorded at the counter it settled at, and an answer hides every delete
+//   newer than its read (`hiddenSince`). A record stays while any read older
+//   than it is still open (asked, or its answer still shown), and goes only
+//   then: never because a folder of that name was made again or a file was
+//   uploaded there, since an old answer still holds the deleted files. The kept
+//   first pages (`MediaListings`) keep the same rule through the store: a
+//   delete rewrites a held copy (`put`) or, with none yet, supersedes the key
+//   (`supersede`), so a read begun before it is dropped either way; then the
+//   folder and every folder above it are read again, since the server derives
+//   folders from file paths and an emptied one leaves its parent. A folder
+//   delete drops the folder's own pages; one with no answer, or refused (the
+//   server may have deleted part of it), reads the folder, the pages held under
+//   it and its parents again. `version()` moves with every change the server
+//   took (or may have), so an open search reads again.
 // - Every answer is a code (the API's `code` and `params`, the status), never
 //   the server's text: src/shell/media-actions.ts words them.
 
@@ -102,10 +112,17 @@ export interface MediaHidden {
 export interface MediaUploadAdd {
     /** How many were queued. */
     readonly queued: number;
-    /** The names over the listing's `fileMaxBytes`, refused before anything was copied. */
+    /** The names over the listing's `fileMaxBytes` (as picked, or once converted), refused before any copy. */
     readonly tooBig: readonly string[];
     /** The names the phone couldn't copy. */
     readonly notCopied: readonly string[];
+}
+
+/** A read's mark (`beginRead`). */
+export interface MediaReadMark {
+    readonly seq: number;
+    /** The answer is no longer asked for or shown: the deletes only it needed can go. Safe to call twice. */
+    end(): void;
 }
 
 export interface MediaChangesOptions {
@@ -127,10 +144,14 @@ export interface MediaChanges {
     uploads(): MediaUploadsState;
     /** What the screens hide now, the same object between changes. */
     hidden(): MediaHidden;
-    /** A counter that moves with each settled delete: a read records it as it starts. */
+    /** A counter that moves with each settled delete. */
     seq(): number;
+    /** Marks a read as it starts: its `seq`, and `end()` once its answer is no longer asked for or shown. */
+    beginRead(): MediaReadMark;
     /** What to hide from an answer to a read that began at `seq`: deletes still out, and those settled since. */
     hiddenSince(seq: number): MediaHidden;
+    /** Moves with every change the server took or may have taken (an upload, a delete, a new folder): searches read again. */
+    version(): number;
     /** Any change to either. Returns the unsubscribe. */
     subscribe(listener: () => void): () => void;
     /**
@@ -224,11 +245,29 @@ export function createMediaChanges(options: MediaChangesOptions): MediaChanges {
     // ---- what the screens hide ------------------------------------------------
     const pendingIds = new Set<string>();
     const pendingFolders = new Set<string>();
-    /** Settled deletes, by the `seq` they settled at. */
+    /** Settled deletes, by the `seq` they settled at, kept while a read older than them is open. */
     const deletedIds = new Map<string, number>();
     const deletedFolders = new Map<string, number>();
+    /** Open reads' `seq`s, by mark. */
+    const reads = new Map<object, number>();
     let counter = 0;
+    let changed = 0;
     let hiddenNow: MediaHidden = NONE;
+
+    /** Drops every record no open read is older than. */
+    const prune = () => {
+        let oldest = Number.POSITIVE_INFINITY;
+        for (const seq of reads.values()) {
+            oldest = Math.min(oldest, seq);
+        }
+        for (const records of [deletedIds, deletedFolders]) {
+            for (const [key, at] of records) {
+                if (!(oldest < at)) {
+                    records.delete(key);
+                }
+            }
+        }
+    };
 
     const hiddenAfter = (seq: number): MediaHidden => {
         const ids = new Set(pendingIds);
@@ -277,7 +316,10 @@ export function createMediaChanges(options: MediaChangesOptions): MediaChanges {
         }
     };
 
-    /** Writes `folder`'s kept first pages through `change`, so a read that began before is dropped. */
+    /**
+     * Writes `folder`'s kept first pages through `change` where a copy is held,
+     * and supersedes the rest, so a read of any of them that began before is dropped.
+     */
     async function rewrite(folder: string, change: (listing: MediaListing) => MediaListing) {
         for (const kind of KINDS) {
             const key = mediaListingKey(folder, kind);
@@ -289,6 +331,8 @@ export function createMediaChanges(options: MediaChangesOptions): MediaChanges {
                 const value = item?.state.value;
                 if (value !== null && value !== undefined) {
                     await listings.put(key, change(value));
+                } else {
+                    listings.supersede(key);
                 }
             } catch (error) {
                 onError(error);
@@ -296,12 +340,43 @@ export function createMediaChanges(options: MediaChangesOptions): MediaChanges {
         }
     }
 
-    /** Reads `folder`'s kept first pages again (what a change moved: its usage, its files). */
+    /** `a/b/` → `a/b/`, `a/`, ''. */
+    const chain = (folder: string): string[] => {
+        const folders = [folder];
+        for (let at = folder; at !== '';) {
+            at = parentOf(at);
+            folders.push(at);
+        }
+        return folders;
+    };
+
+    /** Reads `folder`'s kept first pages again (what a change moved: its usage, its files), dropping reads begun before. */
     function reread(folder: string) {
         for (const kind of KINDS) {
-            listings.refreshKnown(mediaListingKey(folder, kind)).catch(onError);
+            const key = mediaListingKey(folder, kind);
+            listings.supersede(key);
+            listings.refreshKnown(key).catch(onError);
         }
     }
+
+    /** Reads `folder` and every folder above it again: an emptied folder leaves its parents. */
+    const rereadChain = (folder: string) => chain(folder).forEach(reread);
+
+    /** Reads the pages held in memory under `path` (its subfolders') again. */
+    function rereadUnder(path: string) {
+        for (const key of listings.held()) {
+            const parts = parseMediaListingKey(key);
+            if (parts !== null && parts.folder.startsWith(path) && parts.folder !== path) {
+                listings.supersede(key);
+                listings.refreshKnown(key).catch(onError);
+            }
+        }
+    }
+
+    /** A change the server took, or may have: searches read again. */
+    const moved = () => {
+        changed += 1;
+    };
 
     const removeCopy = (entry: Entry) => {
         files.remove(entry.path).catch(onError);
@@ -369,7 +444,7 @@ export function createMediaChanges(options: MediaChangesOptions): MediaChanges {
                     entries = entries.filter((entry) => entry.id !== next.id);
                     done += 1;
                     removeCopy(next);
-                    deletedFolders.delete(next.folder);
+                    moved();
                     reread(next.folder);
                     return;
                 }
@@ -379,6 +454,7 @@ export function createMediaChanges(options: MediaChangesOptions): MediaChanges {
                 );
                 if (outcome.kind === 'no-answer') {
                     // It may have gone up: the folder shows what the server has.
+                    moved();
                     reread(next.folder);
                 }
             })
@@ -393,7 +469,7 @@ export function createMediaChanges(options: MediaChangesOptions): MediaChanges {
             });
     }
 
-    async function copy(file: PickedFile, photo: boolean): Promise<Entry | null> {
+    async function copy(file: PickedFile, photo: boolean, maxBytes: number | null): Promise<Entry | 'too-big' | null> {
         const temporaries = new Set<string>(file.temporary === true ? [file.uri] : []);
         let keep = false;
         try {
@@ -403,6 +479,10 @@ export function createMediaChanges(options: MediaChangesOptions): MediaChanges {
                 if (source.uri !== file.uri) {
                     temporaries.add(source.uri);
                 }
+            }
+            // A conversion can come out larger: checked before the copy.
+            if (maxBytes !== null && source.bytes > maxBytes) {
+                return 'too-big';
             }
             await prepareAttachmentsFolder({ fs: files, setFileProtection }, layout);
             const id = newId();
@@ -460,7 +540,20 @@ export function createMediaChanges(options: MediaChangesOptions): MediaChanges {
         uploads: () => uploadsNow,
         hidden: () => hiddenNow,
         seq: () => counter,
+        beginRead() {
+            const mark = {
+                seq: counter,
+                end: () => {
+                    if (reads.delete(mark)) {
+                        prune();
+                    }
+                },
+            };
+            reads.set(mark, counter);
+            return mark;
+        },
         hiddenSince: hiddenAfter,
+        version: () => changed,
         subscribe(listener) {
             listeners.add(listener);
             return () => {
@@ -472,20 +565,19 @@ export function createMediaChanges(options: MediaChangesOptions): MediaChanges {
             const notCopied: string[] = [];
             const queued: Entry[] = [];
             for (const file of picked) {
-                // The web's check (`too-big`), before the processor: a photo the processor makes smaller still counts.
-                if (fileMaxBytes !== null && file.bytes > fileMaxBytes && !(photo && processImage !== undefined)) {
+                // The web's check (`too-big`) on the file as picked, before it is processed or copied.
+                if (fileMaxBytes !== null && file.bytes > fileMaxBytes) {
                     tooBig.push(file.name);
                     if (file.temporary === true) {
                         await files.remove(file.uri).catch(onError);
                     }
                     continue;
                 }
-                const entry = closed ? null : await copy(file, photo);
+                const entry = closed ? null : await copy(file, photo, fileMaxBytes);
                 if (entry === null) {
                     notCopied.push(file.name);
-                } else if (fileMaxBytes !== null && entry.bytes > fileMaxBytes) {
-                    tooBig.push(entry.name);
-                    removeCopy(entry);
+                } else if (entry === 'too-big') {
+                    tooBig.push(file.name);
                 } else {
                     queued.push({ ...entry, folder });
                 }
@@ -557,14 +649,11 @@ export function createMediaChanges(options: MediaChangesOptions): MediaChanges {
                 const body = (await readJson(response).catch(() => null)) as { path?: unknown } | null;
                 return { path: typeof body?.path === 'string' ? body.path : path };
             });
-            if (result.outcome === 'done') {
-                for (const folder of [...deletedFolders.keys()]) {
-                    if (under(result.value.path, folder)) {
-                        deletedFolders.delete(folder);
-                    }
-                }
+            if (result.outcome === 'done' || result.outcome === 'no-answer') {
+                // A delete's records stay: an answer older than it still holds the deleted files.
+                moved();
                 emit();
-                reread(parentOf(result.value.path));
+                reread(parentOf(result.outcome === 'done' ? result.value.path : path));
             }
             return result;
         },
@@ -582,12 +671,15 @@ export function createMediaChanges(options: MediaChangesOptions): MediaChanges {
                     ...listing,
                     items: listing.items.filter((one) => one.id !== item.id),
                 }));
+                prune();
             }
             pendingIds.delete(item.id);
-            emit();
             if (gone || result.outcome === 'no-answer') {
-                reread(item.folder);
+                moved();
+                // Its folder may have been only its path: the folders above read again too.
+                rereadChain(item.folder);
             }
+            emit();
             return gone ? { outcome: 'done', value: null } : result;
         },
         async deleteFolder(path) {
@@ -615,12 +707,16 @@ export function createMediaChanges(options: MediaChangesOptions): MediaChanges {
                 for (const kind of KINDS) {
                     await listings.dropPrefix(mediaListingKey(path, kind)).catch(onError);
                 }
+                prune();
+            } else {
+                // No answer, or refused: the server may have deleted all or part of it.
+                rereadChain(path);
+                rereadUnder(path);
             }
             pendingFolders.delete(path);
+            moved();
+            rereadChain(parent);
             emit();
-            if (gone || result.outcome === 'no-answer') {
-                reread(parent);
-            }
             return gone
                 ? { outcome: 'done', value: result.outcome === 'done' ? result.value : { deleted: 0 } }
                 : result;

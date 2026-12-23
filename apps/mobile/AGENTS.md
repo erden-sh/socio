@@ -2629,20 +2629,30 @@ Account sheet is a root stack route over them:
   Delete, also its accessibility action. Everyone signed in sees them, as on the web (the media
   routes have no role rule). Deletes ask in the system's alert in the web's words (`media.dialogs`),
   Cancel the default. **Online only**, as the web and the editor's pasted pictures: offline each
-  says "Changing your files needs a connection" and nothing is queued; no answer says it may have
-  gone through. **Uploads** go one at a time to `purpose=file&folder=` with the file's own name, each
-  copied into `attachments/` as `media-<id>` first (no row names it, so attachments' open deletes one
-  a kill left; the pickers' cache is cleared at once), photos through `processMediaImage` (HEIC to
-  JPEG, nothing scaled down), a file over the listing's `fileMaxBytes` refused before the copy (the
-  web's `too-big`). expo/fetch gives no upload progress, so the line says "Uploading a.jpg (2 of
-  5)…" with a spinner and Cancel (the one going stops, the rest drop); a refusal (by `code`, then
-  status: the space full, too large, the rate, a session ended) or a dropped connection keeps the
-  file with Try again and Dismiss; "Uploaded 3 files." once the run ends. They stop with the scope.
-  **Deletes hide at once** (`hidden()`) and come back when refused; once the server took one, the
-  folder's kept first pages are written without it (`put`, which drops every read begun before), a
-  deleted folder's own pages dropped, and the folder read again. A search or a later page is filtered
-  with `hiddenSince(seq)` (the `seq` its read began at), so a late answer never brings back what was
-  just removed, and a read begun after says what the server has. Move, rename and folder access stay
+  says "Changing your files needs a connection" and nothing is queued, the connection read as each one
+  is sent (after the picker, after a delete's question, on Try again), not as the bar was drawn; no
+  answer says it may have gone through. **Uploads** go one at a time to `purpose=file&folder=` with the
+  file's own name. A file over the listing's `fileMaxBytes` as picked is refused before it is processed
+  or copied (the web's `too-big`), and a converted photo is checked again before its copy. Each is then
+  copied into `attachments/` as `media-<id>` (no row names it, so attachments' open deletes one a kill
+  left; the pickers' cache is cleared at once); photos go through `processMediaImage` (HEIC to JPEG at
+  full dimensions, as the web uploads originals: `MEDIA_IMAGE_PROFILE`'s `maxSide` is unbounded, while
+  the page and model profiles keep `IMAGE_MAX_SIDE`). expo/fetch gives no upload progress, so the line
+  says "Uploading a.jpg (2 of 5)…" with a spinner and Cancel (the one going stops, the rest drop); a
+  refusal (by `code`, then status: the space full, too large, the rate, a session ended) or a dropped
+  connection keeps the file with Try again and Dismiss; "Uploaded 3 files." once the run ends. They stop
+  with the scope. **Deletes hide at once** (`hidden()`) and come back when refused. **One rule for late
+  answers,** every Media read's: a search or a later page takes a mark as it starts (`beginRead`), a
+  delete the server took is recorded at the counter it settled at, and an answer hides every delete
+  newer than its mark (`hiddenSince`); a record stays while any older mark is open (its read out, or its
+  answer still shown) and never goes because a folder was made again or uploaded into. The kept first
+  pages keep the rule through the store: a delete rewrites a held copy (`put`) or supersedes the key
+  with none (`supersede`), so a first read begun before is dropped either way. Then the folder and every
+  folder above it are read again (the server derives folders from file paths, so an emptied one leaves
+  its parents); a deleted folder's own pages are dropped; a folder delete with no answer, or refused
+  (the server can delete part of it), reads the folder, the pages held under it and its parents again.
+  `version()` moves with every change the server took or may have, and an open search reads again on
+  it. Move, rename and folder access stay
   the web's. `tests/sync/media-changes.test.ts`, `tests/shell/media-actions.test.ts`,
   `tests/shell/media-changes-render.test.ts`.
 - **What needs attention, at the top of Chats** (CB-455: the Inbox tab until the owner dropped it;

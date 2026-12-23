@@ -8,7 +8,7 @@ import { CAMERA_DENIED, OPEN_SETTINGS, PICK_FAILED, type PickSource } from '../c
 import { accessibilityActionsOf, ACTIONS, saidMenu } from '../chat/long-press';
 import { useSay } from '../i18n/use-t';
 import type { Words } from '../i18n/words';
-import { useSyncStatus, useWorkspaceScope } from '../live';
+import { useWorkspaceScope } from '../live';
 import type { BarItem } from '../navigation/native-bar';
 import { clearPickerCache, pick } from '../platform/pickers';
 import { parentFolder } from '../shell/media';
@@ -63,6 +63,12 @@ export function useMediaHidden() {
     return useSyncExternalStore(changes.subscribe, changes.hidden);
 }
 
+/** The changes' `version()`: moves with every change the server took, so a search reads again. */
+export function useMediaVersion() {
+    const changes = useMediaChanges();
+    return useSyncExternalStore(changes.subscribe, changes.version);
+}
+
 export interface MediaActions {
     readonly bar: readonly BarItem[];
     /** A file row's long-press menu and accessibility actions. */
@@ -71,6 +77,8 @@ export interface MediaActions {
         readonly accessibilityActions: readonly { readonly name: string; readonly label: string }[];
         readonly onAccessibilityAction: (name: string) => void;
     };
+    /** A failed upload's Try again: online now, or the connection notice. */
+    readonly retry: (id: string) => void;
     /** The prompt and the toast, mounted by the screen. */
     readonly element: ReactNode;
 }
@@ -87,7 +95,7 @@ export function useMediaActions(folder: string, fileMaxBytes: number | null): Me
     const navigation = useNavigation();
     const changes = useMediaChanges();
     const say = useSay();
-    const offline = useSyncStatus().reconnecting;
+    const { scheduler } = useWorkspaceScope();
     const [naming, setNaming] = useState(false);
     const [toast, setToast] = useState<{ readonly text: Words; readonly at: number } | null>(null);
     const [picking, setPicking] = useState(false);
@@ -104,8 +112,9 @@ export function useMediaActions(folder: string, fileMaxBytes: number | null): Me
             setToast({ text, at: Date.now() });
         }
     };
+    /** Online now (read at the moment of asking, not as last drawn), else the connection notice. */
     const online = () => {
-        if (offline) {
+        if (scheduler.status().reconnecting) {
             show(NEEDS_CONNECTION);
             return false;
         }
@@ -127,6 +136,10 @@ export function useMediaActions(folder: string, fileMaxBytes: number | null): Me
                 return;
             }
             if (picked.kind !== 'picked' || picked.files.length === 0) {
+                return;
+            }
+            // The connection may have gone while the picker showed; its files are cleared below.
+            if (!online()) {
                 return;
             }
             const added = await changes.upload(folder, picked.files, {
@@ -159,7 +172,7 @@ export function useMediaActions(folder: string, fileMaxBytes: number | null): Me
         if (problem !== undefined) {
             return problem;
         }
-        if (offline) {
+        if (scheduler.status().reconnecting) {
             return NEEDS_CONNECTION;
         }
         const result = await changes.createFolder(newFolderPath(folder, name));
@@ -181,6 +194,10 @@ export function useMediaActions(folder: string, fileMaxBytes: number | null): Me
             return;
         }
         ask(deleteFileQuestion(item), say, () => {
+            // The connection may have gone while the question showed.
+            if (!online()) {
+                return;
+            }
             void changes.deleteFile(item).then((result) => {
                 const notice = changeNotice('delete-file', result, item.name);
                 if (notice !== null) {
@@ -195,6 +212,9 @@ export function useMediaActions(folder: string, fileMaxBytes: number | null): Me
             return;
         }
         ask(deleteFolderQuestion(folder), say, () => {
+            if (!online()) {
+                return;
+            }
             void changes.deleteFolder(folder).then((result) => {
                 const notice = changeNotice('delete-folder', result);
                 if (result.outcome === 'done' && live.current) {
@@ -279,6 +299,11 @@ export function useMediaActions(folder: string, fileMaxBytes: number | null): Me
 
     return {
         bar,
+        retry: (id) => {
+            if (online()) {
+                changes.retry(id);
+            }
+        },
         fileMenu: (item) => {
             const actions = saidMenu(fileMenu(), say);
             const act = (name: string) => {
@@ -308,7 +333,14 @@ function UploadsNotice() {
 }
 
 /** The uploads' line at the top of Media: the file going, Cancel, and each failed one with Try again and Dismiss. */
-export function MediaUploads({ fileMaxBytes }: { fileMaxBytes: number | null }) {
+export function MediaUploads({
+    fileMaxBytes,
+    onRetry,
+}: {
+    fileMaxBytes: number | null;
+    /** `useMediaActions`' `retry`, which checks the connection first. */
+    onRetry: (id: string) => void;
+}) {
     const changes = useMediaChanges();
     const say = useSay();
     const state = useSyncExternalStore(changes.subscribe, changes.uploads);
@@ -348,7 +380,7 @@ export function MediaUploads({ fileMaxBytes }: { fileMaxBytes: number | null }) 
                                 label={say(UPLOAD_TRY_AGAIN)}
                                 accessibilityHint={say(row.retry)}
                                 variant="secondary"
-                                onPress={() => changes.retry(row.id)}
+                                onPress={() => onRetry(row.id)}
                                 testID="media-upload-retry"
                             />
                         )}

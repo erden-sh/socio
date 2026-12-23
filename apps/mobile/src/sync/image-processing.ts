@@ -42,6 +42,8 @@ export interface ImageProfile {
     readonly maxBytes: number;
     /** Whether a GIF of a kept type goes as it is at any size (it may move: a rendering keeps one frame). */
     readonly keepGif: boolean;
+    /** A rendering's longest side at most: IMAGE_MAX_SIDE when unset; `Infinity` keeps every pixel. */
+    readonly maxSide?: number;
 }
 
 /** A model's image, for an attachment. */
@@ -69,12 +71,13 @@ export const PAGE_IMAGE_PROFILE: ImageProfile = {
 /**
  * A photo uploaded to Media (socio-140): the types every screen draws go as they are at any size
  * (the server's own limit is the listing's `fileMaxBytes`), and HEIC or any other picture type
- * becomes a JPEG, so the web and the phone can show it.
+ * becomes a JPEG at its full dimensions, as the web uploads originals.
  */
 export const MEDIA_IMAGE_PROFILE: ImageProfile = {
     keep: MODEL_IMAGE_TYPES,
     maxBytes: Number.MAX_SAFE_INTEGER,
     keepGif: true,
+    maxSide: Number.POSITIVE_INFINITY,
 };
 
 export interface ImageProcessingOptions {
@@ -132,7 +135,7 @@ export function createImageProcessor(options: ImageProcessingOptions): ImageProc
         if (!needsProcessing(file, maxBytes, profile)) {
             return file;
         }
-        let maxSide = IMAGE_MAX_SIDE;
+        let maxSide = profile.maxSide ?? IMAGE_MAX_SIDE;
         let rendered: RenderedImage | null = null;
         try {
             for (let tries = 0; tries < MAX_TRIES; tries += 1) {
