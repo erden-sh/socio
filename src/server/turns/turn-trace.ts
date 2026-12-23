@@ -850,10 +850,16 @@ export function traceEntry(value: unknown): TraceEntry | undefined {
                       .map(inputRepair)
                       .filter((repair) => repair !== undefined)
                 : [];
+            const parsed = Array.isArray(value.parsed)
+                ? value.parsed
+                      .slice(0, 10)
+                      .map(inputPath)
+                      .filter((path) => path !== undefined)
+                : [];
             if (round === undefined || !name || at === undefined || !issues.length) {
                 return undefined;
             }
-            const repaired = value.repaired === true && repairs.length > 0;
+            const repaired = value.repaired === true && (repairs.length > 0 || parsed.length > 0);
             return drop<TraceToolInput>({
                 kind: 'tool_input',
                 round,
@@ -863,7 +869,8 @@ export function traceEntry(value: unknown): TraceEntry | undefined {
                 issues,
                 more: count(value.more) || undefined,
                 repaired,
-                repairs: repaired ? repairs : undefined,
+                repairs: repaired && repairs.length ? repairs : undefined,
+                parsed: repaired && parsed.length ? parsed : undefined,
             });
         }
         case 'wait': {

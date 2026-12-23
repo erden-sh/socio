@@ -14,7 +14,7 @@ import { formatCell, isChecked } from '@socio/shared/dataset-views/format';
 import { MODULE_IDS } from '@socio/shared/modules';
 
 import { useSay } from '../i18n/use-t';
-import type { Words } from '../i18n/words';
+import { datasets, dataspaceViews, type Words } from '../i18n/words';
 import { useHasWorkspaceScope } from '../live';
 import { useNativeBar } from '../navigation/native-bar';
 import { randomId } from '../platform/crypto';
@@ -146,14 +146,15 @@ function DatasetNewRow({ params }: { params: Params }) {
                 if (parsed.ok) {
                     typed[field.field] = parsed.value as WriteCell;
                 } else {
-                    found[field.field] = parsed.message;
+                    found[field.field] = say(parsed.message);
                 }
             }
         }
-        const missing = { ...missingRequired(form.fields, typed), ...found };
+        const required = Object.entries(missingRequired(form.fields, typed)).map(([name, words]) => [name, say(words)]);
+        const missing = { ...Object.fromEntries(required), ...found };
         if (Object.keys(missing).length > 0) {
             setErrors(missing);
-            setBanner('Fill in the fields marked below.');
+            setBanner(say(datasets('new-row.fill-in')));
             return;
         }
         setSaving(true);
@@ -188,7 +189,7 @@ function DatasetNewRow({ params }: { params: Params }) {
     };
 
     useNativeBar({
-        title: 'New row',
+        title: say(dataspaceViews('new-row.open')),
         tone: DATA.tone,
         right:
             form === null
@@ -196,7 +197,7 @@ function DatasetNewRow({ params }: { params: Params }) {
                 : [
                       {
                           id: 'dataset-new-row-save',
-                          label: saving ? 'Saving…' : 'Save',
+                          label: say(datasets(saving ? 'view.saving' : 'new-row.save')),
                           prominent: true,
                           disabled: saving || uploads.busy,
                           onPress: () => void save(),
@@ -237,7 +238,7 @@ function DatasetNewRow({ params }: { params: Params }) {
         const editor = fieldEditor(field, { write: true });
         const raw = values[field.field] ?? null;
         const problem = errors[field.field];
-        const label = required ? `${field.label} (required)` : field.label;
+        const label = required ? say(dataspaceViews('new-row.required-label', { field: field.label })) : field.label;
         const caption = (
             <Text variant="subheadline" weight="medium">
                 {label}
@@ -306,7 +307,11 @@ function DatasetNewRow({ params }: { params: Params }) {
                     <View className="gap-1.5" testID={`dataset-new-row-${field.field}`}>
                         {caption}
                         <Button
-                            label={text === '' ? `Choose ${editor.many ? 'people' : 'a person'}` : text}
+                            label={
+                                text === ''
+                                    ? say(datasets(editor.many ? 'new-row.choose-people' : 'new-row.choose-person'))
+                                    : text
+                            }
                             icon="user-round"
                             variant="secondary"
                             onPress={() => setPicking(field)}
@@ -374,17 +379,25 @@ function DatasetNewRow({ params }: { params: Params }) {
             <Screen edges={['right', 'bottom', 'left']} keyboardAware>
                 <StatusBanners />
                 {loadError !== null ? (
-                    <EmptyState headline="New row didn’t open" line={say(loadError)} testID="dataset-new-row-error" />
+                    <EmptyState
+                        headline={say(datasets('new-row.didnt-open'))}
+                        line={say(loadError)}
+                        testID="dataset-new-row-error"
+                    />
                 ) : form === null || loaded === null ? (
                     <Text variant="subheadline" tone="muted" className="py-8 text-center">
-                        Opening the form…
+                        {say(datasets('new-row.opening'))}
                     </Text>
                 ) : (
                     <View className="gap-5">
                         <View className="flex-row items-center gap-2">
                             <AppSymbol name="table" size={16} color="muted-foreground" />
                             <Text variant="subheadline" tone="muted" className="min-w-0 flex-1">
-                                {`In ${loaded.list.table.title}${form.keyAssigned ? '. Its ID is given when it’s saved.' : '.'}`}
+                                {say(
+                                    datasets(form.keyAssigned ? 'new-row.in-assigned' : 'new-row.in', {
+                                        table: loaded.list.table.title,
+                                    }),
+                                )}
                             </Text>
                         </View>
                         {banner === null ? null : (

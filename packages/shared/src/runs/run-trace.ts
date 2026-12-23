@@ -247,6 +247,12 @@ export interface TraceToolInput {
     repaired: boolean;
     /** What the repair changed, when it fixed the input. */
     repairs?: TraceInputRepair[];
+    /**
+     * Fields whose JSON text the repair read as the array or object their
+     * schema wants (`tool-call-recovery`), when it fixed the input: their
+     * paths only, never the text.
+     */
+    parsed?: TraceInputPath[];
 }
 /** The turn handed over to a person: an approval request, or a tool the browser runs. */
 export interface TraceWait {

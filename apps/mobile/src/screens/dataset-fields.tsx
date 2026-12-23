@@ -6,13 +6,14 @@ import type { FieldSettingEntry, FieldSettingsResponse } from '@socio/shared/dat
 import { MODULE_IDS } from '@socio/shared/modules';
 
 import { useSay } from '../i18n/use-t';
-import type { Words } from '../i18n/words';
+import { datasets, dataspaceFields, dataspaceViews, type Words } from '../i18n/words';
 import { useHasWorkspaceScope } from '../live';
 import { useNativeBar } from '../navigation/native-bar';
 import { datasetFieldAction } from '../navigation/tabs';
 import { randomId } from '../platform/crypto';
 import {
-    COLOR_LABELS,
+    colorLabel,
+    declaredByName,
     type FieldForm,
     fieldForm,
     fieldFormProblems,
@@ -102,41 +103,52 @@ function useFields(params: ListParams) {
 
 function DatasetFields({ params }: { params: ListParams }) {
     const navigation = useNavigation();
+    const say = useSay();
     const { answer, error } = useFields(params);
-    useNativeBar({ title: 'Field settings', tone: DATA.tone });
+    useNativeBar({ title: say(datasets('view.field-settings')), tone: DATA.tone });
     return (
         <View testID="dataset-fields-screen" className="flex-1 bg-screen" collapsable={false}>
             <Screen edges={['right', 'bottom', 'left']} grouped>
                 <StatusBanners />
                 <PageIntro
-                    subtitle="Each field’s type and settings, for every view of this table."
+                    subtitle={say(datasets('fields.intro'))}
                     subtitleLines={2}
                     tile={{ tone: DATA.tone, icon: 'settings-2' }}
                 />
                 {error !== null ? (
-                    <EmptyState headline="The fields didn’t load" line={error} testID="dataset-fields-error" />
+                    <EmptyState
+                        headline={say(datasets('fields.didnt-load'))}
+                        line={error}
+                        testID="dataset-fields-error"
+                    />
                 ) : answer === null ? (
                     <Text variant="subheadline" tone="muted" className="py-8 text-center">
-                        Loading the fields…
+                        {say(datasets('fields.loading'))}
                     </Text>
                 ) : (
                     <>
                         {answer.canEdit ? null : (
                             <Banner tone="info" testID="dataset-fields-read-only">
-                                Only people who can change this dataset change its fields.
+                                {say(datasets('fields.read-only'))}
                             </Banner>
                         )}
-                        <Section title="Fields" testID="dataset-fields-list">
+                        <Section title={say(dataspaceFields('title'))} testID="dataset-fields-list">
                             {answer.fields.map((entry, index) => {
                                 const line = fieldLine(entry, answer.canEdit);
-                                const subtitle = line.note === null ? line.kind : `${line.kind} · ${line.note}`;
+                                const subtitle = say(
+                                    line.note === null
+                                        ? line.kind
+                                        : datasets('fields.line', { kind: line.kind, note: line.note }),
+                                );
                                 return (
                                     <ListRow
                                         key={entry.field}
                                         first={index === 0}
                                         title={entry.label}
                                         subtitle={subtitle}
-                                        accessibilityLabel={`${entry.label}, ${subtitle}`}
+                                        accessibilityLabel={say(
+                                            datasets('fields.row-label', { field: entry.label, line: subtitle }),
+                                        )}
                                         {...(line.editable
                                             ? {
                                                   onPress: () =>
@@ -199,9 +211,9 @@ function DatasetField({ params }: { params: FieldParams }) {
             navigation.goBack();
         } else if (result.outcome === 'conflict') {
             const current = result.conflict.current;
-            Alert.alert('Changed by someone else', say(REFUSAL_COPY.field_conflict), [
+            Alert.alert(say(datasets('field.conflict-title')), say(REFUSAL_COPY.field_conflict), [
                 {
-                    text: 'Take theirs',
+                    text: say(datasets('view.take-theirs')),
                     style: 'cancel',
                     onPress: () => {
                         setEntry(current);
@@ -209,7 +221,7 @@ function DatasetField({ params }: { params: FieldParams }) {
                     },
                 },
                 {
-                    text: 'Keep mine',
+                    text: say(dataspaceViews('edit.conflict.keep-mine')),
                     onPress: () => {
                         setEntry(current);
                         void save(current, confirm);
@@ -218,9 +230,13 @@ function DatasetField({ params }: { params: FieldParams }) {
             ]);
         } else if (result.outcome === 'in-use') {
             const ask = optionsInUseCopy(result.inUse.inUse);
-            Alert.alert(ask.title, ask.message, [
-                { text: 'Cancel', style: 'cancel' },
-                { text: 'Remove', style: 'destructive', onPress: () => void save(at, true) },
+            Alert.alert(say(ask.title), say(ask.message), [
+                { text: say(dataspaceViews('cancel')), style: 'cancel' },
+                {
+                    text: say(datasets('field.in-use.remove')),
+                    style: 'destructive',
+                    onPress: () => void save(at, true),
+                },
             ]);
         } else {
             setRefusal(say(refusalCopy(result)));
@@ -228,13 +244,13 @@ function DatasetField({ params }: { params: FieldParams }) {
     };
 
     useNativeBar({
-        title: entry?.label ?? 'Field',
+        title: entry?.label ?? say(datasets('field.title')),
         tone: DATA.tone,
         right: canEdit
             ? [
                   {
                       id: 'dataset-field-save',
-                      label: saving ? 'Saving…' : 'Save',
+                      label: say(saving ? datasets('view.saving') : dataspaceFields('save')),
                       prominent: true,
                       disabled: saving || !changed,
                       onPress: () => entry !== null && void save(entry),
@@ -245,17 +261,24 @@ function DatasetField({ params }: { params: FieldParams }) {
 
     const set = (patch: Partial<FieldForm>) => form !== null && setForm({ ...form, ...patch });
     const keys = form === null ? [] : (KIND_SETTING_KEYS[form.kind] ?? []);
-    const shownProblem = (key: keyof typeof problems) => (tried ? problems[key] : undefined);
+    const shownProblem = (key: keyof typeof problems) => {
+        const problem = tried ? problems[key] : undefined;
+        return problem === undefined ? undefined : say(problem);
+    };
 
     return (
         <View testID="dataset-field-screen" className="flex-1 bg-screen" collapsable={false}>
             <Screen edges={['right', 'bottom', 'left']} grouped>
                 <StatusBanners />
                 {error !== null ? (
-                    <EmptyState headline="This field didn’t load" line={error} testID="dataset-field-error" />
+                    <EmptyState
+                        headline={say(datasets('field.didnt-load'))}
+                        line={error}
+                        testID="dataset-field-error"
+                    />
                 ) : entry === null || form === null ? (
                     <Text variant="subheadline" tone="muted" className="py-8 text-center">
-                        {answer === null ? 'Loading the field…' : 'This field isn’t in the table any more.'}
+                        {say(datasets(answer === null ? 'field.loading' : 'field.gone'))}
                     </Text>
                 ) : (
                     <View className="gap-5">
@@ -266,11 +289,11 @@ function DatasetField({ params }: { params: FieldParams }) {
                         )}
                         {entry.declaredBy === undefined ? null : (
                             <Banner tone="info" testID="dataset-field-declared">
-                                {`Set by ${entry.declaredBy.replace(/^plugin:/, '')}. Your changes are kept when it updates.`}
+                                {say(datasets('field.declared', { by: declaredByName(entry.declaredBy) }))}
                             </Banner>
                         )}
                         <Field
-                            label="Name"
+                            label={say(datasets('field.name'))}
                             value={form.label}
                             onChangeText={(label) => set({ label })}
                             editable={canEdit}
@@ -279,25 +302,29 @@ function DatasetField({ params }: { params: FieldParams }) {
                         />
                         <View className="gap-1.5">
                             <Text variant="subheadline" weight="medium">
-                                Type
+                                {say(datasets('field.type'))}
                             </Text>
                             <ActionMenu
                                 trigger="press"
-                                label={`Type, ${kindLabel(form.kind)}`}
+                                label={say(datasets('field.type-label', { kind: kindLabel(form.kind) }))}
                                 testID="dataset-field-kind"
                                 disabled={!canEdit || entry.kinds.length <= 1}
                                 request={{
-                                    title: `Types a ${entry.type || 'column'} column takes`,
+                                    title: say(
+                                        entry.type === ''
+                                            ? datasets('field.types-untyped')
+                                            : datasets('field.types', { type: entry.type }),
+                                    ),
                                     actions: entry.kinds.map((kind) => ({
                                         name: kind,
-                                        label: kindLabel(kind),
+                                        label: say(kindLabel(kind)),
                                         checked: kind === form.kind,
                                     })),
                                     onAction: (kind) => set({ kind }),
                                 }}
                             >
                                 <View className="min-h-11 flex-row items-center gap-2 rounded-md border border-input px-3">
-                                    <Text className="min-w-0 flex-1">{kindLabel(form.kind)}</Text>
+                                    <Text className="min-w-0 flex-1">{say(kindLabel(form.kind))}</Text>
                                     {canEdit && entry.kinds.length > 1 ? (
                                         <AppSymbol name="chevron-down" size={16} color="muted-foreground" />
                                     ) : null}
@@ -314,8 +341,8 @@ function DatasetField({ params }: { params: FieldParams }) {
                         ) : null}
                         {keys.includes('currency') ? (
                             <Field
-                                label="Currency"
-                                hint="Its ISO 4217 code, like USD or EUR."
+                                label={say(dataspaceFields('currency'))}
+                                hint={say(datasets('field.currency-hint'))}
                                 value={form.currency}
                                 autoCapitalize="characters"
                                 maxLength={3}
@@ -327,8 +354,8 @@ function DatasetField({ params }: { params: FieldParams }) {
                         ) : null}
                         {keys.includes('minorUnits') ? (
                             <SwitchRow
-                                label="Stored in cents"
-                                hint="The column holds whole minor units: 1999 shows as 19.99."
+                                label={say(dataspaceFields('cents'))}
+                                hint={say(datasets('field.cents-hint'))}
                                 value={form.minorUnits}
                                 disabled={!canEdit}
                                 onChange={(minorUnits) => set({ minorUnits })}
@@ -337,8 +364,8 @@ function DatasetField({ params }: { params: FieldParams }) {
                         ) : null}
                         {keys.includes('decimals') ? (
                             <Field
-                                label="Decimal places"
-                                hint="Leave empty for as many as the value has."
+                                label={say(datasets('field.decimals'))}
+                                hint={say(datasets('field.decimals-hint'))}
                                 value={form.decimals}
                                 keyboardType="number-pad"
                                 onChangeText={(decimals) => set({ decimals })}
@@ -349,8 +376,8 @@ function DatasetField({ params }: { params: FieldParams }) {
                         ) : null}
                         {keys.includes('unit') ? (
                             <Field
-                                label="Unit"
-                                hint="Shown after each value, like “kg” or “people”."
+                                label={say(dataspaceFields('unit'))}
+                                hint={say(datasets('field.unit-hint'))}
                                 value={form.unit}
                                 onChangeText={(unit) => set({ unit })}
                                 editable={canEdit}
@@ -361,28 +388,32 @@ function DatasetField({ params }: { params: FieldParams }) {
                         {keys.includes('dateFormat') ? (
                             <View className="gap-1.5">
                                 <Text variant="subheadline" weight="medium">
-                                    Shows
+                                    {say(datasets('field.shows'))}
                                 </Text>
                                 <SegmentedControl
                                     options={[
-                                        { value: 'date', label: 'Date', testID: 'dataset-field-format-date' },
+                                        {
+                                            value: 'date',
+                                            label: say(dataspaceFields('date')),
+                                            testID: 'dataset-field-format-date',
+                                        },
                                         {
                                             value: 'datetime',
-                                            label: 'Date and time',
+                                            label: say(dataspaceFields('datetime')),
                                             testID: 'dataset-field-format-datetime',
                                         },
                                     ]}
                                     selected={form.dateFormat}
                                     onSelect={(dateFormat) => canEdit && set({ dateFormat })}
-                                    accessibilityLabel="Shows"
+                                    accessibilityLabel={say(datasets('field.shows'))}
                                     testID="dataset-field-format"
                                 />
                             </View>
                         ) : null}
                         {keys.includes('allowSocios') ? (
                             <SwitchRow
-                                label="Socios can be chosen"
-                                hint="Besides people, the workspace’s socios."
+                                label={say(datasets('field.socios'))}
+                                hint={say(datasets('field.socios-hint'))}
                                 value={form.allowSocios}
                                 disabled={!canEdit}
                                 onChange={(allowSocios) => set({ allowSocios })}
@@ -390,7 +421,11 @@ function DatasetField({ params }: { params: FieldParams }) {
                             />
                         ) : null}
                         <Text variant="footnote" tone="muted">
-                            {`Column ${entry.field}${entry.type === '' ? '' : `, ${entry.type}`}. Changing the type changes how values show and are edited, never the values themselves.`}
+                            {say(
+                                entry.type === ''
+                                    ? datasets('field.column-untyped', { column: entry.field })
+                                    : datasets('field.column', { column: entry.field, type: entry.type }),
+                            )}
                         </Text>
                     </View>
                 )}
@@ -432,31 +467,40 @@ function OptionsEditor(props: {
     problem: string | undefined;
     onChange: (options: FieldForm['options']) => void;
 }) {
+    const say = useSay();
     const { options } = props.form;
+    /** An option's name in a button's label: its own, or "option 2" while it has none. */
+    const named = (option: { label: string }, index: number) =>
+        option.label || say(datasets('field.option-unnamed', { n: index + 1 }));
     const change = (id: string, patch: { label?: string; color?: string }) =>
         props.onChange(options.map((o) => (o.id === id ? { ...o, ...patch } : o)));
     return (
         <View className="gap-2" testID="dataset-field-options">
             <Text variant="subheadline" weight="medium">
-                Options
+                {say(datasets('field.options'))}
             </Text>
             {options.length === 0 ? (
                 <Text variant="subheadline" tone="muted">
-                    No options yet.
+                    {say(datasets('field.no-options'))}
                 </Text>
             ) : null}
             {options.map((option, index) => (
                 <View key={option.id} className="flex-row items-end gap-1" testID={`dataset-field-option-${option.id}`}>
                     <ActionMenu
                         trigger="press"
-                        label={`Color of ${option.label || `option ${index + 1}`}, ${COLOR_LABELS[option.color] ?? option.color}`}
+                        label={say(
+                            datasets('field.color-of', {
+                                option: named(option, index),
+                                color: colorLabel(option.color),
+                            }),
+                        )}
                         testID={`dataset-field-option-${option.id}-color`}
                         disabled={!props.editable}
                         request={{
-                            title: 'Color',
+                            title: say(datasets('field.color')),
                             actions: OPTION_COLORS.map((color) => ({
                                 name: color,
-                                label: COLOR_LABELS[color] ?? color,
+                                label: say(colorLabel(color)),
                                 checked: color === option.color,
                             })),
                             onAction: (color) => change(option.id, { color }),
@@ -468,7 +512,7 @@ function OptionsEditor(props: {
                     </ActionMenu>
                     <View className="min-w-0 flex-1">
                         <Field
-                            label={`Option ${index + 1}`}
+                            label={say(datasets('field.option', { n: index + 1 }))}
                             value={option.label}
                             onChangeText={(label) => change(option.id, { label })}
                             editable={props.editable}
@@ -478,7 +522,7 @@ function OptionsEditor(props: {
                     {props.editable ? (
                         <>
                             <Button
-                                label={`Move ${option.label || `option ${index + 1}`} up`}
+                                label={say(datasets('field.move-up', { option: named(option, index) }))}
                                 icon="arrow-up"
                                 iconOnly
                                 variant="ghost"
@@ -486,7 +530,7 @@ function OptionsEditor(props: {
                                 onPress={() => props.onChange(movedOption(options, option.id, -1))}
                             />
                             <Button
-                                label={`Remove ${option.label || `option ${index + 1}`}`}
+                                label={say(datasets('field.remove-option', { option: named(option, index) }))}
                                 icon="trash-2"
                                 iconOnly
                                 variant="ghost"
@@ -505,7 +549,7 @@ function OptionsEditor(props: {
             {props.editable ? (
                 <View className="flex-row">
                     <Button
-                        label="Add option"
+                        label={say(dataspaceFields('add-option'))}
                         icon="plus"
                         variant="ghost"
                         onPress={() => props.onChange([...options, newOption(options, randomId())])}

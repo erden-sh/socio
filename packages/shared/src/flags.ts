@@ -137,6 +137,21 @@ export const FLAGS = [
         removeBy: '2027-06-30',
     },
     {
+        // Read in each socio turn, for the turn's person: tool inputs a model
+        // sent as JSON text where the schema wants an array or object are
+        // read, a failed input's error names each field and how to fix it,
+        // a tool call a model wrote as `<tool_call>` text runs as a call, and
+        // Chat Completions tools show their optional fields as optional.
+        key: 'tool-call-recovery',
+        title: 'Tool call recovery',
+        description:
+            'Socios recover more of the tool calls a small model gets slightly wrong: inputs sent as text, tool calls written out as text, and clearer errors for the model to fix the rest.',
+        stage: 'early-access',
+        default: false,
+        owner: 'server',
+        removeBy: '2027-03-01',
+    },
+    {
         // CB-451: the web sidebar's dataset items and Private
         // group, and placing datasets from a Space. The API is always on.
         key: 'datasets-in-spaces',
@@ -207,6 +222,21 @@ export const FLAGS = [
             'create_view',
             'update_view',
         ],
+    },
+    {
+        // A socio on a small context window read the long data
+        // reference a page at a time and lost the thread. On: the data tools,
+        // their problems' help and the capabilities point to the short
+        // /docs/dashboards-for-agents, and read_docs serves articles with
+        // their tables' padding taken out. Connected agents follow it too.
+        key: 'agent-docs-compact',
+        title: 'Short dashboard reference for socios',
+        description:
+            'Socios and connected agents making dashboards read a short reference that fits a small model at once, and help articles reach them without the padding of their tables.',
+        stage: 'early-access',
+        default: false,
+        owner: 'server',
+        removeBy: '2027-03-01',
     },
 ] as const satisfies readonly FlagDefinition[];
 

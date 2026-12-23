@@ -25,6 +25,7 @@ import { datasets, dataspaceViews, shell, type Words } from '../i18n/words';
 import { CHANGED_FOR_YOU, ONLY_YOU, SHARED } from '../shell/dataset-reads';
 import {
     type BoardView,
+    conditionStart,
     conditionText,
     editText,
     type FieldEditor,
@@ -268,7 +269,7 @@ function FilterTab(props: {
                 <Group testID="dataset-filter-conditions">
                     {draft.conditions.map((condition, index) => (
                         <Row key={`${condition.field}-${index}`} first={index === 0}>
-                            <Text className="min-w-0 flex-1">{conditionText(condition, opened.fields)}</Text>
+                            <Text className="min-w-0 flex-1">{say(conditionText(condition, opened.fields))}</Text>
                             <Button
                                 label={say(datasets('options.filter.remove'))}
                                 icon="x"
@@ -346,7 +347,7 @@ function ConditionForm(props: {
         return (
             <ChoiceRows
                 title={field.label}
-                choices={ops.map((o) => ({ id: o.op, label: o.label }))}
+                choices={ops.map((o) => ({ id: o.op, label: say(o.label) }))}
                 chosen={null}
                 onChoose={(id) => setOp(ops.find((o) => o.op === id) ?? null)}
                 testID="dataset-filter-op"
@@ -388,7 +389,7 @@ function ConditionForm(props: {
     return (
         <View className="gap-3" testID="dataset-filter-value">
             <Text variant="subheadline" weight="medium">
-                {field.label} {ops.find((o) => o.op === op.op)?.label}
+                {say(conditionStart(field.label, ops.find((o) => o.op === op.op)?.label ?? op.op))}
             </Text>
             {op.shape === 'none' ? null : op.shape === 'range' ? (
                 <>
@@ -1010,7 +1011,7 @@ function RecordRow(props: {
                                 if (parsed.ok) {
                                     props.onEdit(parsed.value as WriteCell);
                                 } else {
-                                    setError(parsed.message);
+                                    setError(say(parsed.message));
                                 }
                             }}
                             testID={`dataset-record-${field.field}-save`}

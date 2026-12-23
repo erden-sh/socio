@@ -102,6 +102,18 @@ export function dataspaceViews(key: string, values?: Words['values']): Words {
 }
 
 /**
+ * The web's field settings' namespace (`dataspace.fields`): the words a phone's Field settings say
+ * as the web's do (a kind's name, Currency, Unit, Stored in cents, a date's Date or Date and time,
+ * Add option, Save), so each is translated once.
+ */
+export const DATASPACE_FIELDS = 'dataspace.fields';
+
+/** A web field settings line: `key` in DATASPACE_FIELDS (`kinds.text`, `add-option`). */
+export function dataspaceFields(key: string, values?: Words['values']): Words {
+    return values === undefined ? { key: `${DATASPACE_FIELDS}:${key}` } : { key: `${DATASPACE_FIELDS}:${key}`, values };
+}
+
+/**
  * The app's dashboards' namespace (CB-452): the Dashboards list, a dashboard's blocks, its settings
  * sheet, and the lines that say why a block or a dashboard shows no figures.
  */
@@ -232,12 +244,12 @@ export function roomDialogs(key: string, values?: Words['values']): Words {
     return values === undefined ? { key: `${ROOM_DIALOGS}:${key}` } : { key: `${ROOM_DIALOGS}:${key}`, values };
 }
 
-/** The web's Members panel's namespace (`rooms.members`): a member's and a socio's badges. */
+/** The web's Members panel's namespace (`rooms.members`): its badges, buttons and outcomes, which the phone's Members says too. */
 export const ROOM_MEMBERS = 'rooms.members';
 
-/** A web Members line: `key` in ROOM_MEMBERS (`member.invited`, `socio.lead`). */
-export function roomMembers(key: string): Words {
-    return { key: `${ROOM_MEMBERS}:${key}` };
+/** A web Members line: `key` in ROOM_MEMBERS (`member.invited`, `socio.lead`, `invite.invited`). */
+export function roomMembers(key: string, values?: Words['values']): Words {
+    return values === undefined ? { key: `${ROOM_MEMBERS}:${key}` } : { key: `${ROOM_MEMBERS}:${key}`, values };
 }
 
 /**
