@@ -33,6 +33,7 @@ function sources() {
     const hooks: DotTurnHooksShape = {
         tools: vi.fn(() => []),
         toolsOff: vi.fn(() => new Set(['web_read'])),
+        flagOn: vi.fn(() => true),
         pageContext: vi.fn(() => 'page'),
         news: vi.fn(() => 'news'),
         turnNote: vi.fn(async () => 'note'),
@@ -63,6 +64,8 @@ it('builds the extensions from the slices, calling each source as before', async
     extensions.toolCallExtras?.('run-1', 't-1');
     expect(s.toolCallExtras).toHaveBeenCalledWith('run-1', 't-1');
     expect(extensions.toolsOff?.(turn)).toEqual(new Set(['web_read']));
+    expect(extensions.flagOn?.('tool-call-recovery', 'carol')).toBe(true);
+    expect(s.hooks.flagOn).toHaveBeenCalledWith('tool-call-recovery', 'carol');
     expect(await extensions.turnNote?.(turn)).toBe('note');
     extensions.computer?.execEnv?.('dot-1', 'carol', 5000);
     expect(s.data.computerEnv).toHaveBeenCalledWith('dot-1', 'carol', 'http://data:8080', 5000);

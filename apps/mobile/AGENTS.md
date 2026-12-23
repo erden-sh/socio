@@ -1083,7 +1083,11 @@ fake server and a real `cache.db` (`node:sqlite`):
   reads' and writes' refusals (`READ_CODE_COPY`, `REFUSAL_COPY`, lines now) and a view's row say
   `app.datasets` too, with the web's `dataspace.views` where the words and their sense are the same
   (`tests/i18n/dataset-view-screens.test.ts`); a stored copy's time is said in the zone the rows are
-  read in (a line's `formats`, i18next's `formatParams`). The first page's `total` shows in
+  read in (a line's `formats`, i18next's `formatParams`). A filter condition in words (`conditionText`,
+  `OP_LABELS`: the web's `dataspace.views:ops.*` but "doesn’t contain" and "is within"), a typed
+  value's errors (`parseEdit`), Field settings (its kinds the web's `dataspace.fields:kinds.*`, its
+  colors, the form's problems, the options-in-use question), New row's own words and the person
+  picker's notes say `app.datasets` too (`tests/i18n/dataset-filters-fields.test.ts`). The first page's `total` shows in
   the footer ("100 of 240 rows"); a reconcile that didn't read to the end leaves it out (`withTotal`).
   The dev preview's fixtures read every layout and store nothing. Codes are the shared contract's
   (`VIEW_READ_CODES`, `VIEW_WRITE_CODES`), never written by hand: `READ_CODE_KINDS` (view-source.ts)
@@ -1427,8 +1431,7 @@ steering and follow stores; what they lack is in `src/sync/rooms.ts`, `room-send
   the chat list holds the room (`joined`: a shell pull, at most `JOIN_WAIT_MS`) so the room opens, not
   "This chat isn't here". Refusals by `code` or status only (`roomActionCopy`). The sheet calls the
   notification ask after an accept, and an inbox file linking to `/` pulls the kind (Notification taps).
-- **New room** (CB-470; the owner's feedback reversed the web-only rule for making a room, the rest of
-  room administration stays the web's): the scope's `roomCreate` (`room-create.ts`), online only, never
+- **New room** (CB-470; the owner's feedback reversed the web-only rule for making a room): the scope's `roomCreate` (`room-create.ts`), online only, never
   queued: `people()` (`GET /api/rooms/people`, read as the form opens, in memory only; it still goes while
   writes wait) and `create()` (the web dialog's `POST /api/rooms {dotId, title, dotIds?, userIds?}`: the
   first socio leads, further ones start as requests a workspace admin lets in, each person gets an
@@ -1444,6 +1447,37 @@ steering and follow stores; what they lack is in `src/sync/rooms.ts`, `room-send
   chosen asks first (`newRoomAsks`). Create opens the room in the Chats tab in the sheet's place,
   whichever tab showed (`inOwnTabAction`: a REPLACE whose `tab` `tabPageRedirect` honors). Maestro's
   `room-create.yaml`.
+- **Room administration** (socio-137, the parity audit's first wave; the web's Members panel and
+  Leave dialog by their rules, `src/shell/room-admin.ts`): more of the scope's `roomActions`, online
+  only, never queued, one request per room at a time: `invitable` (`GET …/invitable`, in memory only),
+  `invite` (`POST …/invites {userId, role}`), `removeMember` (`DELETE …/members/:userId`, a member or an
+  invite), `letInSocio` (`POST …/socios/:dotId/authorize`, a workspace admin's), `removeSocio` (`DELETE
+  …/socios/:dotId`, a socio that doesn't lead, one asked for too) and `leave` (`POST …/leave`; the only
+  admin first `PATCH …/members/:userId {role: 'admin'}` for the successor picked, the only person
+  `POST …/archive` instead). A view answer is `put` in `roomViews`; any other answer and every refusal
+  read the view again (`refreshKnown`), so a role that changed meanwhile takes the buttons away, and the
+  refusal says so by its code (`roomAdminNotice`). Controls show only to whom the server lets: Invite
+  someone and each person's options button (Remove from room, Take back invite) to a room admin of a
+  live room, never on themselves; Remove on a socio that doesn't lead likewise; Let in on a socio asked
+  for to a workspace admin. Each control is its own element for VoiceOver and TalkBack beside the row's
+  words; outcomes show under their section and are announced (`useAnnouncement`, a live region on
+  Android). The invite picker and Leave's question are route sheets (`screens/room-admin-flow.tsx`).
+  Leave room is on the Members sheet and the room's menu, for everyone, and asks first in the web's
+  words. Once the server took it, the scope's `roomLeaves` (`room-leaves.ts`) marks it, then `left`
+  drops the room (`forgetRoom`: a confirmed delete in `conversations`, so a shell pull that started
+  before can't bring it back, and `dropPrefix` on its view, so a read in flight stores nothing), sends
+  its waiting messages to Unsent and pulls the shell. Each room has a leave generation: a screen notes
+  it as it shows the room and goes when it rises (`screens/room-left.ts`): a sheet once it is on top
+  again, the page from the Chat screen itself (the delete unmounts its Room at once), so a page opened
+  later stays. While a leave stands, no confirmation writes the room's conversation row (the snapshot
+  cache's `admits`, asked as each applies), so a hand-off that captured it before (a read mark's, a
+  rename's) can't bring it back; deletes still apply. An authoritative answer received after the leave
+  that the person is a member ends it: a view read begun after it (`onValue`), a shell pull begun after
+  it listing the room (`followMembership`; joining again on another client), or an accept here. Memory
+  only. The invite picker shows a failed read over the people it holds with Try again, reads again as
+  the connection comes back, drops a person invited at once and closes once the person is no longer the
+  room's admin. Roles, the lead, asking for a socio and limits stay behind "Manage on the web".
+  `tests/sync/room-admin.test.ts`, `tests/shell/room-admin.test.ts`, `tests/shell/room-leave-render.test.ts`.
 - **`room-read`**, lane `room-read:<roomId>`: `POST /api/rooms/:id/read {seq}` through `markRoomRead`,
   collapsed to the newest, never backwards, safe to repeat, a refusal dropped; its overlay sets the
   room's `unread` to 0 in `useShownChats`, and the answer's count goes to cache.db's row (`handOff`).

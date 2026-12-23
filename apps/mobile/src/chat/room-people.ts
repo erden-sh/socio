@@ -205,11 +205,11 @@ export interface MemberRow {
     readonly socio: SocioMark | null;
 }
 
-/** The read-only Members sheet: the room's people, then its socios, and the web link for managing them. */
+/** The Members sheet: the room's people, then its socios, and the web link for what the phone doesn't manage. */
 export interface MembersView {
     readonly people: readonly MemberRow[];
     readonly socios: readonly MemberRow[];
-    /** Through `useOpenLink`, with its sign-in line: the room on the web, where it is managed. */
+    /** Through `useOpenLink`, with its sign-in line: the room on the web, for roles, the lead and limits. */
     readonly manage: { readonly label: Words; readonly href: string };
 }
 
