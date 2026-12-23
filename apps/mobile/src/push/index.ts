@@ -46,6 +46,18 @@ export {
     settingsRow,
 } from './permission-ask';
 export {
+    type ApprovalCleanup,
+    type ApprovalCleanupDeps,
+    type ApprovalCleanupRun,
+    approvalIdOf,
+    CLEANUP_CONCURRENCY,
+    type CleanupApprovals,
+    type CleanupScope,
+    createApprovalCleanup,
+    type DeliveredApproval,
+    knownSettled,
+} from './approval-cleanup';
+export {
     APPROVAL_TOPIC,
     applyInboxPulls,
     createInboxDrain,

@@ -96,12 +96,34 @@ class SocioPushModule : Module() {
       PushNotifier.setScreen(workspaceId, path)
     }
 
-    Events("onTap")
+    // The notifications kept under a tag (an approval's) and clearing one, for the app's cleanup once an
+    // approval is settled (src/push/approval-cleanup.ts).
+    AsyncFunction("deliveredTags") {
+      val context = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+      PushNotifier.deliveredTags(context).map { (workspaceId, tag) -> mapOf("workspaceId" to workspaceId, "tag" to tag) }
+    }
+
+    AsyncFunction("cancelTag") { workspaceId: String, tag: String ->
+      PushNotifier.cancelTag(appContext.reactContext ?: throw Exceptions.ReactContextLost(), workspaceId, tag)
+    }
+
+    Events("onTap", "onDelivered")
 
     // Whether JavaScript listens (TapRelay): until it does, a new intent's tap is held for takeLaunchTap.
     OnStartObserving("onTap") { TapRelay.shared.setListening(true) }
     OnStopObserving("onTap") { TapRelay.shared.setListening(false) }
-    OnDestroy { TapRelay.shared.setListening(false) }
+
+    // A notification kept under its tag (an approval's) was posted: the app's cleanup looks again.
+    OnStartObserving("onDelivered") {
+      PushNotifier.setDeliveredListener { workspaceId, tag ->
+        sendEvent("onDelivered", mapOf("workspaceId" to workspaceId, "tag" to tag))
+      }
+    }
+    OnStopObserving("onDelivered") { PushNotifier.setDeliveredListener(null) }
+    OnDestroy {
+      TapRelay.shared.setListening(false)
+      PushNotifier.setDeliveredListener(null)
+    }
 
     // The tap that started the app, or one held before JavaScript listened, once: its token is taken
     // off the intent and out of the store.

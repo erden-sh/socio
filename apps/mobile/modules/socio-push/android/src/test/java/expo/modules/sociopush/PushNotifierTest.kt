@@ -126,6 +126,72 @@ class PushNotifierTest {
     assertTrue(summaries.all { it.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0 })
   }
 
+  private fun approval(id: String, title: String, workspace: String = "reg-a") =
+    source.push(workspace, TestPushes.payload(title = title, body = "", link = "/approvals/$id", tag = "approval:$id"))
+
+  private fun approvals() = manager.activeNotifications.filter { it.tag.startsWith(PushNotifier.TAGGED_PREFIX) }
+
+  @Test
+  fun anApprovalsSettledPushReplacesItsWaitingOne() {
+    receive(approval("ap-1", "Ana asks you to approve"))
+    receive(approval("ap-2", "Bo asks you to approve"))
+    receive(source.push("reg-a"))
+    receive(approval("ap-1", "Approved"))
+    val shown = approvals()
+    assertEquals(setOf("Approved", "Bo asks you to approve"), shown.map { title(it.notification) }.toSet())
+    assertEquals(
+      setOf("${PushNotifier.TAGGED_PREFIX}ws-a:approval:ap-1", "${PushNotifier.TAGGED_PREFIX}ws-a:approval:ap-2"),
+      shown.map { it.tag }.toSet(),
+    )
+    assertEquals("a message keeps its own id", 1, messages().size)
+    assertEquals(setOf("ws-a" to "approval:ap-1", "ws-a" to "approval:ap-2"), PushNotifier.deliveredTags(context).toSet())
+    // The replacing push's tap opens the approval.
+    val token = shadowOf(shown.single { title(it.notification) == "Approved" }.notification.contentIntent)
+      .savedIntent.getStringExtra(PushNotifier.EXTRA_TAP)!!
+    assertEquals(PushTarget("ws-a", "/approvals/ap-1", "approval:ap-1"), source.takeTap(token))
+  }
+
+  @Test
+  fun anApprovalsPostTellsTheDeliveredListenerAndNothingElseDoes() {
+    val heard = mutableListOf<Pair<String, String>>()
+    PushNotifier.setDeliveredListener { workspaceId, tag -> heard += workspaceId to tag }
+    try {
+      receive(approval("ap-1", "Ana asks you to approve"))
+      receive(source.push("reg-a"))
+      receive(approval("ap-1", "Approved"))
+      assertEquals(listOf("ws-a" to "approval:ap-1", "ws-a" to "approval:ap-1"), heard)
+      // Not posted (notifications off): nothing is told.
+      shadowOf(manager).setNotificationsEnabled(false)
+      receive(approval("ap-2", "Bo asks you to approve"))
+      assertEquals(2, heard.size)
+      // Unset, nothing is told.
+      shadowOf(manager).setNotificationsEnabled(true)
+      PushNotifier.setDeliveredListener(null)
+      receive(approval("ap-3", "Cy asks you to approve"))
+      assertEquals(2, heard.size)
+    } finally {
+      PushNotifier.setDeliveredListener(null)
+    }
+  }
+
+  @Test
+  fun cancelTagClearsOnlyThatWorkspacesApprovalAndItsSummary() {
+    source.register("reg-b", "ws-b", "Beta")
+    receive(approval("ap-1", "Ana asks you to approve"))
+    receive(approval("ap-1", "Ana asks you to approve", workspace = "reg-b"))
+    receive(source.push("reg-a", TestPushes.payload(tag = "approval-like", link = "/chats/approval-like")))
+    PushNotifier.cancelTag(context, "ws-a", "approval:ap-1")
+    assertEquals(listOf("ws-b" to "approval:ap-1"), PushNotifier.deliveredTags(context))
+    assertEquals(1, messages().size)
+    val summaries = manager.activeNotifications.filter { it.tag == PushNotifier.SUMMARY_TAG }.map { it.notification.group }
+    assertTrue("ws-a's summary went with it", "ws-a:approval:ap-1" !in summaries)
+    // A tag that isn't kept under its own key, or one no longer shown, clears nothing.
+    PushNotifier.cancelTag(context, "ws-a", "approval-like")
+    PushNotifier.cancelTag(context, "ws-a", "approval:ap-9")
+    assertEquals(1, messages().size)
+    assertEquals(1, approvals().size)
+  }
+
   @Test
   fun theChatOnScreenIsntShownWhileTheAppIsInFront() {
     PushNotifier.setScreen("ws-a", "/chats/room-1")
