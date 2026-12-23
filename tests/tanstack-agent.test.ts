@@ -517,6 +517,73 @@ it.each([
     expect(errors).not.toHaveBeenCalled();
 });
 
+/** One streamed tool-call delta that may lack its arguments. */
+const headDelta = (fields: { index: number; id?: string; name?: string; args?: string }) => {
+    const { index, id, name: callName, args } = fields;
+    return {
+        tool_calls: [
+            {
+                index,
+                ...(id ? { id, type: 'function' } : {}),
+                function: {
+                    ...(callName ? { name: callName } : {}),
+                    ...(args === undefined ? {} : { arguments: args }),
+                },
+            },
+        ],
+    };
+};
+
+it.each([
+    // The adapter starts a call once it has both its id and name, and streams
+    // no TOOL_CALL_ARGS for the arguments that came before: its TOOL_CALL_END
+    // alone has them.
+    [
+        'before its id',
+        [
+            headDelta({ index: 0, name, args: notes.slice(0, -1) }),
+            headDelta({ index: 0, id: 'notes' }),
+            headDelta({ index: 1, id: 'plans', name, args: plans }),
+        ],
+    ],
+    [
+        'before its name',
+        [
+            headDelta({ index: 0, id: 'notes', args: notes.slice(0, -1) }),
+            headDelta({ index: 0, name }),
+            headDelta({ index: 1, id: 'plans', name, args: plans }),
+        ],
+    ],
+    [
+        'partly before its id',
+        [
+            headDelta({ index: 0, name, args: notesStart }),
+            headDelta({ index: 0, id: 'notes', args: notesEnd.slice(0, -1) }),
+            headDelta({ index: 1, id: 'plans', name, args: plans }),
+        ],
+    ],
+])('repairs and runs a call whose arguments came %s, as the first of parallel calls (CB-12)', async (_, deltas) => {
+    const f = fixture();
+    const network = vi
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(completionStream(deltas, 'tool_calls'))
+        .mockResolvedValueOnce(completion({ role: 'assistant', content: 'Created both.' }));
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const events = await lastValueFrom(f.agent.run(f.input).pipe(toArray()));
+    expect(events.some((event) => event.type === EventType.RUN_ERROR)).toBe(false);
+    const continuation = JSON.parse(String(network.mock.calls[1][1]?.body));
+    const results = continuation.messages.filter((message: { role: string }) => message.role === 'tool');
+    expect(results).toHaveLength(2);
+    expect(JSON.stringify(results)).not.toContain('Failed to parse tool arguments');
+    const titles = f.workspace.pages.list(f.dot.spaceId).map((page) => page.title);
+    expect(titles.filter((title) => title === 'Notes')).toHaveLength(1);
+    expect(titles.filter((title) => title === 'Plans')).toHaveLength(1);
+    expect(network).toHaveBeenCalledTimes(2);
+    expect(errors.mock.calls.flat().join('\n')).toContain(
+        'Model tool call create_space_page (notes): repaired arguments (missing closing brace)',
+    );
+});
+
 it('aborts the TanStack provider request when the owner pauses work', async () => {
     const f = fixture();
     const started = new Promise<AbortSignal>((ready) => {
