@@ -1078,7 +1078,9 @@ fake server and a real `cache.db` (`node:sqlite`):
   as do a dataset's screen (`datasetScreen`: its title, the line under it, its tables), a refused Move
   (`moveRefusalLine`, by the refusal's `code`) and a row's person and file pickers
   (`shell/dataset-pickers.ts`), with a Space's, the attach menu's and a room's words where they are
-  the same (`tests/i18n/dataset-screens.test.ts`). A view's screen (its bar, the changes bar, its
+  the same (`tests/i18n/dataset-screens.test.ts`); so does the date field the row sheet, New row and
+  the dashboards share (`screens/dataset-date-field.tsx`, `date-field.*`, the web's Cancel;
+  `tests/i18n/dataset-date-field.test.ts`). A view's screen (its bar, the changes bar, its
   alerts, the footer), the options sheet, a row's sheet, the conflict and Save as new view sheets, the
   reads' and writes' refusals (`READ_CODE_COPY`, `REFUSAL_COPY`, lines now) and a view's row say
   `app.datasets` too, with the web's `dataspace.views` where the words and their sense are the same

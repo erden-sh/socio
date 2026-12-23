@@ -236,5 +236,13 @@
     "writes.new-row-gone": "In New row after a Save whose answer was lost: the row was added, then deleted by someone.",
     "writes.new-row-key-taken": "In New row after a Save whose answer was lost: a row with this key exists, maybe the one just saved.",
     "writes.new-row-offline": "In New row when the server couldn't be reached. {{why}} is the reason, a sentence.",
-    "problems.unknown": "Shown on the phone app when the server refused a value (a table row's cell edit or new row) or skipped a part of a saved table view, for a reason this version of the app has no words for. Short: it shows beside the field or in a list of the view's skipped parts."
+    "problems.unknown": "Shown on the phone app when the server refused a value (a table row's cell edit or new row) or skipped a part of a saved table view, for a reason this version of the app has no words for. Short: it shows beside the field or in a list of the view's skipped parts.",
+    "date-field.choose": "The phone app's date field, which the row sheet, New row and a dashboard's date settings share: what the field shows while it has no date. Tapping it opens the system's date picker.",
+    "date-field.choose-time": "The phone app's date field, which the row sheet, New row and a dashboard's date settings share: what a date-and-time field shows while it has no value. Tapping it opens the system's date picker, then its time picker.",
+    "date-field.hint": "Screen reader hint for the phone app's date field (row sheet, New row, a dashboard's dates): tapping it picks a date.",
+    "date-field.hint-time": "Screen reader hint for the phone app's date field when it takes a time too (row sheet, New row): tapping it picks a date and a time.",
+    "date-field.label": "Screen reader label for the phone app's date field with a value. {{field}} is the field's name (a column of the user's table, such as \"Due\", or a dashboard's \"From\"); {{date}} is the value as the app shows it (\"Nov 25, 2026\"). Both are data, not translated.",
+    "date-field.label-empty": "Screen reader label for the phone app's date field with no value: the field's name, then that it has none. {{field}} is the field's name (data, such as \"Due\").",
+    "date-field.clear": "Screen reader label for the icon button (an x) beside the phone app's date field that removes its date. {{field}} is the field's name (data, such as \"Due\").",
+    "date-field.save": "Button under the iPhone's calendar in the phone app's date field: keeps the picked date (and time) as the field's value."
 }

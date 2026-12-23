@@ -1083,6 +1083,16 @@ export interface EnglishResources {
         problems: {
             unknown: 'Not valid here.';
         };
+        'date-field': {
+            choose: 'Choose a date';
+            'choose-time': 'Choose a date and time';
+            hint: 'Picks a date';
+            'hint-time': 'Picks a date and time';
+            label: '{{field}}, {{date}}';
+            'label-empty': '{{field}}, none';
+            clear: 'Clear {{field}}';
+            save: 'Save';
+        };
     };
     'app.getting-in': {
         actions: {

@@ -4,6 +4,8 @@ import { Platform, Pressable, View } from 'react-native';
 
 import type { WriteCell } from '@socio/shared/dataset-views/contract';
 
+import { useSay } from '../i18n/use-t';
+import { datasets, dataspaceViews } from '../i18n/words';
 import { pickedValue, pickerDate } from '../shell/dataset-writes';
 import { useColors, useScheme } from '../theme/scheme';
 import { AppSymbol, Button, Text } from '../ui';
@@ -14,7 +16,8 @@ import { AppSymbol, Button, Text } from '../ui';
 // Cancel and Save; Android opens Material's date dialog, then its time dialog
 // for a datetime, and sets the value as the dialog is confirmed. A calendar
 // date is picked in UTC so it is the same day in any zone; a datetime in the
-// view's zone (`timeZone`). Clear empties it.
+// view's zone (`timeZone`). Clear empties it. Its words are `app.datasets`'s
+// `date-field.*`, with the web's Cancel (`dataspace.views:cancel`).
 
 export function DateField(props: {
     label: string;
@@ -29,6 +32,7 @@ export function DateField(props: {
     busy?: boolean;
     testID: string;
 }) {
+    const say = useSay();
     const scheme = useScheme();
     const colors = useColors();
     const zone = props.time ? props.timeZone : 'UTC';
@@ -60,8 +64,12 @@ export function DateField(props: {
                 <Pressable
                     className="min-h-11 min-w-0 flex-1 flex-row items-center gap-2"
                     accessibilityRole="button"
-                    accessibilityLabel={`${props.label}, ${empty ? 'none' : props.text}`}
-                    accessibilityHint={props.time ? 'Picks a date and time' : 'Picks a date'}
+                    accessibilityLabel={say(
+                        empty
+                            ? datasets('date-field.label-empty', { field: props.label })
+                            : datasets('date-field.label', { field: props.label, date: props.text }),
+                    )}
+                    accessibilityHint={say(datasets(props.time ? 'date-field.hint-time' : 'date-field.hint'))}
                     onPress={() => {
                         if (Platform.OS === 'android') {
                             openAndroid();
@@ -74,12 +82,14 @@ export function DateField(props: {
                 >
                     <AppSymbol name="calendar" size={16} color="muted-foreground" />
                     <Text tone={empty ? 'muted' : 'default'} className="min-w-0 flex-1">
-                        {empty ? (props.time ? 'Choose a date and time' : 'Choose a date') : props.text}
+                        {empty
+                            ? say(datasets(props.time ? 'date-field.choose-time' : 'date-field.choose'))
+                            : props.text}
                     </Text>
                 </Pressable>
                 {empty ? null : (
                     <Button
-                        label={`Clear ${props.label}`}
+                        label={say(datasets('date-field.clear', { field: props.label }))}
                         icon="x"
                         iconOnly
                         variant="ghost"
@@ -106,7 +116,7 @@ export function DateField(props: {
                     />
                     <View className="flex-row justify-end gap-3">
                         <Button
-                            label="Cancel"
+                            label={say(dataspaceViews('cancel'))}
                             variant="ghost"
                             onPress={() => {
                                 setOpen(false);
@@ -114,7 +124,7 @@ export function DateField(props: {
                             }}
                         />
                         <Button
-                            label="Save"
+                            label={say(datasets('date-field.save'))}
                             onPress={() => {
                                 setOpen(false);
                                 props.onChange(pickedValue(draft, props.time));
