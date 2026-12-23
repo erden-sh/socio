@@ -246,6 +246,11 @@ export const ROUTES = {
     // Settings → My devices: the person's devices, signing one out, and Sign out everywhere (the
     // web's Settings → Account cards), from Settings; no path, as the web has no page of its own.
     Devices: { gates: ['shell'], preset: page({ title: 'My devices' }), tab: 'More' },
+    // Settings → People, a workspace admin's (the web's Settings → People): the list with Invite
+    // people, and a person's page with their actions and app devices (socio-144). No paths: the
+    // web's are for its own pages, and Settings shows the row to admins only.
+    People: { gates: ['shell'], preset: page({ title: 'People', header: 'large' }), tab: 'More' },
+    Person: { gates: ['shell'], preset: page({ title: 'Person' }), tab: 'More' },
     // Technical details, from Settings while Advanced mode is on:
     // the app's own, so no path (the web has no such page).
     TechnicalDetails: { gates: ['shell'], preset: page({ title: 'Technical details' }), tab: 'More' },
