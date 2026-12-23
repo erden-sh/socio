@@ -9,6 +9,7 @@ import { DatasetFieldScreen, DatasetFieldsScreen } from '../screens/dataset-fiel
 import { DatasetNewRowScreen } from '../screens/dataset-new-row';
 import { DatasetPreviewScreen } from '../screens/dataset-preview';
 import { DatasetViewScreen } from '../screens/dataset-view';
+import { DevicesScreen } from '../screens/devices';
 import { IssueScreen } from '../screens/issue';
 import { LearningScreen } from '../screens/learning';
 import { MediaScreen } from '../screens/media';
@@ -66,6 +67,7 @@ export const TAB_ROUTE_COMPONENTS = {
     MoreItem: MoreItemScreen,
     Settings: SettingsScreen,
     Notifications: NotificationsScreen,
+    Devices: DevicesScreen,
     TechnicalDetails: TechnicalDetailsScreen,
     Unsent: UnsentScreen,
 } as const satisfies { readonly [Name in TabRouteName]: RouteComponent };

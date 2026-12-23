@@ -11,10 +11,17 @@ import { describe, expect, it } from 'vitest';
 import { createI18n } from '@socio/i18n';
 import type { Dictionary } from '@socio/i18n/keys';
 import { pseudoDictionary } from '@socio/i18n/pseudo';
-import { cadenceSentence, type CadenceT, type CadenceWords } from '@socio/shared/schedules/cadence-words';
+import type { GoalView, ScheduleView } from '@socio/shared/schedule-types';
+import {
+    cadenceNotation,
+    cadenceSentence,
+    type CadencePhraseWords,
+    type CadenceT,
+    type CadenceWords,
+} from '@socio/shared/schedules/cadence-words';
 
-import { cadenceInWords, cadenceWords } from '../src/server/schedules/cadence.js';
-import { scheduleDetailView, type ScheduleViewSources } from '../src/server/schedules/detail.js';
+import { cadenceInWords, cadencePhrase, cadenceWords, parseCadence } from '../src/server/schedules/cadence.js';
+import { scheduleDetailView, schedulesView, type ScheduleViewSources } from '../src/server/schedules/detail.js';
 
 const ENGLISH = JSON.parse(readFileSync('packages/i18n/locales/en-US/schedules.cadence.json', 'utf8')) as Dictionary;
 
@@ -79,8 +86,8 @@ const PORTUGUESE = {
     },
 };
 
-/** `cadenceSentence` in `locale`, through i18next as the web client sets it up. */
-function renderer(locale: string, resources: Record<string, Dictionary> = {}) {
+/** The `schedules.cadence` translate function in `locale`, through i18next as the web client sets it up. */
+function translator(locale: string, resources: Record<string, Dictionary>) {
     const i18n = createI18n({
         locale,
         namespaces: ['schedules.cadence'],
@@ -91,8 +98,22 @@ function renderer(locale: string, resources: Record<string, Dictionary> = {}) {
         // As in the browser: React escapes, so the dictionary's values aren't.
         escapeValue: false,
     });
-    const t = i18n.t.bind(i18n) as unknown as CadenceT;
+    return i18n.t.bind(i18n) as unknown as CadenceT;
+}
+
+/** `cadenceSentence` in `locale`, through i18next as the web client sets it up. */
+function renderer(locale: string, resources: Record<string, Dictionary> = {}) {
+    const t = translator(locale, resources);
     return (text: string) => cadenceSentence(cadenceWords(text), t, locale);
+}
+
+/** `cadenceNotation` in `locale`: the stored cadence as written, as the Schedules list shows it. */
+function notation(locale: string, resources: Record<string, Dictionary> = {}) {
+    const t = translator(locale, resources);
+    return (stored: string) => {
+        const phrase = cadencePhrase(stored);
+        return phrase ? cadenceNotation(phrase, t) : stored;
+    };
 }
 
 /** Every kind and branch `cadenceInWords` has, phrases and crons. */
@@ -309,4 +330,142 @@ it('keeps the English field in the API as it was, with the structured words besi
     expect(detail.cadenceWords).toEqual(cadenceWords('0 9 * * 1-5'));
     // Byte for byte as before: an old client reads only `cadenceText`.
     expect(JSON.stringify(detail.cadenceText)).toBe('"Every weekday at 09:00"');
+});
+
+/** What `parseCadence` stores for `text`, or undefined when it isn't a cadence. */
+const stored = (text: string) => {
+    try {
+        return parseCadence(text).text;
+    } catch {
+        return undefined;
+    }
+};
+
+describe('the cadence as written (the Schedules list, a goal’s line, the Scheduled panel)', () => {
+    const english = notation('en-US');
+
+    it('is the stored text in en-US, byte for byte, for every phrase', () => {
+        const phrases = CASES.map(stored).filter((text) => text && parseCadence(text).kind !== 'cron');
+        expect(phrases.length).toBeGreaterThan(20);
+        for (const text of phrases as string[]) {
+            expect(cadencePhrase(text), text).not.toBeNull();
+            expect(english(text), text).toBe(text);
+        }
+        for (const text of [
+            'every 1 minute',
+            'every 15 minutes',
+            'every 1000 minutes',
+            'every hour',
+            'every 6 hours',
+            'every hour at :05',
+            'every 2 hours at :30',
+            'every 3 hours at 09:15',
+            'every day',
+            'every day at 00:00',
+            'every day at 09:00',
+            'every 3 days at 19:00',
+            'every week',
+            'every week on sunday',
+            'every week on monday at 08:30',
+            'every 2 weeks on friday at 17:00',
+            'every 3 weeks at 06:45',
+        ]) {
+            expect(Buffer.from(english(text)).equals(Buffer.from(text)), text).toBe(true);
+        }
+    });
+
+    it('has no words for a cron, nor for text that isn’t the normalized phrase: they show as stored', () => {
+        for (const text of ['0 9 * * 1-5', '*/15 * * * *', '@daily', '*/15 9-17 * * 1-5', 'daily at 9am']) {
+            expect(cadencePhrase(text), text).toBeNull();
+        }
+        expect(cadencePhrase('every monday')).toBeNull();
+        expect(cadencePhrase('every week on monday')).toEqual({ kind: 'weeks', every: 1, weekday: 1 });
+        // Not escaped here: React escapes it in the page; the bytes are as stored.
+        expect(cadencePhrase('A<b & *c_d*')).toBeNull();
+        expect(english('A<b & *c_d*')).toBe('A<b & *c_d*');
+        expect(english('0 9 * * 1-5')).toBe('0 9 * * 1-5');
+    });
+
+    // Test markers, not a translation: they only show which locale's key was read.
+    const MARKED = {
+        notation: {
+            'days-at_one': '[x] days-at {{time}}',
+            'days-at_other': '[x] days-at {{count}} {{time}}',
+            'weeks-on_one': '[x] weeks-on {{day}}',
+            'weeks-on_other': '[x] weeks-on {{count}} {{day}}',
+            day: { monday: '[x] mon' },
+        },
+    };
+
+    it('falls back to en-US, key by key, for what a locale lacks, never a raw key', () => {
+        const marked = notation('es-419', { 'es-419': MARKED });
+        expect(marked('every day at 09:00')).toBe('[x] days-at 09:00');
+        expect(marked('every 3 days at 07:00')).toBe('[x] days-at 3 07:00');
+        expect(marked('every week on monday')).toBe('[x] weeks-on [x] mon');
+        // No `notation.day.friday` nor `notation.weeks-on-at`: en-US's, with the time kept.
+        expect(marked('every 2 weeks on friday')).toBe('[x] weeks-on 2 friday');
+        expect(marked('every 2 weeks on friday at 17:00')).toBe('every 2 weeks on friday at 17:00');
+        expect(marked('every 15 minutes')).toBe('every 15 minutes');
+        for (const text of CASES.map(stored).filter(Boolean) as string[]) {
+            expect(marked(text), text).not.toMatch(/schedules\.cadence|notation\./);
+        }
+        // A locale with none of it reads en-US's.
+        expect(notation('es-419')('every day at 09:00')).toBe('every day at 09:00');
+    });
+
+    it('gives two readers each their own words for the same schedule', () => {
+        const text = 'every week on monday';
+        expect(notation('en-US')(text)).toBe('every week on monday');
+        expect(notation('es-419', { 'es-419': MARKED })(text)).toBe('[x] weeks-on [x] mon');
+    });
+
+    it('renders every phrase in en-XA, the pseudo-locale, from its dictionary', () => {
+        const pseudo = notation('en-XA', { 'en-XA': pseudoDictionary(ENGLISH) });
+        for (const text of CASES.map(stored).filter((text) => text && cadencePhrase(text)) as string[]) {
+            const said = pseudo(text);
+            expect(said, text).not.toBe(text);
+            expect(said, text).not.toMatch(/schedules\.cadence|notation\./);
+        }
+    });
+
+    it('is sent by GET /api/schedules only, beside the stored cadence; the socio’s list is unchanged', async () => {
+        const view = (id: string, cadence: string | null) => ({ id, cadence }) as ScheduleView;
+        const listed = [
+            view('s1', 'every day at 09:00'),
+            view('s2', '0 9 * * 1-5'),
+            view('s3', 'A<b & *c_d*'),
+            view('s4', null),
+        ];
+        const goals = [{ id: 'G-1', cadence: 'every 2 weeks on friday at 17:00' } as GoalView];
+        const sources = {
+            schedules: {
+                list: async () => listed,
+                settings: { minIntervalMs: 900_000, maxActivePerUser: 20 },
+                counts: async () => ({}),
+            },
+            goals: { list: async () => goals },
+            jobs: {
+                list: async () => [],
+                settings: { maxTimeoutSeconds: 60, concurrency: 1, maxJobsPerUser: 5 },
+                counts: async () => ({}),
+            },
+            store: { activeScheduleCount: async () => 1 },
+        } as unknown as Parameters<typeof schedulesView>[0];
+        const state = await schedulesView(sources, { id: 'u-ada', role: 'member' } as never);
+        expect(state.schedules.map((item) => [item.cadence, item.cadencePhrase])).toEqual([
+            ['every day at 09:00', { kind: 'days', every: 1, at: { hour: 9, minute: 0 } }],
+            ['0 9 * * 1-5', null],
+            ['A<b & *c_d*', null],
+            [null, null],
+        ]);
+        expect(state.goals[0]!.cadencePhrase).toEqual({
+            kind: 'weeks',
+            every: 2,
+            weekday: 5,
+            at: { hour: 17, minute: 0 },
+        } satisfies CadencePhraseWords);
+        // What `schedule_list` and `goal_list` answer a socio stays as it was.
+        expect(listed.every((item) => !('cadencePhrase' in item))).toBe(true);
+        expect('cadencePhrase' in goals[0]!).toBe(false);
+    });
 });

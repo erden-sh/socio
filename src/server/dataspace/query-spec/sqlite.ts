@@ -83,8 +83,29 @@ export const checkedOf = (c: string) =>
 export const itemsOf = (c: string) =>
     `CASE WHEN ${c} IS NULL OR typeof(${c}) = 'blob' OR ${c} = '' THEN '[]' WHEN typeof(${c}) = 'text' AND json_valid(${c}) AND json_type(${c}) = 'array' THEN ${c} ELSE json_array(${c}) END`;
 export const ITEM_TYPES = `type IN ('text', 'integer', 'real')`;
+
+/**
+ * An array element's text for a grouping by element (`each`): text as is,
+ * and a whole number below 2^53 in magnitude as its digits (`1000.0` is
+ * `1000`), where every whole double is exact and both engines print the
+ * same digits. Any other number (a fraction, 2^53 or more, an infinity)
+ * is no element (null). Only text and number elements (`ITEM_TYPES`) are
+ * read: `true` is no element.
+ */
+export const elementText = (v: string) =>
+    `(CASE typeof(${v}) WHEN 'text' THEN ${v} WHEN 'integer' THEN CASE WHEN ${v} > -9007199254740992 AND ${v} < 9007199254740992 THEN CAST(${v} AS TEXT) END WHEN 'real' THEN CASE WHEN ${v} > -9007199254740992.0 AND ${v} < 9007199254740992.0 AND ${v} = CAST(${v} AS INTEGER) THEN CAST(CAST(${v} AS INTEGER) AS TEXT) END END)`;
 /** A list cell with no items. */
 export const noItems = (c: string) => `NOT EXISTS (SELECT 1 FROM json_each(${itemsOf(c)}) WHERE ${ITEM_TYPES})`;
+
+/**
+ * Whether a cell is a JSON array of scalars, the only value a grouping by
+ * element (`each`) reads: text that is valid JSON, an array, and holds no
+ * object or array. `json_type` is reached only on valid JSON.
+ */
+export const scalarArray = (c: string) =>
+    `(CASE WHEN typeof(${c}) = 'text' AND json_valid(${c}) THEN json_type(${c}) = 'array' AND NOT EXISTS (SELECT 1 FROM json_each(${c}) WHERE type IN ('object', 'array')) ELSE 0 END)`;
+/** A scalar array's elements for `json_each`, or none. */
+const elementsOf = (c: string) => `CASE WHEN ${scalarArray(c)} THEN ${c} ELSE '[]' END`;
 
 /** A day's bucket start (`bucketStart`). Weeks start on Monday. */
 export function bucketOf(day: string, bucket: DateBucket) {
@@ -147,6 +168,16 @@ export const SQLITE: Dialect = {
             case 'has_all_of':
                 return `((SELECT count(DISTINCT (${textOf('value')})) ${matching}) = ${wanted.length})`;
         }
+    },
+    eachElement(from, c, _type, alias) {
+        const col = `${from}.${c}`;
+        // The first of equal elements only, by their text, so a row counts once under each.
+        const first = `NOT EXISTS (SELECT 1 FROM json_each(${col}) AS p WHERE p.key < e.key AND p.${ITEM_TYPES} AND ${elementText('p.value')} = ${elementText('e.value')})`;
+        return `SELECT ${from}.*, ${elementText('e.value')} AS ${alias} FROM ${from} LEFT JOIN json_each(${elementsOf(col)}) AS e ON e.${ITEM_TYPES} AND ${elementText('e.value')} IS NOT NULL AND ${first}`;
+    },
+    holdsElement(c, _type, p) {
+        const matching = `FROM json_each(${elementsOf(c)}) WHERE ${ITEM_TYPES} AND ${elementText('value')} ${p === null ? 'IS NOT NULL' : `= ${p}`}`;
+        return p === null ? `NOT EXISTS (SELECT 1 ${matching})` : `EXISTS (SELECT 1 ${matching})`;
     },
     localDay: (ms) => `date((${ms}) / 1000.0, 'unixepoch')`,
     bucketOf,

@@ -123,6 +123,24 @@ function items(c: string, type: string) {
     return `list_transform(${kept}, lambda x: CASE json_type(x) WHEN 'VARCHAR' THEN json_extract_string(x, '$') WHEN 'DOUBLE' THEN ${realText('CAST(x AS DOUBLE)')} ELSE CAST(x AS VARCHAR) END)`;
 }
 
+/**
+ * A grouping by element's (`each`) list, the twin of SQLite's
+ * `elementText`: the distinct texts, and the whole numbers below 2^53 in
+ * magnitude as digits (`1000.0` is `1000`), of a JSON array that holds no
+ * object or array, else none. A number is read as a double; any other
+ * (a fraction, 2^53 or more, an infinity) is no element.
+ */
+function elements(c: string, type: string) {
+    const t = asText(c, type);
+    const list = `CAST(json_extract(${t}, '$[*]') AS JSON[])`;
+    const nested = `len(list_filter(${list}, lambda x: json_type(x) IN ('OBJECT', 'ARRAY'))) = 0`;
+    const d = 'CAST(x AS DOUBLE)';
+    const whole = `isfinite(${d}) AND ${d} > -9007199254740992.0 AND ${d} < 9007199254740992.0 AND ${d} = trunc(${d})`;
+    const text = `CASE WHEN json_type(x) = 'VARCHAR' THEN json_extract_string(x, '$') WHEN json_type(x) IN ('BIGINT', 'UBIGINT', 'DOUBLE') THEN CASE WHEN ${whole} THEN CAST(CAST(${d} AS BIGINT) AS VARCHAR) END END`;
+    const all = `list_filter(list_transform(${list}, lambda x: ${text}), lambda x: x IS NOT NULL)`;
+    return `list_distinct(CASE WHEN ${c} IS NOT NULL AND (CASE WHEN ${isJsonArray(t)} THEN ${nested} ELSE false END) THEN ${all} ELSE CAST([] AS VARCHAR[]) END)`;
+}
+
 /** How far a calendar of `count` buckets reaches. */
 function span(bucket: DateBucket, count: number) {
     switch (bucket) {
@@ -237,6 +255,12 @@ export const DUCKDB: Dialect = {
                 return `list_has_all(${items(c, type)}, ${list})`;
         }
     },
+    eachElement(from, c, type, alias) {
+        // One row per element, and one with null for a row with none.
+        return `SELECT * EXCLUDE (c_each), unnest(CASE WHEN len(c_each) = 0 THEN CAST([NULL] AS VARCHAR[]) ELSE c_each END) AS ${alias} FROM (SELECT *, ${elements(c, type)} AS c_each FROM ${from})`;
+    },
+    holdsElement: (c, type, p) =>
+        p === null ? `(len(${elements(c, type)}) = 0)` : `list_contains(${elements(c, type)}, CAST(${p} AS VARCHAR))`,
     localDay: (ms) => `strftime(epoch_ms(CAST(floor(${ms}) AS BIGINT)), ${DAY})`,
     bucketOf: (day, bucket) =>
         bucket === 'day' ? day : `strftime(date_trunc('${PART[bucket]}', CAST(${day} AS DATE)), ${DAY})`,

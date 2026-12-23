@@ -1,6 +1,6 @@
 import { afterEach, expect, it } from 'vitest';
 
-import { freshnessLabel } from '@socio/shared/pages/page-search';
+import { freshnessLabel, freshnessWhen } from '@socio/shared/pages/page-search';
 import { percentile } from '@socio/shared/pages/search-timing';
 import { textSnippet } from '@socio/shared/pages/text-snippet';
 
@@ -469,6 +469,45 @@ it('weighs freshness from edits and uses on one curve', () => {
     expect(freshnessLabel({ basis: 'edited', at: NOW - 400 * DAY }, NOW)).toBe('Edited 1 year ago');
     expect(freshnessLabel({ basis: 'used', at: NOW - 3 * DAY }, NOW)).toBe('Used this week');
     expect(freshnessLabel({ basis: 'used', at: NOW - 70 * DAY }, NOW)).toBe('Used 2 months ago');
+    expect(freshnessLabel({ basis: 'edited', at: NOW - DAY }, NOW)).toBe('Edited yesterday');
+    expect(freshnessLabel({ basis: 'edited', at: NOW - 13 * DAY }, NOW)).toBe('Edited 13 days ago');
+    expect(freshnessLabel({ basis: 'edited', at: NOW - 61 * DAY }, NOW)).toBe('Edited 2 months ago');
+    expect(freshnessLabel({ basis: 'edited', at: NOW - 800 * DAY }, NOW)).toBe('Edited 2 years ago');
+    expect(freshnessLabel({ basis: 'used', at: NOW }, NOW)).toBe('Used today');
+    expect(freshnessLabel({ basis: 'used', at: NOW - 30 * DAY }, NOW)).toBe('Used this month');
+    expect(freshnessLabel({ basis: 'used', at: NOW - 31 * DAY }, NOW)).toBe('Used 1 month ago');
+});
+
+it('gives the freshness line as a range and a signed count, for a client to say in its language', () => {
+    expect(freshnessWhen({ basis: 'edited', at: NOW }, NOW)).toEqual({ basis: 'edited', range: 'day', when: 0 });
+    expect(freshnessWhen({ basis: 'edited', at: NOW - 3 * DAY }, NOW)).toEqual({
+        basis: 'edited',
+        range: 'day',
+        when: -3,
+    });
+    expect(freshnessWhen({ basis: 'edited', at: NOW - 20 * DAY }, NOW)).toEqual({
+        basis: 'edited',
+        range: 'week',
+        when: -2,
+    });
+    expect(freshnessWhen({ basis: 'edited', at: NOW - 90 * DAY }, NOW)).toEqual({
+        basis: 'edited',
+        range: 'month',
+        when: -3,
+    });
+    expect(freshnessWhen({ basis: 'edited', at: NOW - 400 * DAY }, NOW)).toEqual({
+        basis: 'edited',
+        range: 'year',
+        when: -1,
+    });
+    expect(freshnessWhen({ basis: 'used', at: NOW - 3 * DAY }, NOW)).toEqual({ basis: 'used', range: 'week', when: 0 });
+    expect(freshnessWhen({ basis: 'used', at: NOW - 70 * DAY }, NOW)).toEqual({
+        basis: 'used',
+        range: 'months',
+        when: -2,
+    });
+    // A clock ahead of the server's reads as today, never as the future.
+    expect(freshnessWhen({ basis: 'edited', at: NOW + DAY }, NOW)).toEqual({ basis: 'edited', range: 'day', when: 0 });
 });
 
 it('keeps a daily timing rollup without query text', async () => {

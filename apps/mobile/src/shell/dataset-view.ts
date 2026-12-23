@@ -47,7 +47,6 @@ import { problemWords } from './dataset-problems';
 // No React Native, so tests/shell runs it under Node with the shared fixtures.
 
 export const UNTITLED_ROW = 'Untitled';
-export const MORE_FIELDS = 'More fields';
 
 /** How the phone formats a page's cells: the viewer's zone, the page's people and files. */
 export interface CellFormat {

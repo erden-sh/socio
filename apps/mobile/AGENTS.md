@@ -732,6 +732,14 @@ Signing out is `src/data/sign-out.ts` under Node, bound in `src/platform/sign-ou
   of the root stack. Then the most recently used workspace left becomes active, or Add workspace shows;
   signing out of a workspace that isn't the active one (the drawer's Remove from this device) keeps
   the active one.
+- **One sign-out at a time, none skipped** (`src/data/sign-out-queue.ts`, bound as `signOut`): every
+  request (the account sheet, Remove from this device, Leave workspace, Sign out everywhere, Try
+  again) joins one queue, and its promise settles once that workspace's sign-out finished or failed;
+  a request for a workspace waiting or running joins that one. The signing-out screen shows while any
+  runs, then while any sign-out failed and wasn't done since: failures are kept per workspace, the
+  oldest shown, its Try again running that one, then the next (launch's `resumeWipes` also finishes a
+  marked wipe on the next start); else the app. `tests/data/sign-out-queue.test.ts`,
+  `tests/shell/signing-out-render.test.ts`.
 - **Leave workspace** (CB-383; shared's `leave-workspace.ts`, the web's Settings → Account → Profile →
   Leave workspace) is `src/data/leave-workspace.ts` under Node, bound as `leave` in
   `src/platform/sign-out.ts`, a destructive row under Sign out (`screens/account.tsx`). The sheet asks
@@ -745,6 +753,26 @@ Signing out is `src/data/sign-out.ts` under Node, bound in `src/platform/sign-ou
   most recently used workspace left or Add workspace. A 409 says the server's reason in an alert and
   turns the row off with it; no answer or any other answer says ours; neither touches the phone's copy.
   `tests/data/leave-workspace.test.ts`.
+- **My devices** (the `Devices` page, no path, from Settings' Account safety row; the web's Settings →
+  Account Devices card and Sign out everywhere): `src/net/devices.ts` under Node, words and rows in
+  `src/shell/devices.ts` (the web's `settings.devices`, `settings.account` and `settings` keys, the
+  app's own in `app.settings`' `devices.*`), drawn by `screens/devices.tsx`. `GET /api/auth/devices`
+  as the page opens and after each change: this phone first, "(this device)", then the rest, each with
+  platform, how it signed in, last seen and since. Another signed-in device has Sign out and Sign out
+  and erase (`DELETE /api/auth/devices/:id`, `?erase=1`); this phone only Sign out, which runs the
+  sign-out above (`signOut`), never a DELETE of its own row; a device with no live session (signed
+  out, erasing, or `active` with no `signInMethod`: signed out normally) has none. Sign out everywhere,
+  once confirmed, is a run that outlives the page (`src/data/sign-out-everywhere.ts`, bound as
+  `signOutEverywhere`, one per workspace): `POST /api/auth/revoke-sessions` `{}` on the stored session
+  alone through a jar in memory, with its own `REVOKE_EVERYWHERE_TIMEOUT_MS` (15 s) and no screen or
+  scope signal, so Back or a 401 `session_ended` closing the scope meanwhile can't drop its answer; on a
+  2xx alone, the same sign-out for that workspace through the queue (above), exactly once,
+  whatever became of the page or the copy (locked, Ended); no answer or a refusal changes nothing. A
+  device's DELETE stays the page's: one at a time, and an answer after the page went does nothing. Each
+  asks first in a route sheet (the title, what happens with the unsent items this phone would lose,
+  the destructive action, Cancel; the swipe cancels). Failures are the web's keys, never the server's
+  text. `tests/net/devices.test.ts`, `tests/shell/devices.test.ts`, `tests/shell/devices-render.test.ts`,
+  `tests/data/sign-out-everywhere.test.ts`.
 - **Nothing of the workspace outside its folder** (CB-356): every request asks for no-store
   (`noStore` in `src/platform/fetch.ts`), which keeps answers out of OkHttp's cache
   (`cache/http-cache/`). iOS's URL cache (`Library/Caches/<id>/Cache.db`) ignores that, so socio-device
@@ -1048,7 +1076,12 @@ fake server and a real `cache.db` (`node:sqlite`):
   as do a dataset's screen (`datasetScreen`: its title, the line under it, its tables), a refused Move
   (`moveRefusalLine`, by the refusal's `code`) and a row's person and file pickers
   (`shell/dataset-pickers.ts`), with a Space's, the attach menu's and a room's words where they are
-  the same (`tests/i18n/dataset-screens.test.ts`). The first page's `total` shows in
+  the same (`tests/i18n/dataset-screens.test.ts`). A view's screen (its bar, the changes bar, its
+  alerts, the footer), the options sheet, a row's sheet, the conflict and Save as new view sheets, the
+  reads' and writes' refusals (`READ_CODE_COPY`, `REFUSAL_COPY`, lines now) and a view's row say
+  `app.datasets` too, with the web's `dataspace.views` where the words and their sense are the same
+  (`tests/i18n/dataset-view-screens.test.ts`); a stored copy's time is said in the zone the rows are
+  read in (a line's `formats`, i18next's `formatParams`). The first page's `total` shows in
   the footer ("100 of 240 rows"); a reconcile that didn't read to the end leaves it out (`withTotal`).
   The dev preview's fixtures read every layout and store nothing. Codes are the shared contract's
   (`VIEW_READ_CODES`, `VIEW_WRITE_CODES`), never written by hand: `READ_CODE_KINDS` (view-source.ts)
