@@ -191,9 +191,51 @@ it('words a failed input for the model, field by field, without its values', asy
         ].join('\n'),
     );
     expect(check.valid === false && check.error).not.toContain(SECRET);
+    // Limits and options come from the schema's structured issue, never its message.
+    const limited = z.object({
+        mode: z.enum(['fast', 'full']),
+        tags: z.array(z.string()).max(2),
+        name: z.string().min(3),
+    });
+    const words = await checkToolInput(
+        limited,
+        { mode: SECRET, tags: ['a', 'b', 'c'], name: 'x' },
+        { structured: true, explain: 'tag_rows' },
+    );
+    expect(words.valid === false && words.error).toContain('- mode: send one of "fast", "full"');
+    expect(words.valid === false && words.error).toContain('- tags: send at most 2 items');
+    expect(words.valid === false && words.error).toContain('- name: send at least 3 characters');
+    expect(words.valid === false && words.error).not.toContain(SECRET);
     // Without it, the library's own error stands.
     const plain = await checkToolInput(query, { dataset: SECRET });
     expect(plain.valid === false && plain.error).toBeUndefined();
+});
+
+it('never words a custom check’s message, which may hold the rejected value', async () => {
+    const dated = z.object({
+        when: z.string().refine((value) => /^\d{4}-\d{2}-\d{2}$/.test(value), {
+            error: (issue) => `Invalid date: ${String(issue.input)}`,
+        }),
+        code: z.string().superRefine((value, ctx) => {
+            ctx.addIssue({ code: 'custom', message: `Unknown code ${value}` });
+        }),
+        id: z.string().regex(/^[a-z]+$/, { error: (issue) => `Bad id ${String(issue.input)}` }),
+    });
+    const check = await checkToolInput(
+        dated,
+        { when: `${SECRET}-date`, code: `${SECRET}-code`, id: `${SECRET}-ID` },
+        { structured: true, explain: 'book_slot' },
+    );
+    const error = check.valid === false ? check.error : undefined;
+    expect(error).toBe(
+        [
+            'The input of this book_slot call did not match its schema, so the tool did not run. Fix these fields and call it again:',
+            "- when: not accepted; check the tool's description for its format",
+            "- code: not accepted; check the tool's description for its format",
+            "- id: not accepted; check the tool's description for its format",
+        ].join('\n'),
+    );
+    expect(error).not.toContain(SECRET);
 });
 
 it('runs a call whose optional fields came as text, logging field names only (tool-call-recovery)', async () => {
@@ -279,7 +321,14 @@ it('reads complete tool_call blocks of known tools, in both forms, and leaves th
         text: 'Let me check.\n\n',
     });
     const json = '<tool_call>{"name": "query_rows", "arguments": {"dataset": "sales", "sql": "SELECT 1"}}</tool_call>';
-    expect(textToolCalls(`${json} and ${json}`, tools).calls).toHaveLength(2);
+    // Blocks that end the reply, with only whitespace between them.
+    expect(textToolCalls(`Two.\n${json}\n\n${json}\n`, tools)).toEqual({
+        calls: [expect.objectContaining({ name: 'query_rows' }), expect.objectContaining({ name: 'query_rows' })],
+        text: 'Two.\n\n\n\n',
+    });
+    // A block followed by more text is an example, and so is one ahead of it.
+    expect(textToolCalls(`${json} and ${json}`, tools).calls).toEqual([]);
+    expect(textToolCalls(`${json}\nThat is the format.`, tools).calls).toEqual([]);
     // Arguments as a JSON string are read too.
     expect(
         textToolCalls('<tool_call>{"name": "look_up", "arguments": "{\\"ref\\": \\"x\\"}"}</tool_call>', tools).calls,
@@ -341,6 +390,61 @@ it('turns a tool call written as text into a real call, and the turn goes on (to
     expect(errors.mock.calls.flat().join('\n')).toMatch(
         /Model tool call look_up \(call_text_\w+_1\): written as text; recovered as a tool call/,
     );
+});
+
+const jsonBlock = '<tool_call>{"name": "look_up", "arguments": {"ref": "call_1"}}</tool_call>';
+
+it('never runs a tool call a reply shows as an example: fenced, quoted, inline, in a comment or followed by text', () => {
+    const tools = [{ name: 'look_up', inputSchema: z.toJSONSchema(lookup) }];
+    for (const text of [
+        `Here is the format, do not run it:\n\n\`\`\`xml\n${xmlBlock}\n\`\`\``,
+        `As JSON:\n~~~json\n${jsonBlock}\n~~~\n`,
+        // A fence the reply never closed.
+        `As XML:\n\`\`\`\n${xmlBlock}`,
+        `> ${jsonBlock}`,
+        `Quoted:\n> ${xmlBlock.split('\n').join('\n> ')}`,
+        `Write it inline: \`${jsonBlock}\``,
+        `An inline span over lines: \`\n${jsonBlock}\n\``,
+        `<!-- an example\n${jsonBlock}\n-->`,
+        `<!--\n${jsonBlock}`,
+        `${xmlBlock}\n\nThat is how a call looks.`,
+        `Like this ${jsonBlock}`,
+    ]) {
+        expect(textToolCalls(text, tools), text).toEqual({ calls: [], text });
+    }
+    // Text already shown can open the fence the block sits in.
+    expect(textToolCalls(jsonBlock, tools, 'Example:\n```\n').calls).toEqual([]);
+    expect(textToolCalls(jsonBlock, tools, 'Example:\n```\nold\n```\n').calls).toHaveLength(1);
+});
+
+it('runs none of the example blocks of a reply, streamed in parts (tool-call-recovery)', async () => {
+    for (const text of [
+        `Do not run it:\n\`\`\`xml\n${xmlBlock}\n\`\`\``,
+        `Do not run it:\n\`\`\`json\n${jsonBlock}\n\`\`\``,
+        `Quoted:\n> ${jsonBlock}`,
+        `Inline: \`${jsonBlock}\``,
+        `${xmlBlock}\n\nThat is the format; I won't call it.`,
+    ]) {
+        const f = fixture(true);
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        const fetch = vi
+            .spyOn(globalThis, 'fetch')
+            .mockResolvedValueOnce(
+                completionStream(
+                    [
+                        { role: 'assistant', content: text.slice(0, 12) },
+                        { content: text.slice(12, 40) },
+                        { content: text.slice(40) },
+                    ],
+                    'stop',
+                ),
+            );
+        const events = await f.run();
+        expect(f.ran, text).toEqual([]);
+        expect(fetch).toHaveBeenCalledTimes(1);
+        expect(shownText(events as never)).toBe(text);
+        vi.restoreAllMocks();
+    }
 });
 
 it('keeps tool calls written as text as text without tool-call-recovery, or when they don’t read', async () => {

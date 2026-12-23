@@ -23,9 +23,12 @@ import { valueFromText } from './text-values.js';
  *
  * Here, in one round's stream: text from a `<tool_call>` on is held back.
  * When the round ends with no real tool call and not at the output limit,
- * each complete block that names one of the round's tools and reads
- * cleanly becomes a real call (stripped from the text), and the round ends
- * as a tool round, so the turn goes on. A parameter is its text, unless the
+ * each complete block that ends the reply (nothing but whitespace after it
+ * or between such blocks), starts a line of its own prose (not in a code
+ * fence, inline code, a quote or an HTML comment), names one of the round's
+ * tools and reads cleanly becomes a real call (stripped from the text), and
+ * the round ends as a tool round, so the turn goes on. A block a reply
+ * shows as an example, anywhere else, stays text. A parameter is its text, unless the
  * tool's schema wants a number, boolean, array or object the text reads as
  * without doubt (`valueFromText`). A block that is cut off, names a tool the
  * round doesn't have, or doesn't read cleanly stays text, as does
@@ -110,26 +113,74 @@ export function textToolCall(body: string, tools: readonly RoundTool[]) {
     return trimmed.startsWith('{') ? jsonCall(trimmed, tools) : xmlCall(body, tools);
 }
 
+/** A Markdown code fence's line: three backticks or tildes, indented by three spaces at most. */
+const FENCE = /^ {0,3}(?:`{3,}|~{3,})/;
+
 /**
- * The text's complete `<tool_call>` blocks that are calls of `tools`, and
- * the text without them. Blocks that aren't stay in the text.
+ * Whether a block that starts right after `before` is the reply's own
+ * prose: it starts a line, and isn't inside a code fence, an inline code
+ * span or an HTML comment. A quoted line (`> <tool_call>`) or one in a
+ * list doesn't start with the block, so it never is.
  */
-export function textToolCalls(text: string, tools: readonly RoundTool[]) {
+function inProse(before: string) {
+    const line = before.slice(before.lastIndexOf('\n') + 1);
+    if (line.trim()) {
+        return false;
+    }
+    let fenced = false;
+    let ticks = 0;
+    for (const text of before.split('\n')) {
+        if (FENCE.test(text)) {
+            fenced = !fenced;
+        } else if (!fenced) {
+            ticks += text.split('`').length - 1;
+        }
+    }
+    return !fenced && ticks % 2 === 0 && before.lastIndexOf('<!--') <= before.lastIndexOf('-->');
+}
+
+/**
+ * The complete `<tool_call>` blocks that end the text, with only whitespace
+ * after and between them, each where it starts. A block followed by more
+ * text is an example, not a call.
+ */
+function trailingBlocks(text: string) {
+    const blocks: Array<{ open: number; close: number }> = [];
+    let end = text.trimEnd().length;
+    while (text.slice(0, end).endsWith(CLOSE)) {
+        const close = end - CLOSE.length;
+        const open = text.lastIndexOf(OPEN, close);
+        // Another block's end inside it: not one block.
+        if (open < 0 || text.slice(open + OPEN.length, close).includes(CLOSE)) {
+            break;
+        }
+        blocks.unshift({ open, close });
+        end = text.slice(0, open).trimEnd().length;
+    }
+    return blocks;
+}
+
+/**
+ * The calls of `tools` in the complete `<tool_call>` blocks that end the
+ * text (`trailingBlocks`) as the reply's own prose (`inProse`, with
+ * `before`, the text already shown, ahead of it), and the text without
+ * them. Every other block stays in the text: in a code fence, inline code,
+ * a quote or a comment, followed by more text, or not a call of `tools`.
+ */
+export function textToolCalls(text: string, tools: readonly RoundTool[], before = '') {
     const calls: Array<{ name: string; input: Record<string, unknown> }> = [];
     let kept = '';
     let at = 0;
-    while (at < text.length) {
-        const open = text.indexOf(OPEN, at);
-        const close = open < 0 ? -1 : text.indexOf(CLOSE, open + OPEN.length);
-        if (open < 0 || close < 0) {
-            break;
-        }
-        const call = calls.length < MAX_CALLS ? textToolCall(text.slice(open + OPEN.length, close), tools) : undefined;
-        kept += text.slice(at, call ? open : close + CLOSE.length);
+    for (const { open, close } of trailingBlocks(text)) {
+        const call =
+            calls.length < MAX_CALLS && inProse(before + text.slice(0, open))
+                ? textToolCall(text.slice(open + OPEN.length, close), tools)
+                : undefined;
         if (call) {
+            kept += text.slice(at, open);
+            at = close + CLOSE.length;
             calls.push(call as { name: string; input: Record<string, unknown> });
         }
-        at = close + CLOSE.length;
     }
     kept += text.slice(at);
     return { calls, text: kept };
@@ -246,7 +297,7 @@ export function textToolCallsRecovered(adapter: AnyTextAdapter): AnyTextAdapter 
             }
             const found =
                 holding && !called && chunk.type === 'RUN_FINISHED' && chunk.finishReason !== 'length'
-                    ? textToolCalls(pending, tools)
+                    ? textToolCalls(pending, tools, shown)
                     : { calls: [], text: pending };
             if (!found.calls.length) {
                 yield* flush();
