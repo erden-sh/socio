@@ -174,6 +174,7 @@ export function Editor({ target, open }: { target: EditorTarget; open: () => Pag
         }),
     );
     const canPaste = usePagePaste(paste, spaceId, session);
+    const canAddPhoto = useSyncExternalStore(paste.subscribe, paste.canAddPhoto);
     const view = useSyncExternalStore(session.subscribe, session.view);
     const [store] = useState(() => outboxStateStore(scope.outbox));
     const writes = useSyncExternalStore(store.subscribe, store.get);
@@ -392,7 +393,12 @@ export function Editor({ target, open }: { target: EditorTarget; open: () => Pag
                     view={view}
                     onHeight={setToolbarHeight}
                     onLink={linkPrompt.open}
-                    {...(spaceId === null ? {} : { pasteImage: { enabled: canPaste, onPress: paste.fromClipboard } })}
+                    {...(spaceId === null
+                        ? {}
+                        : {
+                              pasteImage: { enabled: canPaste, onPress: paste.fromClipboard },
+                              addPhoto: { enabled: canAddPhoto, onPick: paste.fromPicker },
+                          })}
                 />
             )}
             {linkPrompt.element}

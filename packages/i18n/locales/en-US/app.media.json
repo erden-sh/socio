@@ -1,0 +1,22 @@
+{
+    "upload": {
+        "progress": "Uploading {{name}} ({{at, number}} of {{total, number}})…",
+        "started_one": "Uploading {{count, number}} file.",
+        "started_other": "Uploading {{count, number}} files.",
+        "cancel": "Cancel",
+        "cancel-label": "Stops the upload going and the ones waiting",
+        "canceled": "Uploads canceled.",
+        "canceled-after_one": "Uploads canceled. {{count, number}} file was uploaded first.",
+        "canceled-after_other": "Uploads canceled. {{count, number}} files were uploaded first.",
+        "no-answer": "The connection dropped before {{name}} finished uploading. It may have uploaded: check this folder before you try again.",
+        "missing": "{{name}} is no longer on this phone.",
+        "not-copied": "{{names, list(type: unit; style: short)}}: couldn’t be read on this phone.",
+        "try-again": "Try again",
+        "try-again-label": "Uploads {{name}} again",
+        "dismiss": "Dismiss",
+        "dismiss-label": "Removes {{name}} from this list without uploading it"
+    },
+    "needs-connection": "Changing your files needs a connection.",
+    "no-answer": "No answer from the workspace. It may have gone through: check your files before you try again.",
+    "sign-in": "Sign in again to change your files."
+}

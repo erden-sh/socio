@@ -439,10 +439,27 @@ describe('where Media opens', () => {
         expect(src('screens/media.tsx')).toContain('readMediaListing(scope.fetch,');
         expect(src('screens/media-file.tsx')).toContain('readAttachment(scope.fetch, source.id, signal)');
         expect(src('platform/media-files.ts')).toContain('fetch: scope.fetch,');
+        // Upload, New folder and Delete are media-changes.tsx's, in words (socio-140); Rename and Move stay the web's.
         for (const word of ['Upload', 'New folder', 'Delete', 'Rename', 'Move']) {
             expect(src('screens/media.tsx')).not.toContain(`'${word}`);
             expect(src('screens/media-file.tsx')).not.toContain(`'${word}`);
+            expect(src('screens/media-changes.tsx')).not.toContain(`'${word}`);
         }
+    });
+
+    it('marks every search and later page as a read, and reads a search again after each change (socio-140)', () => {
+        const screen = src('screens/media.tsx');
+        // One rule for late answers: each read takes a mark as it starts, and hides what was deleted after it.
+        expect(screen).toContain('const read = scope.mediaChanges.beginRead();');
+        expect(screen).toContain('const since = extra?.read ?? changes.beginRead();');
+        expect(screen).toContain('changes.hiddenSince(answer.read.seq)');
+        expect(screen).toContain('changes.hiddenSince(extra.read.seq)');
+        // A shown answer's mark ends only once another replaces it, or the screen goes.
+        expect(screen).toContain('() => foundRead.end()');
+        expect(screen).toContain('() => moreRead.end()');
+        // An upload, a delete or a new folder the server took reads the open search again.
+        expect(screen).toContain('const version = useMediaVersion();');
+        expect(screen).toContain('[scope, folder, query, kind, searchKey, version]');
     });
 
     it('shares and saves the downloaded copy through the system, and previews it natively', () => {

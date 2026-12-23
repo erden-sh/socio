@@ -33,6 +33,7 @@ import {
     PASTE_FAILED,
     PASTE_NEEDS_CONNECTION,
     PASTE_NOTHING,
+    PHOTO_NEEDS_CONNECTION,
 } from '../../src/editor/paste-image';
 import { MERGE_CLASHED, PASTE_IMAGE_LATER } from '../../src/editor/session';
 import {
@@ -43,6 +44,7 @@ import {
     LINK_PROMPT_LABEL,
     LINK_PROMPT_TITLE,
     LINK_REMOVE,
+    ADD_PHOTO_BUTTON,
     PASTE_IMAGE_BUTTON,
     TOOLBAR_LABEL,
 } from '../../src/editor/toolbar';
@@ -121,6 +123,7 @@ const BEFORE: readonly (readonly [Line, string])[] = [
     [PASTE_ADDING, 'Adding the image…'],
     [PASTE_FAILED, 'The image couldn’t be added. Try again.'],
     [PASTE_NOTHING, 'There’s no image to paste.'],
+    [PHOTO_NEEDS_CONNECTION, 'Adding photos needs a connection'],
     [PASTE_CANT_EDIT, 'You can’t edit pages in that Space.'],
     [ACTIONS.ok, 'OK'],
     [TOOLBAR_LABEL, 'Text formatting'],
@@ -144,6 +147,7 @@ const BEFORE: readonly (readonly [Line, string])[] = [
             ] as const,
     ),
     [PASTE_IMAGE_BUTTON.label, 'Paste image'],
+    [ADD_PHOTO_BUTTON.label, 'Add photo'],
     [HISTORY_BUTTONS[0]!.label, 'Undo'],
     [HISTORY_BUTTONS[1]!.label, 'Redo'],
     [LINK_PROMPT_TITLE, 'Add link'],

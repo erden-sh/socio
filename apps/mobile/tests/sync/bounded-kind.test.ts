@@ -14,6 +14,7 @@ import {
     createBoundedStore,
 } from '../../src/sync/bounded-kind';
 import { SnapshotShapeError } from '../../src/sync/errors';
+import { heldDiskReads } from '../helpers/held-disk-reads';
 import { createNodeSqliteDriver } from '../helpers/node-sqlite-driver';
 
 import { CACHE_KEY } from './helpers';
@@ -296,6 +297,60 @@ describe('a bounded kind', () => {
         await s.store.flush();
         const relaunched = await relaunch(s);
         expect((await relaunched.store.preload('a')).state.value?.text).toBe('from the write');
+    });
+
+    it('drops an answer to a read that began before a supersede, with no value held', async () => {
+        const s = await setup();
+        s.server.set('a', 'old', 1);
+        const item = s.store.item('a');
+        s.server.hold();
+        const reading = item.refresh();
+        await vi.waitFor(() => expect(s.server.requests).toHaveLength(1));
+        expect(item.state.value).toBeNull();
+        s.store.supersede('a');
+        // A key not in memory has no read to drop.
+        s.store.supersede('elsewhere');
+        s.server.release();
+        expect(await reading).toEqual({ outcome: 'superseded' });
+        expect(item.state.value).toBeNull();
+        expect(await item.refresh()).toEqual({ outcome: 'fresh' });
+        expect(item.state.value?.text).toBe('old');
+    });
+
+    it('drops a disk copy still loading when the key is superseded, here and on disk', async () => {
+        const first = await setup();
+        first.server.set('a', 'old', 1);
+        await first.store.item('a').refresh();
+        await first.store.flush();
+        const s = await relaunch(first);
+        await s.store.close();
+        await s.db.close();
+        setups.splice(setups.indexOf(s), 1);
+        // Open again with disk's item reads held.
+        const { db } = await openCacheDb(createNodeSqliteDriver(), s.directory, CACHE_KEY);
+        const disk = heldDiskReads(db);
+        const store = createBoundedStore<Note>({ definition: NOTES, db: disk.db, fetch: s.server.fetch });
+        setups.push({ ...s, db, store });
+        const release = disk.hold();
+        const item = store.item('a');
+        await vi.waitFor(() => expect(disk.waiting()).toBe(1));
+        store.supersede('a');
+        release();
+        await item.loaded;
+        expect(item.state.value).toBeNull();
+        await store.flush();
+        expect(await keysOnDisk(db)).toEqual([]);
+    });
+
+    it('keeps a disk copy that loads with nothing superseding it', async () => {
+        const s = await setup();
+        s.server.set('a', 'kept', 1);
+        await s.store.item('a').refresh();
+        await s.store.flush();
+        const again = await relaunch(s);
+        const item = again.store.item('a');
+        await item.loaded;
+        expect(item.state.value?.text).toBe('kept');
     });
 
     it('makes calls while a read runs one more read after it', async () => {

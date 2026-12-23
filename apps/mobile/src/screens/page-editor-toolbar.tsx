@@ -3,6 +3,7 @@ import { Pressable, ScrollView, View } from 'react-native';
 import { KeyboardStickyView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { PICK_LINES } from '../chat/attachment-tray';
 import type { EditorSession, EditorView } from '../editor/session';
 import {
     FORMAT_BUTTONS,
@@ -13,6 +14,7 @@ import {
     LINK_REMOVE,
     linkInput,
     PASTE_IMAGE_BUTTON,
+    ADD_PHOTO_BUTTON,
     linkSaveEnabled,
     TOOLBAR_LABEL,
     type ToolbarAction,
@@ -20,11 +22,12 @@ import {
     type ToolbarButtonView,
 } from '../editor/toolbar';
 import { useSay } from '../i18n/use-t';
+import { MENU_TAKES_TAP } from '../shell/native-menu';
 import { AppSymbol } from '../ui';
 import { cx } from '../ui/cx';
 import type { SymbolName } from '../ui/symbols';
 
-import { TextPrompt } from './action-menu';
+import { ActionMenu, TextPrompt } from './action-menu';
 import { useTapHaptic } from './chat-composer';
 
 // The page editor's toolbar: the web's formatting
@@ -62,6 +65,7 @@ const ICONS: Record<ToolbarAction, SymbolName> = {
     codeBlock: 'code-xml',
     link: 'link-2',
     pasteImage: 'image-plus',
+    addPhoto: 'camera',
     undo: 'undo-2',
     redo: 'redo-2',
 };
@@ -72,21 +76,41 @@ export function EditorToolbar(props: {
     onHeight: (height: number) => void;
     /** Paste image, on a page's editor: on while the clipboard holds an image. */
     pasteImage?: { readonly enabled: boolean; readonly onPress: () => void };
+    /** Add photo, on a page's editor (socio-140): a menu of the camera and the library. */
+    addPhoto?: { readonly enabled: boolean; readonly onPick: (source: 'camera' | 'photos') => void };
     /** Link: the screen's link prompt (`useLinkPrompt`), which outlives the toolbar. */
     onLink: (existing: string | null) => void;
 }) {
-    const { session, view, onHeight, pasteImage, onLink } = props;
+    const { session, view, onHeight, pasteImage, addPhoto, onLink } = props;
     const insets = useSafeAreaInsets();
     const tick = useTapHaptic();
     const say = useSay();
     // Off while the session would drop a command (a load out, a dead WebView): nothing tapped is lost.
     const ready = view.editable;
     const format = toolbarButtons(
-        pasteImage === undefined ? FORMAT_BUTTONS : [...FORMAT_BUTTONS, PASTE_IMAGE_BUTTON],
+        [
+            ...FORMAT_BUTTONS,
+            ...(pasteImage === undefined ? [] : [PASTE_IMAGE_BUTTON]),
+            ...(addPhoto === undefined ? [] : [ADD_PHOTO_BUTTON]),
+        ],
         view.state,
         ready,
         pasteImage?.enabled ?? false,
+        addPhoto?.enabled ?? false,
     );
+    const photoMenu =
+        addPhoto === undefined
+            ? null
+            : {
+                  actions: (['camera', 'photos'] as const).map((source) => ({
+                      name: source,
+                      label: say(PICK_LINES[source]),
+                  })),
+                  onAction: (name: string) => {
+                      tick();
+                      addPhoto.onPick(name === 'camera' ? 'camera' : 'photos');
+                  },
+              };
     const history = toolbarButtons(HISTORY_BUTTONS, view.state, ready);
     const existing = view.state?.link ?? null;
 
@@ -98,6 +122,10 @@ export function EditorToolbar(props: {
         }
         if (action === 'pasteImage') {
             pasteImage?.onPress();
+            return;
+        }
+        if (action === 'addPhoto') {
+            // Its menu takes the tap.
             return;
         }
         session.command(action);
@@ -117,9 +145,23 @@ export function EditorToolbar(props: {
                         keyboardShouldPersistTaps="always"
                         contentContainerClassName="flex-row items-center"
                     >
-                        {format.map((button) => (
-                            <ToolbarButton key={button.action} button={button} onPress={press} />
-                        ))}
+                        {format.map((button) =>
+                            button.action === 'addPhoto' && photoMenu !== null ? (
+                                // The menu is the button screen readers reach; the drawn button only shows it.
+                                <ActionMenu
+                                    key={button.action}
+                                    request={photoMenu}
+                                    trigger="press"
+                                    label={say(button.label)}
+                                    disabled={button.disabled}
+                                    testID={`page-editor-tool-${button.action}`}
+                                >
+                                    <ToolbarButton button={button} onPress={MENU_TAKES_TAP} />
+                                </ActionMenu>
+                            ) : (
+                                <ToolbarButton key={button.action} button={button} onPress={press} />
+                            ),
+                        )}
                     </ScrollView>
                 </View>
                 <View className="mx-1 h-6 w-px bg-border" />

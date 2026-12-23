@@ -923,7 +923,9 @@ fake server and a real `cache.db` (`node:sqlite`):
   deleted), skipping shown, preloaded and `pinned` keys; memory holds at most 8, never one a screen
   `use`s; opening drops other formats. `use()` reads the server; `preload` reads disk alone and keeps
   the item until its first `use()`; `refreshKnown` reads only what memory or disk holds; `put` (a
-  write's answer) drops reads begun before it; an item `refreshKnown` reads stays in memory until
+  write's answer) drops reads begun before it, and `supersede` does the same with no value (a write
+  whose answer carries none): the server's reads, and a disk load still out, whose copy is deleted
+  rather than shown; an item `refreshKnown` reads stays in memory until
   its read settles. A 404 or 410 (`isGone`) drops the item and calls `onGone`, even after it left
   memory; another failure keeps the copy with its age (`fetchedAt`). `memoryOnly` items never reach
   disk; a local key (`isLocal`) never reads the network. The first is `issueDetails`
@@ -2656,9 +2658,42 @@ Account sheet is a root stack route over them:
   `ACTION_VIEW` on the FileProvider URI expo-file-system's `getContentUriAsync` gives, `no-app` when
   nothing takes the type). Share is expo-sharing's sheet and Save socio-device's `saveFile` (iOS's
   export panel, Android's `ACTION_CREATE_DOCUMENT`: no storage permission), in place of the web's
-  Download. Upload into Media, move, rename, delete, new folders and folder access stay the web's
-  until their follow-up. `tests/shell/media.test.ts`, `tests/sync/media-library.test.ts`,
+  Download. `tests/shell/media.test.ts`, `tests/sync/media-library.test.ts`,
   `tests/sync/file-cache.test.ts` and `tests/platform/file-cache-files.test.ts`.
+  **Changes** (socio-140; `src/sync/media-changes.ts`, the scope's `mediaChanges`, words in
+  `src/shell/media-actions.ts`, drawn by `screens/media-changes.tsx`): the bar's New folder (a
+  `TextPrompt` in the open folder, the web's name rule, then the new folder pushed), Upload (a menu:
+  Photos, Camera, Files) and, inside a folder, Folder actions' Delete folder; a file's long-press
+  Delete, also its accessibility action. Everyone signed in sees them, as on the web (the media
+  routes have no role rule). Deletes ask in the system's alert in the web's words (`media.dialogs`),
+  Cancel the default. **Online only**, as the web and the editor's pasted pictures: offline each
+  says "Changing your files needs a connection" and nothing is queued, the connection read as each one
+  is sent (after the picker, after a delete's question, on Try again), not as the bar was drawn; no
+  answer says it may have gone through. **Uploads** go one at a time to `purpose=file&folder=` with the
+  file's own name. A file over the listing's `fileMaxBytes` as picked is refused before it is processed
+  or copied (the web's `too-big`), and a converted photo is checked again before its copy. Each is then
+  copied into `attachments/` as `media-<id>` (no row names it, so attachments' open deletes one a kill
+  left; the pickers' cache is cleared at once); photos go through `processMediaImage` (HEIC to JPEG at
+  full dimensions, as the web uploads originals: `MEDIA_IMAGE_PROFILE`'s `maxSide` is unbounded, while
+  the page and model profiles keep `IMAGE_MAX_SIDE`). expo/fetch gives no upload progress, so the line
+  says "Uploading a.jpg (2 of 5)…" with a spinner and Cancel (the one going stops, the rest drop); a
+  refusal (by `code`, then status: the space full, too large, the rate, a session ended) or a dropped
+  connection keeps the file with Try again and Dismiss; "Uploaded 3 files." once the run ends. They stop
+  with the scope. **Deletes hide at once** (`hidden()`) and come back when refused. **One rule for late
+  answers,** every Media read's: a search or a later page takes a mark as it starts (`beginRead`), a
+  delete the server took is recorded at the counter it settled at, and an answer hides every delete
+  newer than its mark (`hiddenSince`); a record stays while any older mark is open (its read out, or its
+  answer still shown) and never goes because a folder was made again or uploaded into. The kept first
+  pages keep the rule through the store: a delete rewrites a held copy (`put`) or supersedes the key
+  with none (`supersede`), so a first read begun before is dropped either way, from the server or
+  from disk (a copy still loading as the delete lands is deleted, not shown). Then the folder and every
+  folder above it are read again (the server derives folders from file paths, so an emptied one leaves
+  its parents); a deleted folder's own pages are dropped; a folder delete with no answer, or refused
+  (the server can delete part of it), reads the folder, the pages held under it and its parents again.
+  `version()` moves with every change the server took or may have, and an open search reads again on
+  it. Move, rename and folder access stay
+  the web's. `tests/sync/media-changes.test.ts`, `tests/shell/media-actions.test.ts`,
+  `tests/shell/media-changes-render.test.ts`.
 - **What needs attention, at the top of Chats** (CB-455: the Inbox tab until the owner dropped it;
   `src/shell/inbox.ts`, drawn by `screens/attention.tsx` in Chats' list header, nothing when it's empty)
   is built from what the scope holds, its parts in order (`sections`, an empty part left out): the
@@ -3584,6 +3619,12 @@ The `PageEditor` route, no path, pushed from a page's Edit (`pageEditorAction`):
   refuses the picture. On the API 36 emulator the WebView's own long-press Paste hands the image to the
   DOM paste event, so no native paste menu is needed there, nor on the iOS 27.2 simulator. Maestro's
   `page-paste-image.yaml` (an image on the clipboard first).
+- **Adding a photo** (socio-140): the toolbar's Add photo (after Paste image) is a menu of Camera and
+  Photos (`ActionMenu`, `pick(source, 1)`); the photo takes the paste's path from its file on
+  (`addPickedImage`: the page image profile, the Files upload, the Space's image), one at a time with
+  the pastes, online only (`PHOTO_NEEDS_CONNECTION`), a refused camera the system's alert with Open
+  Settings (the chat's and Media's), and reaches the WebView from the image cache (no
+  data URI). Not checked on a device: where the cursor is after the picker hid the keyboard.
 - **A page's own pictures** (`src/editor/pictures.ts` under Node, bound in
   `src/platform/editor-pictures.ts`): the session answers `socio-images-wanted` from the image cache
   (`loadEmbedFile`, kind `embed`, authedFetch: never the WebView, whose CSP and lockdown stay), one

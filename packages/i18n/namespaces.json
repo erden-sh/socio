@@ -35,6 +35,10 @@
         "label": "Mobile app · What needs you (Chats, Spaces, Home)",
         "where": "The phone app's lists of what needs you: at the top of the Chats tab (notices, room invitations, rooms with unread messages, notifications off, See all approvals), at the top of the Spaces tab (pages changed elsewhere) and the invitations on Home. The Unsent list says its A Space."
     },
+    "app.media": {
+        "label": "Mobile app · Media",
+        "where": "The phone app's Media page, from the More tab: uploading photos and files into a folder (the line while they upload, Cancel, and Try again or Dismiss for one that failed), and the notices when a change needs a connection or got no answer."
+    },
     "app.pages": {
         "label": "Mobile app · Pages",
         "where": "The phone app's pages: a page as you read it (bar, blocks, subpages), a Space's page menus (New page, Move, covers, Delete), the conflict warning and Compare sheet, the page review card and sheet, the page editor (save status, toolbar, notices), cover and image upload errors, Unsent's page lines."
