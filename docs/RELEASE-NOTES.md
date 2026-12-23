@@ -37,6 +37,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ### Fixed
 
+- A tool call whose arguments a model's server sent before the call's name or id (often the first of parallel calls) is repaired again when its JSON is missing a closing brace, instead of failing with "Failed to parse tool arguments as JSON" (CB-12)
 - A chart's axis no longer shows the same label on two ticks: neighbors that would read alike get more digits (CB-452)
 - **Dataset views:** a view a connected agent or a socio made is marked as theirs on its tab and over its rows, and the view routes answer `createdVia` (the same type as a dashboard's `updatedVia`) for it; older clients ignore the new field (CB-451)
 
