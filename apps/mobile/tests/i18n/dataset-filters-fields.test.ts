@@ -243,7 +243,8 @@ const BEFORE: readonly (readonly [Line, string])[] = [
     [datasets('field.type'), 'Type'],
     [datasets('field.type-label', { kind: KIND_LABELS.multi_select! }), 'Type, Multi-select'],
     [datasets('field.types', { type: 'TEXT' }), 'Types a TEXT column takes'],
-    [datasets('field.types-untyped'), 'Types a column column takes'],
+    // The one English change: it said "Types a column column takes".
+    [datasets('field.types-untyped'), 'Types this column takes'],
     [dataspaceFields('currency'), 'Currency'],
     [datasets('field.currency-hint'), 'Its ISO 4217 code, like USD or EUR.'],
     [dataspaceFields('cents'), 'Stored in cents'],

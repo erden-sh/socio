@@ -288,7 +288,7 @@
     "field.type": "Heading over a field's type (Text, Number, Select…) on the phone app's Field settings screen.",
     "field.type-label": "What a screen reader says for the button that chooses a field's type on the phone app's Field settings: {{kind}} is the type chosen (\"Select\").",
     "field.types": "Title of the menu of types a field may have on the phone app's Field settings: {{type}} is the column's stored type as the database names it (\"TEXT\", \"INTEGER\"; data).",
-    "field.types-untyped": "Title of the menu of types a field may have on the phone app's Field settings, for a column with no stored type. Say it as \"Types this column takes\" if that reads better in your language.",
+    "field.types-untyped": "Title of the menu of types a field may have on the phone app's Field settings, for a column with no stored type (the database names none).",
     "field.currency-hint": "Hint under a currency field's Currency box on the phone app's Field settings. Keep USD and EUR as they are.",
     "field.cents-hint": "Hint under Stored in cents on the phone app's Field settings: the column holds whole cents. Keep the numbers, written as your language writes them.",
     "field.decimals": "Label of the box for how many digits a number shows after the decimal point, on the phone app's Field settings.",

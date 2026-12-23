@@ -373,7 +373,7 @@
         "type": "Type",
         "type-label": "Type, {{kind}}",
         "types": "Types a {{type}} column takes",
-        "types-untyped": "Types a column column takes",
+        "types-untyped": "Types this column takes",
         "currency-hint": "Its ISO 4217 code, like USD or EUR.",
         "cents-hint": "The column holds whole minor units: 1999 shows as 19.99.",
         "decimals": "Decimal places",
