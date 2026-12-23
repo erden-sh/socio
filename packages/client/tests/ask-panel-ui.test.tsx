@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, useState, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -13,11 +13,32 @@ declare global {
     var IS_REACT_ACT_ENVIRONMENT: boolean;
 }
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+// Radix Select's list, which jsdom lacks.
+Element.prototype.hasPointerCapture ??= () => false;
+Element.prototype.releasePointerCapture ??= () => {};
+Element.prototype.scrollIntoView ??= () => {};
 
 // The live chat is CopilotKit's; here, what the panel hands it.
 vi.mock('../src/modules/chat/ClientChat', () => ({
-    ClientChat: ({ thread, dot, initialPrompt }: { thread: Conversation; dot: Dot; initialPrompt?: string }) => (
-        <div data-testid="chat" data-thread={thread.id} data-dot={dot.id} data-prompt={initialPrompt ?? ''} />
+    ClientChat: ({
+        thread,
+        dot,
+        initialPrompt,
+        header,
+    }: {
+        thread: Conversation;
+        dot: Dot;
+        initialPrompt?: string;
+        header?: { lead?: ReactNode; end?: ReactNode; detail?: ReactNode };
+    }) => (
+        // The chat shows the panel's parts in its own header.
+        <div data-testid="chat" data-thread={thread.id} data-dot={dot.id} data-prompt={initialPrompt ?? ''}>
+            <header data-slot="chat-header">
+                {header?.lead}
+                {header?.end}
+                {header?.detail}
+            </header>
+        </div>
     ),
 }));
 
@@ -26,6 +47,8 @@ const { askContextOf, isAskShortcut, openAsk } = await import('../src/modules/as
 const { chatDraft, readDraft, forgetDrafts } = await import('../src/modules/chat/chat-drafts');
 const { CurrentUser } = await import('../src/shell/current-user');
 const { ShellContext } = await import('../src/shell/shell-context');
+const { SideDock } = await import('../src/shell/side-dock');
+const { ASK_MIN_WIDTH, askWidthKey } = await import('../src/modules/ask/ask-context');
 const { reportPageFolder } = await import('../src/modules/pages/page-events');
 
 const dot = (id: string, name: string, extra: Partial<Dot> = {}): Dot => ({
@@ -123,6 +146,20 @@ afterEach(() => {
 });
 
 const refresh = vi.fn(async () => {});
+/** The app's body as the shell lays it out: the view, then the side dock (AppShell). */
+function Body({ children }: { children: ReactNode }) {
+    const [dock, setDock] = useState<HTMLElement | null>(null);
+    return (
+        <SideDock.Provider value={dock}>
+            <div data-slot="app-body" className="flex">
+                <div data-view-canvas className="min-w-0 flex-1">
+                    {children}
+                </div>
+                <div ref={setDock} data-slot="side-dock" className="flex shrink-0 empty:hidden" />
+            </div>
+        </SideDock.Provider>
+    );
+}
 async function render(path: string) {
     const shell = {
         state: { settings: { paused: false } },
@@ -139,8 +176,10 @@ async function render(path: string) {
     const element = (
         <CurrentUser.Provider value={{ id: 'alice', name: 'Alice', role: 'member' } as never}>
             <ShellContext.Provider value={shell}>
-                <button type="button">Elsewhere in the view</button>
-                <AskButton />
+                <Body>
+                    <button type="button">Elsewhere in the view</button>
+                    <AskButton />
+                </Body>
             </ShellContext.Provider>
         </CurrentUser.Provider>
     );
@@ -160,7 +199,34 @@ async function render(path: string) {
 }
 const settle = () => act(async () => new Promise((r) => setTimeout(r, 20)));
 const button = () => document.querySelector<HTMLButtonElement>('[aria-label="Ask a socio"]')!;
-const dialog = () => document.querySelector('[data-slot="sheet-content"]');
+/** The open panel: docked beside the view, or the phone's sheet. */
+const dialog = () => document.querySelector<HTMLElement>('[data-slot="ask-dock"], [data-slot="sheet-content"]');
+/** Picks `label` in the header's socio picker (Socio's Select). */
+async function pickSocio(label: string) {
+    const trigger = document.querySelector<HTMLElement>('[aria-label="Socio to ask"]')!;
+    await act(async () => {
+        trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }));
+    });
+    const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+        (item) => item.textContent === label,
+    )!;
+    await act(async () => {
+        option.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerType: 'mouse' }));
+        option.click();
+    });
+}
+/** The socios the header's picker offers, opened and closed again. */
+async function socioOptions() {
+    const trigger = document.querySelector<HTMLElement>('[aria-label="Socio to ask"]')!;
+    await act(async () => {
+        trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }));
+    });
+    const names = [...document.querySelectorAll<HTMLElement>('[role="option"]')].map((item) => item.textContent);
+    await act(async () => {
+        document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    return names;
+}
 const key = (init: KeyboardEventInit) =>
     act(async () => {
         window.dispatchEvent(
@@ -211,19 +277,18 @@ it('opens beside a page with its context, the socios that may answer, and a focu
     expect(dialog()).not.toBeNull();
     expect(dialog()!.textContent).toContain('Ask a socio');
     expect(document.querySelector('[data-slot="ask-context"]')!.textContent).toBe('About this page: Launch plan');
-    expect(requests[0]).toMatchObject({
+    expect(requests.find((request) => request.url.startsWith('/api/ask/'))).toMatchObject({
         method: 'GET',
         url: '/api/ask/conversation?kind=page&id=p1',
     });
-    // Only socios that may use the page's Space, never archived ones.
-    const picker = document.querySelector<HTMLSelectElement>('[aria-label="Socio to ask"]')!;
-    expect([...picker.options].map((option) => option.text)).toEqual(['Fulano', 'Mingo (yours)']);
-    expect(picker.value).toBe('d1');
+    // Only socios that may use the page's Space, never archived ones, in the header's Select.
+    const picker = document.querySelector<HTMLElement>('[aria-label="Socio to ask"]')!;
+    expect(picker.closest('[data-slot="chat-header"]')).not.toBeNull();
+    expect(picker.querySelector('[data-slot="select-value"]')!.textContent).toBe('Fulano');
     // Beside the view, not over it: no overlay, and the box has focus.
     expect(document.querySelector('[data-slot="sheet-overlay"]')).toBeNull();
     const box = document.querySelector<HTMLTextAreaElement>('#ask-prompt')!;
     expect(document.activeElement).toBe(box);
-    expect(dialog()!.className).toContain('motion-reduce:animate-none!');
 
     await act(async () => {
         const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
@@ -261,12 +326,8 @@ it('shows the conversation there is, remembers a picked socio, and toggles on th
     );
     expect(document.querySelector<HTMLElement>('[data-testid="chat"]')!.dataset.thread).toBe('t1');
     // Every socio the person may use, on a screen without a Space.
-    const picker = document.querySelector<HTMLSelectElement>('[aria-label="Socio to ask"]')!;
-    expect(picker.options).toHaveLength(3);
-    await act(async () => {
-        picker.value = 'd2';
-        picker.dispatchEvent(new Event('change', { bubbles: true }));
-    });
+    expect(await socioOptions()).toEqual(['Fulano', 'Mingo (yours)', 'Elsewhere']);
+    await pickSocio('Mingo (yours)');
     await settle();
     expect(requests).toContainEqual({
         method: 'PUT',
@@ -298,7 +359,12 @@ it('is a modal bottom sheet on a phone', async () => {
     await render('/spaces/s1/pages/p1');
     await act(async () => button().click());
     await settle();
+    // Below the app's mobile width: the sheet, never the dock.
+    expect(dialog()!.dataset.slot).toBe('sheet-content');
+    expect(document.querySelector('[data-slot="ask-dock"]')).toBeNull();
+    expect(document.querySelector('[data-slot="side-dock"]')!.children).toHaveLength(0);
     expect(dialog()!.className).toContain('rounded-t-2xl');
+    expect(dialog()!.className).toContain('motion-reduce:animate-none!');
     expect(dialog()!.className).toContain('inset-x-0 bottom-0');
     expect(document.querySelector('[data-slot="sheet-overlay"]')).not.toBeNull();
     // Escape closes it.
@@ -482,4 +548,130 @@ it('uses an opening’s draft once: sent, it leaves no draft behind, after a rer
     expect(chat()!.dataset).toMatchObject({ thread: 't1', prompt: '' });
     expect(readDraft('alice', chatDraft('t1')).text).toBe('');
     expect(requests.filter((request) => request.method === 'POST')).toHaveLength(1);
+});
+
+it('docks beside the view at desktop width: the view narrows for it, with no overlay or backdrop, and a click in the view keeps it open (CB-584)', async () => {
+    await render('/spaces/s1/pages/p1');
+    expect(document.querySelector('[data-slot="side-dock"]')!.children).toHaveLength(0);
+    await act(async () => button().click());
+    await settle();
+    const panel = dialog()!;
+    expect(panel.dataset.slot).toBe('ask-dock');
+    // In the side dock, after the view: a flex sibling with its own width, so the view (min-w-0, flex-1) narrows.
+    const dock = document.querySelector<HTMLElement>('[data-slot="side-dock"]')!;
+    expect(panel.parentElement).toBe(dock);
+    const view = document.querySelector<HTMLElement>('[data-view-canvas]')!;
+    expect(view.nextElementSibling).toBe(dock);
+    expect(view.contains(panel)).toBe(false);
+    expect(panel.style.width).toBe(`${ASK_MIN_WIDTH}px`);
+    expect(panel.className).toContain('shrink-0');
+    expect(panel.getAttribute('role')).toBeNull();
+    expect(panel.getAttribute('aria-modal')).toBeNull();
+    expect(document.querySelector('[data-slot="sheet-overlay"], [data-slot="sheet-content"]')).toBeNull();
+    // Working in the view leaves it open.
+    const elsewhere = [...document.querySelectorAll('button')].find((b) => b.textContent === 'Elsewhere in the view')!;
+    await act(async () => {
+        elsewhere.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+        elsewhere.click();
+    });
+    await settle();
+    expect(dialog()).toBe(panel);
+    // Escape inside it closes it.
+    await act(async () => {
+        document
+            .querySelector('#ask-prompt')!
+            .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    await settle();
+    expect(dialog()).toBeNull();
+});
+
+it('resizes from its inner edge between its first width and half the window, and remembers it per person (CB-584)', async () => {
+    window.innerWidth = 1440;
+    await render('/');
+    await act(async () => button().click());
+    await settle();
+    const handle = () => document.querySelector<HTMLElement>('[role="separator"][aria-label="Resize Ask a socio"]')!;
+    const width = () => dialog()!.style.width;
+    expect(handle().getAttribute('aria-orientation')).toBe('vertical');
+    expect(handle().getAttribute('aria-valuemin')).toBe('440');
+    expect(handle().getAttribute('aria-valuemax')).toBe('720');
+    expect(handle().getAttribute('aria-valuenow')).toBe('440');
+    expect(handle().tabIndex).toBe(0);
+    const press = (key: string, shiftKey = false) =>
+        act(async () => handle().dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey, bubbles: true })));
+    // The handle is on the left edge: ← widens, → narrows, never past either end.
+    await press('ArrowLeft');
+    expect(width()).toBe('456px');
+    await press('ArrowLeft', true);
+    expect(width()).toBe('520px');
+    await press('ArrowRight', true);
+    await press('ArrowRight', true);
+    expect(width()).toBe('440px');
+    expect(handle().getAttribute('aria-valuenow')).toBe('440');
+    await press('End');
+    expect(width()).toBe('720px');
+    await press('ArrowLeft');
+    expect(width()).toBe('720px');
+    // Dragged by pointer, clamped too.
+    await act(async () => {
+        handle().dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, clientX: 700 }));
+        handle().dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 900 }));
+        handle().dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: 900 }));
+    });
+    expect(width()).toBe('520px');
+    expect(localStorage.getItem(askWidthKey('alice'))).toBe('520');
+    await act(async () => {
+        handle().dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, clientX: 900 }));
+        handle().dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: 0 }));
+    });
+    expect(width()).toBe('720px');
+    // Closed and opened again: the width the person gave it.
+    await press('Home');
+    await press('ArrowLeft', true);
+    await key({ key: 'j', ctrlKey: true });
+    await settle();
+    await key({ key: 'j', ctrlKey: true });
+    await settle();
+    expect(width()).toBe('504px');
+    // A narrower window: never more than half of it, never less than the first width.
+    act(() => {
+        window.innerWidth = 900;
+        window.dispatchEvent(new Event('resize'));
+    });
+    expect(width()).toBe('450px');
+    act(() => {
+        window.innerWidth = 800;
+        window.dispatchEvent(new Event('resize'));
+    });
+    expect(width()).toBe('440px');
+    localStorage.removeItem(askWidthKey('alice'));
+});
+
+it('has one compact header with the socio picker, the context and Close, no “Here with you” block, and the full composer before the first message (CB-584)', async () => {
+    await render('/spaces/s1/pages/p1');
+    await act(async () => button().click());
+    await settle();
+    const headers = dialog()!.querySelectorAll('[data-slot="chat-header"]');
+    expect(headers).toHaveLength(1);
+    const header = headers[0]!;
+    expect(header.querySelector('[aria-label="Socio to ask"]')!.getAttribute('role')).toBe('combobox');
+    expect(header.querySelector('select')).toBeNull();
+    expect(header.querySelector('[data-slot="ask-context"]')!.textContent).toBe('About this page: Launch plan');
+    expect(header.querySelector('[aria-label="Close Ask a socio"]')).not.toBeNull();
+    expect(dialog()!.textContent).not.toContain('Here with you');
+    // The chat's composer, with its tools, before any conversation exists.
+    const composer = dialog()!.querySelector<HTMLElement>('[data-slot="chat-composer"]')!;
+    expect(composer.contains(document.querySelector('#ask-prompt'))).toBe(true);
+    const tools = [...composer.querySelectorAll('[data-slot="composer-tools"] button')].map((b) =>
+        b.getAttribute('aria-label'),
+    );
+    expect(tools).toEqual(expect.arrayContaining(['Add source page link', 'Attach files']));
+    expect(composer.querySelector('[data-slot="composer-send"] button')!.getAttribute('aria-label')).toBe(
+        'Send to Fulano',
+    );
+    // Its focus ring is the rounded box's; the text box draws none (CB-595).
+    expect(composer.className).toContain('rounded-2xl');
+    expect(composer.className).toContain('has-[textarea:focus-visible]:ring-[3px]');
+    expect(document.querySelector('#ask-prompt')!.className).toContain('focus-visible:outline-none');
 });
