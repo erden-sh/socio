@@ -8,8 +8,8 @@ vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 import { AppPolicySetting, WEB_APP_LOCK_SWITCH } from '../src/modules/settings/AppPolicySetting';
 
 // Settings → General → The Socio app on phones (CB-379): the manifest's policy, admins change it.
-// The app lock switch is hidden on the web until the app enforces the lock
-// (`WEB_APP_LOCK_SWITCH`); the tests below show it to keep it working.
+// The app lock switch shows on the web now that the app enforces the lock
+// (`WEB_APP_LOCK_SWITCH`); the hidden case stays tested for a later off switch.
 
 declare global {
     var IS_REACT_ACT_ENVIRONMENT: boolean;
@@ -92,11 +92,16 @@ function workspace(initial: Record<string, unknown> = {}, { hold = false } = {})
     return { mutate, answers, other, between };
 }
 
-it('hides the app lock switch by default and keeps a saved value', async () => {
-    expect(WEB_APP_LOCK_SWITCH).toBe(false);
+it('shows the app lock switch by default', () => {
+    expect(WEB_APP_LOCK_SWITCH).toBe(true);
+});
+
+it('hides the app lock switch when turned off and keeps a saved value', async () => {
     const mutate = vi.fn(async () => true);
     await act(async () =>
-        root.render(<AppPolicySetting policy={{ appLock: true }} readOnly={false} mutate={mutate} />),
+        root.render(
+            <AppPolicySetting policy={{ appLock: true }} readOnly={false} mutate={mutate} appLockSwitch={false} />,
+        ),
     );
     expect(host.textContent).not.toContain('Require the app lock');
     expect(host.textContent).not.toContain('app lock');

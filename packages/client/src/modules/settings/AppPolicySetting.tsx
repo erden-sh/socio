@@ -21,12 +21,12 @@ import { Input } from '@/components/ui/input';
 type Days = 'leaseDays' | 'wipeDays';
 
 /**
- * Whether the card shows the "Require the app lock" switch. Hidden until the
- * Socio app enforces the lock: the server keeps the setting, its API and any
- * saved value (`appPolicy.appLock`, `AUTH_APP_LOCK`) and still sends it in
- * the workspace manifest. Set to true to show the switch again.
+ * Whether the card shows the "Require the app lock" switch. Shown since the
+ * Socio app enforces the lock (0.2.16, build 5422); it was hidden until then
+ * while the server kept the setting, its API and any saved value
+ * (`appPolicy.appLock`, `AUTH_APP_LOCK`). Set to false to hide it again.
  */
-export const WEB_APP_LOCK_SWITCH = false;
+export const WEB_APP_LOCK_SWITCH = true;
 
 /** The two periods; their words are `settings.workspace-apps:policy.<key>`. */
 const DAYS: readonly { key: Days; range: { min: number; max: number } }[] = [
