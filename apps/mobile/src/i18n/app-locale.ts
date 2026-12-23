@@ -29,6 +29,13 @@ export interface AppLocaleSource {
     get(): string;
     /** What the device's languages alone resolve to (the screens before a workspace show it). */
     deviceLocale(): string;
+    /**
+     * The language a preference chose, when that is what shows (the open workspace's, or the one a
+     * preference last chose while none is open); null: the device's languages decide (Match my device).
+     * Android's per-app language follows it (src/platform/locale.ts).
+     */
+    chosen(): string | null;
+    /** Calls `listener` when what shows, the device's locale or the chosen language changes. */
     subscribe(listener: () => void): () => void;
     /** Reads what was kept, with the device's languages now; every later change is kept in `store`. */
     load(store: LocaleStore, device: readonly string[]): Promise<void>;
@@ -61,9 +68,17 @@ export function createAppLocale(locales: AppLocales, onError: (error: unknown) =
     };
     const resolve = () =>
         preference !== undefined ? resolveAppLocale({ preference, device }, locales) : (lastChosen() ?? fromDevice());
+    /** The preference that decides what shows, as resolveAppLocale reads it; null: the device's languages. */
+    const chosenNow = () =>
+        preference !== undefined
+            ? preference !== null && locales.explicit.includes(preference)
+                ? preference
+                : null
+            : lastChosen();
 
     let current = resolve();
     let currentDevice = fromDevice();
+    let currentChosen = chosenNow();
     /** Writes what shows now (nothing chosen after a wipe), unless the registry has it or isn't loaded yet. */
     const keep = async () => {
         const next: StoredLocales = { device: currentDevice, shown: forgotten ? null : current };
@@ -76,9 +91,11 @@ export function createAppLocale(locales: AppLocales, onError: (error: unknown) =
     const settle = () => {
         const next = resolve();
         const nextDevice = fromDevice();
-        const changed = next !== current || nextDevice !== currentDevice;
+        const nextChosen = chosenNow();
+        const changed = next !== current || nextDevice !== currentDevice || nextChosen !== currentChosen;
         current = next;
         currentDevice = nextDevice;
+        currentChosen = nextChosen;
         void keep();
         if (changed) {
             for (const listener of [...listeners]) {
@@ -92,6 +109,7 @@ export function createAppLocale(locales: AppLocales, onError: (error: unknown) =
     return {
         get: () => current,
         deviceLocale: () => currentDevice,
+        chosen: () => currentChosen,
         subscribe: (listener) => {
             listeners.add(listener);
             return () => {

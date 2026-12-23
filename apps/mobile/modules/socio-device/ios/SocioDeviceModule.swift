@@ -105,6 +105,15 @@ public final class SocioDeviceModule: Module {
 
     // The installed binary's version and build (Info.plist), so Settings shows what is installed,
     // whatever config a development client loaded.
+    // Android's per-app language (README.md). The app sets no language on iOS: the picker takes
+    // its locale instead (src/i18n/picker-locale.ts).
+    Function("appLocales") { () -> [String: [String]] in
+      ["system": [], "app": [], "applied": []]
+    }
+
+    AsyncFunction("setAppLocales") { (_: [String]) in
+    }
+
     Function("appBuild") { () -> [String: String] in
       let info = Bundle.main.infoDictionary ?? [:]
       return [
