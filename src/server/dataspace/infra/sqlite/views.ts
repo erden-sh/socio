@@ -30,6 +30,7 @@ export class SqliteViews extends SqliteRepository implements ViewRepository {
                 updatedBy: v.updatedBy,
                 createdAt: v.createdAt,
                 updatedAt: v.updatedAt,
+                createdVia: v.createdVia,
             })
             .from(v)
             .where(liveOn(datasetId, table))

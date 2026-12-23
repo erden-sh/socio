@@ -1,0 +1,13 @@
+{
+    "schedule": {
+        "summary": "Schedule “{{title}}”, {{cadence}}",
+        "cadence": "Cadence: {{cadence}} ({{zone}}); first run {{firstRun}} ({{zone}}).",
+        "turn": "Runs a turn of this socio as you, on your inference, in its own conversation:\n{{prompt}}",
+        "job": "Runs the job “{{name}}” (version {{version}}, at most {{seconds}} s) in this socio’s computer.",
+        "manage": "Pause or cancel it any time under Schedules & jobs."
+    },
+    "goal": {
+        "summary": "Work toward “{{title}}”, {{cadence}}",
+        "runs": "It runs in a conversation of its own, as you, until it is done."
+    }
+}

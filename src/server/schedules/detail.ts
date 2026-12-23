@@ -14,7 +14,7 @@ import type { User } from '@socio/shared/types';
 import type { ApprovalsShape } from '../approvals/contract.js';
 import type { RunnerShape } from '../turns/contract.js';
 
-import { cadenceInWords, cadenceWords, nextRun, parseCadence } from './cadence.js';
+import { cadenceInWords, cadencePhrase, cadenceWords, nextRun, parseCadence } from './cadence.js';
 import {
     type GoalsShape,
     type JobsShape,
@@ -256,9 +256,15 @@ export async function schedulesView(
 ): Promise<SchedulesState> {
     const { schedules, jobs } = sources;
     const mine = await jobs.list(user.id);
+    // The app's list only: the views a socio reads (`schedule_list`,
+    // `goal_list`) stay as they are, so its cached prefix does.
+    const phrase = <T extends { cadence: string | null }>(view: T) => ({
+        ...view,
+        cadencePhrase: view.cadence ? cadencePhrase(view.cadence) : null,
+    });
     return {
-        schedules: await schedules.list(user.id),
-        goals: await sources.goals.list(user.id),
+        schedules: (await schedules.list(user.id)).map(phrase),
+        goals: (await sources.goals.list(user.id)).map(phrase),
         jobs: mine,
         limits: {
             minIntervalMinutes: Math.round(schedules.settings.minIntervalMs / 60_000),

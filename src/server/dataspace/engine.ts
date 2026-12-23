@@ -12,7 +12,7 @@ import {
     statSync,
 } from 'node:fs';
 import { stat } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { basename, dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 import { z } from 'zod';
@@ -240,10 +240,28 @@ interface StampBackfill {
     tables: number;
     tablesDone: number;
     failed?: 'no_space' | 'error';
+    /** When a failure was last logged: a read that retries a stopped job doesn't log it again within a minute. */
+    warnedAt?: number;
     /** The run in flight; `settled` once its last statement ran, before its promise resolves. */
     running: Promise<void> | undefined;
     settled: boolean;
 }
+/** How far a backfill is, 0 to 99: by rows when every table was counted, else by tables. */
+function backfillPercent(job: StampBackfill | undefined): number {
+    if (!job) {
+        return 0;
+    }
+    const total = Math.max(job.total, job.done);
+    const fraction = job.exact ? (total ? job.done / total : 0) : job.tables ? job.tablesDone / job.tables : 0;
+    return Math.min(99, Math.floor(fraction * 100));
+}
+/** Progress lines of one file's backfill are at least this far apart. */
+const STAMP_LOG_INTERVAL_MS = 60_000;
+/** The dataset id in a file's name (`<id>.sqlite`): the only name a backfill's log lines carry. */
+const datasetIdOf = (path: string) => basename(path, '.sqlite');
+/** A job's row count for a log line: `done/total`, with a `+` when the total was capped. */
+const rowsOf = (job: StampBackfill) => `${job.done}/${Math.max(job.total, job.done)}${job.exact ? '' : '+'}`;
+
 /** Rows one prune transaction deletes, so a writer never waits long. */
 export const PRUNE_CHUNK = 5_000;
 /** `_writes` rows younger than this are never pruned: a stopped batch's marker. */
@@ -1479,16 +1497,7 @@ export class DatasetEngine {
         const job = this.backfills.get(path);
         const done = job?.done ?? 0;
         const total = Math.max(job?.total ?? 0, done);
-        const fraction = !job
-            ? 0
-            : job.exact
-              ? total
-                  ? done / total
-                  : 0
-              : job.tables
-                ? job.tablesDone / job.tables
-                : 0;
-        const params = { done, total, percent: Math.min(99, Math.floor(fraction * 100)) };
+        const params = { done, total, percent: backfillPercent(job) };
         if (job?.failed === 'no_space') {
             return new DataError(
                 "This dataset can't be prepared for views: the server is low on disk space.",
@@ -1549,6 +1558,30 @@ export class DatasetEngine {
         return job.running;
     }
     private async runBackfill(path: string, job: StampBackfill) {
+        const id = datasetIdOf(path);
+        const startedAt = Date.now();
+        let loggedAt = startedAt;
+        // A stopped job runs again on the next read, so its failure is logged once a minute at most.
+        const warn = (line: () => string) => {
+            if (job.warnedAt === undefined || Date.now() - job.warnedAt >= STAMP_LOG_INTERVAL_MS) {
+                const text = line();
+                // When the line was logged, not when its run started (a run can take minutes).
+                job.warnedAt = Date.now();
+                console.warn(text);
+            }
+        };
+        // `required`: the reserve plus what the stamps need (the whole job at the
+        // start check, the refused batch's margin later); undefined when the disk
+        // filled during a batch, so only the reserve is known.
+        const warnNoSpace = (required: number | undefined) =>
+            warn(
+                () =>
+                    `Data space: row stamps for dataset ${id} stopped for lack of disk space at ${rowsOf(job)} rows (free ${this.freeBytes(dirname(path))} bytes, ` +
+                    (required === undefined
+                        ? `the disk filled during a batch; keeps a reserve of ${STAMP_SPACE_RESERVE} bytes).`
+                        : `needs ${required} bytes: a reserve of ${STAMP_SPACE_RESERVE} plus ${required - STAMP_SPACE_RESERVE} for the stamps).`),
+            );
+        const retry = job.failed !== undefined;
         try {
             // A table deleted or moved since the install has nothing to stamp.
             this.write(path, 2 ** 40, (db) => dropMissingBackfills(db), unmeasured());
@@ -1582,8 +1615,15 @@ export class DatasetEngine {
                     Number((db.prepare(`PRAGMA ${name}`).get() as Record<string, number>)[name]);
                 used = (pages('page_count') - pages('freelist_count')) * pages('page_size');
             });
-            if (used * STAMP_SPACE_FACTOR + STAMP_SPACE_RESERVE > this.freeBytes(dirname(path))) {
+            if (!retry) {
+                console.info(
+                    `Data space: preparing row stamps for dataset ${id}: ${tables.length} tables, ${job.total}${job.exact ? '' : '+'} rows, keeping ${STAMP_SPACE_RESERVE} bytes of free space.`,
+                );
+            }
+            const startNeeds = used * STAMP_SPACE_FACTOR + STAMP_SPACE_RESERVE;
+            if (startNeeds > this.freeBytes(dirname(path))) {
                 job.failed = 'no_space';
+                warnNoSpace(startNeeds);
                 return;
             }
             // The request that started this returns first: no batch runs on it.
@@ -1610,9 +1650,17 @@ export class DatasetEngine {
                     );
                     if (step.noSpace) {
                         job.failed = 'no_space';
+                        warnNoSpace(STAMP_SPACE_RESERVE + (step.margin ?? 0));
                         return;
                     }
                     job.done += step.rows;
+                    const now = Date.now();
+                    if (!step.done && now - loggedAt >= STAMP_LOG_INTERVAL_MS) {
+                        loggedAt = now;
+                        console.info(
+                            `Data space: row stamps for dataset ${id}: ${rowsOf(job)} rows (${backfillPercent(job)}%).`,
+                        );
+                    }
                     if (step.rows && step.margin !== undefined) {
                         this.onStampBatch?.(step.margin);
                     }
@@ -1627,11 +1675,24 @@ export class DatasetEngine {
                 }
                 job.tablesDone++;
             }
+            console.info(
+                `Data space: row stamps for dataset ${id} are ready: ${job.done} rows, ${tables.length} tables, ${Math.round((Date.now() - startedAt) / 1000)} s.`,
+            );
         } catch (error) {
             // The disk filled during a batch: its transaction was rolled back, so
             // nothing is half-written. Else a deleted file or a busy one: the next
             // read starts it again.
             job.failed = error instanceof DataError && error.code === 'dataspace.quota_full' ? 'no_space' : 'error';
+            // Only the code: an error's message can carry a row's value.
+            const code = (error as { code?: unknown } | null)?.code;
+            if (job.failed === 'no_space') {
+                warnNoSpace(undefined);
+            } else {
+                warn(
+                    () =>
+                        `Data space: row stamps for dataset ${id} stopped at ${rowsOf(job)} rows: ${typeof code === 'string' || typeof code === 'number' ? code : 'unknown error'}.`,
+                );
+            }
         } finally {
             job.settled = true;
         }

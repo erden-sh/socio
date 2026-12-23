@@ -1,4 +1,5 @@
 import { nextTurn } from '@socio/data/events';
+import { approvalSummary } from '@socio/shared/approval-words';
 import type { ApprovalView } from '@socio/shared/approvals';
 import { dotAvatarPath } from '@socio/shared/mascot';
 
@@ -32,7 +33,8 @@ export interface ApprovalPushSources {
 }
 
 /** What both pushes of an approval name. */
-type ApprovalSubject = Pick<ApprovalView, 'id' | 'dotId' | 'summary'> & { dotName?: string };
+type ApprovalSubject = Pick<ApprovalView, 'id' | 'dotId' | 'summary'> &
+    Partial<Pick<ApprovalView, 'words'>> & { dotName?: string };
 
 /** The fields both pushes of one approval share: its tag, link, socio and text. */
 function approvalNotice(
@@ -48,8 +50,9 @@ function approvalNotice(
             userId,
             dotId: view.dotId,
             causeId: view.id,
-            // The request's one line, written for the person who decides it.
-            message: view.summary,
+            // The request's one line, written for the person who decides it,
+            // in their language when it has words (else as stored).
+            message: view.words ? (t) => approvalSummary(view, t) : view.summary,
             path: approvalPath(view.id),
             ...(dot ? { icon: dotAvatarPath(dot) } : {}),
             tag: `${APPROVAL_PUSH_TAG}${view.id}`,
@@ -64,7 +67,7 @@ function approvalNotice(
 
 /** The notice for an approval waiting for its person. */
 export function approvalPush(
-    view: Pick<ApprovalView, 'id' | 'dotId' | 'dotName' | 'summary'>,
+    view: Pick<ApprovalView, 'id' | 'dotId' | 'dotName' | 'summary'> & Partial<Pick<ApprovalView, 'words'>>,
     origin: { userId: string; threadId: string | null },
     sources: Pick<ApprovalPushSources, 'workspace' | 'textShown'>,
 ): PersonNotice {

@@ -10,6 +10,7 @@ import type { TelegramStatus } from '@socio/shared/types';
 
 import type { CyclesShape } from '../cycles/contract.js';
 import type { FlagsShape } from '../flags/contract.js';
+import type { ServerTextShape } from '../i18n/contract.js';
 import type { InferenceResolver } from '../inference/contract.js';
 import type { WorkspaceSettingsShape } from '../settings/contract.js';
 import type { PlatformTurnOptions, RunnerShape, TurnOutcome } from '../turns/contract.js';
@@ -95,6 +96,8 @@ export interface ApprovalNoticeSources {
     readonly links: Pick<ApprovalLinks, 'threadInfo' | 'linkFor'>;
     readonly config: ApprovalsConfigShape;
     readonly telegram: () => ApprovalChannel | undefined;
+    /** The words the notice is written in, in its person's language; English without. */
+    readonly text?: Pick<ServerTextShape, 'tFor' | 'localeFor'>;
 }
 
 /**

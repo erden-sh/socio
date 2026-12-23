@@ -120,7 +120,7 @@ async function fixture(flags: Record<string, boolean> = { 'dataset-views': true 
     const routes = viewRoutes(dataset.id, 'payments');
     const share = async () =>
         expect((await alice(`/data/datasets/${dataset.id}`, 'PATCH', { sharedSpaceId: dot.spaceId })).status).toBe(200);
-    return { app, alice, bob: await as('bob'), computer, dataset, routes, insert, share, platform };
+    return { app, alice, bob: await as('bob'), computer, dataset, routes, insert, share, platform, dot };
 }
 
 const json = async <T>(response: Response | Promise<Response>, status = 200): Promise<T> => {
@@ -240,6 +240,56 @@ it('lists the default view, reads only for people who may read the dataset, and 
     expect((await json<ViewListResponse>(f.alice(f.routes.views))).views.map((v) => v.id)).toEqual(['default']);
     expect((await f.alice(f.routes.view(own.view.id))).status).toBe(404);
     expect((await f.alice(f.routes.rowsPage(own.view.id), 'POST', { schema: 1 })).status).toBe(404);
+});
+
+it('names the agent or socio that made a view, and nothing for a person’s', async () => {
+    const f = await fixture();
+    const data = f.platform.data;
+    // A dataset of Alice's the socio reaches through a grant, as its tools do.
+    const made = data.createDataset('alice', { name: 'Ledger' });
+    data.setGrant('alice', { dotId: f.dot.id, datasetId: made.id, access: 'write' });
+    const socio = { kind: 'dot' as const, userId: 'alice', dotId: f.dot.id };
+    await data.write(socio, made.id, {
+        op: 'create_table',
+        input: {
+            table: 'payments',
+            columns: [
+                { name: 'id', type: 'TEXT', primaryKey: true },
+                { name: 'amount', type: 'REAL' },
+            ],
+        },
+    });
+    const routes = viewRoutes(made.id, 'payments');
+    const personal = (name: string) => ({
+        schema: 1,
+        definition: {
+            ...draftOf(made.id, { name, visibility: 'personal' }),
+            fields: [{ field: 'id' }, { field: 'amount' }],
+        },
+    });
+    const bySocio = data.tableViews.create(socio, made.id, 'payments', personal('By socio')).view;
+    const byAgent = data.tableViews.create(
+        { kind: 'user', userId: 'alice', agent: { grantId: 'grant-1' } },
+        made.id,
+        'payments',
+        personal('By agent'),
+    ).view;
+    const own = viewSaved.parse(await json<ViewSaved>(f.alice(routes.views, 'POST', personal('By Alice')), 201)).view;
+    const list = viewListResponse.parse(await json<ViewListResponse>(f.alice(routes.views)));
+    expect(Object.fromEntries(list.views.map((v) => [v.name, v.createdVia ?? null]))).toEqual({
+        'All rows': null,
+        'By socio': { kind: 'socio', id: f.dot.id },
+        'By agent': { kind: 'agent', id: 'grant-1' },
+        'By Alice': null,
+    });
+    const raw = await json<ViewListResponse>(f.alice(routes.views));
+    expect(raw.views.find((v) => v.id === own.id)).not.toHaveProperty('createdVia');
+    const detail = async (id: string) =>
+        viewDefinitionResponse.parse(await json<ViewDefinitionResponse>(f.alice(routes.view(id))));
+    expect((await detail(bySocio.id)).createdVia).toEqual({ kind: 'socio', id: f.dot.id });
+    expect((await detail(byAgent.id)).createdVia).toEqual({ kind: 'agent', id: 'grant-1' });
+    expect(await json<ViewDefinitionResponse>(f.alice(routes.view(own.id)))).not.toHaveProperty('createdVia');
+    expect(await json<ViewDefinitionResponse>(f.alice(routes.view('default')))).not.toHaveProperty('createdVia');
 });
 
 it('pages rows by keyset with stamps, and stays steady when rows are added', async () => {

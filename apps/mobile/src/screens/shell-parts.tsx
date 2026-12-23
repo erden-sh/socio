@@ -304,6 +304,12 @@ export function ListRow(props: {
             testID={props.testID}
             accessible
             accessibilityLabel={props.accessibilityLabel}
+            accessibilityHint={props.accessibilityHint}
+            // The row is one element to a screen reader, so what its trailing buttons do is its actions too.
+            accessibilityActions={
+                props.accessibilityActions === undefined ? undefined : [...props.accessibilityActions]
+            }
+            onAccessibilityAction={(event) => props.onAccessibilityAction?.(event.nativeEvent.actionName)}
             className={row}
             style={height}
         >

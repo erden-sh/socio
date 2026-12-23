@@ -7,30 +7,35 @@ import type { SpaceSection, SpaceSectionName } from '../sync/space-sections';
 
 import { UNTITLED_PAGE_LINE } from './space-library';
 
-// A Space's radar and memory,
-// read-only, as tabs of the Space's screen like the web's `space-tabs.tsx`
-// (Pages, Memory, Radar; Settings stays on the web). The radar is the web's
+// A Space's radar and memory, as tabs of the Space's screen like the web's
+// `space-tabs.tsx` (Pages, Memory, Radar, Settings; Settings is
+// space-settings.ts). The radar is the web's
 // `SpaceRadar.tsx` (CB-282) without its session-only dismissals; the memory is
 // `SpaceMemory.tsx` (CB-181): its proposals and entries in use, with who
-// proposed and approved each, and none of its writes, which open the web. Its
+// proposed and approved each; an editor approves or rejects a proposal
+// (space-settings.ts), and its other writes open the web. Its
 // lines are keys of `app.spaces` (words.ts); titles, excerpts, entries, names
 // and the radar's markers are data. No React Native, so tests/shell runs it
 // under Node.
 
 /** The Space screen's tabs, in the web's order. */
-export type SpaceTab = 'pages' | SpaceSectionName;
+export type SpaceTab = 'pages' | 'memory' | 'radar' | 'settings';
+
+/** The section a tab holds: Settings holds the people. */
+export const tabSection = (tab: Exclude<SpaceTab, 'pages'>): SpaceSectionName => (tab === 'settings' ? 'people' : tab);
 
 export const SPACE_TABS: readonly { readonly id: SpaceTab; readonly label: Words }[] = [
     { id: 'pages', label: line('tabs.pages') },
     { id: 'memory', label: line('tabs.memory') },
     { id: 'radar', label: line('tabs.radar') },
+    { id: 'settings', label: line('tabs.settings') },
 ];
 
 /** What a screen reader calls the tabs' control. */
 export const SPACE_TABS_LABEL = line('tabs.label');
 
 /** The web's path of a Space's section, for the memory's "Open on the web". */
-export const spaceSectionPath = (spaceId: string, section: SpaceSectionName) =>
+export const spaceSectionPath = (spaceId: string, section: 'memory' | 'radar') =>
     `/spaces/${encodeURIComponent(spaceId)}/${section}`;
 
 /** What a section shows besides its content: still loading, nothing offline, or an older copy. */
@@ -43,6 +48,7 @@ export type SectionStatus =
 export const SECTION_LOADING: Record<SpaceSectionName, Words> = {
     radar: line('section.loading', { context: 'radar' }),
     memory: line('section.loading', { context: 'memory' }),
+    people: { key: 'spaces.settings:loading' },
 };
 
 /**
@@ -239,6 +245,8 @@ export const MEMORY_EMPTY = line('memory.empty');
 /** The section of the entries in use. */
 export const MEMORY_IN_USE = line('memory.in-use');
 
-/** Why the tab has no buttons: its writes are the web's. */
-export const MEMORY_ON_THE_WEB = line('memory.on-the-web');
+/** What stays on the web: for a reader every write, for an editor all but Approve and Reject. */
+export const memoryOnTheWeb = (editor: boolean) =>
+    editor ? line('memory.on-the-web', { context: 'editor' }) : line('memory.on-the-web');
+export const MEMORY_ON_THE_WEB = memoryOnTheWeb(false);
 export const OPEN_ON_THE_WEB = line('memory.open-web');

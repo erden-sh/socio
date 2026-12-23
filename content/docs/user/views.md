@@ -62,7 +62,7 @@ If someone saved the shared view while you were working, **Save for everyone** d
 
 If a field a view uses is later removed or retyped, the view still opens. The parts that no longer fit are skipped, and a note lists them.
 
-Agents you have connected can also make views for you. A personal view they make appears under **Yours**. A change they make to a shared view reaches you as your draft, never as a saved change. See [Connected agents](/docs/connected-agents).
+Agents you have connected, and socios, can also make views for you. A personal view they make appears under **Yours**, marked **Agent** or **Socio** on its tab, with a note above the rows saying it was made by a connected agent or a socio. A change they make to a shared view reaches you as your draft, never as a saved change. See [Connected agents](/docs/connected-agents).
 
 ## Edit in place
 

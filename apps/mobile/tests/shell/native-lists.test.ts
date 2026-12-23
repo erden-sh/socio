@@ -88,8 +88,8 @@ describe('pull to refresh', () => {
         expect(screen).toContain('refreshControl={refreshControl}');
     });
 
-    it('reads a Space’s Memory and Radar again on their tabs', () => {
-        expect(read('screens/space.tsx')).toContain('spaceSection(store.sections, spaceId, tab).refresh()');
+    it('reads a Space’s Memory, Radar and Settings again on their tabs', () => {
+        expect(read('screens/space.tsx')).toContain('spaceSection(store.sections, spaceId, tabSection(tab)).refresh()');
     });
 });
 

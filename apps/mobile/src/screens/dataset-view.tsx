@@ -19,7 +19,7 @@ import { MODULE_IDS } from '@socio/shared/modules';
 
 import type { PickSource } from '../chat/attachment-tray';
 import { useSay } from '../i18n/use-t';
-import { datasets } from '../i18n/words';
+import { datasets, dataspaceViews, type Say, type Words } from '../i18n/words';
 import { useHasWorkspaceScope } from '../live';
 import { useNativeBar } from '../navigation/native-bar';
 import { datasetFieldsAction, datasetNewRowAction } from '../navigation/tabs';
@@ -189,7 +189,8 @@ function DatasetView({ params }: { params: Params }) {
     /** The focused column's cards read apart from the first page (the reader's), and their read's state. */
     const { column, columnRead } = read;
     const viewId = read.viewId ?? pickedView;
-    const stored = storedLine(read, format.timeZone);
+    const storedWords = storedLine(read, format.timeZone);
+    const stored = storedWords === null ? null : say(storedWords);
     // The dataset's stamps being prepared (read again by itself) or refused for lack of disk space:
     // the web's words, by the code and its progress, never the server's text.
     const stamps = stampWaitOf(shownStamps(read));
@@ -200,7 +201,7 @@ function DatasetView({ params }: { params: Params }) {
         (read.page === null && read.unavailable === null && !preparing
             ? stamps?.state === 'no-space' && !read.opening
                 ? stampLine
-                : readError(read)
+                : sayOrNull(say, readError(read))
             : null);
     const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
     const [asList, setAsList] = useState(false);
@@ -308,7 +309,7 @@ function DatasetView({ params }: { params: Params }) {
             users: { ...held.users, ...written.users },
             files: { ...held.files, ...written.files },
         }));
-    const refusedAlert = (title: string, refused: Refused) => Alert.alert(title, refusalCopy(refused));
+    const refusedAlert = (title: Words, refused: Refused) => Alert.alert(say(title), say(refusalCopy(refused)));
 
     /** A cell conflict's Take theirs: its row replaces the one held. */
     const pendingTheirs = useRef<() => void>(() => {});
@@ -324,7 +325,7 @@ function DatasetView({ params }: { params: Params }) {
             definition.draft?.baseVersion ?? definition.view.version,
         );
         if (result.outcome === 'refused') {
-            refusedAlert('Your change wasn’t kept', result);
+            refusedAlert(datasets('view.change-not-kept'), result);
         }
         readAgain();
     };
@@ -376,12 +377,16 @@ function DatasetView({ params }: { params: Params }) {
                 setCellConflict(shown);
             } else {
                 // A board card's Move: no sheet is open, so the system's alert asks.
+                const empty = dataspaceViews('edit.empty');
                 Alert.alert(
-                    `${shown.label} changed elsewhere`,
-                    `Theirs, now: ${shown.theirs || 'Empty'}.\nYours: ${shown.mine || 'Empty'}.`,
+                    say(datasets('view.cell-changed', { field: shown.label })),
+                    say(datasets('view.cell-alert', { theirs: shown.theirs || empty, mine: shown.mine || empty })),
                     [
-                        { text: 'Take theirs', style: 'cancel', onPress: takeTheirs },
-                        { text: 'Keep mine', onPress: () => void saveCell(key, field, conflict.current, to) },
+                        { text: say(datasets('view.take-theirs')), style: 'cancel', onPress: takeTheirs },
+                        {
+                            text: say(dataspaceViews('edit.conflict.keep-mine')),
+                            onPress: () => void saveCell(key, field, conflict.current, to),
+                        },
                     ],
                 );
             }
@@ -389,12 +394,12 @@ function DatasetView({ params }: { params: Params }) {
             return;
         }
         const problem = result.code === VIEW_WRITE_CODES.invalid ? firstProblem(result.body) : null;
-        const message = problem === null ? refusalCopy(result) : say(problem);
+        const message = say(problem ?? refusalCopy(result));
         if (recordKey === key) {
             setEdit({ kind: 'refused', field, message });
         } else {
             setEdit({ kind: 'idle' });
-            Alert.alert('Not saved', message);
+            Alert.alert(say(datasets('view.not-saved')), message);
         }
         if (result.code === VIEW_WRITE_CODES.rowGone) {
             void reader?.open();
@@ -405,7 +410,7 @@ function DatasetView({ params }: { params: Params }) {
         if (viewId !== null) {
             const result = await source.dropDraft(ref, viewId);
             if (result.outcome === 'refused') {
-                refusedAlert('Not reset', result);
+                refusedAlert(datasets('view.not-reset'), result);
             }
             setViewConflict(null);
             readAgain();
@@ -430,14 +435,16 @@ function DatasetView({ params }: { params: Params }) {
         setSaving(false);
         if (result.outcome === 'saved') {
             setViewConflict(null);
-            setNotice(held.definition.visibility === 'personal' ? 'View saved.' : 'Saved for everyone.');
+            setNotice(
+                say(datasets(held.definition.visibility === 'personal' ? 'view.saved-mine' : 'view.saved-everyone')),
+            );
             readAgain();
         } else if (result.outcome === 'conflict') {
             setViewConflict(result.conflict);
         } else if (viewConflict !== null) {
-            setSaveError(refusalCopy(result));
+            setSaveError(say(refusalCopy(result)));
         } else {
-            refusedAlert('Not saved', result);
+            refusedAlert(datasets('view.not-saved'), result);
         }
     };
 
@@ -446,7 +453,7 @@ function DatasetView({ params }: { params: Params }) {
             return;
         }
         if (saveAsNew.name.trim() === '') {
-            setSaveAsNew({ ...saveAsNew, error: 'A view needs a name.' });
+            setSaveAsNew({ ...saveAsNew, error: say(datasets('view.needs-name')) });
             return;
         }
         setSaving(true);
@@ -459,10 +466,10 @@ function DatasetView({ params }: { params: Params }) {
         if (result.outcome === 'saved') {
             setSaveAsNew(null);
             setViewConflict(null);
-            setNotice(`Saved as “${result.saved.view.name}”.`);
+            setNotice(say(datasets('view.saved-as', { name: result.saved.view.name })));
             setViewId(result.saved.view.id);
         } else {
-            setSaveAsNew({ ...saveAsNew, error: refusalCopy(result) });
+            setSaveAsNew({ ...saveAsNew, error: say(refusalCopy(result)) });
         }
     };
 
@@ -471,7 +478,7 @@ function DatasetView({ params }: { params: Params }) {
             return;
         }
         setExporting(true);
-        void exportAndShare(source, ref, viewId, view.name).finally(() => setExporting(false));
+        void exportAndShare(source, ref, viewId, view.name, say).finally(() => setExporting(false));
     };
 
     const addFile = async (key: string, field: string, raw: unknown, from: PickSource) => {
@@ -555,7 +562,7 @@ function DatasetView({ params }: { params: Params }) {
                           : [
                                 {
                                     id: 'dataset-views',
-                                    label: 'Views',
+                                    label: say(datasets('view.views')),
                                     symbol: 'square.grid.2x2',
                                     icon: 'layout-grid' as const,
                                     iconOnly: true,
@@ -563,7 +570,7 @@ function DatasetView({ params }: { params: Params }) {
                                 },
                                 {
                                     id: 'dataset-options',
-                                    label: 'Filter and sort',
+                                    label: say(datasets('view.options')),
                                     symbol: 'line.3.horizontal.decrease',
                                     icon: 'list-filter' as const,
                                     iconOnly: true,
@@ -572,21 +579,29 @@ function DatasetView({ params }: { params: Params }) {
                             ]),
                       {
                           id: 'dataset-more',
-                          label: 'More',
+                          label: say(datasets('view.more')),
                           symbol: 'ellipsis',
                           icon: 'ellipsis' as const,
                           iconOnly: true,
                           onPress: () => {},
                           menu: {
                               actions: [
-                                  ...(canCreate ? [{ name: 'new-row', label: 'New row', icon: 'plus' }] : []),
+                                  ...(canCreate
+                                      ? [{ name: 'new-row', label: say(dataspaceViews('new-row.open')), icon: 'plus' }]
+                                      : []),
                                   {
                                       name: 'export',
-                                      label: exporting ? 'Exporting…' : 'Export CSV',
+                                      label: say(
+                                          exporting ? datasets('view.exporting') : dataspaceViews('export.open'),
+                                      ),
                                       icon: 'square.and.arrow.up',
                                       disabled: exporting || viewId === null,
                                   },
-                                  { name: 'fields', label: 'Field settings', icon: 'slider.horizontal.3' },
+                                  {
+                                      name: 'fields',
+                                      label: say(datasets('view.field-settings')),
+                                      icon: 'slider.horizontal.3',
+                                  },
                               ],
                               onAction: (name) => {
                                   if (name === 'new-row' && viewId !== null) {
@@ -628,12 +643,12 @@ function DatasetView({ params }: { params: Params }) {
         sheet === 'options' && opened !== null && list !== null
             ? {
                   testID: 'dataset-options-sheet',
-                  title: view?.name ?? 'View',
+                  title: view?.name ?? say(datasets('view.title')),
                   tall: true,
                   actions:
                       definition?.draft === undefined ? undefined : (
                           <Button
-                              label="Reset"
+                              label={say(dataspaceViews('draft.reset'))}
                               variant="ghost"
                               onPress={() => void reset()}
                               testID="dataset-options-reset"
@@ -646,7 +661,9 @@ function DatasetView({ params }: { params: Params }) {
                           board={board}
                           tab={optionsTab}
                           onTab={setOptionsTab}
-                          onDraft={(next) => void draft(next).catch((failure: unknown) => setError(wordError(failure)))}
+                          onDraft={(next) =>
+                              void draft(next).catch((failure: unknown) => setError(say(wordError(failure))))
+                          }
                       />
                   ),
               }
@@ -702,7 +719,7 @@ function DatasetView({ params }: { params: Params }) {
             ? null
             : {
                   testID: 'dataset-view-conflict-sheet',
-                  title: 'Changed by someone else',
+                  title: say(datasets('view.changed-by-someone')),
                   tall: true,
                   body: (
                       <ViewConflictBody
@@ -714,7 +731,11 @@ function DatasetView({ params }: { params: Params }) {
                           onKeepMine={() => void saveView({ baseVersion: viewConflict.current.version })}
                           onTakeTheirs={() => void reset()}
                           onSaveAsNew={() =>
-                              setSaveAsNew({ name: copyName(view?.name ?? 'View'), shared: false, error: null })
+                              setSaveAsNew({
+                                  name: copyName(view?.name ?? say(datasets('view.title')), say),
+                                  shared: false,
+                                  error: null,
+                              })
                           }
                       />
                   ),
@@ -729,7 +750,7 @@ function DatasetView({ params }: { params: Params }) {
             ? null
             : {
                   testID: 'dataset-save-new-sheet',
-                  title: 'Save as new view',
+                  title: say(dataspaceViews('save-as.title')),
                   body: (
                       <SaveAsNewBody
                           name={saveAsNew.name}
@@ -799,7 +820,7 @@ function DatasetView({ params }: { params: Params }) {
             >
                 <StatusBanners />
                 {error !== null ? (
-                    <EmptyState headline="This view didn’t open" line={error} testID="dataset-view-error" />
+                    <EmptyState headline={say(datasets('view.didnt-open'))} line={error} testID="dataset-view-error" />
                 ) : read.unavailable !== null && list !== null ? (
                     <EmptyState
                         headline={say(unavailableCopy(read.unavailable, view?.layout ?? 'table').headline)}
@@ -826,7 +847,7 @@ function DatasetView({ params }: { params: Params }) {
                     </Text>
                 ) : opened === null || shownPage === null || list === null || view === null ? (
                     <Text variant="subheadline" tone="muted" className="py-8 text-center">
-                        Opening the view…
+                        {say(datasets('view.opening'))}
                     </Text>
                 ) : (
                     <>
@@ -857,21 +878,23 @@ function DatasetView({ params }: { params: Params }) {
                                 testID="dataset-view-draft"
                             >
                                 <Text variant="subheadline" className="min-w-0 flex-1">
-                                    {choices.save === 'everyone'
-                                        ? 'Changed for you. Save it for everyone, or reset.'
-                                        : choices.save === 'mine'
-                                          ? 'Changed for you. Save it, or reset.'
-                                          : 'Changed for you. Save it as a new view, or reset.'}
+                                    {say(
+                                        choices.save === 'everyone'
+                                            ? datasets('view.draft-everyone')
+                                            : choices.save === 'mine'
+                                              ? datasets('view.draft-mine')
+                                              : dataspaceViews('draft.own'),
+                                    )}
                                 </Text>
                                 <Button
-                                    label="Reset"
+                                    label={say(dataspaceViews('draft.reset'))}
                                     variant="ghost"
                                     onPress={() => void reset()}
                                     testID="dataset-view-reset"
                                 />
                                 <ActionMenu
                                     trigger="press"
-                                    label="Save"
+                                    label={say(dataspaceViews('draft.save'))}
                                     testID="dataset-view-save"
                                     disabled={saving}
                                     request={{
@@ -881,20 +904,27 @@ function DatasetView({ params }: { params: Params }) {
                                                 : [
                                                       {
                                                           name: 'save',
-                                                          label:
-                                                              choices.save === 'everyone'
-                                                                  ? 'Save for everyone'
-                                                                  : 'Save',
+                                                          label: say(
+                                                              dataspaceViews(
+                                                                  choices.save === 'everyone'
+                                                                      ? 'draft.save-shared'
+                                                                      : 'draft.save',
+                                                              ),
+                                                          ),
                                                           icon: 'checkmark.circle',
                                                       },
                                                   ]),
-                                            { name: 'new', label: 'Save as new view', icon: 'plus.square.on.square' },
+                                            {
+                                                name: 'new',
+                                                label: say(dataspaceViews('save-as-new')),
+                                                icon: 'plus.square.on.square',
+                                            },
                                         ],
                                         onAction: (name) =>
                                             name === 'save'
                                                 ? void saveView()
                                                 : setSaveAsNew({
-                                                      name: copyName(view.name),
+                                                      name: copyName(view.name, say),
                                                       shared: false,
                                                       error: null,
                                                   }),
@@ -902,7 +932,7 @@ function DatasetView({ params }: { params: Params }) {
                                 >
                                     <View className="min-h-11 flex-row items-center rounded-full bg-primary px-4">
                                         <Text tone="on-primary" weight="semibold">
-                                            {saving ? 'Saving…' : 'Save'}
+                                            {say(saving ? datasets('view.saving') : dataspaceViews('draft.save'))}
                                         </Text>
                                     </View>
                                 </ActionMenu>
@@ -911,7 +941,7 @@ function DatasetView({ params }: { params: Params }) {
                         {opened.layout === 'table' ? (
                             <View className="flex-row justify-end">
                                 <Button
-                                    label={asList ? 'Show as table' : 'Show as list'}
+                                    label={say(datasets(asList ? 'view.as-table' : 'view.as-list'))}
                                     icon={asList ? 'table' : 'list'}
                                     variant="ghost"
                                     onPress={() => setAsList(!asList)}
@@ -968,30 +998,41 @@ function DatasetView({ params }: { params: Params }) {
 }
 
 /** Export CSV (CB-451): the view's file to the share sheet, or why not in the system's alert. */
-async function exportAndShare(source: ViewSource, ref: TableRef, viewId: string, name: string): Promise<void> {
+async function exportAndShare(
+    source: ViewSource,
+    ref: TableRef,
+    viewId: string,
+    name: string,
+    say: Say,
+): Promise<void> {
     try {
         const result = await source.exportCsv(ref, viewId, { name });
         if (result.outcome === 'csv') {
             if ((await shareCsv(result.name, result.text, name)) === 'unavailable') {
-                Alert.alert('Can’t share here', 'This phone has no app to share the file with.');
+                Alert.alert(say(datasets('export.cant-share')), say(datasets('export.no-app')));
             }
         } else if (result.outcome === 'too-large') {
-            Alert.alert('Too many rows to export', refusalCopy({ code: result.tooLarge.code, body: result.tooLarge }));
+            Alert.alert(
+                say(datasets('export.too-many')),
+                say(refusalCopy({ code: result.tooLarge.code, body: result.tooLarge })),
+            );
         } else {
-            Alert.alert('Not exported', refusalCopy(result));
+            Alert.alert(say(datasets('export.not-exported')), say(refusalCopy(result)));
         }
     } catch (failure) {
         console.warn('[datasets] the export was not shared', failure);
-        Alert.alert('Not exported', 'The file couldn’t be written on this phone. Try again.');
+        Alert.alert(say(datasets('export.not-exported')), say(datasets('export.not-written')));
     }
 }
 
-function wordError(error: unknown): string {
+function wordError(error: unknown): Words {
     return error instanceof ViewSourceError ? readErrorCopy(error) : readErrorCopy(null);
 }
 
+const sayOrNull = (say: Say, line: Words | null) => (line === null ? null : say(line));
+
 /** Why the view shows nothing, when nothing is stored either. */
-function readError(read: ViewReadState): string | null {
+function readError(read: ViewReadState): Words | null {
     return read.opening || read.error === null ? null : readErrorCopy(read.error);
 }
 
@@ -1183,14 +1224,16 @@ function PageFooter(props: {
     onMore: () => void;
 }) {
     const { more } = props;
+    const say = useSay();
     return (
         <View className="items-center gap-2" testID="dataset-view-footer">
             <Text variant="footnote" tone="muted" className="text-center" testID="dataset-view-count">
-                {footerLine(props.rows, props.truncated, more, props.total)}
+                {say(footerLine(props.rows, props.truncated, more, props.total))}
             </Text>
             {more === 'more' || more === 'failed' ? (
                 <Button
-                    label={more === 'failed' ? 'Try again' : 'Load more rows'}
+                    label={say(datasets(more === 'failed' ? 'board.try-again' : 'view.load-more'))}
+
                     variant="ghost"
                     onPress={props.onMore}
                     testID="dataset-view-more"

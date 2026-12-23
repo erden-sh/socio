@@ -34,7 +34,7 @@
     "actions.ok": "Button of the alert that says why a prompt didn't save; it opens the prompt again. It also closes a notice in the page editor.",
     "prompt.too-long": "Shown in a one-field prompt when the text is too long; {{max}} is the most characters it may have.",
     "actions.not-now": "Button that puts something off for now: the banner saying a newer version of the app is ready, and the question that asks to turn on notifications (asked again in 30 days).",
-    "actions.done": "Button that closes a sheet or a list once you are through with it: a request's details, the list of socios or people to add to a new room. Also closes the people list of a dataset row's person field.",
+    "actions.done": "Button that closes a sheet or a list once you are through with it: a request's details, the list of socios or people to add to a new room. Also closes the people list of a dataset row's person field. And the options list of a dataset row's select field.",
     "more.account": "Heading of the More tab's first section, and its one row: opens your account (who you are, the things waiting to be sent, Sign out).",
     "more.account-unsent": "What a screen reader says for the Account row in the More tab when things you wrote offline haven't been sent yet; {{count}} is how many.",
     "more.workspace": "Heading of the More tab's list of the workspace's features (Approvals, Schedules, Memories, Media, Settings…).",

@@ -75,7 +75,7 @@ Name a dataset by the `id` that `list_data_sources` answers (`source` in `descri
 
 **`list_views`** takes `source` and `table`. It answers `{ table: { name, title }, views: [{ id, name, layout, visibility, version, draftUpdatedAt? }] }`. `visibility` is `personal` or `dataset` (shared). `draftUpdatedAt` is present when the person has a draft of that view. The built-in view has the id `default`.
 
-**`create_view`** takes `source`, `table` and `definition`. It answers `{ view: { id, name, visibility: "personal", version: 1 }, note }`. A view you make is always personal.
+**`create_view`** takes `source`, `table` and `definition`. It answers `{ view: { id, name, visibility: "personal", version: 1 }, note }`. A view you make is always personal, and the person sees it marked as made by a connected agent.
 
 **`update_view`** takes `source`, `table`, `view`, `baseVersion` (the view's `version` from `list_views`), `definition`, and optionally `draftUpdatedAt`. What happens depends on the view:
 
@@ -115,7 +115,7 @@ A query spec is JSON, never SQL. Field names must name real columns, and values 
 | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `source`   | `{ dataset, table }`. In a dashboard definition, the name of one of its `sources` instead.                                                                                                                                                                                                                                                                                                                  |
 | `filter`   | A condition `{ field, op, value? }`, or a group `{ all: [...] }` or `{ any: [...] }`. One level of groups inside the outer one.                                                                                                                                                                                                                                                                             |
-| `groupBy`  | Up to 3: `{ field, bucket? }` (a date `bucket`: `day`, `week`, `month`, `quarter`, `year`; or `{ step }` for numbers), or `{ segment }`.                                                                                                                                                                                                                                                                    |
+| `groupBy`  | Up to 3: `{ field, bucket? }` (a date `bucket`: `day`, `week`, `month`, `quarter`, `year`; or `{ step }` for numbers), `{ field, each: true }` (a `json` field of arrays, by element; see below), or `{ segment }`.                                                                                                                                                                                         |
 | `measures` | Up to 20. A base measure `{ name, op, field?, where? }` with `op` one of `count`, `count_distinct`, `sum`, `avg`, `min`, `max` (`field` is optional for `count`: without it rows are counted, with it the rows where the field is not empty); a derived one `{ name, expr }` with `add`, `sub`, `mul`, `div` over measure names and numbers; or a running total `{ name, running: { of, order?, from? } }`. |
 | `time`     | `{ field, bucket? }`: the date the query sums by. `field` may be `{ coalesce: [a, b] }`, the first non-empty of up to 4.                                                                                                                                                                                                                                                                                    |
 | `window`   | The dates shown: `ytd`, `previous_year`, `trailing_12_months`, `this_month`, `previous_month`, `{ last_n: { count, unit } }` or `{ between: [from, to] }`. Needs `time`.                                                                                                                                                                                                                                    |
@@ -125,6 +125,8 @@ A query spec is JSON, never SQL. Field names must name real columns, and values 
 | `totals`   | `true` for a total row computed by the database. There is no `limit`: sort a measure `desc` for a top list.                                                                                                                                                                                                                                                                                                 |
 | `timeZone` | An IANA zone. Dashboards use the workspace's unless the definition sets one.                                                                                                                                                                                                                                                                                                                                |
 | `fill`     | Fill empty time buckets (the default for a time bucket).                                                                                                                                                                                                                                                                                                                                                    |
+
+**Grouping by the elements of an array.** A `json` field can't be grouped on as a whole, but when it holds arrays (`["sports", "outdoor"]`), `{ "field": "categories", "each": true }` groups by element: each row counts once under each distinct element its array holds, so the groups' counts can add up to more than the rows, while `totals` count each row once. The elements are texts and whole numbers up to 9,007,199,254,740,991 (2^53 − 1) in magnitude, written as digits (`7`, `7.0` and `"7"` are one group). Numbers are read as doubles, so larger numbers, decimals, `true`, `false` and `null` are not grouped; a text such as `"9007199254740993"` is. A row with no element (null, `[]`, only decimals, or a value that isn't an array of plain values, such as an object or nested arrays) is in the empty group, like other empty values. Measures stay per row: `count` is the rows holding the element, `sum` and `avg` are over those rows. It needs an aggregate (measures, a time bucket, or comparison windows), and a spec groups by the elements of one field at most. Filters on the field keep their meaning. `describe_source` shows the field's kind (`json`) but not whether it holds arrays: try it with `preview_query`.
 
 Names (of measures, segments and parameters) use letters, digits and `_`, start with a letter or `_`, and are at most 63 characters. A spec holds at most 500 conditions and 5,000 values in all; a list value at most 100 items; a text value at most 1,000 characters.
 
@@ -492,6 +494,21 @@ What each part does:
 - A table groups by `groupBy`; its `label.column` is that grouping and each of its `columns[].column` is a measure. A spec has no `limit`: sort the measure `desc` and the biggest rows come first.
 
 Check it with `validate_dashboard` or `preview_dashboard`, then `create_dashboard`. If a problem lists a path, fix that path first: for example `$.layout` means the layout is missing, `$.blocks.per_month.query` that a block with a query has none, and `$.blocks.top_categories.query.measures[0]` that a measure isn't an object with `name` and `op` (or `expr`).
+
+### Count rows per element of an array
+
+A `listings` table has a `categories` field of kind `json` holding arrays such as `["sports", "outdoor"]`. To count listings per category, top first:
+
+```json
+{
+    "source": { "dataset": "ds_example", "table": "listings" },
+    "groupBy": [{ "field": "categories", "each": true }],
+    "measures": [{ "name": "listings", "op": "count" }],
+    "sort": [{ "field": "listings", "dir": "desc" }]
+}
+```
+
+A listing in two categories counts in both. The listings with no category are one row with an empty `categories`. Put this spec in a table block for a dashboard. Don't copy the counts into another dataset: a copy goes stale.
 
 ### Change it with a patch
 

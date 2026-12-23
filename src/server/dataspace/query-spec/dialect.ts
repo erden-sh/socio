@@ -51,6 +51,17 @@ export interface Dialect {
     /** A list cell against the bound values `wanted`, distinct. */
     hasItems(op: ListOp, c: string, type: string, wanted: string[]): string;
 
+    /**
+     * A grouping by element (`each`): the rows of `from`, once per distinct
+     * element of the JSON array in column `c` (a text or number, as text,
+     * spelled as `hasItems` reads it) in column `alias`, and once with a
+     * null `alias` when the row has none: null, `[]`, an array holding an
+     * object or an array, anything that isn't a JSON array.
+     */
+    eachElement(from: string, c: string, type: string, alias: string): string;
+    /** The rows `eachElement` puts under the bound element `p`, or under none for `null`. */
+    holdsElement(c: string, type: string, p: string | null): string;
+
     /** The calendar day of an instant (ms, the zone's offset already added). */
     localDay(ms: string): string;
     /** A day's bucket start (`bucketStart`); weeks start on Monday. */

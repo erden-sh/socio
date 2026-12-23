@@ -8,6 +8,8 @@ import { useInlinedOrOnDemand } from '../../i18n/on-demand';
 import { LocalTime } from '../../lib/local-time';
 import { DotPanel, DotPanelItem, DotPanelAction, useDotPanelData } from '../../shell/DotPanel';
 
+import { useApprovalText } from './request-words';
+
 /** How long ago, short: "Just now", "5m ago", "3h ago", then the date. */
 function useAgo() {
     const { t } = useTranslation(['approvals.card']);
@@ -27,10 +29,13 @@ function useAgo() {
  * A Dot's home page, Now (CB-89): what it asked the signed-in person and
  * is waiting for their decision. Only theirs (`/api/approvals` is). Its
  * words load on demand (approvals.card), with its data: nothing until both.
+ * What a request says (approvals.requests) loads on its own, its stored
+ * text shown until then, so it never holds the panel back.
  */
 export function DotApprovals({ dot }: { dot: Dot }) {
     const { data, failed } = useDotPanelData<ApprovalsState>('/approvals', 'approvals');
     const worded = useInlinedOrOnDemand(['approvals.card']);
+    const requestText = useApprovalText();
     const { t } = useTranslation(['approvals.card']);
     const ago = useAgo();
     const pending = data?.pending.filter((item) => item.dotId === dot.id) ?? [];
@@ -54,7 +59,7 @@ export function DotApprovals({ dot }: { dot: Dot }) {
                     key={item.id}
                     to={`/approvals/${encodeURIComponent(item.id)}`}
                     icon={<ShieldCheck />}
-                    title={item.summary}
+                    title={requestText(item).summary}
                     meta={<LocalTime value={item.createdAt} format={ago} />}
                 />
             ))}

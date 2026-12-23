@@ -7,6 +7,7 @@ import { useState, type PointerEvent } from 'react';
 
 import { eventsOnDay } from './calendar-model';
 import { EventChip } from './EventChip';
+import { usePluginUiText } from './text';
 import type { BadgeVariant, CalendarEvent, CalendarTime } from './types';
 
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -115,6 +116,7 @@ function MoreEvents({
     time: CalendarTime;
     onOpen: (item: CalendarEvent) => void;
 }) {
+    const t = usePluginUiText();
     const [open, setOpen] = useState(false);
     return (
         <Popover open={open} onOpenChange={setOpen}>
@@ -125,7 +127,7 @@ function MoreEvents({
                     onClick={(event) => event.stopPropagation()}
                     onPointerDown={(event) => event.stopPropagation()}
                 >
-                    {events.length} more
+                    {t('month.more', { count: events.length })}
                 </button>
             </PopoverTrigger>
             <PopoverContent align="start" className="grid w-64 gap-1" onClick={(event) => event.stopPropagation()}>

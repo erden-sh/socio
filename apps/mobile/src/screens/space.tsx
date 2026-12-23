@@ -68,7 +68,7 @@ import {
     toggleExpanded,
     type TreeRow,
 } from '../shell/space-library';
-import type { SpaceTab } from '../shell/space-sections';
+import { type SpaceTab, tabSection } from '../shell/space-sections';
 import { isFolder } from '../sync/page-manage';
 import { isLocalPage } from '../sync/page-save';
 import { createServerSearch } from '../sync/server-search';
@@ -101,7 +101,9 @@ import { KeepOfflineToggle } from './keep-offline-toggle';
 import { MODULE_ICONS } from './module-icons';
 import { usePageManage, usePageWrites } from './page-menus';
 import { ListRow, PageIntro, Section, StatusBanners, useRememberScreen } from './shell-parts';
+import { useSpaceAdmin } from './space-admin-flow';
 import { MemoryTab, RadarTab, SpaceTabs } from './space-sections';
+import { SettingsTab } from './space-settings';
 
 // A Space's library, read-only:
 // the `Space` route at `/spaces/:spaceId`, pushed from the Spaces, Search and
@@ -115,8 +117,11 @@ import { MemoryTab, RadarTab, SpaceTabs } from './space-sections';
 // offline. A page opens in the reader. A Space the
 // person lost (deleted, or access removed) says so, with no toggle, no pull and
 // no poll, and isn't kept as the last screen. Under its heading are the web's
-// tabs, Pages, Memory and Radar (screens/space-sections.tsx): the
-// `SpaceMemory` and `SpaceRadar` routes, at the web's paths, open it on theirs.
+// tabs, Pages, Memory, Radar (screens/space-sections.tsx) and Settings
+// (screens/space-settings.tsx): the `SpaceMemory`, `SpaceRadar` and
+// `SpaceSettings` routes, at the web's paths, open it on theirs. Its editors'
+// actions (a proposal's Approve and Reject, the Settings tab's) are the
+// screen's `useSpaceAdmin` (space-admin-flow.tsx), online only.
 // Its heading is the web's: the Space's name as the big title beside the
 // Spaces-tone folder tile ("module tones stay on page headers"), so the
 // header says "Spaces". On Pages, "Search pages" filters the pages the phone
@@ -141,6 +146,11 @@ export function SpaceScreen({ route }: StaticScreenProps<{ spaceId: string }>) {
 /** `/spaces/:spaceId/memory`: the Space on its Memory tab. */
 export function SpaceMemoryScreen({ route }: StaticScreenProps<{ spaceId: string }>) {
     return useHasWorkspaceScope() ? <Space spaceId={route.params.spaceId} tab="memory" /> : null;
+}
+
+/** `/spaces/:spaceId/settings`: the Space on its Settings tab. */
+export function SpaceSettingsScreen({ route }: StaticScreenProps<{ spaceId: string }>) {
+    return useHasWorkspaceScope() ? <Space spaceId={route.params.spaceId} tab="settings" /> : null;
 }
 
 /** `/spaces/:spaceId/radar`: the Space on its Radar tab. */
@@ -198,6 +208,7 @@ function Library(props: { spaceId: string; spaces: readonly Space[]; initialTab:
     const barField = useRef<SearchBarCommands>(null);
     const fieldRef = useRef<TextInputInstance>(null);
     const search = usePageSearch(spaceId, query);
+    const admin = useSpaceAdmin(spaceId);
     const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
     const heading = spaceHeading(spaces, spaceId);
     // CB-469: with the web's flag, the Space's datasets among its pages (`/items`), Move for its editors.
@@ -255,7 +266,7 @@ function Library(props: { spaceId: string; spaces: readonly Space[]; initialTab:
     const refreshControl = usePullToRefresh(() =>
         tab === 'pages'
             ? Promise.all([space.pull(), datasets ? itemList.pull() : null])
-            : spaceSection(store.sections, spaceId, tab).refresh(),
+            : spaceSection(store.sections, spaceId, tabSection(tab)).refresh(),
     );
     useNativeBar({
         title: heading?.name ?? say(TABS.Spaces.label),
@@ -320,7 +331,9 @@ function Library(props: { spaceId: string; spaces: readonly Space[]; initialTab:
                 />
                 <SpaceTabs tab={tab} onTab={setTab} />
                 {tab === 'memory' ? (
-                    <MemoryTab spaceId={spaceId} isPrivate={heading?.private === true} />
+                    <MemoryTab spaceId={spaceId} isPrivate={heading?.private === true} admin={admin} />
+                ) : tab === 'settings' ? (
+                    <SettingsTab spaceId={spaceId} name={heading?.name ?? ''} admin={admin} />
                 ) : tab === 'radar' ? (
                     <RadarTab spaceId={spaceId} onOpen={open} folders={folders} />
                 ) : recent.length === 0 && datasetRows.length === 0 && query === '' ? (

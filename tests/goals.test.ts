@@ -1,10 +1,12 @@
 import { afterEach, expect, it, vi } from 'vitest';
 
 import type { DotTurn } from '@socio/foundation/turns/turn';
+import { approvalText } from '@socio/shared/approval-words';
 import { approvalCardId } from '@socio/shared/approvals';
 import type { GoalView } from '@socio/shared/schedule-types';
 
 import { DEFAULT_MOCK_USERS } from '../src/server/auth/config.js';
+import { serverText } from '../src/server/composition/i18n.js';
 import { scheduleDetailView } from '../src/server/schedules/detail.js';
 import { turnGoal } from '../src/server/schedules/goal-tools.js';
 import { goalPrompt } from '../src/server/schedules/goals.js';
@@ -78,6 +80,28 @@ it('asks the person before a goal starts, and sets nothing until then', async ()
     expect(approvalCardId(result)).toBe(result.id);
     expect(await f.platform.goals.list('alice')).toEqual([]);
     expect(await f.platform.schedules.list('alice')).toEqual([]);
+});
+
+it('keeps a goal request’s words beside its English, which en-US gives back byte for byte', async () => {
+    const f = await fixture();
+    const english = serverText(() => null).tFor('alice', 'plain');
+    const asked = [
+        await f.tool('goal_set')(f.goalInput),
+        // No details, and a cadence not in its normalized form: shown as written.
+        await f.tool('goal_set')({ title: 'A<b & *c_d*', cadence: 'Every day at 9am' }),
+    ];
+    for (const pending of asked) {
+        const view = await f.platform.approvals.get(String(pending.id), 'alice');
+        expect(view.words?.code).toBe('goal.set');
+        expect(pending).toMatchObject({ approval: { summary: view.summary } });
+        expect(approvalText(view, english, 'en-US')).toEqual({ summary: view.summary, details: view.details });
+    }
+    const [withDetail, bare] = await Promise.all(
+        asked.map((item) => f.platform.approvals.get(String(item.id), 'alice')),
+    );
+    expect(withDetail!.words).toMatchObject({ values: { cadencePhrase: { kind: 'days', every: 1 } } });
+    expect(bare!.summary).toBe('Work toward “A<b & *c_d*”, Every day at 9am');
+    expect(bare!.words).toMatchObject({ values: { detail: null, cadencePhrase: null } });
 });
 
 it('returns the goal already waiting for approval, not a second request', async () => {

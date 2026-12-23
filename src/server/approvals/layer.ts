@@ -29,7 +29,7 @@ import { Approvals, ApprovalsConfig, ApprovalsViews, ApprovalsWorkspace, Continu
 import { approvalNotices } from './notices.js';
 import type { ApprovalService } from './service.js';
 import { workspaceApprovals } from './services.js';
-import type { ApprovalLinks, ContinuationSources } from './sources.js';
+import type { ApprovalLinks, ApprovalNoticeSources, ContinuationSources } from './sources.js';
 import { approvalsViews } from './views.js';
 
 /**
@@ -102,7 +102,7 @@ export const ApprovalsLive = (db: DatabaseSync) =>
  * The Telegram notices of waiting requests (`approvalNotices`): a listener
  * on the approvals, registered when the layer is built.
  */
-export const ApprovalNoticesLive = (late: Pick<ApprovalsLate, 'telegram'>) =>
+export const ApprovalNoticesLive = (late: Pick<ApprovalsLate, 'telegram'> & Pick<ApprovalNoticeSources, 'text'>) =>
     Layer.effectDiscard(
         Effect.gen(function* () {
             approvalNotices({
@@ -110,6 +110,7 @@ export const ApprovalNoticesLive = (late: Pick<ApprovalsLate, 'telegram'>) =>
                 links: yield* ApprovalsLinks,
                 config: yield* ApprovalsConfig,
                 telegram: late.telegram,
+                ...(late.text ? { text: late.text } : {}),
             });
         }),
     );

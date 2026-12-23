@@ -64,8 +64,9 @@ const own = (ns: string) => /^(?:issues|approvals)(?:\.|$)/.test(ns);
 // and the report dialog (issues.report).
 const ON_DEMAND = ['issues.report', 'issues.slots'];
 // What the issues and approvals routes inline and other pages load on demand
-// (a chat's issue cards and approval cards, a socio's home page).
-const ELSEWHERE = ['approvals.card', 'issues.form', 'issues.terms'];
+// (a chat's issue cards and approval cards, a socio's home page), and what a
+// request says and its cadence, which a request's page inlines and the Approvals page loads.
+const ELSEWHERE = ['approvals.card', 'approvals.requests', 'issues.form', 'issues.terms', 'schedules.cadence'];
 // What this server serves on demand, per test: only ON_DEMAND unless a test
 // reads other pages, so a namespace a route should inline but doesn't stays
 // missing, and its keys show.
@@ -237,6 +238,22 @@ const approval = (id: string, fields: Partial<ApprovalView> = {}): ApprovalView 
     ...fields,
 });
 const pending = approval('ap1');
+/** A goal's request with its words; its stored English is what an older client shows. */
+const NAME = 'A<b & *c_d*';
+const worded = approval('ap4', {
+    capability: 'goal.set',
+    summary: `Work toward “${NAME}”, every day at 09:00`,
+    details: ['Iota', 'It runs in a conversation of its own, as you, until it is done.'],
+    words: {
+        code: 'goal.set',
+        values: {
+            title: NAME,
+            cadence: 'every day at 09:00',
+            cadencePhrase: { kind: 'days', every: 1, at: { hour: 9, minute: 0 } },
+            detail: 'Iota',
+        },
+    },
+});
 // A socio's request for app access: its card body's words are `settings.shared`.
 const access = approval('ap3', {
     card: {
@@ -331,6 +348,8 @@ const respond = (path: string): [number, unknown] => {
             return [200, approvals];
         case '/api/approvals/ap1':
             return [200, pending];
+        case '/api/approvals/ap4':
+            return [200, worded];
         case '/api/dot-requests/notices':
             return [200, { notices: [] }];
         default:
@@ -517,6 +536,33 @@ it.each(['/approvals', '/approvals/ap1'])('renders %s in en-XA with only its nam
     $('[data-slot="approval-card"]');
     expect(untranslated(readable($('[data-slot="app-body"]')))).toEqual([]);
 });
+
+it.each(['/approvals/ap4', '/approvals'])(
+    'says a request on %s in en-XA from its words, its title as the socio wrote it',
+    async (path) => {
+        served = [...ON_DEMAND, ...ELSEWHERE];
+        approvals.pending.push(worded);
+        try {
+            await open(path);
+            await settle(12);
+            const card = [...document.querySelectorAll('[data-slot="approval-card"]')].find((item) =>
+                item.textContent?.includes(NAME),
+            );
+            expect(card, 'the goal’s card').toBeDefined();
+            expect(card!.textContent).not.toContain('Work toward');
+            // The cadence too, from its phrase.
+            expect(card!.textContent).not.toContain('every day');
+            // Plain text in the page: React escapes it once, nothing else does.
+            expect(card!.innerHTML).toContain('A&lt;b &amp; *c_d*');
+            expect(untranslated(readable(card!))).toEqual([]);
+            if (path === '/approvals') {
+                expect(fetched).toEqual(expect.arrayContaining(['approvals.requests', 'schedules.cadence']));
+            }
+        } finally {
+            approvals.pending.pop();
+        }
+    },
+);
 
 it.each(['/approvals', '/issues'])(
     'titles %s by its module in en-XA, in the breadcrumb and the tab (modules, the root’s)',

@@ -20,12 +20,17 @@ export async function loader({ context }: LoaderFunctionArgs) {
  * What the page loads on demand that the route doesn't inline: the live
  * chat's namespaces (chat.composer, chat.model), the reactions' report
  * outcomes (chat.report), the approval cards' and bar's words
- * (approvals.card, settings.shared), and a room's or team chat's words (rooms), as the
+ * (approvals.card, settings.shared) and what a request says (approvals.requests, schedules.cadence), and a room's or team chat's words (rooms), as the
  * route can't tell which the thread is before the workspace says.
  */
-const ON_DEMAND = [...CHAT_NAMESPACES, 'chat.report', ...APPROVAL_CARD_NAMESPACES, 'rooms'].filter(
-    (ns) => !ROUTE_NAMESPACES['chat:thread']!.includes(ns),
-);
+const ON_DEMAND = [
+    ...CHAT_NAMESPACES,
+    'chat.report',
+    ...APPROVAL_CARD_NAMESPACES,
+    'approvals.requests',
+    'schedules.cadence',
+    'rooms',
+].filter((ns) => !ROUTE_NAMESPACES['chat:thread']!.includes(ns));
 
 /** The error messages the chat words a failed request with: sending, its menus, skills, reactions and queued messages. */
 const CHAT_ERRORS = ['turns', 'workspace', 'context', 'skills', 'common'] as const;
