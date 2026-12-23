@@ -32,10 +32,12 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 ### Changed
 
 - **Dataset preparation is logged:** the one-time row-stamp preparation of an existing dataset now writes `Data space:` lines to the server log (start, progress at most once a minute, finish, or why it stopped), by dataset id only (CB-451)
+- **Socios read analytical tables through query specs.** A socio now sees a plugin's analytical tables (its append-only history) in `describe_source` and reads their rows with `preview_query` and its dashboards, in the datasets granted to it that its person may read, under the same per-query limits as people; its SQL (`data_query`) points to `preview_query` for them, and the DuckDB SQL route stays closed to socios. On those tables a socio lists views and reads or writes their definitions, but no one reads rows through a view over an analytical table yet (CB-652)
 
 ### Fixed
 
 - A chart's axis no longer shows the same label on two ticks: neighbors that would read alike get more digits (CB-452)
+- **Dataset views:** a view a connected agent or a socio made is marked as theirs on its tab and over its rows, and the view routes answer `createdVia` (the same type as a dashboard's `updatedVia`) for it; older clients ignore the new field (CB-451)
 
 ## v0.71.0 (2026-12-23)
 
@@ -70,7 +72,6 @@ This release fixes data views and dashboards: charts at extreme values, the new 
 
 - **Plugin authors:** declare a `datetime` field on a `TEXT` column only in plugin versions meant for sites on this release or later: an older Socio refuses that manifest at install (CB-646)
 - **Three migrations, add only:** `notification_in_app` (notifications 4) and `issue_watch_outbox` (issues 18) each get a nullable `words` column, so a notice is written in its reader's language, and a new `computer_start_failures` table (computers 3) counts a computer's failed starts (CB-644). An older build during a deploy (or after a rollback) ignores them. One new setting, `COMPUTER_START_FAILURES_ALERT` (Settings → General → Computers), sets how many failed starts in a row tell the admins.
-- **Dataset views:** a view a connected agent or a socio made is marked as theirs on its tab and over its rows, and the view routes answer `createdVia` (the same type as a dashboard's `updatedVia`) for it; older clients ignore the new field (CB-451)
 
 ## v0.70.0 (2026-12-22)
 
