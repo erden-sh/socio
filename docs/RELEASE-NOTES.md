@@ -29,7 +29,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
-### Summary
+## v0.73.0 (2026-12-23)
 
 Ask a socio now sits beside the page you are working on, and keyboard users get a Skip to content link and their place back after Search. Admins can also set a plugin's own secrets from the server's shell.
 
