@@ -28,6 +28,7 @@ import { useInAppNotices } from './in-app-notices';
 import { useNoticeToasts } from './notice-toasts';
 import type { Notices } from './poll-notice';
 import { routeDot, ShellContext, usePageModuleId, useRouteParams, type RouteHandle, type Shell } from './shell-context';
+import { SideDock } from './side-dock';
 import { SkipToContent, WORKSPACE_CONTENT_ID } from './SkipToContent';
 import { useUiHints } from './ui-hints';
 
@@ -78,6 +79,8 @@ export function AppShell(props: AppShellProps) {
     const [dialog, setDialog] = useState<EntityDialog>();
     const [pane, setPane] = useState(false);
     const [palette, setPalette] = useState(false);
+    // Where a side panel docks beside the view (Ask a socio, CB-584).
+    const [dock, setDock] = useState<HTMLElement | null>(null);
     usePaletteShortcut(() => setPalette((open) => !open));
     useNoticeToasts(props.notices, setNotices);
     // Dots' notifications while the person is in the brain (CB-114).
@@ -208,87 +211,93 @@ export function AppShell(props: AppShellProps) {
     const paneDot = (params.spaceId && inUse.find((item) => item.spaceIds.includes(params.spaceId!))?.id) || dot.id;
     return (
         <ShellContext.Provider value={shell}>
-            {/* The saved state: from the page request while hydrating (the
+            <SideDock.Provider value={dock}>
+                {/* The saved state: from the page request while hydrating (the
           server rendered with it), from the cookie itself after. */}
-            {/* As tall as what is visible, above an iPhone's keyboard too
+                {/* As tall as what is visible, above an iPhone's keyboard too
           (CB-102); 100dvh until the browser has measured it. */}
-            <SidebarProvider
-                defaultOpen={hydrated ? readSidebarOpen() : hints.sidebarOpen}
-                className="min-h-(--app-height,100dvh)"
-            >
-                {/* The first focus stop, before the sidebar (CB-483). */}
-                <SkipToContent />
-                <AppSidebar
-                    context={{ admin, workspace, state, configured, homeDot, t: moduleT }}
-                    activeDotId={handle?.chat ? dot.id : undefined}
-                    onNewChat={() => void newConversation(dot)}
-                    onEditDot={(item) => setDialog({ type: 'dot', dot: item, spaceId: item.spaceId })}
-                    onCreateDot={() => setDialog({ type: 'dot', spaceId: workspace.spaces[0].id })}
-                    onCreateSpace={() => setDialog({ type: 'space' })}
-                    onDialog={openNavDialog}
-                    onSearch={() => setPalette(true)}
-                    onSwitchUser={props.onSwitchUser}
-                    moduleId={moduleId}
-                />
-                {/* Edge to edge when the keyboard leaves little room (CB-155). */}
-                <SidebarInset className="h-(--app-height,100dvh) min-w-0 overflow-hidden keyboard-tight:m-0! md:h-[calc(var(--app-height,100dvh)-1rem)] keyboard-tight:md:h-(--app-height)">
-                    <AppHeader dot={dot} />
-                    {/* The inset's body: the view is its one scroll area, and views
+                <SidebarProvider
+                    defaultOpen={hydrated ? readSidebarOpen() : hints.sidebarOpen}
+                    className="min-h-(--app-height,100dvh)"
+                >
+                    {/* The first focus stop, before the sidebar (CB-483). */}
+                    <SkipToContent />
+                    <AppSidebar
+                        context={{ admin, workspace, state, configured, homeDot, t: moduleT }}
+                        activeDotId={handle?.chat ? dot.id : undefined}
+                        onNewChat={() => void newConversation(dot)}
+                        onEditDot={(item) => setDialog({ type: 'dot', dot: item, spaceId: item.spaceId })}
+                        onCreateDot={() => setDialog({ type: 'dot', spaceId: workspace.spaces[0].id })}
+                        onCreateSpace={() => setDialog({ type: 'space' })}
+                        onDialog={openNavDialog}
+                        onSearch={() => setPalette(true)}
+                        onSwitchUser={props.onSwitchUser}
+                        moduleId={moduleId}
+                    />
+                    {/* Edge to edge when the keyboard leaves little room (CB-155). */}
+                    <SidebarInset className="h-(--app-height,100dvh) min-w-0 overflow-hidden keyboard-tight:m-0! md:h-[calc(var(--app-height,100dvh)-1rem)] keyboard-tight:md:h-(--app-height)">
+                        <AppHeader dot={dot} />
+                        {/* The inset's body: the view is its one scroll area, and views
               that own their height (chat, page editor) fill it. In
               .legacy-view plain elements get their browser defaults back
               (styles/legacy-reset.css); side panels and dialogs sit over
               it. The children don't shrink, and a page frame is full
               width, unless they say otherwise (zero specificity). */}
-                    <div data-slot="app-body" data-tour="workspace-view" className="relative flex min-h-0 flex-1">
-                        {/* The skip link's target: focusable from script only
-              (views carry their own <main>, so this stays a div). */}
-                        <div
-                            id={WORKSPACE_CONTENT_ID}
-                            tabIndex={-1}
-                            className="legacy-view flex min-h-0 flex-1 flex-col overflow-y-auto bg-background outline-none [scrollbar-width:thin] [:where(&>*)]:shrink-0 [:where(&>.main-content)]:w-full"
-                            data-view-canvas
-                        >
-                            <GetTheAppBanner />
-                            {state.settings.paused && (
-                                <div className="border-b border-b-paused-banner-border bg-paused-banner px-10 py-3 text-[11px] text-paused-banner-foreground max-[700px]:px-5.5 max-[700px]:text-[10px]">
-                                    {t('shell:paused-banner')}
-                                </div>
-                            )}
-                            <Outlet />
+                        <div data-slot="app-body" data-tour="workspace-view" className="relative flex min-h-0 flex-1">
+                            {/* The skip link's target: focusable from script only
+              (views carry their own <main>, so this stays a div). The
+              page's area, never the side dock beside it. */}
+                            <div
+                                id={WORKSPACE_CONTENT_ID}
+                                tabIndex={-1}
+                                className="legacy-view flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto bg-background outline-none [scrollbar-width:thin] [:where(&>*)]:shrink-0 [:where(&>.main-content)]:w-full"
+                                data-view-canvas
+                            >
+                                <GetTheAppBanner />
+                                {state.settings.paused && (
+                                    <div className="border-b border-b-paused-banner-border bg-paused-banner px-10 py-3 text-[11px] text-paused-banner-foreground max-[700px]:px-5.5 max-[700px]:text-[10px]">
+                                        {t('shell:paused-banner')}
+                                    </div>
+                                )}
+                                <Outlet />
+                            </div>
+                            {/* A docked side panel (Ask a socio): beside the view, which
+              narrows for it; empty, it takes no room. */}
+                            <div ref={setDock} data-slot="side-dock" className="flex min-h-0 shrink-0 empty:hidden" />
+                            <div className="legacy-view contents">
+                                {pane && !handle?.chat && (
+                                    // The computer pane over the view, below the header.
+                                    <div className="absolute inset-y-0 right-0 z-15 w-[min(660px,100vw)] overflow-auto bg-[#fdfcfb] [box-shadow:-8px_0_28px_#20263418] *:min-h-full dark:bg-[#20201f]">
+                                        <ClientOnly>
+                                            {() => (
+                                                <ResultPane
+                                                    key={params.spaceId ?? dot.id}
+                                                    dots={inUse}
+                                                    defaultDotId={paneDot}
+                                                    dotState="idle"
+                                                    onClose={() => setPane(false)}
+                                                />
+                                            )}
+                                        </ClientOnly>
+                                    </div>
+                                )}
+                                {dialog && (
+                                    <WorkspaceDialog
+                                        dialog={dialog}
+                                        state={state}
+                                        workspace={workspace}
+                                        onClose={closeDialog}
+                                        mutate={mutate}
+                                    />
+                                )}
+                            </div>
                         </div>
-                        <div className="legacy-view contents">
-                            {pane && !handle?.chat && (
-                                // The computer pane over the view, below the header.
-                                <div className="absolute inset-y-0 right-0 z-15 w-[min(660px,100vw)] overflow-auto bg-[#fdfcfb] [box-shadow:-8px_0_28px_#20263418] *:min-h-full dark:bg-[#20201f]">
-                                    <ClientOnly>
-                                        {() => (
-                                            <ResultPane
-                                                key={params.spaceId ?? dot.id}
-                                                dots={inUse}
-                                                defaultDotId={paneDot}
-                                                dotState="idle"
-                                                onClose={() => setPane(false)}
-                                            />
-                                        )}
-                                    </ClientOnly>
-                                </div>
-                            )}
-                            {dialog && (
-                                <WorkspaceDialog
-                                    dialog={dialog}
-                                    state={state}
-                                    workspace={workspace}
-                                    onClose={closeDialog}
-                                    mutate={mutate}
-                                />
-                            )}
-                        </div>
-                    </div>
-                </SidebarInset>
-            </SidebarProvider>
-            <CommandPalette open={palette} onOpenChange={setPalette} />
-            <Onboarding key={workspace.user.id} />
-            <Toaster position="bottom-right" />
+                    </SidebarInset>
+                </SidebarProvider>
+                <CommandPalette open={palette} onOpenChange={setPalette} />
+                <Onboarding key={workspace.user.id} />
+                <Toaster position="bottom-right" />
+            </SideDock.Provider>
         </ShellContext.Provider>
     );
 }

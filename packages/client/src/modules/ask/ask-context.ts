@@ -107,3 +107,41 @@ export function isAskShortcut(event: KeyboardEvent) {
 
 /** The panel's shortcut as shown: "⌘J" on Apple platforms, else "Ctrl J". */
 export const askShortcut = ({ mac }: UiHints) => (mac ? '⌘J' : 'Ctrl J');
+
+/** The docked panel's narrowest width, in CSS pixels: its width before it could be resized. */
+export const ASK_MIN_WIDTH = 440;
+/** The share of the window the docked panel may take at most: the view keeps the rest. */
+export const ASK_MAX_SHARE = 0.5;
+/** How far an arrow key moves the panel's edge; Shift moves it four times as far. */
+export const ASK_WIDTH_STEP = 16;
+
+/** The widest the docked panel may be in a window this wide (never below the narrowest). */
+export const askMaxWidth = (viewport: number) => Math.max(ASK_MIN_WIDTH, Math.floor(viewport * ASK_MAX_SHARE));
+
+/** `width` within what the docked panel may be in a window this wide. */
+export const clampAskWidth = (width: number, viewport: number) =>
+    Math.min(askMaxWidth(viewport), Math.max(ASK_MIN_WIDTH, Math.round(Number.isFinite(width) ? width : 0)));
+
+/** `localStorage` key of a person's panel width: each person on a browser has their own. */
+export const askWidthKey = (userId: string) => `socio:ask:${encodeURIComponent(userId)}:width`;
+
+/** The width the person last gave the panel, in this browser; the narrowest when none. */
+export function readAskWidth(userId: string | undefined): number {
+    try {
+        const saved = userId ? Number(localStorage.getItem(askWidthKey(userId))) : NaN;
+        return Number.isFinite(saved) && saved > 0 ? saved : ASK_MIN_WIDTH;
+    } catch {
+        return ASK_MIN_WIDTH;
+    }
+}
+
+export function writeAskWidth(userId: string | undefined, width: number) {
+    if (!userId) {
+        return;
+    }
+    try {
+        localStorage.setItem(askWidthKey(userId), String(Math.round(width)));
+    } catch {
+        // Storage off or full: the width lasts for this visit.
+    }
+}

@@ -2,6 +2,8 @@
     "title": "Ask a socio",
     "button-title": "Ask a socio ({{shortcut}})",
     "close": "Close Ask a socio",
+    "close-title": "Close ({{shortcut}})",
+    "resize": "Resize Ask a socio",
     "load-failed": "Could not load this conversation.",
     "ask-failed": "Could not ask the socio.",
     "loading": "Loading",
@@ -16,7 +18,6 @@
     "about_dataset": "About this dataset: <item>{{title}}</item>",
     "about_schedule": "About this schedule: <item>{{title}}</item>",
     "nothing-shared": "Nothing on this screen is shared. Ask anything.",
-    "socio": "Socio",
     "socio-label": "Socio to ask",
     "choose": "Choose a socio",
     "yours": "{{name}} (yours)",
@@ -40,7 +41,6 @@
     "placeholder-about_dataset": "Ask about this dataset…",
     "placeholder-about_schedule": "Ask about this schedule…",
     "paused": "Socios are paused",
-    "keys": "Enter to send, Shift+Enter for a new line",
     "send": "Send to socio",
     "send-named": "Send to {{name}}"
 }

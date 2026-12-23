@@ -1,4 +1,4 @@
-import { ArrowUp, X, MessageCircle } from 'lucide-react';
+import { ArrowUp, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
@@ -125,26 +125,24 @@ export function PageConversation({
                 aria-label={t('pages:chat.label')}
                 data-tour="page-conversation"
             >
-                <div
-                    data-slot="page-chat-heading"
-                    className="flex min-h-15.5 items-center justify-between border-b border-border/70 px-4 py-2.5"
-                >
-                    <span className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
-                        <MessageCircle size={16} /> {t('pages:chat.label')}
-                    </span>
-                    <PageIconButton
-                        aria-label={t('pages:chat.close')}
-                        onClick={() => {
-                            setThread(undefined);
-                            onOpenChange(false);
-                        }}
-                    >
-                        <X className="size-[17px]" />
-                    </PageIconButton>
-                </div>
                 <ClientChat
                     key={thread.id}
                     placement="page"
+                    // One compact header (CB-584): the socio, the chat's actions and Close.
+                    header={{
+                        end: (
+                            <PageIconButton
+                                className="size-8"
+                                aria-label={t('pages:chat.close')}
+                                onClick={() => {
+                                    setThread(undefined);
+                                    onOpenChange(false);
+                                }}
+                            >
+                                <X className="size-[17px]" />
+                            </PageIconButton>
+                        ),
+                    }}
                     thread={thread}
                     dot={dot}
                     initialPrompt={pending}
@@ -180,7 +178,7 @@ export function PageConversation({
         <div
             data-slot="page-chat-dock"
             data-tour="page-conversation"
-            className="rounded-[17px] border bg-card px-[15px] pt-3.5 pb-2.5 shadow-[0_5px_25px_rgb(0_0_0/0.05)] focus-within:border-ring/60"
+            className="rounded-[17px] border bg-card px-[15px] pt-3.5 pb-2.5 shadow-[0_5px_25px_rgb(0_0_0/0.05)] transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50 motion-reduce:transition-none"
         >
             {error && (
                 <p role="alert" className="mt-0 mb-3 px-1 text-xs/normal text-destructive">
@@ -199,7 +197,7 @@ export function PageConversation({
                 <Input
                     id="page-prompt"
                     placeholder={t('pages:chat.ask-placeholder')}
-                    className="h-auto rounded-none border-0 bg-transparent px-1.5 pt-[3px] pb-[15px] text-base text-foreground shadow-none focus-visible:ring-0 md:text-sm dark:bg-transparent"
+                    className="h-auto rounded-none border-0 bg-transparent px-1.5 pt-[3px] pb-[15px] text-base text-foreground shadow-none focus-visible:ring-0 focus-visible:outline-none md:text-sm dark:bg-transparent"
                     value={draft}
                     onChange={(e) => setDraft(e.target.value)}
                     disabled={paused || busy}

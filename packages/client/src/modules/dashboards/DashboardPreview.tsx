@@ -8,6 +8,12 @@ export const PREVIEW_ROWS = 4;
 
 const WIDTH = 120;
 const GAP = 3;
+/**
+ * The least height a drawing fills, about a card's preview box (2.5 wide
+ * to 1 tall): a short dashboard (one text block) has its rows stretched to
+ * it, so a card never shows one thin row and an empty box under it.
+ */
+export const PREVIEW_MIN_HEIGHT = 48;
 /** Each block type's height in the drawing: figures and text are short, charts and tables tall. */
 const HEIGHT: Record<string, number> = {
     tiles: 13,
@@ -147,7 +153,8 @@ function BlockShape({ type, x, y, w, h }: { type: string; x: number; y: number; 
         }
         case 'callout':
         case 'text':
-        case 'notes': {
+        case 'notes':
+        case 'unsupported': {
             const lines = Math.max(1, Math.floor(inner.h / 3.6));
             shape = (
                 <>
@@ -194,22 +201,29 @@ function BlockShape({ type, x, y, w, h }: { type: string; x: number; y: number; 
  * Decorative: the card around it says what the dashboard is.
  */
 export function DashboardPreview({ outline, className }: { outline?: DashboardOutlineRow[]; className?: string }) {
-    const rows = (outline ?? []).slice(0, PREVIEW_ROWS);
+    const rows = (outline ?? []).filter((row) => row.blocks.length > 0).slice(0, PREVIEW_ROWS);
     if (!rows.length) {
         return (
             <div
                 aria-hidden
                 data-slot="dashboard-preview"
                 data-empty=""
-                className={`flex items-center justify-center text-muted-foreground/60 ${className ?? ''}`}
+                className={`flex items-center justify-center ${className ?? ''}`}
             >
-                <LayoutDashboard className="size-6" />
+                <span className="flex rounded-lg border bg-card p-2 text-muted-foreground/70 shadow-xs">
+                    <LayoutDashboard className="size-5" />
+                </span>
             </div>
         );
     }
+    const heights = rows.map((row) => Math.max(...row.blocks.map(heightOf)));
+    const natural = heights.reduce((sum, h) => sum + h, 0);
+    const tall = PREVIEW_MIN_HEIGHT - GAP * (rows.length + 1);
+    // Too short to fill the box: every row grows by the same share.
+    const stretch = natural < tall ? tall / natural : 1;
     let y = GAP;
     const drawn = rows.map((row, r) => {
-        const h = Math.max(...row.blocks.map(heightOf));
+        const h = heights[r]! * stretch;
         const widths = row.widths?.length === row.blocks.length ? row.widths : row.blocks.map(() => 1);
         const total = widths.reduce((sum, w) => sum + w, 0);
         const room = WIDTH - GAP * 2 - GAP * (row.blocks.length - 1);
@@ -227,7 +241,7 @@ export function DashboardPreview({ outline, className }: { outline?: DashboardOu
         <svg
             aria-hidden
             data-slot="dashboard-preview"
-            viewBox={`0 0 ${WIDTH} ${Math.max(y, 40)}`}
+            viewBox={`0 0 ${WIDTH} ${Math.max(y, PREVIEW_MIN_HEIGHT)}`}
             preserveAspectRatio="xMidYMin slice"
             className={className}
         >

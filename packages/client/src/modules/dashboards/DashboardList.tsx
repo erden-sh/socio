@@ -239,9 +239,12 @@ export function DashboardList() {
             ) : !list.length ? (
                 <NoDashboards onAsk={newDashboard} />
             ) : (
-                <div className="grid gap-6" data-slot="dashboard-list">
-                    <div className="flex items-center gap-2 max-[700px]:flex-wrap" data-slot="dashboard-toolbar">
-                        <label className="flex min-h-9 flex-1 items-center gap-2 rounded-lg bg-muted px-3 text-muted-foreground focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring max-[700px]:basis-full">
+                // A size container: the toolbar follows the list's own width (a docked
+                // side panel narrows it), not the window's.
+                <div className="@container/dashboards grid gap-6" data-slot="dashboard-list">
+                    {/* Narrow, the search takes the whole row and the filters wrap under it, so its text is never cut. */}
+                    <div className="flex flex-wrap items-center gap-2" data-slot="dashboard-toolbar">
+                        <label className="flex min-h-9 min-w-0 flex-1 basis-60 items-center gap-2 rounded-lg bg-muted px-3 text-muted-foreground focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring @max-[40rem]/dashboards:basis-full">
                             <Search className="size-4 shrink-0" aria-hidden />
                             <Input
                                 type="search"
