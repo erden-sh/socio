@@ -74,14 +74,14 @@ describe('openRegistry', () => {
         expect(driver.log).toContain('registry.db: PRAGMA secure_delete = ON');
         expect(driver.log).toContain('registry.db: PRAGMA foreign_keys = ON');
         expect(driver.openPaths()).toEqual([join(root, 'socio', 'registry.db')]);
-        expect(registry.version).toBe(12);
+        expect(registry.version).toBe(13);
         await registry.close();
 
         // On the file (real SQLite): WAL, incremental auto-vacuum, version 9.
         const raw = new DatabaseSync(join(root, 'socio', 'registry.db'));
         expect(raw.prepare('PRAGMA journal_mode').get()).toEqual({ journal_mode: 'wal' });
         expect(raw.prepare('PRAGMA auto_vacuum').get()).toEqual({ auto_vacuum: 2 });
-        expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 12 });
+        expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 13 });
         raw.close();
     });
 
@@ -129,6 +129,8 @@ describe('openRegistry', () => {
             'installSetAt',
             // Migration 11: the drawer's order (CB-590).
             'position',
+            // Migration 13: the app lock its policy requires.
+            'appLock',
         ]);
     });
 
@@ -147,7 +149,7 @@ describe('openRegistry', () => {
         await first.close();
 
         const { registry } = await opened(keys);
-        expect(registry.version).toBe(12);
+        expect(registry.version).toBe(13);
         expect(await registry.settings()).toEqual({ advanced: false, haptics: true, appearance: 'system' });
         expect(await registry.get(ada.id)).toMatchObject({
             origin: ORIGIN,
@@ -186,10 +188,10 @@ describe('openRegistry', () => {
         await registry.close();
         const next: Migration[] = [
             ...REGISTRY_MIGRATIONS,
-            { version: 13, statements: ['ALTER TABLE workspaces ADD COLUMN later INTEGER'] },
+            { version: 14, statements: ['ALTER TABLE workspaces ADD COLUMN later INTEGER'] },
         ];
         const migrated = await openRegistry(createNodeSqliteDriver({ keys }), root, KEY, now, next);
-        expect(migrated.version).toBe(13);
+        expect(migrated.version).toBe(14);
         expect(await migrated.list()).toHaveLength(1);
         await migrated.close();
     });
@@ -198,12 +200,12 @@ describe('openRegistry', () => {
         const keys = new Map<string, string>();
         const next: Migration[] = [
             ...REGISTRY_MIGRATIONS,
-            { version: 13, statements: ['ALTER TABLE workspaces ADD COLUMN later INTEGER'] },
+            { version: 14, statements: ['ALTER TABLE workspaces ADD COLUMN later INTEGER'] },
         ];
         const newer = await openRegistry(createNodeSqliteDriver({ keys }), root, KEY, now, next);
         await newer.close();
         const { registry } = await opened(keys);
-        expect(registry.version).toBe(13);
+        expect(registry.version).toBe(14);
         await registry.add(await newWorkspace('u-1'));
         expect(await registry.list()).toHaveLength(1);
         await registry.close();
@@ -213,13 +215,13 @@ describe('openRegistry', () => {
         const keys = new Map<string, string>();
         const { registry, driver } = await opened(keys);
         await registry.close();
-        const broken: Migration[] = [...REGISTRY_MIGRATIONS, { version: 13, statements: ['ALTER TABLE nope ADD x'] }];
+        const broken: Migration[] = [...REGISTRY_MIGRATIONS, { version: 14, statements: ['ALTER TABLE nope ADD x'] }];
         const second = createNodeSqliteDriver({ keys });
         await expect(openRegistry(second, root, KEY, now, broken)).rejects.toThrow(RegistryError);
         expect(second.openPaths()).toEqual([]);
         expect(driver.openPaths()).toEqual([]);
         const again = await openRegistry(createNodeSqliteDriver({ keys }), root, KEY);
-        expect(again.version).toBe(12);
+        expect(again.version).toBe(13);
         await again.close();
     });
 
@@ -265,7 +267,7 @@ describe('openRegistry', () => {
         await older.close();
 
         const { registry } = await opened(keys);
-        expect(registry.version).toBe(12);
+        expect(registry.version).toBe(13);
         expect(await registry.list()).toHaveLength(1);
         expect(await registry.settings()).toEqual({ advanced: false, haptics: true, appearance: 'system' });
         await registry.setSettings({ advanced: true });
@@ -279,7 +281,7 @@ describe('openRegistry', () => {
             now,
             REGISTRY_MIGRATIONS.slice(0, 4),
         );
-        expect(back.version).toBe(12);
+        expect(back.version).toBe(13);
         await back.markReady(ada.id);
         expect(await back.get(ada.id)).toMatchObject({ state: 'ready' });
         await back.close();
@@ -301,7 +303,7 @@ describe('openRegistry', () => {
         await older.close();
 
         const { registry } = await opened(keys);
-        expect(registry.version).toBe(12);
+        expect(registry.version).toBe(13);
         expect(await registry.lastBuild()).toBeNull();
         await registry.setLastBuild(2828);
         expect(await registry.lastBuild()).toBe(2828);
@@ -331,7 +333,7 @@ describe('openRegistry', () => {
         await older.close();
 
         const { registry } = await opened(keys);
-        expect(registry.version).toBe(12);
+        expect(registry.version).toBe(13);
         expect(await registry.push(ada.id)).toEqual(NO_PUSH);
         expect(await registry.push('f'.repeat(64))).toBeNull();
         expect(await registry.pushDevice()).toEqual({
@@ -388,7 +390,7 @@ describe('openRegistry', () => {
         await older.close();
 
         const { registry } = await opened(keys);
-        expect(registry.version).toBe(12);
+        expect(registry.version).toBe(13);
         expect(await registry.pushDevice()).toEqual({
             showText: false,
             refreshedAt: T0,
@@ -422,7 +424,7 @@ describe('openRegistry', () => {
         await older.close();
 
         const { registry } = await opened(keys);
-        expect(registry.version).toBe(12);
+        expect(registry.version).toBe(13);
         expect(await registry.settings()).toEqual({ advanced: true, haptics: false, appearance: 'system' });
         expect(await registry.setSettings({ appearance: 'dark' })).toEqual({
             advanced: true,
@@ -478,7 +480,7 @@ describe('openRegistry', () => {
 
         // This build migrates it: Ada's row is kept, with no manifest (the app's 30 and 30 days).
         const { registry } = await opened(keys);
-        expect(registry.version).toBe(12);
+        expect(registry.version).toBe(13);
         expect(await registry.get(ada.id)).toMatchObject({
             state: 'ready',
             serverWorkspaceId: null,
@@ -499,7 +501,7 @@ describe('openRegistry', () => {
             now,
             REGISTRY_MIGRATIONS.slice(0, 9),
         );
-        expect(back.version).toBe(12);
+        expect(back.version).toBe(13);
         const cy = await newWorkspace('u-3');
         await back.add(cy);
         await back.markReady(cy.id);
@@ -543,7 +545,7 @@ describe('openRegistry', () => {
         await older.close();
 
         const { registry } = await opened(keys);
-        expect(registry.version).toBe(12);
+        expect(registry.version).toBe(13);
         const positions = async () =>
             Object.fromEntries((await registry.list()).map((row) => [row.appUserId, row.position]));
         expect(await positions()).toEqual({ 'u-2': 0, 'u-1': 1, 'u-3': 2 });
@@ -569,7 +571,7 @@ describe('openRegistry', () => {
         await older.close();
 
         const { registry } = await opened(keys);
-        expect(registry.version).toBe(12);
+        expect(registry.version).toBe(13);
         expect(await registry.locales()).toEqual({ device: null, shown: null });
         await registry.setLocales({ device: 'es-419', shown: 'pt-BR' });
         await registry.setLocales({ device: 'en-US' });
@@ -579,6 +581,70 @@ describe('openRegistry', () => {
         await registry.close();
         const again = await openRegistry(createNodeSqliteDriver({ keys }), root, KEY, now);
         expect(await again.locales()).toEqual({ device: 'en-US', shown: 'pt-BR' });
+        await again.close();
+    });
+
+    it('keeps the app lock in migration 13: each workspace’s policy and the person’s choice; an older file has neither', async () => {
+        const keys = new Map<string, string>();
+        const older = await openRegistry(
+            createNodeSqliteDriver({ keys }),
+            root,
+            KEY,
+            now,
+            REGISTRY_MIGRATIONS.slice(0, 12),
+        );
+        const ada = await newWorkspace('u-1');
+        await older.add({
+            ...ada,
+            manifest: { serverWorkspaceId: 'ws-acme', leaseDays: 30, wipeDays: 30, appLock: true },
+        });
+        await older.markReady(ada.id);
+        // A build before the columns reads none, writes nothing for the policy, and refuses a choice.
+        expect(await older.appLockRequired()).toEqual([]);
+        expect(await older.appLockChoice()).toBe(false);
+        await older.setAppLockRequired(ada.id, true);
+        await expect(older.setAppLockChoice(true)).rejects.toThrow(RegistryError);
+        await older.close();
+
+        const { registry } = await opened(keys);
+        expect(registry.version).toBe(13);
+        // Its row came from an older build: unknown until the workspace's /api/state says.
+        expect(await registry.appLockRequired()).toEqual([]);
+        await registry.setAppLockRequired(ada.id, true);
+        expect((await registry.appLockRequired()).map((row) => row.id)).toEqual([ada.id]);
+        await registry.setAppLockRequired(ada.id, false);
+        expect(await registry.appLockRequired()).toEqual([]);
+        // A sign-in's manifest writes it; a manifest copy without it (a rollback's) leaves it.
+        await registry.setManifest(ada.id, {
+            serverWorkspaceId: 'ws-acme',
+            leaseDays: 30,
+            wipeDays: 30,
+            appLock: true,
+        });
+        await registry.setManifest(ada.id, { serverWorkspaceId: 'ws-acme', leaseDays: 30, wipeDays: 30 });
+        expect((await registry.appLockRequired()).map((row) => row.id)).toEqual([ada.id]);
+        // A row being added (pending) or wiped doesn't count.
+        const bob = await newWorkspace('u-2');
+        await registry.add({
+            ...bob,
+            manifest: { serverWorkspaceId: 'ws-acme', leaseDays: 30, wipeDays: 30, appLock: true },
+        });
+        expect((await registry.appLockRequired()).map((row) => row.id)).toEqual([ada.id]);
+        await registry.markWiping(ada.id, 'sign-out');
+        expect(await registry.appLockRequired()).toEqual([]);
+        // A row that is gone is ignored.
+        await registry.setAppLockRequired('f'.repeat(64), true);
+
+        expect(await registry.appLockChoice()).toBe(false);
+        await registry.setAppLockChoice(true);
+        expect(await registry.appLockChoice()).toBe(true);
+        // The settings it sits beside are untouched.
+        expect(await registry.settings()).toEqual({ advanced: false, haptics: true, appearance: 'system' });
+        await registry.close();
+        const again = await openRegistry(createNodeSqliteDriver({ keys }), root, KEY, now);
+        expect(await again.appLockChoice()).toBe(true);
+        await again.setAppLockChoice(false);
+        expect(await again.appLockChoice()).toBe(false);
         await again.close();
     });
 

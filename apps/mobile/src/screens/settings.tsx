@@ -82,6 +82,7 @@ import { useScheme } from '../theme/scheme';
 import { colorsOf } from '../theme/theme';
 import { Button, AppSymbol, ROW_INSET, RowSeparator, Screen, SegmentedControl, separatorInset, Text } from '../ui';
 
+import { AppLockSection } from './app-lock-setting';
 import { LegalSection } from './legal-links';
 import { MODULE_ICONS } from './module-icons';
 import { NotificationPermissionRow } from './notification-permission-row';
@@ -93,7 +94,8 @@ import { SignInMethodsSection } from './sign-in-methods';
 // Settings, from More and the
 // drawer: "Settings" as the bar's large title in the module's tone (CB-420)
 // and the web's line under it; Appearance (Light, Dark or System, applied app-wide by
-// src/platform/device-settings.ts, then haptics); the person's name, read-only;
+// src/platform/device-settings.ts, then haptics); the app lock (app-lock-setting.tsx);
+// the person's name, read-only;
 // Notifications; the open workspace's local cache with its size and Clear
 // cache; Advanced mode; and "Everything else", the workspace's settings on the
 // web. Appearance, haptics and Advanced mode are the phone's own
@@ -143,6 +145,7 @@ export function SettingsScreen() {
             <Section title={say(FEEDBACK_TITLE)} testID="settings-feedback" footer={say(HAPTICS_ROW.subtitle)}>
                 <SwitchRowView row={HAPTICS_ROW} settings={settings} first footer />
             </Section>
+            <AppLockSection />
             {open ? <AccountSection /> : null}
             {open && showsLanguagePicker(OFFERED_LANGUAGES) ? <LanguageSection /> : null}
             {open ? <SignInMethodsSection /> : null}

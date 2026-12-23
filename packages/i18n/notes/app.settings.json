@@ -139,5 +139,17 @@
     "methods.question.title": "Title of the question asked before unlinking; {{provider}} is Google or Apple.",
     "methods.question.message": "Body of the question asked before unlinking: what happens. {{provider}} is Google or Apple.",
     "methods.question.cancel": "Button in the unlink question: keeps the link. The safe default.",
-    "methods.question.confirm": "Button in the unlink question: unlinks. Shown in red."
+    "methods.question.confirm": "Button in the unlink question: unlinks. Shown in red.",
+    "app-lock.title": "Heading of the Settings section with the app lock switch: the app asks for Face ID, a fingerprint or the phone's passcode before it shows anything.",
+    "app-lock.row.face-id": "Name of a switch on an iPhone with Face ID: the app asks for Face ID before it shows anything. Face ID is Apple's product name: keep it.",
+    "app-lock.row.touch-id": "Name of the same switch on an iPhone with Touch ID. Touch ID is Apple's product name: keep it.",
+    "app-lock.row.fingerprint": "Name of the same switch on an Android phone with a fingerprint set up.",
+    "app-lock.row.face": "Name of the same switch on an Android phone with face unlock set up.",
+    "app-lock.row.biometrics": "Name of the same switch on an Android phone with more than one of fingerprint, face or iris set up.",
+    "app-lock.row.passcode": "Name of the same switch on an iPhone with only a passcode (no Face ID or Touch ID set up).",
+    "app-lock.row.screen-lock": "Name of the same switch on an Android phone with only a screen lock (PIN, pattern or password).",
+    "app-lock.note": "Under the app lock switch: when the app asks. \"A minute\" is the time in the background after which it asks again.",
+    "app-lock.required": "Under the app lock switch when a workspace's admin requires the lock: it shows on and can't be turned off. {{names}} is the list of those workspaces' names; count is how many.",
+    "app-lock.unavailable-ios": "Under the app lock switch on an iPhone with no Face ID, Touch ID or passcode: the switch can't be turned on until one is set up. Face ID and Touch ID are Apple's product names.",
+    "app-lock.unavailable-android": "Under the app lock switch on an Android phone with no screen lock (PIN, pattern or password): the switch can't be turned on until one is set."
 }

@@ -1635,6 +1635,23 @@ export interface EnglishResources {
             haptics: 'Haptics';
             'haptics-note': 'A light tap when you send, stop or finish something.';
         };
+        'app-lock': {
+            title: 'App lock';
+            row: {
+                'face-id': 'Lock $t(common:product) with Face ID';
+                'touch-id': 'Lock $t(common:product) with Touch ID';
+                fingerprint: 'Lock $t(common:product) with your fingerprint';
+                face: 'Lock $t(common:product) with face unlock';
+                biometrics: 'Lock $t(common:product) with your fingerprint or face';
+                passcode: 'Lock $t(common:product) with your passcode';
+                'screen-lock': 'Lock $t(common:product) with your screen lock';
+            };
+            note: '$t(common:product) asks when it opens, and when you come back after more than a minute away.';
+            required_one: 'Required by {{names, list}}, so it can’t be turned off here.';
+            required_other: 'Required by {{names, list}}, so it can’t be turned off here.';
+            'unavailable-ios': 'Set up Face ID, Touch ID or a passcode on this iPhone to use the app lock.';
+            'unavailable-android': 'Set a screen lock on this phone to use the app lock.';
+        };
         account: {
             title: 'Account';
             note: 'Your name as your workspace shows it. Change it in your profile on the web.';
@@ -1877,6 +1894,20 @@ export interface EnglishResources {
             title: 'Sign in to see {{name}}';
             ended: 'You were signed out. Everything on this phone is kept until you sign in again.';
             'erase-by': 'Sign in by {{date, datetime(month: long; day: numeric; year: numeric)}} or this phone’s copy is erased.';
+        };
+        'app-lock': {
+            prompt: 'Unlock $t(common:product)';
+            title: '$t(common:product) is locked';
+            unlock: 'Unlock';
+            failed: 'Still locked. Tap Unlock to try again.';
+            unmet: {
+                title: 'This phone can’t lock $t(common:product)';
+                'body-ios_one': '{{names, list}} requires the app lock, and this iPhone has no passcode. Set a passcode in Settings, then tap Check again, or remove the workspace from this phone.';
+                'body-ios_other': '{{names, list}} require the app lock, and this iPhone has no passcode. Set a passcode in Settings, then tap Check again, or remove those workspaces from this phone.';
+                'body-android_one': '{{names, list}} requires the app lock, and this phone has no screen lock. Set a screen lock in Settings, then tap Check again, or remove the workspace from this phone.';
+                'body-android_other': '{{names, list}} require the app lock, and this phone has no screen lock. Set a screen lock in Settings, then tap Check again, or remove those workspaces from this phone.';
+                check: 'Check again';
+            };
         };
     };
     'app.socio': {

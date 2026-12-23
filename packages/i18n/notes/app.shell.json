@@ -46,5 +46,13 @@
     "banners.reconnecting": "Banner at the top of a screen while the app can't reach the workspace's server and keeps trying.",
     "lock.title": "Heading of the lock screen, shown instead of a workspace when its copy on the phone is locked until you sign in again; {{name}} is the workspace's name, or its web address when it has none.",
     "lock.ended": "Under the lock screen's heading when this phone was signed out of the workspace (an admin or another device ended the session). Nothing on the phone is deleted.",
-    "lock.erase-by": "Warning on the lock screen when the phone hasn't reached the workspace for too long: {{date}} is the day (month, day and year) its copy on this phone is erased unless you sign in before then."
+    "lock.erase-by": "Warning on the lock screen when the phone hasn't reached the workspace for too long: {{date}} is the day (month, day and year) its copy on this phone is erased unless you sign in before then.",
+    "app-lock.prompt": "Title of the phone's own Face ID, Touch ID, fingerprint or passcode prompt that unlocks the app. Short: the system prompt has little room.",
+    "app-lock.title": "Heading of the app lock screen, which hides the whole app until the person unlocks it with Face ID, a fingerprint or the phone's passcode. Not a sign-out: nothing is lost.",
+    "app-lock.unlock": "Button on the app lock screen: shows the phone's Face ID, fingerprint or passcode prompt again.",
+    "app-lock.failed": "Under the app lock screen's heading after the person canceled the prompt or it didn't recognize them. \"Unlock\" is the button's label (app-lock.unlock).",
+    "app-lock.unmet.title": "Heading shown instead of the app when a workspace requires the app lock and the phone has no Face ID, fingerprint or passcode to unlock with.",
+    "app-lock.unmet.body-ios": "Under that heading on an iPhone: {{names}} is the list of workspace names that require the app lock (count is how many). \"Settings\" is the iPhone's Settings app; \"Check again\" is the button below (app-lock.unmet.check).",
+    "app-lock.unmet.body-android": "Under that heading on Android: {{names}} is the list of workspace names that require the app lock (count is how many). A \"screen lock\" is Android's PIN, pattern or password; \"Settings\" is the phone's Settings app; \"Check again\" is the button below (app-lock.unmet.check).",
+    "app-lock.unmet.check": "Button: checks again whether the phone now has a passcode or screen lock, after the person set one in the phone's Settings."
 }
