@@ -86,5 +86,12 @@
     "new.refused.personal-socio": "Line when a chosen socio is someone's own socio, not the team's.",
     "new.refused.not-found": "Line when a chosen socio was removed meanwhile.",
     "new.refused.not-eligible": "Line when a chosen person can't be invited.",
-    "new.refused.forbidden": "Line when you may not create rooms in this workspace."
+    "new.refused.forbidden": "Line when you may not create rooms in this workspace.",
+    "members.let-in-label": "What a screen reader says for the Let in button beside a socio someone asked for in a room: {{name}} is the socio's name.",
+    "members.invite-hint": "What a screen reader adds to a person in the room's invite list: tapping invites them with the role chosen above, {{role}} (\"Member\" or \"Admin\").",
+    "outcomes.refused.not-admin": "Under a room's members when the workspace refused a change because the person is no longer one of the room's admins.",
+    "outcomes.refused.workspace-admin": "Under a room's socios when the workspace refused Let in: only workspace admins let a requested socio into a room.",
+    "outcomes.refused.last-admin": "When a change would leave the room with no admin (leaving or removing the last one).",
+    "outcomes.refused.not-eligible": "When the person chosen can't be invited to a room (deactivated, or not a Socio user).",
+    "outcomes.refused.conflict": "When a room change met a change someone else made first (the person left, the invite went); the members list was read again."
 }

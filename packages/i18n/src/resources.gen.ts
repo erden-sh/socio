@@ -1862,6 +1862,8 @@ export interface EnglishResources {
             row: '{{name}}, {{detail}}';
             manage: 'Manage on the web';
             offline: 'The room’s members show once you’re online.';
+            'let-in-label': 'Let {{name}} in';
+            'invite-hint': 'Invites them as {{role}}';
         };
         menu: {
             notifications: 'Notifications';
@@ -1895,6 +1897,11 @@ export interface EnglishResources {
                 archived: 'This room is archived.';
                 disclosure: 'What joining shares has changed. Open the invite again.';
                 'too-many': 'Too many tries. Wait a moment.';
+                'not-admin': 'Only a room admin can do that. Your role in this room may have changed.';
+                'workspace-admin': 'Only a workspace admin can let a socio in.';
+                'last-admin': 'A room needs an admin: make someone else an admin first, or archive the room.';
+                'not-eligible': 'Only people who use Socio can be invited.';
+                conflict: 'That changed in the meantime. The list now shows the room as it is.';
             };
             fallback: 'That didn’t work. Try again.';
             'invite-gone': 'This invite isn’t there any more.';

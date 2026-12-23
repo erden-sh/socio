@@ -8,7 +8,8 @@ import type { RoomNotifyLevel } from '@socio/shared/rooms/room-notices';
 import { OPEN_IN_BROWSER_LINE } from '../chat/chat-view';
 import { useSay } from '../i18n/use-t';
 import type { Words } from '../i18n/words';
-import { useHasWorkspaceScope } from '../live';
+import { useBoundedState, useHasWorkspaceScope, useWorkspaceScope } from '../live';
+import { LEAVE_ROOM } from '../shell/room-admin';
 import {
     BLOCK_COPY,
     MEMBERS,
@@ -26,14 +27,18 @@ import { announce } from '../ui/announce';
 import type { SymbolName } from '../ui/symbols';
 
 import { useOpenLink } from './open-link';
+import { useLeaveRoom, useRoomAdmin } from './room-admin-flow';
 import { useRoomActions } from './room-invite';
+import { useCloseWhenLeft } from './room-left';
 
 // A room's menu, from the room header's menu button:
 // the reader's notification level there (`GET` as it opens, `PUT` on a pick,
 // both online only: offline it says so and takes no pick; a read that failed
 // offers Try again), Members (the
-// RoomMembers sheet in its place) and "Open in your browser" through
-// useOpenLink, with its sign-in line: room administration is the web's.
+// RoomMembers sheet in its place), "Open in your browser" through
+// useOpenLink, with its sign-in line, and Leave room for everyone, as the
+// web's room menu has it (its question and request are room-admin-flow.tsx's;
+// the menu goes once the room is left).
 // Its root is the ScrollView (iOS takes the first one as the sheet's).
 
 export function RoomMenuScreen({ route }: StaticScreenProps<{ id: string }>) {
@@ -46,6 +51,11 @@ function RoomMenu({ id }: { id: string }) {
     const insets = useSafeAreaInsets();
     const openLink = useOpenLink();
     const { actions, blocked, busy } = useRoomActions(id);
+    const scope = useWorkspaceScope();
+    const { value: view } = useBoundedState(scope.roomViews.item(id));
+    const admin = useRoomAdmin(id);
+    const leave = useLeaveRoom(id, view, view?.title ?? '', admin);
+    useCloseWhenLeft(id, leave.asking);
     const [level, setLevel] = useState<RoomNotifyLevel | null>(null);
     const [notice, setNotice] = useState<Words | null>(null);
     const offline = blocked === 'offline' || blocked === 'away';
@@ -190,12 +200,26 @@ function RoomMenu({ id }: { id: string }) {
                     label={say(OPEN_IN_BROWSER_LINE)}
                     onPress={() => openLink(roomWebHref(id))}
                 />
+                <MenuRow
+                    testID="room-menu-leave"
+                    icon="log-out"
+                    label={say(LEAVE_ROOM)}
+                    destructive
+                    onPress={leave.open}
+                />
             </View>
         </ScrollView>
     );
 }
 
-function MenuRow(props: { first?: boolean; testID: string; icon: SymbolName; label: string; onPress: () => void }) {
+function MenuRow(props: {
+    first?: boolean;
+    destructive?: boolean;
+    testID: string;
+    icon: SymbolName;
+    label: string;
+    onPress: () => void;
+}) {
     return (
         <Pressable
             testID={props.testID}
@@ -208,8 +232,16 @@ function MenuRow(props: { first?: boolean; testID: string; icon: SymbolName; lab
                     : 'min-h-11 flex-row items-center gap-3 border-t border-border p-3 active:bg-accent'
             }
         >
-            <AppSymbol name={props.icon} size={20} color="muted-foreground" />
-            <Text weight="medium" className="min-w-0 flex-1">
+            <AppSymbol
+                name={props.icon}
+                size={20}
+                color={props.destructive === true ? 'destructive' : 'muted-foreground'}
+            />
+            <Text
+                weight="medium"
+                tone={props.destructive === true ? 'destructive' : undefined}
+                className="min-w-0 flex-1"
+            >
                 {props.label}
             </Text>
         </Pressable>

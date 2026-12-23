@@ -47,6 +47,7 @@ export function dotExtensions(sources: DotExtensionSources): DotExtensions {
         // Tools of flags that are off for the person (CB-169), for every
         // turn's tools: the core ones too.
         toolsOff: (turn) => hooks.toolsOff(turn),
+        flagOn: (key, userId) => hooks.flagOn(key, userId),
         // Each module's hook is awaited in registry order (CB-110), so the
         // prompt gets the same text in the same order as when they were sync.
         pageContext: (turn) => hooks.pageContext(turn),

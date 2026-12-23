@@ -10,6 +10,8 @@ import { readJson } from '../net/read-body';
 import { type BoundedKindDefinition, type BoundedStore, createBoundedStore } from './bounded-kind';
 import { HttpError, httpError, SnapshotShapeError } from './errors';
 import type { FollowStore } from './follow';
+import { CONVERSATIONS } from './shell';
+import type { SnapshotCache } from './snapshot-cache';
 import { type AppStateSource, isForeground } from './triggers';
 
 // A room's data beside its history. The history, steering
@@ -83,6 +85,8 @@ export interface RoomViewsOptions {
     readonly signal?: AbortSignal;
     /** A room the server says is gone for the reader (404): its writes go to the Unsent list. */
     readonly onGone?: (roomId: string) => void;
+    /** Each view the room takes (an answer, or a `put`): the reader is a member (room-leaves.ts). */
+    readonly onValue?: (roomId: string, view: RoomView) => void;
     readonly onError?: (error: unknown) => void;
     readonly now?: () => number;
 }
@@ -95,6 +99,24 @@ export function createRoomViews(options: RoomViewsOptions): RoomViews {
         ...rest,
         ...(onGone ? { onGone: (key: string) => onGone(key) } : {}),
     });
+}
+
+/**
+ * The reader left room `roomId` (the server took it): its row leaves the chat
+ * list as a confirmed delete, so a shell pull that started before can't bring
+ * it back (merge.ts), and its view leaves memory and disk, so a read of it in
+ * flight stores nothing (`dropPrefix` retires the item; room ids are whole
+ * ids, so the prefix is the room's alone). A pull that starts later is the
+ * server's truth again, which no longer lists it.
+ */
+export async function forgetRoom(
+    deps: { readonly views: Pick<RoomViews, 'dropPrefix'>; readonly cache: Pick<SnapshotCache, 'confirm'> },
+    roomId: string,
+): Promise<void> {
+    await Promise.all([
+        deps.cache.confirm({ collection: CONVERSATIONS, scope: '', key: roomId, deleted: true }),
+        deps.views.dropPrefix(roomId),
+    ]);
 }
 
 /**

@@ -244,12 +244,12 @@ export function roomDialogs(key: string, values?: Words['values']): Words {
     return values === undefined ? { key: `${ROOM_DIALOGS}:${key}` } : { key: `${ROOM_DIALOGS}:${key}`, values };
 }
 
-/** The web's Members panel's namespace (`rooms.members`): a member's and a socio's badges. */
+/** The web's Members panel's namespace (`rooms.members`): its badges, buttons and outcomes, which the phone's Members says too. */
 export const ROOM_MEMBERS = 'rooms.members';
 
-/** A web Members line: `key` in ROOM_MEMBERS (`member.invited`, `socio.lead`). */
-export function roomMembers(key: string): Words {
-    return { key: `${ROOM_MEMBERS}:${key}` };
+/** A web Members line: `key` in ROOM_MEMBERS (`member.invited`, `socio.lead`, `invite.invited`). */
+export function roomMembers(key: string, values?: Words['values']): Words {
+    return values === undefined ? { key: `${ROOM_MEMBERS}:${key}` } : { key: `${ROOM_MEMBERS}:${key}`, values };
 }
 
 /**

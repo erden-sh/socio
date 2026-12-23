@@ -56,7 +56,7 @@ export function dotTurnHooks(deps: {
     capabilities: CapabilityRegistry;
     approvals: ApprovalsShape;
     /** The flags, read at each turn. */
-    flags: () => Pick<FlagsShape, 'toolsOff'>;
+    flags: () => Pick<FlagsShape, 'toolsOff' | 'enabled'>;
 }): DotTurnHooksShape {
     const { modules, context, capabilities, approvals } = deps;
     return {
@@ -65,6 +65,7 @@ export function dotTurnHooks(deps: {
             return [capabilitiesTool(capabilities, approvals, turn, () => [...turn.toolNames()]), ...tools];
         },
         toolsOff: (turn) => deps.flags().toolsOff(turn.userId),
+        flagOn: (key, userId) => deps.flags().enabled(key, userId),
         pageContext: (turn) => modulePageContext(modules, context, turn, deps.run),
         news: (turn) => moduleNews(modules, context, turn, deps.run),
         turnNote: (turn) => moduleTurnNote(modules, context, turn, deps.run),

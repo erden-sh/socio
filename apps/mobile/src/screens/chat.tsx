@@ -173,6 +173,7 @@ import { useOpenLink } from './open-link';
 import { PageContextBanner, usePageChatContext, usePageRefreshAfterTurn } from './page-chat-context';
 import { useReplyReports } from './reply-report';
 import { RoomComposer } from './room-composer';
+import { useLeaveClosesChat } from './room-left';
 import { OthersBubbleView, RoomBar, RoomNote, SpeakerLine, useRoomFailures } from './room-parts';
 import { useRouteSheet } from './route-sheet';
 import { selectTextSheet } from './select-text';
@@ -254,6 +255,9 @@ function Chat({ id }: { id: string }) {
     const view = chatView(chats, dots, id, shellRows(shell).workspace !== null, pending);
     useRememberChat(view.kind === 'private' || view.kind === 'room' ? id : null);
     useResolvedChat(id);
+    // Left from the room's Members sheet or menu: the page goes too, back where it was opened from. Here,
+    // not in Room: the leave takes the room out of the chat list, which unmounts the Room at once.
+    useLeaveClosesChat(id);
     // The header's "…" (Save as page, Schedule a task) and the model picker's choices (the web's socio bar),
     // neither choosable while a reply is still being written: the transcript says when one runs.
     const [running, setRunning] = useState(false);
