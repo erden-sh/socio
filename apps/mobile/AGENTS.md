@@ -1448,10 +1448,12 @@ sign-in): it signs nothing out. The rules are `src/shell/app-lock.ts` under Node
 - **The policy** is the workspace's `appPolicy.appLock` (packages/shared's `device-sign-in.ts`: an
   admin's "Require the app lock" over `AUTH_APP_LOCK`, the web's `AppPolicySetting.tsx`, still hidden
   there by `WEB_APP_LOCK_SWITCH`). The manifest's `policy.appLock` is kept at sign-in (`manifestRow`,
-  the registry's `setManifest`), then the open workspace's `/api/state` `settings.appPolicy.appLock`
-  whenever it changes (`screens/workspace-summary.tsx`, `keepAppLockPolicy`); a server without it keeps
-  the manifest's. A row an older build added is unknown (null) until its workspace is open. Only ready
-  rows count (`appLockRequired`).
+  the registry's `setManifest`, restored exactly by a rolled-back re-sign-in), then the open workspace's
+  `/api/state` `settings.appPolicy.appLock` whenever it changes (`keepAppLockPolicy`). Only network
+  answers say it (the scope's `onAppLockPolicy`, the cache's `onAnswerRow`: a 200's body or the row a 304
+  vouches for), never the cached row, which can be older than a re-sign-in's manifest. A server without
+  it keeps the manifest's. A row an older build added is unknown (null) until its workspace answers. Only
+  ready rows count (`appLockRequired`).
 - **On** while any workspace on the phone requires it, or while the person turned it on: Settings' App
   lock section (`screens/app-lock-setting.tsx`, `appLockRow`), worded by what the phone has
   (`appLockMethod`: Face ID, Touch ID, a fingerprint, face unlock, both, the passcode or Android's screen
@@ -1465,6 +1467,13 @@ sign-in): it signs nothing out. The rules are `src/shell/app-lock.ts` under Node
   locks at the next cold start or long trip, not at once. The lock screen asks by itself once each time
   it appears (each lock is an `episode`), only while AppState is 'active' (or not known yet at launch),
   so never over a system prompt; Unlock asks again; a cancel or a failure stays locked and says so.
+- **Reads** of the settings (the registry, the choice, the phone's capabilities) run one after another.
+  A cold start or a long return makes a relock due that only a read queued after it decides, so an
+  overlapping refresh (a policy change, a root state change) can't drop it. No read opens a lock (only
+  an unlock does) or takes the background cover away (only a short return does). Every return to the
+  foreground reads the phone's capabilities again, short trips included, keeping the cover and any
+  prompt in flight. A capability read that fails is `'unknown'`, never `'none'`: the lock stays on,
+  Unlock tries again (and reads again after a failure), and Settings' row is fixed with a note.
 - **The cover** (`screens/app-lock.tsx`, `AppLockLayer` around everything in `src/app.tsx` but the system
   bars) is `CoverLayer` (`screens/cover-layer.tsx`, Update Socio's too): the screens stay mounted, take
   no touch or screen reader focus, Android's back is the cover's, and on iOS it is a `FullWindowOverlay`.

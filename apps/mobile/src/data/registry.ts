@@ -122,6 +122,11 @@ export interface WorkspaceRow {
      * on a row an older build added, which goes after those with one.
      */
     readonly position?: number | null;
+    /**
+     * Whether its policy requires the app lock (migration 13): 1 yes, 0 no, null not known yet (a row
+     * an older build added, or a file before it). Optional so a row a test makes needn't name it.
+     */
+    readonly appLock?: number | null;
 }
 
 /** What a workspace's manifest gave the registry (migration 10): its id and its lease policy. */
@@ -130,10 +135,10 @@ export interface WorkspaceManifestRow {
     readonly leaseDays: number | null;
     readonly wipeDays: number | null;
     /**
-     * Whether its policy requires the app lock (`policy.appLock`, migration 13). Left out (a
-     * rollback's copy of the row), the stored value stays.
+     * Whether its policy requires the app lock (`policy.appLock`, migration 13); null: not known (a
+     * rollback putting back a row that had none). Left out, the stored value stays.
      */
-    readonly appLock?: boolean;
+    readonly appLock?: boolean | null;
 }
 
 /**
@@ -588,6 +593,9 @@ const NO_MANIFEST_COLUMNS = 'NULL AS serverWorkspaceId, NULL AS leaseDays, NULL 
 /** A file still before migration 11 has no order: every row reads as null, the order they were added in. */
 const ORDER_COLUMNS = 'position';
 const NO_ORDER_COLUMNS = 'NULL AS position';
+/** A file still before migration 13 has no app lock: every row reads as not known. */
+const APP_LOCK_COLUMNS = 'appLock';
+const NO_APP_LOCK_COLUMNS = 'NULL AS appLock';
 const VERSION_COLUMNS = 'serverVersion, lowerVersion, lowerSince, lastVersion, versionGate, versionGateVote';
 
 /**
@@ -670,7 +678,8 @@ function registryOn(db: SqlConnection, version: number, now: () => number): Regi
         );
     const COLUMNS =
         `${BASE_COLUMNS}, ${version >= MANIFEST_VERSION ? MANIFEST_COLUMNS : NO_MANIFEST_COLUMNS}, ` +
-        (version >= ORDER_VERSION ? ORDER_COLUMNS : NO_ORDER_COLUMNS);
+        (version >= ORDER_VERSION ? ORDER_COLUMNS : NO_ORDER_COLUMNS) +
+        `, ${version >= APP_LOCK_VERSION ? APP_LOCK_COLUMNS : NO_APP_LOCK_COLUMNS}`;
     const get = (id: string) => db.get<WorkspaceRow>(`SELECT ${COLUMNS} FROM workspaces WHERE id = ?`, [id]);
     return {
         version,
@@ -1020,6 +1029,9 @@ async function writeManifest(
         id,
     ]);
     if (manifest.appLock !== undefined && version >= APP_LOCK_VERSION) {
-        await db.run('UPDATE workspaces SET appLock = ? WHERE id = ?', [manifest.appLock ? 1 : 0, id]);
+        await db.run('UPDATE workspaces SET appLock = ? WHERE id = ?', [
+            manifest.appLock === null ? null : manifest.appLock ? 1 : 0,
+            id,
+        ]);
     }
 }

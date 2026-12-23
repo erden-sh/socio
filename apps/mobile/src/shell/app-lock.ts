@@ -28,7 +28,12 @@ import { workspaceTitle } from './session';
 //   required lock can't be met, so the app stays covered (`unmet`) and says so,
 //   with each requiring workspace's Remove from this device; setting a passcode
 //   and coming back opens it. The person's own choice can't be turned on there,
-//   and one made before the passcode went is not kept to.
+//   and one made before the passcode went is not kept to. A capability read that
+//   fails is 'unknown', never 'none': the lock stays on, and Unlock tries again.
+// - **Reads** run one after another. A cold start or a long return makes a
+//   relock due, which the next read to settle decides; no read opens a lock or
+//   takes the background cover away (only an unlock, and a short return, do).
+//   Every return to the foreground reads the phone's capabilities again.
 //
 // No React Native: tests/shell runs it under Node with a fake prompt and AppState;
 // src/platform/app-lock.ts binds expo-local-authentication and the registry.
@@ -51,7 +56,9 @@ export type AppLockMethod =
     /** Only the phone's passcode (iOS) or screen lock (Android). */
     | 'passcode'
     /** Nothing: no biometrics enrolled and no passcode. */
-    | 'none';
+    | 'none'
+    /** The phone's answer couldn't be read (a native error): never taken as 'none', so the lock stays on. */
+    | 'unknown';
 
 /** expo-local-authentication's SecurityLevel and AuthenticationType, as numbers (no Expo here). */
 const LEVEL_SECRET = 1;
@@ -115,7 +122,7 @@ export function appLockOutcome(result: { readonly success: boolean; readonly err
 
 /** The phone's prompt, as src/platform/local-authentication.ts binds it. */
 export interface AppLockAuth {
-    /** What the phone can unlock with now. */
+    /** What the phone can unlock with now ('unknown' is the lock's own, for a read that rejected). */
     method(): Promise<AppLockMethod>;
     /** Shows the system's prompt with `prompt` as its title; the passcode is allowed. Never rejects. */
     authenticate(prompt: string): Promise<AppLockOutcome>;
@@ -221,7 +228,14 @@ export function createAppLock(deps: AppLockDeps): AppLock {
     /** The screen appeared while the app wasn't active: ask with this prompt once it is. */
     let askWhenActive: string | null = null;
     let asking = false;
-    let reads = 0;
+    /**
+     * A cold start or a long return asked for the lock: the reads queued before it can't decide it,
+     * only one queued after (`relockAfter` is the last read queued then). Null when none is due.
+     */
+    let relockAfter: number | null = null;
+    /** Reads run one after another, so each holds settings no older than the one before. */
+    let reads: Promise<void> = Promise.resolve();
+    let queued = 0;
     let unsubscribe: (() => void) | null = null;
     const listeners = new Set<() => void>();
 
@@ -244,58 +258,71 @@ export function createAppLock(deps: AppLockDeps): AppLock {
         set({ kind: 'locked', episode, asking: false, failed: false });
     };
 
-    /** Reads the settings; resolves false when a later read overtook this one. */
-    const read = async (): Promise<boolean> => {
-        if (store === null) {
-            return false;
-        }
-        const mine = ++reads;
-        const kept = store;
-        const [rows, chosen, method] = await Promise.all([
-            kept.appLockRequired(),
-            kept.appLockChoice(),
-            deps.auth.method().catch((error: unknown) => {
-                onError(error);
-                return 'none' as const;
-            }),
-        ]);
-        if (mine !== reads) {
-            return false;
-        }
-        lock = { required: rows.map((row) => ({ id: row.id, name: workspaceTitle(row) })), chosen, method };
-        emit();
-        return true;
+    /** Reads the settings, after any read still running. A failed capability read is 'unknown', never 'none'. */
+    const read = (): Promise<number> => {
+        const mine = ++queued;
+        const next = reads.then(async () => {
+            if (store === null) {
+                return;
+            }
+            const kept = store;
+            const [rows, chosen, method] = await Promise.all([
+                kept.appLockRequired(),
+                kept.appLockChoice(),
+                deps.auth.method().catch((error: unknown): AppLockMethod => {
+                    onError(error);
+                    return 'unknown';
+                }),
+            ]);
+            lock = { required: rows.map((row) => ({ id: row.id, name: workspaceTitle(row) })), chosen, method };
+            emit();
+        });
+        reads = next.catch(() => {});
+        return next.then(() => mine);
+    };
+    const relockNow = () => {
+        relockAfter = queued;
     };
 
-    /** Settles the state after a read: `relock` at a cold start and after a long trip. */
-    const decide = (relock: boolean) => {
+    /**
+     * Settles the state after a read. It never opens a lock (only an unlock does) and never takes the
+     * background cover away (only a return does); it locks when a relock is due, and turns the unmet
+     * cover into the lock, or away, once the phone or the policy changed.
+     */
+    const decide = (read: number) => {
+        const due = relockAfter !== null && read > relockAfter;
         if (appLockUnmet(lock)) {
-            set({ kind: 'unmet', workspaces: lock.required });
+            if (!(state.kind === 'locked' && asking)) {
+                if (due) {
+                    relockAfter = null;
+                }
+                set({ kind: 'unmet', workspaces: lock.required });
+            }
             return;
         }
         const on = appLockOn(lock);
-        if (relock && on) {
-            lockNow();
-        } else if (state.kind === 'unmet' || state.kind === 'covered') {
-            // Met now (a passcode set, the workspace removed) or back from a short trip.
-            if (on && state.kind === 'unmet') {
+        if (due) {
+            relockAfter = null;
+            if (on) {
+                lockNow();
+            } else if (state.kind === 'covered' && !inBackground()) {
+                // A long return with the lock off now.
+                set({ kind: 'open' });
+            }
+        }
+        if (state.kind === 'unmet') {
+            // Met now (a passcode set) or no longer required (the workspace removed).
+            if (on) {
                 lockNow();
             } else {
                 set({ kind: 'open' });
             }
-        } else if (state.kind === 'locked' && !on && !asking) {
-            set({ kind: 'open' });
         }
     };
 
-    const readThenDecide = (relock: boolean) =>
-        read()
-            .then((current) => {
-                if (current) {
-                    decide(relock);
-                }
-            })
-            .catch(onError);
+    const inBackground = () => deps.appState.current() === 'background';
+
+    const readThenDecide = () => read().then(decide).catch(onError);
 
     const ask = async (prompt: string) => {
         if (state.kind !== 'locked' || asking) {
@@ -315,18 +342,23 @@ export function createAppLock(deps: AppLockDeps): AppLock {
         if (outcome === 'unlocked') {
             // Android's passcode screen is a trip to the background: it doesn't count.
             backgroundedAt = null;
+            relockAfter = null;
             set({ kind: 'open' });
             return;
         }
-        if (outcome === 'unavailable') {
+        if (outcome === 'unavailable' || lock.method === 'unknown') {
+            // The phone may have changed, or its capabilities couldn't be read: read them again.
             await read().catch(onError);
-            if (appLockUnmet(lock)) {
-                set({ kind: 'unmet', workspaces: lock.required });
-                return;
-            }
-            if (!appLockOn(lock)) {
-                set({ kind: 'open' });
-                return;
+            if (outcome === 'unavailable') {
+                if (appLockUnmet(lock)) {
+                    set({ kind: 'unmet', workspaces: lock.required });
+                    return;
+                }
+                if (!appLockOn(lock)) {
+                    // Nothing requires it, and the phone has nothing to unlock with.
+                    set({ kind: 'open' });
+                    return;
+                }
             }
         }
         set({ kind: 'locked', episode: mine, asking: false, failed: true });
@@ -344,12 +376,15 @@ export function createAppLock(deps: AppLockDeps): AppLock {
             const away = now() - backgroundedAt;
             backgroundedAt = null;
             // A clock set back counts as a long trip.
-            const long = away < 0 || away > APP_LOCK_AFTER_MS;
-            if (long || state.kind === 'unmet') {
-                void readThenDecide(long);
+            if (away < 0 || away > APP_LOCK_AFTER_MS) {
+                relockNow();
             } else if (state.kind === 'covered') {
+                // A short trip (a picker, a share sheet): the cover goes, with no prompt.
                 set({ kind: 'open' });
             }
+            // Every return reads the phone again (a passcode or Face ID set up meanwhile), keeping the
+            // cover and any lock due.
+            void readThenDecide();
         }
         if (appState === 'active' && askWhenActive !== null && state.kind === 'locked') {
             const prompt = askWhenActive;
@@ -370,11 +405,10 @@ export function createAppLock(deps: AppLockDeps): AppLock {
         start: async (next) => {
             store = next;
             unsubscribe ??= deps.appState.subscribe(follow);
-            if (await read()) {
-                decide(true);
-            }
+            relockNow();
+            decide(await read());
         },
-        refresh: () => readThenDecide(false),
+        refresh: () => readThenDecide(),
         appeared: (prompt) => {
             if (state.kind !== 'locked' || askedThisEpisode) {
                 return;
@@ -401,7 +435,7 @@ export function createAppLock(deps: AppLockDeps): AppLock {
                     return 'failed' as const;
                 });
                 if (outcome !== 'unlocked') {
-                    if (outcome === 'unavailable') {
+                    if (outcome === 'unavailable' || lock.method === 'unknown') {
                         await read().catch(onError);
                     }
                     return false;
@@ -462,6 +496,7 @@ const ROW_TITLES: Readonly<Record<AppLockMethod, string>> = {
     biometrics: 'app-lock.row.biometrics',
     passcode: 'app-lock.row.passcode',
     none: 'app-lock.row.passcode',
+    unknown: 'app-lock.row.unknown',
 };
 
 export function appLockRow(lock: AppLockSettings, os: 'ios' | 'android'): AppLockRow {
@@ -479,6 +514,10 @@ export function appLockRow(lock: AppLockSettings, os: 'ios' | 'android'): AppLoc
             disabled: true,
             note: settings(os === 'ios' ? 'app-lock.unavailable-ios' : 'app-lock.unavailable-android'),
         };
+    }
+    if (lock.method === 'unknown') {
+        // Couldn't be read: nothing to change until a return to the foreground reads it again.
+        return { title, on: lock.chosen, disabled: true, note: settings('app-lock.unreadable') };
     }
     return { title, on: lock.chosen, disabled: false, note: settings('app-lock.note') };
 }

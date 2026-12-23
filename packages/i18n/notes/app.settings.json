@@ -151,5 +151,7 @@
     "app-lock.note": "Under the app lock switch: when the app asks. \"A minute\" is the time in the background after which it asks again.",
     "app-lock.required": "Under the app lock switch when a workspace's admin requires the lock: it shows on and can't be turned off. {{names}} is the list of those workspaces' names; count is how many.",
     "app-lock.unavailable-ios": "Under the app lock switch on an iPhone with no Face ID, Touch ID or passcode: the switch can't be turned on until one is set up. Face ID and Touch ID are Apple's product names.",
-    "app-lock.unavailable-android": "Under the app lock switch on an Android phone with no screen lock (PIN, pattern or password): the switch can't be turned on until one is set."
+    "app-lock.unavailable-android": "Under the app lock switch on an Android phone with no screen lock (PIN, pattern or password): the switch can't be turned on until one is set.",
+    "app-lock.row.unknown": "Name of the app lock switch when the phone's Face ID, fingerprint or passcode settings couldn't be read, so the app can't name the method.",
+    "app-lock.unreadable": "Under the app lock switch when the phone's Face ID, fingerprint and passcode settings couldn't be read (a passing error): the switch can't change until the app reads them again, when the person comes back to it."
 }

@@ -1645,12 +1645,14 @@ export interface EnglishResources {
                 biometrics: 'Lock $t(common:product) with your fingerprint or face';
                 passcode: 'Lock $t(common:product) with your passcode';
                 'screen-lock': 'Lock $t(common:product) with your screen lock';
+                unknown: 'Lock $t(common:product)';
             };
             note: '$t(common:product) asks when it opens, and when you come back after more than a minute away.';
             required_one: 'Required by {{names, list}}, so it can’t be turned off here.';
             required_other: 'Required by {{names, list}}, so it can’t be turned off here.';
             'unavailable-ios': 'Set up Face ID, Touch ID or a passcode on this iPhone to use the app lock.';
             'unavailable-android': 'Set a screen lock on this phone to use the app lock.';
+            unreadable: 'This phone’s Face ID, fingerprint and passcode settings couldn’t be read. $t(common:product) tries again when you come back to it.';
         };
         account: {
             title: 'Account';

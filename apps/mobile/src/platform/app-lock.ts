@@ -31,18 +31,21 @@ export async function startAppLock(store: Registry): Promise<void> {
 }
 
 /**
- * The open workspace's policy as its `/api/state` says it now (`settings.appPolicy.appLock`),
- * kept in the registry; a change is read again at once (screens/workspace-summary.tsx).
+ * The open workspace's policy as a network answer of its `/api/state` says it now
+ * (`settings.appPolicy.appLock`; the scope's `onAppLockPolicy`, never the cached row), kept in the
+ * registry; a change is read again at once.
  */
 export async function keepAppLockPolicy(id: string, required: boolean): Promise<void> {
     if (registry === null) {
         return;
     }
+    // /api/state answers every few seconds: write only a change.
     const before = appLock.settings().required.some((workspace) => workspace.id === id);
-    await registry.setAppLockRequired(id, required);
-    if (before !== required) {
-        await appLock.refresh();
+    if (before === required) {
+        return;
     }
+    await registry.setAppLockRequired(id, required);
+    await appLock.refresh();
 }
 
 /** Settings' switch: turning it on asks first. A lock turned on forgets the switcher's old pictures (iOS). */

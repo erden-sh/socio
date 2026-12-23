@@ -36,8 +36,17 @@ function fakes(options: { required?: string[]; chosen?: boolean; method?: AppLoc
     let current = 'active';
     const listeners = new Set<(state: string) => void>();
     let clock = 1_000_000;
+    let unreadable = false;
+    /** While set, capability reads wait for it: reads that overlap. */
+    let held: Promise<void> | null = null;
     const auth: AppLockAuth = {
-        method: async () => method,
+        method: async () => {
+            await held;
+            if (unreadable) {
+                throw new Error('native read failed');
+            }
+            return method;
+        },
         authenticate: (prompt) => {
             prompts.push(prompt);
             const next = answers.shift();
@@ -79,6 +88,21 @@ function fakes(options: { required?: string[]; chosen?: boolean; method?: AppLoc
         },
         setMethod: (next: AppLockMethod) => {
             method = next;
+        },
+        /** Makes the capability read reject (a native error), or work again. */
+        setUnreadable: (next: boolean) => {
+            unreadable = next;
+        },
+        /** Holds every capability read until the returned function is called. */
+        holdReads: () => {
+            let free = () => {};
+            held = new Promise((resolve) => {
+                free = () => {
+                    held = null;
+                    resolve();
+                };
+            });
+            return free;
         },
         isChosen: () => chosen,
         move: async (state: string, after = 0) => {
@@ -253,6 +277,131 @@ describe('a return to the foreground', () => {
         expect(lock.get()).toEqual({ kind: 'open' });
         await move('active', APP_LOCK_AFTER_MS * 10);
         expect(lock.get()).toEqual({ kind: 'open' });
+    });
+});
+
+describe('reads that overlap, and refreshes', () => {
+    /** Open after the cold start's unlock, with the person's own lock on. */
+    async function unlocked() {
+        const fake = fakes({ chosen: true });
+        fake.answers.push('unlocked');
+        await fake.lock.start(fake.store);
+        fake.lock.appeared(PROMPT);
+        await settle();
+        expect(fake.lock.get()).toEqual({ kind: 'open' });
+        return fake;
+    }
+
+    it('a refresh while in the background keeps the cover', async () => {
+        const { lock, move } = await unlocked();
+        await move('background');
+        await lock.refresh();
+        expect(lock.get()).toEqual({ kind: 'covered' });
+    });
+
+    it('a refresh begun before a long return can’t settle it open', async () => {
+        const { lock, move, holdReads } = await unlocked();
+        await move('background');
+        const free = holdReads();
+        const refreshed = lock.refresh();
+        await move('active', APP_LOCK_AFTER_MS + 1);
+        free();
+        await refreshed;
+        await settle();
+        expect(lock.get()).toMatchObject({ kind: 'locked', episode: 2 });
+    });
+
+    it('a refresh begun during a long return’s read doesn’t drop the relock', async () => {
+        const { lock, move, holdReads } = await unlocked();
+        await move('background');
+        const free = holdReads();
+        await move('active', APP_LOCK_AFTER_MS + 1);
+        const refreshed = lock.refresh();
+        free();
+        await refreshed;
+        await settle();
+        expect(lock.get()).toMatchObject({ kind: 'locked', episode: 2 });
+    });
+
+    it('a refresh never opens a lock: only an unlock does', async () => {
+        const { lock, store, rows } = fakes({ required: ['Acme'] });
+        await lock.start(store);
+        rows.length = 0;
+        await lock.refresh();
+        expect(lock.get()).toMatchObject({ kind: 'locked' });
+    });
+});
+
+describe('a capability read that fails', () => {
+    it('isn’t taken as nothing to unlock with: the person’s lock stays on at the cold start', async () => {
+        const { lock, store, setUnreadable } = fakes({ chosen: true });
+        setUnreadable(true);
+        await lock.start(store);
+        expect(lock.get()).toMatchObject({ kind: 'locked' });
+        expect(lock.settings().method).toBe('unknown');
+    });
+
+    it('keeps the lock through a refresh and a long return', async () => {
+        const { lock, store, answers, move, setUnreadable } = fakes({ chosen: true });
+        answers.push('unlocked');
+        await lock.start(store);
+        lock.appeared(PROMPT);
+        await settle();
+        setUnreadable(true);
+        await move('background');
+        await move('active', APP_LOCK_AFTER_MS + 1);
+        expect(lock.get()).toMatchObject({ kind: 'locked', episode: 2 });
+        await lock.refresh();
+        expect(lock.get()).toMatchObject({ kind: 'locked', episode: 2 });
+    });
+
+    it('Unlock tries again, and reads the phone again after a failure', async () => {
+        const { lock, store, answers, setUnreadable } = fakes({ chosen: true });
+        setUnreadable(true);
+        await lock.start(store);
+        answers.push('failed');
+        await lock.unlock(PROMPT);
+        expect(lock.get()).toMatchObject({ kind: 'locked', failed: true });
+        setUnreadable(false);
+        answers.push('canceled');
+        await lock.unlock(PROMPT);
+        expect(lock.settings().method).toBe('face-id');
+        answers.push('unlocked');
+        await lock.unlock(PROMPT);
+        expect(lock.get()).toEqual({ kind: 'open' });
+    });
+
+    it('turns Settings’ row off with a note, keeping the choice as it is', () => {
+        const row = appLockRow({ required: [], chosen: true, method: 'unknown' }, 'ios');
+        expect(row).toMatchObject({ on: true, disabled: true });
+        expect(en(row.note)).toContain('couldn’t be read');
+    });
+});
+
+describe('a short trip', () => {
+    it('reads the phone again: a passcode set up meanwhile turns Settings’ row on', async () => {
+        const { lock, store, setMethod, move } = fakes({ method: 'none' });
+        await lock.start(store);
+        expect(appLockRow(lock.settings(), 'ios').disabled).toBe(true);
+        setMethod('passcode');
+        await move('background');
+        await move('active', 5_000);
+        expect(lock.settings().method).toBe('passcode');
+        expect(appLockRow(lock.settings(), 'ios').disabled).toBe(false);
+        expect(lock.get()).toEqual({ kind: 'open' });
+    });
+
+    it('keeps a lock that hasn’t been unlocked, and its prompt in flight', async () => {
+        const { lock, store, setMethod, move, prompts } = fakes({ required: ['Acme'] });
+        await lock.start(store);
+        lock.appeared(PROMPT);
+        await settle();
+        setMethod('touch-id');
+        await move('background');
+        await move('active', 5_000);
+        expect(lock.settings().method).toBe('touch-id');
+        expect(lock.get()).toMatchObject({ kind: 'locked', asking: true });
+        expect(prompts).toHaveLength(1);
     });
 });
 

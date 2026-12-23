@@ -2,7 +2,6 @@ import { useEffect } from 'react';
 
 import { useCollections, useHasWorkspaceScope, useLiveQuery, useWorkspaceScope } from '../live';
 import { keepSummary } from '../platform/active-scope';
-import { keepAppLockPolicy } from '../platform/app-lock';
 import { setPushBadge } from '../platform/push';
 import { refreshWorkspaceLogo } from '../platform/workspace-logo';
 import { badgeCount } from '../push/badge';
@@ -15,10 +14,9 @@ import { chatsQuery, shellQuery, shellRows, sociosQuery } from '../shell/queries
 // isn't open, and the app icon's badge. It draws nothing, and waits for
 // the state row, which holds the name and says whether rooms are on. The
 // row's settings also say the branding in force: its logo is taken again as
-// the scope opens and whenever it changes (CB-574, platform/workspace-logo.ts),
-// and the app lock policy in force (`appPolicy.appLock`), kept in the registry
-// for the app lock (platform/app-lock.ts); a server without it keeps what the
-// manifest said at sign-in.
+// the scope opens and whenever it changes (CB-574, platform/workspace-logo.ts).
+// Not the app lock's policy: the cached row may be older than the manifest a
+// sign-in kept, so only network answers carry it (the scope's onAppLockPolicy).
 
 export function WorkspaceSummary() {
     return useHasWorkspaceScope() ? <Summary /> : null;
@@ -39,7 +37,6 @@ function Summary() {
     const id = scope.workspace.id;
     // Undefined until the state row is in, or from a server whose rows don't carry branding: nothing to refresh.
     const logo = state === null ? undefined : state.settings.branding?.logo;
-    const appLockRequired = state?.settings.appPolicy?.appLock;
     const name = summary?.name;
     const unread = summary?.unread;
     useEffect(() => {
@@ -49,13 +46,6 @@ function Summary() {
             );
         }
     }, [id, name, unread]);
-    useEffect(() => {
-        if (typeof appLockRequired === 'boolean') {
-            keepAppLockPolicy(id, appLockRequired).catch((error: unknown) =>
-                console.warn('[app-lock] policy not kept', error),
-            );
-        }
-    }, [id, appLockRequired]);
     useEffect(() => {
         if (logo !== undefined) {
             void refreshWorkspaceLogo(scope, logo);

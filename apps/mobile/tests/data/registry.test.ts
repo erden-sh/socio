@@ -604,6 +604,7 @@ describe('openRegistry', () => {
         expect(await older.appLockChoice()).toBe(false);
         await older.setAppLockRequired(ada.id, true);
         await expect(older.setAppLockChoice(true)).rejects.toThrow(RegistryError);
+        expect(await older.get(ada.id)).toMatchObject({ appLock: null });
         await older.close();
 
         const { registry } = await opened(keys);
@@ -623,6 +624,16 @@ describe('openRegistry', () => {
         });
         await registry.setManifest(ada.id, { serverWorkspaceId: 'ws-acme', leaseDays: 30, wipeDays: 30 });
         expect((await registry.appLockRequired()).map((row) => row.id)).toEqual([ada.id]);
+        expect(await registry.get(ada.id)).toMatchObject({ appLock: 1 });
+        // A rollback's copy of a row that had none puts the unknown back.
+        await registry.setManifest(ada.id, {
+            serverWorkspaceId: 'ws-acme',
+            leaseDays: 30,
+            wipeDays: 30,
+            appLock: null,
+        });
+        expect(await registry.get(ada.id)).toMatchObject({ appLock: null });
+        await registry.setAppLockRequired(ada.id, true);
         // A row being added (pending) or wiped doesn't count.
         const bob = await newWorkspace('u-2');
         await registry.add({
@@ -697,6 +708,7 @@ describe('the registry', () => {
             wipeDays: null,
             installSetAt: null,
             position: 0,
+            appLock: null,
         });
         await registry.markReady(ada.id);
         expect(await registry.get(ada.id)).toMatchObject({ state: 'ready' });
