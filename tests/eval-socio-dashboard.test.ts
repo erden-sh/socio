@@ -127,6 +127,28 @@ it('passes a socio that fixes what validate_dashboard found, then creates the dr
     expect(verdict.text).toMatch(/checks that found problems: 1/);
 });
 
+it('passes a run whose failed call the socio recovered from with a later call of the same tool', async () => {
+    const { fetchImpl } = site(
+        turn(
+            call('1', 'data_query', { error: 'Input validation failed for tool data_query' }),
+            call('2', 'data_query', { columns: ['n'], rows: [[3]] }),
+            call('3', 'create_dashboard', { dashboard: { id: 'db_new' } }),
+        ),
+        true,
+    );
+    const found = await runEval({
+        site: 'https://a.example.test',
+        session: 'sid=1',
+        socio: 'soc',
+        dataset: 'ds1',
+        fetchImpl,
+    });
+    expect(found).toMatchObject({ failedCalls: 1, unrecoveredCalls: 0 });
+    const verdict = report('https://a.example.test', found);
+    expect(verdict.ok).toBe(true);
+    expect(verdict.text).toMatch(/failed: 1 \(data_query\), not recovered: 0/);
+});
+
 it('still fails a check tool that refused', async () => {
     const { fetchImpl } = site(
         turn(

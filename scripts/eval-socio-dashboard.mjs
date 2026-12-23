@@ -15,9 +15,10 @@
 // SOCIO_CHECK_SESSION holds the same in the environment. Nothing secret is
 // printed. The dataset must be one that socio may read.
 //
-// Exit 0 when a draft was made and no tool call failed (a validate or preview
-// answer that found problems in the draft is a finding, not a failure), 1 when
-// not, 2 for a usage error.
+// Exit 0 when a draft was made and every failed tool call was recovered from (a
+// later call of the same tool worked; a validate or preview answer that found
+// problems in the draft is a finding, not a failure), 1 when not, 2 for a usage
+// error.
 import console from 'node:console';
 import process from 'node:process';
 import { pathToFileURL } from 'node:url';
@@ -115,9 +116,14 @@ export function summarize(events) {
         }
     }
     const failed = results.filter((r) => r.failed);
+    // A failed call the socio recovered from: a later call of the same tool worked.
+    const unrecovered = failed.filter(
+        (r) => !results.slice(results.indexOf(r) + 1).some((later) => later.name === r.name && !later.failed),
+    );
     return {
         toolCalls: results.length,
         failedCalls: failed.length,
+        unrecoveredCalls: unrecovered.length,
         checkFindings: results.filter((r) => r.finding).length,
         failedTools: [...new Set(failed.map((r) => r.name))],
         created,
@@ -213,13 +219,14 @@ export async function runEval({ site, session, socio, dataset, fetchImpl = fetch
 /** The report: one line per finding, then the verdict. */
 export function report(site, found) {
     // A stream that ended before RUN_FINISHED proves nothing.
-    const ok = found.finished && found.drafts.length > 0 && found.failedCalls === 0 && !found.error;
+    // A failed call the socio recovered from (a later call of the same tool worked) doesn't fail the run.
+    const ok = found.finished && found.drafts.length > 0 && found.unrecoveredCalls === 0 && !found.error;
     return {
         ok,
         text: [
             `socio dashboard eval: ${new URL(site).origin}`,
             `draft dashboard: ${found.drafts.length ? `yes (${found.drafts.map((d) => `${d.id} "${d.title}"`).join(', ')})` : 'no'}`,
-            `tool calls: ${found.toolCalls}, failed: ${found.failedCalls}${found.failedTools.length ? ` (${found.failedTools.join(', ')})` : ''}`,
+            `tool calls: ${found.toolCalls}, failed: ${found.failedCalls}${found.failedTools.length ? ` (${found.failedTools.join(', ')})` : ''}${found.failedCalls ? `, not recovered: ${found.unrecoveredCalls}` : ''}`,
             ...(found.checkFindings
                 ? [`checks that found problems: ${found.checkFindings} (validate or preview; not failures)`]
                 : []),
