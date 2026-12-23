@@ -29,7 +29,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
-### Summary
+## v0.72.0 (2026-12-23)
 
 This release helps socios on small models build dashboards, makes the dashboards list easier to browse, and brings back the app lock switch now that the Socio app enforces it.
 
