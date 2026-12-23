@@ -29,8 +29,13 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### New
+
+- **A short dashboard reference for agents:** the help article Dashboards for agents (`/docs/dashboards-for-agents`) starts with a complete dashboard (a monthly bar chart, a tile against last month, a top list), then the definition, the block types, the query spec and the common errors, short enough for a small model to read in one go
+
 ### Changed
 
+- **Socios on small models build dashboards from the short reference (early access, `agent-docs-compact`):** with the flag on, the data tools send socios and connected agents to the short reference instead of the long one, and help articles reach them without the padding of their tables, so a socio no longer pages through the long article in small pieces
 - **Dataset preparation is logged:** the one-time row-stamp preparation of an existing dataset now writes `Data space:` lines to the server log (start, progress at most once a minute, finish, or why it stopped), by dataset id only (CB-451)
 
 ### Fixed
