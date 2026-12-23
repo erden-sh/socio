@@ -1,6 +1,8 @@
 import { useEffect, useSyncExternalStore } from 'react';
+import { Alert, Linking } from 'react-native';
 
-import { CAMERA_DENIED, PICK_FAILED } from '../chat/attachment-tray';
+import { CAMERA_DENIED, OPEN_SETTINGS, PICK_FAILED } from '../chat/attachment-tray';
+import { ACTIONS } from '../chat/long-press';
 import {
     addPastedImage,
     addPickedImage,
@@ -13,6 +15,7 @@ import {
     PHOTO_NEEDS_CONNECTION,
 } from '../editor/paste-image';
 import type { EditorSession } from '../editor/session';
+import { useSay } from '../i18n/use-t';
 import { useSyncStatus, useWorkspaceScope } from '../live';
 import type { AuthedFetch } from '../net/authed-fetch';
 import { appState } from '../platform/app-state';
@@ -45,6 +48,8 @@ interface PasteTarget {
     readonly online: boolean;
     readonly uploads: FileUploads;
     readonly fetch: AuthedFetch;
+    /** The camera refused: the system's alert with Open Settings, as the chat's and Media's. */
+    readonly cameraDenied: () => void;
 }
 
 export interface PagePaste {
@@ -150,7 +155,7 @@ export function createPagePaste(): PagePaste {
                 return null;
             }
             if (picked.kind === 'denied') {
-                at.session.showNotice(CAMERA_DENIED);
+                at.cameraDenied();
                 return null;
             }
             const file = picked.kind === 'picked' ? picked.files[0] : undefined;
@@ -191,11 +196,19 @@ export function usePagePaste(paste: PagePaste, spaceId: string | null, session: 
     const scope = useWorkspaceScope();
     const { reconnecting } = useSyncStatus();
     const { uploads, fetch } = scope;
+    const say = useSay();
 
     useEffect(() => {
-        paste.connect(spaceId === null ? null : { session, spaceId, online: !reconnecting, uploads, fetch });
+        const cameraDenied = () =>
+            Alert.alert(say(CAMERA_DENIED), undefined, [
+                { text: say(ACTIONS.cancel), style: 'cancel' },
+                { text: say(OPEN_SETTINGS), onPress: () => void Linking.openSettings() },
+            ]);
+        paste.connect(
+            spaceId === null ? null : { session, spaceId, online: !reconnecting, uploads, fetch, cameraDenied },
+        );
         return () => paste.connect(null);
-    }, [paste, session, spaceId, reconnecting, uploads, fetch]);
+    }, [paste, session, spaceId, reconnecting, uploads, fetch, say]);
 
     useEffect(() => {
         if (spaceId === null) {

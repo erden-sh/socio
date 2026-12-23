@@ -3573,7 +3573,8 @@ The `PageEditor` route, no path, pushed from a page's Edit (`pageEditorAction`):
 - **Adding a photo** (socio-140): the toolbar's Add photo (after Paste image) is a menu of Camera and
   Photos (`ActionMenu`, `pick(source, 1)`); the photo takes the paste's path from its file on
   (`addPickedImage`: the page image profile, the Files upload, the Space's image), one at a time with
-  the pastes, online only (`PHOTO_NEEDS_CONNECTION`), and reaches the WebView from the image cache (no
+  the pastes, online only (`PHOTO_NEEDS_CONNECTION`), a refused camera the system's alert with Open
+  Settings (the chat's and Media's), and reaches the WebView from the image cache (no
   data URI). Not checked on a device: where the cursor is after the picker hid the keyboard.
 - **A page's own pictures** (`src/editor/pictures.ts` under Node, bound in
   `src/platform/editor-pictures.ts`): the session answers `socio-images-wanted` from the image cache

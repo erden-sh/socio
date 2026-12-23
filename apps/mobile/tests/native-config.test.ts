@@ -1126,7 +1126,9 @@ describe('the introspected Expo config', () => {
         (variant) => {
             const config = of(variant);
             expect(CAMERA_PURPOSE).toMatch(/scan the QR code/);
-            expect(CAMERA_PURPOSE).toMatch(/photo to attach/);
+            expect(CAMERA_PURPOSE).toBe(
+                'Socio uses the camera to scan the QR code from Socio on a computer, and when you take a photo to attach, upload to Media, or add to a page.',
+            );
             const plugin = config.plugins.find((entry) => Array.isArray(entry) && entry[0] === 'expo-camera');
             expect(plugin?.[1]).toEqual({
                 cameraPermission: CAMERA_PURPOSE,
