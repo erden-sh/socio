@@ -943,3 +943,37 @@ it('keeps the starter box usable with no raw keys when the composer’s words fa
         expect(document.querySelector<HTMLElement>('[data-testid="chat"]')!.dataset.prompt).toBe('Still asks');
     });
 });
+
+it('keeps the focus in the box across the phone width, both ways, and gives it back to the opener on closing (review of #410, round 2)', async () => {
+    const box = () => document.querySelector<HTMLTextAreaElement>('#ask-prompt');
+    const close = async () => {
+        await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Close Ask a socio"]')!.click());
+        await settle();
+        await settle();
+    };
+    for (const [start, other] of [
+        [1280, 390],
+        [390, 1280],
+    ] as const) {
+        window.innerWidth = start;
+        await render('/spaces/s1/pages/p1');
+        button().focus();
+        await act(async () => button().click());
+        await settle();
+        expect(document.activeElement).toBe(box());
+        // Across and back: the box keeps the focus each time; the sheet's going takes nothing.
+        await act(async () => widthTo(other));
+        await settle();
+        await settle();
+        expect(document.activeElement).toBe(box());
+        await act(async () => widthTo(start));
+        await settle();
+        await settle();
+        expect(document.activeElement).toBe(box());
+        await close();
+        expect(dialog()).toBeNull();
+        expect(document.activeElement).toBe(button());
+        act(() => root?.unmount());
+        document.body.replaceChildren();
+    }
+});

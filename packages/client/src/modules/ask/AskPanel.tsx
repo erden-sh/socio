@@ -8,7 +8,7 @@ import {
     X,
     type LucideIcon,
 } from 'lucide-react';
-import { useContext, useEffect, useEffectEvent, useRef, useState } from 'react';
+import { useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router';
 
@@ -99,12 +99,25 @@ export const AskMenuItem = onDemand(['ask'], function AskMenuItem(_props: SlotPr
 export const AskButton = onDemand(['ask'], function AskButton(_props: SlotProps['header.actions']) {
     const { t } = useTranslation(['ask']);
     const [open, setOpen] = useState(false);
+    // Whether Ask is open now, for a handler that runs after its box has gone.
+    const stillOpen = useRef(false);
+    useLayoutEffect(() => {
+        stillOpen.current = open;
+    });
     const mobile = useIsMobile();
     const dock = useSideDock();
     const hints = useUiHints();
     const shortcut = askShortcut(hints);
     const before = useRef<HTMLElement | null>(null);
     const content = useRef<HTMLDivElement>(null);
+    // The button, whichever presentation shows it.
+    const opener = useRef<HTMLButtonElement>(null);
+    // Where the focus goes back on closing: where it was on opening, or the
+    // button if that was the button of the other presentation (it remounts).
+    const returnTo = () => {
+        const back = before.current;
+        return back?.isConnected ? back : back ? opener.current : null;
+    };
     const docked = useRef<HTMLElement>(null);
     // What the last `openAsk` asked for (a draft, an item), for this opening only.
     const [opening, setOpening] = useState<AskOpening & { seq: number }>();
@@ -165,7 +178,7 @@ export const AskButton = onDemand(['ask'], function AskButton(_props: SlotProps[
     };
     const close = () => {
         // Focus goes back where it was before the panel opened.
-        const back = before.current;
+        const back = returnTo();
         change(false);
         if (back?.isConnected) {
             back.focus();
@@ -183,7 +196,7 @@ export const AskButton = onDemand(['ask'], function AskButton(_props: SlotProps[
         if (open) {
             return;
         }
-        const back = before.current;
+        const back = returnTo();
         if (back?.isConnected && (!document.activeElement || document.activeElement === document.body)) {
             back.focus();
         }
@@ -211,6 +224,7 @@ export const AskButton = onDemand(['ask'], function AskButton(_props: SlotProps[
     }, [dockedOpen]);
     const trigger = (
         <Button
+            ref={opener}
             variant="ghost"
             size="icon"
             aria-label={t('ask:title')}
@@ -272,7 +286,13 @@ export const AskButton = onDemand(['ask'], function AskButton(_props: SlotProps[
                         )?.focus();
                     }}
                     onCloseAutoFocus={(event) => {
-                        const back = before.current;
+                        // The sheet goes because the window widened, not because Ask closed:
+                        // the dock takes the focus, and the way back waits for the close.
+                        if (stillOpen.current) {
+                            event.preventDefault();
+                            return;
+                        }
+                        const back = returnTo();
                         before.current = null;
                         if (back?.isConnected) {
                             event.preventDefault();
