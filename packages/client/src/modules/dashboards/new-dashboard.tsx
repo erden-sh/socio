@@ -9,7 +9,9 @@ import { openAsk } from '../ask/ask-context';
  * A new dashboard is asked of a socio in the Ask panel, beside the page
  * the person is on: the panel opens with the request filled in and not
  * sent, for them to finish and send. The socio makes it as a draft only
- * they see; a dataset it can't read yet it asks access for in the chat.
+ * they see. A dataset it can't read yet it asks access for in the chat,
+ * which the person approves there for a dataset they own (or a plugin's,
+ * for admins); otherwise the dataset's owner grants it.
  */
 export function useNewDashboard() {
     const { t } = useTranslation(['dashboards']);
