@@ -29,6 +29,10 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### New
+
+- **Plugin secrets from the shell:** `secrets-cli.js set-plugin-secret` sets a service plugin's own secret from stdin, as a named workspace admin, audited as theirs with cli; `list-plugin-secrets` shows what is set (socio-148, docs/SETUP.md "Plugin secrets from the shell").
+
 ### Fixed
 
 - **Short dashboard reference for agents:** it now says a bar or line chart has no `yLabel` (the series' labels name the values), which a socio guessed by analogy with `xLabel`, costing a refused check.
