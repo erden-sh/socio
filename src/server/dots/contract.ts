@@ -25,6 +25,7 @@ import type { ToolCallExtrasStore } from '@socio/foundation/turns/tool-call-extr
 import type { ToolImageSource } from '@socio/foundation/turns/tool-images';
 import type { ComputerHooks, DotTurn, MessageTurn } from '@socio/foundation/turns/turn';
 import type { ContextSettings } from '@socio/shared/context-settings';
+import type { FlagKey } from '@socio/shared/flags';
 import type { LimitValues } from '@socio/shared/limits';
 import type { OperationsSettings } from '@socio/shared/operations/operations';
 import type { RunWaitInfo } from '@socio/shared/runs/run-phase';
@@ -73,6 +74,8 @@ export interface DotExtensions {
      * out of every turn's tools, core and module ones alike.
      */
     toolsOff?: (turn: DotTurn) => ReadonlySet<string>;
+    /** Whether a feature flag is on for the turn's person (CB-169), read once a turn. */
+    flagOn?: (key: FlagKey, userId: string) => boolean;
     /** The page the turn's conversation is about, for the prompt (`ServerModule.dotPageContext`). */
     pageContext?: (turn: DotTurn) => unknown;
     /** News for the prompt: what changed since the Dot last spoke (`ServerModule.dotNews`). */
@@ -120,7 +123,7 @@ export class TurnExtensions extends Context.Service<TurnExtensions, DotExtension
  * modules' prompt hooks, run in registry order.
  */
 export type DotTurnHooksShape = Required<
-    Pick<DotExtensions, 'tools' | 'toolsOff' | 'pageContext' | 'news' | 'turnNote'>
+    Pick<DotExtensions, 'tools' | 'toolsOff' | 'flagOn' | 'pageContext' | 'news' | 'turnNote'>
 >;
 
 export class DotTurnHooks extends Context.Service<DotTurnHooks, DotTurnHooksShape>()('socio/dots/DotTurnHooks') {}
@@ -299,8 +302,15 @@ export interface DotTurnEngine {
     tanstackTools(tools: ToolDefinition[]): AnyTool[];
     /** `learnedSkillTools`. */
     learnedSkillTools(context: BuiltInAgentFactoryContext, check: () => void): AnyTool[];
-    /** `toolInputRepair`: schema failures traced, numbers and booleans sent as text read. */
-    toolInputRepair(trace: (entry: Omit<TraceToolInput, 'kind' | 'round' | 'at'>) => void): ChatMiddleware;
+    /**
+     * `toolInputRepair`: schema failures traced, numbers and booleans sent as
+     * text read; with `recovery` (`tool-call-recovery`), JSON text read as
+     * arrays and objects, and failures worded for the model.
+     */
+    toolInputRepair(
+        trace: (entry: Omit<TraceToolInput, 'kind' | 'round' | 'at'>) => void,
+        options?: { recovery?: boolean },
+    ): ChatMiddleware;
 }
 
 /**

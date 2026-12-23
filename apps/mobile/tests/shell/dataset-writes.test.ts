@@ -47,7 +47,7 @@ import {
 } from '../../src/shell/dataset-writes';
 import { ACME_REF, createFixtureViewSource } from '../../src/sync/fixture-source';
 import { LOCAL_WRITE_CODES } from '../../src/sync/view-source';
-import { en } from '../helpers/words';
+import { en, enView } from '../helpers/words';
 
 // The write screens' words and view models (CB-469, CB-451),
 // under Node with the shared write fixtures.
@@ -128,16 +128,25 @@ describe('refusals in plain words', () => {
         expect(en(refusalCopy({ code: 'rate_limited', body: null, retryAfterSeconds: 1 }))).toBe(
             'Too many at once. Try again in 1 second.',
         );
-        expect(optionsInUseCopy(WRITE_FIXTURES.optionsInUse[0].inUse)).toEqual({
+        expect(enView(optionsInUseCopy(WRITE_FIXTURES.optionsInUse[0].inUse))).toEqual({
             title: 'Remove “Done”?',
             message: '12 rows use “Done”. They keep their values, shown as “Unknown option”.',
         });
         expect(
-            optionsInUseCopy([
-                { label: 'A', rows: 1 },
-                { label: 'B', rows: 2 },
-            ]).title,
-        ).toBe('Remove 2 options?');
+            enView(
+                optionsInUseCopy([
+                    { label: 'A', rows: 1 },
+                    { label: 'B', rows: 2 },
+                ]),
+            ),
+        ).toEqual({
+            title: 'Remove 2 options?',
+            message: '3 rows use “A”, “B”. They keep their values, shown as “Unknown option”.',
+        });
+        expect(enView(optionsInUseCopy([{ label: 'A', rows: 1 }]))).toEqual({
+            title: 'Remove “A”?',
+            message: '1 row uses “A”. It keeps its value, shown as “Unknown option”.',
+        });
     });
 
     it('puts a 400’s problems under their fields, in words, never the server’s English', () => {
@@ -291,11 +300,13 @@ describe('field settings', () => {
     it('checks a form before it is sent', () => {
         const form = fieldForm(status);
         expect(fieldFormProblems(form)).toEqual({});
-        expect(fieldFormProblems({ ...form, label: ' ', options: [{ id: 'x', label: '', color: 'red' }] })).toEqual({
+        expect(
+            enView(fieldFormProblems({ ...form, label: ' ', options: [{ id: 'x', label: '', color: 'red' }] })),
+        ).toEqual({
             label: 'A field needs a name.',
             options: 'Every option needs a name.',
         });
-        expect(fieldFormProblems({ ...form, kind: 'currency', currency: 'dollars', decimals: '30' })).toEqual({
+        expect(enView(fieldFormProblems({ ...form, kind: 'currency', currency: 'dollars', decimals: '30' }))).toEqual({
             currency: 'Use a three-letter currency code, like USD.',
             decimals: 'Use a whole number from 0 to 20.',
         });
@@ -312,13 +323,13 @@ describe('field settings', () => {
 
     it('says why a field can’t change', () => {
         const [id, , budget] = WRITE_FIXTURES.fieldSettingsResponse[0].fields;
-        expect(fieldLine(id!, true)).toEqual({ kind: 'ID', note: 'The table’s key', editable: false });
-        expect(fieldLine(budget!, true)).toEqual({
+        expect(enView(fieldLine(id!, true))).toEqual({ kind: 'ID', note: 'The table’s key', editable: false });
+        expect(enView(fieldLine(budget!, true))).toEqual({
             kind: 'Currency',
             note: 'Its column was removed from the table.',
             editable: false,
         });
-        expect(fieldLine(status, true)).toEqual({ kind: 'Select', note: null, editable: true });
+        expect(enView(fieldLine(status, true))).toEqual({ kind: 'Select', note: null, editable: true });
         expect(fieldLine(status, false).editable).toBe(false);
     });
 });
@@ -328,21 +339,27 @@ describe('the person picker', () => {
     const known = WRITE_FIXTURES.peopleLookup[0].users;
 
     it('keeps a deactivated person the cell holds, muted, and never offers one', () => {
-        expect(personRows(directory, ['u_bo'], known, '')).toEqual([
+        expect(enView(personRows(directory, ['u_bo'], known, '', en))).toEqual([
             { id: 'u_bo', name: 'Bo', chosen: true, muted: true, note: 'Deactivated' },
             { id: 'u_ada', name: 'Ada', chosen: false, muted: false },
         ]);
-        expect(personRows(directory, ['u_gone'], {}, '')[0]).toMatchObject({
+        expect(enView(personRows(directory, ['u_gone'], {}, '', en)[0])).toMatchObject({
             name: 'Unknown person',
             note: 'Not in this workspace',
         });
         // The lookup's `active` says it: someone it calls active but the directory doesn't list
         // (a socio) is kept, muted, with no note.
         expect(
-            personRows(directory, ['socio:s1'], { 'socio:s1': { name: 'Scout', avatar: null, active: true } }, '')[0],
+            personRows(
+                directory,
+                ['socio:s1'],
+                { 'socio:s1': { name: 'Scout', avatar: null, active: true } },
+                '',
+                en,
+            )[0],
         ).toEqual({ id: 'socio:s1', name: 'Scout', chosen: true, muted: true });
-        expect(personRows(directory, [], known, 'bo')).toEqual([]);
-        expect(personRows(directory, [], known, 'AD').map((r) => r.id)).toEqual(['u_ada']);
+        expect(personRows(directory, [], known, 'bo', en)).toEqual([]);
+        expect(personRows(directory, [], known, 'AD', en).map((r) => r.id)).toEqual(['u_ada']);
     });
 
     it('picks one person or toggles people, and lists the names a page lacks', () => {
@@ -439,7 +456,7 @@ describe('New row', () => {
         const fields = [
             { field: { ...TABLE_FIXTURE.list.fields[1]!, field: 'title', label: 'Title' }, required: true },
         ];
-        expect(missingRequired(fields, { title: '' })).toEqual({ title: 'Title is required.' });
+        expect(enView(missingRequired(fields, { title: '' }))).toEqual({ title: 'Title is required.' });
         expect(missingRequired(fields, { title: 'x' })).toEqual({});
         expect(createIdOf('3f2b1c9e-0d4a-4b8f-9c1e-7a6b5c4d3e2f')).toMatch(/^[A-Za-z0-9_-]{8,64}$/);
         expect(createIdOf('')).toBe('row-00000000');

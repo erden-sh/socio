@@ -48,7 +48,8 @@ import { LOCALE_FILES } from './locale-files';
  * archived banner, Scheduled and Paused). `app.unsent` the Unsent list and page. `dashboards` the web's
  * words a dashboard's settings say as the web's ParamBar does (a window's Dates and Last, its count and unit).
  * `dataspace.views` and `errors.dataspace` the web's words a dataset view says as the web's does (its
- * stamps being prepared after an upgrade, or refused for lack of disk space).
+ * stamps being prepared after an upgrade, or refused for lack of disk space); `dataspace.fields` the
+ * web's words Field settings say as the web's do (a kind's name, Currency, Unit, Add option).
  * `issues.detail` and `issues.form` the web's issue words an issue's admin actions say as the web does
  * (Apply, Ignore, Delete issue and its question, a file's "Delete <name>", what came of each).
  * `spaces.settings` and `spaces.memory` the web's Space settings and memory words a Space's Settings
@@ -104,6 +105,7 @@ export const APP_NAMESPACES = [
     'app.unsent',
     'dashboards',
     'dataspace.views',
+    'dataspace.fields',
     'errors.dataspace',
     'issues.detail',
     'issues.form',

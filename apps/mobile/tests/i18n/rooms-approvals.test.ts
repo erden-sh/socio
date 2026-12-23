@@ -152,6 +152,14 @@ import {
     sociosNote,
 } from '../../src/shell/new-room';
 import {
+    inviteHint,
+    leaveQuestion,
+    letInLabel,
+    memberOptionsLabel,
+    roomAdminNotice,
+    socioRemoveLabel,
+} from '../../src/shell/room-admin';
+import {
     ACTION_FALLBACK,
     BLOCK_COPY,
     DECLINE,
@@ -250,6 +258,7 @@ const VALUES: Record<string, WordValue> = {
     written: 'written 2 min ago',
     label: 'Everything',
     note: 'Nothing from this room.',
+    role: 'Member',
     count: 2,
 };
 
@@ -647,6 +656,19 @@ const ROOM_SURFACES: readonly unknown[] = [
     DISCARD_ROOM_QUESTION,
     DISCARD_ROOM.label,
     ACTIONS.cancel,
+    // A room's administration (src/shell/room-admin.ts).
+    letInLabel('Nova'),
+    inviteHint('member'),
+    inviteHint('admin'),
+    socioRemoveLabel('Nova'),
+    memberOptionsLabel('Bo'),
+    ...['not_admin', 'access.admin_only', 'last_admin', 'not_eligible', 'conflict', 'http-500'].map((reason) =>
+        roomAdminNotice({ kind: 'remove', name: 'Bo', invited: false }, { kind: 'refused', reason }),
+    ),
+    roomAdminNotice({ kind: 'invite', name: 'Bo' }, { kind: 'gone' }),
+    roomAdminNotice({ kind: 'invitable' }, { kind: 'refused', reason: 'http-500' }),
+    roomAdminNotice({ kind: 'leave', title: 'Launch', plan: 'archive' }, { kind: 'done', value: null }),
+    leaveQuestion(null, 'u-ana', 'Launch'),
 ];
 
 const APPROVAL_SURFACES: readonly unknown[] = [

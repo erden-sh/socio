@@ -137,6 +137,21 @@ export const FLAGS = [
         removeBy: '2027-06-30',
     },
     {
+        // Read in each socio turn, for the turn's person: tool inputs a model
+        // sent as JSON text where the schema wants an array or object are
+        // read, a failed input's error names each field and how to fix it,
+        // a tool call a model wrote as `<tool_call>` text runs as a call, and
+        // Chat Completions tools show their optional fields as optional.
+        key: 'tool-call-recovery',
+        title: 'Tool call recovery',
+        description:
+            'Socios recover more of the tool calls a small model gets slightly wrong: inputs sent as text, tool calls written out as text, and clearer errors for the model to fix the rest.',
+        stage: 'early-access',
+        default: false,
+        owner: 'server',
+        removeBy: '2027-03-01',
+    },
+    {
         // CB-451: the web sidebar's dataset items and Private
         // group, and placing datasets from a Space. The API is always on.
         key: 'datasets-in-spaces',

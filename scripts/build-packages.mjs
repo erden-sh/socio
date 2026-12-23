@@ -16,6 +16,7 @@
 // the root manifest's install: a package's dependencies stay in the root's too
 // (scripts/check-package-boundary.mjs). packages/shared/README.md has the design.
 //
+// First the typed keys, which @socio/i18n's declarations carry (scripts/i18n-types.mjs).
 // Then the dictionaries: scripts/i18n-build.mjs checks @socio/i18n's locales
 // and writes dist/i18n, which the server serves (docs/I18N.md).
 import { execFileSync } from 'node:child_process';
@@ -23,9 +24,14 @@ import { cpSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { writeTypes } from './i18n-types.mjs';
 import { builtPackages } from './workspace-packages.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
+
+// @socio/i18n's typed keys (src/resources.gen.ts), generated and never committed: its tsc
+// declares them for the server's (scripts/i18n-types.mjs).
+writeTypes();
 
 for (const { name, dir, build } of builtPackages(root)) {
     const pkg = join(root, dir);

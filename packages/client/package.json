@@ -6,7 +6,7 @@
     "description": "Socio's React client: the pages React Router renders on the server and hydrates in the browser. Built from the repository root to dist/web.",
     "scripts": {
         "test": "cross-env DO_NOT_TRACK=1 vitest run",
-        "typecheck": "tsc --noEmit",
+        "typecheck": "node ../../scripts/i18n-types.mjs --quiet && tsc --noEmit",
         "lint": "pnpm -w exec oxlint packages/client",
         "build": "pnpm -w run build:pages"
     },

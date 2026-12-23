@@ -6,6 +6,7 @@ import { withLengthFinish } from '@socio/foundation/turns/output-limit';
 import { withReasoningLifecycle } from '@socio/foundation/turns/reasoning-lifecycle';
 import { withNumberedToolCalls } from '@socio/foundation/turns/tool-call-args';
 import { withToolCallExtras } from '@socio/foundation/turns/tool-call-extras';
+import { withLooseToolSchemas } from '@socio/foundation/turns/tool-schemas';
 import type { InferenceCapabilities, WireApi } from '@socio/shared/inference';
 import { DEFAULT_WIRE_API, OPENAI_COMPATIBLE, WIRE_APIS } from '@socio/shared/inference';
 import { withReasoningOutput } from '@socio/shared/reasoning-output';
@@ -96,12 +97,15 @@ export function openAICompatibleModel(endpoint: {
                             // Each tool call's provider data (Gemini's thought
                             // signature), sent back with the call to this endpoint.
                             withToolCallExtras(
-                                openaiCompatibleText(model, {
-                                    apiKey: apiKey || 'unused',
-                                    baseURL: baseUrl,
-                                    api: 'chat-completions',
-                                    maxRetries: options?.maxRetries ?? 1,
-                                }),
+                                looseWhen(
+                                    options?.looseToolSchemas,
+                                    openaiCompatibleText(model, {
+                                        apiKey: apiKey || 'unused',
+                                        baseURL: baseUrl,
+                                        api: 'chat-completions',
+                                        maxRetries: options?.maxRetries ?? 1,
+                                    }),
+                                ),
                                 baseUrl,
                                 options?.toolCallExtras,
                             ),
@@ -116,6 +120,10 @@ export function openAICompatibleModel(endpoint: {
         chatCompletions,
     };
 }
+
+/** The adapter with its tools' own schemas (`tool-call-recovery`), when the turn's person has it. */
+const looseWhen = <T extends object>(loose: boolean | undefined, adapter: T): T =>
+    loose ? withLooseToolSchemas(adapter) : adapter;
 
 /** The first backend's fields from the environment's model settings. */
 export function backendFromSettings(settings: ModelSettings): BackendFields {

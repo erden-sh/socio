@@ -23,6 +23,7 @@ import { SnapshotShapeError } from '../../src/sync/errors';
 import { ROOM_INVITES_KIND } from '../../src/sync/kinds';
 import { createRoomActions, type RoomActionsOptions } from '../../src/sync/room-actions';
 import { ROOM_INVITES, ROOM_INVITES_SNAPSHOT } from '../../src/sync/room-invites';
+import { createRoomLeaves } from '../../src/sync/room-leaves';
 import { en, enView } from '../helpers/words';
 
 import { fakeNetwork, OFFLINE, WIFI } from './fakes';
@@ -65,12 +66,17 @@ function setup(answers: Record<string, () => Response | Promise<Response>>, opti
     const invitesChanged = vi.fn();
     const joined = vi.fn(async () => {});
     const actions = createRoomActions({
+        leaves: createRoomLeaves(),
         fetch,
         network,
         away: () => false,
         hold: () => null,
         invitesChanged,
         joined,
+        viewChanged: async () => {},
+        viewStale: () => {},
+        listChanged: () => {},
+        left: async () => {},
         ...options,
     });
     return { actions, calls, network, invitesChanged, joined };

@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { AbstractAgent } from '@ag-ui/client';
 import { type BaseEvent, type RunAgentInput, EventType } from '@ag-ui/core';
 import { BuiltInAgent, type ToolDefinition, defineTool, convertInputToTanStackAI } from '@copilotkit/runtime/v2';
-import { chat, type ChatMiddleware } from '@tanstack/ai';
+import { chat, type AnyTextAdapter, type ChatMiddleware } from '@tanstack/ai';
 import { Observable, concatMap } from 'rxjs';
 import { z } from 'zod';
 
@@ -34,6 +34,7 @@ import { assertSkillsFit, helpText, skillNote, type ChatSkill } from '@socio/fou
 import { withoutSkillActions } from '@socio/foundation/skills/skill-actions';
 import { DEFAULT_MAX_IMAGES, messageText, modelReadableMessages } from '@socio/foundation/turns/media-parts';
 import { limitedOutput } from '@socio/foundation/turns/output-limit';
+import { textToolCallsRecovered } from '@socio/foundation/turns/text-tool-calls';
 import { checkedToolCalls } from '@socio/foundation/turns/tool-call-args';
 import type { DotTurn, TurnCause } from '@socio/foundation/turns/turn';
 import { senderMetadata, senderOf, type MessageSender } from '@socio/foundation/workspace/client-messages';
@@ -190,6 +191,11 @@ async function* noteRunError(stream: AsyncIterable<{ type: string }>, onError: (
         yield chunk;
     }
 }
+
+/** The adapter with tool calls written as text recovered (`tool-call-recovery`), when the turn's person has it. */
+const textCallsWhen = (recovery: boolean, adapter: AnyTextAdapter): AnyTextAdapter =>
+    recovery ? textToolCallsRecovered(adapter) : adapter;
+
 /**
  * A Dot's agent for one turn. What it calls of other features comes in
  * `services`, built by the composition root over the same store, workspace
@@ -660,6 +666,10 @@ export class DotAgentCore extends AbstractAgent {
                         );
                     }
                     const textOnly = !!this.options.textOnly;
+                    // Tool calls a small model gets slightly wrong, recovered for
+                    // the turn's person when the flag is on for them: inputs sent
+                    // as text, calls written as text, errors worded for the model.
+                    const recovery = !textOnly && !!this.options.extensions?.flagOn?.('tool-call-recovery', actingUser);
                     // Long chats' notes (CB-137, CB-134), as in force when the turn starts.
                     const context = contextSettings(initialSettings, this.config.context);
                     // How much recalled context the turn's note carries (CB-173): the
@@ -734,9 +744,12 @@ export class DotAgentCore extends AbstractAgent {
                     //    the round with a status of what the turn did (CB-140);
                     // 5. limitedOutput: then drops the cut-off call and goes on, which
                     //    turns that `length` into `tool_calls` (CB-126);
-                    // 6. checkedToolCalls: then reads each whole call's arguments, so
+                    // 6. textToolCallsRecovered (tool-call-recovery): then turns
+                    //    complete `<tool_call>` blocks of a round's text, with no
+                    //    real call, into calls, never a round the limit cut off;
+                    // 7. checkedToolCalls: then reads each whole call's arguments, so
                     //    a cut-off call never counts as unreadable (CB-12);
-                    // 7. tracer.toolCalls (in the factory below): called once a round
+                    // 8. tracer.toolCalls (in the factory below): called once a round
                     //    of the loop, it numbers the rounds, and traces the calls as
                     //    the loop gets them, so a call 3 or 4 failed before it ran is
                     //    traced too.
@@ -744,7 +757,13 @@ export class DotAgentCore extends AbstractAgent {
                         assertSkillsFit(skillNotes, turnModel.capabilities);
                         return this.services.fitContext(
                             retried(
-                                tracer.adapter(turnModel.adapter({ maxRetries: 0, toolCallExtras })),
+                                tracer.adapter(
+                                    turnModel.adapter({
+                                        maxRetries: 0,
+                                        toolCallExtras,
+                                        ...(recovery ? { looseToolSchemas: true } : {}),
+                                    }),
+                                ),
                                 tracer.retries,
                             ),
                             {
@@ -789,41 +808,44 @@ export class DotAgentCore extends AbstractAgent {
                     const mayFallBack =
                         model.source.type === 'byo' && initialSettings.modelFallback !== false && !choice.strict;
                     const adapter = checkedToolCalls(
-                        limitedOutput(
-                            this.services.turns.busyModel(fitted(model), {
-                                label: model.label,
-                                ...(mayFallBack
-                                    ? {
-                                          fallback: async () => {
-                                              const shared = await inference.resolve({
-                                                  purpose: 'fallback',
-                                              });
-                                              if (!shared.ok || shared.model.source.type !== 'shared') {
-                                                  return undefined;
-                                              }
-                                              return {
-                                                  adapter: fitted(shared.model),
-                                                  label: shared.model.label,
-                                                  model: shared.model.model,
-                                                  modelOptions: shared.model.modelOptions,
-                                                  maxImages: maxImagesOf(shared.model),
-                                              };
-                                          },
-                                      }
-                                    : {}),
-                                onFallback: ({ from, to, reason }) => {
-                                    fellBack = { from, to };
-                                    tracer.fallback({ from, to, reason });
-                                    sideEvent({
-                                        type: EventType.CUSTOM,
-                                        name: RUN_MODEL_EVENT,
-                                        value: { label: to, model: null } satisfies RunModelInfo,
-                                    } as BaseEvent);
-                                },
-                                onUnavailable: () => (unavailable = true),
-                            }),
-                            (error) => (toolCallError = error),
-                            () => (cutOff = true),
+                        textCallsWhen(
+                            recovery,
+                            limitedOutput(
+                                this.services.turns.busyModel(fitted(model), {
+                                    label: model.label,
+                                    ...(mayFallBack
+                                        ? {
+                                              fallback: async () => {
+                                                  const shared = await inference.resolve({
+                                                      purpose: 'fallback',
+                                                  });
+                                                  if (!shared.ok || shared.model.source.type !== 'shared') {
+                                                      return undefined;
+                                                  }
+                                                  return {
+                                                      adapter: fitted(shared.model),
+                                                      label: shared.model.label,
+                                                      model: shared.model.model,
+                                                      modelOptions: shared.model.modelOptions,
+                                                      maxImages: maxImagesOf(shared.model),
+                                                  };
+                                              },
+                                          }
+                                        : {}),
+                                    onFallback: ({ from, to, reason }) => {
+                                        fellBack = { from, to };
+                                        tracer.fallback({ from, to, reason });
+                                        sideEvent({
+                                            type: EventType.CUSTOM,
+                                            name: RUN_MODEL_EVENT,
+                                            value: { label: to, model: null } satisfies RunModelInfo,
+                                        } as BaseEvent);
+                                    },
+                                    onUnavailable: () => (unavailable = true),
+                                }),
+                                (error) => (toolCallError = error),
+                                () => (cutOff = true),
+                            ),
                         ),
                         (error) => (toolCallError = error),
                     );
@@ -1017,8 +1039,11 @@ export class DotAgentCore extends AbstractAgent {
                             ),
                     });
                     // A server tool input that fails its schema: traced, and only
-                    // numbers and booleans sent as text repaired, never `null`.
-                    const inputRepair = this.services.turns.toolInputRepair((entry) => tracer.toolInput(entry));
+                    // numbers and booleans sent as text repaired, never `null`;
+                    // with the flag, JSON text too, and the error worded for the model.
+                    const inputRepair = this.services.turns.toolInputRepair((entry) => tracer.toolInput(entry), {
+                        recovery,
+                    });
                     tracer.start({
                         label: model.label,
                         model: model.model,
