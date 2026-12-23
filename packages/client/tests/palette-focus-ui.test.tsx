@@ -22,7 +22,7 @@ declare global {
     var IS_REACT_ACT_ENVIRONMENT: boolean;
 }
 
-const conversations: Conversation[] = [{ id: 'c1', dotId: 'd1', ownerId: 'alice', title: 'Garden plan', createdAt: 1 }];
+let conversations: Conversation[] = [];
 const workspace = (): WorkspaceState => ({
     user: { id: 'alice', name: 'Alice', role: 'admin' },
     spaces: [{ id: 's1', name: 'Everyday', description: '', createdAt: 1 }],
@@ -50,8 +50,16 @@ const state: State = {
     configured: true,
 };
 
-const respond = (url: URL): [number, unknown] => {
+// New chat's request waits for the test to let it answer.
+let created: Promise<void> = Promise.resolve();
+const respond = async (url: URL, init?: RequestInit): Promise<[number, unknown]> => {
     const path = url.pathname;
+    if (path === '/api/conversations' && init?.method === 'POST') {
+        await created;
+        const next: Conversation = { id: 'c2', dotId: 'd1', ownerId: 'alice', title: 'New chat', createdAt: 2 };
+        conversations = [...conversations, next];
+        return [200, next];
+    }
     if (path === '/api/state') {
         return [200, state];
     }
@@ -81,6 +89,8 @@ vi.setConfig({ testTimeout: 20_000 });
 
 beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    conversations = [{ id: 'c1', dotId: 'd1', ownerId: 'alice', title: 'Garden plan', createdAt: 1 }];
+    created = Promise.resolve();
     // jsdom has none; the palette's list scrolls its active row into view.
     Element.prototype.scrollIntoView ??= () => {};
     window.matchMedia = (query: string) =>
@@ -98,8 +108,8 @@ beforeEach(() => {
             disconnect() {}
         },
     );
-    vi.stubGlobal('fetch', async (input: string) => {
-        const [status, body] = respond(new URL(input, 'http://app.test'));
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+        const [status, body] = await respond(new URL(input, 'http://app.test'), init);
         return Response.json(body, { status });
     });
     host = document.createElement('div');
@@ -218,6 +228,26 @@ it('gives the focus to the new page’s main region when a result goes elsewhere
     await until(() => !!main() && document.activeElement === main(), 'the focus on Issues’ main');
     // Focusable from the palette only, never a Tab stop.
     expect(main()!.getAttribute('tabindex')).toBe('-1');
+});
+
+it('gives the focus to the new page’s landmark when a result goes there after a server call', async () => {
+    let answer = () => {};
+    created = new Promise((resolve) => (answer = resolve));
+    await open('/chats/c1');
+    await until(() => !!search(), 'Search');
+    act(() => search().focus());
+    act(() => search().click());
+    await opened();
+    // New chat creates the chat first and goes to it once the server answers.
+    await pick('New chat');
+    await closed();
+    await until(() => document.activeElement === search(), 'the focus back on Search meanwhile');
+    expect(router.state.location.pathname).toBe('/chats/c1');
+    await act(async () => answer());
+    await until(() => router.state.location.pathname === '/chats/c2', 'the new chat');
+    // A chat has no <main> of its own: the view region takes it.
+    const view = () => host.querySelector('[data-view-canvas]');
+    await until(() => !!view() && document.activeElement === view(), 'the focus on the new chat’s view');
 });
 
 it('gives the focus to the page’s main region when what opened it has gone', async () => {
