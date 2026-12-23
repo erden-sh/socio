@@ -21,7 +21,11 @@ android {
 // own dependencies (activity, core) to its newer versions (expo-web-browser already brings browser
 // 1.6, which Gradle raises to 1.9), and resolving them for this module alone needs versions an
 // offline Gradle cache may lack.
+//
+// AppCompat for the per-app language below Android 13 (AppLocales.kt): compile only, as React
+// Native's own activity is an AppCompatActivity and brings it (1.7.0) to every build.
 dependencies {
   implementation("androidx.browser:browser:1.9.0") { transitive = false }
+  compileOnly("androidx.appcompat:appcompat:1.7.0") { transitive = false }
   compileOnly("androidx.activity:activity:1.10.1") { transitive = false }
 }

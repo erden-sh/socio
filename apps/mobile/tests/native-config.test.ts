@@ -1013,6 +1013,19 @@ describe('the introspected Expo config', () => {
         });
     });
 
+    // The app sets Android's per-app language (socio-147): MainActivity handles the change itself.
+    it.each(variants)('%s: lets MainActivity handle a change of locale, beside Expo’s own changes', (variant) => {
+        const application = of(variant)._internal.modResults.android.manifest.manifest.application[0] as {
+            $: Record<string, string>;
+            activity?: (Node & { $: Record<string, string> })[];
+        };
+        expect(application.$['android:localeConfig']).toBe('@xml/locales_config');
+        const main = application.activity?.find((activity) => activity.$['android:name'] === '.MainActivity');
+        const changes = main?.$['android:configChanges']?.split('|') ?? [];
+        expect(changes).toEqual(expect.arrayContaining(['locale', 'layoutDirection', 'orientation', 'uiMode']));
+        expect(new Set(changes).size).toBe(changes.length);
+    });
+
     it.each(variants)('%s: turns SQLCipher and FTS on for both platforms', (variant) => {
         const { android, ios } = of(variant)._internal.modResults;
         const gradle = Object.fromEntries(

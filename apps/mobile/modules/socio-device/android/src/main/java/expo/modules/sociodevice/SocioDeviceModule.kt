@@ -98,6 +98,16 @@ class SocioDeviceModule : Module() {
       mapOf("version" to (info.versionName ?: ""), "build" to code.toString())
     }
 
+    // The app's per-app language follows its own Language setting (socio-147, AppLocales.kt):
+    // the phone's languages, the per-app ones, and the ones the app set itself.
+    Function("appLocales") {
+      AppLocales.read(appContext.reactContext)
+    }
+
+    AsyncFunction("setAppLocales") { tags: List<String> ->
+      AppLocales.set(appContext.reactContext, tags)
+    }.runOnQueue(Queues.MAIN)
+
     // iOS's prewarming has no Android counterpart.
     Function("wasPrewarmed") {
       false

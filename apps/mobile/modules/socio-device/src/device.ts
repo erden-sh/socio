@@ -2,6 +2,7 @@ import type { EventSubscription } from 'expo';
 
 import {
     type AppBuild,
+    type AppLocaleLists,
     type AuthTabResult,
     type FilePreviewResult,
     type FileProtection,
@@ -191,4 +192,22 @@ export function previewFile(
 export function saveFile(pathOrUri: string, mimeType: string, name: string): Promise<FileSaveResult> {
     const path = toFilePath(pathOrUri);
     return native().saveFile(path, mimeType, name);
+}
+
+/**
+ * Android: the phone's languages (LocaleManager.getSystemLocales on Android 13 and later, the
+ * system's own configuration before), the app's per-app languages, and the ones `setAppLocales` last
+ * set. iOS: all empty. `src/platform/locale.ts` is the only caller.
+ */
+export function appLocales(): AppLocaleLists {
+    return native().appLocales();
+}
+
+/**
+ * Android: sets the app's per-app languages (LocaleManager on Android 13 and later, AppCompat
+ * before), [] for the phone's, and remembers them as the app's own. The activity isn't recreated:
+ * the manifest says it handles a change of locale (plugins/locales.ts). iOS: does nothing.
+ */
+export function setAppLocales(tags: string[]): Promise<void> {
+    return native().setAppLocales(tags);
 }

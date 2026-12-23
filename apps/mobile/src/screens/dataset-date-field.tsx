@@ -20,8 +20,9 @@ import { AppSymbol, Button, Text } from '../ui';
 // view's zone (`timeZone`). Clear empties it. Its words are `app.datasets`'s
 // `date-field.*`, with the web's Cancel (`dataspace.views:cancel`). iOS's
 // calendar names its months and days in the app's language (`pickerLocale`,
-// socio-145); Android's dialog has no locale setting, so it keeps the
-// language Android gives the app (the phone's, or its per-app language).
+// socio-145); Android's dialog has no locale setting: it speaks the app's
+// per-app language, which the app's language setting sets (socio-147,
+// i18n/android-locale.ts).
 
 export function DateField(props: {
     label: string;
