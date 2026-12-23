@@ -1046,7 +1046,7 @@ describe('the source', () => {
                 /\{'[^']*[A-Za-z]{2}[^']*'\}/g,
                 /\? '[A-Z][a-z][^']*' :/g,
                 /Alert\.alert\(\s*'/g,
-                /announceForAccessibility\(`/g,
+                /\bannounce(?:ForAccessibility)?\(`/g,
             ];
             for (const pattern of patterns) {
                 for (const match of code.matchAll(pattern)) {

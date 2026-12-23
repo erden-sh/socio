@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { AccessibilityInfo, Pressable, Switch, View } from 'react-native';
+import { Pressable, Switch, View } from 'react-native';
 
 import type { ChannelPreference, NotificationChannelView } from '@socio/shared/notifications';
 import { roomsOn } from '@socio/shared/rooms/room-view';
@@ -42,6 +42,7 @@ import type { NotificationSettings } from '../sync/notification-settings';
 import { useScheme } from '../theme/scheme';
 import { colorsOf } from '../theme/theme';
 import { Button, AppSymbol, Screen, Text } from '../ui';
+import { announce } from '../ui/announce';
 
 import { NotificationPermissionRow } from './notification-permission-row';
 import { Section } from './shell-parts';
@@ -92,7 +93,7 @@ function useNotificationSettings(): {
 function tell(line: Words | null, set: (line: Words | null) => void, say: (line: Words) => string) {
     set(line);
     if (line !== null) {
-        AccessibilityInfo.announceForAccessibility(say(line));
+        announce(say(line));
     }
 }
 

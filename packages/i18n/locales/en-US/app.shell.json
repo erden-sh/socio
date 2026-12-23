@@ -65,5 +65,19 @@
         "title": "Sign in to see {{name}}",
         "ended": "You were signed out. Everything on this phone is kept until you sign in again.",
         "erase-by": "Sign in by {{date, datetime(month: long; day: numeric; year: numeric)}} or this phone’s copy is erased."
+    },
+    "app-lock": {
+        "prompt": "Unlock $t(common:product)",
+        "title": "$t(common:product) is locked",
+        "unlock": "Unlock",
+        "failed": "Still locked. Tap Unlock to try again.",
+        "unmet": {
+            "title": "This phone can’t lock $t(common:product)",
+            "body-ios_one": "{{names, list}} requires the app lock, and this iPhone has no passcode. Set a passcode in Settings, then tap Check again, or remove the workspace from this phone.",
+            "body-ios_other": "{{names, list}} require the app lock, and this iPhone has no passcode. Set a passcode in Settings, then tap Check again, or remove those workspaces from this phone.",
+            "body-android_one": "{{names, list}} requires the app lock, and this phone has no screen lock. Set a screen lock in Settings, then tap Check again, or remove the workspace from this phone.",
+            "body-android_other": "{{names, list}} require the app lock, and this phone has no screen lock. Set a screen lock in Settings, then tap Check again, or remove those workspaces from this phone.",
+            "check": "Check again"
+        }
     }
 }

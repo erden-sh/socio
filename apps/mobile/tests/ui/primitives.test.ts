@@ -62,12 +62,14 @@ describe('the primitives in the app', () => {
         expect(banner).toMatch(/accessibilityLiveRegion=\{tone === 'error' \? 'assertive' : 'polite'\}/);
         expect(banner).toContain("useAnnouncement(children, { onAppear: tone === 'error' });");
         const hook = read('ui/use-announcement.ts');
-        expect(hook).toMatch(
-            /Platform\.OS === 'ios'\) \{\s*AccessibilityInfo\.announceForAccessibilityWithOptions\(text, \{ queue: true \}\)/,
+        // Through the one wrapper (announce.ts), queued behind VoiceOver on iOS.
+        expect(hook).toContain('announce(text, { queue: true });');
+        expect(read('ui/announce.ts')).toMatch(
+            /queue && Platform\.OS === 'ios'\) \{\s*AccessibilityInfo\.announceForAccessibilityWithOptions\(text, \{ queue: true \}\)/,
         );
+        expect(read('ui/announce.ts')).toMatch(/\} else \{\s*AccessibilityInfo\.announceForAccessibility\(text\)/);
         // A message no view shows has no live region: Android is told it by the hook.
         expect(hook).toMatch(/!announcesHere\(Platform\.OS, \{ shown \}\)/);
-        expect(hook).toMatch(/\} else \{\s*AccessibilityInfo\.announceForAccessibility\(text\)/);
         // The board's pending marks are such a message (no view shows the line).
         expect(read('screens/board.tsx')).toContain(
             'useAnnouncement(pendingAnnouncement(view.pendingCount), { onAppear: false, shown: false });',

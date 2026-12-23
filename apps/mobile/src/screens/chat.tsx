@@ -5,15 +5,7 @@ import type { StaticScreenProps } from '@react-navigation/native';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import {
-    AccessibilityInfo,
-    type AccessibilityActionEvent,
-    ActivityIndicator,
-    Platform,
-    Pressable,
-    Share,
-    View,
-} from 'react-native';
+import { type AccessibilityActionEvent, ActivityIndicator, Platform, Pressable, Share, View } from 'react-native';
 import { KeyboardStickyView } from 'react-native-keyboard-controller';
 import { useReducedMotion } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -165,6 +157,7 @@ import type { ReactionsState } from '../sync/reactions';
 import { markRoomRead, ROOM_MESSAGE_VIEW } from '../sync/room-send';
 import type { WorkspaceScope } from '../sync/scope';
 import { keyboardScroll, Screen, Text } from '../ui';
+import { announce } from '../ui/announce';
 import { cx } from '../ui/cx';
 import { EmptyState, useWayBack } from '../ui/empty-state';
 
@@ -949,7 +942,7 @@ function Transcript({
                 }
                 if (answer.notice !== null) {
                     setCancelNotice(answer.notice);
-                    AccessibilityInfo.announceForAccessibility(say(answer.notice));
+                    announce(say(answer.notice));
                 }
             })
             .finally(() => setCancelling(null));
@@ -1012,7 +1005,7 @@ function Transcript({
         session.dragBegin();
         session.dragEnd(false);
         viewing.show(bubble.writeId, key);
-        AccessibilityInfo.announceForAccessibility(say(candidateSaid(candidates, key)));
+        announce(say(candidateSaid(candidates, key)));
         list.current
             ?.scrollToIndex({ index, animated: scrollAnimated(reduceMotion), viewPosition: 0.5 })
             .catch(() => {});
@@ -1603,7 +1596,7 @@ function useRepliedAnnouncement(turn: Parameters<typeof replyFinished>[1], socio
     const previous = useRef(turn);
     useEffect(() => {
         if (replyFinished(previous.current, turn)) {
-            AccessibilityInfo.announceForAccessibility(sayNow(repliedAnnouncement(socio)));
+            announce(sayNow(repliedAnnouncement(socio)));
         }
         previous.current = turn;
     }, [turn, socio]);

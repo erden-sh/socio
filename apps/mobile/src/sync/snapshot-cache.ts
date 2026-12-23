@@ -236,6 +236,12 @@ export interface SnapshotCacheOptions {
      * a meta row keeps the `serverVersion` it had.
      */
     readonly versions?: Pick<ServerVersions, 'observe' | 'highest'>;
+    /**
+     * Called with a version source's row (`/api/state`'s) as each network answer
+     * applies: a 200's body, or the stored row a 304 vouches for. Never for rows
+     * read from cache.db: what the server says now (the app lock's policy).
+     */
+    readonly onAnswerRow?: (definition: SnapshotDefinition, value: unknown) => void;
 }
 
 interface PendingRow extends RowScope {
@@ -259,6 +265,7 @@ export async function openSnapshotCache({
     onWriteError,
     now = Date.now,
     versions,
+    onAnswerRow,
 }: SnapshotCacheOptions): Promise<SnapshotCache> {
     const rows = new Map<string, Map<string, CachedRow>>();
     const metas = new Map<string, SyncMeta | null>();
@@ -397,14 +404,19 @@ export async function openSnapshotCache({
             adoptedAt = clock;
         }
     };
-    /** The version a 304 reports: that of the stored row it vouches for, or undefined when there's none. */
-    const storedVersion = ({ feeds, version }: SnapshotDefinition, scope: string): string | null | undefined => {
+    /** A version source's stored row, which a 304 vouches for; undefined when there's none. */
+    const storedRow = ({ feeds, version }: SnapshotDefinition, scope: string): CachedRow | undefined => {
         if (version === undefined) {
             return undefined;
         }
         const collection = feeds[version.feed]?.collection;
-        const row = collection === undefined ? undefined : rows.get(scopeId(collection, scope))?.get(version.key);
-        if (row === undefined) {
+        return collection === undefined ? undefined : rows.get(scopeId(collection, scope))?.get(version.key);
+    };
+    /** The version a 304 reports: that of the stored row it vouches for, or undefined when there's none. */
+    const storedVersion = (definition: SnapshotDefinition, scope: string): string | null | undefined => {
+        const { version } = definition;
+        const row = storedRow(definition, scope);
+        if (version === undefined || row === undefined) {
             return undefined;
         }
         if (!rowVersions.has(row)) {
@@ -504,6 +516,7 @@ export async function openSnapshotCache({
                 const item = (parts[feed] ?? []).find((candidate) => candidate.key === key);
                 if (item !== undefined) {
                     observe(read(item.value), date);
+                    onAnswerRow?.(definition, item.value);
                 }
             }
             const at = now();
@@ -606,6 +619,10 @@ export async function openSnapshotCache({
             const reported = storedVersion(definition, scope);
             if (reported !== undefined) {
                 observe(reported, date);
+            }
+            const vouched = storedRow(definition, scope);
+            if (vouched !== undefined) {
+                onAnswerRow?.(definition, JSON.parse(vouched.json) as unknown);
             }
             const previous = metas.get(sourceId);
             if (previous) {

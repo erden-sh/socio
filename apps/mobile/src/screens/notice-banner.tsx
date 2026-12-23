@@ -6,6 +6,7 @@ import type { InAppNotice } from '@socio/shared/notifications';
 
 import { useHasWorkspaceScope, useWorkspaceScope } from '../live';
 import { screenPath } from '../navigation/presence-path';
+import { appCover } from '../shell/cover-state';
 import { Button, GlassSurface, AppSymbol, Text } from '../ui';
 import { useAnnouncement } from '../ui/use-announcement';
 
@@ -19,6 +20,8 @@ import { useAnnouncement } from '../ui/use-announcement';
 // once as it appears, and is one element to a screen reader, with Open as its
 // activation and Dismiss (and iOS's escape gesture) as actions. It goes after
 // NOTICE_SHOWN_MS as the web's toast does, but not while a screen reader is on.
+// While the app lock covers, the card waits (appCover): it shows, and is said,
+// once unlocked.
 
 /** How long a notice shows (the web's toast: 15 s). */
 export const NOTICE_SHOWN_MS = 15_000;
@@ -53,10 +56,13 @@ function ScopedPresence(props: { children: ReactNode; open: (path: string) => vo
         return screenPath.subscribe(follow);
     }, [presence]);
     const notice = useSyncExternalStore(notices.subscribe, notices.current);
+    // Not behind the app lock: the card would say the notice there and run out unseen. It shows,
+    // and is said, once unlocked.
+    const covered = useSyncExternalStore(appCover.subscribe, appCover.covered);
     return (
         <View style={{ flex: 1 }} onTouchStart={() => presence.touch()}>
             {props.children}
-            {notice === null ? null : (
+            {notice === null || covered ? null : (
                 <NoticeCard
                     key={notice.id}
                     notice={notice}
