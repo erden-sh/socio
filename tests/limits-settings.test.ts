@@ -166,6 +166,8 @@ it("shows the environment's limits until an admin saves their own", async () => 
         walCriticalMb: 1024,
         // CB-458: the per-plugin snapshot cap's built-in default.
         pluginBackupMaxGb: 20,
+        // CB-644: failed starts in a row before admins hear.
+        computerStartFailuresAlert: 3,
     };
     expect(limitDefaults(platform.config)).toEqual(expected);
     const member = await stateOf(await bob('/api/state'));

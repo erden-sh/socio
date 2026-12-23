@@ -21,7 +21,7 @@ import { CancelScheduleDialog } from './CancelScheduleDialog';
 import { GoalComments } from './GoalComments';
 import { JobPanel } from './JobPanel';
 import { LongRunLine } from './LongRunProgress';
-import { RunBadge, useScheduleWords, When } from './schedule-words';
+import { RunBadge, useCadenceNotation, useScheduleWords, When } from './schedule-words';
 import { byStatusThenTitle, dotOptions, matches, STATUSES, STATUS_TONE, type ScheduleFilter } from './schedules-format';
 
 import { Badge } from '@/components/ui/badge';
@@ -144,6 +144,7 @@ const goalContext = (goal: GoalView) =>
 function Goals({ state, reload }: { state: SchedulesState; reload: () => void }) {
     const { t } = useTranslation(['schedules.list', 'schedules']);
     const words = useScheduleWords();
+    const notation = useCadenceNotation();
     const dotName = (id: string) =>
         state.schedules.find((schedule) => schedule.dotId === id)?.dotName ?? t('schedules.list:goals.some-socio');
     return (
@@ -165,7 +166,7 @@ function Goals({ state, reload }: { state: SchedulesState; reload: () => void })
                             {t('schedules.list:goals.line', {
                                 context: goalContext(goal),
                                 socio: dotName(goal.dotId),
-                                cadence: goal.cadence ?? '',
+                                cadence: notation(goal) ?? '',
                                 progress: goal.progress ?? '',
                             })}
                         </span>
@@ -391,8 +392,9 @@ function ScheduleTitle({ schedule }: { schedule: ScheduleView }) {
 function Cadence({ schedule }: { schedule: ScheduleView }) {
     const { t } = useTranslation(['schedules.list']);
     const words = useScheduleWords();
+    const notation = useCadenceNotation();
     return schedule.cadence
-        ? t('schedules.list:schedules.cadence', { cadence: schedule.cadence, zone: schedule.timezone ?? 'UTC' })
+        ? t('schedules.list:schedules.cadence', { cadence: notation(schedule) ?? '', zone: schedule.timezone ?? 'UTC' })
         : schedule.intervalSeconds
           ? words.interval(schedule.intervalSeconds)
           : '—';

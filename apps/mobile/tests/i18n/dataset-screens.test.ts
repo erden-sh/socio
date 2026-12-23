@@ -112,6 +112,8 @@ const BEFORE: readonly (readonly [Line, string])[] = [
     [plugged.note!, 'Written by Events: read-only to people while it writes it.'],
     [datasetScreen(dataset({ tables: [] }), null).intro, 'Private · 0 tables'],
     [datasetScreen(dataset({ tables: [{ ...TWO_TABLES.tables[3]! }] }), null).intro, 'Private · 1 table'],
+    // F8: its owner's dataset in a Space they can no longer open (new: the phone said nothing before).
+    [datasetScreen(dataset({ tables: [] }), { hidden: true }).intro, 'In a Space you can’t open · 0 tables'],
     [DATASET_MISSING, 'This dataset isn’t here'],
     [DATASET_MISSING_LINE, 'Open it from its Space, or from Private on the Spaces.'],
     [OPENS_TABLE, 'Opens its last view'],

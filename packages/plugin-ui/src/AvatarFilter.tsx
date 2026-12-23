@@ -1,3 +1,4 @@
+import { usePluginUiText } from './text';
 import type { FilterAccount } from './types';
 
 /**
@@ -13,19 +14,21 @@ export function AvatarFilter({
     accounts,
     value,
     onChange,
-    label = 'Account',
+    label,
 }: {
     accounts: FilterAccount[];
     value: string;
     onChange: (id: string) => void;
     label?: string;
 }) {
+    const t = usePluginUiText();
+    const name = label ?? t('account.label');
     const shown = accounts.slice(0, 3);
     const extra = accounts.length - shown.length;
     return (
         <Select value={value} onValueChange={onChange}>
-            <SelectTrigger className="w-44" aria-label={label}>
-                <SelectValue placeholder={label} />
+            <SelectTrigger className="w-44" aria-label={name}>
+                <SelectValue placeholder={name} />
             </SelectTrigger>
             <SelectContent align="end">
                 <SelectItem value="all">
@@ -35,7 +38,7 @@ export function AvatarFilter({
                                 <AccountAvatar key={account.id} account={account} />
                             ))}
                         </span>
-                        {extra > 0 ? `+${extra}` : 'All'}
+                        {extra > 0 ? t('account.extra', { extra }) : t('account.all')}
                     </span>
                 </SelectItem>
                 {accounts.map((account) => (
@@ -65,15 +68,16 @@ export function AvatarChoices({
     accounts,
     value,
     onChange,
-    label = 'Account',
+    label,
 }: {
     accounts: FilterAccount[];
     value: string;
     onChange: (id: string) => void;
     label?: string;
 }) {
+    const t = usePluginUiText();
     return (
-        <div className="flex flex-wrap items-center gap-1.5" role="radiogroup" aria-label={label}>
+        <div className="flex flex-wrap items-center gap-1.5" role="radiogroup" aria-label={label ?? t('account.label')}>
             {accounts.map((account) => {
                 const selected = value === account.id;
                 return (

@@ -124,6 +124,11 @@ export interface PagesStore {
     noteMoved(move: PageMove): void;
     /** Drops a Space the person lost: its summaries, bodies and datasets' table views, and its pages' queued writes to Unsent. */
     dropSpace(spaceId: string): Promise<void>;
+    /**
+     * How many times Space `spaceId` has been dropped in this store, counted as the drop begins:
+     * a write's answer to a request sent before a drop is never stored (space-admin.ts).
+     */
+    spaceGeneration(spaceId: string): number;
     /** Resolves once every disk step asked so far has been tried. */
     flush(): Promise<void>;
     /** Ends every Space's collection and the bodies, and stops following the shell. */
@@ -377,10 +382,12 @@ export function createPagesStore(options: PagesStoreOptions): PagesStore {
         return entry;
     }
 
+    const generations = new Map<string, number>();
     async function dropSpace(spaceId: string) {
         if (closed) {
             return;
         }
+        generations.set(spaceId, (generations.get(spaceId) ?? 0) + 1);
         const prefix = spaceBodyPrefix(spaceId);
         const pageIds = new Set(cache.rows(PAGES, spaceId).keys());
         for (const [pageId, keys] of known) {
@@ -546,6 +553,7 @@ export function createPagesStore(options: PagesStoreOptions): PagesStore {
             }
         },
         dropSpace,
+        spaceGeneration: (spaceId) => generations.get(spaceId) ?? 0,
         async flush() {
             await opening;
             await Promise.all([

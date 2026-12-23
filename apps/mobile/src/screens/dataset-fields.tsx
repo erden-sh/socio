@@ -5,6 +5,8 @@ import { Alert, Switch, View } from 'react-native';
 import type { FieldSettingEntry, FieldSettingsResponse } from '@socio/shared/dataset-views/contract';
 import { MODULE_IDS } from '@socio/shared/modules';
 
+import { useSay } from '../i18n/use-t';
+import type { Words } from '../i18n/words';
 import { useHasWorkspaceScope } from '../live';
 import { useNativeBar } from '../navigation/native-bar';
 import { datasetFieldAction } from '../navigation/tabs';
@@ -66,7 +68,8 @@ function useFields(params: ListParams) {
     const navigation = useNavigation();
     const source = useViewSource(params.preview === true);
     const [answer, setAnswer] = useState<FieldSettingsResponse | null>(null);
-    const [error, setError] = useState<string | null>(null);
+    const [error, setError] = useState<Words | null>(null);
+    const say = useSay();
     const [reload, setReload] = useState(0);
     const seen = useRef(false);
     useEffect(
@@ -94,7 +97,7 @@ function useFields(params: ListParams) {
             live = false;
         };
     }, [source, params.datasetId, params.table, reload]);
-    return { source, answer, error, reload: () => setReload((n) => n + 1) };
+    return { source, answer, error: error === null ? null : say(error), reload: () => setReload((n) => n + 1) };
 }
 
 function DatasetFields({ params }: { params: ListParams }) {
@@ -167,6 +170,7 @@ function DatasetField({ params }: { params: FieldParams }) {
     const [form, setForm] = useState<FieldForm | null>(null);
     const [saving, setSaving] = useState(false);
     const [refusal, setRefusal] = useState<string | null>(null);
+    const say = useSay();
     const [tried, setTried] = useState(false);
     const read = answer?.fields.find((f) => f.field === params.field) ?? null;
     if (read !== null && entry === null) {
@@ -195,7 +199,7 @@ function DatasetField({ params }: { params: FieldParams }) {
             navigation.goBack();
         } else if (result.outcome === 'conflict') {
             const current = result.conflict.current;
-            Alert.alert('Changed by someone else', REFUSAL_COPY.field_conflict, [
+            Alert.alert('Changed by someone else', say(REFUSAL_COPY.field_conflict), [
                 {
                     text: 'Take theirs',
                     style: 'cancel',
@@ -219,7 +223,7 @@ function DatasetField({ params }: { params: FieldParams }) {
                 { text: 'Remove', style: 'destructive', onPress: () => void save(at, true) },
             ]);
         } else {
-            setRefusal(refusalCopy(result));
+            setRefusal(say(refusalCopy(result)));
         }
     };
 

@@ -108,7 +108,8 @@ export function chosenChoices(choices: readonly RoomChoice[], chosen: readonly s
     });
 }
 
-const fold = (text: string) =>
+/** A name or query folded for matching: no accents, lowercase, trimmed. */
+export const fold = (text: string) =>
     text
         .normalize('NFD')
         .replace(/[\u0300-\u036f]/g, '')

@@ -8,6 +8,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { RuntimeSession } from '@socio/data/runtime-ownership';
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import type { DotTurn } from '@socio/foundation/turns/turn';
+import { approvalText } from '@socio/shared/approval-words';
 import { FORCE_STOP_MESSAGE } from '@socio/shared/operator';
 import type {
     JobDetail,
@@ -22,6 +23,7 @@ import type { User } from '@socio/shared/types';
 import { accountLifecycle } from '../src/server/auth/accounts.js';
 import { MockAuthProvider } from '../src/server/auth/mock.js';
 import type { PlatformConfig } from '../src/server/composition/config.js';
+import { serverText } from '../src/server/composition/i18n.js';
 import { abortComputerActions, computerActionsInFlight } from '../src/server/computers/computer-service.js';
 import { forceStop } from '../src/server/runtime/force-stop.js';
 import {
@@ -269,6 +271,38 @@ it('keeps the complete maximum-length schedule instructions reviewable before ap
     await f.platform.approvals.decide(String(pending.id), 'alice', true);
     const [schedule] = await f.platform.schedules.list('alice');
     expect(schedule.prompt).toBe(prompt);
+});
+
+it('keeps a schedule request’s words beside its English, which en-US gives back byte for byte', async () => {
+    const f = await fixture();
+    const jobId = await f.saveJob();
+    const create = f.tool('schedule_create');
+    const turn = await create({
+        title: 'A<b & *c_d*',
+        cadence: 'every 2 weeks on friday at 17:00',
+        timezone: 'Europe/Paris',
+        action: { kind: 'turn', prompt: 'Check {{this}} & <that>.\nThen report.' },
+    });
+    const job = await create({ title: 'Prices hourly', cadence: '0 9 * * 1-5', action: { kind: 'job', jobId } });
+    const english = serverText(() => null).tFor('alice', 'plain');
+    for (const pending of [turn, job]) {
+        const view = await f.platform.approvals.get(String(pending.id), 'alice');
+        expect(view.words?.code).toBe('schedule.create');
+        // What the socio and the auto review read is the stored text, as before.
+        expect(pending).toMatchObject({ approval: { summary: view.summary } });
+        expect(approvalText(view, english, 'en-US')).toEqual({ summary: view.summary, details: view.details });
+    }
+    const view = await f.platform.approvals.get(String(turn.id), 'alice');
+    expect(view.summary).toBe('Schedule “A<b & *c_d*”, every 2 weeks on friday at 17:00');
+    expect(view.words).toMatchObject({
+        values: { cadencePhrase: { kind: 'weeks', every: 2, weekday: 5, at: { hour: 17, minute: 0 } } },
+    });
+    const jobView = await f.platform.approvals.get(String(job.id), 'alice');
+    expect(jobView.details[1]).toBe(
+        'Runs the job “Collect prices” (version 1, at most 30 s) in this socio’s computer.',
+    );
+    // A cron has no phrase: it is shown as written.
+    expect(jobView.words).toMatchObject({ values: { cadence: '0 9 * * 1-5', cadencePhrase: null } });
 });
 
 it('creates a Dot-proposed schedule only once the owner approves it, unless bypass', async () => {

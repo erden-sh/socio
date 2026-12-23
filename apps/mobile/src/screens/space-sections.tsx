@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { View } from 'react-native';
 
 import { useSay } from '../i18n/use-t';
@@ -6,7 +7,7 @@ import { OPENS_PAGE } from '../shell/space-library';
 import {
     MEMORY_EMPTY,
     MEMORY_IN_USE,
-    MEMORY_ON_THE_WEB,
+    memoryOnTheWeb,
     type MemoryRow,
     memoryView,
     OPEN_ON_THE_WEB,
@@ -19,19 +20,25 @@ import {
     spaceSectionPath,
     type SpaceTab,
 } from '../shell/space-sections';
+import { APPROVE, REJECT } from '../shell/space-settings';
+import type { ProposalDecision } from '../sync/space-admin';
 import type { SpaceSectionName } from '../sync/space-sections';
 import { Button, SegmentedControl, Text } from '../ui';
 import { cx } from '../ui/cx';
 
 import { useOpenLink } from './open-link';
 import { ListRow, Section } from './shell-parts';
+import type { SpaceAdmin } from './space-admin-flow';
 
 // A Space's tabs and its radar and memory (view models in
-// src/shell/space-sections.ts), read-only. Each tab holds its section while it
+// src/shell/space-sections.ts). Each tab holds its section while it
 // shows (`useSpaceSection`): the phone's last copy first, then the server's.
-// Their words are keys of `app.spaces`, said here with `useSay`.
+// The memory's editors approve or reject a proposal (the screen's
+// `useSpaceAdmin`, online only); everything else in it is read-only here.
+// Their words are keys of `app.spaces` and the web's `spaces.memory`, said
+// here with `useSay`. Settings is screens/space-settings.tsx.
 
-/** Pages, Memory and Radar, the web's space-tabs.tsx: the platform's segmented control. */
+/** Pages, Memory, Radar and Settings, the web's space-tabs.tsx: the platform's segmented control. */
 export function SpaceTabs({ tab, onTab }: { tab: SpaceTab; onTab: (tab: SpaceTab) => void }) {
     const say = useSay();
     return (
@@ -141,43 +148,73 @@ export function RadarTab({
     );
 }
 
-function MemoryCard({ row, first, dashed }: { row: MemoryRow; first: boolean; dashed: boolean }) {
+/** An editor's Approve and Reject under a proposal, as the web's: Approve first, Reject quiet. */
+export function DecideButtons(props: {
+    id: string;
+    busy: string | null;
+    onDecide: (decision: ProposalDecision) => void;
+}) {
+    const say = useSay();
+    const mine = props.busy === `decide:${props.id}`;
+    return (
+        <View className="flex-row gap-2 pt-1" testID={`space-memory-decide-${props.id}`}>
+            <Button
+                label={say(APPROVE)}
+                busy={mine}
+                disabled={props.busy !== null && !mine}
+                onPress={() => props.onDecide('approve')}
+                testID={`space-memory-approve-${props.id}`}
+            />
+            <Button
+                variant="ghost"
+                label={say(REJECT)}
+                disabled={props.busy !== null}
+                onPress={() => props.onDecide('reject')}
+                testID={`space-memory-reject-${props.id}`}
+            />
+        </View>
+    );
+}
+
+function MemoryCard(props: { row: MemoryRow; first: boolean; dashed: boolean; decide?: ReactNode }) {
+    const { row, first, dashed } = props;
     const say = useSay();
     return (
         <View
-            accessible
-            accessibilityLabel={row.label.map(say).join(', ')}
             testID={`space-memory-${row.id}`}
             className={cx(
                 'gap-1 p-3',
                 !first && (dashed ? 'border-t border-dashed border-border' : 'border-t border-border'),
             )}
         >
-            {row.changes === null ? null : (
+            <View accessible accessibilityLabel={row.label.map(say).join(', ')} className="gap-1">
+                {row.changes === null ? null : (
+                    <Text variant="footnote" tone="muted">
+                        {say(row.changes)}
+                    </Text>
+                )}
+                <Text>{row.text}</Text>
+                {row.version === null ? null : (
+                    <Text variant="footnote" weight="medium" tone="muted">
+                        {say(row.version)}
+                    </Text>
+                )}
                 <Text variant="footnote" tone="muted">
-                    {say(row.changes)}
+                    {say(row.proposed)}
                 </Text>
-            )}
-            <Text>{row.text}</Text>
-            {row.version === null ? null : (
-                <Text variant="footnote" weight="medium" tone="muted">
-                    {say(row.version)}
-                </Text>
-            )}
-            <Text variant="footnote" tone="muted">
-                {say(row.proposed)}
-            </Text>
-            {row.approved === null ? null : (
-                <Text variant="footnote" tone="muted">
-                    {say(row.approved)}
-                </Text>
-            )}
+                {row.approved === null ? null : (
+                    <Text variant="footnote" tone="muted">
+                        {say(row.approved)}
+                    </Text>
+                )}
+            </View>
+            {props.decide}
         </View>
     );
 }
 
-/** The memory: who reads it, the proposals waiting, the entries in use; its writes open the web. */
-export function MemoryTab({ spaceId, isPrivate }: { spaceId: string; isPrivate: boolean }) {
+/** The memory: who reads it, the proposals waiting (an editor's Approve and Reject), the entries in use. */
+export function MemoryTab({ spaceId, isPrivate, admin }: { spaceId: string; isPrivate: boolean; admin: SpaceAdmin }) {
     const state = useSpaceSection(spaceId, 'memory');
     const openLink = useOpenLink();
     const say = useSay();
@@ -187,6 +224,8 @@ export function MemoryTab({ spaceId, isPrivate }: { spaceId: string; isPrivate: 
         return <SectionPlaceholder section="memory" status={status} />;
     }
     const view = memoryView(value.memory, isPrivate);
+    // The server's word on who approves, as the web's `state.access`.
+    const editor = value.memory.access === 'editor';
     return (
         <>
             <UpdatedNote section="memory" status={status} />
@@ -196,10 +235,29 @@ export function MemoryTab({ spaceId, isPrivate }: { spaceId: string; isPrivate: 
             {view.proposals.length === 0 ? null : (
                 <Section title={say(view.proposalsTitle)} testID="space-memory-proposals">
                     {view.proposals.map((row, index) => (
-                        <MemoryCard key={row.id} row={row} first={index === 0} dashed />
+                        <MemoryCard
+                            key={row.id}
+                            row={row}
+                            first={index === 0}
+                            dashed
+                            decide={
+                                editor ? (
+                                    <DecideButtons
+                                        id={row.id}
+                                        busy={admin.busy}
+                                        onDecide={(decision) => admin.decide(row.id, decision)}
+                                    />
+                                ) : undefined
+                            }
+                        />
                     ))}
                 </Section>
             )}
+            {admin.notice?.place === 'memory' ? (
+                <Text variant="footnote" tone="muted" testID="space-memory-notice">
+                    {say(admin.notice.line)}
+                </Text>
+            ) : null}
             {view.entries.length === 0 ? (
                 <View className="gap-2" testID="space-memory-empty">
                     <Text accessibilityRole="header" variant="footnote" weight="medium" tone="muted">
@@ -218,7 +276,7 @@ export function MemoryTab({ spaceId, isPrivate }: { spaceId: string; isPrivate: 
             )}
             <View className="items-start gap-2">
                 <Text variant="footnote" tone="muted">
-                    {say(MEMORY_ON_THE_WEB)}
+                    {say(memoryOnTheWeb(editor))}
                 </Text>
                 <Button
                     variant="secondary"

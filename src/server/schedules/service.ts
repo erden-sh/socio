@@ -7,6 +7,7 @@ import type { Action, Task } from '@socio/shared/types';
 
 import type { ApprovalOutcome, ApprovalsShape } from '../approvals/contract.js';
 
+import { scheduleCreateWords } from './approval-words.js';
 import { CadenceError, nextRun, parseCadence, shortestGap, validTimeZone } from './cadence.js';
 import { ScheduleError, type SchedulesShape, DEFAULT_SCHEDULE_SETTINGS, type ScheduleSettings } from './contract.js';
 import { JobError, type JobService } from './jobs.js';
@@ -193,6 +194,8 @@ export class ScheduleService implements SchedulesShape {
                     : `Runs the job “${job?.name}” (version ${job?.version}, at most ${job?.timeoutSeconds} s) in this socio’s computer.`,
                 'Pause or cancel it any time under Schedules & jobs.',
             ],
+            // The same, as words its person reads in their language.
+            words: scheduleCreateWords(payload, first, job),
             payload,
             threadId,
         });
