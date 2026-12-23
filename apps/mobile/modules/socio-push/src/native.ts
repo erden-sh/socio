@@ -61,6 +61,16 @@ export interface SocioPushNative {
     setScreen?(workspaceId: string | null, path: string | null): void;
     takeLaunchTap?(): Promise<NativeTap | null>;
     addListener?(event: 'onTap', listener: (tap: NativeTap) => void): { remove(): void };
+    addListener?(
+        event: 'onDelivered',
+        listener: (delivered: { workspaceId: string; tag: string }) => void,
+    ): {
+        remove(): void;
+    };
+    // Android only: the notifications kept under a tag (an approval's) and clearing one. iOS's come
+    // from expo-notifications (src/platform/approval-notifications.ts).
+    deliveredTags?(): Promise<{ workspaceId: string; tag: string }[]>;
+    cancelTag?(workspaceId: string, tag: string): Promise<void>;
 }
 
 let loaded: SocioPushNative | undefined;

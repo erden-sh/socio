@@ -9,20 +9,21 @@ The native side registers as `SocioPush` on both platforms and loads on first us
 
 ## Calls
 
-| Call                                             | What it does                                                                                                                         |
-| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `createKeys(workspace)`                          | Makes a P-256 pair and a 16-byte auth secret, keeps them, replacing any, and returns `{ p256dh, auth }` (base64url). Nothing else.   |
-| `getKeys(workspace)`                             | The same pair's public half and auth secret, or `null`.                                                                              |
-| `deleteKeys(workspace)`                          | Deletes the keys, the workspace's flags and lease deadline, and every registration that points at it.                                |
-| `setRegistration(registration, workspace, name)` | Indexes a relay registration (the push's `s`) by workspace, with its name for the subtitle (cut to 200 characters).                  |
-| `deleteRegistration(registration)`               | Drops one index entry.                                                                                                               |
-| `setLocked(workspace, locked)`                   | The copy is locked (Ended, or the lease): the extension shows generic text.                                                          |
-| `setLeaseLockAt(workspace, ms \| null)`          | When the lease locks the copy (`src/data/lease.ts`); past it, by the device clock, the extension shows generic text.                 |
-| `setShowText(show)`                              | "Show message text in notifications", for the device (on until set).                                                                 |
-| `getState(workspace)`                            | `{ locked, leaseLockAt, showText }` as stored.                                                                                       |
-| `decrypt(workspace, body)`                       | An aes128gcm body (base64url) decrypted with the workspace's keys, as text. One record only.                                         |
-| `readInbox()`, `deleteInbox(ids)`                | The extension's files, parsed (`{ id, workspaceId, link, tag, receivedAt }`, oldest first, plus ids that don't parse), and deleting. |
-| `pushStorage()`                                  | `{ keychainGroup, shared, inbox }`: where this build keeps the items.                                                                |
+| Call                                                                             | What it does                                                                                                                                                   |
+| -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `createKeys(workspace)`                                                          | Makes a P-256 pair and a 16-byte auth secret, keeps them, replacing any, and returns `{ p256dh, auth }` (base64url). Nothing else.                             |
+| `getKeys(workspace)`                                                             | The same pair's public half and auth secret, or `null`.                                                                                                        |
+| `deleteKeys(workspace)`                                                          | Deletes the keys, the workspace's flags and lease deadline, and every registration that points at it.                                                          |
+| `setRegistration(registration, workspace, name)`                                 | Indexes a relay registration (the push's `s`) by workspace, with its name for the subtitle (cut to 200 characters).                                            |
+| `deleteRegistration(registration)`                                               | Drops one index entry.                                                                                                                                         |
+| `setLocked(workspace, locked)`                                                   | The copy is locked (Ended, or the lease): the extension shows generic text.                                                                                    |
+| `setLeaseLockAt(workspace, ms \| null)`                                          | When the lease locks the copy (`src/data/lease.ts`); past it, by the device clock, the extension shows generic text.                                           |
+| `setShowText(show)`                                                              | "Show message text in notifications", for the device (on until set).                                                                                           |
+| `getState(workspace)`                                                            | `{ locked, leaseLockAt, showText }` as stored.                                                                                                                 |
+| `decrypt(workspace, body)`                                                       | An aes128gcm body (base64url) decrypted with the workspace's keys, as text. One record only.                                                                   |
+| `readInbox()`, `deleteInbox(ids)`                                                | The extension's files, parsed (`{ id, workspaceId, link, tag, receivedAt }`, oldest first, plus ids that don't parse), and deleting.                           |
+| `pushStorage()`                                                                  | `{ keychainGroup, shared, inbox }`: where this build keeps the items.                                                                                          |
+| `deliveredTags()`, `cancelTag(workspace, tag)`, `addDeliveredListener(listener)` | Android only (empty, a no-op on iOS): the notifications kept under a tag (approvals'), each `{ workspaceId, tag }`, clearing one, and hearing each one posted. |
 
 Workspace and registration ids are 1 to 128 of `A-Z a-z 0-9 - _`; the wrapper refuses anything else before
 the native side makes a keychain account or a file name of it.

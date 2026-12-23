@@ -4,6 +4,7 @@ export {
     addBackgroundGraceListener,
     addProtectedDataListener,
     appBuild,
+    appLocales,
     clearWebViewData,
     deleteAppSnapshots,
     excludeFromBackup,
@@ -16,9 +17,17 @@ export {
     processStartTime,
     reportFullyDrawn,
     saveFile,
+    setAppLocales,
     setFileProtection,
     toFilePath,
     wasPrewarmed,
 } from './src/device';
-export type { AppBuild, AuthTabResult, FilePreviewResult, FileProtection, FileSaveResult } from './src/native';
+export type {
+    AppBuild,
+    AppLocaleLists,
+    AuthTabResult,
+    FilePreviewResult,
+    FileProtection,
+    FileSaveResult,
+} from './src/native';
 export { whenProtectedDataAvailable } from './src/protected-data';

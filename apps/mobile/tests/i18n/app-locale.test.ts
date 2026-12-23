@@ -212,3 +212,54 @@ describe('the language’s wiring', () => {
         expect(source('platform/device-store.ts')).toMatch(/wiped: \(\) => \{[^}]*appLocale\.forget\(\);/);
     });
 });
+
+// The chosen language, which Android's per-app language follows (socio-147): a preference's, or
+// null when the device's languages decide.
+describe('the chosen language', () => {
+    it('is the open workspace’s preference, en-XA included, and null for Match my device', async () => {
+        const { store } = memoryStore();
+        const locale = createAppLocale(LOCALES);
+        await locale.load(store, ['en-US']);
+        expect(locale.chosen()).toBeNull();
+        locale.setPreference('en-XA');
+        expect(locale.chosen()).toBe('en-XA');
+        locale.setPreference('es-419');
+        expect(locale.chosen()).toBe('es-419');
+        locale.setPreference(null);
+        expect(locale.chosen()).toBeNull();
+    });
+
+    it('is null for a preference this build can’t show, which the device decides', async () => {
+        const { store } = memoryStore();
+        const locale = createAppLocale(LOCALES);
+        await locale.load(store, ['es-MX']);
+        locale.setPreference('fr-FR');
+        expect(locale.get()).toBe('es-419');
+        expect(locale.chosen()).toBeNull();
+    });
+
+    it('is the language a preference last chose while no workspace is open, until a wipe', async () => {
+        const { store } = memoryStore({ device: 'en-US', shown: 'pt-BR' });
+        const locale = createAppLocale(LOCALES);
+        await locale.load(store, ['en-US']);
+        expect(locale.chosen()).toBe('pt-BR');
+        locale.setNoWorkspace();
+        expect(locale.chosen()).toBe('pt-BR');
+        locale.forget();
+        expect(locale.chosen()).toBeNull();
+    });
+
+    it('tells the listeners when only the choice changes, the language shown the same', async () => {
+        const { store } = memoryStore();
+        const locale = createAppLocale(LOCALES);
+        await locale.load(store, ['en-US']);
+        locale.setPreference(null);
+        const heard: (string | null)[] = [];
+        locale.subscribe(() => heard.push(locale.chosen()));
+        locale.setPreference('en-US');
+        locale.setPreference('en-US');
+        expect(locale.get()).toBe('en-US');
+        locale.setPreference(null);
+        expect(heard).toEqual(['en-US', null]);
+    });
+});

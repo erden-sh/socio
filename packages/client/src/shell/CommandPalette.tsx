@@ -1,5 +1,5 @@
 import { Monitor, Moon, Plus, Sun } from 'lucide-react';
-import { useEffect, useEffectEvent, useMemo, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 
 import { Trans, useTranslation } from '@socio/i18n/react';
@@ -14,6 +14,7 @@ import { moduleCommands, visibleModules } from '../modules/derive';
 import type { PaletteActions, PaletteCommand, PaletteSearchAnswer } from '../modules/types';
 
 import { navigateOrLoad } from './build-skew';
+import { usePaletteFocus } from './palette-focus';
 import { groupResults, mergeSearchResults } from './palette-search';
 import { useShell } from './shell-context';
 import { Snippet } from './Snippet';
@@ -111,6 +112,8 @@ export const CommandPalette = onDemand(
         const context = useModuleContext();
         const { setChoice } = useThemeChoice();
         const [query, setQuery] = useState('');
+        const root = useRef<HTMLDivElement>(null);
+        const focus = usePaletteFocus(open, () => root.current?.closest('[role="dialog"]'));
         const [loaded, setLoaded] = useState<PaletteCommand[]>([]);
         // Fetched once per opening, with the context of that moment (the
         // workspace poll must not refetch them every 3 s).
@@ -202,6 +205,7 @@ export const CommandPalette = onDemand(
             }
         };
         const run = (command: PaletteCommand) => {
+            focus.picked();
             close(false);
             command.run({
                 // After a deploy, a page load instead (build-skew.ts).
@@ -217,6 +221,7 @@ export const CommandPalette = onDemand(
                 title={t('shell.palette:title')}
                 description={t('shell.palette:description')}
                 commandProps={{
+                    ref: root,
                     shouldFilter: false,
                     loop: true,
                     value: selected,

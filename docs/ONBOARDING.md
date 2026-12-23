@@ -27,6 +27,13 @@ should be offered again; preserve step IDs within a version. Replay continues a
 saved position; Restart explicitly starts at the first available step. Persistence
 failures remain visible and offer Retry rather than claiming a successful save.
 
+The getting-started offer opens on Home under the header's Help button, as a
+labeled, non-modal region that comes right after Help in tab order. It doesn't
+take the focus or add focus guards, so the page's first Tab still reaches Skip to
+content. Skip, Escape and a click elsewhere all mean "not now": each saves a
+`dismissed` record, so the offer doesn't return on later page loads, and Help →
+Help and guides still starts or continues the guide.
+
 The current guide status distinguishes `in_progress`, `dismissed` and `completed`.
 Unavailable role/feature steps are filtered before indexing, so positions resolve
 by step ID rather than a raw filtered index. Preferences contain no user text,
