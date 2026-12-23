@@ -29,7 +29,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
-### Summary
+## v0.72.1 (2026-12-23)
 
 New dashboard now opens a socio's chat, and the short dashboard reference tells socios what a chart's labels are.
 
