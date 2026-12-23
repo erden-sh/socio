@@ -93,12 +93,61 @@ it('counts failed tool calls and fails a run that made no draft', async () => {
     });
     expect(found).toMatchObject({
         drafts: [],
-        failedCalls: 2,
-        failedTools: ['validate_dashboard', 'create_dashboard'],
+        failedCalls: 1,
+        failedTools: ['create_dashboard'],
+        checkFindings: 1,
     });
     const verdict = report('https://a.example.test', found);
     expect(verdict.ok).toBe(false);
     expect(verdict.text).toMatch(/draft dashboard: no/);
+});
+
+it('passes a socio that fixes what validate_dashboard found, then creates the draft', async () => {
+    const { fetchImpl } = site(
+        turn(
+            call('1', 'validate_dashboard', {
+                ok: false,
+                problems: [{ path: '$.blocks.per_month', message: 'Unrecognized key: "yLabel"' }],
+            }),
+            call('2', 'validate_dashboard', { ok: true, problems: [] }),
+            call('3', 'create_dashboard', { dashboard: { id: 'db_new' } }),
+        ),
+        true,
+    );
+    const found = await runEval({
+        site: 'https://a.example.test',
+        session: 'sid=1',
+        socio: 'soc',
+        dataset: 'ds1',
+        fetchImpl,
+    });
+    expect(found).toMatchObject({ failedCalls: 0, checkFindings: 1 });
+    const verdict = report('https://a.example.test', found);
+    expect(verdict.ok).toBe(true);
+    expect(verdict.text).toMatch(/checks that found problems: 1/);
+});
+
+it('still fails a check tool that refused', async () => {
+    const { fetchImpl } = site(
+        turn(
+            call('1', 'validate_dashboard', {
+                outcome: 'error',
+                code: 'dashboards.not_found',
+                error: 'No such source',
+            }),
+            call('2', 'create_dashboard', { dashboard: { id: 'db_new' } }),
+        ),
+        true,
+    );
+    const found = await runEval({
+        site: 'https://a.example.test',
+        session: 'sid=1',
+        socio: 'soc',
+        dataset: 'ds1',
+        fetchImpl,
+    });
+    expect(found).toMatchObject({ failedCalls: 1, checkFindings: 0 });
+    expect(report('https://a.example.test', found).ok).toBe(false);
 });
 
 it('reads answers, events and arguments', () => {
