@@ -1,7 +1,7 @@
 import { useTranslation } from '@socio/i18n/react';
 import { dateTimeFormat } from '@socio/shared/locale';
-import type { GoalStatus, ScheduleDetail } from '@socio/shared/schedule-types';
-import { cadenceSentence, type CadenceT } from '@socio/shared/schedules/cadence-words';
+import type { GoalStatus, ScheduleDetail, ScheduleView } from '@socio/shared/schedule-types';
+import { cadenceNotation, cadenceSentence, type CadenceT } from '@socio/shared/schedules/cadence-words';
 import type { Status } from '@socio/shared/types';
 
 import { LocalTime } from '../../lib/local-time';
@@ -90,4 +90,17 @@ export function useCadenceText() {
     const translate = t as unknown as CadenceT;
     return (detail: Pick<ScheduleDetail, 'cadenceText' | 'cadenceWords'>) =>
         detail.cadenceWords ? cadenceSentence(detail.cadenceWords, translate, i18n.language) : detail.cadenceText;
+}
+
+/**
+ * A schedule's or goal's cadence as written (`every day at 09:00`), in the
+ * reader's words (`schedules.cadence`) when the server sends it as a
+ * phrase; a cron, or a server from before `cadencePhrase`, shows the
+ * stored text as it is.
+ */
+export function useCadenceNotation() {
+    const { t } = useTranslation(['schedules.cadence']);
+    const translate = t as unknown as CadenceT;
+    return (view: Pick<ScheduleView, 'cadence' | 'cadencePhrase'>) =>
+        view.cadencePhrase ? cadenceNotation(view.cadencePhrase, translate) : view.cadence;
 }

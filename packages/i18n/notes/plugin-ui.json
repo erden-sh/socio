@@ -1,0 +1,12 @@
+{
+    "agenda.add": "Button at the end of a future day in an extension's agenda (a calendar shown as a list of days) that adds an item on that day. The extension may pass its own words instead, such as \"Add post\".",
+    "agenda.empty": "Short note under a past day in the agenda that had nothing on it. The extension may pass its own words instead, such as \"No posts\".",
+    "agenda.all-day": "Shown in the agenda in place of a time, for an item that lasts the whole day.",
+    "month.more": "Button in a day of the month view when the day has more items than fit, such as \"3 more\"; it opens a list of the items that didn't fit. {{count}} is how many didn't fit.",
+    "month.previous": "Screen-reader label of the arrow button beside the small month calendar that shows the month before.",
+    "month.next": "Screen-reader label of the arrow button beside the small month calendar that shows the month after.",
+    "account.label": "Screen-reader label and empty-choice text of the account picker in an extension's calendar and editor: the social accounts (such as an X handle) the items belong to. The extension may pass its own word instead.",
+    "account.all": "The picker's choice that shows every account's items, when there are three accounts or fewer (their pictures show beside it).",
+    "account.extra": "The same choice when there are more than three accounts: three pictures, then this count of the accounts left, such as \"+2\". {{extra}} is that number.",
+    "editor.preview": "Heading of the side panel in an extension's editor dialog that shows how the item being written will look once published."
+}

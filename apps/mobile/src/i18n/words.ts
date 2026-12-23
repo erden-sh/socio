@@ -15,6 +15,11 @@ export interface Words {
     readonly key: string;
     /** Its variables, and i18next's `count` (plurals) and `context`. */
     readonly values?: Readonly<Record<string, WordValue>>;
+    /**
+     * A formatter's options for one variable, set by the caller (i18next's `formatParams`): a
+     * dataset view's time in the zone its rows are read in, `{ at: { timeZone } }`.
+     */
+    readonly formats?: Readonly<Record<string, Readonly<Record<string, string>>>>;
 }
 
 /** The app's getting-in screens' namespace (Add workspace, sign-in, Add a device, an invite). */
@@ -82,6 +87,18 @@ export const DATASETS = 'app.datasets';
 /** A dataset view line: `key` in DATASETS. */
 export function datasets(key: string, values?: Words['values']): Words {
     return values === undefined ? { key: `${DATASETS}:${key}` } : { key: `${DATASETS}:${key}`, values };
+}
+
+/**
+ * The web's table views' namespace (`dataspace.views`): the words a phone's dataset view says as the
+ * web's does (Filter, Sort, Group and Fields, Reset, Save for everyone, Save as new view, a view
+ * conflict's parts and choices, a layout's name), so each is translated once.
+ */
+export const DATASPACE_VIEWS = 'dataspace.views';
+
+/** A web table view line: `key` in DATASPACE_VIEWS (`tools.filter`, `draft.reset`). */
+export function dataspaceViews(key: string, values?: Words['values']): Words {
+    return values === undefined ? { key: `${DATASPACE_VIEWS}:${key}` } : { key: `${DATASPACE_VIEWS}:${key}`, values };
 }
 
 /**
@@ -455,6 +472,9 @@ export function say(t: Translate, line: Words): string {
     const values: Record<string, unknown> = {};
     for (const [name, value] of Object.entries(line.values)) {
         values[name] = valueOf(t, value);
+    }
+    if (line.formats !== undefined) {
+        values.formatParams = line.formats;
     }
     return t(line.key, values);
 }
