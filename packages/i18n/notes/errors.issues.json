@@ -60,6 +60,7 @@
     "subscription_inactive": "Issue subscriptions need an active account. Shown where a person follows issues.",
     "subscription_not_found": "The issue subscription was already canceled or doesn't exist.",
     "subscription_sign_in": "Issue subscriptions can't be managed with an API key or data token, only by a signed-in person.",
+    "people_sign_in": "The list of people to @mention in a comment is for a signed-in person, not an API key, plugin or data token.",
     "subscription_status": "A stored subscription has a bad status; an internal error, rarely seen.",
     "subscriptions_max": "The person follows as many issues as allowed; {{max}} is that number.",
     "title_length": "An issue's title is too short or too long. Shown in the Report issue dialog or an issue's page.",

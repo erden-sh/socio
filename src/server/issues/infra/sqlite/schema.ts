@@ -286,6 +286,34 @@ export const issueWatchOutbox = sqliteTable('issue_watch_outbox', {
     words: str(),
 });
 
+/** The members a comment @mentions (CB-542); `removedAt` marks one an edit took out. */
+export const issueCommentMentions = sqliteTable(
+    'issue_comment_mentions',
+    {
+        commentId: id().notNull(),
+        issueId: id().notNull(),
+        userId: str().notNull(),
+        label: str().notNull(),
+        authorId: str().notNull(),
+        createdAt: ms().notNull(),
+        removedAt: ms(),
+    },
+    (table) => [primaryKey({ columns: [table.commentId, table.userId] })],
+);
+
+/** The one notice each mentioned member gets of a comment (CB-542). */
+export const issueMentionOutbox = sqliteTable('issue_mention_outbox', {
+    id: id().primaryKey(),
+    commentId: id().notNull(),
+    userId: str().notNull(),
+    title: str().notNull(),
+    message: str().notNull(),
+    words: str(),
+    path: str().notNull(),
+    createdAt: ms().notNull(),
+    claimedAt: ms(),
+});
+
 /** Every table the Board owns, for the drift test and the SQL check. */
 /** The turn an item was filed from (CB-194), by a person or a socio. */
 export const issueRuns = sqliteTable(
@@ -323,4 +351,6 @@ export const boardTables = [
     issueWatchMembers,
     issueWatchOutbox,
     issueRuns,
+    issueCommentMentions,
+    issueMentionOutbox,
 ] as const;

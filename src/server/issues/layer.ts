@@ -195,6 +195,7 @@ interface Active {
     deliveries?: boolean;
     gate?: boolean;
     offStatus?: () => void;
+    offMentioned?: () => void;
 }
 
 /**
@@ -236,6 +237,8 @@ export const IssuesBackgroundLive = (log: (line: string) => void) =>
                     }
                     await board.watches.replay();
                     await board.watches.flush(deliveries);
+                    // Comments' @mentions (CB-542), through the same deliveries.
+                    await board.mentions.flush(deliveries);
                 })();
                 work = current;
                 void current
@@ -299,6 +302,7 @@ export const IssuesBackgroundLive = (log: (line: string) => void) =>
                                         }
                                         active.offNotice?.();
                                         active.offStatus?.();
+                                        active.offMentioned?.();
                                         // A real wait on the run in flight, as today.
                                         const inFlight = work;
                                         if (inFlight) {
@@ -357,6 +361,14 @@ export const IssuesBackgroundLive = (log: (line: string) => void) =>
                         Effect.sync(() => {
                             active.offStatus = board.issues.onStatusChange(() => {
                                 void process().catch(() => log('Issue subscription notification work failed.'));
+                            });
+                        }),
+                    );
+                    // A comment that mentions someone new (CB-542): its notices go now.
+                    yield* step(
+                        Effect.sync(() => {
+                            active.offMentioned = board.mentions.onMentioned(() => {
+                                void process().catch(() => log('Comment mention notification work failed.'));
                             });
                         }),
                     );

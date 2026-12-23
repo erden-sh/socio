@@ -458,8 +458,50 @@ export interface ComponentRepository {
     names(issueId: string): Promise<Array<Pick<ComponentRow, 'ref' | 'label' | 'audience'>>>;
 }
 
+/** A member a comment @mentions (CB-542), as stored: never deleted, `removedAt` once an edit took it out. */
+export interface CommentMentionRow {
+    commentId: string;
+    issueId: string;
+    userId: string;
+    /** The name the comment's text gives them (`@label`). */
+    label: string;
+    authorId: string;
+    createdAt: number;
+    removedAt: number | null;
+}
+/** The one notice a mentioned member gets of a comment (CB-542). */
+export interface MentionOutboxRow {
+    id: string;
+    commentId: string;
+    userId: string;
+    title: string;
+    message: string;
+    /** The same by key, as JSON (`ServerNoticeWords`). */
+    words: string | null;
+    path: string;
+    createdAt: number;
+    claimedAt: number | null;
+}
+export interface CommentMentionRepository {
+    /** Every row a comment ever had, removed ones too. */
+    forComment(commentId: string): Promise<CommentMentionRow[]>;
+    /** An issue's current mentions (not removed), oldest first. */
+    current(issueId: string): Promise<CommentMentionRow[]>;
+    /** A new mention and its one notice, together. */
+    add(row: CommentMentionRow, notice: MentionOutboxRow): Promise<void>;
+    /** Back in the text after an edit took it out: its notice stays as it was. */
+    restore(commentId: string, userId: string, label: string): Promise<void>;
+    remove(commentId: string, userId: string, now: number): Promise<void>;
+    get(commentId: string, userId: string): Promise<CommentMentionRow | undefined>;
+    /** Unclaimed notices, oldest first. */
+    pending(limit: number): Promise<MentionOutboxRow[]>;
+    /** Claims a notice once; undefined when it was claimed already. */
+    claim(id: string, now: number): Promise<MentionOutboxRow | undefined>;
+}
+
 export interface BoardRepositories {
     issues: IssueRepository;
+    mentions: CommentMentionRepository;
     components: ComponentRepository;
     watches: IssueWatchRepository;
     comments: CommentRepository;

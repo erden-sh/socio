@@ -85,7 +85,12 @@
         "delete": "Delete",
         "delete-confirm": "Delete comment",
         "save-failed": "Could not save the comment.",
-        "delete-failed": "Could not delete the comment."
+        "delete-failed": "Could not delete the comment.",
+        "mentions": {
+            "list": "Members to mention",
+            "status_one": "{{count, number}} member to mention",
+            "status_other": "{{count, number}} members to mention"
+        }
     },
     "history": {
         "empty": "No history yet.",

@@ -8,6 +8,7 @@ import { SqliteComments } from './comments.js';
 import { SqliteComponents } from './components.js';
 import { SqliteHistory } from './history.js';
 import { SqliteIssues } from './issues.js';
+import { SqliteCommentMentions } from './mentions.js';
 import { SqliteBoardQueries } from './queries.js';
 import { SqliteDotRequests } from './requests.js';
 import { SqliteIssueRuns } from './runs.js';
@@ -22,6 +23,7 @@ import { SqliteIssueWatches } from './watches.js';
 export function sqliteBoardRepositories(data: SqliteData): BoardRepositories {
     return {
         issues: new SqliteIssues(data),
+        mentions: new SqliteCommentMentions(data),
         components: new SqliteComponents(data),
         watches: new SqliteIssueWatches(data),
         comments: new SqliteComments(data),

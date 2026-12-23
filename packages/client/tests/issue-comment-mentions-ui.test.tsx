@@ -1,0 +1,278 @@
+// @vitest-environment jsdom
+// CB-542: an issue comment's @mentions with the rooms' people picker: typing
+// `@` lists the workspace's members, the keys pick, the count is said, the
+// picks go with the comment (and an edit's), and a saved mention shows as a
+// chip with the member's name. Checked with axe too.
+import axe from 'axe-core';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { MemoryRouter } from 'react-router';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+import type { IssueComment, IssueDetail } from '@socio/shared/issues/issue-types';
+import type { User } from '@socio/shared/types';
+
+import { IssueComments } from '../src/modules/issues/IssueComments';
+import { IssueMarkdown } from '../src/modules/issues/IssueMarkdown';
+
+declare global {
+    var IS_REACT_ACT_ENVIRONMENT: boolean;
+}
+
+const alice: User = { id: 'alice', name: 'Alice', role: 'member' };
+const PEOPLE = [
+    { userId: 'bea', name: 'Bea Cruz' },
+    { userId: 'bob', name: 'Bob Reyes' },
+    { userId: 'carol', name: 'Carol Lima' },
+];
+
+let root: Root;
+let host: HTMLElement;
+let calls: { method: string; path: string; body?: unknown }[];
+let detail: IssueDetail;
+
+function detailWith(comments: Partial<IssueComment>[] = []): IssueDetail {
+    return {
+        issue: {
+            id: 'i9',
+            number: 9,
+            title: 'Login page is slow',
+            body: '',
+            status: 'open',
+            priority: 'medium',
+            kind: 'bug',
+            area: null,
+            labels: [],
+            reporterId: 'alice',
+            assigneeId: null,
+            resolution: null,
+            source: 'web',
+            createdAt: 1,
+            updatedAt: 1,
+            closedAt: null,
+        },
+        comments: comments.map((comment, index) => ({
+            id: `c${index}`,
+            issueId: 'i9',
+            authorKind: 'user',
+            authorId: 'alice',
+            body: `Comment ${index}`,
+            createdAt: 2,
+            editedAt: null,
+            ...comment,
+        })),
+        attachments: [],
+        events: [],
+        blockedBy: [],
+        blocks: [],
+        users: { alice: 'Alice', bob: 'Bob Reyes', carol: 'Carol Lima' },
+        components: {},
+    };
+}
+
+beforeEach(() => {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    calls = [];
+    detail = detailWith();
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+        const url = new URL(input, 'http://app.test');
+        const method = init?.method ?? 'GET';
+        const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+        calls.push({ method, path: url.pathname, body });
+        const answer =
+            method === 'GET' && url.pathname === '/api/issues/people'
+                ? [200, { people: PEOPLE }]
+                : method === 'POST' && url.pathname === '/api/issues/9/comments'
+                  ? [201, { id: 'new', issueId: 'i9', authorKind: 'user', authorId: 'alice', ...body }]
+                  : method === 'PATCH'
+                    ? [200, { ...detail.comments[0], ...body }]
+                    : [404, { error: 'Not found.' }];
+        return new Response(JSON.stringify(answer[1]), {
+            status: answer[0] as number,
+            headers: { 'Content-Type': 'application/json' },
+        });
+    });
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+});
+afterEach(() => {
+    act(() => root.unmount());
+    host.remove();
+    document.body.innerHTML = '';
+    vi.unstubAllGlobals();
+});
+
+const $ = <T extends Element = HTMLElement>(selector: string) => document.querySelector<T>(selector);
+async function until(check: () => boolean, what: string) {
+    for (let i = 0; i < 200; i++) {
+        if (check()) {
+            return;
+        }
+        await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
+    }
+    throw new Error(`Timed out waiting for ${what}: ${document.body.innerHTML}`);
+}
+const key = (target: Element, name: string) =>
+    act(() => {
+        target.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
+    });
+/** Types into a React-controlled field, the caret at its end. */
+const type = (field: HTMLTextAreaElement, value: string) =>
+    act(() => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, value);
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+        field.setSelectionRange(value.length, value.length);
+        field.dispatchEvent(new Event('select', { bubbles: true }));
+    });
+const render = (refresh = vi.fn(async () => {})) => {
+    act(() =>
+        root.render(
+            <MemoryRouter>
+                <IssueComments detail={detail} user={alice} refresh={refresh} deleteAttachment={() => {}} />
+            </MemoryRouter>,
+        ),
+    );
+    return refresh;
+};
+const options = () => [...document.querySelectorAll('[role="option"]')].map((option) => option.textContent);
+
+it('lists the members as @ is typed, by keyboard, says how many, and sends the pick by id', async () => {
+    render();
+    await until(() => calls.some((call) => call.path === '/api/issues/people'), 'the members');
+    const box = $<HTMLTextAreaElement>('textarea[aria-label="Add a comment"]')!;
+    const status = $('[data-slot="people-mentions-status"]')!;
+    expect(status.getAttribute('role')).toBe('status');
+    expect(status.textContent).toBe('');
+    expect(box.getAttribute('aria-autocomplete')).toBe('list');
+    expect(box.getAttribute('aria-haspopup')).toBe('listbox');
+    act(() => box.focus());
+    type(box, 'Thanks @B');
+    await until(() => !!$('[role="listbox"]'), 'the list');
+    const list = $('[role="listbox"]')!;
+    expect(list.getAttribute('aria-label')).toBe('Members to mention');
+    expect(box.getAttribute('aria-controls')).toBe(list.id);
+    expect(options()).toEqual(['BCBea Cruz', 'BRBob Reyes']);
+    expect(status.textContent).toBe('2 members to mention');
+    const ids = [...list.querySelectorAll('[role="option"]')].map((option) => option.id);
+    expect(box.getAttribute('aria-activedescendant')).toBe(ids[0]);
+    // ↓ moves, wrapping round; ↑ back.
+    key(box, 'ArrowDown');
+    expect(box.getAttribute('aria-activedescendant')).toBe(ids[1]);
+    key(box, 'ArrowDown');
+    expect(box.getAttribute('aria-activedescendant')).toBe(ids[0]);
+    key(box, 'ArrowUp');
+    expect(box.getAttribute('aria-activedescendant')).toBe(ids[1]);
+    // Enter picks: the name in the text, the list closed.
+    key(box, 'Enter');
+    await until(() => box.value === 'Thanks @Bob Reyes ', 'the mention');
+    expect($('[role="listbox"]')).toBeNull();
+    expect(status.textContent).toBe('');
+    // Tab picks too; Escape closes without picking.
+    type(box, `${box.value}and @Car`);
+    await until(() => options().length === 1, 'Carol');
+    key(box, 'Tab');
+    await until(() => box.value === 'Thanks @Bob Reyes and @Carol Lima ', 'the second mention');
+    type(box, `${box.value}cc @Be`);
+    await until(() => !!$('[role="listbox"]'), 'the list again');
+    key(box, 'Escape');
+    expect($('[role="listbox"]')).toBeNull();
+    expect(box.getAttribute('aria-activedescendant')).toBeNull();
+    expect(box.value).toBe('Thanks @Bob Reyes and @Carol Lima cc @Be');
+    // Posted with the picks still in its text, by id; the typed "@Be" picks nobody.
+    act(() => $<HTMLFormElement>('[data-slot="issue-comment-form"]')!.requestSubmit());
+    await until(() => calls.some((call) => call.method === 'POST'), 'the post');
+    expect(calls.find((call) => call.method === 'POST')!.body).toEqual({
+        body: 'Thanks @Bob Reyes and @Carol Lima cc @Be',
+        mentions: [
+            { userId: 'bob', label: 'Bob Reyes' },
+            { userId: 'carol', label: 'Carol Lima' },
+        ],
+    });
+});
+
+it('sends no mentions for a pick taken out of the text, and none for typed names', async () => {
+    render();
+    await until(() => calls.some((call) => call.path === '/api/issues/people'), 'the members');
+    const box = $<HTMLTextAreaElement>('textarea[aria-label="Add a comment"]')!;
+    act(() => box.focus());
+    type(box, '@Bo');
+    await until(() => !!$('[role="listbox"]'), 'the list');
+    key(box, 'Enter');
+    await until(() => box.value === '@Bob Reyes ', 'the mention');
+    type(box, 'never mind, @Bob');
+    act(() => $<HTMLFormElement>('[data-slot="issue-comment-form"]')!.requestSubmit());
+    await until(() => calls.some((call) => call.method === 'POST'), 'the post');
+    expect(calls.find((call) => call.method === 'POST')!.body).toEqual({ body: 'never mind, @Bob' });
+});
+
+it('picks members in an edit too, sending only the new picks', async () => {
+    detail = detailWith([{ body: 'Ping @Bob Reyes', mentions: [{ userId: 'bob', label: 'Bob Reyes' }] }]);
+    render();
+    await until(() => !!$('[data-slot="issue-comment"] button'), 'the comment');
+    act(() => [...document.querySelectorAll('button')].find((b) => b.textContent === 'Edit')!.click());
+    const box = $<HTMLTextAreaElement>('textarea[aria-label="Edit comment"]')!;
+    act(() => box.focus());
+    type(box, 'Ping @Bob Reyes and @Ca');
+    await until(() => !!$('[role="listbox"]'), 'the list');
+    key(box, 'Enter');
+    await until(() => box.value === 'Ping @Bob Reyes and @Carol Lima ', 'the mention');
+    act(() => box.closest('form')!.requestSubmit());
+    await until(() => calls.some((call) => call.method === 'PATCH'), 'the save');
+    expect(calls.find((call) => call.method === 'PATCH')!.body).toEqual({
+        body: 'Ping @Bob Reyes and @Carol Lima',
+        mentions: [{ userId: 'carol', label: 'Carol Lima' }],
+    });
+});
+
+it('shows a saved mention as a chip with the member’s name now, and text that only looks like one as text', async () => {
+    detail = detailWith([
+        {
+            body: 'Thanks @Bob Reyes; `@Bob Reyes` in code, mail ops@Bob Reyes, and @Carol Lima typed.',
+            mentions: [{ userId: 'bob', label: 'Bob Reyes' }],
+        },
+    ]);
+    detail.users.bob = 'Robert Reyes';
+    render();
+    await until(() => !!$('[data-slot="issue-mention"]'), 'the chip');
+    const chips = [...document.querySelectorAll('[data-slot="issue-mention"]')];
+    expect(chips).toHaveLength(1);
+    expect(chips[0]!.getAttribute('data-user')).toBe('bob');
+    // Its name as the board knows it now: a rename since shows.
+    expect(chips[0]!.textContent).toBe('Robert Reyes');
+    // Not a link: a member has no page to open.
+    expect(chips[0]!.closest('a')).toBeNull();
+    expect($('[data-slot="issue-comment"] code')!.textContent).toBe('@Bob Reyes');
+    expect($('[data-slot="issue-comment"]')!.textContent).toContain('@Carol Lima typed');
+});
+
+it('marks only whole mentions, the longest name first', () => {
+    act(() =>
+        root.render(
+            <IssueMarkdown
+                text="@Ana Lima and @Ana, but not @Anabel"
+                mentions={[
+                    { userId: 'ana', label: 'Ana' },
+                    { userId: 'ana-lima', label: 'Ana Lima' },
+                ]}
+                names={{ ana: 'Ana', 'ana-lima': 'Ana Lima' }}
+            />,
+        ),
+    );
+    expect(
+        [...document.querySelectorAll('[data-slot="issue-mention"]')].map((chip) => chip.getAttribute('data-user')),
+    ).toEqual(['ana-lima', 'ana']);
+    expect(document.body.textContent).toContain('@Anabel');
+});
+
+it('passes axe with the list open and with a chip', async () => {
+    detail = detailWith([{ body: 'Ping @Bob Reyes', mentions: [{ userId: 'bob', label: 'Bob Reyes' }] }]);
+    render();
+    await until(() => calls.some((call) => call.path === '/api/issues/people'), 'the members');
+    const box = $<HTMLTextAreaElement>('textarea[aria-label="Add a comment"]')!;
+    act(() => box.focus());
+    type(box, '@B');
+    await until(() => !!$('[role="listbox"]'), 'the list');
+    const result = await axe.run(host, { rules: { 'color-contrast': { enabled: false } } });
+    expect(result.violations.map((violation) => violation.id)).toEqual([]);
+});

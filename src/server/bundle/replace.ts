@@ -19,6 +19,7 @@ export const ISSUE_ROWS: ReadonlyArray<{ table: string; column: string }> = [
     { table: 'issue_labels', column: 'issueId' },
     { table: 'issue_components', column: 'issueId' },
     { table: 'issue_component_names', column: 'issueId' },
+    { table: 'issue_comment_mentions', column: 'issueId' },
     { table: 'issue_comments', column: 'issueId' },
     { table: 'issue_attachments', column: 'issueId' },
     { table: 'issue_votes', column: 'issueId' },
@@ -120,6 +121,10 @@ export function removeIssue(db: DatabaseSync, id: string, now: number): Record<s
             [now, watchId],
             "state='cancelled', cancelledAt=?, cancelReason='issue_unavailable'",
         );
+    }
+    // A comment's @mention notice not yet sent (CB-542) goes with its comment.
+    if (tableExists(db, 'issue_mention_outbox')) {
+        write('issue_mention_outbox', 'commentId IN (SELECT id FROM issue_comments WHERE issueId=?)', [id]);
     }
     for (const { table, column } of ISSUE_ROWS) {
         if (tableExists(db, table)) {

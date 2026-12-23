@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { useTranslation } from '@socio/i18n/react';
@@ -9,16 +9,20 @@ import type {
     IssueComment,
     IssueDetail,
     IssueEvent,
+    IssueMentionPeople,
     IssueKind,
     IssuePriority,
     IssueStatus,
 } from '@socio/shared/issues/issue-types';
 import { dateTimeFormat, listFormat } from '@socio/shared/locale';
+import type { MentionablePerson } from '@socio/shared/rooms/room-people-mentions';
+import { personLabels } from '@socio/shared/rooms/room-speakers';
 import type { User } from '@socio/shared/types';
 
 import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 import { LocalTime } from '../../lib/local-time';
+import { usePeopleMentions } from '../rooms/PeopleMentions';
 
 import { acceptFiles, pastedFiles, uploadAll, useUploadProblems } from './attachments';
 import { useIssueTerms } from './issue-words';
@@ -54,6 +58,59 @@ function useAuthorName() {
 }
 
 /**
+ * The members a comment may @mention (CB-542), as the server lists them
+ * (never the reader): read once as the comments show. None until then, or
+ * if it fails: the box is a plain box then.
+ */
+function useMentionPeople() {
+    const [people, setPeople] = useState<readonly MentionablePerson[]>([]);
+    useEffect(() => {
+        let live = true;
+        api<IssueMentionPeople>('/issues/people')
+            .then((answer) => {
+                if (live) {
+                    setPeople(answer.people);
+                }
+            })
+            .catch(() => {});
+        return () => {
+            live = false;
+        };
+    }, []);
+    return people;
+}
+
+/**
+ * A comment box's @mentions (CB-542), with the rooms' picker (CB-216):
+ * typing `@` and the start of a name lists the members that fit; ↑ ↓
+ * move, Enter or Tab picks, Escape closes; how many fit is said politely.
+ * Two members with one name get their number in the list.
+ */
+function useCommentMentions(text: string, setText: (text: string) => void, people: readonly MentionablePerson[]) {
+    const { t } = useTranslation(['issues.detail']);
+    const box = useRef<HTMLTextAreaElement>(null);
+    const labels = useMemo(
+        () =>
+            personLabels(
+                people.map((person) => ({ ...person, status: 'active' as const, acceptedAt: 0, invitedAt: 0 })),
+            ),
+        [people],
+    );
+    const mentions = usePeopleMentions({
+        text,
+        setText,
+        box,
+        people,
+        labels,
+        words: {
+            list: t('issues.detail:comments.mentions.list'),
+            status: (count) => t('issues.detail:comments.mentions.status', { count }),
+        },
+    });
+    return { box, ...mentions };
+}
+
+/**
  * An issue's comments: everyone adds them (with pasted or picked files);
  * authors edit their own; authors and admins delete them.
  */
@@ -75,6 +132,8 @@ export function IssueComments({
     const [text, setText] = useState('');
     const [files, setFiles] = useState<File[]>([]);
     const [busy, setBusy] = useState(false);
+    const people = useMentionPeople();
+    const mentions = useCommentMentions(text, setText, people);
     const addFiles = (picked: File[]) => {
         const { accepted, refused } = acceptFiles(picked, detail.attachments.length + files.length);
         if (accepted.length) {
@@ -90,13 +149,18 @@ export function IssueComments({
         }
         setBusy(true);
         try {
-            const comment = await api<IssueComment>(`/issues/${number}/comments`, 'POST', { body: text.trim() });
+            const body = text.trim();
+            const comment = await api<IssueComment>(`/issues/${number}/comments`, 'POST', {
+                body,
+                ...mentions.payload(body),
+            });
             const failed = uploadProblems(await uploadAll(number, files, comment.id));
             for (const problem of failed) {
                 toast.error(problem);
             }
             setText('');
             setFiles([]);
+            mentions.reset();
             await refresh();
         } catch (error) {
             toast.error(message(error, t('issues.detail:comments.add-failed')));
@@ -115,6 +179,7 @@ export function IssueComments({
                             comment={comment}
                             detail={detail}
                             user={user}
+                            people={people}
                             refresh={refresh}
                             deleteAttachment={deleteAttachment}
                         />
@@ -133,7 +198,11 @@ export function IssueComments({
                     void post();
                 }}
             >
+                {mentions.list}
+                {mentions.status}
                 <Textarea
+                    ref={mentions.box}
+                    {...mentions.inputProps}
                     aria-label={t('issues.detail:comments.add')}
                     placeholder={t('issues.detail:comments.placeholder')}
                     value={text}
@@ -151,6 +220,9 @@ export function IssueComments({
                         addFiles(pasted);
                     }}
                     onKeyDown={(event) => {
+                        if (mentions.onKeyDown(event)) {
+                            return;
+                        }
                         if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
                             event.preventDefault();
                             void post();
@@ -182,6 +254,7 @@ function CommentItem({
     comment,
     detail,
     user,
+    people,
     refresh,
     deleteAttachment,
 }: {
@@ -189,6 +262,8 @@ function CommentItem({
     comment: IssueComment;
     detail: IssueDetail;
     user: User;
+    /** Whom an edit may @mention (CB-542). */
+    people: readonly MentionablePerson[];
     refresh: () => Promise<void>;
     deleteAttachment: (file: IssueAttachment) => void;
 }) {
@@ -197,6 +272,8 @@ function CommentItem({
     const authorName = useAuthorName();
     const [editing, setEditing] = useState<string>();
     const [confirming, setConfirming] = useState(false);
+    // An edit's new picks; the server keeps the comment's own while their `@Name` stays.
+    const mentions = useCommentMentions(editing ?? '', setEditing, people);
     const [busy, setBusy] = useState(false);
     const files = detail.attachments.filter((file) => file.commentId === comment.id);
     const act = async (call: () => Promise<unknown>, fallback: string) => {
@@ -220,11 +297,13 @@ function CommentItem({
             () =>
                 api(`/issues/${number}/comments/${comment.id}`, 'PATCH', {
                     body: editing.trim(),
+                    ...mentions.payload(editing.trim()),
                 }),
             t('issues.detail:comments.save-failed'),
         );
         if (ok) {
             setEditing(undefined);
+            mentions.reset();
         }
     };
     return (
@@ -296,16 +375,31 @@ function CommentItem({
                         void save();
                     }}
                 >
+                    {mentions.list}
+                    {mentions.status}
                     <Textarea
+                        ref={mentions.box}
+                        {...mentions.inputProps}
                         aria-label={t('issues.detail:comments.edit-label')}
                         value={editing}
                         rows={3}
                         maxLength={10_000}
                         autoFocus
                         onChange={(event) => setEditing(event.target.value)}
+                        onKeyDown={(event) => {
+                            mentions.onKeyDown(event);
+                        }}
                     />
                     <div className="flex justify-end gap-2">
-                        <Button type="button" variant="ghost" size="sm" onClick={() => setEditing(undefined)}>
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => {
+                                setEditing(undefined);
+                                mentions.reset();
+                            }}
+                        >
                             {t('issues.detail:cancel')}
                         </Button>
                         <Button type="submit" size="sm" disabled={busy || !editing.trim()}>
@@ -314,7 +408,7 @@ function CommentItem({
                     </div>
                 </form>
             ) : (
-                <IssueMarkdown text={comment.body} issueChips />
+                <IssueMarkdown text={comment.body} issueChips mentions={comment.mentions} names={detail.users} />
             )}
             <AttachmentGrid
                 className="mt-2"

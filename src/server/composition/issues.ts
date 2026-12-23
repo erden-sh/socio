@@ -37,6 +37,7 @@ import { LegacyMedia } from './media.js';
 import { LegacyNotifications } from './notifications.js';
 import { Ports } from './ports.js';
 import { LegacyGoals } from './schedules.js';
+import { LegacyServiceAccounts } from './service-accounts.js';
 
 /** Auto-triage, under the graph's `LegacyAutoTriage` tag (the class): the layer's `AutoTriageInstance`. */
 export { AutoTriageInstance as LegacyAutoTriage } from '../issues/layer.js';
@@ -158,6 +159,8 @@ const IssueComponentSourcesLive = Layer.effectDiscard(
                 return { attachmentId: saved.id };
             },
         });
+        // Service accounts are never mentioned on a comment (CB-542).
+        board.mentions.useAccounts(yield* LegacyServiceAccounts);
         board.components.useSources(
             issueComponentSources({
                 apps: yield* LegacyApps,
