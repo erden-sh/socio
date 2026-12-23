@@ -732,6 +732,14 @@ Signing out is `src/data/sign-out.ts` under Node, bound in `src/platform/sign-ou
   of the root stack. Then the most recently used workspace left becomes active, or Add workspace shows;
   signing out of a workspace that isn't the active one (the drawer's Remove from this device) keeps
   the active one.
+- **One sign-out at a time, none skipped** (`src/data/sign-out-queue.ts`, bound as `signOut`): every
+  request (the account sheet, Remove from this device, Leave workspace, Sign out everywhere, Try
+  again) joins one queue, and its promise settles once that workspace's sign-out finished or failed;
+  a request for a workspace waiting or running joins that one. The signing-out screen shows while any
+  runs, then while any sign-out failed and wasn't done since: failures are kept per workspace, the
+  oldest shown, its Try again running that one, then the next (launch's `resumeWipes` also finishes a
+  marked wipe on the next start); else the app. `tests/data/sign-out-queue.test.ts`,
+  `tests/shell/signing-out-render.test.ts`.
 - **Leave workspace** (CB-383; shared's `leave-workspace.ts`, the web's Settings → Account → Profile →
   Leave workspace) is `src/data/leave-workspace.ts` under Node, bound as `leave` in
   `src/platform/sign-out.ts`, a destructive row under Sign out (`screens/account.tsx`). The sheet asks
@@ -745,6 +753,26 @@ Signing out is `src/data/sign-out.ts` under Node, bound in `src/platform/sign-ou
   most recently used workspace left or Add workspace. A 409 says the server's reason in an alert and
   turns the row off with it; no answer or any other answer says ours; neither touches the phone's copy.
   `tests/data/leave-workspace.test.ts`.
+- **My devices** (the `Devices` page, no path, from Settings' Account safety row; the web's Settings →
+  Account Devices card and Sign out everywhere): `src/net/devices.ts` under Node, words and rows in
+  `src/shell/devices.ts` (the web's `settings.devices`, `settings.account` and `settings` keys, the
+  app's own in `app.settings`' `devices.*`), drawn by `screens/devices.tsx`. `GET /api/auth/devices`
+  as the page opens and after each change: this phone first, "(this device)", then the rest, each with
+  platform, how it signed in, last seen and since. Another signed-in device has Sign out and Sign out
+  and erase (`DELETE /api/auth/devices/:id`, `?erase=1`); this phone only Sign out, which runs the
+  sign-out above (`signOut`), never a DELETE of its own row; a device with no live session (signed
+  out, erasing, or `active` with no `signInMethod`: signed out normally) has none. Sign out everywhere,
+  once confirmed, is a run that outlives the page (`src/data/sign-out-everywhere.ts`, bound as
+  `signOutEverywhere`, one per workspace): `POST /api/auth/revoke-sessions` `{}` on the stored session
+  alone through a jar in memory, with its own `REVOKE_EVERYWHERE_TIMEOUT_MS` (15 s) and no screen or
+  scope signal, so Back or a 401 `session_ended` closing the scope meanwhile can't drop its answer; on a
+  2xx alone, the same sign-out for that workspace through the queue (above), exactly once,
+  whatever became of the page or the copy (locked, Ended); no answer or a refusal changes nothing. A
+  device's DELETE stays the page's: one at a time, and an answer after the page went does nothing. Each
+  asks first in a route sheet (the title, what happens with the unsent items this phone would lose,
+  the destructive action, Cancel; the swipe cancels). Failures are the web's keys, never the server's
+  text. `tests/net/devices.test.ts`, `tests/shell/devices.test.ts`, `tests/shell/devices-render.test.ts`,
+  `tests/data/sign-out-everywhere.test.ts`.
 - **Nothing of the workspace outside its folder** (CB-356): every request asks for no-store
   (`noStore` in `src/platform/fetch.ts`), which keeps answers out of OkHttp's cache
   (`cache/http-cache/`). iOS's URL cache (`Library/Caches/<id>/Cache.db`) ignores that, so socio-device
@@ -939,11 +967,25 @@ fake server and a real `cache.db` (`node:sqlite`):
   `put`; the block follows its key (`itemAt`) and asks through `createViewAsk`, once a key per mount, since a
   denial replaces the item and an effect on the item would ask forever; `VIEW_NO_ACCESS_CODE` deletes the copy, one over 4 MB never reaches disk, and a lost Space drops
   them in its bodies' transaction.
-  A Space's radar and memory (`space-sections.ts`, the store's `sections`) are one bounded kind
-  keyed `<spaceId>/radar` and `<spaceId>/memory` (`spaceSectionKey`, under the Space's body prefix),
-  `GET /api/spaces/:id/radar` and `…/memory`, read only as their tab holds them (`use()`, no poll), 100
-  on disk; a 404 drops the copy, a lost Space drops them in its bodies' transaction, and the store's
-  open sweeps a Space a kill left with only them on disk.
+  A Space's radar, memory and people (`space-sections.ts`, the store's `sections`) are one bounded kind
+  keyed `<spaceId>/radar`, `<spaceId>/memory` and `<spaceId>/people` (`spaceSectionKey`, under the
+  Space's body prefix), `GET /api/spaces/:id/radar`, `…/memory` and `…/people`, read only as their tab
+  holds them (`use()`, no poll), 150 on disk; a 404 drops the copy, a lost Space drops them in its
+  bodies' transaction, and the store's open sweeps a Space a kill left with only them on disk.
+  A Space editor's actions (`space-admin.ts`, the web's SpaceMemory and SpaceSettings) are online only,
+  never queued or retried: `decideProposal` (`POST …/memory/proposals/:id/approve` or `/reject`, `{}`,
+  then the memory read again), `renameSpace` (`PATCH /api/spaces/:id {name}`, then the shell pulled for
+  the name), `setSpaceRole` (`PUT …/people/:userId {role}`, adding or changing) and `removeFromSpace`
+  (`DELETE …`), whose answer, the people as they now are, is `put` in the held copy, the shell pulled
+  too; a removal answering `{ ok: true }` (the person removed themselves from a private Space) is
+  `left`. Offline nothing is sent; no answer or a 5xx is `no-answer` and the section is read again. A
+  refusal carries its status and `code`, never the text; a 403, or a 404 with no code or
+  `spaces.not_found` (`lostSpace`), pulls the shell and reads the section again, so a Space the person
+  lost goes the lost-Space way and a former editor's buttons go. Each action takes the Space's drop
+  count (page-store's `spaceGeneration`, counted as `dropSpace` begins) before it sends; an answer that
+  comes after the Space was dropped stores nothing and reads nothing again, so a lost Space's people
+  never come back to disk. `tests/sync/space-admin.test.ts`, and the real store's race in
+  `tests/sync/space-sections.test.ts`.
 - **Datasets' table views** (CB-469 step 8; `view-source.ts`, `view-reader.ts`, `view-pages.ts`). The
   live source reads the view routes of shared's `viewRoutes`, the rows and index with the device's
   `?timeZone=` (a cursor holds to the zone its first page was read in), and words a refused read by its
@@ -2178,16 +2220,45 @@ Account sheet is a root stack route over them:
   and covers of the Space (`pagesNotSaved`) in `NotSavedNotice`: "Couldn’t delete “Roadmap”." with
   why, Retry, Copy (a new page's title and text only) and Discard; a delete that met new subpages asks
   again, naming them, and discards the refused one once confirmed. Maestro's `space-menus.yaml`.
-- **A Space's radar and memory** (`screens/space-sections.tsx`, view models
-  `src/shell/space-sections.ts`), read-only, are tabs under the library's heading like the web's
-  `space-tabs.tsx`: Pages, Memory, Radar (Settings stays on the web), switched in place; the
-  `SpaceMemory` and `SpaceRadar` routes (`/spaces/:spaceId/memory`, `/radar`) open the Space on theirs.
-  New page shows on Pages only. Each tab holds its section (`useSpaceSection`): "Loading…", "Open it once
-  you’re online" with no copy, "Updated …" over an older one. The radar is the web's three sections
-  (Recent changes, Open decisions & experiments, Potentially stale) without its session-only
-  dismissals, each row opening the page. The memory is who reads it, the proposals waiting (an
-  editor's "Waiting for approval", a reader's "Your proposals") and the entries in use, with who
-  proposed and approved each; no retired entries and no writes: "Open on the web" (`useOpenLink`).
+- **A Space's radar, memory and settings** (`screens/space-sections.tsx`, `screens/space-settings.tsx`,
+  view models `src/shell/space-sections.ts` and `src/shell/space-settings.ts`) are tabs under the
+  library's heading like the web's `space-tabs.tsx`: Pages, Memory, Radar, Settings, the platform's
+  segmented control, switched in place (Settings is a tab as on the web, not a ⋯ item: the bar already
+  holds Keep offline and New page); the `SpaceMemory`, `SpaceRadar` and `SpaceSettings` routes
+  (`/spaces/:spaceId/memory`, `/radar`, `/settings`) open the Space on theirs. New page shows on Pages
+  only. Each tab holds its section (`useSpaceSection`; Settings holds `people`, `tabSection`):
+  "Loading…", "Open it once you’re online" with no copy, "Updated …" over an older one; pull to refresh
+  reads the tab's section again. The radar is the web's three sections (Recent changes, Open decisions &
+  experiments, Potentially stale) without its session-only dismissals, each row opening the page. The
+  memory is who reads it, the proposals waiting (an editor's "Waiting for approval", a reader's "Your
+  proposals") and the entries in use, with who proposed and approved each; no retired entries. An
+  editor (the memory's `access`, the server's word, as the web reads it) has the web's Approve and
+  Reject under each proposal (`DecideButtons`), sent at once as the web's; the rest of its writes (Edit
+  and approve, add, change, retire, withdraw) open the web ("Open on the web", `useOpenLink`, its line
+  `memoryOnTheWeb`). Settings is the web's SpaceSettings: for an editor (the people's `access`: workspace
+  admins and the Space's editor rows, shared's `spaceAccessLevel` on the server) the Space's name with
+  Rename (a `TextPrompt`; the same name sends nothing, a refusal is said by the prompt), who sees it
+  read-only (the web's audience note) with "Change it on the web" (`/spaces/:id/settings`), the people
+  with their roles, each role a menu button (`ActionMenu`: Editor, Member checked as held, then Remove,
+  which asks first in a system alert, Cancel the default, in words for a private Space and for oneself:
+  `removeQuestion`; workspace admins keep editing every Space without a row, so for oneself as an admin
+  it says they keep it, and for someone else, whose workspace role the phone doesn't know, it says
+  "Unless they are a workspace admin"). The person's row is one element to VoiceOver and TalkBack, which
+  never reach the menu button inside it, so the row carries the menu's choices (the role held left out,
+  then Remove) as its accessibility actions (`ListRow`'s untappable row passes them too), and Add a person, a `TallSheet` with the role to give (Member first) over a search
+  of the workspace's people the server lists (`candidates`, matched as New room's picker, `fold`), a tap
+  adding one. A reader sees the people with their roles and who sees it, nothing to change. Deleting the
+  Space and who sees it stay on the web. Every change is the screen's `useSpaceAdmin`
+  (`screens/space-admin-flow.tsx`, over `src/sync/space-admin.ts`), online only, one at a time
+  (`busy`): offline nothing is asked or sent ("Needs a connection"); what came of it shows under the
+  memory's proposals, the name or the people (`spaceAdminNotice`) and a screen reader says it; refusals
+  by code with the web's `errors.spaces` and `errors.memory` words, else by status, else the web's
+  "Could not save." (`refusalWords`). A removal that leaves the person no view of the Space goes back
+  (or to the Spaces) only while the Space's page is mounted and the top of its own stack; a late answer
+  leaves them where they are, and the shell's pull shows "This Space isn't available" there. Words are
+  the web's `spaces.settings` and `spaces.memory` (bundled) and `app.spaces`' `settings.*`.
+  `tests/shell/space-settings.test.ts`, `tests/shell/space-settings-render.test.ts` and, with the real
+  `ListRow`, `tests/shell/space-person-row-render.test.ts`.
 - **A page** is the `Page` route at `/spaces/:spaceId/pages/:pageId`
   (`screens/page.tsx`, `page-blocks.tsx`; view models `src/shell/page-reader.ts`), pushed from its library,
   other pages' links and links from outside (`pageAction`), read-only: the cover (h-50, the image cache),

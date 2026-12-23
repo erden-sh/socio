@@ -51,6 +51,12 @@ import { LOCALE_FILES } from './locale-files';
  * stamps being prepared after an upgrade, or refused for lack of disk space).
  * `issues.detail` and `issues.form` the web's issue words an issue's admin actions say as the web does
  * (Apply, Ignore, Delete issue and its question, a file's "Delete <name>", what came of each).
+ * `spaces.settings` and `spaces.memory` the web's Space settings and memory words a Space's Settings
+ * tab and its memory's Approve and Reject say as the web does (its name, who sees it, its people and
+ * their roles); `errors.spaces` and `errors.memory` the web's words for those refusals' codes.
+ * `settings.devices`, `settings.account` and `settings` the web's Devices card, Sessions card and
+ * sign-in providers' words My devices says as the web does (a device's line, Sign out and erase,
+ * Sign out everywhere, "Google (app)").
  */
 export const APP_NAMESPACES = [
     'common',
@@ -98,6 +104,13 @@ export const APP_NAMESPACES = [
     'errors.dataspace',
     'issues.detail',
     'issues.form',
+    'spaces.settings',
+    'spaces.memory',
+    'errors.spaces',
+    'errors.memory',
+    'settings.devices',
+    'settings.account',
+    'settings',
 ] as const;
 
 export type AppNamespace = (typeof APP_NAMESPACES)[number];

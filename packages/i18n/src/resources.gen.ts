@@ -2013,6 +2013,22 @@ export interface EnglishResources {
                 confirm: 'Unlink';
             };
         };
+        devices: {
+            section: 'Account safety';
+            title: 'My devices';
+            'row-note': 'Where you’re signed in. Sign out a lost phone, or everywhere.';
+            'try-again': 'Try again';
+            cancel: 'Cancel';
+            'this-body': 'This phone is signed out and deletes everything it keeps from this workspace.';
+            'this-body_unsent_one': 'This phone is signed out and deletes everything it keeps from this workspace, including {{count, number}} unsent item.';
+            'this-body_unsent_other': 'This phone is signed out and deletes everything it keeps from this workspace, including {{count, number}} unsent items.';
+            'this-body_unknown': 'This phone is signed out and deletes everything it keeps from this workspace, including anything not sent yet.';
+            'everywhere-title': 'Sign out everywhere?';
+            'everywhere-body': 'Every device and browser signed in to this account is signed out, this phone included. This phone then deletes everything it keeps from this workspace.';
+            'everywhere-body_unsent_one': 'Every device and browser signed in to this account is signed out, this phone included. This phone then deletes everything it keeps from this workspace, including {{count, number}} unsent item.';
+            'everywhere-body_unsent_other': 'Every device and browser signed in to this account is signed out, this phone included. This phone then deletes everything it keeps from this workspace, including {{count, number}} unsent items.';
+            'everywhere-body_unknown': 'Every device and browser signed in to this account is signed out, this phone included. This phone then deletes everything it keeps from this workspace, including anything not sent yet.';
+        };
     };
     'app.shell': {
         tabs: {
@@ -2222,6 +2238,7 @@ export interface EnglishResources {
             pages: 'Pages';
             memory: 'Memory';
             radar: 'Radar';
+            settings: 'Settings';
         };
         section: {
             loading_radar: 'Loading radar…';
@@ -2272,6 +2289,7 @@ export interface EnglishResources {
             'an-editor': 'an editor';
             empty: 'Nothing yet. A socio with this Space can propose a lasting team fact, convention or decision, like “Invoices go out on the 1st”.';
             'on-the-web': 'Approve, propose and change entries on the web.';
+            'on-the-web_editor': 'Edit before approving, add, change and retire entries on the web.';
             'open-web': 'Open on the web';
         };
         new: {
@@ -2307,6 +2325,19 @@ export interface EnglishResources {
             nowhere: 'You don’t edit any Space, so there’s nowhere to move it.';
             private: 'Private (out of this Space)';
             failed: 'Couldn’t move it';
+        };
+        settings: {
+            'change-on-web': 'Change it on the web';
+            'needs-connection': 'Needs a connection';
+            'no-answer': 'No answer from the workspace. It may have gone through: check before you try again.';
+            remove: 'Remove';
+            'remove-question': '{{name}} is no longer one of this Space’s people. Unless they are a workspace admin, they stop approving its memory.';
+            'remove-question_private': 'Unless {{name}} is a workspace admin, they stop seeing this private Space, its pages and its memory.';
+            'remove-question_self': 'You are no longer one of this Space’s people, and stop approving its memory.';
+            'remove-question_self-private': 'You stop seeing this private Space, its pages and its memory. An editor can add you again.';
+            'remove-question_self-admin': 'You are no longer one of this Space’s people. As a workspace admin you still see it and approve its memory.';
+            approved: 'Approved. Socios use it now.';
+            rejected: 'Proposal rejected.';
         };
     };
     'app.unsent': {
