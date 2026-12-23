@@ -5,7 +5,40 @@ build's "What to Test" in TestFlight (AGENTS.md, Versions). An entry is `## <ver
 <YYYY-MM-DD>)`, or `(build pending)` until it is uploaded, then a short **What to test** list in plain
 words, grouped by screen.
 
-## 0.2.17 (build pending)
+## 0.2.18 (build pending)
+
+Approval notifications that go away once the approval is settled, a Space or chat reopened at launch that stays put, New folder, Delete folder and Leave room that act only on the screen you started them from, Android's date dialog in Socio's language, and plain words for a socio's data and dashboard steps.
+
+**What to test**
+
+Notifications
+
+- Have a socio ask for an approval, so its notification shows on the phone. Open it in the app and Approve or Deny: the notification goes away from the phone's notification list.
+- With another approval waiting, approve or deny it on the web (or let it expire), then open the app: its notification goes away. On Android, with the app open or in the background, it also goes away when Socio's follow-up notification for that approval arrives.
+- Tap the notification of an approval that's already settled: it opens the approval as before, then the notification goes away.
+- After you approve, the approval stays approved and doesn't flip back to waiting for a moment.
+
+Chats and Spaces
+
+- Open a Space (or a chat), close Socio completely and open it again: it reopens that Space. Open something else in that tab, then wait for a tab's badge to change (a new message, an approval): you stay where you are. The Space doesn't open a second time on top, and the chat you're in doesn't switch back to the one reopened at launch.
+- On Android, do the same, then change Socio's language (Settings, Language): you stay on the same screen.
+
+Media and rooms
+
+- In Media, tap New folder, name it, and go back before it opens: you aren't taken into the new folder. If you stay on the page, New folder still opens the new folder.
+- Inside a folder, tap Delete folder and open another page before it finishes: that page stays open.
+- Tap Leave room and open another chat before it finishes: only the room you left closes, not the chat you moved to.
+
+Chat steps
+
+- Ask a socio to make or change a dashboard or a view, or to look at your data: its steps say what it did, like "Made a dashboard", "Listed data sources" or "Tried a query", instead of "Used create dashboard".
+
+Language (Android)
+
+- With the phone set to Spanish (or any language but English), set Socio's language (Settings, Language) to Pseudo-locale (for testing): a date field's dialog shows English month and day names. Set it back to Match my device: the dialog is in Spanish again.
+- Changing Socio's language doesn't restart it: the screen you're on stays, in the new language. Look for words that don't change or odd text.
+
+## 0.2.17 (build 5486, 2026-12-23)
 
 Room admins who invite and remove people and socios, Leave room for everyone, Upload, New folder and Delete in Media, Add photo in the page editor, People in Settings for workspace admins, and more dataset screens and the iPhone's calendar in your language.
 
