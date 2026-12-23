@@ -96,6 +96,17 @@ class SocioPushModule : Module() {
       PushNotifier.setScreen(workspaceId, path)
     }
 
+    // The notifications kept under a tag (an approval's) and clearing one, for the app's cleanup once an
+    // approval is settled (src/push/approval-cleanup.ts).
+    AsyncFunction("deliveredTags") {
+      val context = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+      PushNotifier.deliveredTags(context).map { (workspaceId, tag) -> mapOf("workspaceId" to workspaceId, "tag" to tag) }
+    }
+
+    AsyncFunction("cancelTag") { workspaceId: String, tag: String ->
+      PushNotifier.cancelTag(appContext.reactContext ?: throw Exceptions.ReactContextLost(), workspaceId, tag)
+    }
+
     Events("onTap")
 
     // Whether JavaScript listens (TapRelay): until it does, a new intent's tap is held for takeLaunchTap.

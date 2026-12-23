@@ -343,6 +343,39 @@ describe('decisions, online only', () => {
     });
 });
 
+describe('a late read', () => {
+    it('never puts a decided request back to waiting: a read sent before Approve answers with the decision', async () => {
+        let held: (() => void) | null = null;
+        let authed: AuthedFetch | null = null;
+        const s = await setup({
+            fetch: async (input, init) => {
+                // The GET is answered as the server stood when it was sent, and lands after the decision.
+                const answer = await authed!(input, init);
+                if ((init?.method ?? 'GET') === 'GET') {
+                    await new Promise<void>((resolve) => {
+                        held = resolve;
+                    });
+                }
+                return answer;
+            },
+        });
+        authed = s.authed;
+        const told = vi.fn();
+        disposers.push(s.actions.subscribe(told));
+        const read = s.actions.refresh('a2');
+        await vi.waitFor(() => expect(held).not.toBeNull());
+        const release = held!;
+        held = null;
+        const decided = s.actions.decide('a2', 'approve');
+        await vi.waitFor(() => expect(s.row('a2')).toMatchObject({ status: 'approved' }));
+        release();
+        expect(await read).toMatchObject({ id: 'a2', status: 'approved' });
+        expect(await decided).toMatchObject({ kind: 'done' });
+        expect(s.row('a2')).toMatchObject({ status: 'approved' });
+        expect(s.actions.view('a2')).toMatchObject({ status: 'approved' });
+    });
+});
+
 describe('a shown request', () => {
     it('is read every 5 s while it waits, every 2 s while its socio carries on, then no more', async () => {
         vi.useFakeTimers();

@@ -39,6 +39,9 @@ import { type AppStateSource, isForeground, type NetworkSource, returnsFromBackg
 //   four at a time with a 10 s timeout each, since no later event may
 //   name them again. A push for a request (`approval:<id>`) reads it at once
 //   (`refresh`).
+// A read that began before a newer answer about its request (a decision
+// made meanwhile) is late: it keeps nothing and answers with the newer one, so
+// a GET sent before Approve never puts the request back to waiting.
 // Every answer that brings a request updates its row in the `approvals`
 // collection (`cache.confirm`) when the collection holds it or it waits; any
 // other is kept in memory for the card that asked (`view`).
@@ -198,6 +201,9 @@ export function createApprovalActions(options: ApprovalActionsOptions): Approval
     /** Requests due a read: unconfirmed, or a refusal whose read failed. */
     const due = new Set<string>();
     const reading = new Map<string, Promise<ApprovalView | null | undefined>>();
+    /** Answers kept so far, and the count at each request's last one: a read begun before a newer answer is late. */
+    let kept = 0;
+    const keptAt = new Map<string, number>();
     const watchers = new Map<string, number>();
     const timers = new Map<string, ReturnType<typeof setTimeout>>();
     const listeners = new Set<() => void>();
@@ -231,6 +237,8 @@ export function createApprovalActions(options: ApprovalActionsOptions): Approval
 
     /** Keeps an answer: in the collection when it holds the request or it waits, else in memory. */
     const keep = (id: string, next: ApprovalView | null) => {
+        kept += 1;
+        keptAt.set(id, kept);
         const held = cache.rows(APPROVALS).has(id);
         if (next === null) {
             missing.add(id);
@@ -289,6 +297,7 @@ export function createApprovalActions(options: ApprovalActionsOptions): Approval
         if (inFlight !== undefined) {
             return inFlight;
         }
+        const begun = kept;
         const run = (async (): Promise<ApprovalView | null | undefined> => {
             try {
                 const answer = await withTimeout(timeoutMs, async (signal) => {
@@ -304,6 +313,10 @@ export function createApprovalActions(options: ApprovalActionsOptions): Approval
                 });
                 if (disposed || answer === undefined) {
                     return undefined;
+                }
+                if ((keptAt.get(id) ?? 0) > begun) {
+                    // A late answer: a decision (or a newer read) landed while it was out, and wins.
+                    return missing.has(id) ? null : view(id);
                 }
                 due.delete(id);
                 setState(id, { busy: states.get(id)?.busy ?? null, unconfirmed: false });

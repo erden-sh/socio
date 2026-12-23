@@ -5,11 +5,14 @@
 export type { PushKeys, PushState, PushStorage } from './src/native';
 export {
     addTapListener,
+    cancelTag,
     createKeys,
     decrypt,
     deleteInbox,
     deleteKeys,
     deleteRegistration,
+    type DeliveredTag,
+    deliveredTags,
     getKeys,
     getState,
     type Inbox,

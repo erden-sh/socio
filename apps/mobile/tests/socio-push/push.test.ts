@@ -261,6 +261,51 @@ describe("Android's taps and screen", () => {
     });
 });
 
+describe("Android's approval notifications", () => {
+    const android = (listed: unknown) => {
+        const extra = {
+            deliveredTags: vi.fn(async (): Promise<unknown> => listed),
+            cancelTag: vi.fn(async (_workspaceId: string, _tag: string) => {}),
+        };
+        mocks.requireNativeModule.mockImplementation(() => ({ ...mocks.native, ...extra }));
+        return extra;
+    };
+
+    it("lists each workspace and tag once, dropping what isn't one", async () => {
+        android([
+            { workspaceId: WORKSPACE, tag: 'approval:ap-1' },
+            { workspaceId: WORKSPACE, tag: 'approval:ap-1' },
+            { workspaceId: 'ws-b', tag: 'approval:ap-1' },
+            { workspaceId: '../x', tag: 'approval:ap-2' },
+            { workspaceId: WORKSPACE, tag: '' },
+            { workspaceId: WORKSPACE },
+            null,
+            'nope',
+        ]);
+        const push = await load();
+        expect(await push.deliveredTags()).toEqual([
+            { workspaceId: WORKSPACE, tag: 'approval:ap-1' },
+            { workspaceId: 'ws-b', tag: 'approval:ap-1' },
+        ]);
+    });
+
+    it('cancels by workspace and tag, checking both first', async () => {
+        const extra = android([]);
+        const push = await load();
+        await push.cancelTag(WORKSPACE, 'approval:ap-1');
+        expect(extra.cancelTag).toHaveBeenCalledWith(WORKSPACE, 'approval:ap-1');
+        await expect(push.cancelTag('../x', 'approval:ap-1')).rejects.toThrow(TypeError);
+        await expect(push.cancelTag(WORKSPACE, '')).rejects.toThrow(TypeError);
+        expect(extra.cancelTag).toHaveBeenCalledOnce();
+    });
+
+    it('lists nothing and cancels nothing on iOS, whose module has neither', async () => {
+        const push = await load();
+        expect(await push.deliveredTags()).toEqual([]);
+        await expect(push.cancelTag(WORKSPACE, 'approval:ap-1')).resolves.toBeUndefined();
+    });
+});
+
 describe('the test vectors', () => {
     // The Swift test reads them (and a JVM test will): RFC 8291 Appendix A, web-push 3.6.7, two records.
     const vectors = JSON.parse(

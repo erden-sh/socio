@@ -1367,11 +1367,28 @@ in `src/platform/push-taps.ts`, which launch starts after push:
   return, as another workspace's scope opens, and (iOS) as a notification comes in front. The open
   workspace's are handled and deleted (`inboxPulls`): a `tag` pulls that conversation's history (from disk
   first when memory doesn't hold it) and its steering while held, and the shell; a link of `/` the shell
-  and the room invites; any other the shell. `approval:` topics are dropped for now. Another
+  and the room invites; any other the shell; an `approval:<id>` tag the shell and that request
+  (`refresh`). Another
   workspace's wait until it opens, only the newest per conversation (or per kind of link) and none older
   than `INBOX_MAX_AGE_MS` (7 days), so a workspace that never opens doesn't pile them up; a
   workspace no longer on the phone, and a file that doesn't parse, are deleted. `tests/push/taps.test.ts`
   and `inbox.test.ts`; Maestro's `link-cold-room.yaml` (Android).
+- **Settled approvals leave the tray** (`src/push/approval-cleanup.ts`, listed and cleared by
+  `src/platform/approval-notifications.ts`): after each inbox read, on each change the open scope's
+  approvals tell (a decision made here clears at once, by what the scope holds, with no read) and after a
+  tap on an approval's notification (its request opens as it is, settled or not), a pass clears every
+  delivered notification tagged `approval:<id>` whose request is no longer pending (approved, denied,
+  expired, or a 404). Each is read through its own workspace's open scope only and skipped while another
+  is open (another workspace's id through the open scope would 404). A failed read, list or clearing
+  leaves it for the next pass; nothing is kept between passes; a trigger during a pass queues one more.
+  iOS has no marker for the settled push (its title is localized, never read), so every presented
+  notification with the workspace and tag goes (expo-notifications' `getPresentedNotificationsAsync`,
+  `dismissNotificationAsync`), and the foreground handler doesn't show an approval's push the open scope
+  already holds as settled. Android keeps an approval's two pushes under one key, so the settled one
+  replaces the waiting one natively, and clears it with socio-push's `cancelTag` (`deliveredTags` lists
+  them): a native change, in every build after a prebuild. A read begun before a decision answers with the
+  decision (approval-actions.ts), so a late answer never puts the request back to waiting.
+  `tests/push/approval-cleanup.test.ts`, `tests/platform/push-taps.test.ts`.
 
 ## Presence and in-app notices
 

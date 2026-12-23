@@ -16,11 +16,15 @@ import { screenPath } from '../navigation/presence-path';
 import { rootState } from '../navigation/root-gate';
 import {
     applyInboxPulls,
+    approvalIdOf,
     chatOnScreen,
+    type CleanupScope,
+    createApprovalCleanup,
     createInboxDrain,
     createPushTaps,
     followLaunchTaps,
     isOnScreen,
+    knownSettled,
     notificationTarget,
     type PushTarget,
 } from '../push';
@@ -30,6 +34,11 @@ import { ROOM_INVITES_SNAPSHOT } from '../sync/room-invites';
 
 import { activeScope, switchTo } from './active-scope';
 import { appState } from './app-state';
+import {
+    androidApprovalNotifications,
+    iosApprovalNotifications,
+    noApprovalNotifications,
+} from './approval-notifications';
 
 // Notification taps, the foreground and the inbox files on the phone
 // (src/push/taps.ts and inbox.ts):
@@ -43,7 +52,13 @@ import { appState } from './app-state';
 //   `setScreen`.
 // - Both: the inbox files are read once launch has opened the first scope, on
 //   each return, as another workspace's scope opens, and (iOS) as a
-//   notification comes while the app is in front.
+//   notification comes while the app is in front. After each read, a pass
+//   clears the delivered notifications of approvals no longer pending
+//   (src/push/approval-cleanup.ts, through approval-notifications.ts); a
+//   change the open scope's approvals tell (a decision made here) runs one by
+//   what the scope holds, and so does a tap on an approval's notification
+//   once its request has opened. iOS's foreground handler doesn't show an
+//   approval's push the open scope already holds as settled.
 // Launch starts it after push (device-store.ts); src/app.tsx hands in how a
 // path opens (links.ts) at import, before any tap can come.
 
@@ -110,6 +125,25 @@ function openWorkspace(): string | null {
     return state.kind === 'open' ? state.scope.workspace.id : null;
 }
 
+/** The open workspace's scope as the approval cleanup reads it, or null. */
+function cleanupScope(): CleanupScope | null {
+    const state = activeScope.get();
+    return state.kind === 'open' ? { workspaceId: state.scope.workspace.id, approvals: state.scope.approvals } : null;
+}
+
+/** Whether a notification is about an approval the open scope already holds as settled. */
+function settledHere(target: PushTarget | null): boolean {
+    const approvalId = approvalIdOf(target?.tag);
+    const scope = cleanupScope();
+    return (
+        approvalId !== null &&
+        target !== null &&
+        scope !== null &&
+        scope.workspaceId === target.workspaceId &&
+        knownSettled(scope.approvals, approvalId)
+    );
+}
+
 /** The chat on screen in the open workspace, or null: none while the app lock covers it. */
 const shownChat = () => (appCover.covered() ? null : chatOnScreen(openWorkspace(), screenPath.get()));
 
@@ -123,13 +157,28 @@ const hasSocioPush = () => requireOptionalNativeModule('SocioPush') !== null;
 if (Platform.OS === 'ios') {
     setNotificationHandler({
         handleNotification: async (notification) => {
-            const show = !isOnScreen(notificationTarget(notification.request), shownChat());
+            const target = notificationTarget(notification.request);
+            const show = !isOnScreen(target, shownChat()) && !settledHere(target);
             return { shouldShowBanner: show, shouldShowList: show, shouldPlaySound: show, shouldSetBadge: false };
         },
     });
 }
 
 let started = false;
+/** What the taps, the inbox and the cleanup have started and not finished: for the tests, which await it. */
+let work: Promise<unknown> = Promise.resolve();
+const track = (next: Promise<unknown>) => {
+    work = Promise.all([work, next]);
+};
+
+/** Resolves once everything started so far has finished (tests/platform/push-taps.test.ts). */
+export async function pushTapsIdle(): Promise<void> {
+    let seen: Promise<unknown>;
+    do {
+        seen = work;
+        await seen;
+    } while (seen !== work);
+}
 
 /** Starts taps and the inbox on the store launch opened. Never throws. */
 export function startPushTaps(store: Store): void {
@@ -170,13 +219,55 @@ export function startPushTaps(store: Store): void {
         onError: warn,
     });
 
+    const notifications =
+        Platform.OS === 'ios'
+            ? iosApprovalNotifications
+            : hasSocioPush()
+              ? androidApprovalNotifications
+              : noApprovalNotifications;
+    const cleanup = createApprovalCleanup({
+        list: notifications.list,
+        dismiss: notifications.dismiss,
+        open: cleanupScope,
+        onError: warn,
+    });
+    /** Reads the inbox files, then clears what is settled. */
+    const drain = () => {
+        track(inbox.drain().then(() => cleanup.run()));
+    };
+    /** Handles a tap; an approval's then runs a pass, its workspace's scope open by then. */
+    const tap = (target: PushTarget | null, key?: string) => {
+        track(taps.tap(target, key).then(() => (approvalIdOf(target?.tag) === null ? undefined : cleanup.run())));
+    };
+
+    // A change the open scope's approvals tell (a decision here, an answer read): a pass by what it holds.
+    let followed: { subscribe(listener: () => void): () => void } | null = null;
+    let unfollow = () => {};
+    const followApprovals = () => {
+        const state = activeScope.get();
+        const approvals = state.kind === 'open' ? state.scope.approvals : null;
+        if (approvals === followed) {
+            return;
+        }
+        unfollow();
+        followed = approvals;
+        unfollow =
+            approvals === null
+                ? () => {}
+                : approvals.subscribe(() => {
+                      track(cleanup.run({ read: false }));
+                  });
+    };
+    activeScope.subscribe(followApprovals);
+    followApprovals();
+
     if (Platform.OS === 'ios') {
         const respond = (response: NotificationResponse | null) => {
             if (response === null || response.actionIdentifier !== DEFAULT_ACTION_IDENTIFIER) {
                 return;
             }
             const { request } = response.notification;
-            void taps.tap(notificationTarget(request), request.identifier);
+            tap(notificationTarget(request), request.identifier);
         };
         // The tap that launched the app, once: cleared, so a remount or a reload doesn't take it again.
         const launch = getLastNotificationResponse();
@@ -185,9 +276,9 @@ export function startPushTaps(store: Store): void {
             respond(launch);
         }
         addNotificationResponseReceivedListener(respond);
-        addNotificationReceivedListener(() => void inbox.drain());
+        addNotificationReceivedListener(drain);
     } else if (hasSocioPush()) {
-        const tapped = (tap: PushTarget) => void taps.tap(tap);
+        const tapped = (target: PushTarget) => tap(target);
         addTapListener(tapped);
         // The launch's tap, then one on the intent at each return (a recreated activity, a tap before the listener).
         followLaunchTaps({ take: takeLaunchTap, tapped, appState, onError: warn });
@@ -210,7 +301,7 @@ export function startPushTaps(store: Store): void {
     let last = appState.current();
     appState.subscribe((next) => {
         if (next === 'active' && last !== 'active') {
-            void inbox.drain();
+            drain();
         }
         last = next;
     });
@@ -218,9 +309,9 @@ export function startPushTaps(store: Store): void {
     activeScope.subscribe(() => {
         const id = openWorkspace();
         if (id !== null && id !== lastScope) {
-            void inbox.drain();
+            drain();
         }
         lastScope = id;
     });
-    void inbox.drain();
+    drain();
 }
