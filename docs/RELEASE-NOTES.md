@@ -46,6 +46,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 - **New dashboard:** when the socio you ask can't read the dataset you picked, the screen says so and, for your own dataset, offers to give it read access (CB-452)
 - **Charts:** bars and lines no longer vanish when values are near the largest a number can hold (CB-452); a stack too large to add up says so instead of drawing nothing
 - **A missing computer image is named.** When the image computers start from is not on the server, the computer supervisor says so in one line at start-up and in its health check, and a computer start answers "The computer image … is not on this server" with the code `computer_image_missing` instead of a bare "could not reach Docker" (CB-644)
+- A socio that sees only its scratch dataset is told how other datasets reach it (the person's grant or approval, an admin's grant for a plugin's dataset), and that sources are named by id. Connected agents' `preview_query` no longer lists a `limit` key (CB-645, CB-403)
 
 ### Upgrading
 
