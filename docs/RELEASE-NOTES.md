@@ -35,6 +35,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ### Changed
 
+- **Date and time fields on text columns.** A `datetime` field may now sit on a text column of ISO 8601 instants (`2026-01-31T09:30:00Z`, with an offset, or without one, which reads as UTC), as many datasets and plugin tables store them. Date windows, time buckets in the viewer's time zone, filters, sorts and formatting work on them in both table kinds; text that names no instant is left out of windows instead of failing the query (CB-646)
 - **New dashboard:** opens on asking a socio to build a draft, with the JSON editor behind Advanced (CB-452)
 
 ### Fixed
@@ -45,6 +46,10 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 - **New dashboard:** when the socio you ask can't read the dataset you picked, the screen says so and, for your own dataset, offers to give it read access (CB-452)
 - **Charts:** bars and lines no longer vanish when values are near the largest a number can hold (CB-452); a stack too large to add up says so instead of drawing nothing
 - **A missing computer image is named.** When the image computers start from is not on the server, the computer supervisor says so in one line at start-up and in its health check, and a computer start answers "The computer image … is not on this server" with the code `computer_image_missing` instead of a bare "could not reach Docker" (CB-644)
+
+### Upgrading
+
+- **Plugin authors:** declare a `datetime` field on a `TEXT` column only in plugin versions meant for sites on this release or later: an older Socio refuses that manifest at install (CB-646)
 
 ## v0.70.0 (2026-12-22)
 

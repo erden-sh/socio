@@ -139,6 +139,8 @@ A field's `kind` (from `describe_source`) decides its operators.
 | `id`                                         | the operators of the type it is stored as                                                               |
 | `blob`                                       | none                                                                                                    |
 
+A `datetime` field may be stored as a date and time, as milliseconds since 1970, or as ISO 8601 text: `YYYY-MM-DDTHH:MM`, optional seconds and fraction (any number of digits, read to the millisecond), a space allowed for the `T`, and an optional `Z` or offset (`+02:00`, `+0200`). Text without an offset is UTC. Text that names no instant, empty text included, is in no date window, time bucket or comparison, and sorts last; `is_empty` matches only empty cells. Time buckets and `within` follow the query's `timeZone`.
+
 `between` takes a pair, `within` a period token, the `is_any_of`-style operators a list, and `is_empty` and `is_not_empty` no value.
 
 ## The dashboard definition, schema 1

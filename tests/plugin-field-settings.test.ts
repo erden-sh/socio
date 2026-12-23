@@ -72,6 +72,13 @@ describe('a manifest’s field settings', () => {
             /field colour is not allowed/,
         );
         expect(refused({ name: 'paid', type: 'REAL', field: 'number' })).toThrow(/field is an object/);
+        // An instant stored as ISO 8601 text is a datetime field (CB-646).
+        expect(
+            parseManifest(
+                acme([{ name: 'starts_at', type: 'TEXT', field: { kind: 'datetime' } }]),
+                'catalog',
+            ).datasets![0]!.tables![0]!.columns.at(-1),
+        ).toEqual({ name: 'starts_at', type: 'TEXT', field: { kind: 'datetime' } });
         // People's ids need person:read.
         expect(() => parseManifest({ ...acme(), permissions: [] }, 'catalog')).toThrow(/person field .*person:read/);
     });
@@ -142,5 +149,19 @@ describe('a manifest’s field settings', () => {
             { actorKind: 'user', actorId: 'alice', target: expect.stringMatching(/\.events\.status$/) },
             { actorKind: 'plugin', actorId: 'acme-events', target: expect.stringMatching(/\.events\.room$/) },
         ]);
+    });
+
+    it('may declare a datetime field on a TEXT column of ISO 8601 instants, and install it', async () => {
+        const f = await world({}, [acme([{ name: 'starts_at', type: 'TEXT', field: { kind: 'datetime' } }])]);
+        await f.platform.plugins.install('acme-events');
+        const [dataset] = f.datasetRows('plugin:acme-events');
+        const alice = await f.as('alice');
+        const fields = (await alice(`/data/datasets/${dataset!.id}/tables/events/fields`))
+            .body as unknown as FieldSettingsResponse;
+        expect(fields.fields.find((entry) => entry.field === 'starts_at')).toMatchObject({
+            kind: 'datetime',
+            type: 'TEXT',
+            declaredBy: 'acme-events',
+        });
     });
 });
