@@ -77,6 +77,7 @@ import {
     SHELL,
     SHELL_SNAPSHOTS,
     SPACES,
+    appLockPolicyOf,
     STATE_SNAPSHOT,
     WORKSPACE_KEY,
     WORKSPACE_SNAPSHOT,
@@ -233,6 +234,11 @@ export interface WorkspaceScopeOptions {
     readonly onOpened?: (timings: ScopeOpenTimings) => void;
     /** Called after each last contact is kept in the registry (at most once a minute): push's lease deadline. */
     readonly onContact?: (at: number) => void;
+    /**
+     * Called with the app lock policy (`settings.appPolicy.appLock`) of each `/api/state` answer from
+     * the network, never of the cached row: a newer sign-in's manifest isn't overwritten by an old copy.
+     */
+    readonly onAppLockPolicy?: (required: boolean) => void;
     /** Fresh ids for the scope's own writes (a notice's seen mark): expo-crypto's UUIDs in the app. */
     readonly newId?: () => string;
     /** Random bytes for the presence tab id: crypto.getRandomValues by default. */
@@ -522,6 +528,14 @@ export async function openWorkspaceScope(options: WorkspaceScopeOptions): Promis
             onWriteError: onError,
             now,
             versions,
+            onAnswerRow: (definition, value) => {
+                if (definition.id === STATE_SNAPSHOT.id) {
+                    const required = appLockPolicyOf(value);
+                    if (required !== null) {
+                        options.onAppLockPolicy?.(required);
+                    }
+                }
+            },
         });
         opens.push(() => cache.close());
 

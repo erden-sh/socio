@@ -1,6 +1,5 @@
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { useState } from 'react';
-import { AccessibilityInfo } from 'react-native';
 
 import { useSay } from '../i18n/use-t';
 import type { Line } from '../i18n/words';
@@ -17,6 +16,7 @@ import {
     type IssueAdminResult,
     type TriageDecision,
 } from '../sync/issue-admin';
+import { announce } from '../ui/announce';
 
 import { confirmSheet } from './issue-admin-actions';
 import { useRouteSheet } from './route-sheet';
@@ -80,7 +80,7 @@ export function useIssueAdmin(props: { issueKey: string; number: number | null; 
     const show = (place: AdminPlace, line: Line | null) => {
         setNotice(line === null ? null : { place, line });
         if (line !== null) {
-            AccessibilityInfo.announceForAccessibility(say(line));
+            announce(say(line));
         }
     };
     const run = (
