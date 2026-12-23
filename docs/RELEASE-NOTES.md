@@ -40,6 +40,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 ### Fixed
 
 - **Short dashboard reference for agents:** it now says a bar or line chart has no `yLabel` (the series' labels name the values), which a socio guessed by analogy with `xLabel`, costing a refused check.
+- The dashboards list now shows a dashboard a socio makes or changes in the Ask panel right away.
 
 ## v0.72.0 (2026-12-23)
 
