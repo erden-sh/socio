@@ -322,3 +322,63 @@ it('says the planner page’s calendar words in en-US under its own instance, wh
     expect(text).not.toMatch(/\b(agenda|month|account|editor)\.[a-z-]+/);
     expect(labels.join(' ')).not.toMatch(/\b(agenda|month|account|editor)\.[a-z-]+/);
 });
+
+function Forms() {
+    // Untyped, so a key plugin-ui lacks can be asked for.
+    const t = usePluginUiText() as unknown as (...args: unknown[]) => string;
+    return (
+        <p data-testid="forms">
+            {[
+                t('account.all'),
+                t('account.extra', { extra: 3 }),
+                t('account.all', 'Ignored default'),
+                t('account.missing', 'Own default'),
+                t('account.extra', 'Ignored default', { extra: 4 }),
+                t('account.missing', 'Own {{n}} default', { n: 5 }),
+                t('account.missing', { defaultValue: 'Option default' }),
+            ].join('|')}
+        </p>
+    );
+}
+
+const forms = (page: HTMLElement) => page.querySelector('[data-testid="forms"]')?.textContent;
+
+it("accepts t()'s call forms, with and without a default value, in each setting", () => {
+    // en-US under an instance, es-419 lacking every key but one (a test fixture, not a translation), and no instance.
+    const english = 'All|+3|All|Own default|+4|Own 5 default|Option default';
+    const instances = [
+        createReactI18n({
+            locale: 'en-US',
+            resources: { 'en-US': { 'plugin-ui': ENGLISH } },
+            namespaces: ['plugin-ui'],
+        }),
+        createReactI18n({
+            locale: 'es-419',
+            resources: { 'es-419': { 'plugin-ui': { account: { all: '[es-419 fixture]' } } } },
+            namespaces: ['plugin-ui'],
+        }),
+    ];
+    const results = instances.map((i18n) => {
+        const page = render(
+            <I18nextProvider i18n={i18n}>
+                <Forms />
+            </I18nextProvider>,
+        );
+        const text = forms(page);
+        act(() => root?.unmount());
+        root = undefined;
+        return text;
+    });
+    expect(results[0]).toBe(english);
+    expect(results[1]).toBe('[es-419 fixture]|+3|[es-419 fixture]|Own default|+4|Own 5 default|Option default');
+
+    const global = getI18n();
+    setI18n(undefined as unknown as typeof global);
+    let page: HTMLElement;
+    try {
+        page = render(<Forms />);
+    } finally {
+        setI18n(global);
+    }
+    expect(forms(page)).toBe(english);
+});
