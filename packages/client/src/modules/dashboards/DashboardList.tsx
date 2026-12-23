@@ -1,5 +1,5 @@
 import { Database, LayoutDashboard, LayoutGrid, List, Plus, Search, Sparkles } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 
 import { Trans, useTranslation } from '@socio/i18n/react';
@@ -10,11 +10,13 @@ import { MODULE_IDS } from '@socio/shared/modules';
 
 import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
+import { useLiveTopic } from '../../lib/change-channel';
 import { LocalTime } from '../../lib/local-time';
 import { useShell } from '../../shell/shell-context';
 import { WorkspacePage } from '../../views/WorkspacePage';
 
 import { DashboardPreview } from './DashboardPreview';
+import { onDashboardSaved } from './events';
 import { ago } from './format';
 import { readListView, readRecent, writeListView, type DashboardListView } from './list-prefs';
 import { useNewDashboard } from './new-dashboard';
@@ -37,6 +39,8 @@ const NAMED_DATASETS = 2;
 const RECENT_MIN = 2;
 /** The most a "Recently viewed" row shows. */
 const RECENT_SHOWN = 4;
+/** Dashboards saved in the chat within this many ms make one refetch (a reopened conversation's cards). */
+const SAVED_COALESCE_MS = 150;
 
 const toolbarSelect =
     "h-9 gap-2 rounded-lg border-0 bg-transparent px-3 text-sm font-medium text-muted-foreground shadow-none hover:bg-accent hover:text-foreground max-[700px]:flex-1 pointer-coarse:text-base dark:bg-transparent dark:hover:bg-accent [&_svg:not([class*='text-'])]:text-current";
@@ -62,10 +66,14 @@ export function DashboardList() {
     const [sort, setSort] = useState<Sort>('recent');
     const [view, setView] = useState<DashboardListView>(() => readListView(person));
     const [recentIds, setRecentIds] = useState<string[]>(() => readRecent(person));
+    // Each read of the list counts: only the latest one's answer is shown, so a slow
+    // answer can't undo a newer one.
+    const reads = useRef(0);
     // Everything on the page is the person's: another person in the shell (the shell can switch
     // without unmounting the page) starts from nothing, and an answer asked for the one before is dropped.
     useEffect(() => {
         let live = true;
+        const read = ++reads.current;
         setView(readListView(person));
         setRecentIds(readRecent(person));
         setList(undefined);
@@ -75,8 +83,8 @@ export function DashboardList() {
         setWhere(EVERYWHERE);
         setStatus('all');
         api<DashboardListResponse>('/dashboards').then(
-            (answer) => live && setList(answer.dashboards),
-            (failure: unknown) => live && setError(failure),
+            (answer) => live && read === reads.current && setList(answer.dashboards),
+            (failure: unknown) => live && read === reads.current && setError(failure),
         );
         // The names of the datasets the person reads: a card names only those.
         api<DataSpaceState>('/data?files=false').then(
@@ -87,6 +95,41 @@ export function DashboardList() {
             live = false;
         };
     }, [person]);
+    // Reads the list again quietly: the cards shown stay until the answer, and a failure keeps them.
+    const reread = useCallback(() => {
+        const read = ++reads.current;
+        const asked = [
+            api<DashboardListResponse>('/dashboards').then(
+                (answer) => {
+                    if (read === reads.current) {
+                        setList(answer.dashboards);
+                        setError(undefined);
+                    }
+                },
+                () => {},
+            ),
+            api<DataSpaceState>('/data?files=false').then(
+                (state) =>
+                    read === reads.current && setDatasetNames(new Map(state.datasets.map((d) => [d.id, d.name]))),
+                () => {},
+            ),
+        ];
+        return Promise.all(asked);
+    }, []);
+    // A socio saved a dashboard in the Ask panel beside the list: show it.
+    useEffect(() => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const stop = onDashboardSaved(() => {
+            clearTimeout(timer);
+            timer = setTimeout(() => void reread(), SAVED_COALESCE_MS);
+        });
+        return () => {
+            clearTimeout(timer);
+            stop();
+        };
+    }, [reread]);
+    // The tab coming back into view reads it again too, as other pages do.
+    useLiveTopic('dashboards', reread);
 
     const spaceName = (id: string | null) =>
         id ? (workspace.spaces.find((space) => space.id === id)?.name ?? id) : t('dashboards:list.personal');
