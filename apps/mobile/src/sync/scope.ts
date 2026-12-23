@@ -64,7 +64,8 @@ import { createReviewDrafts, dropEdits } from './review-edits';
 import { createRoomActions, type RoomActions } from './room-actions';
 import { createRoomCreate, type RoomCreate } from './room-create';
 import { ROOM_INVITES_SNAPSHOT } from './room-invites';
-import { createRoomViews, createRoomWatch, type RoomViews, type RoomWatch } from './rooms';
+import { createRoomLeaves, followMembership, type RoomLeaves } from './room-leaves';
+import { createRoomViews, createRoomWatch, forgetRoom, type RoomViews, type RoomWatch } from './rooms';
 import { createRunFailures, type RunFailures } from './run-failures';
 import { createRunTraces, isOwnRun } from './run-traces';
 import { RUNS, runRow } from './runs';
@@ -398,6 +399,8 @@ export interface WorkspaceScope {
     readonly approvals: ApprovalActions;
     /** A room's online-only requests: invites accepted or declined, the notification level (room-actions.ts). */
     readonly roomActions: RoomActions;
+    /** The rooms the person left from this phone (room-leaves.ts): a screen showing one goes. */
+    readonly roomLeaves: RoomLeaves;
     /** New Space, online only (space-create.ts): the web's `POST /api/spaces`, resolving once the Spaces list holds it. */
     readonly spaceCreate: SpaceCreate;
     /** New room, online only (room-create.ts, CB-470): the web's `POST /api/rooms`, resolving once the chat list holds it. */
@@ -522,12 +525,15 @@ export async function openWorkspaceScope(options: WorkspaceScopeOptions): Promis
         const compat = createClientCompat({ fetch: authed, userAgent, viewState, signal, onError });
         compatRef = compat;
         opens.push(async () => compat.dispose());
+        // Before the cache: no confirmation (a read mark's, a rename's) writes back a room left meanwhile.
+        const roomLeaves = createRoomLeaves();
         const cache = await openSnapshotCache({
             db: cacheDb.db,
             definitions: [...SHELL_SNAPSHOTS, ...firstFrameSnapshots(viewState)],
             onWriteError: onError,
             now,
             versions,
+            admits: roomLeaves.admits,
             onAnswerRow: (definition, value) => {
                 if (definition.id === STATE_SNAPSHOT.id) {
                     const required = appLockPolicyOf(value);
@@ -538,6 +544,9 @@ export async function openWorkspaceScope(options: WorkspaceScopeOptions): Promis
             },
         });
         opens.push(() => cache.close());
+        // A pull that lists a room left from here again: joined again on another client.
+        const stopLeaves = followMembership(roomLeaves, cache);
+        opens.push(async () => stopLeaves());
 
         opened += 1;
         const id = `${workspaceId}.${opened}`;
@@ -602,6 +611,8 @@ export async function openWorkspaceScope(options: WorkspaceScopeOptions): Promis
                     outbox.refuseLanes(chatLanes(outbox, roomId), UNSENT_GONE).catch(onError);
                 }
             },
+            // A view is the server's answer to a member (a read begun after a leave: dropPrefix retires those before).
+            onValue: (roomId) => roomLeaves.member(roomId),
             onError,
             now,
         });
@@ -945,12 +956,27 @@ export async function openWorkspaceScope(options: WorkspaceScopeOptions): Promis
                 scheduler.poke([WORKSPACE_SNAPSHOT.id]);
             });
         const roomActions = createRoomActions({
+            leaves: roomLeaves,
             fetch: authed,
             network,
             away: () => scheduler.status().reconnecting,
             hold: () => writeHold(session.state(), versions.gate()),
             invitesChanged: () => scheduler.poke([ROOM_INVITES_SNAPSHOT.id]),
             joined: (roomId) => whenListed(CONVERSATIONS, roomId),
+            viewChanged: (roomId, view) => roomViews.put(roomId, view),
+            viewStale: (roomId) => {
+                roomViews.refreshKnown(roomId).catch(onError);
+            },
+            listChanged: () => scheduler.poke([WORKSPACE_SNAPSHOT.id]),
+            // Left: out of the chat list and the room views, its waiting messages to the Unsent list, then a pull.
+            left: async (roomId) => {
+                await forgetRoom({ views: roomViews, cache }, roomId);
+                const outbox = outboxRef;
+                if (outbox !== null && !outbox.status().readOnly) {
+                    await outbox.refuseLanes(chatLanes(outbox, roomId), UNSENT_GONE).catch(onError);
+                }
+                scheduler.poke([WORKSPACE_SNAPSHOT.id]);
+            },
         });
         const spaceCreate = createSpaceCreate({
             fetch: authed,
@@ -1232,6 +1258,7 @@ export async function openWorkspaceScope(options: WorkspaceScopeOptions): Promis
             runFailures,
             approvals,
             roomActions,
+            roomLeaves,
             spaceCreate,
             roomCreate,
             pageChats,
