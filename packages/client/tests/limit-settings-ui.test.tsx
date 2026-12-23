@@ -74,6 +74,7 @@ const defaults: LimitValues = {
     walWarnMb: 256,
     walCriticalMb: 1024,
     pluginBackupMaxGb: 20,
+    computerStartFailuresAlert: 3,
 };
 
 const page = (user: User, mutate = vi.fn(async () => true), limits: Partial<LimitValues> = {}) =>
@@ -184,6 +185,26 @@ it('lets an admin raise the per-plugin backup size over the server’s 20 GiB (C
     type(input('pluginBackupMaxGb'), '64');
     await submit('plugin-backups');
     expect(mutate).toHaveBeenCalledWith('/settings', 'PATCH', { limits: { pluginBackupMaxGb: 64 } });
+});
+
+it('lets an admin choose how many failed starts in a row tell the admins (CB-644)', async () => {
+    const mutate = vi.fn(async () => true);
+    await page({ id: 'alice', name: 'Alice', role: 'admin' }, mutate);
+    const card = host.querySelector('[data-slot="limits-computers"]')!;
+    expect(card.querySelector('h3')!.textContent).toBe('Computers');
+    expect(card.textContent).toContain('Failed starts before admins hear');
+    expect(input('computerStartFailuresAlert').value).toBe('3');
+
+    type(input('computerStartFailuresAlert'), '101');
+    await submit('computers');
+    expect(mutate).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="alert"]')!.textContent).toContain(
+        'Failed starts before admins hear: use a number from 1 to 100 starts.',
+    );
+
+    type(input('computerStartFailuresAlert'), '5');
+    await submit('computers');
+    expect(mutate).toHaveBeenCalledWith('/settings', 'PATCH', { limits: { computerStartFailuresAlert: 5 } });
 });
 
 it('does not check a field left at a server value outside the ranges', async () => {

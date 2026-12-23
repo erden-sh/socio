@@ -30,7 +30,8 @@ export interface ModuleAccessContext {
 /**
  * The namespaces of the modules' own words: `modules` (root) and
  * `modules.details`; and `spaces.nav`, the sidebar's, inlined on every page
- * like `modules`, for the name of a page with no title in the palette.
+ * like `modules`, for the name of a page with no title and its freshness
+ * line in the palette.
  */
 export type ModuleNamespaces = ['modules', 'modules.details', 'spaces.nav'];
 

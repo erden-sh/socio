@@ -17,10 +17,14 @@ export const moduleTIn = (locale: string, words: Record<string, Record<string, u
     createI18n({
         locale,
         resources: {
-            'en-US': { modules: english('modules'), 'modules.details': english('modules.details') },
+            'en-US': {
+                modules: english('modules'),
+                'modules.details': english('modules.details'),
+                'spaces.nav': english('spaces.nav'),
+            },
             ...(locale === 'en-US' ? {} : { [locale]: words }),
         },
-        namespaces: ['modules', 'modules.details'],
+        namespaces: ['modules', 'modules.details', 'spaces.nav'],
     }).getFixedT(locale) as unknown as ModuleT;
 
 /**

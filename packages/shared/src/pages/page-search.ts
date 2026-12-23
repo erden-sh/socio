@@ -86,36 +86,63 @@ const DAY = 86_400_000;
 const plural = (count: number, unit: string) => `${count} ${unit}${count === 1 ? '' : 's'}`;
 
 /**
- * The freshness line, short: "Edited 3 days ago", "Used this week".
- * Edits say how long ago; uses only say roughly when, never by whom.
+ * A freshness line as words to build, not English: `basis` and `range`
+ * pick the line ("Edited … ago", "Used this …"), `when` is the signed
+ * count for Intl.RelativeTimeFormat in that range (0 is today, this week
+ * or this month; -3 is 3 of them ago). `months` is a use more than a
+ * month ago, the one use said as a count. A client says it through
+ * `spaces.nav:fresh.<basis>` with `range` as the context.
  */
-export function freshnessLabel({ basis, at }: Freshness, now = Date.now()) {
+export interface FreshnessWhen {
+    basis: Freshness['basis'];
+    range: 'day' | 'week' | 'month' | 'months' | 'year';
+    when: number;
+}
+
+/**
+ * When a page was edited or used, roughly: edits say how long ago (days
+ * under two weeks, then weeks, months, years); uses only roughly when
+ * (today, this week, this month, then months).
+ */
+export function freshnessWhen({ basis, at }: Freshness, now = Date.now()): FreshnessWhen {
     const days = Math.max(0, Math.floor((now - at) / DAY));
     if (basis === 'used') {
         return days < 1
-            ? 'Used today'
+            ? { basis, range: 'day', when: 0 }
             : days < 7
-              ? 'Used this week'
+              ? { basis, range: 'week', when: 0 }
               : days < 31
-                ? 'Used this month'
-                : `Used ${plural(Math.floor(days / 30), 'month')} ago`;
+                ? { basis, range: 'month', when: 0 }
+                : { basis, range: 'months', when: -Math.floor(days / 30) };
     }
-    if (days < 1) {
-        return 'Edited today';
+    return days < 14
+        ? { basis, range: 'day', when: days ? -days : 0 }
+        : days < 61
+          ? { basis, range: 'week', when: -Math.floor(days / 7) }
+          : days < 365
+            ? { basis, range: 'month', when: -Math.floor(days / 30) }
+            : { basis, range: 'year', when: -Math.floor(days / 365) };
+}
+
+/**
+ * The freshness line in English, short: "Edited 3 days ago", "Used this
+ * week". For the models' tools (page search's results); people's screens
+ * say `freshnessWhen` in their language.
+ */
+export function freshnessLabel(freshness: Freshness, now = Date.now()) {
+    const { basis, range, when } = freshnessWhen(freshness, now);
+    const count = -when;
+    if (basis === 'used') {
+        return range === 'day'
+            ? 'Used today'
+            : range === 'months'
+              ? `Used ${plural(count, 'month')} ago`
+              : `Used this ${range}`;
     }
-    if (days < 2) {
-        return 'Edited yesterday';
+    if (range === 'day' && count < 2) {
+        return count < 1 ? 'Edited today' : 'Edited yesterday';
     }
-    if (days < 14) {
-        return `Edited ${plural(days, 'day')} ago`;
-    }
-    if (days < 61) {
-        return `Edited ${plural(Math.floor(days / 7), 'week')} ago`;
-    }
-    if (days < 365) {
-        return `Edited ${plural(Math.floor(days / 30), 'month')} ago`;
-    }
-    return `Edited ${plural(Math.floor(days / 365), 'year')} ago`;
+    return `Edited ${plural(count, range)} ago`;
 }
 
 /** What the operator page shows for one day (UTC). No query text. */

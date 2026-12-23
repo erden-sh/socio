@@ -28,7 +28,7 @@ import { AccessPolicyService } from '../../auth/access-policy.js';
 import { accountLifecycle, assetTransfers, peopleFacts } from '../../auth/accounts.js';
 import { DEVICE_REFUSAL_WORDS, type AuthSetup } from '../../auth/contract.js';
 import { sessionRoutes } from '../../auth/mock.js';
-import { ownerNotice } from '../../auth/owner-notice.js';
+import { deviceSignInNotice, ownerNotice } from '../../auth/owner-notice.js';
 import { requestUserResolver } from '../../auth/request-user.js';
 import { backupDirFromEnv } from '../../backup/backup-service.js';
 import { SocialVerification } from '../../cloud/contract.js';
@@ -192,13 +192,7 @@ export function wireAccounts(auth: AuthSetup, edge: AppEdge) {
             targetId: deviceId,
             detail: `${label}; ${method}`,
         });
-        await notifications.notifyFromApp({
-            userId,
-            trigger: 'device_sign_in',
-            title: 'New device signed in',
-            message: `The Socio app on ${label} signed in to your account. If this wasn't you, sign that device out in Settings.`,
-            path: '/settings',
-        });
+        await notifications.notifyFromApp({ userId, ...deviceSignInNotice(label) });
     });
     // CB-390: the workspace owner changed (already audited): every active
     // admin is told, so a hand-over never goes unseen.

@@ -21,8 +21,10 @@ import {
 import type { ViewDefinition, ViewField } from '@socio/shared/dataset-views/definition';
 import { cellItems } from '@socio/shared/dataset-views/format';
 
+import { datasets, dataspaceViews, type Line, type Say, type Words } from '../i18n/words';
 import { isReadCode, LOCAL_WRITE_CODES, type Refused } from '../sync/view-source';
 
+import { problemWords } from './dataset-problems';
 import { READ_CODE_COPY } from './dataset-reads';
 import { conditionText } from './dataset-view';
 
@@ -45,64 +47,59 @@ import { conditionText } from './dataset-view';
 type LocalWriteCode = (typeof LOCAL_WRITE_CODES)[keyof typeof LOCAL_WRITE_CODES];
 
 /**
- * Every refusal's words, by code: the server's (`VIEW_WRITE_CODES`) and the phone's own. A `Record`
- * over both, so a write code shared adds fails the app's typecheck until it is worded here.
+ * Every refusal's line (`app.datasets:writes.*`), by code: the server's (`VIEW_WRITE_CODES`) and the
+ * phone's own. A `Record` over both, so a write code shared adds fails the app's typecheck until it
+ * is worded here.
  */
-export const REFUSAL_COPY: Readonly<Record<ViewWriteCode | LocalWriteCode, string>> = {
-    [VIEW_WRITE_CODES.invalid]: 'Some of this can’t be saved. Check the fields marked below.',
-    [VIEW_WRITE_CODES.readOnly]: 'You can read this dataset but not change it.',
-    [VIEW_WRITE_CODES.rowGone]: 'This row was deleted. Pull to refresh the view.',
-    [VIEW_WRITE_CODES.viewConflict]: 'Someone saved this view after you started changing it.',
-    [VIEW_WRITE_CODES.cellConflict]: 'Someone else changed this cell since you opened it.',
-    [VIEW_WRITE_CODES.keyTaken]: 'A row with this key already exists. Use another.',
-    [VIEW_WRITE_CODES.fieldConflict]: 'Someone changed this field’s settings since you opened them.',
-    [VIEW_WRITE_CODES.optionsInUse]: 'Some rows still use the options you removed.',
-    [VIEW_WRITE_CODES.tooManyRows]: 'This view has too many rows to export. Narrow its filter, then export again.',
-    [VIEW_WRITE_CODES.fileTooLarge]: 'This file is larger than this dataset takes.',
-    [VIEW_WRITE_CODES.unsupportedFile]: 'Datasets take images (PNG, JPEG, GIF, WebP) and PDFs.',
-    [VIEW_WRITE_CODES.quotaFull]: 'This workspace’s data is full. Ask your admin.',
-    [VIEW_WRITE_CODES.databaseError]: 'A value clashes with one of this table’s rules. Change it, then save again.',
-    [LOCAL_WRITE_CODES.network]: 'Couldn’t reach the server. Check your connection and try again.',
-    [LOCAL_WRITE_CODES.rateLimited]: 'Too many at once. Wait a minute, then try again.',
-    [LOCAL_WRITE_CODES.notServed]:
-        'This server doesn’t take this change yet. Update Socio on the server to make it here.',
-    [LOCAL_WRITE_CODES.unreadable]:
-        'The server answered with something this app can’t read. Update Socio, then try again.',
-    [LOCAL_WRITE_CODES.failed]: 'That didn’t save. Try again.',
+export const REFUSAL_COPY: Readonly<Record<ViewWriteCode | LocalWriteCode, Words>> = {
+    [VIEW_WRITE_CODES.invalid]: datasets('writes.invalid'),
+    [VIEW_WRITE_CODES.readOnly]: datasets('writes.read-only'),
+    [VIEW_WRITE_CODES.rowGone]: datasets('writes.row-gone'),
+    [VIEW_WRITE_CODES.viewConflict]: datasets('writes.view-conflict'),
+    [VIEW_WRITE_CODES.cellConflict]: datasets('writes.cell-conflict'),
+    [VIEW_WRITE_CODES.keyTaken]: datasets('writes.key-taken'),
+    [VIEW_WRITE_CODES.fieldConflict]: datasets('writes.field-conflict'),
+    [VIEW_WRITE_CODES.optionsInUse]: datasets('writes.options-in-use'),
+    [VIEW_WRITE_CODES.tooManyRows]: datasets('writes.too-many-rows'),
+    [VIEW_WRITE_CODES.fileTooLarge]: datasets('writes.file-too-large'),
+    [VIEW_WRITE_CODES.unsupportedFile]: datasets('writes.unsupported-file'),
+    [VIEW_WRITE_CODES.quotaFull]: datasets('writes.quota-full'),
+    [VIEW_WRITE_CODES.databaseError]: datasets('writes.database-error'),
+    [LOCAL_WRITE_CODES.network]: datasets('writes.network'),
+    [LOCAL_WRITE_CODES.rateLimited]: datasets('writes.rate-limited'),
+    [LOCAL_WRITE_CODES.notServed]: datasets('writes.not-served'),
+    [LOCAL_WRITE_CODES.unreadable]: datasets('writes.unreadable'),
+    [LOCAL_WRITE_CODES.failed]: datasets('writes.failed'),
 };
 
 const isWriteCode = (code: string): code is ViewWriteCode | LocalWriteCode => Object.hasOwn(REFUSAL_COPY, code);
 
 /**
  * The read codes as a write meets them: a view, table or dataset gone, a body too large. Mostly
- * the reads' words (`READ_CODE_COPY`); a few say what a write can't do.
+ * the reads' lines (`READ_CODE_COPY`); a few say what a write can't do.
  */
-const WRITE_READ_COPY: Partial<Record<ViewReadCode, string>> = {
-    [VIEW_READ_CODES.viewAnalytical]: 'Analytical tables are changed on the web for now.',
-    [VIEW_READ_CODES.viewLayoutUnsupported]: 'This server can’t save this kind of view yet. Change it on the web.',
-    [VIEW_READ_CODES.viewNoRowid]:
-        'This table’s rows have nothing that tells them apart, so they can’t be changed here.',
+const WRITE_READ_COPY: Partial<Record<ViewReadCode, Words>> = {
+    [VIEW_READ_CODES.viewAnalytical]: datasets('writes.analytical'),
+    [VIEW_READ_CODES.viewLayoutUnsupported]: datasets('writes.layout'),
+    [VIEW_READ_CODES.viewNoRowid]: datasets('writes.no-rowid'),
 };
 
-const count = (n: number) => n.toLocaleString('en-US');
-
-/** A refusal in plain words: its code's, with the numbers its body carries. */
-export function refusalCopy(refused: Pick<Refused, 'code' | 'body' | 'retryAfterSeconds'>): string {
+/** A refusal as a line: its code's, with the numbers its body carries. */
+export function refusalCopy(refused: Pick<Refused, 'code' | 'body' | 'retryAfterSeconds'>): Words {
     const body = (refused.body ?? {}) as Record<string, unknown>;
     if (
         refused.code === VIEW_WRITE_CODES.tooManyRows &&
         typeof body.rows === 'number' &&
         typeof body.limit === 'number'
     ) {
-        return `This view has ${count(body.rows)} rows; an export takes at most ${count(body.limit)}. Narrow its filter, then export again.`;
+        return datasets('writes.too-many-rows-count', { total: body.rows, limit: body.limit });
     }
     if (
         refused.code === LOCAL_WRITE_CODES.rateLimited &&
         refused.retryAfterSeconds !== undefined &&
         refused.retryAfterSeconds > 0
     ) {
-        const seconds = Math.ceil(refused.retryAfterSeconds);
-        return `Too many at once. Try again in ${seconds} ${seconds === 1 ? 'second' : 'seconds'}.`;
+        return datasets('writes.rate-limited-wait', { count: Math.ceil(refused.retryAfterSeconds) });
     }
     if (isWriteCode(refused.code)) {
         return REFUSAL_COPY[refused.code];
@@ -121,18 +118,20 @@ export function refusalCopy(refused: Pick<Refused, 'code' | 'body' | 'retryAfter
 export function newRowRefusalCopy(
     refused: Pick<Refused, 'code' | 'body' | 'retryAfterSeconds'>,
     replay: boolean,
-): string {
+): Words {
     if (replay && refused.code === VIEW_WRITE_CODES.rowGone) {
-        return 'Your row was added, then someone deleted it. Save to add it again.';
+        return datasets('writes.new-row-gone');
     }
     if (replay && refused.code === VIEW_WRITE_CODES.keyTaken) {
-        return 'A row with this key already exists. It may be the one you just saved: check the view before you save again.';
+        return datasets('writes.new-row-key-taken');
     }
     if (refused.code === LOCAL_WRITE_CODES.network) {
-        return `${REFUSAL_COPY.network} Your row isn’t saved yet; Save sends it again, once.`;
+        return datasets('writes.new-row-offline', { why: REFUSAL_COPY.network });
     }
     return refusalCopy(refused);
 }
+
+const count = (n: number) => n.toLocaleString('en-US');
 
 /** Whether a Save got no clear answer, so the server may have added the row: the next Save is a replay. */
 export const mayHaveSaved = (refused: Pick<Refused, 'status' | 'code'>) =>
@@ -151,19 +150,19 @@ export function optionsInUseCopy(inUse: readonly { label: string; rows: number }
     };
 }
 
-/** A 400's problems by field (`$.values.title` → `title`), the first message each, and the rest. */
+/** A 400's problems by field (`$.values.title` → `title`), the first one each, and the rest, in words. */
 export function problemsByField(invalid: Pick<InvalidWrite, 'problems'>): {
-    fields: Record<string, string>;
-    other: string[];
+    fields: Record<string, Words>;
+    other: Words[];
 } {
-    const fields: Record<string, string> = {};
-    const other: string[] = [];
+    const fields: Record<string, Words> = {};
+    const other: Words[] = [];
     for (const problem of invalid.problems) {
         const match = /^\$\.values\.([^.[\]]+)/.exec(problem.path);
         if (match?.[1] !== undefined) {
-            fields[match[1]] ??= problem.message;
+            fields[match[1]] ??= problemWords(problem);
         } else {
-            other.push(problem.message);
+            other.push(problemWords(problem));
         }
     }
     return { fields, other };
@@ -187,35 +186,44 @@ export interface CellConflictView {
 /** One line of a view conflict's comparison: a part, theirs and yours. */
 export interface ConflictLine {
     readonly part: string;
-    readonly label: string;
-    readonly theirs: string;
-    readonly mine: string;
+    readonly label: Line;
+    readonly theirs: Line;
+    readonly mine: Line;
 }
 
-const PART_LABELS: Readonly<Record<string, string>> = {
-    name: 'Name',
-    layout: 'Layout',
-    filter: 'Filter',
-    sort: 'Sort',
-    groupBy: 'Grouping',
-    segments: 'Segments',
-    fields: 'Fields',
-    options: 'Layout options',
-    totals: 'Totals',
-    visibility: 'Who sees it',
+/** A part's name, as the web's comparison says it; the layout's options are the phone's own words. */
+const PART_LABELS: Readonly<Record<string, Words>> = {
+    name: dataspaceViews('conflict.parts.name'),
+    layout: dataspaceViews('conflict.parts.layout'),
+    filter: dataspaceViews('conflict.parts.filter'),
+    sort: dataspaceViews('conflict.parts.sort'),
+    groupBy: dataspaceViews('conflict.parts.groupBy'),
+    segments: dataspaceViews('conflict.parts.segments'),
+    fields: dataspaceViews('conflict.parts.fields'),
+    options: datasets('conflict.options'),
+    totals: dataspaceViews('conflict.parts.totals'),
+    visibility: dataspaceViews('conflict.parts.visibility'),
 };
 
-export const LAYOUT_LABELS: Readonly<Record<string, string>> = {
-    table: 'Table',
-    list: 'List',
-    board: 'Board',
-    calendar: 'Calendar',
-    gallery: 'Gallery',
+/** A layout's name, as the web's layout menu says it. */
+const LAYOUT_LABELS: Readonly<Record<string, Words>> = {
+    table: dataspaceViews('layout.kinds.table'),
+    list: dataspaceViews('layout.kinds.list'),
+    board: dataspaceViews('layout.kinds.board'),
+    calendar: dataspaceViews('layout.kinds.calendar'),
+    gallery: dataspaceViews('layout.kinds.gallery'),
 };
 
-function filterText(filter: unknown, fields: ReadonlyMap<string, FieldDisplay>): string {
+/** A part with no value in a comparison, as the web's says it. */
+const NONE: Words = dataspaceViews('conflict.nothing');
+
+/** `parts` joined two at a time by `key` ("a and b and c"), each said where it is a line. */
+const joined = (parts: readonly Line[], key: string): Line =>
+    parts.slice(1).reduce<Line>((left, right) => datasets(key, { left, right }), parts[0]!);
+
+function filterText(filter: unknown, fields: ReadonlyMap<string, FieldDisplay>): Line {
     if (filter === null || filter === undefined) {
-        return 'No filter';
+        return datasets('conflict.no-filter');
     }
     const node = filter as FilterNode & { all?: FilterNode[]; any?: FilterNode[]; not?: FilterNode };
     if ('field' in node && typeof node.field === 'string') {
@@ -225,42 +233,48 @@ function filterText(filter: unknown, fields: ReadonlyMap<string, FieldDisplay>):
     const any = node.any;
     if (Array.isArray(all) || Array.isArray(any)) {
         const parts = (all ?? any ?? []).map((n) => filterText(n, fields));
-        return parts.length === 0 ? 'No filter' : parts.join(Array.isArray(all) ? ' and ' : ' or ');
+        return parts.length === 0
+            ? datasets('conflict.no-filter')
+            : joined(parts, Array.isArray(all) ? 'conflict.filter-and' : 'conflict.filter-or');
     }
-    return 'A filter from a newer version';
+    return datasets('conflict.filter-newer');
 }
 
-function sortText(sort: unknown, fields: ReadonlyMap<string, FieldDisplay>): string {
+function sortText(sort: unknown, fields: ReadonlyMap<string, FieldDisplay>): Line {
     if (!Array.isArray(sort) || sort.length === 0) {
-        return 'No sort';
+        return datasets('conflict.no-sort');
     }
-    return (sort as QuerySort[])
-        .map((s) => `${fields.get(s.field)?.label ?? s.field}, ${s.dir === 'desc' ? 'descending' : 'ascending'}`)
-        .join('; ');
+    return joined(
+        (sort as QuerySort[]).map((s) =>
+            datasets(s.dir === 'desc' ? 'conflict.sort-desc' : 'conflict.sort-asc', {
+                field: fields.get(s.field)?.label ?? s.field,
+            }),
+        ),
+        'conflict.sort-then',
+    );
 }
 
-function fieldEntryText(entry: ViewField | null): string {
+function fieldEntryText(entry: ViewField | null): Words {
     if (entry === null) {
-        return 'Not listed';
+        return datasets('conflict.not-listed');
     }
-    const parts = [entry.hidden === true ? 'hidden' : 'shown'];
+    const parts: Words[] = [datasets(entry.hidden === true ? 'conflict.hidden' : 'conflict.shown')];
     if (typeof entry.priority === 'number') {
-        parts.push('first on small screens');
+        parts.push(datasets('conflict.first'));
     }
     if (typeof entry.width === 'number') {
-        parts.push(`${entry.width} wide`);
+        parts.push(datasets('conflict.wide', { width: String(entry.width) }));
     }
     if (entry.wrap === true) {
-        parts.push('wraps');
+        parts.push(datasets('conflict.wraps'));
     }
-    const text = parts.join(', ');
-    return text.charAt(0).toUpperCase() + text.slice(1);
+    return joined(parts, 'conflict.and') as Words;
 }
 
-function partText(part: string, value: unknown, fields: ReadonlyMap<string, FieldDisplay>): string {
+function partText(part: string, value: unknown, fields: ReadonlyMap<string, FieldDisplay>): Line {
     switch (part) {
         case 'name':
-            return typeof value === 'string' ? `“${value}”` : '—';
+            return typeof value === 'string' ? datasets('conflict.name', { name: value }) : '—';
         case 'layout':
             return LAYOUT_LABELS[String(value)] ?? String(value);
         case 'filter':
@@ -270,20 +284,20 @@ function partText(part: string, value: unknown, fields: ReadonlyMap<string, Fiel
         case 'groupBy':
             return Array.isArray(value) && value.length > 0
                 ? value.map((g: { field?: string }) => fields.get(g.field ?? '')?.label ?? g.field ?? '?').join(', ')
-                : 'Not grouped';
+                : datasets('conflict.not-grouped');
         case 'visibility':
-            return value === 'personal' ? 'Only the owner' : 'Everyone';
+            return datasets(value === 'personal' ? 'conflict.only-owner' : 'conflict.everyone');
         case 'fields': {
             const list = Array.isArray(value) ? (value as ViewField[]) : [];
             const shown = list.filter((f) => f.hidden !== true).map((f) => fields.get(f.field)?.label ?? f.field);
-            return shown.length === 0 ? 'No fields' : shown.join(', ');
+            return shown.length === 0 ? datasets('conflict.no-fields') : shown.join(', ');
         }
         default: {
             if (value === null || value === undefined) {
-                return 'None';
+                return NONE;
             }
             const keys = typeof value === 'object' ? Object.keys(value as object) : [];
-            return keys.length === 0 ? 'None' : keys.join(', ');
+            return keys.length === 0 ? NONE : keys.join(', ');
         }
     }
 }
@@ -299,12 +313,15 @@ export function conflictLines(diff: ViewDiff, fields: readonly FieldDisplay[]): 
         if (part.part === 'fields' && diff.fields.length > 0) {
             for (const field of diff.fields) {
                 const label = byName.get(field.field)?.label ?? field.field;
-                const moved = field.moved ? ' (moved)' : '';
+                const side = (entry: ViewField | null): Words =>
+                    entry !== null && field.moved
+                        ? datasets('conflict.moved', { entry: fieldEntryText(entry) })
+                        : fieldEntryText(entry);
                 lines.push({
                     part: `field:${field.field}`,
-                    label: `${PART_LABELS.fields}: ${label}`,
-                    theirs: `${fieldEntryText(field.theirs)}${field.theirs !== null ? moved : ''}`,
-                    mine: `${fieldEntryText(field.mine)}${field.mine !== null ? moved : ''}`,
+                    label: datasets('conflict.fields', { field: label }),
+                    theirs: side(field.theirs),
+                    mine: side(field.mine),
                 });
             }
             continue;
@@ -319,10 +336,10 @@ export function conflictLines(diff: ViewDiff, fields: readonly FieldDisplay[]): 
     return lines;
 }
 
-/** Who saved the view now stored, for the conflict's title. */
-export function savedByLine(savedBy: string | null, users: Readonly<Record<string, ViewUser>>): string {
+/** Who saved the view now stored, the conflict sheet's first line. */
+export function savedByLine(savedBy: string | null, users: Readonly<Record<string, ViewUser>>): Words {
     const name = savedBy === null ? undefined : users[savedBy]?.name;
-    return name === undefined ? 'Someone saved this view' : `${name} saved this view`;
+    return name === undefined ? datasets('conflict.saved-by-someone') : datasets('conflict.saved-by', { name });
 }
 
 /** What the draft's Save offers: for everyone needs `saveShared` (a dataset view) and a stored view. */
@@ -349,8 +366,9 @@ export function newViewDefinition(
     return { ...rest, name: name.trim(), visibility };
 }
 
-/** The name "Save as new view" starts with. */
-export const copyName = (name: string) => `${name} (copy)`.slice(0, VIEW_WRITE_LIMITS.label);
+/** The name "Save as new view" starts with, as the web's: "Bookings (copy)", said, within the limit. */
+export const copyName = (name: string, say: Say) =>
+    say(dataspaceViews('copy-name', { name })).slice(0, VIEW_WRITE_LIMITS.label);
 
 // ----- Field settings -----
 

@@ -7,6 +7,7 @@ import { MODULE_IDS } from '@socio/shared/modules';
 import type { SpaceDatasetItem } from '@socio/shared/spaces/space-items';
 
 import { useSay } from '../i18n/use-t';
+import type { Words } from '../i18n/words';
 import { useCollections, useHasWorkspaceScope, useLiveQuery, useWorkspaceScope } from '../live';
 import { useNativeBar } from '../navigation/native-bar';
 import { datasetViewAction } from '../navigation/tabs';
@@ -129,7 +130,7 @@ function TableSection(props: {
     const scope = useWorkspaceScope();
     const say = useSay();
     const [views, setViews] = useState<ViewListResponse | null>(null);
-    const [note, setNote] = useState<string | null>(null);
+    const [note, setNote] = useState<Words | null>(null);
     useEffect(() => {
         let live = true;
         readViewList(source, scope.pages.tableViews, { datasetId, table: table.name })
@@ -166,7 +167,7 @@ function TableSection(props: {
                 leadingSize={44}
                 leading={<ToneTile tone={DATA.tone} icon="table" surface="card" />}
                 title={table.title}
-                subtitle={note ?? (table.line === null ? null : say(table.line))}
+                subtitle={note !== null ? say(note) : table.line === null ? null : say(table.line)}
                 subtitleLines={2}
                 trailing={table.analytical ? <AppSymbol name="chart-column" color="muted-foreground" /> : null}
                 accessibilityLabel={table.accessibilityLabel.map(say).join(', ')}
@@ -181,7 +182,7 @@ function TableSection(props: {
                     leadingSize={44}
                     leading={<ToneTile tone={DATA.tone} icon={layoutIcon(item.layout)} surface="card" />}
                     title={item.name}
-                    subtitle={viewRowSubtitle(item, views?.layouts)}
+                    subtitle={viewRowSubtitle(item, views?.layouts).map(say).join(' · ')}
                     accessibilityLabel={item.name}
                     accessibilityHint={say(OPENS_VIEW)}
                     onPress={() => open(item.id)}

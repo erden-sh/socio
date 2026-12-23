@@ -1,6 +1,7 @@
 import { ATTACHMENT_HINT } from '@socio/shared/issues/issue-attachment-files';
 import {
     areaLabel,
+    canDeleteAttachment,
     canDeleteComment,
     canEditComment,
     canEditText,
@@ -64,8 +65,10 @@ import { type UnsentListContext, unsentListRows } from './unsent';
 // (shared's `canTriage`; the server decides) edit status, priority, kind,
 // area, labels, assignee and resolution through `src/sync/issue-edit.ts`'s
 // `editIssue`, each field marked while its edit waits; the assignee picker shows the last
-// list (issue-assignees.ts) with its age offline. Proposals, links and delete
-// open the web until the app does them natively. Components (CB-442): the
+// list (issue-assignees.ts) with its age offline. Admins also apply or ignore
+// the triage proposal and delete the issue, and admins and a file's uploader
+// delete the file (shared's `canTriage` and `canDeleteAttachment`, the web's
+// checks), online only (sync/issue-admin.ts); links open the web. Components (CB-442): the
 // detail's refs as the web's chips in the fields (by the detail's label map),
 // an admin's Components row opening the picker (`components`, through
 // `editIssue`), the history's components events in the web's words and the
@@ -103,6 +106,8 @@ export interface DetailFile {
     readonly picture: boolean;
     /** The outbox's words while it waits; null once it is the server's. */
     readonly pending: string | null;
+    /** The server's file, and the person an admin or its uploader (shared's `canDeleteAttachment`). */
+    readonly canDelete: boolean;
     readonly accessibilityLabel: string;
 }
 
@@ -184,8 +189,8 @@ export const ADMIN_FIELD_LABEL: Readonly<Record<AdminFieldName, string>> = {
 export const ISSUE_SECTIONS = ['description', 'files', 'comments', 'history', 'triage', 'fields', 'links'] as const;
 export type IssueSection = (typeof ISSUE_SECTIONS)[number];
 
-/** Admin actions the phone doesn't do yet: they open the issue on the web. */
-export const ADMIN_ON_WEB = 'Triage proposals, links and delete';
+/** The admin action the phone doesn't do yet, the web's words for it: linking issues opens the issue on the web. */
+export const ADMIN_ON_WEB: Words = { key: 'issues.detail:links.title' };
 export const OPENS_IN_BROWSER = 'Opens in your browser';
 export const NEEDS_CONNECTION = 'Needs a connection';
 
@@ -208,7 +213,7 @@ export interface DetailField {
     readonly chips?: readonly ComponentChipView[];
 }
 
-/** The automatic triage proposal (CB-30), read-only here: what the web's IssueTriage shows. */
+/** The automatic triage proposal (CB-30): what the web's IssueTriage shows, with whether this person decides it. */
 export interface TriageView {
     readonly title: string;
     /** The proposed kind, area, priority and labels, in words. */
@@ -220,6 +225,8 @@ export interface TriageView {
     readonly decided: string | null;
     /** For a member while it waits: what happens next. */
     readonly note: string | null;
+    /** An admin, while it waits: Apply and Ignore (the web's IssueTriage). */
+    readonly canDecide: boolean;
     readonly accessibilityLabel: string;
 }
 
@@ -276,6 +283,8 @@ export interface IssueDetailView {
     readonly voteBase: { readonly voted: boolean; readonly votes: number } | null;
     /** An admin's editable fields, or null for a member. */
     readonly admin: AdminView | null;
+    /** An admin, on an issue the server has (not a `CB-?` filing): Delete issue (the web's DeleteIssue). */
+    readonly canDelete: boolean;
 }
 
 export interface IssueDetailInput {
@@ -358,13 +367,18 @@ function actorName(event: IssueEvent, users: Readonly<Record<string, string>>): 
 
 const PICTURE = /^image\/(png|jpeg|gif|webp)$/;
 
-function fileOf(file: Pick<IssueAttachment, 'id' | 'name' | 'mediaType'>, pending: string | null): DetailFile {
+function fileOf(
+    file: Pick<IssueAttachment, 'id' | 'name' | 'mediaType'>,
+    pending: string | null,
+    canDelete = false,
+): DetailFile {
     return {
         id: file.id,
         name: file.name,
         mediaType: file.mediaType,
         picture: pending === null && PICTURE.test(file.mediaType),
         pending,
+        canDelete: pending === null && canDelete,
         accessibilityLabel: pending === null ? file.name : `${file.name}, ${pending}`,
     };
 }
@@ -497,7 +511,10 @@ export function issueDetailView(input: IssueDetailInput): IssueDetailView {
     );
     const known = new Set((detail?.attachments ?? []).map((file) => file.id));
     const files = [
-        ...(detail?.attachments ?? []).map((file) => ({ commentId: file.commentId, file: fileOf(file, null) })),
+        ...(detail?.attachments ?? []).map((file) => ({
+            commentId: file.commentId,
+            file: fileOf(file, null, canDeleteAttachment(file, user)),
+        })),
         ...fileOverlays
             .filter((item) => !known.has(item.key) && item.state !== 'sent')
             .map((item) => {
@@ -680,6 +697,7 @@ export function issueDetailView(input: IssueDetailInput): IssueDetailView {
             ? { voted: detail.issue.voted === true, votes: detail.issue.votes ?? 0 }
             : { voted: false, votes: 0 },
         admin,
+        canDelete: detail !== null && canTriage(user),
     };
 }
 
@@ -701,7 +719,7 @@ const componentsText = (
     options: readonly IssueComponentOption[] | null | undefined,
 ) => (refs.length ? refs.map((ref) => componentText(ref, labels, options)).join(', ') : NO_COMPONENTS);
 
-/** The web's IssueTriage, read-only: Apply and Ignore stay on the web for admins (ADMIN_ON_WEB). */
+/** The web's IssueTriage: what was proposed and decided; an admin applies or ignores it while it waits. */
 function triageView(
     detail: IssueDetail,
     labels: ComponentLabels,
@@ -729,6 +747,7 @@ function triageView(
         reason: proposal.reason,
         decided,
         note,
+        canDecide: decided === null && canTriage(user),
         accessibilityLabel: [
             TRIAGE_TITLE,
             ...tags,
@@ -877,4 +896,5 @@ const EMPTY: IssueDetailView = {
     base: null,
     voteBase: null,
     admin: null,
+    canDelete: false,
 };
