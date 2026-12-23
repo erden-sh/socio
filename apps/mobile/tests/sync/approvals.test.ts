@@ -387,6 +387,72 @@ describe('a late read', () => {
         expect(s.row('a2')).toMatchObject({ status: 'approved' });
         expect(s.actions.view('a2')).toMatchObject({ status: 'approved' });
     });
+
+    /** A setup whose GETs for a request are answered as the server stood when sent, and wait for `release`. */
+    async function heldReads() {
+        const waiting: (() => void)[] = [];
+        let authed: AuthedFetch | null = null;
+        let holding = true;
+        const s = await setup({
+            fetch: async (input, init) => {
+                const answer = await authed!(input, init);
+                if (holding && (init?.method ?? 'GET') === 'GET' && input.startsWith('/api/approvals/')) {
+                    await new Promise<void>((resolve) => waiting.push(resolve));
+                }
+                return answer;
+            },
+        });
+        authed = s.authed;
+        return Object.assign(s, {
+            async sent() {
+                await vi.waitFor(() => expect(waiting).toHaveLength(1));
+            },
+            release() {
+                holding = false;
+                for (const resolve of waiting.splice(0)) {
+                    resolve();
+                }
+            },
+        });
+    }
+
+    it('never puts back a request a pull saw decided while it was out', async () => {
+        const s = await heldReads();
+        const read = s.actions.refresh('a2');
+        await s.sent();
+        s.item('a2').status = 'denied';
+        await s.source.pull('', null);
+        expect(s.row('a2')).toMatchObject({ status: 'denied' });
+        s.release();
+        expect(await read).toMatchObject({ id: 'a2', status: 'denied' });
+        expect(s.row('a2')).toMatchObject({ status: 'denied' });
+        expect(s.actions.view('a2')).toMatchObject({ status: 'denied' });
+    });
+
+    it('never brings back a request a pull removed while it was out', async () => {
+        const s = await heldReads();
+        const read = s.actions.refresh('a2');
+        await s.sent();
+        s.server.data.approvals = s.server.data.approvals.filter((entry) => entry.id !== 'a2');
+        await s.source.pull('', null);
+        expect(s.row('a2')).toBeNull();
+        s.release();
+        // No copy left, and not a 404: nothing to answer with.
+        expect(await read).toBeUndefined();
+        expect(s.row('a2')).toBeNull();
+        expect(s.actions.view('a2')).toBeUndefined();
+        expect(s.actions.gone('a2')).toBe(false);
+    });
+
+    it('keeps the answer of a read sent after the pull', async () => {
+        const s = await heldReads();
+        s.release();
+        s.item('a2').status = 'denied';
+        await s.source.pull('', null);
+        s.item('a2').status = 'expired';
+        expect(await s.actions.refresh('a2')).toMatchObject({ id: 'a2', status: 'expired' });
+        expect(s.row('a2')).toMatchObject({ status: 'expired' });
+    });
 });
 
 describe('a shown request', () => {

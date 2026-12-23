@@ -1388,8 +1388,9 @@ in `src/platform/push-taps.ts`, which launch starts after push:
   `dismissNotificationAsync`), and the foreground handler doesn't show an approval's push the open scope
   already holds as settled. Android keeps an approval's two pushes under one key, so the settled one
   replaces the waiting one natively, and clears it with socio-push's `cancelTag` (`deliveredTags` lists
-  them): a native change, in every build after a prebuild. A read begun before a decision answers with the
-  decision (approval-actions.ts), so a late answer never puts the request back to waiting.
+  them): a native change, in every build after a prebuild. A read begun before a decision, or before a pull
+  that changed or removed the request's row, answers with what the device holds now (approval-actions.ts),
+  so a late answer never puts the request back to waiting.
   `tests/push/approval-cleanup.test.ts`, `tests/platform/push-taps.test.ts`.
 
 ## Presence and in-app notices

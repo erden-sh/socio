@@ -40,8 +40,10 @@ import { type AppStateSource, isForeground, type NetworkSource, returnsFromBackg
 //   name them again. A push for a request (`approval:<id>`) reads it at once
 //   (`refresh`).
 // A read that began before a newer answer about its request (a decision
-// made meanwhile) is late: it keeps nothing and answers with the newer one, so
-// a GET sent before Approve never puts the request back to waiting.
+// made meanwhile, or a pull that changed or removed its row) is late: it keeps
+// nothing and answers with the newer one (undefined when a pull removed it), so
+// a GET sent before Approve, or before a pull saw it denied, never puts the
+// request back to waiting.
 // Every answer that brings a request updates its row in the `approvals`
 // collection (`cache.confirm`) when the collection holds it or it waits; any
 // other is kept in memory for the card that asked (`view`).
@@ -317,7 +319,7 @@ export function createApprovalActions(options: ApprovalActionsOptions): Approval
                     return undefined;
                 }
                 if ((keptAt.get(id) ?? 0) > begun) {
-                    // A late answer: a decision (or a newer read) landed while it was out, and wins.
+                    // A late answer: a decision, a newer read or a pull landed while it was out, and wins.
                     return missing.has(id) ? null : view(id);
                 }
                 due.delete(id);
@@ -506,12 +508,26 @@ export function createApprovalActions(options: ApprovalActionsOptions): Approval
     const unsubscribes = [
         // The rows `view` reads: a pull that changes a request tells the listeners too.
         cache.subscribe((change) => {
-            if (
-                change.upserts.some((row) => row.collection === APPROVALS) ||
-                change.removes.some((row) => row.collection === APPROVALS)
-            ) {
-                tell();
+            const upserts = change.upserts.filter((row) => row.collection === APPROVALS);
+            const removes = change.removes.filter((row) => row.collection === APPROVALS);
+            if (upserts.length === 0 && removes.length === 0) {
+                return;
             }
+            // A pull's change is a newer answer: a read begun before it is late. Not
+            // `keep`'s own confirmation (it counted already) nor cache.db's rows (older).
+            if (!change.confirmed && !change.loaded) {
+                for (const { key } of [...upserts, ...removes]) {
+                    kept += 1;
+                    keptAt.set(key, kept);
+                    // The row is now what `view` says: the server lists it, or this
+                    // device holds no copy (a remove isn't a 404, so not `gone`).
+                    known.delete(key);
+                    if (upserts.some((row) => row.key === key)) {
+                        missing.delete(key);
+                    }
+                }
+            }
+            tell();
         }),
         appState.subscribe((next) => {
             if (!isForeground(next)) {
