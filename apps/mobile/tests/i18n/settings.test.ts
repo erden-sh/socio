@@ -145,6 +145,8 @@ const VALUES: Record<string, string | number | readonly string[]> = {
     provider: 'Google',
     // The app lock's workspaces, a list.
     names: ['Acme', 'Globex'],
+    // People's questions: a person's first name.
+    first: 'Bob',
     count: 2,
 };
 

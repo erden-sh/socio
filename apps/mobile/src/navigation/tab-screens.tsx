@@ -19,6 +19,7 @@ import { MoreItemScreen } from '../screens/more-item';
 import { NewChatScreen } from '../screens/new-chat';
 import { NotificationsScreen } from '../screens/notifications';
 import { PageScreen } from '../screens/page';
+import { PeopleScreen, PersonScreen } from '../screens/people';
 import { RunScreen, RunsScreen } from '../screens/runs';
 import { JobScreen, ScheduleScreen, SchedulesScreen } from '../screens/schedules';
 import { SettingsScreen } from '../screens/settings';
@@ -68,6 +69,8 @@ export const TAB_ROUTE_COMPONENTS = {
     Settings: SettingsScreen,
     Notifications: NotificationsScreen,
     Devices: DevicesScreen,
+    People: PeopleScreen,
+    Person: PersonScreen,
     TechnicalDetails: TechnicalDetailsScreen,
     Unsent: UnsentScreen,
 } as const satisfies { readonly [Name in TabRouteName]: RouteComponent };

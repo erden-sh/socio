@@ -46,6 +46,7 @@ import {
 } from '../shell/language';
 import { moduleEntry } from '../shell/modules';
 import { NOTIFICATIONS_ROW, NOTIFICATIONS_TITLE } from '../shell/notification-settings';
+import { PEOPLE_PAGE } from '../shell/people';
 import { shellQuery, shellRows, spacesQuery } from '../shell/queries';
 import {
     parseServerBuild,
@@ -89,6 +90,7 @@ import { LegalSection } from './legal-links';
 import { MODULE_ICONS } from './module-icons';
 import { NotificationPermissionRow } from './notification-permission-row';
 import { useOpenLink } from './open-link';
+import { useWorkspaceAdmin } from './people-admin';
 import { askThenRemoveWorkspace } from './remove-workspace';
 import { ListRow, PageIntro, Section } from './shell-parts';
 import { SignInMethodsSection } from './sign-in-methods';
@@ -151,6 +153,7 @@ export function SettingsScreen() {
             {open ? <AccountSection /> : null}
             {open && showsLanguagePicker(OFFERED_LANGUAGES) ? <LanguageSection /> : null}
             {open ? <SignInMethodsSection /> : null}
+            {open ? <PeopleSection /> : null}
             {open ? <DevicesSection /> : null}
             <NotificationsSection />
             {open ? <LocalCache /> : null}
@@ -382,6 +385,37 @@ function NotificationsSection() {
                     <AppSymbol name="chevron-right" color="muted-foreground" />
                 </Pressable>
             ) : null}
+        </Section>
+    );
+}
+
+/** People, a workspace admin's only (the server's `requireAdmin`): the list, Invite and each person's actions. */
+function PeopleSection() {
+    const say = useSay();
+    const navigation = useNavigation();
+    if (!useWorkspaceAdmin()) {
+        return null;
+    }
+    return (
+        <Section title={say(PEOPLE_PAGE.section)} testID="settings-people">
+            <Pressable
+                testID="settings-people-row"
+                accessibilityRole="button"
+                accessibilityLabel={say(PEOPLE_PAGE.row)}
+                accessibilityHint={say(PEOPLE_PAGE.rowNote)}
+                onPress={() => navigation.navigate('People' as never)}
+                className="flex-row items-center gap-3 p-3 active:bg-accent"
+                style={{ minHeight: 56 }}
+            >
+                <AppSymbol name="users" color="muted-foreground" />
+                <View className="min-w-0 flex-1 gap-0.5">
+                    <Text>{say(PEOPLE_PAGE.row)}</Text>
+                    <Text variant="footnote" tone="muted">
+                        {say(PEOPLE_PAGE.rowNote)}
+                    </Text>
+                </View>
+                <AppSymbol name="chevron-right" color="muted-foreground" />
+            </Pressable>
         </Section>
     );
 }
