@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import axe from 'axe-core';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { RouterProvider } from 'react-router';
@@ -70,6 +71,8 @@ const respond = (path: string): [number, unknown] => {
 };
 // The chats New chat created (POST /api/conversations).
 let created: unknown[] = [];
+// The onboarding records saved (PATCH /api/preferences).
+let saved: Record<string, unknown> = {};
 
 /** A box as the browser would measure it. */
 const box = (left: number, top: number, width: number, height: number) =>
@@ -113,8 +116,13 @@ beforeEach(() => {
         },
     );
     created = [];
+    saved = {};
     vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
         const path = new URL(input, 'http://app.test').pathname;
+        if (path === '/api/preferences' && init?.method === 'PATCH') {
+            saved = { ...saved, ...(JSON.parse(String(init.body)) as { onboarding: object }).onboarding };
+            return Response.json({ dictation: null, onboarding: saved });
+        }
         if (path === '/api/conversations' && init?.method === 'POST') {
             created.push(JSON.parse(String(init.body)));
             const chat = { id: 'c-new', dotId: 'd1', ownerId: 'alice', title: 'New chat', createdAt: 3 };
@@ -194,8 +202,10 @@ for (const [name, layout] of Object.entries(layouts)) {
         );
         const home = host.querySelector<HTMLElement>('[data-slot="home"]')!;
         const offer = document.querySelector<HTMLElement>('[data-tour="onboarding-offer"]')!;
-        // The guide's own offer, unchanged: anchored to Help, Start or Skip.
-        expect(offer.dataset.slot).toBe('popover-content');
+        // The guide's own offer, unchanged: anchored to Help, Start or Skip;
+        // a labeled region, not a popover with focus guards (socio-151).
+        expect(offer.getAttribute('role')).toBe('region');
+        expect(offer.dataset.slot).toBeUndefined();
         expect(offer.textContent).toContain('Find your way around Socio');
         expect([...offer.querySelectorAll('button')].map((b) => b.textContent?.trim())).toEqual([
             'Start guide',
@@ -216,7 +226,7 @@ for (const [name, layout] of Object.entries(layouts)) {
         expect(top).toBeGreaterThan(layout.help.bottom);
         expect(wrapper.offsetHeight).toBe(layout.offer.height);
         // A press on New chat, as a pointer makes it: the offer puts itself away
-        // (until the next page load) and the press still starts the chat.
+        // for good ("not now", socio-151) and the press still starts the chat.
         act(() => {
             newChat!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 }));
             newChat!.click();
@@ -224,8 +234,52 @@ for (const [name, layout] of Object.entries(layouts)) {
         await until(() => router.state.location.pathname === '/chats/c-new', 'the new chat');
         expect(created).toEqual([{ dotId: 'd1', title: expect.any(String) }]);
         expect(document.querySelector('[data-tour="onboarding-offer"]')).toBeNull();
+        await until(
+            () => (saved['getting-started'] as { status?: string } | undefined)?.status === 'dismissed',
+            'the dismissal saved',
+        );
     });
 }
+
+/** What Tab visits, in document order (no positive tabindex in the shell). */
+const tabStops = () =>
+    [
+        ...document.querySelectorAll<HTMLElement>(
+            'a[href], button, input, select, textarea, [tabindex]:not([tabindex="-1"])',
+        ),
+    ].filter((node) => node.tabIndex >= 0 && !(node as HTMLButtonElement).disabled);
+
+it('leaves the first Tab to Skip to content and puts the offer right after Help (socio-151)', async () => {
+    measure(layouts.desktop);
+    const router = createTestRouter('/');
+    act(() => root.render(<RouterProvider router={router} />));
+    await until(() => !!document.querySelector('[data-tour="onboarding-offer"]'), 'the offer');
+    const offer = document.querySelector<HTMLElement>('[data-tour="onboarding-offer"]')!;
+    const stops = tabStops();
+    // No focus guards at the page's edges: the first stop is Skip to content.
+    expect(document.querySelector('[data-radix-focus-guard]')).toBeNull();
+    expect(stops[0]?.dataset.slot).toBe('skip-to-content');
+    // The offer's buttons come right after Help, so a keyboard reaches them.
+    const help = document.querySelector<HTMLElement>('[data-part="help-menu-button"]')!;
+    // The phone-width More button shares Help's spot; jsdom has no CSS to hide it at 1280.
+    const desktop = stops.filter((node) => node.dataset.part !== 'header-overflow-button');
+    const at = desktop.indexOf(help);
+    expect(at).toBeGreaterThan(0);
+    expect(desktop.slice(at + 1, at + 3).map((b) => b.textContent?.trim())).toEqual(['Start guide', 'Skip']);
+    expect(offer.contains(document.activeElement)).toBe(false);
+    const result = await axe.run(offer, { rules: { 'color-contrast': { enabled: false } } });
+    expect(result.violations.map((v) => v.id)).toEqual([]);
+    // Escape, with focus in the offer, closes it for good.
+    act(() => desktop[at + 2]!.focus());
+    act(() => {
+        document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(document.querySelector('[data-tour="onboarding-offer"]')).toBeNull();
+    await until(
+        () => (saved['getting-started'] as { status?: string } | undefined)?.status === 'dismissed',
+        'the dismissal saved',
+    );
+});
 
 it('anchors the offer under Help, below a title row only when the page has one (CB-482)', () => {
     const help = document.createElement('button');
