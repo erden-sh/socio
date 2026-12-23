@@ -51,6 +51,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 ### Upgrading
 
 - **Plugin authors:** declare a `datetime` field on a `TEXT` column only in plugin versions meant for sites on this release or later: an older Socio refuses that manifest at install (CB-646)
+
 ### Changed
 
 - **Dataset preparation is logged:** the one-time row-stamp preparation of an existing dataset now writes `Data space:` lines to the server log (start, progress at most once a minute, finish, or why it stopped), by dataset id only (CB-451)
