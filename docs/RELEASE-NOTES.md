@@ -29,6 +29,10 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### New
+
+- **Plugin secrets from the shell:** `secrets-cli.js set-plugin-secret` sets a service plugin's own secret from stdin, as a named workspace admin, audited as theirs with cli; `list-plugin-secrets` shows what is set (socio-148, docs/SETUP.md "Plugin secrets from the shell").
+
 ### Changed
 
 - **New dashboard opens the Ask a socio panel:** New dashboard on the dashboards list, its empty state and a dataset's page open the Ask a socio panel beside the page with the request filled in and not sent (from a dataset's page, the conversation is about that dataset), instead of a screen of its own. A socio that can't read one of your datasets (or, for an admin, a plugin's) asks for access in the chat, so the screen's Give read access button is gone; for someone else's dataset its owner gives the socio access. A dashboard a socio makes or changes shows in the chat as a card with its title, whether it is a draft, and Open, and the data and dashboard tools read as plain steps ("Made a dashboard “Sales”"). `/dashboards/new` opens the list with the panel; `/dashboards/new?advanced` is still the JSON editor, linked as Advanced next to New dashboard (CB-452)

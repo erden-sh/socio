@@ -1,4 +1,7 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { act, useState, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { getI18n } from 'react-i18next';
@@ -56,6 +59,7 @@ const { chatDraft, readDraft, forgetDrafts } = await import('../src/modules/chat
 const { CurrentUser } = await import('../src/shell/current-user');
 const { ShellContext } = await import('../src/shell/shell-context');
 const { SideDock } = await import('../src/shell/side-dock');
+const { SkipToContent, WORKSPACE_CONTENT_ID } = await import('../src/shell/SkipToContent');
 const { ASK_MIN_WIDTH, askWidthKey } = await import('../src/modules/ask/ask-context');
 const { reportPageFolder } = await import('../src/modules/pages/page-events');
 
@@ -184,8 +188,9 @@ function Body({ children }: { children: ReactNode }) {
     const [dock, setDock] = useState<HTMLElement | null>(null);
     return (
         <SideDock.Provider value={dock}>
+            <SkipToContent />
             <div data-slot="app-body" className="flex">
-                <div data-view-canvas className="min-w-0 flex-1">
+                <div id={WORKSPACE_CONTENT_ID} tabIndex={-1} data-view-canvas className="min-w-0 flex-1">
                     {children}
                 </div>
                 <div ref={setDock} data-slot="side-dock" className="flex shrink-0 empty:hidden" />
@@ -976,4 +981,22 @@ it('keeps the focus in the box across the phone width, both ways, and gives it b
         act(() => root?.unmount());
         document.body.replaceChildren();
     }
+});
+
+it('keeps the skip link’s target on the page’s area, not the docked panel, while the panel is open (CB-483 with CB-584)', async () => {
+    // The shell gives the target to the view's canvas; the dock is its sibling.
+    const shell = readFileSync(join(import.meta.dirname, '../src/shell/AppShell.tsx'), 'utf8');
+    expect(shell).toMatch(/id=\{WORKSPACE_CONTENT_ID\}\s+tabIndex=\{-1\}\s+className="[^"]*"\s+data-view-canvas/);
+    expect(shell.indexOf('data-slot="side-dock"')).toBeGreaterThan(shell.indexOf('id={WORKSPACE_CONTENT_ID}'));
+    await render('/spaces/s1/pages/p1');
+    await act(async () => button().click());
+    await settle();
+    expect(dialog()!.dataset.slot).toBe('ask-dock');
+    const target = document.getElementById(WORKSPACE_CONTENT_ID)!;
+    expect(target.contains(dialog())).toBe(false);
+    // Followed with the panel open: the focus goes to the page, the panel stays.
+    const link = document.querySelector<HTMLAnchorElement>('[data-slot="skip-to-content"]')!;
+    await act(async () => void link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
+    expect(document.activeElement).toBe(target);
+    expect(dialog()).not.toBeNull();
 });

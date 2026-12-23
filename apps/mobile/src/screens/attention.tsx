@@ -7,7 +7,15 @@ import { MODULE_IDS } from '@socio/shared/modules';
 import { inboxDecisionView } from '../chat/approval-card';
 import { useSay } from '../i18n/use-t';
 import { useAllPageConflicts, useCollections, useHasWorkspaceScope, useLiveQuery, useWorkspaceScope } from '../live';
-import { approvalAction, approvalsAction, ATTENTION_PARAM, type BADGED_TABS, pageAction } from '../navigation/tabs';
+import {
+    approvalAction,
+    approvalsAction,
+    ATTENTION_PARAM,
+    type BADGED_TABS,
+    pageAction,
+    tabParamsAction,
+    type TabRoute,
+} from '../navigation/tabs';
 import { randomId } from '../platform/crypto';
 import { useNotificationAsk } from '../platform/notification-ask';
 import { notificationsDenied } from '../push';
@@ -80,7 +88,7 @@ export function useAttention(): InboxView {
 export interface TabsHandle {
     /** The tab navigator's state key, and the badged tab's route key and params. */
     readonly navigator: string;
-    readonly route: { readonly key: string; readonly params?: object } | undefined;
+    readonly route: TabRoute | undefined;
     readonly dispatch: (action: { type: string; payload?: object; source?: string; target?: string }) => void;
 }
 
@@ -113,16 +121,13 @@ function SpacesBadgeCount({ handle }: { handle: TabsHandle }) {
 function useTabBadge({ route, navigator, dispatch }: TabsHandle, count: number) {
     const shown = (route?.params as Record<string, unknown> | undefined)?.[ATTENTION_PARAM];
     const key = route?.key;
+    // Whether the tab's stack has mounted: then the params of the navigate that opened a page in it go too (socio-152).
+    const mounted = route?.state !== undefined;
     useEffect(() => {
         if (key !== undefined && shown !== count) {
-            dispatch({
-                type: 'SET_PARAMS',
-                payload: { params: { [ATTENTION_PARAM]: count } },
-                source: key,
-                target: navigator,
-            });
+            dispatch(tabParamsAction(navigator, mounted ? { key, state: {} } : { key }, { [ATTENTION_PARAM]: count }));
         }
-    }, [key, shown, count, navigator, dispatch]);
+    }, [key, shown, count, mounted, navigator, dispatch]);
 }
 
 /** The attention section's parts, each a grouped section, at the top of Chats; nothing when it's empty. */

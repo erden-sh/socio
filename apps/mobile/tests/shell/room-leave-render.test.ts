@@ -41,13 +41,28 @@ interface FakeNav {
     readonly goBack: ReturnType<typeof vi.fn>;
     readonly canGoBack: () => boolean;
     readonly navigate: ReturnType<typeof vi.fn>;
+    readonly dispatch: ReturnType<typeof vi.fn>;
+    readonly isFocused: () => boolean;
+    readonly getState: () => { key: string; index: number; routes: { key: string }[] };
     readonly focused: boolean;
 }
+// A fake screen's navigation by default; the real React Navigation core's while `realNavigation.on`.
+const realNavigation = vi.hoisted(() => ({ on: false }));
 vi.mock('@react-navigation/native', async () => {
     const react = await import('react');
+    const { navigationCore } = await import('../helpers/navigation-core');
+    const core = navigationCore as unknown as {
+        useNavigation: () => unknown;
+        useIsFocused: () => boolean;
+        useRoute: () => unknown;
+    };
     nav.Context = react.createContext<FakeNav | null>(null);
     const current = () => react.useContext(nav.Context)!;
-    return { useNavigation: current, useIsFocused: () => current().focused };
+    return {
+        useNavigation: () => (realNavigation.on ? core.useNavigation() : current()),
+        useIsFocused: () => (realNavigation.on ? core.useIsFocused() : current().focused),
+        useRoute: () => (realNavigation.on ? core.useRoute() : { key: 'page', name: 'Chat' }),
+    };
 });
 
 vi.mock('react-native', () => {
@@ -273,12 +288,22 @@ async function open(): Promise<World> {
     };
 }
 
+/** A page pushed in a stack, [root, this page]. */
 const fakeNav = (focused: boolean): FakeNav => ({
     goBack: vi.fn(),
     canGoBack: () => true,
     navigate: vi.fn(),
+    dispatch: vi.fn(),
+    isFocused: () => focused,
+    getState: () => ({ key: 'stack', index: 1, routes: [{ key: 'root' }, { key: 'page' }] }),
     focused,
 });
+
+/** How many times the page took itself out of its stack: a POP of exactly its route. */
+const closes = (page: FakeNav) =>
+    page.dispatch.mock.calls.filter(
+        ([action]) => action.type === 'POP' && action.source === 'page' && action.target === 'stack',
+    ).length + page.goBack.mock.calls.length;
 
 /** The chat page as the Chat screen draws a room: its Room only while the chat list holds the room. */
 function ChatPage({ id, cache }: { id: string; cache: SnapshotCache }): ReactElement {
@@ -323,6 +348,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+    realNavigation.on = false;
     act(() => renderer?.unmount());
     renderer = null;
     await world?.close();
@@ -359,13 +385,13 @@ describe('leaving a room, rendered', () => {
             // The delete took the room out of the list and unmounted its Room: the page still went, once.
             expect(w.cache.rows(CONVERSATIONS).has(ROOM)).toBe(false);
             expect(byTestId(renderer!.root, 'room')).toBeUndefined();
-            expect(chatNav.goBack).toHaveBeenCalledTimes(1);
+            expect(closes(chatNav)).toBe(1);
             expect(sheetNav.goBack).toHaveBeenCalledTimes(1);
             expect(sheets.get('room-leave-sheet')).toBeNull();
             await act(async () => {
                 await new Promise((resolve) => setTimeout(resolve, 0));
             });
-            expect(chatNav.goBack).toHaveBeenCalledTimes(1);
+            expect(closes(chatNav)).toBe(1);
         });
     }
 
@@ -393,7 +419,97 @@ describe('leaving a room, rendered', () => {
             renderer = create(h(Provide, { value: chatNav }, h(ChatPage, { id: ROOM, cache: w.cache })));
         });
         expect(byTestId(renderer!.root, 'room')).toBeDefined();
-        expect(chatNav.goBack).not.toHaveBeenCalled();
+        expect(closes(chatNav)).toBe(0);
+    });
+});
+
+// A leave that lands after the person opened another chat over the room's (socio-155), in the real
+// React Navigation core's stack (tests/helpers/navigation-core.ts): only the room's page goes.
+describe('leaving a room, in a real stack', () => {
+    type Route = { key: string; name: string; params?: { id?: string } };
+    type Container = { getRootState(): { routes: Route[] }; dispatch(action: object): void };
+    type Built = {
+        state: { routes: Route[] };
+        descriptors: Record<string, { render(): ReactNode }>;
+        NavigationContent: (props: { children: ReactNode }) => ReactNode;
+    };
+
+    async function mountChats(cache: SnapshotCache) {
+        const { navigationCore } = await import('../helpers/navigation-core');
+        const { BaseNavigationContainer, createNavigatorFactory, useNavigationBuilder, StackRouter } = navigationCore;
+        const build = useNavigationBuilder as unknown as (router: unknown, options: object) => Built;
+        // As the native stack keeps them: every route mounted, the top last.
+        const Stack = (props: { children: ReactNode; initialRouteName?: string }) => {
+            const { state, descriptors, NavigationContent } = build(StackRouter, props);
+            return h(
+                NavigationContent,
+                null,
+                state.routes.map((route) => h('Page', { key: route.key }, descriptors[route.key]!.render())),
+            );
+        };
+        const stack = createNavigatorFactory(Stack as never)() as unknown as {
+            Navigator: (props: Record<string, unknown>) => ReactNode;
+            Screen: (props: Record<string, unknown>) => ReactNode;
+        };
+        const Chat = ({ route }: { route: Route }) => h(ChatPage, { id: route.params!.id!, cache });
+        const ref: { current: Container | null } = { current: null };
+        realNavigation.on = true;
+        await act(async () => {
+            renderer = create(
+                h(
+                    BaseNavigationContainer as never,
+                    { ref },
+                    h(
+                        stack.Navigator,
+                        { initialRouteName: 'ChatsRoot' },
+                        h(stack.Screen, { name: 'ChatsRoot', component: () => null }),
+                        h(stack.Screen, { name: 'Chat', component: Chat }),
+                    ),
+                ),
+            );
+        });
+        const go = (action: object) => act(async () => ref.current!.dispatch(action));
+        const shown = () => ref.current!.getRootState().routes.map((route) => route.params?.id ?? route.name);
+        return { go, shown };
+    }
+
+    it('a chat opened while the leave was out stays; the room’s page goes, once', async () => {
+        const w = world!;
+        w.cache.applySnapshot(
+            WORKSPACE_SNAPSHOT,
+            '',
+            w.cache.beginPull(),
+            workspace([ROOM_ROW, { id: 'chat-2', kind: 'private', title: 'Notes', dotId: 'sebas' }]),
+            null,
+        );
+        let release: (response: Response) => void = () => {};
+        w.answers.set(
+            'POST ' + path('leave'),
+            () =>
+                new Promise<Response>((resolve) => {
+                    release = resolve;
+                }),
+        );
+        const s = await mountChats(w.cache);
+        await s.go({ type: 'PUSH', payload: { name: 'Chat', params: { id: ROOM } } });
+        let left!: Promise<unknown>;
+        await act(async () => {
+            left = live.scope!.roomActions.leave(ROOM, { kind: 'leave' });
+        });
+        // A notification's tap, say, opens another chat while the leave is out.
+        await s.go({ type: 'PUSH', payload: { name: 'Chat', params: { id: 'chat-2' } } });
+        expect(s.shown()).toEqual(['ChatsRoot', ROOM, 'chat-2']);
+        await act(async () => {
+            release(json(200, { ok: true }));
+            await left;
+            await new Promise((resolve) => setTimeout(resolve, 0));
+        });
+        expect(w.cache.rows(CONVERSATIONS).has(ROOM)).toBe(false);
+        expect(s.shown()).toEqual(['ChatsRoot', 'chat-2']);
+        await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 0));
+        });
+        expect(s.shown()).toEqual(['ChatsRoot', 'chat-2']);
     });
 });
 

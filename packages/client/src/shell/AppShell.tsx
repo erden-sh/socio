@@ -29,6 +29,7 @@ import { useNoticeToasts } from './notice-toasts';
 import type { Notices } from './poll-notice';
 import { routeDot, ShellContext, usePageModuleId, useRouteParams, type RouteHandle, type Shell } from './shell-context';
 import { SideDock } from './side-dock';
+import { SkipToContent, WORKSPACE_CONTENT_ID } from './SkipToContent';
 import { useUiHints } from './ui-hints';
 
 import { AppSidebar } from '@/components/app-sidebar';
@@ -219,6 +220,8 @@ export function AppShell(props: AppShellProps) {
                     defaultOpen={hydrated ? readSidebarOpen() : hints.sidebarOpen}
                     className="min-h-(--app-height,100dvh)"
                 >
+                    {/* The first focus stop, before the sidebar (CB-483). */}
+                    <SkipToContent />
                     <AppSidebar
                         context={{ admin, workspace, state, configured, homeDot, t: moduleT }}
                         activeDotId={handle?.chat ? dot.id : undefined}
@@ -241,8 +244,13 @@ export function AppShell(props: AppShellProps) {
               it. The children don't shrink, and a page frame is full
               width, unless they say otherwise (zero specificity). */}
                         <div data-slot="app-body" data-tour="workspace-view" className="relative flex min-h-0 flex-1">
+                            {/* The skip link's target: focusable from script only
+              (views carry their own <main>, so this stays a div). The
+              page's area, never the side dock beside it. */}
                             <div
-                                className="legacy-view flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto bg-background [scrollbar-width:thin] [:where(&>*)]:shrink-0 [:where(&>.main-content)]:w-full"
+                                id={WORKSPACE_CONTENT_ID}
+                                tabIndex={-1}
+                                className="legacy-view flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto bg-background outline-none [scrollbar-width:thin] [:where(&>*)]:shrink-0 [:where(&>.main-content)]:w-full"
                                 data-view-canvas
                             >
                                 <GetTheAppBanner />
