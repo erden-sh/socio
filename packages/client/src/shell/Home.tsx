@@ -203,7 +203,8 @@ export function Home() {
             data-tour="home"
             className="@container mx-auto grid w-full max-w-6xl grid-cols-1 gap-8 px-4 pt-(--page-top) pb-6 md:px-8 md:pb-8"
         >
-            <div className="grid grid-cols-1 items-end gap-4 @xl:grid-cols-[minmax(0,1fr)_auto]">
+            {/* The getting-started offer opens below this row, never over New chat (CB-482). */}
+            <div data-offer-clear className="grid grid-cols-1 items-end gap-4 @xl:grid-cols-[minmax(0,1fr)_auto]">
                 <div className="grid grid-cols-1 gap-1">
                     <h1
                         data-slot="home-title"

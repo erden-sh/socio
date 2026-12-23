@@ -6,6 +6,8 @@
     "save-failed": "Error toast when saving a setting failed.",
     "missing.title": "Title of a dataset's page when the dataset doesn't exist or isn't the person's.",
     "missing.description": "Text under it; <back> is a link back to the Data page. Keep the tags.",
+    "new-dashboard": "Button on a dataset's page: opens the Ask a socio panel with a request for a dashboard of this dataset, filled in and not sent.",
+    "dashboard-prompt": "Start of the request this page's New dashboard button puts in the Ask a socio panel's message box, not sent; {{dataset}} is this dataset's name. Keep the trailing space: the person finishes the sentence.",
     "export-sqlite": "Button that downloads the dataset as one SQLite file. SQLite is a file format's name.",
     "delete": "Button that asks before deleting the dataset.",
     "no-description": "Shown in place of the dataset's description when it has none.",

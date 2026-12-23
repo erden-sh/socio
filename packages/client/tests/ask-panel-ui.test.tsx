@@ -22,7 +22,9 @@ vi.mock('../src/modules/chat/ClientChat', () => ({
 }));
 
 const { AskButton } = await import('../src/modules/ask/AskPanel');
-const { askContextOf, isAskShortcut } = await import('../src/modules/ask/ask-context');
+const { askContextOf, isAskShortcut, openAsk } = await import('../src/modules/ask/ask-context');
+const { chatDraft, readDraft, forgetDrafts } = await import('../src/modules/chat/chat-drafts');
+const { CurrentUser } = await import('../src/shell/current-user');
 const { ShellContext } = await import('../src/shell/shell-context');
 const { reportPageFolder } = await import('../src/modules/pages/page-events');
 
@@ -83,14 +85,21 @@ beforeEach(() => {
                               path: `/spaces/s1/pages/${query.get('id')}`,
                               folder: true,
                           }
-                        : kind === 'page'
+                        : kind === 'dataset'
                           ? {
                                 kind,
                                 id: query.get('id') ?? '',
-                                title: 'Launch plan',
-                                path: '/spaces/s1/pages/p1',
+                                title: 'Orders',
+                                path: `/data/datasets/${query.get('id')}`,
                             }
-                          : { kind: 'general', id: '', title: null, path: null },
+                          : kind === 'page'
+                            ? {
+                                  kind,
+                                  id: query.get('id') ?? '',
+                                  title: 'Launch plan',
+                                  path: '/spaces/s1/pages/p1',
+                              }
+                            : { kind: 'general', id: '', title: null, path: null },
                 dotId: query.get('dotId') ?? 'd1',
                 conversation: (query.get('dotId') ?? 'd1') === 'd1' ? existing : null,
             } satisfies AskLookup);
@@ -110,6 +119,7 @@ afterEach(() => {
     document.body.replaceChildren();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+    forgetDrafts();
 });
 
 const refresh = vi.fn(async () => {});
@@ -127,10 +137,12 @@ async function render(path: string) {
         setPane: () => {},
     } as unknown as Shell;
     const element = (
-        <ShellContext.Provider value={shell}>
-            <button type="button">Elsewhere in the view</button>
-            <AskButton />
-        </ShellContext.Provider>
+        <CurrentUser.Provider value={{ id: 'alice', name: 'Alice', role: 'member' } as never}>
+            <ShellContext.Provider value={shell}>
+                <button type="button">Elsewhere in the view</button>
+                <AskButton />
+            </ShellContext.Provider>
+        </CurrentUser.Provider>
     );
     const router = createMemoryRouter(
         [
@@ -374,4 +386,100 @@ it('follows the shown page turning into a folder and back in place, with the pan
     await settle();
     expect(requests.at(-1)?.url).toBe('/api/ask/conversation?kind=page&id=p3');
     expect(offered()).toEqual(PAGE_MODE);
+});
+
+const ask = async (opening?: Parameters<typeof openAsk>[0]) => {
+    await act(async () => openAsk(opening));
+    await settle();
+    await settle();
+};
+
+it('opens with a draft filled in and not sent, and with no arguments as before', async () => {
+    await render('/');
+    await ask({ draft: 'Build me a dashboard: ' });
+    expect(dialog()).not.toBeNull();
+    const box = document.querySelector<HTMLTextAreaElement>('#ask-prompt')!;
+    expect(box.value).toBe('Build me a dashboard: ');
+    expect(document.activeElement).toBe(box);
+    // Nothing went: no conversation was opened, no message sent.
+    expect(requests.filter((request) => request.method !== 'GET')).toEqual([]);
+    expect(document.querySelector('[data-testid="chat"]')).toBeNull();
+    // Asked again, the box keeps what it holds and doesn't repeat the request.
+    await ask({ draft: 'Build me a dashboard: ' });
+    expect(box.value).toBe('Build me a dashboard: ');
+    // Closed and opened with no arguments: the screen's own context, the box as it was.
+    await key({ key: 'j', ctrlKey: true });
+    await settle();
+    expect(dialog()).toBeNull();
+    await ask();
+    expect(requests.at(-1)?.url).toBe('/api/ask/conversation?kind=general&id=');
+});
+
+it('asks about the dataset an opening names instead of the screen’s item, for that opening only', async () => {
+    await render('/spaces/s1/pages/p1');
+    await ask({ draft: 'Build me a dashboard of Orders: ', context: { kind: 'dataset', id: 'ds1' } });
+    expect(requests.at(-1)).toMatchObject({ method: 'GET', url: '/api/ask/conversation?kind=dataset&id=ds1' });
+    expect(document.querySelector('[data-slot="ask-context"]')!.textContent).toBe('About this dataset: Orders');
+    const box = document.querySelector<HTMLTextAreaElement>('#ask-prompt')!;
+    expect(box.value).toBe('Build me a dashboard of Orders: ');
+    // Sending starts the conversation about that dataset.
+    await act(async () => {
+        box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    await settle();
+    expect(requests.at(-1)).toEqual({
+        method: 'POST',
+        url: '/api/ask/conversation',
+        body: { kind: 'dataset', id: 'ds1', dotId: 'd1' },
+    });
+    // Closed, the next opening is about the page on screen again.
+    await key({ key: 'j', ctrlKey: true });
+    await settle();
+    await act(async () => button().click());
+    await settle();
+    expect(requests.at(-1)?.url).toBe('/api/ask/conversation?kind=page&id=p1');
+});
+
+it('puts the draft in the conversation’s own box when there is one, unsent', async () => {
+    existing = thread;
+    await render('/');
+    await ask({ draft: 'Build me a dashboard: ' });
+    expect(document.querySelector<HTMLElement>('[data-testid="chat"]')!.dataset).toMatchObject({
+        thread: 't1',
+        prompt: '',
+    });
+    expect(readDraft('alice', chatDraft('t1')).text).toBe('Build me a dashboard: ');
+    expect(requests.filter((request) => request.method !== 'GET')).toEqual([]);
+});
+
+it('uses an opening’s draft once: sent, it leaves no draft behind, after a rerender or closing and reopening', async () => {
+    await render('/');
+    await ask({ draft: 'Build me a dashboard: ' });
+    const box = document.querySelector<HTMLTextAreaElement>('#ask-prompt')!;
+    expect(box.value).toBe('Build me a dashboard: ');
+    await act(async () => {
+        box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    await settle();
+    expect(requests.filter((request) => request.method === 'POST')).toHaveLength(1);
+    // The message went to the conversation once; no box or saved draft holds it.
+    const chat = () => document.querySelector<HTMLElement>('[data-testid="chat"]');
+    expect(chat()!.dataset.prompt).toBe('Build me a dashboard:');
+    expect(document.querySelector('#ask-prompt')).toBeNull();
+    expect(readDraft('alice', chatDraft('t1')).text).toBe('');
+    // The server has the conversation now.
+    existing = thread;
+    await settle();
+    await settle();
+    expect(readDraft('alice', chatDraft('t1')).text).toBe('');
+    // Closed and opened again with the shortcut (no new opening): no draft comes back.
+    await key({ key: 'j', ctrlKey: true });
+    await settle();
+    expect(dialog()).toBeNull();
+    await key({ key: 'j', ctrlKey: true });
+    await settle();
+    await settle();
+    expect(chat()!.dataset).toMatchObject({ thread: 't1', prompt: '' });
+    expect(readDraft('alice', chatDraft('t1')).text).toBe('');
+    expect(requests.filter((request) => request.method === 'POST')).toHaveLength(1);
 });
