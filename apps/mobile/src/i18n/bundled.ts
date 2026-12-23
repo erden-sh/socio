@@ -57,6 +57,9 @@ import { LOCALE_FILES } from './locale-files';
  * `settings.devices`, `settings.account` and `settings` the web's Devices card, Sessions card and
  * sign-in providers' words My devices says as the web does (a device's line, Sign out and erase,
  * Sign out everywhere, "Google (app)").
+ * `app.media` Media's uploads and the notices of its changes; `media`, `media.dialogs` and
+ * `errors.media` the web's Media words the phone says as the web does (New folder, Upload, Delete's
+ * questions, what came of each) and the web's words for its refusals' codes.
  */
 export const APP_NAMESPACES = [
     'common',
@@ -111,6 +114,10 @@ export const APP_NAMESPACES = [
     'settings.devices',
     'settings.account',
     'settings',
+    'app.media',
+    'media',
+    'media.dialogs',
+    'errors.media',
 ] as const;
 
 export type AppNamespace = (typeof APP_NAMESPACES)[number];

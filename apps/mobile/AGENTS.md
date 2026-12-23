@@ -2620,9 +2620,31 @@ Account sheet is a root stack route over them:
   `ACTION_VIEW` on the FileProvider URI expo-file-system's `getContentUriAsync` gives, `no-app` when
   nothing takes the type). Share is expo-sharing's sheet and Save socio-device's `saveFile` (iOS's
   export panel, Android's `ACTION_CREATE_DOCUMENT`: no storage permission), in place of the web's
-  Download. Upload into Media, move, rename, delete, new folders and folder access stay the web's
-  until their follow-up. `tests/shell/media.test.ts`, `tests/sync/media-library.test.ts`,
+  Download. `tests/shell/media.test.ts`, `tests/sync/media-library.test.ts`,
   `tests/sync/file-cache.test.ts` and `tests/platform/file-cache-files.test.ts`.
+  **Changes** (socio-140; `src/sync/media-changes.ts`, the scope's `mediaChanges`, words in
+  `src/shell/media-actions.ts`, drawn by `screens/media-changes.tsx`): the bar's New folder (a
+  `TextPrompt` in the open folder, the web's name rule, then the new folder pushed), Upload (a menu:
+  Photos, Camera, Files) and, inside a folder, Folder actions' Delete folder; a file's long-press
+  Delete, also its accessibility action. Everyone signed in sees them, as on the web (the media
+  routes have no role rule). Deletes ask in the system's alert in the web's words (`media.dialogs`),
+  Cancel the default. **Online only**, as the web and the editor's pasted pictures: offline each
+  says "Changing your files needs a connection" and nothing is queued; no answer says it may have
+  gone through. **Uploads** go one at a time to `purpose=file&folder=` with the file's own name, each
+  copied into `attachments/` as `media-<id>` first (no row names it, so attachments' open deletes one
+  a kill left; the pickers' cache is cleared at once), photos through `processMediaImage` (HEIC to
+  JPEG, nothing scaled down), a file over the listing's `fileMaxBytes` refused before the copy (the
+  web's `too-big`). expo/fetch gives no upload progress, so the line says "Uploading a.jpg (2 of
+  5)…" with a spinner and Cancel (the one going stops, the rest drop); a refusal (by `code`, then
+  status: the space full, too large, the rate, a session ended) or a dropped connection keeps the
+  file with Try again and Dismiss; "Uploaded 3 files." once the run ends. They stop with the scope.
+  **Deletes hide at once** (`hidden()`) and come back when refused; once the server took one, the
+  folder's kept first pages are written without it (`put`, which drops every read begun before), a
+  deleted folder's own pages dropped, and the folder read again. A search or a later page is filtered
+  with `hiddenSince(seq)` (the `seq` its read began at), so a late answer never brings back what was
+  just removed, and a read begun after says what the server has. Move, rename and folder access stay
+  the web's. `tests/sync/media-changes.test.ts`, `tests/shell/media-actions.test.ts`,
+  `tests/shell/media-changes-render.test.ts`.
 - **What needs attention, at the top of Chats** (CB-455: the Inbox tab until the owner dropped it;
   `src/shell/inbox.ts`, drawn by `screens/attention.tsx` in Chats' list header, nothing when it's empty)
   is built from what the scope holds, its parts in order (`sections`, an empty part left out): the
@@ -3548,6 +3570,11 @@ The `PageEditor` route, no path, pushed from a page's Edit (`pageEditorAction`):
   refuses the picture. On the API 36 emulator the WebView's own long-press Paste hands the image to the
   DOM paste event, so no native paste menu is needed there, nor on the iOS 27.2 simulator. Maestro's
   `page-paste-image.yaml` (an image on the clipboard first).
+- **Adding a photo** (socio-140): the toolbar's Add photo (after Paste image) is a menu of Camera and
+  Photos (`ActionMenu`, `pick(source, 1)`); the photo takes the paste's path from its file on
+  (`addPickedImage`: the page image profile, the Files upload, the Space's image), one at a time with
+  the pastes, online only (`PHOTO_NEEDS_CONNECTION`), and reaches the WebView from the image cache (no
+  data URI). Not checked on a device: where the cursor is after the picker hid the keyboard.
 - **A page's own pictures** (`src/editor/pictures.ts` under Node, bound in
   `src/platform/editor-pictures.ts`): the session answers `socio-images-wanted` from the image cache
   (`loadEmbedFile`, kind `embed`, authedFetch: never the WebView, whose CSP and lockdown stay), one

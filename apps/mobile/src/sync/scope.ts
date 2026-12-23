@@ -43,6 +43,7 @@ import { createKeepOffline, type KeepOffline } from './keep-offline';
 import { type KeptSpaces, openKeptSpaces } from './kept-spaces';
 import { firstFrameSnapshots, MODULE_KINDS, MODULE_SNAPSHOTS } from './kinds';
 import { chatLanes, CONVERSATION_IDS, isLocalChat, isLocalIssue, ISSUE_IDS } from './local-ids';
+import { createMediaChanges, type MediaChanges } from './media-changes';
 import { createMediaListings, type MediaListings } from './media-library';
 import { createLocalChats, type LocalChats } from './new-chat';
 import { createNoticeFeed, type NoticeFeed } from './notices';
@@ -227,6 +228,8 @@ export interface WorkspaceScopeOptions {
         readonly processPageImage?: ImageProcessor;
         /** The issue profile, for files picked into an issue's box. */
         readonly processIssueImage?: ImageProcessor;
+        /** Media's photos: HEIC to JPEG, any size the server takes. */
+        readonly processMediaImage?: ImageProcessor;
     };
     /** A monotonic clock in milliseconds, for `onOpened`'s timings. */
     readonly clock?: () => number;
@@ -382,6 +385,8 @@ export interface WorkspaceScope {
     readonly attachments: Attachments;
     /** Uploads to the person's Files: covers and page images (user.db's `files`, upload-file.ts). */
     readonly uploads: FileUploads;
+    /** Uploads, new folders and deletes in Media, online only (media-changes.ts, socio-140). */
+    readonly mediaChanges: MediaChanges;
     /** user.db: writable, or read-only and why (an update needed to send what it holds). */
     readonly userDb: UserDbState;
     /** Whether the person is using the app, for the server's presence (presence.ts). */
@@ -747,6 +752,17 @@ export async function openWorkspaceScope(options: WorkspaceScopeOptions): Promis
             now,
         });
         opens.push(() => uploads.close());
+        const mediaChanges = createMediaChanges({
+            fetch: authed,
+            listings: mediaListings,
+            layout,
+            files: attachmentFiles,
+            setFileProtection: platformFiles?.setFileProtection ?? (async () => {}),
+            newId: platformFiles?.newId ?? (() => `media-${now()}-${(fallbackIds += 1)}`),
+            processImage: platformFiles?.processMediaImage,
+            onError,
+        });
+        opens.push(() => mediaChanges.close());
         const outbox = await openOutbox({
             db: userDb.db,
             state: userDb.state,
@@ -1165,6 +1181,7 @@ export async function openWorkspaceScope(options: WorkspaceScopeOptions): Promis
                 () => issueComponentOptions.close(),
                 () => scheduleDetails.close(),
                 () => runTraces.close(),
+                () => mediaChanges.close(),
                 () => mediaListings.close(),
                 () => roomViews.close(),
                 () => pages.close(),
@@ -1211,6 +1228,7 @@ export async function openWorkspaceScope(options: WorkspaceScopeOptions): Promis
             scheduleDetails,
             runTraces,
             mediaListings,
+            mediaChanges,
             pages,
             keptSpaces,
             keepOffline,

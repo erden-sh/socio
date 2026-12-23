@@ -11,11 +11,13 @@ import { openUserDb, workspaceLayout, type WorkspaceLayout } from '../../src/dat
 import { toWeb } from '../../src/editor/bridge';
 import {
     addPastedImage,
+    addPickedImage,
     cleanDataUri,
     dataUriBytes,
     PASTE_CANT_EDIT,
     PASTE_FAILED,
     PASTE_NEEDS_CONNECTION,
+    PHOTO_NEEDS_CONNECTION,
     type PasteImageOptions,
     pastedName,
     spaceImagesPath,
@@ -171,6 +173,48 @@ async function setup(options: { online?: () => boolean } = {}) {
     });
     return { uploads, server, paste, rows, left, measured };
 }
+
+describe('a photo from the camera or the library (socio-140)', () => {
+    /** The picker's own temporary file, as expo-image-picker hands one over. */
+    const photo = (directory: string): PickedFile => {
+        const uri = join(directory, 'photo-1.png');
+        const bytes = Buffer.from(PNG.slice(PNG.indexOf(',') + 1), 'base64');
+        writeFileSync(uri, bytes);
+        return { uri, name: 'photo-1.png', mime: 'image/png', bytes: bytes.byteLength, temporary: true };
+    };
+
+    it('takes the paste’s path from its file on: Files, the Space’s image, the block, nothing left', async () => {
+        const s = await setup();
+        const picker = temp('socio-picker-');
+        const result = await addPickedImage(s.paste, photo(picker));
+        expect(result).toEqual({ kind: 'added', image: { id: EMBED, width: 1600, height: 1200 } });
+        expect(s.server.requests.map((request) => `${request.method} ${request.path}`)).toEqual([
+            'POST /api/media/uploads',
+            'POST /api/spaces/s1/images',
+        ]);
+        expect(readdirSync(picker)).toEqual([]);
+        expect(await s.rows()).toEqual([]);
+        expect(s.left().copies).toEqual([]);
+    });
+
+    it('asks nothing offline, in its own words', async () => {
+        const s = await setup({ online: () => false });
+        expect(await addPickedImage(s.paste, photo(temp('socio-picker-')))).toEqual({
+            kind: 'refused',
+            text: PHOTO_NEEDS_CONNECTION,
+        });
+        expect(s.server.requests).toEqual([]);
+    });
+
+    it('says a Space that can’t be edited as the paste does', async () => {
+        const s = await setup();
+        s.server.images.push(403);
+        expect(await addPickedImage(s.paste, photo(temp('socio-picker-')))).toEqual({
+            kind: 'refused',
+            text: PASTE_CANT_EDIT,
+        });
+    });
+});
 
 describe('pasting a picture into a page', () => {
     it('uploads it to Files, makes it an image of the Space and gives the block, leaving nothing behind', async () => {

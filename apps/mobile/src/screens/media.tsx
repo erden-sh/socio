@@ -42,14 +42,17 @@ import {
     usageView,
 } from '../shell/media';
 import { moduleEntry } from '../shell/modules';
+import { LONG_PRESS_TO_MENU } from '../shell/native-menu';
 import { sociosQuery } from '../shell/queries';
+import { visibleItems, visibleListing } from '../sync/media-changes';
 import { readMediaListing } from '../sync/media-library';
 import { useScheme } from '../theme/scheme';
 import { theme } from '../theme/theme';
 import { AppSymbol, Button, Screen, SearchField, SegmentedControl, Squircle, Text, usePullToRefresh } from '../ui';
 import { EmptyState } from '../ui/empty-state';
 
-import { ActionMenu } from './action-menu';
+import { ActionMenu, type MenuRequest } from './action-menu';
+import { MediaUploads, useMediaActions, useMediaChanges, useMediaHidden } from './media-changes';
 import { MODULE_ICONS } from './module-icons';
 import { ListRow, PageIntro, Section, StatusBanners, useRememberScreen } from './shell-parts';
 
@@ -61,8 +64,11 @@ import { ListRow, PageIntro, Section, StatusBanners, useRememberScreen } from '.
 // breadcrumb; the first line says where the folder is. A file opens its page
 // (`MediaFile`). The folder's first page is kept for offline (the
 // `media-listing` bounded kind); a search and later pages are read online.
-// Upload, move, rename, delete, new folders and folder access stay the web's
-// for now.
+// Upload (Photos, Camera, Files), New folder, Delete folder (the open
+// folder's ⋯) and a file's Delete (its long-press, also an accessibility
+// action) are media-changes.tsx's (socio-140); move, rename and folder access
+// stay the web's for now. What a change hides (a delete out, or one settled
+// after a read began) never shows, so a late answer can't bring it back.
 
 const MODULE = moduleEntry(MODULE_IDS.media);
 
@@ -87,6 +93,8 @@ function Unscoped() {
 /** What a search holds: the query and kind it answered, and its listing, or that it failed. */
 interface Found {
     readonly key: string;
+    /** The changes' `seq` as it was asked: deletes settled after it hide their files. */
+    readonly seq: number;
     readonly listing: MediaListing | null;
     readonly failed: boolean;
 }
@@ -94,6 +102,8 @@ interface Found {
 /** The pages loaded after the first, for the listing they follow. */
 interface More {
     readonly key: string;
+    /** The changes' `seq` as its last page was asked. */
+    readonly seq: number;
     readonly items: readonly MediaItem[];
     readonly cursor: string | null;
     readonly failed: boolean;
@@ -119,6 +129,9 @@ function Media({ folder }: { folder: string }) {
     const [searches, setSearches] = useState(0);
     const [more, setMore] = useState<More | null>(null);
     const held = useMediaListing(folder, kind);
+    const changes = useMediaChanges();
+    // Re-rendered as a delete goes out or settles.
+    useMediaHidden();
     // Kept as the last screen whatever the folder: a relaunch opens Media at its root.
     useRememberScreen('Media');
 
@@ -139,28 +152,37 @@ function Media({ folder }: { folder: string }) {
             return undefined;
         }
         const controller = new AbortController();
+        const seq = scope.mediaChanges.seq();
         readMediaListing(scope.fetch, { folder, q: query, kind }, controller.signal)
             .then((listing) => {
                 if (!controller.signal.aborted) {
-                    setFound({ key: searchKey, listing, failed: false });
+                    setFound({ key: searchKey, seq, listing, failed: false });
                 }
             })
             .catch((error: unknown) => {
                 if (!controller.signal.aborted) {
                     console.warn('[media] the search did not answer', error);
-                    setFound({ key: searchKey, listing: null, failed: true });
+                    setFound({ key: searchKey, seq, listing: null, failed: true });
                 }
             });
         return () => controller.abort();
     }, [scope, folder, query, kind, searchKey]);
 
     const answer = searching ? (found?.key === searchKey ? found : null) : null;
-    const listing = searching ? (answer?.listing ?? null) : held.value;
+    const rawListing = searching ? (answer?.listing ?? null) : held.value;
+    // A kept page is rewritten once a delete settles (`put` drops older reads): only deletes still out hide.
+    const listing =
+        rawListing === null
+            ? null
+            : visibleListing(rawListing, searching ? changes.hiddenSince(answer?.seq ?? 0) : changes.hidden());
     // The pages after the first belong to one answer: a new first page drops them.
     const listingKey = `${searching ? searchKey : `${kind}|${held.fetchedAt ?? ''}`}`;
     const extra = more?.key === listingKey ? more : null;
     const cursor = extra === null ? (listing?.nextCursor ?? null) : extra.cursor;
-    const items = [...(listing?.items ?? []), ...(extra?.items ?? [])];
+    const items = [
+        ...(listing?.items ?? []),
+        ...visibleItems(extra?.items ?? [], changes.hiddenSince(extra?.seq ?? 0)),
+    ];
     const state = mediaListState({
         listing,
         settled: searching ? answer !== null : held.settled,
@@ -175,11 +197,14 @@ function Media({ folder }: { folder: string }) {
             return;
         }
         const before = extra?.items ?? [];
-        setMore({ key: listingKey, items: before, cursor, failed: false, loading: true });
+        // The oldest read's: a delete settled after any page was asked hides its file.
+        const since = extra?.seq ?? changes.seq();
+        setMore({ key: listingKey, seq: since, items: before, cursor, failed: false, loading: true });
         readMediaListing(scope.fetch, { folder, q: query, kind, cursor }, scope.signal)
             .then((next) =>
                 setMore({
                     key: listingKey,
+                    seq: since,
                     items: [...before, ...next.items],
                     cursor: next.nextCursor ?? null,
                     failed: false,
@@ -188,7 +213,7 @@ function Media({ folder }: { folder: string }) {
             )
             .catch((error: unknown) => {
                 console.warn('[media] more files did not load', error);
-                setMore({ key: listingKey, items: before, cursor, failed: true, loading: false });
+                setMore({ key: listingKey, seq: since, items: before, cursor, failed: true, loading: false });
             });
     };
 
@@ -218,9 +243,12 @@ function Media({ folder }: { folder: string }) {
 
     const label = searchLabel(folder);
     const say = useSay();
+    const fileMaxBytes = held.value?.limits.fileMaxBytes ?? null;
+    const actions = useMediaActions(folder, fileMaxBytes);
     useNativeBar({
         title: folder === '' ? say(MEDIA_TITLE) : folderLabel(folder, socioName),
         tone: MODULE.tone,
+        right: actions.bar,
         search: { placeholder: label, onChange: setTyped },
     });
     const inBar = barSearch(Platform.OS);
@@ -239,6 +267,7 @@ function Media({ folder }: { folder: string }) {
                     testID="media-heading"
                 />
                 {usage === null ? null : <UsageBar share={usage.share} line={usage.line} />}
+                <MediaUploads fileMaxBytes={fileMaxBytes} />
                 {inBar ? null : (
                     <SearchField label={label} value={typed} onChangeText={setTyped} testID="media-search" />
                 )}
@@ -296,9 +325,21 @@ function Media({ folder }: { folder: string }) {
                         testID="media-empty"
                     />
                 ) : layout === 'grid' ? (
-                    <MediaGrid folders={folders} files={files} onOpenFolder={openFolder} onOpenFile={openFile} />
+                    <MediaGrid
+                        folders={folders}
+                        files={files}
+                        onOpenFolder={openFolder}
+                        onOpenFile={openFile}
+                        fileMenu={actions.fileMenu}
+                    />
                 ) : (
-                    <MediaList folders={folders} files={files} onOpenFolder={openFolder} onOpenFile={openFile} />
+                    <MediaList
+                        folders={folders}
+                        files={files}
+                        onOpenFolder={openFolder}
+                        onOpenFile={openFile}
+                        fileMenu={actions.fileMenu}
+                    />
                 )}
                 {state.state === 'rows' && extra?.failed === true ? (
                     <Text variant="footnote" tone="destructive" className="text-center" testID="media-more-failed">
@@ -317,6 +358,7 @@ function Media({ folder }: { folder: string }) {
                     </View>
                 ) : null}
             </Screen>
+            {actions.element}
         </View>
     );
 }
@@ -340,6 +382,12 @@ interface RowsProps {
     readonly files: readonly MediaFileRow[];
     readonly onOpenFolder: (path: string) => void;
     readonly onOpenFile: (item: MediaItem) => void;
+    /** A file's long-press menu and accessibility actions (Delete). */
+    readonly fileMenu: (item: MediaItem) => {
+        readonly request: MenuRequest;
+        readonly accessibilityActions: readonly { readonly name: string; readonly label: string }[];
+        readonly onAccessibilityAction: (name: string) => void;
+    };
 }
 
 /** A file's picture from the image cache, or its type's icon while it loads, fails or isn't a picture. */
@@ -371,7 +419,7 @@ function Picture({ file, size }: { file: MediaFileRow; size: number }) {
 }
 
 /** Subfolders, then files, as the web's cards: a square picture or icon, the name and the size. */
-function MediaGrid({ folders, files, onOpenFolder, onOpenFile }: RowsProps) {
+function MediaGrid({ folders, files, onOpenFolder, onOpenFile, fileMenu }: RowsProps) {
     const { width } = useWindowDimensions();
     const inner = width - PAGE_PADDING * 2;
     const columns = Math.max(2, Math.floor((inner + GRID_GAP) / (GRID_MIN + GRID_GAP)));
@@ -395,33 +443,40 @@ function MediaGrid({ folders, files, onOpenFolder, onOpenFile }: RowsProps) {
                     </Text>
                 </Pressable>
             ))}
-            {files.map((file) => (
-                <Pressable
-                    key={file.id}
-                    testID={file.testID}
-                    accessibilityRole="button"
-                    accessibilityLabel={file.accessibilityLabel}
-                    onPress={() => onOpenFile(file.item)}
-                    className="overflow-hidden rounded-xl bg-card active:opacity-70"
-                    style={{ width: cell }}
-                >
-                    {/* On the card's own surface: the page behind is the muted gray in Light. */}
-                    <View
-                        className="items-center justify-center overflow-hidden border-b border-border"
-                        style={{ width: cell, height: cell }}
-                    >
-                        <Thumbnail file={file} size={cell} />
-                    </View>
-                    <View className="gap-0.5 p-2">
-                        <Text variant="subheadline" weight="medium" numberOfLines={1}>
-                            {file.name}
-                        </Text>
-                        <Text variant="footnote" tone="muted" numberOfLines={1}>
-                            {file.size}
-                        </Text>
-                    </View>
-                </Pressable>
-            ))}
+            {files.map((file) => {
+                const menu = fileMenu(file.item);
+                return (
+                    <ActionMenu key={file.id} request={menu.request} trigger="longPress">
+                        <Pressable
+                            testID={file.testID}
+                            accessibilityRole="button"
+                            accessibilityLabel={file.accessibilityLabel}
+                            accessibilityActions={menu.accessibilityActions}
+                            onAccessibilityAction={(event) => menu.onAccessibilityAction(event.nativeEvent.actionName)}
+                            onPress={() => onOpenFile(file.item)}
+                            onLongPress={LONG_PRESS_TO_MENU}
+                            className="overflow-hidden rounded-xl bg-card active:opacity-70"
+                            style={{ width: cell }}
+                        >
+                            {/* On the card's own surface: the page behind is the muted gray in Light. */}
+                            <View
+                                className="items-center justify-center overflow-hidden border-b border-border"
+                                style={{ width: cell, height: cell }}
+                            >
+                                <Thumbnail file={file} size={cell} />
+                            </View>
+                            <View className="gap-0.5 p-2">
+                                <Text variant="subheadline" weight="medium" numberOfLines={1}>
+                                    {file.name}
+                                </Text>
+                                <Text variant="footnote" tone="muted" numberOfLines={1}>
+                                    {file.size}
+                                </Text>
+                            </View>
+                        </Pressable>
+                    </ActionMenu>
+                );
+            })}
         </View>
     );
 }
@@ -430,7 +485,7 @@ function MediaGrid({ folders, files, onOpenFolder, onOpenFile }: RowsProps) {
 const ROW_TILE = 44;
 
 /** Subfolders, then files, as rows: the web's table, its columns folded into each row's lines. */
-function MediaList({ folders, files, onOpenFolder, onOpenFile }: RowsProps) {
+function MediaList({ folders, files, onOpenFolder, onOpenFile, fileMenu }: RowsProps) {
     const colors = theme[useScheme()];
     const tones = colors.tones[MODULE.tone];
     return (
@@ -458,34 +513,41 @@ function MediaList({ folders, files, onOpenFolder, onOpenFile }: RowsProps) {
             )}
             {files.length === 0 ? null : (
                 <Section title="Files" testID="media-files">
-                    {files.map((file, index) => (
-                        <ListRow
-                            key={file.id}
-                            first={index === 0}
-                            testID={file.testID}
-                            leadingSize={ROW_TILE}
-                            leading={
-                                <View
-                                    className="items-center justify-center overflow-hidden rounded-lg bg-muted"
-                                    style={{ width: ROW_TILE, height: ROW_TILE }}
-                                >
-                                    <Thumbnail file={file} size={ROW_TILE} />
-                                </View>
-                            }
-                            title={file.name}
-                            subtitle={file.line}
-                            meta={
-                                file.note === null ? undefined : (
-                                    <Text variant="meta" numberOfLines={1}>
-                                        {file.note}
-                                    </Text>
-                                )
-                            }
-                            trailing={<AppSymbol name="chevron-right" color="muted-foreground" />}
-                            accessibilityLabel={file.accessibilityLabel}
-                            onPress={() => onOpenFile(file.item)}
-                        />
-                    ))}
+                    {files.map((file, index) => {
+                        const menu = fileMenu(file.item);
+                        return (
+                            <ActionMenu key={file.id} request={menu.request} trigger="longPress">
+                                <ListRow
+                                    first={index === 0}
+                                    testID={file.testID}
+                                    leadingSize={ROW_TILE}
+                                    leading={
+                                        <View
+                                            className="items-center justify-center overflow-hidden rounded-lg bg-muted"
+                                            style={{ width: ROW_TILE, height: ROW_TILE }}
+                                        >
+                                            <Thumbnail file={file} size={ROW_TILE} />
+                                        </View>
+                                    }
+                                    title={file.name}
+                                    subtitle={file.line}
+                                    meta={
+                                        file.note === null ? undefined : (
+                                            <Text variant="meta" numberOfLines={1}>
+                                                {file.note}
+                                            </Text>
+                                        )
+                                    }
+                                    trailing={<AppSymbol name="chevron-right" color="muted-foreground" />}
+                                    accessibilityLabel={file.accessibilityLabel}
+                                    onPress={() => onOpenFile(file.item)}
+                                    onLongPress={LONG_PRESS_TO_MENU}
+                                    accessibilityActions={menu.accessibilityActions}
+                                    onAccessibilityAction={menu.onAccessibilityAction}
+                                />
+                            </ActionMenu>
+                        );
+                    })}
                 </Section>
             )}
         </View>

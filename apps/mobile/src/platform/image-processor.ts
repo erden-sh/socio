@@ -5,6 +5,7 @@ import {
     createImageProcessor,
     type ImageProcessingOptions,
     ISSUE_IMAGE_PROFILE,
+    MEDIA_IMAGE_PROFILE,
     PAGE_IMAGE_PROFILE,
 } from '../sync/image-processing';
 
@@ -66,4 +67,12 @@ export const processIssueImage = createImageProcessor({
     remove,
     profile: ISSUE_IMAGE_PROFILE,
     onError: (error) => console.warn('[issues] the image was not converted', error),
+});
+
+/** Media's photos (socio-140): HEIC to JPEG, nothing scaled down. */
+export const processMediaImage = createImageProcessor({
+    render,
+    remove,
+    profile: MEDIA_IMAGE_PROFILE,
+    onError: (error) => console.warn('[media] the photo was not converted', error),
 });

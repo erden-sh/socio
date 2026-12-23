@@ -1461,6 +1461,28 @@ export interface EnglishResources {
             opens: 'Opens the page';
         };
     };
+    'app.media': {
+        upload: {
+            progress: 'Uploading {{name}} ({{at, number}} of {{total, number}})…';
+            started_one: 'Uploading {{count, number}} file.';
+            started_other: 'Uploading {{count, number}} files.';
+            cancel: 'Cancel';
+            'cancel-label': 'Stops the upload going and the ones waiting';
+            canceled: 'Uploads canceled.';
+            'canceled-after_one': 'Uploads canceled. {{count, number}} file was uploaded first.';
+            'canceled-after_other': 'Uploads canceled. {{count, number}} files were uploaded first.';
+            'no-answer': 'The connection dropped before {{name}} finished uploading. It may have uploaded: check this folder before you try again.';
+            missing: '{{name}} is no longer on this phone.';
+            'not-copied': '{{names, list(type: unit; style: short)}}: couldn’t be read on this phone.';
+            'try-again': 'Try again';
+            'try-again-label': 'Uploads {{name}} again';
+            dismiss: 'Dismiss';
+            'dismiss-label': 'Removes {{name}} from this list without uploading it';
+        };
+        'needs-connection': 'Changing your files needs a connection.';
+        'no-answer': 'No answer from the workspace. It may have gone through: check your files before you try again.';
+        'sign-in': 'Sign in again to change your files.';
+    };
     'app.pages': {
         reader: {
             edit: 'Edit';
@@ -1644,6 +1666,7 @@ export interface EnglishResources {
             'merge-clashed': 'A change made elsewhere touched the lines you were typing in, so your last few words were replaced. The page shows both changes up to then.';
             'task-list': 'Task list';
             'paste-image': 'Paste image';
+            'add-photo': 'Add photo';
             'edit-link': 'Edit link';
             'remove-link': 'Remove link';
             paste: {
@@ -1653,6 +1676,9 @@ export interface EnglishResources {
                 nothing: 'There’s no image to paste.';
                 'cant-edit': 'You can’t edit pages in that Space.';
                 later: 'Pasting images into a page isn’t available on the phone yet.';
+            };
+            photo: {
+                'needs-connection': 'Adding photos needs a connection';
             };
         };
         uploads: {

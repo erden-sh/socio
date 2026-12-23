@@ -26,8 +26,8 @@ import { moduleEntry, moduleTitleLine } from './modules';
 //   (type, size, where it was attached, who saved it, when), with Share and
 //   Save in place of the web's Download. It opens by library item, by chat
 //   attachment (a file chip in a chat or room) or by issue attachment.
-// - Upload, move, rename, delete, new folders and folder access are the web's
-//   for now (a follow-up brings them).
+// - Upload, new folders and delete are media-actions.ts's (socio-140); move,
+//   rename and folder access are the web's for now.
 // Never "Dot" in copy: the person's agents are socios.
 
 /** Media's bar title at its root (`modules:title.media`). */

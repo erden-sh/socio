@@ -66,6 +66,17 @@ export const PAGE_IMAGE_PROFILE: ImageProfile = {
     keepGif: false,
 };
 
+/**
+ * A photo uploaded to Media (socio-140): the types every screen draws go as they are at any size
+ * (the server's own limit is the listing's `fileMaxBytes`), and HEIC or any other picture type
+ * becomes a JPEG, so the web and the phone can show it.
+ */
+export const MEDIA_IMAGE_PROFILE: ImageProfile = {
+    keep: MODEL_IMAGE_TYPES,
+    maxBytes: Number.MAX_SAFE_INTEGER,
+    keepGif: true,
+};
+
 export interface ImageProcessingOptions {
     /** Renders `uri` to JPEG at `compress`, its longest side at most `maxSide`. */
     readonly render: (uri: string, options: { maxSide: number; compress: number }) => Promise<RenderedImage>;
