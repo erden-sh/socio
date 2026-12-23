@@ -142,9 +142,22 @@ export function personMenu(row: PersonRow): readonly LineAction[] {
 export const menuRole = (name: string): SpaceRole | null =>
     name === 'role:editor' ? 'editor' : name === 'role:member' ? 'member' : null;
 
-/** Remove's question (a system alert, Cancel the default): what removing does, for them or for oneself. */
-export function removeQuestion(row: Pick<PersonRow, 'name' | 'self'>, membersOnly: boolean) {
-    const context = row.self ? (membersOnly ? 'self-private' : 'self') : membersOnly ? 'private' : undefined;
+/**
+ * Remove's question (a system alert, Cancel the default): what removing does, for them or for oneself.
+ * Workspace admins stay editors of every Space without a row (shared's `spaceAccessLevel`): for
+ * oneself the phone knows (`selfAdmin`, the shell's role) and says they keep it; for someone else it
+ * doesn't, so the words name the exception.
+ */
+export function removeQuestion(row: Pick<PersonRow, 'name' | 'self'>, membersOnly: boolean, selfAdmin: boolean) {
+    const context = row.self
+        ? selfAdmin
+            ? 'self-admin'
+            : membersOnly
+              ? 'self-private'
+              : 'self'
+        : membersOnly
+          ? 'private'
+          : undefined;
     return {
         title: removeLabel(row.name),
         message: line('settings.remove-question', {

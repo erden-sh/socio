@@ -119,7 +119,7 @@
     "settings.needs-connection": "Shown when an editor's change to a Space (approving a memory proposal, renaming it, changing its people) is tried offline: it must reach the workspace at once, so nothing was sent.",
     "settings.no-answer": "Shown when a change to a Space was sent but no answer came back: it may or may not have been made.",
     "settings.remove": "Destructive button that removes a person from a Space, in the menu next to their name and in the question that asks first.",
-    "settings.remove-question": "Message of the question asked before removing a person from a Space open to the whole workspace: {{name}} is that person's name. The _private form for a private Space, which they then stop seeing; the _self forms when the person removes themselves.",
+    "settings.remove-question": "Message of the question asked before removing a person from a Space open to the whole workspace: {{name}} is that person's name. Workspace admins are editors of every Space whether or not they are among its people, so the message says removing changes nothing for them. The _private form for a private Space, which a person who isn't an admin then stops seeing; the _self forms when the person removes themselves (_self-admin when they are a workspace admin, who keeps seeing and approving it).",
     "settings.approved": "Said after an editor approves a proposed memory entry of a Space: socios (AI agents) now use it in chats.",
     "settings.rejected": "Said after an editor rejects a proposed memory entry of a Space."
 }

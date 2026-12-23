@@ -31,6 +31,9 @@ import { checkPeople, spaceSection, spaceSectionKey, type SpaceSections } from '
 // editor), pulls the shell and reads the section again, so a Space the person
 // lost goes the lost-Space way (page-store's `dropSpace`, the screen's "This
 // Space isn't available") and a former editor's buttons go.
+// An answer that comes after the Space was dropped from the phone (the person
+// lost it while the request was out: `generation` moved) stores nothing and
+// reads nothing again, so a lost Space's people never come back to disk.
 // No React Native: tests/sync runs it under Node against a fake fetch.
 
 /** What an editor's action came to. */
@@ -57,6 +60,11 @@ export interface SpaceAdminContext {
     readonly sections: Pick<SpaceSections, 'item' | 'put'>;
     /** Pulls `/api/workspace` (the Spaces' names, and which the person still reads). */
     readonly refreshShell: () => void;
+    /**
+     * How many times the Space has been dropped (page-store's `spaceGeneration`): taken before a
+     * request goes, so an answer that comes after the Space was dropped stores nothing.
+     */
+    readonly generation: (spaceId: string) => number;
     readonly onError?: (error: unknown) => void;
 }
 
@@ -95,8 +103,11 @@ async function once(
     }
 }
 
-/** Reads a section again; never throws. */
-function reread(context: SpaceAdminContext, spaceId: string, section: 'memory' | 'people') {
+/** Reads a section again, unless the Space was dropped since `generation`; never throws. */
+function reread(context: SpaceAdminContext, spaceId: string, section: 'memory' | 'people', generation: number) {
+    if (context.generation(spaceId) !== generation) {
+        return;
+    }
     spaceSection(context.sections, spaceId, section)
         .refresh()
         .catch((error: unknown) => context.onError?.(error));
@@ -108,6 +119,7 @@ function afterRefusal(
     spaceId: string,
     section: 'memory' | 'people',
     result: SpaceAdminResult,
+    generation: number,
 ) {
     if (result.outcome === 'offline') {
         return;
@@ -115,7 +127,7 @@ function afterRefusal(
     if (lostSpace(result)) {
         context.refreshShell();
     }
-    reread(context, spaceId, section);
+    reread(context, spaceId, section, generation);
 }
 
 /** Approves or rejects proposal `proposalId` of Space `spaceId`; then its memory is read again. */
@@ -125,11 +137,12 @@ export async function decideProposal(
     proposalId: string,
     decision: ProposalDecision,
 ): Promise<SpaceAdminResult> {
+    const generation = context.generation(spaceId);
     const { result } = await once(context, proposalPath(spaceId, proposalId, decision), 'POST', {});
     if (result.outcome === 'done') {
-        reread(context, spaceId, 'memory');
+        reread(context, spaceId, 'memory', generation);
     } else {
-        afterRefusal(context, spaceId, 'memory', result);
+        afterRefusal(context, spaceId, 'memory', result, generation);
     }
     return result;
 }
@@ -140,11 +153,12 @@ export async function renameSpace(
     spaceId: string,
     name: string,
 ): Promise<SpaceAdminResult> {
+    const generation = context.generation(spaceId);
     const { result } = await once(context, spacePath(spaceId), 'PATCH', { name: name.trim() });
     if (result.outcome === 'done' || result.outcome === 'no-answer') {
         context.refreshShell();
     } else if (lostSpace(result)) {
-        afterRefusal(context, spaceId, 'people', result);
+        afterRefusal(context, spaceId, 'people', result, generation);
     }
     return result;
 }
@@ -155,10 +169,15 @@ async function peopleAnswer(
     spaceId: string,
     path: string,
     body: unknown,
+    generation: number,
 ): Promise<SpaceAdminResult> {
     context.refreshShell();
     if (body !== null && typeof body === 'object' && !('people' in body)) {
         return { outcome: 'left' };
+    }
+    // Dropped while the request was out: the Space is gone from the phone, and stays gone.
+    if (context.generation(spaceId) !== generation) {
+        return { outcome: 'done' };
     }
     try {
         await context.sections.put(spaceSectionKey(spaceId, 'people'), {
@@ -168,7 +187,7 @@ async function peopleAnswer(
     } catch (error) {
         // Taken, with a body this build doesn't read: the server's own copy, read again.
         context.onError?.(error);
-        reread(context, spaceId, 'people');
+        reread(context, spaceId, 'people', generation);
     }
     return { outcome: 'done' };
 }
@@ -181,11 +200,12 @@ export async function setSpaceRole(
     role: SpaceRole,
 ): Promise<SpaceAdminResult> {
     const path = personPath(spaceId, userId);
+    const generation = context.generation(spaceId);
     const { result, body } = await once(context, path, 'PUT', { role });
     if (result.outcome === 'done') {
-        return peopleAnswer(context, spaceId, path, body);
+        return peopleAnswer(context, spaceId, path, body, generation);
     }
-    afterRefusal(context, spaceId, 'people', result);
+    afterRefusal(context, spaceId, 'people', result, generation);
     return result;
 }
 
@@ -196,10 +216,11 @@ export async function removeFromSpace(
     userId: string,
 ): Promise<SpaceAdminResult> {
     const path = personPath(spaceId, userId);
+    const generation = context.generation(spaceId);
     const { result, body } = await once(context, path, 'DELETE');
     if (result.outcome === 'done') {
-        return peopleAnswer(context, spaceId, path, body);
+        return peopleAnswer(context, spaceId, path, body, generation);
     }
-    afterRefusal(context, spaceId, 'people', result);
+    afterRefusal(context, spaceId, 'people', result, generation);
     return result;
 }

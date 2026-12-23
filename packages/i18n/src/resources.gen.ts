@@ -2111,10 +2111,11 @@ export interface EnglishResources {
             'needs-connection': 'Needs a connection';
             'no-answer': 'No answer from the workspace. It may have gone through: check before you try again.';
             remove: 'Remove';
-            'remove-question': '{{name}} is no longer one of this Space’s people and stops approving its memory.';
-            'remove-question_private': '{{name}} stops seeing this private Space, its pages and its memory.';
+            'remove-question': '{{name}} is no longer one of this Space’s people. Unless they are a workspace admin, they stop approving its memory.';
+            'remove-question_private': 'Unless {{name}} is a workspace admin, they stop seeing this private Space, its pages and its memory.';
             'remove-question_self': 'You are no longer one of this Space’s people, and stop approving its memory.';
             'remove-question_self-private': 'You stop seeing this private Space, its pages and its memory. An editor can add you again.';
+            'remove-question_self-admin': 'You are no longer one of this Space’s people. As a workspace admin you still see it and approve its memory.';
             approved: 'Approved. Socios use it now.';
             rejected: 'Proposal rejected.';
         };

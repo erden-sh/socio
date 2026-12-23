@@ -1,12 +1,14 @@
 import { useState } from 'react';
 import { Pressable, View } from 'react-native';
 
+import { isAdmin } from '@socio/shared/roles';
 import { SPACE_ROLES, type SpaceRole } from '@socio/shared/space-memory';
 
 import { saidMenu } from '../chat/long-press';
 import { useSay } from '../i18n/use-t';
 import type { Say } from '../i18n/words';
-import { useSpaceSection, useWorkspaceScope } from '../live';
+import { useCollections, useLiveQuery, useSpaceSection, useWorkspaceScope } from '../live';
+import { shellQuery, shellRows } from '../shell/queries';
 import { SECTION_LOADING, sectionStatus } from '../shell/space-sections';
 import {
     ADD_PERSON,
@@ -55,6 +57,9 @@ import type { SpaceAdmin } from './space-admin-flow';
 export function SettingsTab(props: { spaceId: string; name: string; admin: SpaceAdmin }) {
     const state = useSpaceSection(props.spaceId, 'people');
     const { workspace } = useWorkspaceScope();
+    const collections = useCollections();
+    const { data: shell } = useLiveQuery({ query: shellQuery(collections) });
+    const selfAdmin = isAdmin(shellRows(shell).workspace?.user);
     const say = useSay();
     const status = sectionStatus(state);
     const value = state.value;
@@ -81,6 +86,7 @@ export function SettingsTab(props: { spaceId: string; name: string; admin: Space
                 name={props.name}
                 view={settingsView(value.people, workspace.appUserId)}
                 membersOnly={value.people.membersOnly}
+                selfAdmin={selfAdmin}
                 admin={props.admin}
             />
         </>
@@ -93,6 +99,8 @@ export function SettingsBody(props: {
     name: string;
     view: SettingsView;
     membersOnly: boolean;
+    /** The person looking is a workspace admin: removing themselves keeps them the Space's editor. */
+    selfAdmin: boolean;
     admin: SpaceAdmin;
 }) {
     const { view, admin } = props;
@@ -198,7 +206,7 @@ export function SettingsBody(props: {
                                     if (next !== null) {
                                         admin.setRole(row, next);
                                     } else if (name === 'remove') {
-                                        admin.askRemove(row, props.membersOnly);
+                                        admin.askRemove(row, props.membersOnly, props.selfAdmin);
                                     }
                                 }}
                             />
@@ -252,6 +260,13 @@ export function PersonRowView(props: {
     const say = useSay();
     const { row } = props;
     const role = say(row.roleLabel);
+    const actions = saidMenu(personMenu(row), say);
+    // The row is one element to VoiceOver and TalkBack, which never reach the menu button inside it:
+    // the menu's items are the row's accessibility actions (the role held left out), as the page rows'.
+    const rowActions =
+        props.editor && !props.busy
+            ? actions.filter((action) => action.checked !== true).map(({ name, label }) => ({ name, label }))
+            : undefined;
     return (
         <ListRow
             first={props.first}
@@ -263,7 +278,7 @@ export function PersonRowView(props: {
                         trigger="press"
                         label={`${say(roleOf(row.name))}, ${role}`}
                         disabled={props.busy}
-                        request={{ actions: saidMenu(personMenu(row), say), onAction: props.onAction }}
+                        request={{ actions, onAction: props.onAction }}
                         testID={`space-person-menu-${row.userId}`}
                     >
                         <View className="min-h-11 flex-row items-center gap-1 px-1">
@@ -276,6 +291,9 @@ export function PersonRowView(props: {
                 )
             }
             accessibilityLabel={row.label.map(say).join(', ')}
+            {...(rowActions === undefined
+                ? {}
+                : { accessibilityActions: rowActions, onAccessibilityAction: props.onAction })}
             testID={`space-person-${row.userId}`}
         />
     );

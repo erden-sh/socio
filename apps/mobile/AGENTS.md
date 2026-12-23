@@ -953,7 +953,11 @@ fake server and a real `cache.db` (`node:sqlite`):
   `left`. Offline nothing is sent; no answer or a 5xx is `no-answer` and the section is read again. A
   refusal carries its status and `code`, never the text; a 403, or a 404 with no code or
   `spaces.not_found` (`lostSpace`), pulls the shell and reads the section again, so a Space the person
-  lost goes the lost-Space way and a former editor's buttons go. `tests/sync/space-admin.test.ts`.
+  lost goes the lost-Space way and a former editor's buttons go. Each action takes the Space's drop
+  count (page-store's `spaceGeneration`, counted as `dropSpace` begins) before it sends; an answer that
+  comes after the Space was dropped stores nothing and reads nothing again, so a lost Space's people
+  never come back to disk. `tests/sync/space-admin.test.ts`, and the real store's race in
+  `tests/sync/space-sections.test.ts`.
 - **Datasets' table views** (CB-469 step 8; `view-source.ts`, `view-reader.ts`, `view-pages.ts`). The
   live source reads the view routes of shared's `viewRoutes`, the rows and index with the device's
   `?timeZone=` (a cursor holds to the zone its first page was read in), and words a refused read by its
@@ -2204,7 +2208,11 @@ Account sheet is a root stack route over them:
   read-only (the web's audience note) with "Change it on the web" (`/spaces/:id/settings`), the people
   with their roles, each role a menu button (`ActionMenu`: Editor, Member checked as held, then Remove,
   which asks first in a system alert, Cancel the default, in words for a private Space and for oneself:
-  `removeQuestion`), and Add a person, a `TallSheet` with the role to give (Member first) over a search
+  `removeQuestion`; workspace admins keep editing every Space without a row, so for oneself as an admin
+  it says they keep it, and for someone else, whose workspace role the phone doesn't know, it says
+  "Unless they are a workspace admin"). The person's row is one element to VoiceOver and TalkBack, which
+  never reach the menu button inside it, so the row carries the menu's choices (the role held left out,
+  then Remove) as its accessibility actions (`ListRow`'s untappable row passes them too), and Add a person, a `TallSheet` with the role to give (Member first) over a search
   of the workspace's people the server lists (`candidates`, matched as New room's picker, `fold`), a tap
   adding one. A reader sees the people with their roles and who sees it, nothing to change. Deleting the
   Space and who sees it stay on the web. Every change is the screen's `useSpaceAdmin`
@@ -2216,7 +2224,8 @@ Account sheet is a root stack route over them:
   (or to the Spaces) only while the Space's page is mounted and the top of its own stack; a late answer
   leaves them where they are, and the shell's pull shows "This Space isn't available" there. Words are
   the web's `spaces.settings` and `spaces.memory` (bundled) and `app.spaces`' `settings.*`.
-  `tests/shell/space-settings.test.ts` and `tests/shell/space-settings-render.test.ts`.
+  `tests/shell/space-settings.test.ts`, `tests/shell/space-settings-render.test.ts` and, with the real
+  `ListRow`, `tests/shell/space-person-row-render.test.ts`.
 - **A page** is the `Page` route at `/spaces/:spaceId/pages/:pageId`
   (`screens/page.tsx`, `page-blocks.tsx`; view models `src/shell/page-reader.ts`), pushed from its library,
   other pages' links and links from outside (`pageAction`), read-only: the cover (h-50, the image cache),

@@ -115,6 +115,7 @@ const scope = {
             }),
             put: vi.fn(async () => {}),
         },
+        spaceGeneration: () => 0,
     },
     scheduler: { status: () => ({ reconnecting: false }), poke: vi.fn() },
     workspace: { appUserId: 'u-ada' },
@@ -198,6 +199,7 @@ describe('the Settings tab', () => {
             name: 'Ops',
             view: settingsView(people, 'u-ada'),
             membersOnly: people.membersOnly,
+            selfAdmin: false,
             admin,
         });
 
@@ -222,7 +224,7 @@ describe('the Settings tab', () => {
         act(() => menu.props.request.onAction('role:editor'));
         expect(admin.setRole).toHaveBeenCalledWith(expect.objectContaining({ userId: 'u-bob' }), 'editor');
         act(() => menu.props.request.onAction('remove'));
-        expect(admin.askRemove).toHaveBeenCalledWith(expect.objectContaining({ userId: 'u-bob' }), true);
+        expect(admin.askRemove).toHaveBeenCalledWith(expect.objectContaining({ userId: 'u-bob' }), true, false);
     });
 
     it('opens the prompt to rename, and closes it once the name is saved', async () => {
@@ -362,11 +364,11 @@ describe('the screen’s flow', () => {
 
     it('asks before removing, Cancel first and the default; Cancel sends nothing', async () => {
         render(h(Probe));
-        act(() => admin.askRemove(bob(), true));
+        act(() => admin.askRemove(bob(), true, false));
         await settle();
         expect(alerts).toHaveLength(1);
         expect(alerts[0]!.title).toBe('Remove Bob');
-        expect(alerts[0]!.message).toMatch(/^Bob stops seeing this private Space/);
+        expect(alerts[0]!.message).toMatch(/^Unless Bob is a workspace admin, they stop seeing this private Space/);
         expect(alerts[0]!.buttons.map((button) => [button.text, button.style])).toEqual([
             ['Cancel', 'cancel'],
             ['Remove', 'destructive'],
@@ -376,10 +378,20 @@ describe('the screen’s flow', () => {
         expect(requests).toEqual([]);
     });
 
+    it('tells a workspace admin removing themselves that they keep the Space', async () => {
+        render(h(Probe));
+        act(() => admin.askRemove(ada(), true, true));
+        await settle();
+        expect(alerts[0]!.title).toBe('Remove Ada');
+        expect(alerts[0]!.message).toBe(
+            'You are no longer one of this Space’s people. As a workspace admin you still see it and approve its memory.',
+        );
+    });
+
     it('removes on the confirm and puts the people the server answers', async () => {
         answers.body = { ...PEOPLE, people: [PEOPLE.people[0]] };
         render(h(Probe));
-        act(() => admin.askRemove(bob(), true));
+        act(() => admin.askRemove(bob(), true, false));
         await settle();
         act(() => press('Remove'));
         await settle();
@@ -393,7 +405,7 @@ describe('the screen’s flow', () => {
 
     it('goes back once the person removed themselves from a private Space', async () => {
         render(h(Probe));
-        act(() => admin.askRemove(ada(), true));
+        act(() => admin.askRemove(ada(), true, false));
         await settle();
         act(() => press('Remove'));
         await settle();
@@ -404,7 +416,7 @@ describe('the screen’s flow', () => {
     it('opens the Spaces when nothing is under the Space', async () => {
         setStack([SPACE]);
         render(h(Probe));
-        act(() => admin.askRemove(ada(), true));
+        act(() => admin.askRemove(ada(), true, false));
         await settle();
         act(() => press('Remove'));
         await settle();
@@ -415,7 +427,7 @@ describe('the screen’s flow', () => {
     it('leaves the person where they went when the answer comes after Back', async () => {
         const release = holdAnswer();
         render(h(Probe));
-        act(() => admin.askRemove(ada(), true));
+        act(() => admin.askRemove(ada(), true, false));
         await settle();
         act(() => press('Remove'));
         await settle();
@@ -433,7 +445,7 @@ describe('the screen’s flow', () => {
     it('leaves the page the person pushed over the Space as the answer comes', async () => {
         const release = holdAnswer();
         render(h(Probe));
-        act(() => admin.askRemove(ada(), true));
+        act(() => admin.askRemove(ada(), true, false));
         await settle();
         act(() => press('Remove'));
         await settle();
@@ -448,7 +460,7 @@ describe('the screen’s flow', () => {
     it('offline asks nothing and sends nothing', async () => {
         net.connected = false;
         render(h(Probe));
-        act(() => admin.askRemove(bob(), false));
+        act(() => admin.askRemove(bob(), false, false));
         await settle();
         expect(alerts).toEqual([]);
         expect(admin.notice).toEqual({ place: 'people', line: { key: 'app.spaces:settings.needs-connection' } });

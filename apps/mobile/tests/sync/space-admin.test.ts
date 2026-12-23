@@ -42,6 +42,7 @@ function setup(answer: (sent: Sent) => Response | Promise<Response> = () => json
     const put = vi.fn(async () => {});
     const refreshShell = vi.fn();
     const onError = vi.fn();
+    const drops = { count: 0 };
     const context = (connected: boolean | null = true): SpaceAdminContext => ({
         fetch: (async (path: string, init: { method?: string; json?: unknown } = {}) => {
             const one = { path, method: init.method ?? 'GET', json: init.json };
@@ -61,9 +62,10 @@ function setup(answer: (sent: Sent) => Response | Promise<Response> = () => json
             put,
         },
         refreshShell,
+        generation: () => drops.count,
         onError,
     });
-    return { sent, refreshed, put, refreshShell, onError, context };
+    return { sent, refreshed, put, refreshShell, onError, context, drops };
 }
 
 const json = (body: unknown, status = 200) =>
@@ -198,6 +200,46 @@ describe('the people', () => {
         await setSpaceRole(former.context(), 'ops', 'u-bob', 'editor');
         expect(former.refreshShell).toHaveBeenCalledOnce();
         expect(former.refreshed).toEqual(['ops/people']);
+    });
+
+    it('stores nothing from an answer that comes after the Space was dropped, for a role or a removal', async () => {
+        for (const send of [
+            (c: SpaceAdminContext) => setSpaceRole(c, 'ops', 'u-bob', 'editor'),
+            (c: SpaceAdminContext) => removeFromSpace(c, 'ops', 'u-bob'),
+        ]) {
+            let release = () => {};
+            const held = new Promise<void>((resolve) => {
+                release = resolve;
+            });
+            const s = setup(async () => {
+                await held;
+                return json(PEOPLE);
+            });
+            const going = send(s.context());
+            // The person loses the Space while the request is out: the shell's pull drops it.
+            s.drops.count += 1;
+            release();
+            await expect(going).resolves.toEqual({ outcome: 'done' });
+            expect(s.put).not.toHaveBeenCalled();
+            expect(s.refreshed).toEqual([]);
+        }
+    });
+
+    it('reads nothing again after a refusal that came once the Space was dropped', async () => {
+        let release = () => {};
+        const held = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        const s = setup(async () => {
+            await held;
+            return json({ error: 'x', code: 'spaces.not_found' }, 404);
+        });
+        const going = decideProposal(s.context(), 'ops', 'v1', 'approve');
+        s.drops.count += 1;
+        release();
+        await going;
+        expect(s.refreshed).toEqual([]);
+        expect(s.refreshShell).toHaveBeenCalledOnce();
     });
 
     it('names its paths with the ids encoded', () => {

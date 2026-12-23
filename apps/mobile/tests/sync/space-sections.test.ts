@@ -5,6 +5,7 @@ import type { SpaceMemoryState, SpacePeopleView } from '@socio/shared/space-memo
 
 import { NetworkError } from '../../src/net/errors';
 import { createPagesStore, type PagesStore } from '../../src/sync/page-store';
+import { removeFromSpace, setSpaceRole, type SpaceAdminContext } from '../../src/sync/space-admin';
 import {
     parseSpaceSectionKey,
     SPACE_SECTIONS_KIND,
@@ -153,6 +154,44 @@ describe('a Space’s radar and memory', () => {
         release();
         await pages.flush();
         expect(await s.onDisk()).toEqual(['everyday/people']);
+    });
+
+    it('never brings a dropped Space’s people back from an editor’s late answer', async () => {
+        for (const change of ['role', 'remove'] as const) {
+            const s = await setup();
+            const pages = s.makeStore();
+            const people = spaceSection(pages.sections, 'everyday', 'people');
+            const release = people.use();
+            await vi.waitFor(() => expect(people.state.value).not.toBeNull());
+            release();
+            await pages.flush();
+            expect(await s.onDisk()).toEqual(['everyday/people']);
+            let answer = () => {};
+            const held = new Promise<void>((resolve) => {
+                answer = resolve;
+            });
+            const context: SpaceAdminContext = {
+                fetch: (async () => {
+                    await held;
+                    return json(PEOPLE);
+                }) as unknown as SpaceAdminContext['fetch'],
+                connected: true,
+                sections: pages.sections,
+                refreshShell: () => {},
+                generation: (id) => pages.spaceGeneration(id),
+            };
+            const going =
+                change === 'role'
+                    ? setSpaceRole(context, 'everyday', 'u-bob', 'member')
+                    : removeFromSpace(context, 'everyday', 'u-bob');
+            // The workspace stops listing the Space while the request is out.
+            await pages.dropSpace('everyday');
+            answer();
+            await going;
+            await pages.flush();
+            expect(await s.onDisk(), change).toEqual([]);
+            expect(spaceSection(pages.sections, 'everyday', 'people').state.value, change).toBeNull();
+        }
     });
 
     it('takes no people answer without its access', async () => {

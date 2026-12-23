@@ -49,7 +49,8 @@ export interface SpaceAdmin {
     rename(name: string): Promise<Line | undefined>;
     setRole(row: PersonRow, role: SpaceRole): void;
     add(userId: string, role: SpaceRole): void;
-    askRemove(row: PersonRow, membersOnly: boolean): void;
+    /** Asks, then removes; `selfAdmin`: the person looking is a workspace admin (they keep the Space). */
+    askRemove(row: PersonRow, membersOnly: boolean, selfAdmin: boolean): void;
 }
 
 /** Whether a request can go now: NetInfo says connected and the server isn't away. */
@@ -91,6 +92,7 @@ export function useSpaceAdmin(spaceId: string): SpaceAdmin {
         connected,
         sections: scope.pages.sections,
         refreshShell: () => scope.scheduler.poke([WORKSPACE_SNAPSHOT.id]),
+        generation: (id) => scope.pages.spaceGeneration(id),
         onError: warn,
     });
     /** Leaves a Space the person no longer reads: only from its own page, still on top of its stack. */
@@ -168,7 +170,7 @@ export function useSpaceAdmin(spaceId: string): SpaceAdmin {
         add: (userId, role) => {
             void run(`person:${userId}`, 'people', { kind: 'role' }, (c) => setSpaceRole(c, spaceId, userId, role));
         },
-        askRemove: (row, membersOnly) => {
+        askRemove: (row, membersOnly, selfAdmin) => {
             if (busy !== null) {
                 return;
             }
@@ -181,7 +183,7 @@ export function useSpaceAdmin(spaceId: string): SpaceAdmin {
                 if (!stillMounted()) {
                     return;
                 }
-                const question = removeQuestion(row, membersOnly);
+                const question = removeQuestion(row, membersOnly, selfAdmin);
                 Alert.alert(
                     say(question.title),
                     say(question.message),

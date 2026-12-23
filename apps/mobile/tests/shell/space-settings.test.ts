@@ -101,17 +101,29 @@ describe('a person’s menu', () => {
     });
 
     it('asks before removing, in words for them or for oneself', () => {
-        const ask = removeQuestion({ name: 'Bob', self: false }, false);
+        const ask = removeQuestion({ name: 'Bob', self: false }, false, false);
         expect(en(ask.title)).toBe('Remove Bob');
-        expect(en(ask.message)).toBe('Bob is no longer one of this Space’s people and stops approving its memory.');
         expect(en(ask.confirm)).toBe('Remove');
-        expect(en(removeQuestion({ name: 'Bob', self: false }, true).message)).toMatch(
-            /^Bob stops seeing this private Space/,
-        );
-        expect(en(removeQuestion({ name: 'Ada', self: true }, true).message)).toMatch(
+        expect(en(removeQuestion({ name: 'Ada', self: true }, true, false).message)).toMatch(
             /^You stop seeing this private Space/,
         );
-        expect(en(removeQuestion({ name: 'Ada', self: true }, false).message)).toMatch(/^You are no longer one/);
+        expect(en(removeQuestion({ name: 'Ada', self: true }, false, false).message)).toMatch(/^You are no longer one/);
+    });
+
+    it('never promises that a workspace admin loses the Space', () => {
+        // Someone else: the phone doesn't know their workspace role, so the words name the exception.
+        expect(en(removeQuestion({ name: 'Bob', self: false }, false, false).message)).toBe(
+            'Bob is no longer one of this Space’s people. Unless they are a workspace admin, they stop approving its memory.',
+        );
+        expect(en(removeQuestion({ name: 'Bob', self: false }, true, true).message)).toBe(
+            'Unless Bob is a workspace admin, they stop seeing this private Space, its pages and its memory.',
+        );
+        // Oneself, as an admin, open or private: they keep it.
+        for (const membersOnly of [false, true]) {
+            expect(en(removeQuestion({ name: 'Ada', self: true }, membersOnly, true).message)).toBe(
+                'You are no longer one of this Space’s people. As a workspace admin you still see it and approve its memory.',
+            );
+        }
     });
 });
 
