@@ -240,6 +240,7 @@ export function mcpRoutes(platform: AgentMcpSources, origins?: string[]) {
                 ...(platform.data ? { data: platform.data } : {}),
                 ...(platform.writes ? { writes: platform.writes } : {}),
                 viewsOn: !!platform.flags?.enabled('dataset-views', person.id),
+                compactDocs: !!platform.flags?.enabled('agent-docs-compact', person.id),
                 contribute: (mcp) =>
                     platform.plugins.contributeMcp(
                         mcp,

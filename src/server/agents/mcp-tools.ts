@@ -5,6 +5,7 @@ import { z, ZodError } from 'zod';
 import type { AgentActor } from '@socio/foundation/agents/actor';
 import { PageError } from '@socio/foundation/pages/page-error';
 import type { AgentScope } from '@socio/shared/agents/scopes';
+import { DASHBOARD_DOCS_PATH, DATA_DOCS_PATH, withCompactHelp } from '@socio/shared/dashboards/agent-docs';
 import { DASHBOARD_AGENT_CODES } from '@socio/shared/dashboards/api';
 import { paramValues } from '@socio/shared/dashboards/params';
 import {
@@ -25,6 +26,7 @@ import {
 import { freshnessLabel, PAGE_SEARCH_MAX_LIMIT, PAGE_SEARCH_MAX_OFFSET } from '@socio/shared/pages/page-search';
 import { markdownSnippet } from '@socio/shared/pages/text-snippet';
 import { isAdmin } from '@socio/shared/roles';
+import { compactMarkdownTables } from '@socio/shared/text/markdown-tables';
 import { simpleHtmlToMarkdown } from '@socio/shared/text/simple-html';
 import type { User } from '@socio/shared/types';
 
@@ -96,7 +98,9 @@ const INSTRUCTIONS = `Socio, the team’s workspace: its Improvements board (iss
 const DATA_INSTRUCTIONS =
     'Data and dashboards: list_data_sources, then describe_source, then preview_query to try a query spec; validate_dashboard or preview_dashboard to try a dashboard definition (schema 1: at most 40 blocks, 10 sources, 10 parameters, 256 KB) before create_dashboard. Everything you make is a draft only the person sees until they publish it or save it for everyone: never publish or share it for them, and tell them where to find it. Change a draft with update_dashboard at the baseVersion you read, with a whole definition or a JSON Patch; on a conflict, read it again. You read only what the person reads.';
 /** Where the data reference is read, for a grant that may read help. */
-const DATA_DOCS_NOTE = ' The full reference is the help article /docs/data-for-agents (read_docs).';
+const DATA_DOCS_NOTE = ` The full reference is the help article ${DATA_DOCS_PATH} (read_docs).`;
+/** With `agent-docs-compact` on for the person: the short reference first, the long one for the rest. */
+const DATA_DOCS_NOTE_COMPACT = ` The short reference, a complete example first, is the help article ${DASHBOARD_DOCS_PATH} (read_docs); ${DATA_DOCS_PATH} has the rest (views, parameters, checks, patches).`;
 
 const issue = issueRef.describe('The item, as CB-12 (or 12).');
 /** Above this many choices, a component is a ref pattern, not an enum (CB-442). */
@@ -245,6 +249,7 @@ export function agentMcpServer({
     data,
     writes,
     viewsOn = false,
+    compactDocs = false,
     contribute,
 }: {
     workspace: AgentsWorkspace;
@@ -263,13 +268,24 @@ export function agentMcpServer({
     /** Whether the `dataset-views` flag is on for the person: the view tools are absent otherwise. */
     viewsOn?: boolean;
     /**
+     * Whether `agent-docs-compact` is on for the person: the instructions
+     * and problems' help name the short reference, and `read_docs` serves
+     * articles without their tables' padding.
+     */
+    compactDocs?: boolean;
+    /**
      * Tools a plugin installed on this instance adds, after the built-in
      * ones. Absent when nothing is installed. The caller decides who may
      * see them; this only registers what it is given.
      */
     contribute?: (server: McpServer) => void;
 }) {
-    const server = new McpServer({ name: 'socio', version: '1.0.0' }, { instructions: instructionsFor(actor.scopes) });
+    const server = new McpServer(
+        { name: 'socio', version: '1.0.0' },
+        {
+            instructions: instructionsFor(actor.scopes, compactDocs),
+        },
+    );
     const board = new AgentBoard(workspace, services);
     const allowed = new Set(actor.scopes);
     // Components (CB-442): this person's choices, per request like the
@@ -297,7 +313,10 @@ export function agentMcpServer({
         if (!allowed.has(AGENT_TOOL_SCOPES[name])) {
             return;
         }
-        server.registerTool(name, config, ((args: z.infer<z.ZodObject<Shape>>) => run(() => work(args))) as never);
+        const answer = compactDocs
+            ? async (args: z.infer<z.ZodObject<Shape>>) => withCompactHelp(await work(args))
+            : work;
+        server.registerTool(name, config, ((args: z.infer<z.ZodObject<Shape>>) => run(() => answer(args))) as never);
     };
     const space = (spaceId: string) => {
         if (!readableSpaces(workspace, person).some((one) => one.id === spaceId)) {
@@ -370,7 +389,11 @@ export function agentMcpServer({
                           outcome: 'not_found',
                           message: 'Documentation article not found.',
                       }
-                    : { outcome: 'found', path, markdown };
+                    : {
+                          outcome: 'found',
+                          path,
+                          markdown: compactDocs ? compactMarkdownTables(markdown) : markdown,
+                      };
             },
         );
         tool(
@@ -896,11 +919,12 @@ export function agentMcpServer({
 }
 
 /** The server's instructions for a grant's scopes: the data guidance only with a data scope, a pointer to its reference only with `docs:read`. */
-export function instructionsFor(scopes: readonly string[]) {
+export function instructionsFor(scopes: readonly string[], compactDocs = false) {
     if (!scopes.includes('data:read') && !scopes.includes('dashboards:write')) {
         return INSTRUCTIONS;
     }
-    return `${INSTRUCTIONS} ${DATA_INSTRUCTIONS}${scopes.includes('docs:read') ? DATA_DOCS_NOTE : ''}`;
+    const note = compactDocs ? DATA_DOCS_NOTE_COMPACT : DATA_DOCS_NOTE;
+    return `${INSTRUCTIONS} ${DATA_INSTRUCTIONS}${scopes.includes('docs:read') ? note : ''}`;
 }
 
 /** How `agentMcpServer` registers a tool: only when the grant has its scope. */

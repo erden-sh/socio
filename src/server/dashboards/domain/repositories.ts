@@ -1,11 +1,7 @@
-import type { DashboardState, DashboardStatus, DashboardVersion, DashboardVia } from '@socio/shared/dashboards/api';
+import type { DashboardState, DashboardStatus, DashboardVersion } from '@socio/shared/dashboards/api';
 
-/** A stored `via` (`agent:<grantId>`, `socio:<dotId>`) as the API names it; nothing for a person's own save. */
-export function viaOf(stored: string | null | undefined): DashboardVia | undefined {
-    const at = stored?.indexOf(':') ?? -1;
-    const kind = at > 0 ? stored!.slice(0, at) : '';
-    return kind === 'agent' || kind === 'socio' ? { kind, id: stored!.slice(at + 1) } : undefined;
-}
+/** A stored `via` as the API names it (shared with the views' `createdVia`). */
+export { viaOf } from '@socio/shared/dataspace/write-via';
 
 /** A dashboard as stored: its definition is checked before every write, and read leniently. */
 export interface StoredDashboard {
@@ -28,12 +24,31 @@ export interface StoredDashboard {
 /** A dashboard without its definition (up to 256 KB): what a list needs. */
 export type StoredDashboardSummary = Omit<StoredDashboard, 'definition'>;
 
+/**
+ * What a list shows of a dashboard's definition, read in the list's own
+ * query (`candidates`), as the store answers it: JSON text, or null when
+ * the definition has none. The service checks each before it lists it.
+ */
+export interface StoredDashboardOutline {
+    /** The definition's `description`. */
+    description: unknown;
+    /** The definition's `layout.rows`, as JSON text. */
+    layout: unknown;
+    /** Each block's `type` by its name, as a JSON object's text. */
+    blockTypes: unknown;
+    /** The `dataset` each source reads, each once, as a JSON array's text. */
+    datasets: unknown;
+}
+
+/** A listed dashboard: its summary and what its definition says about it. */
+export type StoredDashboardListing = StoredDashboardSummary & { outline: StoredDashboardOutline };
+
 /** Dashboards' storage (CB-452). Writes are units of work; every update names the version it starts from. */
 export interface DashboardRepository {
     /** A live (not deleted) dashboard. */
     get(id: string): Promise<StoredDashboard | undefined>;
     /** Live dashboards that are personal to `userId`, made for them, or in one of `spaceIds`. */
-    candidates(userId: string, spaceIds: readonly string[]): Promise<StoredDashboardSummary[]>;
+    candidates(userId: string, spaceIds: readonly string[]): Promise<StoredDashboardListing[]>;
     /** The live drafts an agent or a socio made for `userId` (`createdFor`) that nobody has published or deleted. */
     countAgentDrafts(userId: string): Promise<number>;
     /**

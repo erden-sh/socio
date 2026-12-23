@@ -1,7 +1,7 @@
 import { useNavigation } from '@react-navigation/native';
 import * as Clipboard from 'expo-clipboard';
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { AccessibilityInfo, Alert, Pressable, Switch, View } from 'react-native';
+import { Alert, Pressable, Switch, View } from 'react-native';
 
 import { MODULE_IDS } from '@socio/shared/modules';
 
@@ -27,6 +27,7 @@ import { BUILD_VARIANT } from '../platform/variant';
 import { settingsRow } from '../push';
 import { accountView } from '../shell/account';
 import { buildCopyText, originWords, versionWords } from '../shell/build-info';
+import { DEVICES_PAGE } from '../shell/devices';
 import {
     KEEP_FAILED,
     KEEP_NEEDS_UPDATE,
@@ -81,7 +82,9 @@ import { readAnswer } from '../sync/outbox-answers';
 import { useScheme } from '../theme/scheme';
 import { colorsOf } from '../theme/theme';
 import { Button, AppSymbol, ROW_INSET, RowSeparator, Screen, SegmentedControl, separatorInset, Text } from '../ui';
+import { announce } from '../ui/announce';
 
+import { AppLockSection } from './app-lock-setting';
 import { LegalSection } from './legal-links';
 import { MODULE_ICONS } from './module-icons';
 import { NotificationPermissionRow } from './notification-permission-row';
@@ -93,7 +96,8 @@ import { SignInMethodsSection } from './sign-in-methods';
 // Settings, from More and the
 // drawer: "Settings" as the bar's large title in the module's tone (CB-420)
 // and the web's line under it; Appearance (Light, Dark or System, applied app-wide by
-// src/platform/device-settings.ts, then haptics); the person's name, read-only;
+// src/platform/device-settings.ts, then haptics); the app lock (app-lock-setting.tsx);
+// the person's name, read-only;
 // Notifications; the open workspace's local cache with its size and Clear
 // cache; Advanced mode; and "Everything else", the workspace's settings on the
 // web. Appearance, haptics and Advanced mode are the phone's own
@@ -143,9 +147,11 @@ export function SettingsScreen() {
             <Section title={say(FEEDBACK_TITLE)} testID="settings-feedback" footer={say(HAPTICS_ROW.subtitle)}>
                 <SwitchRowView row={HAPTICS_ROW} settings={settings} first footer />
             </Section>
+            <AppLockSection />
             {open ? <AccountSection /> : null}
             {open && showsLanguagePicker(OFFERED_LANGUAGES) ? <LanguageSection /> : null}
             {open ? <SignInMethodsSection /> : null}
+            {open ? <DevicesSection /> : null}
             <NotificationsSection />
             {open ? <LocalCache /> : null}
             {open ? <KeptSpacesSection /> : null}
@@ -242,7 +248,7 @@ function LanguageSection() {
             setSaving(false);
             setProblem(line);
             if (line !== null) {
-                AccessibilityInfo.announceForAccessibility(say(line));
+                announce(say(line));
             }
         });
     };
@@ -376,6 +382,34 @@ function NotificationsSection() {
                     <AppSymbol name="chevron-right" color="muted-foreground" />
                 </Pressable>
             ) : null}
+        </Section>
+    );
+}
+
+/** My devices: the page with the person's devices, signing one out, and Sign out everywhere. */
+function DevicesSection() {
+    const say = useSay();
+    const navigation = useNavigation();
+    return (
+        <Section title={say(DEVICES_PAGE.section)} testID="settings-devices">
+            <Pressable
+                testID="settings-devices-row"
+                accessibilityRole="button"
+                accessibilityLabel={say(DEVICES_PAGE.row)}
+                accessibilityHint={say(DEVICES_PAGE.rowNote)}
+                onPress={() => navigation.navigate('Devices' as never)}
+                className="flex-row items-center gap-3 p-3 active:bg-accent"
+                style={{ minHeight: 56 }}
+            >
+                <AppSymbol name="monitor" color="muted-foreground" />
+                <View className="min-w-0 flex-1 gap-0.5">
+                    <Text>{say(DEVICES_PAGE.row)}</Text>
+                    <Text variant="footnote" tone="muted">
+                        {say(DEVICES_PAGE.rowNote)}
+                    </Text>
+                </View>
+                <AppSymbol name="chevron-right" color="muted-foreground" />
+            </Pressable>
         </Section>
     );
 }

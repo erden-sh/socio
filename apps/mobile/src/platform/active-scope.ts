@@ -22,6 +22,7 @@ import { scheduleWriteKinds } from '../sync/schedule-writes';
 import { openWorkspaceScope } from '../sync/scope';
 import { createScopeHolds } from '../sync/scope-holds';
 
+import { keepAppLockPolicy } from './app-lock';
 import { appState } from './app-state';
 import { approvalFeedback } from './approval-feedback';
 import { createAttachmentFiles } from './attachment-files';
@@ -173,6 +174,12 @@ export const activeScope = createActiveScope({
                 }),
             ],
             onOpened: (timings) => markScopeOpened(workspaceId, timings),
+            // The app lock policy, from network answers only (platform/app-lock.ts).
+            onAppLockPolicy: (required) => {
+                keepAppLockPolicy(workspaceId, required).catch((error: unknown) =>
+                    console.warn('[app-lock] policy not kept', error),
+                );
+            },
             onContact: () => {
                 for (const listener of [...contactMoved]) {
                     listener();

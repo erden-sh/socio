@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
-import { AccessibilityInfo, Platform } from 'react-native';
+import { Platform } from 'react-native';
 
+import { announce } from './announce';
 import { announcement, announcesHere } from './announcement';
 
 // A live region on iOS. React Native's accessibilityLiveRegion works on Android
@@ -8,7 +9,8 @@ import { announcement, announcesHere } from './announcement';
 // on iOS a message is announced when it appears (if `onAppear`) and whenever it
 // changes, queued behind what VoiceOver is saying. Android keeps its live
 // region, which the view that shows the message sets. A message no view shows
-// (`shown: false`) has no live region, so Android is told it here too.
+// (`shown: false`) has no live region, so Android is told it here too. A message
+// that changes while the app lock covers is dropped, not said after (announce.ts).
 
 export function useAnnouncement(
     message: string | undefined,
@@ -21,10 +23,7 @@ export function useAnnouncement(
         if (text === undefined || !announcesHere(Platform.OS, { shown })) {
             return;
         }
-        if (Platform.OS === 'ios') {
-            AccessibilityInfo.announceForAccessibilityWithOptions(text, { queue: true });
-        } else {
-            AccessibilityInfo.announceForAccessibility(text);
-        }
+        // Queued behind what VoiceOver is saying; dropped while the app lock covers (announce.ts).
+        announce(text, { queue: true });
     }, [message, shown]);
 }

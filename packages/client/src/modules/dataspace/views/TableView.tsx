@@ -1424,6 +1424,8 @@ export const TableView = onDemand(
             return <p className="text-sm text-muted-foreground">{t('dataspace.views:loading')}</p>;
         }
         const summary = list.views.find((v) => v.id === viewId);
+        // A connected agent or a socio made the open view: from the list, as its tab's mark is.
+        const createdVia = summary?.createdVia;
         const reading = working ? readViewDefinition(working, 'web') : undefined;
         // The open view's field metadata, read with it (a field's settings may have changed since the list).
         const fields = definition?.fields ?? list.fields;
@@ -1515,6 +1517,17 @@ export const TableView = onDemand(
                     label={t('dataspace.views:switcher', { table })}
                     onSelect={(id) => id !== viewId && void open(id)}
                 />
+                {createdVia && (
+                    <p
+                        className="rounded-md border bg-muted/50 px-3 py-2 text-sm"
+                        data-slot="view-made-by"
+                        data-via={createdVia.kind}
+                    >
+                        {createdVia.kind === 'agent'
+                            ? t('dataspace.views:made-by.agent')
+                            : t('dataspace.views:made-by.socio')}
+                    </p>
+                )}
                 {working && reading && (
                     <div
                         className="flex flex-wrap items-center gap-2"

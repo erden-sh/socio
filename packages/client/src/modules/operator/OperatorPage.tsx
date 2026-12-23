@@ -74,10 +74,19 @@ function useCapabilityLine() {
     const { t } = useTranslation(['operator']);
     return (backend: InferenceBackendView) => {
         const { acceptsImages, maxImages, maxCompletionTokens, contextWindow } = backend.capabilities;
+        // The window turns use (socio-136); an older server sends only the stored one.
+        const window = backend.contextWindow ?? {
+            tokens: contextWindow ?? 32_768,
+            source: contextWindow ? ('stored' as const) : ('default' as const),
+        };
         return [
             acceptsImages ? t('operator:backends.images', { max: maxImages ?? 4 }) : t('operator:backends.text-only'),
             t('operator:backends.completion', { count: maxCompletionTokens ?? 2200 }),
-            t('operator:backends.context', { tokens: contextWindow ?? 32_768 }),
+            window.source === 'environment'
+                ? t('operator:backends.context-environment', { tokens: window.tokens })
+                : window.source === 'default'
+                  ? t('operator:backends.context-default', { tokens: window.tokens })
+                  : t('operator:backends.context', { tokens: window.tokens }),
         ].join(' · ');
     };
 }

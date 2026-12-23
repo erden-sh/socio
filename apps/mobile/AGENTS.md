@@ -332,7 +332,8 @@ file system, secure storage, SHA-256 and random bytes:
   days (`serverWorkspaceId`, `leaseDays`, `wipeDays`, `setManifest`, migration 10; null on a server with
   none), and the drawer's order (`position`, `setOrder`, migration 11, CB-590: seeded as the drawer
   showed the rows, the open one then the most recent; a new row goes at the end; a row an older build
-  adds has none and goes after the rest). Its schema grows only by additive migrations in `REGISTRY_MIGRATIONS`. Removing a row
+  adds has none and goes after the rest), and the app lock (migration 13: each workspace's `appLock`,
+  `appLockRequired`, `setAppLockRequired`, and the phone's own `appLockChoice`, App lock below). Its schema grows only by additive migrations in `REGISTRY_MIGRATIONS`. Removing a row
   truncates the write-ahead log, so no copy of it is left there.
 - **Wipe with `wipe()`** (`wipe.ts`): mark, revoke push, close, delete the directory, the keys and jar
   (then check both are gone), then the row and index entries, then verify. Revoking push (every
@@ -732,6 +733,14 @@ Signing out is `src/data/sign-out.ts` under Node, bound in `src/platform/sign-ou
   of the root stack. Then the most recently used workspace left becomes active, or Add workspace shows;
   signing out of a workspace that isn't the active one (the drawer's Remove from this device) keeps
   the active one.
+- **One sign-out at a time, none skipped** (`src/data/sign-out-queue.ts`, bound as `signOut`): every
+  request (the account sheet, Remove from this device, Leave workspace, Sign out everywhere, Try
+  again) joins one queue, and its promise settles once that workspace's sign-out finished or failed;
+  a request for a workspace waiting or running joins that one. The signing-out screen shows while any
+  runs, then while any sign-out failed and wasn't done since: failures are kept per workspace, the
+  oldest shown, its Try again running that one, then the next (launch's `resumeWipes` also finishes a
+  marked wipe on the next start); else the app. `tests/data/sign-out-queue.test.ts`,
+  `tests/shell/signing-out-render.test.ts`.
 - **Leave workspace** (CB-383; shared's `leave-workspace.ts`, the web's Settings → Account → Profile →
   Leave workspace) is `src/data/leave-workspace.ts` under Node, bound as `leave` in
   `src/platform/sign-out.ts`, a destructive row under Sign out (`screens/account.tsx`). The sheet asks
@@ -745,12 +754,33 @@ Signing out is `src/data/sign-out.ts` under Node, bound in `src/platform/sign-ou
   most recently used workspace left or Add workspace. A 409 says the server's reason in an alert and
   turns the row off with it; no answer or any other answer says ours; neither touches the phone's copy.
   `tests/data/leave-workspace.test.ts`.
+- **My devices** (the `Devices` page, no path, from Settings' Account safety row; the web's Settings →
+  Account Devices card and Sign out everywhere): `src/net/devices.ts` under Node, words and rows in
+  `src/shell/devices.ts` (the web's `settings.devices`, `settings.account` and `settings` keys, the
+  app's own in `app.settings`' `devices.*`), drawn by `screens/devices.tsx`. `GET /api/auth/devices`
+  as the page opens and after each change: this phone first, "(this device)", then the rest, each with
+  platform, how it signed in, last seen and since. Another signed-in device has Sign out and Sign out
+  and erase (`DELETE /api/auth/devices/:id`, `?erase=1`); this phone only Sign out, which runs the
+  sign-out above (`signOut`), never a DELETE of its own row; a device with no live session (signed
+  out, erasing, or `active` with no `signInMethod`: signed out normally) has none. Sign out everywhere,
+  once confirmed, is a run that outlives the page (`src/data/sign-out-everywhere.ts`, bound as
+  `signOutEverywhere`, one per workspace): `POST /api/auth/revoke-sessions` `{}` on the stored session
+  alone through a jar in memory, with its own `REVOKE_EVERYWHERE_TIMEOUT_MS` (15 s) and no screen or
+  scope signal, so Back or a 401 `session_ended` closing the scope meanwhile can't drop its answer; on a
+  2xx alone, the same sign-out for that workspace through the queue (above), exactly once,
+  whatever became of the page or the copy (locked, Ended); no answer or a refusal changes nothing. A
+  device's DELETE stays the page's: one at a time, and an answer after the page went does nothing. Each
+  asks first in a route sheet (the title, what happens with the unsent items this phone would lose,
+  the destructive action, Cancel; the swipe cancels). Failures are the web's keys, never the server's
+  text. `tests/net/devices.test.ts`, `tests/shell/devices.test.ts`, `tests/shell/devices-render.test.ts`,
+  `tests/data/sign-out-everywhere.test.ts`.
 - **Nothing of the workspace outside its folder** (CB-356): every request asks for no-store
   (`noStore` in `src/platform/fetch.ts`), which keeps answers out of OkHttp's cache
   (`cache/http-cache/`). iOS's URL cache (`Library/Caches/<id>/Cache.db`) ignores that, so socio-device
   replaces `URLCache.shared` with one that keeps nothing as the app starts (its README). The app switcher
   shows the app as it was: the privacy cover that hid every screen while the app was inactive or in the
-  background was removed at the owner's request (2026-11-10). Instead every wipe, sign-out's included,
+  background was removed at the owner's request (2026-11-10); only while the app lock is on does a cover
+  go up as the app goes to the background (App lock). Instead every wipe, sign-out's included,
   deletes iOS's snapshots of the app (`Library/SplashBoard/Snapshots`, `Library/Caches/Snapshots`):
   `wipe()` calls `store.wiped` once the files are gone, and `src/platform/app-snapshots.ts` runs
   socio-device's `deleteAppSnapshots`, best effort, logged, never awaited, never on Android (its recents
@@ -939,11 +969,25 @@ fake server and a real `cache.db` (`node:sqlite`):
   `put`; the block follows its key (`itemAt`) and asks through `createViewAsk`, once a key per mount, since a
   denial replaces the item and an effect on the item would ask forever; `VIEW_NO_ACCESS_CODE` deletes the copy, one over 4 MB never reaches disk, and a lost Space drops
   them in its bodies' transaction.
-  A Space's radar and memory (`space-sections.ts`, the store's `sections`) are one bounded kind
-  keyed `<spaceId>/radar` and `<spaceId>/memory` (`spaceSectionKey`, under the Space's body prefix),
-  `GET /api/spaces/:id/radar` and `…/memory`, read only as their tab holds them (`use()`, no poll), 100
-  on disk; a 404 drops the copy, a lost Space drops them in its bodies' transaction, and the store's
-  open sweeps a Space a kill left with only them on disk.
+  A Space's radar, memory and people (`space-sections.ts`, the store's `sections`) are one bounded kind
+  keyed `<spaceId>/radar`, `<spaceId>/memory` and `<spaceId>/people` (`spaceSectionKey`, under the
+  Space's body prefix), `GET /api/spaces/:id/radar`, `…/memory` and `…/people`, read only as their tab
+  holds them (`use()`, no poll), 150 on disk; a 404 drops the copy, a lost Space drops them in its
+  bodies' transaction, and the store's open sweeps a Space a kill left with only them on disk.
+  A Space editor's actions (`space-admin.ts`, the web's SpaceMemory and SpaceSettings) are online only,
+  never queued or retried: `decideProposal` (`POST …/memory/proposals/:id/approve` or `/reject`, `{}`,
+  then the memory read again), `renameSpace` (`PATCH /api/spaces/:id {name}`, then the shell pulled for
+  the name), `setSpaceRole` (`PUT …/people/:userId {role}`, adding or changing) and `removeFromSpace`
+  (`DELETE …`), whose answer, the people as they now are, is `put` in the held copy, the shell pulled
+  too; a removal answering `{ ok: true }` (the person removed themselves from a private Space) is
+  `left`. Offline nothing is sent; no answer or a 5xx is `no-answer` and the section is read again. A
+  refusal carries its status and `code`, never the text; a 403, or a 404 with no code or
+  `spaces.not_found` (`lostSpace`), pulls the shell and reads the section again, so a Space the person
+  lost goes the lost-Space way and a former editor's buttons go. Each action takes the Space's drop
+  count (page-store's `spaceGeneration`, counted as `dropSpace` begins) before it sends; an answer that
+  comes after the Space was dropped stores nothing and reads nothing again, so a lost Space's people
+  never come back to disk. `tests/sync/space-admin.test.ts`, and the real store's race in
+  `tests/sync/space-sections.test.ts`.
 - **Datasets' table views** (CB-469 step 8; `view-source.ts`, `view-reader.ts`, `view-pages.ts`). The
   live source reads the view routes of shared's `viewRoutes`, the rows and index with the device's
   `?timeZone=` (a cursor holds to the zone its first page was read in), and words a refused read by its
@@ -1444,6 +1488,94 @@ Expired, Ended and the lease, under Node except the bindings:
   banner (below), then "Reconnecting…" unless Expired. The lock screen (`screens/lock.tsx`) says "Sign in
   to see <workspace>" (`src/shell/session.ts`: the name, else the host), the lease's "Sign in by <date>
   or this phone’s copy is erased", then Sign in, the switcher and Add a workspace.
+
+## App lock
+
+Face ID, Touch ID, a fingerprint or the phone's passcode before Socio shows anything (the owner,
+2026-12-07). Not the session's lock screen (`screens/lock.tsx`, an Ended or Expired copy that needs a
+sign-in): it signs nothing out. The rules are `src/shell/app-lock.ts` under Node
+(`tests/shell/app-lock.test.ts`), bound in `src/platform/app-lock.ts`:
+
+- **The policy** is the workspace's `appPolicy.appLock` (packages/shared's `device-sign-in.ts`: an
+  admin's "Require the app lock" over `AUTH_APP_LOCK`, the web's `AppPolicySetting.tsx`, still hidden
+  there by `WEB_APP_LOCK_SWITCH`). The manifest's `policy.appLock` is kept at sign-in (`manifestRow`,
+  the registry's `setManifest`, restored exactly by a rolled-back re-sign-in), then the open workspace's
+  `/api/state` `settings.appPolicy.appLock` whenever it changes (`keepAppLockPolicy`, `createAppLockPolicy`:
+  one update at a time per workspace, each compared with the registry's kept value, never the lock's
+  in-memory settings, which a read may not have caught up with). Only network
+  answers say it (the scope's `onAppLockPolicy`, the cache's `onAnswerRow`: a 200's body or the row a 304
+  vouches for), never the cached row, which can be older than a re-sign-in's manifest. A server without
+  it keeps the manifest's. A row an older build added is unknown (null) until its workspace answers. Only
+  ready rows count (`appLockRequired`).
+- **On** while any workspace on the phone requires it, or while the person turned it on: Settings' App
+  lock section (`screens/app-lock-setting.tsx`, `appLockRow`), worded by what the phone has
+  (`appLockMethod`: Face ID, Touch ID, a fingerprint, face unlock, both, the passcode or Android's screen
+  lock). Turning it on asks the prompt first and keeps the choice only once it unlocked, then deletes
+  iOS's app-switcher snapshots. While required, the row is on and fixed, its footer naming the
+  workspaces; with nothing to unlock with it is off and fixed and says what to set up.
+- **When it asks:** at a cold start (launch reads it before the first frame, `startAppLock` in
+  `device-store.ts`), and on a return after more than `APP_LOCK_AFTER_MS` (60 s) in the background; a
+  clock set back counts as long. Shorter trips (a picker, a share sheet, Android's passcode screen) and
+  'inactive' (a system prompt, Control Center, Face ID's own sheet) never count. A new policy or choice
+  locks at the next cold start or long trip, not at once. The lock screen asks by itself once each time
+  it appears (each lock is an `episode`), only while AppState is 'active' (or not known yet at launch),
+  so never over a system prompt; Unlock asks again; a cancel or a failure stays locked and says so.
+- **One rule for the state** (`settle` in `src/shell/app-lock.ts`), worked out from facts each time,
+  never from the state before: a prompt in flight stays; a relock due covers (or keeps the lock); a
+  required lock the phone can't meet is `unmet`; a lock that applies and isn't cleared locks; a cleared
+  one covers in the background; otherwise the app is open. A cold start and a long return make a relock
+  due that only a read queued after it decides, so an overlapping refresh (a policy change, a root
+  state change) can't drop it, and they cover at once, whatever the state (the lock may have come on
+  while away: a policy answer, a passcode that makes the person's choice count). A due read that finds
+  the lock applying clears `cleared`, a new episode; an unlock, or a read finding no lock applying,
+  sets it. So the app opens only after an unlock or once a read found no lock applying, and no sequence
+  leaves a bare cover in the foreground: `tests/shell/app-lock-property.test.ts` runs 400 seeded random
+  sequences (starts in either state, trips of every length, policy and capability changes, held and
+  failing reads, every prompt outcome) against a model kept apart from the code. A stay in the
+  background counts from when it began, one from before the start and one after an unlock made there
+  (Android's passcode screen) included. **The lock exists only for a launched app:** any launch failure
+  (the lock's own first read, or a later step such as the language, `device-store.ts`) disposes it
+  (`stopAppLock`, the lock's `dispose`: AppState unfollowed, the store let go, every fact cleared, a read
+  or prompt still out ignored once it ends) with its root gate listener, and `AppLockLayer` covers only
+  once the launch is open (`launched`), so `LaunchFailed`, which shows nothing of a workspace, keeps Try
+  again in reach; Try again starts a fresh lock with the launch, as does every `start`. The property
+  test fails launches and tries again too. A later read that fails keeps the lock on until one
+  succeeds. Reads of the settings (the registry, the choice, the phone's capabilities) run one
+  after another, and every return to the foreground reads the capabilities again, short trips
+  included. A capability read that fails is `'unknown'`, never `'none'`: the lock stays on,
+  Unlock tries again (and reads again after a failure), and Settings' row is fixed with a note.
+- **The cover** (`screens/app-lock.tsx`, `AppLockLayer` around everything in `src/app.tsx` but the system
+  bars) is `CoverLayer` (`screens/cover-layer.tsx`, Update Socio's too): the screens stay mounted, take
+  no touch or screen reader focus, Android's back is the cover's, and on iOS it is a `FullWindowOverlay`.
+  Update Socio's gate stays open under it, so the two overlays never stack. Going to the background with
+  the lock on shows the cover at once (`covered`, the mascot alone), so the app switcher's picture is the
+  cover; a short trip takes it away without asking. Not verified on a device: whether React draws it
+  before iOS takes the snapshot, and Android's alerts (their own windows) over it.
+- **Nothing speaks behind it.** Hiding the screens from VoiceOver doesn't stop an announcement a
+  screen behind the cover makes (announcements are global), so every one goes through
+  `ui/announce.ts` (`announce`, which `useAnnouncement` calls too): nothing else in `src/` calls
+  AccessibilityInfo's announcements (`tests/ui/announce.test.ts`). It drops them while the lock covers,
+  never keeping them for later, reading `appCover` (`src/shell/cover-state.ts`, a small store the
+  platform's lock keeps in step, so code outside the tree reads it too). An in-app notice's card waits
+  while covered (`screens/notice-banner.tsx`), so it shows, and is said, once unlocked
+  (`tests/shell/notice-banner-lock.test.ts`); its seen mark still goes as it becomes the one showing.
+  A chat behind the cover isn't on screen for push (`shownChat`, `push-taps.ts`): its notifications
+  show as the system's banner, their text as Show message text has the extension write it, the same as
+  when Socio isn't in front; the app plays no sound of its own, and haptics say nothing.
+- **The prompt** is expo-local-authentication (`src/platform/local-authentication.ts`, the module handed
+  in, `tests/platform/local-authentication.test.ts`): the passcode allowed (`disableDeviceFallback:
+  false`; Android's `DEVICE_CREDENTIAL`), weak biometrics (face unlock) in, the system's own Cancel and
+  Use Passcode; only its title is ours (`app.shell:app-lock.prompt`). It is androidx.biometric on
+  Android (nothing of Google Play services) and LocalAuthentication on iOS; its config plugin writes
+  `NSFaceIDUsageDescription` (`FACE_ID_PURPOSE`, `app.config.ts`) and Android's `USE_BIOMETRIC`
+  (`tests/native-config.test.ts`). A native module: a change needs a prebuild.
+- **Nothing to unlock with** (no biometrics and no passcode) while a workspace requires it: the cover
+  says the phone can't meet it (`unmet`, `unmetCopy`), with Check again and each requiring workspace's
+  Remove from this device (`askThenRemoveWorkspace`); a return to the foreground reads the phone again,
+  so setting a passcode opens it. The web says nothing about this case; this was the app's choice. The
+  person's own choice isn't kept to on such a phone.
+- Words are `app.shell:app-lock.*` and `app.settings:app-lock.*` (`tests/shell/app-lock-render.test.ts`
+  renders the cover and the row).
 
 ## Client version compatibility
 
@@ -2182,16 +2314,45 @@ Account sheet is a root stack route over them:
   and covers of the Space (`pagesNotSaved`) in `NotSavedNotice`: "Couldn’t delete “Roadmap”." with
   why, Retry, Copy (a new page's title and text only) and Discard; a delete that met new subpages asks
   again, naming them, and discards the refused one once confirmed. Maestro's `space-menus.yaml`.
-- **A Space's radar and memory** (`screens/space-sections.tsx`, view models
-  `src/shell/space-sections.ts`), read-only, are tabs under the library's heading like the web's
-  `space-tabs.tsx`: Pages, Memory, Radar (Settings stays on the web), switched in place; the
-  `SpaceMemory` and `SpaceRadar` routes (`/spaces/:spaceId/memory`, `/radar`) open the Space on theirs.
-  New page shows on Pages only. Each tab holds its section (`useSpaceSection`): "Loading…", "Open it once
-  you’re online" with no copy, "Updated …" over an older one. The radar is the web's three sections
-  (Recent changes, Open decisions & experiments, Potentially stale) without its session-only
-  dismissals, each row opening the page. The memory is who reads it, the proposals waiting (an
-  editor's "Waiting for approval", a reader's "Your proposals") and the entries in use, with who
-  proposed and approved each; no retired entries and no writes: "Open on the web" (`useOpenLink`).
+- **A Space's radar, memory and settings** (`screens/space-sections.tsx`, `screens/space-settings.tsx`,
+  view models `src/shell/space-sections.ts` and `src/shell/space-settings.ts`) are tabs under the
+  library's heading like the web's `space-tabs.tsx`: Pages, Memory, Radar, Settings, the platform's
+  segmented control, switched in place (Settings is a tab as on the web, not a ⋯ item: the bar already
+  holds Keep offline and New page); the `SpaceMemory`, `SpaceRadar` and `SpaceSettings` routes
+  (`/spaces/:spaceId/memory`, `/radar`, `/settings`) open the Space on theirs. New page shows on Pages
+  only. Each tab holds its section (`useSpaceSection`; Settings holds `people`, `tabSection`):
+  "Loading…", "Open it once you’re online" with no copy, "Updated …" over an older one; pull to refresh
+  reads the tab's section again. The radar is the web's three sections (Recent changes, Open decisions &
+  experiments, Potentially stale) without its session-only dismissals, each row opening the page. The
+  memory is who reads it, the proposals waiting (an editor's "Waiting for approval", a reader's "Your
+  proposals") and the entries in use, with who proposed and approved each; no retired entries. An
+  editor (the memory's `access`, the server's word, as the web reads it) has the web's Approve and
+  Reject under each proposal (`DecideButtons`), sent at once as the web's; the rest of its writes (Edit
+  and approve, add, change, retire, withdraw) open the web ("Open on the web", `useOpenLink`, its line
+  `memoryOnTheWeb`). Settings is the web's SpaceSettings: for an editor (the people's `access`: workspace
+  admins and the Space's editor rows, shared's `spaceAccessLevel` on the server) the Space's name with
+  Rename (a `TextPrompt`; the same name sends nothing, a refusal is said by the prompt), who sees it
+  read-only (the web's audience note) with "Change it on the web" (`/spaces/:id/settings`), the people
+  with their roles, each role a menu button (`ActionMenu`: Editor, Member checked as held, then Remove,
+  which asks first in a system alert, Cancel the default, in words for a private Space and for oneself:
+  `removeQuestion`; workspace admins keep editing every Space without a row, so for oneself as an admin
+  it says they keep it, and for someone else, whose workspace role the phone doesn't know, it says
+  "Unless they are a workspace admin"). The person's row is one element to VoiceOver and TalkBack, which
+  never reach the menu button inside it, so the row carries the menu's choices (the role held left out,
+  then Remove) as its accessibility actions (`ListRow`'s untappable row passes them too), and Add a person, a `TallSheet` with the role to give (Member first) over a search
+  of the workspace's people the server lists (`candidates`, matched as New room's picker, `fold`), a tap
+  adding one. A reader sees the people with their roles and who sees it, nothing to change. Deleting the
+  Space and who sees it stay on the web. Every change is the screen's `useSpaceAdmin`
+  (`screens/space-admin-flow.tsx`, over `src/sync/space-admin.ts`), online only, one at a time
+  (`busy`): offline nothing is asked or sent ("Needs a connection"); what came of it shows under the
+  memory's proposals, the name or the people (`spaceAdminNotice`) and a screen reader says it; refusals
+  by code with the web's `errors.spaces` and `errors.memory` words, else by status, else the web's
+  "Could not save." (`refusalWords`). A removal that leaves the person no view of the Space goes back
+  (or to the Spaces) only while the Space's page is mounted and the top of its own stack; a late answer
+  leaves them where they are, and the shell's pull shows "This Space isn't available" there. Words are
+  the web's `spaces.settings` and `spaces.memory` (bundled) and `app.spaces`' `settings.*`.
+  `tests/shell/space-settings.test.ts`, `tests/shell/space-settings-render.test.ts` and, with the real
+  `ListRow`, `tests/shell/space-person-row-render.test.ts`.
 - **A page** is the `Page` route at `/spaces/:spaceId/pages/:pageId`
   (`screens/page.tsx`, `page-blocks.tsx`; view models `src/shell/page-reader.ts`), pushed from its library,
   other pages' links and links from outside (`pageAction`), read-only: the cover (h-50, the image cache),
@@ -2911,6 +3072,7 @@ Chats) by the chat list's, Home's and Search's rows (`useOpenChat`, `chatAction`
 Settings is the `Settings` route at `/settings`, from More, the drawer, Home and Search
 (`moreItemAction` sends the settings module there; every other module keeps its placeholder):
 
+- **The app lock** is its own section under Feedback (App lock, above).
 - **The phone's own settings** are in the registry (migrations 5 and 9), loaded by launch before the first
   frame (`src/shell/device-settings.ts`, bound in `src/platform/device-settings.ts`). A screen asks
   `useAdvanced()` before it shows technical detail (Advanced mode changes what is shown, never what the

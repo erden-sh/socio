@@ -53,7 +53,7 @@ export default function BackendEditorRoute() {
         }
     }, [state]);
     if (backendId === 'new') {
-        return <BackendEditor />;
+        return <BackendEditor environmentWindow={state?.environmentContextWindow} />;
     }
     if (!state) {
         return <Skeleton className="m-6 h-64" />;
@@ -69,5 +69,5 @@ export default function BackendEditorRoute() {
         );
     }
     // Keyed, so going from one backend's page to another's starts fresh.
-    return <BackendEditor key={backend.id} backend={backend} />;
+    return <BackendEditor key={backend.id} backend={backend} environmentWindow={state.environmentContextWindow} />;
 }

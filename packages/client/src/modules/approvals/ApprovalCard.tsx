@@ -19,6 +19,7 @@ import { SocioAccessCardBody, useAllowLabel } from '../settings/SocioAccessCard'
 import { useReportApproval, type ApprovalRegistry } from './ApprovalBar';
 import { useCapabilityWords } from './capability-words';
 import { APPROVAL_CARD_NAMESPACES } from './card-namespaces';
+import { useApprovalText } from './request-words';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -231,7 +232,9 @@ function WordedApprovalCard({
     const decidedLine = useDecidedLine();
     const statusLabel = useStatusLabel();
     const capabilityWords = useCapabilityWords();
+    const requestText = useApprovalText();
     const { view, error, busy, decide, undo, reload } = useApproval(id, initial);
+    const said = view && requestText(view);
     const waitHint = useId();
     // A coding card's body loads its words on demand: no Allow before it
     // shows. The composer's bar never allows a coding request (decidedOnCard),
@@ -300,8 +303,8 @@ function WordedApprovalCard({
             )}
             {view && !view.card && (
                 <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1 text-sm">
-                    <p>{view.summary}.</p>
-                    {view.details.map((line, index) => (
+                    <p>{said?.summary}.</p>
+                    {said?.details.map((line, index) => (
                         <p key={index} className="whitespace-pre-wrap text-muted-foreground">
                             {line}
                         </p>

@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { SpaceRadar } from '@socio/shared/pages/page-radar';
-import type { SpaceMemoryState } from '@socio/shared/space-memory';
+import type { SpaceMemoryState, SpacePeopleView } from '@socio/shared/space-memory';
 
 import { NetworkError } from '../../src/net/errors';
 import { createPagesStore, type PagesStore } from '../../src/sync/page-store';
+import { removeFromSpace, setSpaceRole, type SpaceAdminContext } from '../../src/sync/space-admin';
 import {
     parseSpaceSectionKey,
     SPACE_SECTIONS_KIND,
@@ -46,6 +47,14 @@ const MEMORY: SpaceMemoryState = {
     retentionDays: 30,
 };
 
+const PEOPLE: SpacePeopleView = {
+    spaceId: 'everyday',
+    membersOnly: false,
+    people: [{ userId: 'u-ada', name: 'Ada', role: 'editor', addedBy: null, addedAt: 1 }],
+    access: 'editor',
+    candidates: [{ id: 'u-bob', name: 'Bob' }],
+};
+
 const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
@@ -53,14 +62,15 @@ async function setup() {
     const s = await syncSetup();
     open.push(s);
     const asked: string[] = [];
-    let answer: (path: string) => Response = (path) => json(path.endsWith('/radar') ? RADAR : MEMORY);
+    let answer: (path: string) => Response = (path) =>
+        json(path.endsWith('/radar') ? RADAR : path.endsWith('/people') ? PEOPLE : MEMORY);
     const stores: PagesStore[] = [];
     const makeStore = () => {
         const store = createPagesStore({
             scopeId: `test-${stores.length}`,
             db: s.db,
             fetch: async (input, init) => {
-                if (/^\/api\/spaces\/[^/]+\/(radar|memory)$/.test(input)) {
+                if (/^\/api\/spaces\/[^/]+\/(radar|memory|people)$/.test(input)) {
                     asked.push(input);
                     return answer(input);
                 }
@@ -131,6 +141,68 @@ describe('a Space’s radar and memory', () => {
         expect(again.state).toMatchObject({ failed: true, value: { section: 'radar', radar: RADAR } });
         expect(again.state.fetchedAt).not.toBeNull();
         releaseAgain();
+    });
+
+    it('reads the people for the Settings tab and keeps them with the other sections', async () => {
+        expect(parseSpaceSectionKey('everyday/people')).toEqual({ spaceId: 'everyday', section: 'people' });
+        const s = await setup();
+        const pages = s.makeStore();
+        const people = spaceSection(pages.sections, 'everyday', 'people');
+        const release = people.use();
+        await vi.waitFor(() => expect(people.state.value).toEqual({ section: 'people', people: PEOPLE }));
+        expect(s.asked).toEqual(['/api/spaces/everyday/people']);
+        release();
+        await pages.flush();
+        expect(await s.onDisk()).toEqual(['everyday/people']);
+    });
+
+    it('never brings a dropped Space’s people back from an editor’s late answer', async () => {
+        for (const change of ['role', 'remove'] as const) {
+            const s = await setup();
+            const pages = s.makeStore();
+            const people = spaceSection(pages.sections, 'everyday', 'people');
+            const release = people.use();
+            await vi.waitFor(() => expect(people.state.value).not.toBeNull());
+            release();
+            await pages.flush();
+            expect(await s.onDisk()).toEqual(['everyday/people']);
+            let answer = () => {};
+            const held = new Promise<void>((resolve) => {
+                answer = resolve;
+            });
+            const context: SpaceAdminContext = {
+                fetch: (async () => {
+                    await held;
+                    return json(PEOPLE);
+                }) as unknown as SpaceAdminContext['fetch'],
+                connected: true,
+                sections: pages.sections,
+                refreshShell: () => {},
+                generation: (id) => pages.spaceGeneration(id),
+            };
+            const going =
+                change === 'role'
+                    ? setSpaceRole(context, 'everyday', 'u-bob', 'member')
+                    : removeFromSpace(context, 'everyday', 'u-bob');
+            // The workspace stops listing the Space while the request is out.
+            await pages.dropSpace('everyday');
+            answer();
+            await going;
+            await pages.flush();
+            expect(await s.onDisk(), change).toEqual([]);
+            expect(spaceSection(pages.sections, 'everyday', 'people').state.value, change).toBeNull();
+        }
+    });
+
+    it('takes no people answer without its access', async () => {
+        const s = await setup();
+        s.answer(() => json({ ...PEOPLE, access: 'owner' }));
+        const pages = s.makeStore();
+        const people = spaceSection(pages.sections, 'everyday', 'people');
+        const release = people.use();
+        await vi.waitFor(() => expect(people.state.settled).toBe(true));
+        expect(people.state).toMatchObject({ value: null, failed: true });
+        release();
     });
 
     it('drops the copy when the server says the Space isn’t there (404)', async () => {

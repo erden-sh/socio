@@ -543,6 +543,60 @@ describe('what the scope wires together', () => {
         });
     });
 
+    it('tells the app lock policy of network answers only: a re-sign-in’s manifest outlives an older cached state', async () => {
+        const s = await setup();
+        s.server.change('state', (data) => {
+            data.settings = { ...data.settings, appPolicy: { appLock: false } };
+        });
+        const told: boolean[] = [];
+        const keep = async (required: boolean) => {
+            told.push(required);
+            await s.store.registry.setAppLockRequired(s.id, required);
+        };
+        const first = await s.open({ onAppLockPolicy: (required) => void keep(required) });
+        first.start();
+        await advance(COALESCE_MS);
+        await first.scheduler.idle();
+        expect(told).toEqual([false]);
+        await first.dispose();
+
+        // The same person signs in again, and the manifest now requires the lock; cache.db keeps
+        // the old /api/state, which said it didn't.
+        const row = await s.store.registry.get(s.id);
+        await s.store.registry.setManifest(s.id, {
+            serverWorkspaceId: row!.serverWorkspaceId ?? null,
+            leaseDays: row!.leaseDays ?? null,
+            wipeDays: row!.wipeDays ?? null,
+            appLock: true,
+        });
+        s.server.change('state', (data) => {
+            data.settings = { ...data.settings, appPolicy: { appLock: true } };
+        });
+        told.length = 0;
+        const scope = await s.open({ onAppLockPolicy: (required) => void keep(required) });
+        expect(scope.collections.shell.get(STATE_KEY)?.value).toMatchObject({
+            settings: { appPolicy: { appLock: false } },
+        });
+        await turns();
+        // Offline from here on: the cached row never speaks, so the manifest's policy holds.
+        expect(told).toEqual([]);
+        expect((await s.store.registry.appLockRequired()).map((workspace) => workspace.id)).toEqual([s.id]);
+
+        // The network's answer does, and a 304 vouching for it says it again.
+        scope.start();
+        await advance(COALESCE_MS);
+        await scope.scheduler.idle();
+        expect(told).toEqual([true]);
+        await advance(SHELL_POLL_MS);
+        await scope.scheduler.idle();
+        expect(told.length).toBeGreaterThan(1);
+        expect(new Set(told)).toEqual(new Set([true]));
+        expect(s.net.calls.some((call) => call.url.endsWith('/api/state') && call.ifNoneMatch !== undefined)).toBe(
+            true,
+        );
+        expect((await s.store.registry.appLockRequired()).map((workspace) => workspace.id)).toEqual([s.id]);
+    });
+
     it('says Reconnecting… while the server is away, keeps showing its rows, and stops once it answers', async () => {
         const s = await setup();
         const scope = await s.open();

@@ -61,6 +61,8 @@ export const approvalRequests = sqliteTable('approval_requests', {
     consumedAt: ms(),
     /** When its person opened its full details. */
     openedAt: ms(),
+    /** Migration 7: the summary and details as words (`@socio/shared/approval-words`), JSON; NULL when none. */
+    words: str(),
 });
 
 export const approvalAudit = sqliteTable('approval_audit', {
