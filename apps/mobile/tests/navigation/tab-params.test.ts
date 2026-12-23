@@ -30,8 +30,15 @@ import { navigationCore } from '../helpers/navigation-core';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const { BaseNavigationContainer, createNavigatorFactory, useNavigationBuilder, StackRouter, TabRouter } =
-    navigationCore;
+const {
+    BaseNavigationContainer,
+    createNavigatorFactory,
+    getActionFromState,
+    getStateFromPath,
+    useNavigationBuilder,
+    StackRouter,
+    TabRouter,
+} = navigationCore;
 
 type AnyAction = {
     readonly type: string;
@@ -130,7 +137,10 @@ const tabStack = (tab: string, kept: (focused: boolean) => AnyAction | null) => 
     );
 
 let renderer: ReactTestRenderer | null = null;
-type Container = { getRootState(): { routes: Route[]; index: number } };
+type Container = {
+    getRootState(): { key: string; routes: Route[]; index: number };
+    dispatch(action: AnyAction): void;
+};
 
 afterEach(() => {
     act(() => renderer?.unmount());
@@ -155,14 +165,29 @@ function mount(locale: string, kept: (focused: boolean) => AnyAction | null) {
                 h(
                     BaseNavigationContainer as never,
                     { ref },
-                    h(tabs.Navigator, { initialRouteName: 'Home', onBadge: (set: Badge) => (badge = set) }, ...screens),
+                    // The root stack's Tabs route, as root-stack.tsx has it, so a link's NAVIGATE Tabs lands as the app's does.
+                    h(
+                        stack.Navigator,
+                        { initialRouteName: 'Tabs' },
+                        h(stack.Screen, {
+                            name: 'Tabs',
+                            component: () =>
+                                h(
+                                    tabs.Navigator,
+                                    { initialRouteName: 'Home', onBadge: (set: Badge) => (badge = set) },
+                                    ...screens,
+                                ),
+                        }),
+                    ),
                 ),
             ),
         );
     });
     /** The pages of tab `tab`'s stack, its root first. */
     const stackOf = (tab: string) => {
-        const root = ref.current!.getRootState();
+        const root = ref.current!.getRootState().routes.find((item) => item.name === 'Tabs')!.state as {
+            routes: Route[];
+        };
         const route = root.routes.find((item) => item.name === tab)!;
         return ((route.state as { routes: Route[] } | undefined)?.routes ?? []).map((item) => ({
             name: item.name,
@@ -170,8 +195,26 @@ function mount(locale: string, kept: (focused: boolean) => AnyAction | null) {
         }));
     };
     const dispatch = (name: string, action: AnyAction) => act(() => pages.get(name)!.dispatch(action));
-    return { app, stackOf, dispatch, badge: (tab: string, count: number) => act(() => badge(tab, count)) };
+    /** A link from outside the app, as links.ts dispatches it: React Navigation's action for the path, at the root. */
+    const link = (path: string) => {
+        const state = getStateFromPath(path, LINKING as never)!;
+        const action = getActionFromState(state, LINKING as never) as AnyAction;
+        act(() => ref.current!.dispatch({ ...action, target: ref.current!.getRootState().key }));
+    };
+    return { app, stackOf, dispatch, link, badge: (tab: string, count: number) => act(() => badge(tab, count)) };
 }
+
+/** The links' config for these routes, as the app's (tabLinking: each tab's root first, then the page's path). */
+const LINKING = {
+    screens: {
+        Tabs: {
+            screens: {
+                Spaces: { initialRouteName: 'SpacesRoot', screens: { Space: 'spaces/:spaceId' } },
+                Chats: { initialRouteName: 'ChatsRoot', screens: { Chat: 'chats/:id' } },
+            },
+        },
+    },
+};
 
 const SPACE = 'space-a';
 const DATASET = { datasetId: 'ds-1', table: 'bookings', viewId: 'largest' };
@@ -228,6 +271,24 @@ describe('a tab’s stack after its route’s params change (socio-152)', () => 
         app.dispatch('Chat', chatAction('chat-other'));
         app.badge('Chats', 3);
         expect(app.stackOf('Chats').at(-1)).toEqual({ name: 'Chat', params: { id: 'chat-other' } });
+    });
+
+    it('keeps the pages over a Space a link opened through a language change and a badge change', () => {
+        const app = mount('en-US', () => null);
+        app.link('/spaces/space-a');
+        expect(app.stackOf('Spaces').map((page) => page.name)).toEqual(['SpacesRoot', 'Space']);
+        app.dispatch('Space', datasetAction(DATASET.datasetId, SPACE));
+        app.dispatch('Dataset', datasetViewAction({ ...DATASET, spaceId: SPACE }));
+        app.dispatch('DatasetView', datasetNewRowAction(DATASET));
+        act(() => app.app.setLanguage('en-XA'));
+        app.badge('Spaces', 1);
+        expect(app.stackOf('Spaces').map((page) => page.name)).toEqual([
+            'SpacesRoot',
+            'Space',
+            'Dataset',
+            'DatasetView',
+            'DatasetNewRow',
+        ]);
     });
 
     it('still opens a restored Space when the words change before the Spaces tab has mounted', () => {

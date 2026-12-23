@@ -132,6 +132,13 @@ export const TAB_WORDS_PARAM = 'words';
  * stack again whenever the route's params become a new object it hasn't consumed, so a later
  * SET_PARAMS on the route (the words, a badge) pushed the restored page again over whatever the tab
  * showed (socio-152). Once the tab's stack has mounted it has taken them, and they go.
+ *
+ * Why a new object reopens the page (React Navigation 7, @react-navigation/core 7.25.0,
+ * `useNavigationBuilder`): a nested navigator remembers the params it consumed in a WeakMap keyed by
+ * the params object (`ConsumedParamsContext`), and any params object it hasn't seen whose `screen`
+ * is a string (or whose `state` is a navigation state) is applied again as a NAVIGATE (or RESET). A
+ * SET_PARAMS always merges into a new object. Check this again on an upgrade:
+ * tests/navigation/tab-params.test.ts runs the real core and fails if a tab's own SET_PARAMS reopens a page.
  */
 const NESTED_PARAMS = {
     screen: undefined,
