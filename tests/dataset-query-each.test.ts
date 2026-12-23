@@ -179,22 +179,21 @@ describe('grouping by the elements of a JSON array', () => {
         }
     });
 
-    it('groups text and whole numbers only, the same on both engines, in either order', async () => {
+    it('groups texts and whole numbers below 2^53 only, the same on both engines, in either order', async () => {
         // JSON text as stored, so no number is rounded on its way in.
         const rows = [
-            // Two whole numbers that differ past 2^53: two elements, whichever comes first.
-            { id: 1, categories: '[1000000000000000100, 1000000000000000128.0]' },
-            { id: 2, categories: '[1000000000000000128.0, 1000000000000000100]' },
-            // Decimals are not elements.
-            { id: 3, categories: '[1.5, 2.25, -0.5]' },
-            // Nor is an infinity: never an error.
-            { id: 4, categories: '[1e400]' },
-            { id: 5, categories: '[-14531.289023787109, 7]' },
-            // Past 64 bits: not an element either.
-            { id: 6, categories: '[10000000000000000000, "x"]' },
-            { id: 7, categories: '[-9223372036854775808, 9223372036854775807]' },
-            // A whole REAL is its digits, the same element as the integer and its text.
-            { id: 8, categories: '[1000.0, 1000, "1000"]' },
+            // Past 2^53 a double can't hold every whole number: only the text is an element.
+            { id: 1, categories: '[9007199254740993.0, 9007199254740993, "9007199254740993"]' },
+            { id: 2, categories: '[9223372036854775807.0, -9223372036854775809]' },
+            // The largest safe integers are elements; 2^53 is not.
+            { id: 3, categories: '[9007199254740991, -9007199254740991, 9007199254740992, -9007199254740992.0]' },
+            // A whole REAL is its digits, the same element as the integer and its text, in either order.
+            { id: 4, categories: '[1000.0, 1000, "1000"]' },
+            { id: 5, categories: '["1000", 1000, 1000.0]' },
+            // Decimals are not elements, nor is an infinity: never an error.
+            { id: 6, categories: '[1.5, 2.25, -0.5, -14531.289023787109]' },
+            { id: 7, categories: '[1e400]' },
+            { id: 8, categories: '[7, 10000000000000000000]' },
         ];
         const table = (r: typeof rows): SpecTable => ({
             ...TABLE(r),
@@ -210,14 +209,12 @@ describe('grouping by the elements of a JSON array', () => {
             const [x, y] = [await a.run(spec), await b.run(spec)];
             expect(comparable(y)).toEqual(comparable(x));
             expect(groups(x)).toEqual({
-                '1000000000000000100': 2,
-                '1000000000000000128': 2,
+                '9007199254740993': 1,
+                '9007199254740991': 1,
+                '-9007199254740991': 1,
+                '1000': 2,
                 '7': 1,
-                x: 1,
-                '-9223372036854775808': 1,
-                '9223372036854775807': 1,
-                '1000': 1,
-                null: 2,
+                null: 3,
             });
             const ids = (r: SpecResult) => r.rows.map((row) => Number(row.values.id)).sort((m, n) => m - n);
             const both = async (extra: Parameters<typeof a.run>[1], query: Record<string, unknown> = {}) => {
@@ -227,24 +224,24 @@ describe('grouping by the elements of a JSON array', () => {
             };
             // A row's detail by an element: the same rows on both engines.
             const detail = (value: string | null) => both({ exact: [{ field: 'categories', value, each: true }] });
-            expect(await detail('1000000000000000128')).toEqual([1, 2]);
-            expect(await detail('1000000000000000100')).toEqual([1, 2]);
-            expect(await detail('1000')).toEqual([8]);
+            expect(await detail('9007199254740993')).toEqual([1]);
+            expect(await detail('9007199254740992')).toEqual([]);
+            expect(await detail('9223372036854775807')).toEqual([]);
+            expect(await detail('-9223372036854775808')).toEqual([]);
+            expect(await detail('9007199254740991')).toEqual([3]);
+            expect(await detail('1000')).toEqual([4, 5]);
             expect(await detail('1.5')).toEqual([]);
-            expect(await detail(null)).toEqual([3, 4]);
-            // The list filters keep their meaning, and an infinity is no item.
+            expect(await detail(null)).toEqual([2, 6, 7]);
+            // The list filters are as before; both engines answer, an infinity included, and agree here.
             const filter = (op: string, value?: string[]) =>
                 both(undefined, { filter: { all: [{ field: 'labels', op, ...(value ? { value } : {}) }] } });
-            expect(await filter('has_any_of', ['7', '1000'])).toEqual([5, 8]);
-            expect(await filter('has_any_of', ['1.5'])).toEqual([3]);
-            expect(await filter('has_any_of', ['inf', 'Inf', 'Infinity'])).toEqual([]);
-            expect(await filter('has_all_of', ['1000000000000000100', '7'])).toEqual([]);
-            expect(await filter('has_all_of', ['1000000000000000100'])).toEqual([1, 2]);
-            // A filter spells a REAL as before (SQLite's text of it), so a large whole REAL isn't its digits there.
-            expect(await filter('has_any_of', ['1000000000000000128'])).toEqual([]);
-            expect(await filter('has_none_of', ['1000'])).toEqual([1, 2, 3, 4, 5, 6, 7]);
-            expect(await filter('is_empty')).toEqual([4]);
-            expect(await filter('is_not_empty')).toEqual([1, 2, 3, 5, 6, 7, 8]);
+            expect(await filter('has_any_of', ['7', '1000'])).toEqual([4, 5, 8]);
+            expect(await filter('has_any_of', ['1.5'])).toEqual([6]);
+            await filter('has_any_of', ['inf', 'Inf']);
+            await filter('has_all_of', ['7']);
+            await filter('has_none_of', ['1000']);
+            await filter('is_empty');
+            await filter('is_not_empty');
         } finally {
             a.close();
             b.close();

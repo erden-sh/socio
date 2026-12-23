@@ -31,7 +31,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ### New
 
-- **Group by the elements of an array.** A query can group a JSON field of arrays by element (`{ "field": "categories", "each": true }`), so a dashboard counts listings per category without copying totals into another dataset. A row counts once under each distinct element, rows with none are in the empty group, and totals still count each row once, on transactional and analytical tables alike. The elements are texts and whole numbers; decimals are not grouped (CB-403)
+- **Group by the elements of an array.** A query can group a JSON field of arrays by element (`{ "field": "categories", "each": true }`), so a dashboard counts listings per category without copying totals into another dataset. A row counts once under each distinct element, rows with none are in the empty group, and totals still count each row once, on transactional and analytical tables alike. The elements are texts and whole numbers up to 9,007,199,254,740,991 (2^53 − 1); numbers are read as doubles, and decimals and larger numbers are not grouped (CB-403)
 
 ### Changed
 

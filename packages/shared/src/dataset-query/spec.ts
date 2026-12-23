@@ -200,10 +200,11 @@ export const queryGroup = z.union([
             /**
              * A JSON field of arrays, by element (an aggregate's only): each
              * row counts once under each distinct element it holds, a text or
-             * a whole number in 64-bit range (as digits), so the groups' counts
-             * may add up to more than the rows. Decimals and other values are
-             * no element; a row with none (null, `[]`, or a value that isn't
-             * an array of scalars) is in the empty group.
+             * a whole number below 2^53 in magnitude (read as a double, as
+             * digits), so the groups' counts may add up to more than the rows.
+             * Decimals and other values are no element; a row with none (null,
+             * `[]`, or a value that isn't an array of scalars) is in the empty
+             * group.
              */
             each: z.literal(true).optional(),
         })

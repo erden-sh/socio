@@ -86,18 +86,16 @@ export const ITEM_TYPES = `type IN ('text', 'integer', 'real')`;
 
 /**
  * An array element's text for a grouping by element (`each`): text as is,
- * and a whole number in INTEGER's range as its digits (`1000.0` is `1000`).
- * Any other number (a fraction, past INTEGER, an infinity) is no element
- * (null), so both engines read the same elements exactly. Only text and
- * number elements (`ITEM_TYPES`) are read: `true` is no element.
+ * and a whole number below 2^53 in magnitude as its digits (`1000.0` is
+ * `1000`), where every whole double is exact and both engines print the
+ * same digits. Any other number (a fraction, 2^53 or more, an infinity)
+ * is no element (null). Only text and number elements (`ITEM_TYPES`) are
+ * read: `true` is no element.
  */
 export const elementText = (v: string) =>
-    `(CASE typeof(${v}) WHEN 'text' THEN ${v} WHEN 'integer' THEN CAST(${v} AS TEXT) WHEN 'real' THEN CASE WHEN ${v} >= -9223372036854775808.0 AND ${v} < 9223372036854775808.0 AND ${v} = CAST(${v} AS INTEGER) THEN CAST(CAST(${v} AS INTEGER) AS TEXT) END END)`;
-/** A list item counts unless it is an infinity (`1e400`), which has no spelling DuckDB shares. */
-const FINITE = `NOT (typeof(value) = 'real' AND abs(value) > 1.7976931348623157e308)`;
+    `(CASE typeof(${v}) WHEN 'text' THEN ${v} WHEN 'integer' THEN CASE WHEN ${v} > -9007199254740992 AND ${v} < 9007199254740992 THEN CAST(${v} AS TEXT) END WHEN 'real' THEN CASE WHEN ${v} > -9007199254740992.0 AND ${v} < 9007199254740992.0 AND ${v} = CAST(${v} AS INTEGER) THEN CAST(CAST(${v} AS INTEGER) AS TEXT) END END)`;
 /** A list cell with no items. */
-export const noItems = (c: string) =>
-    `NOT EXISTS (SELECT 1 FROM json_each(${itemsOf(c)}) WHERE ${ITEM_TYPES} AND ${FINITE})`;
+export const noItems = (c: string) => `NOT EXISTS (SELECT 1 FROM json_each(${itemsOf(c)}) WHERE ${ITEM_TYPES})`;
 
 /**
  * Whether a cell is a JSON array of scalars, the only value a grouping by
@@ -161,7 +159,7 @@ export const SQLITE: Dialect = {
     endsWith: (low, p) => `length(${low}) >= length(${p}) AND substr(${low}, -length(${p})) = ${p}`,
     noItems: (c) => noItems(c),
     hasItems(op, c, _type, wanted) {
-        const matching = `FROM json_each(${itemsOf(c)}) WHERE ${ITEM_TYPES} AND ${FINITE} AND (${textOf('value')}) IN (${wanted.join(', ')})`;
+        const matching = `FROM json_each(${itemsOf(c)}) WHERE ${ITEM_TYPES} AND (${textOf('value')}) IN (${wanted.join(', ')})`;
         switch (op) {
             case 'has_any_of':
                 return `EXISTS (SELECT 1 ${matching})`;

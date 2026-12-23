@@ -113,33 +113,30 @@ export const isJsonArray = (t: string) => `CASE WHEN json_valid(${t}) THEN json_
 /**
  * `cellItems` as a VARCHAR list: a JSON array's text and number items, or
  * one item for any other non-empty value, each as SQLite's `textOf` spells it.
- * An integer past BIGINT is a REAL to SQLite, so it is spelled as one; an
- * infinity (`1e400`) is no item, on both engines.
  */
 function items(c: string, type: string) {
     const t = asText(c, type);
     // Any other text (a JSON string or object too) is one item, its text, as SQLite reads it.
     const one = `json_array(${TEXTUAL.has(type) ? t : c})`;
     const json = `CASE WHEN ${c} IS NULL OR ${t} = '' THEN '[]' WHEN ${isJsonArray(t)} THEN ${t} ELSE CAST(${one} AS VARCHAR) END`;
-    const kept = `list_filter(CAST(json_extract(${json}, '$[*]') AS JSON[]), lambda x: CASE WHEN json_type(x) = 'DOUBLE' THEN isfinite(CAST(x AS DOUBLE)) ELSE json_type(x) IN ('VARCHAR', 'BIGINT', 'UBIGINT') END)`;
-    // DuckDB reads a non-negative integer as UBIGINT.
-    const integer = `json_type(x) = 'BIGINT' OR (json_type(x) = 'UBIGINT' AND CAST(x AS UBIGINT) <= 9223372036854775807)`;
-    return `list_transform(${kept}, lambda x: CASE WHEN json_type(x) = 'VARCHAR' THEN json_extract_string(x, '$') WHEN ${integer} THEN CAST(x AS VARCHAR) ELSE ${realText('CAST(x AS DOUBLE)')} END)`;
+    const kept = `list_filter(CAST(json_extract(${json}, '$[*]') AS JSON[]), lambda x: json_type(x) IN ('VARCHAR', 'BIGINT', 'UBIGINT', 'DOUBLE'))`;
+    return `list_transform(${kept}, lambda x: CASE json_type(x) WHEN 'VARCHAR' THEN json_extract_string(x, '$') WHEN 'DOUBLE' THEN ${realText('CAST(x AS DOUBLE)')} ELSE CAST(x AS VARCHAR) END)`;
 }
 
 /**
  * A grouping by element's (`each`) list, the twin of SQLite's
- * `elementText`: the distinct texts and whole numbers in BIGINT's range
- * (as digits, `1000.0` as `1000`) of a JSON array that holds no object or
- * array, else none. Any other number (a fraction, past BIGINT, an
- * infinity) is no element.
+ * `elementText`: the distinct texts, and the whole numbers below 2^53 in
+ * magnitude as digits (`1000.0` is `1000`), of a JSON array that holds no
+ * object or array, else none. A number is read as a double; any other
+ * (a fraction, 2^53 or more, an infinity) is no element.
  */
 function elements(c: string, type: string) {
     const t = asText(c, type);
     const list = `CAST(json_extract(${t}, '$[*]') AS JSON[])`;
     const nested = `len(list_filter(${list}, lambda x: json_type(x) IN ('OBJECT', 'ARRAY'))) = 0`;
-    const whole = `isfinite(CAST(x AS DOUBLE)) AND CAST(x AS DOUBLE) = trunc(CAST(x AS DOUBLE)) AND CAST(x AS DOUBLE) >= -9223372036854775808.0 AND CAST(x AS DOUBLE) < 9223372036854775808.0`;
-    const text = `CASE WHEN json_type(x) = 'VARCHAR' THEN json_extract_string(x, '$') WHEN json_type(x) = 'BIGINT' OR (json_type(x) = 'UBIGINT' AND CAST(x AS UBIGINT) <= 9223372036854775807) THEN CAST(x AS VARCHAR) WHEN json_type(x) = 'DOUBLE' THEN CASE WHEN ${whole} THEN CAST(CAST(CAST(x AS DOUBLE) AS BIGINT) AS VARCHAR) END END`;
+    const d = 'CAST(x AS DOUBLE)';
+    const whole = `isfinite(${d}) AND ${d} > -9007199254740992.0 AND ${d} < 9007199254740992.0 AND ${d} = trunc(${d})`;
+    const text = `CASE WHEN json_type(x) = 'VARCHAR' THEN json_extract_string(x, '$') WHEN json_type(x) IN ('BIGINT', 'UBIGINT', 'DOUBLE') THEN CASE WHEN ${whole} THEN CAST(CAST(${d} AS BIGINT) AS VARCHAR) END END`;
     const all = `list_filter(list_transform(${list}, lambda x: ${text}), lambda x: x IS NOT NULL)`;
     return `list_distinct(CASE WHEN ${c} IS NOT NULL AND (CASE WHEN ${isJsonArray(t)} THEN ${nested} ELSE false END) THEN ${all} ELSE CAST([] AS VARCHAR[]) END)`;
 }
