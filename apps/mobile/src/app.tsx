@@ -11,6 +11,7 @@ import { activeScope } from './platform/active-scope';
 import { launchStatus, startLaunch } from './platform/device-store';
 import { setTapOpener } from './platform/push-taps';
 import { signOutStatus } from './platform/sign-out';
+import { AppLockLayer } from './screens/app-lock';
 import { BuildNoticeLayer } from './screens/build-notice';
 import { ClientUpdateGate } from './screens/client-update';
 import { I18nRoot } from './screens/i18n-root';
@@ -54,6 +55,10 @@ import '../global.css';
 // Over everything, once after an install, the build notice says whether the
 // build changed and which way (screens/build-notice.tsx).
 //
+// The app lock's cover (screens/app-lock.tsx) holds all of that: while the
+// lock is up (a cold start or a return after a minute, with a workspace that
+// requires it or the person's choice) nothing under it shows or takes a touch.
+//
 // gesture-handler's root view holds everything, for the workspace drawer
 // (navigation/shell-drawer.tsx).
 //
@@ -91,29 +96,31 @@ export function App() {
                 {/* The keyboard's movement, for the chat's list and composer. */}
                 <KeyboardProvider>
                     <SafeAreaProvider>
-                        {launch.kind !== 'open' ? (
-                            <LaunchFailed />
-                        ) : signingOut.kind !== 'idle' ? (
-                            <SigningOut status={signingOut} />
-                        ) : (
-                            <ActiveWorkspace
-                                source={activeScope}
-                                failed={(workspaceId) => <WorkspaceFailed workspaceId={workspaceId} />}
-                            >
-                                <WorkspaceSummary />
-                                <WorkspaceLanguage />
-                                {/* Update Socio in place of the workspace while its server needs a newer app (CB-553). */}
-                                <ClientUpdateGate>
-                                    <PresenceLayer open={openAppPath}>
-                                        <RootNavigation theme={THEMES[scheme]} />
-                                    </PresenceLayer>
-                                </ClientUpdateGate>
-                            </ActiveWorkspace>
-                        )}
-                        {/* A notification tap's "Switched to Acme". */}
-                        <TapNoticeLayer />
-                        {/* "Updated to build N" once after an install, over every screen (src/shell/build-info.ts). */}
-                        <BuildNoticeLayer />
+                        <AppLockLayer launched={launch.kind === 'open'}>
+                            {launch.kind !== 'open' ? (
+                                <LaunchFailed />
+                            ) : signingOut.kind !== 'idle' ? (
+                                <SigningOut status={signingOut} />
+                            ) : (
+                                <ActiveWorkspace
+                                    source={activeScope}
+                                    failed={(workspaceId) => <WorkspaceFailed workspaceId={workspaceId} />}
+                                >
+                                    <WorkspaceSummary />
+                                    <WorkspaceLanguage />
+                                    {/* Update Socio in place of the workspace while its server needs a newer app (CB-553). */}
+                                    <ClientUpdateGate>
+                                        <PresenceLayer open={openAppPath}>
+                                            <RootNavigation theme={THEMES[scheme]} />
+                                        </PresenceLayer>
+                                    </ClientUpdateGate>
+                                </ActiveWorkspace>
+                            )}
+                            {/* A notification tap's "Switched to Acme". */}
+                            <TapNoticeLayer />
+                            {/* "Updated to build N" once after an install, over every screen (src/shell/build-info.ts). */}
+                            <BuildNoticeLayer />
+                        </AppLockLayer>
                         <SystemBars />
                     </SafeAreaProvider>
                 </KeyboardProvider>

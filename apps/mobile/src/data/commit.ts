@@ -181,6 +181,8 @@ export async function commitSignIn(
                               serverWorkspaceId: own.serverWorkspaceId ?? null,
                               leaseDays: own.leaseDays ?? null,
                               wipeDays: own.wipeDays ?? null,
+                              // Exactly as it was, unknown included: the attempt's manifest may change it.
+                              appLock: own.appLock == null ? null : own.appLock !== 0,
                           },
                 session: own === undefined ? null : await store.registry.session(own.id),
             };

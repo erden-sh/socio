@@ -1,6 +1,6 @@
 import { type StaticScreenProps, useNavigation } from '@react-navigation/native';
 import { useState, useSyncExternalStore } from 'react';
-import { AccessibilityInfo, ScrollView, View } from 'react-native';
+import { ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useSay } from '../i18n/use-t';
@@ -22,6 +22,7 @@ import {
     SHOWS_INVITE,
 } from '../shell/room-invites';
 import { Button, AppSymbol, Text, ToneTile } from '../ui';
+import { announce } from '../ui/announce';
 
 import { ListRow } from './shell-parts';
 
@@ -61,7 +62,7 @@ function RoomInvite({ roomId }: { roomId: string }) {
     const say = (words: Words | null) => {
         setNotice(words);
         if (words !== null) {
-            AccessibilityInfo.announceForAccessibility(line(words));
+            announce(line(words));
         }
     };
     if (invite === undefined) {
@@ -87,7 +88,7 @@ function RoomInvite({ roomId }: { roomId: string }) {
             .accept(roomId, detail.disclosureVersion)
             .then((outcome) => {
                 if (outcome.kind === 'done') {
-                    AccessibilityInfo.announceForAccessibility(line(joinedLine(detail.title)));
+                    announce(line(joinedLine(detail.title)));
                     navigation.goBack();
                     navigation.dispatch(chatAction(roomId));
                     void askForNotifications('invite');
@@ -104,7 +105,7 @@ function RoomInvite({ roomId }: { roomId: string }) {
             .decline(roomId)
             .then((outcome) => {
                 if (outcome.kind === 'done') {
-                    AccessibilityInfo.announceForAccessibility(line(declinedLine(detail.title)));
+                    announce(line(declinedLine(detail.title)));
                     navigation.goBack();
                     return;
                 }

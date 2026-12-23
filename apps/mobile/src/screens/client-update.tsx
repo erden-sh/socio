@@ -3,6 +3,7 @@ import { type ReactNode, useState } from 'react';
 import { Linking, Platform } from 'react-native';
 
 import { useClientCompat, useHasWorkspaceScope, useWorkspaceScope } from '../live';
+import { useAppLockState } from '../platform/app-lock';
 import { UPDATE_CHECK_LABEL, UPDATE_OPEN_LABEL, updateGateCopy } from '../shell/client-update';
 import { workspaceTitle } from '../shell/session';
 import { Banner, Button, Screen, Text, ToneTile } from '../ui';
@@ -31,8 +32,10 @@ export function ClientUpdateGate({ children }: { children: ReactNode }) {
 }
 
 function Gate({ children }: { children: ReactNode }) {
+    // Under the app lock's cover it stays open: on iOS both are full-window overlays, and the lock's must win.
+    const locked = useAppLockState().kind !== 'open';
     return (
-        <UpdateGateLayer closed={useClientCompat().required} gate={<UpdateRequired />}>
+        <UpdateGateLayer closed={useClientCompat().required && !locked} gate={<UpdateRequired />}>
             {children}
         </UpdateGateLayer>
     );

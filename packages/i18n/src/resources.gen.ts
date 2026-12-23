@@ -1839,6 +1839,25 @@ export interface EnglishResources {
             haptics: 'Haptics';
             'haptics-note': 'A light tap when you send, stop or finish something.';
         };
+        'app-lock': {
+            title: 'App lock';
+            row: {
+                'face-id': 'Lock $t(common:product) with Face ID';
+                'touch-id': 'Lock $t(common:product) with Touch ID';
+                fingerprint: 'Lock $t(common:product) with your fingerprint';
+                face: 'Lock $t(common:product) with face unlock';
+                biometrics: 'Lock $t(common:product) with your fingerprint or face';
+                passcode: 'Lock $t(common:product) with your passcode';
+                'screen-lock': 'Lock $t(common:product) with your screen lock';
+                unknown: 'Lock $t(common:product)';
+            };
+            note: '$t(common:product) asks when it opens, and when you come back after more than a minute away.';
+            required_one: 'Required by {{names, list}}, so it can’t be turned off here.';
+            required_other: 'Required by {{names, list}}, so it can’t be turned off here.';
+            'unavailable-ios': 'Set up Face ID, Touch ID or a passcode on this iPhone to use the app lock.';
+            'unavailable-android': 'Set a screen lock on this phone to use the app lock.';
+            unreadable: 'This phone’s Face ID, fingerprint and passcode settings couldn’t be read. $t(common:product) tries again when you come back to it.';
+        };
         account: {
             title: 'Account';
             note: 'Your name as your workspace shows it. Change it in your profile on the web.';
@@ -2097,6 +2116,20 @@ export interface EnglishResources {
             title: 'Sign in to see {{name}}';
             ended: 'You were signed out. Everything on this phone is kept until you sign in again.';
             'erase-by': 'Sign in by {{date, datetime(month: long; day: numeric; year: numeric)}} or this phone’s copy is erased.';
+        };
+        'app-lock': {
+            prompt: 'Unlock $t(common:product)';
+            title: '$t(common:product) is locked';
+            unlock: 'Unlock';
+            failed: 'Still locked. Tap Unlock to try again.';
+            unmet: {
+                title: 'This phone can’t lock $t(common:product)';
+                'body-ios_one': '{{names, list}} requires the app lock, and this iPhone has no passcode. Set a passcode in Settings, then tap Check again, or remove the workspace from this phone.';
+                'body-ios_other': '{{names, list}} require the app lock, and this iPhone has no passcode. Set a passcode in Settings, then tap Check again, or remove those workspaces from this phone.';
+                'body-android_one': '{{names, list}} requires the app lock, and this phone has no screen lock. Set a screen lock in Settings, then tap Check again, or remove the workspace from this phone.';
+                'body-android_other': '{{names, list}} require the app lock, and this phone has no screen lock. Set a screen lock in Settings, then tap Check again, or remove those workspaces from this phone.';
+                check: 'Check again';
+            };
         };
     };
     'app.socio': {
@@ -4149,11 +4182,42 @@ export interface EnglishResources {
         list: {
             subtitle: 'Tiles, charts, tables and checks over your datasets.';
             new: 'New dashboard';
-            empty: 'No dashboards yet.';
             personal: 'Personal';
             draft: 'Draft';
             updated: 'Updated <time></time>';
             error: 'Couldn’t load your dashboards.';
+            published: 'Published';
+            search: 'Search dashboards';
+            'where-label': 'Where';
+            'where-all': 'Everywhere';
+            'status-label': 'Status';
+            'status-all': 'Any status';
+            'status-draft': 'Drafts';
+            'status-published': 'Published';
+            'sort-label': 'Sort';
+            'sort-recent': 'Recently updated';
+            'sort-name': 'Name A–Z';
+            'view-label': 'Show as';
+            'view-grid': 'Grid';
+            'view-list': 'List';
+            recent: 'Recently viewed';
+            all: 'All dashboards';
+            count_one: '{{count, number}} dashboard';
+            count_other: '{{count, number}} dashboards';
+            datasets: 'Reads {{names}}';
+            'datasets-more_one': 'Reads {{names}} and {{count, number}} more';
+            'datasets-more_other': 'Reads {{names}} and {{count, number}} more';
+            'by-socio': 'Made by {{name}}';
+            'by-a-socio': 'Made by a socio';
+            'by-agent': 'Made by an agent';
+            'empty-title': 'No dashboards yet';
+            'empty-line': 'A dashboard puts tiles, charts and tables over your datasets on one page, kept for you or shared with a Space.';
+            'empty-ask': 'Ask a socio';
+            'empty-new': 'New dashboard';
+            'empty-help': 'How dashboards work';
+            'no-match-title': 'No dashboards match';
+            'no-match-line': 'Try other words, or look everywhere and at any status.';
+            'no-match-clear': 'Clear search and filters';
         };
         page: {
             refresh: 'Refresh';

@@ -15,6 +15,8 @@ import { chatsQuery, shellQuery, shellRows, sociosQuery } from '../shell/queries
 // the state row, which holds the name and says whether rooms are on. The
 // row's settings also say the branding in force: its logo is taken again as
 // the scope opens and whenever it changes (CB-574, platform/workspace-logo.ts).
+// Not the app lock's policy: the cached row may be older than the manifest a
+// sign-in kept, so only network answers carry it (the scope's onAppLockPolicy).
 
 export function WorkspaceSummary() {
     return useHasWorkspaceScope() ? <Summary /> : null;

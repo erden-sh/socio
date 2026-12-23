@@ -10,7 +10,13 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { LINK_HOST, LINK_STAGING_HOST, VARIANT_LINK_PATHS } from '@socio/shared/device-sign-in';
 
-import { BLOCKED_PERMISSIONS, CAMERA_PURPOSE, NOTIFICATION_COLOR, NOTIFICATION_ICON } from '../app.config';
+import {
+    BLOCKED_PERMISSIONS,
+    CAMERA_PURPOSE,
+    FACE_ID_PURPOSE,
+    NOTIFICATION_COLOR,
+    NOTIFICATION_ICON,
+} from '../app.config';
 import { apsEnvironment } from '../aps-environment';
 import packageJson from '../package.json';
 import * as appLinks from '../plugins/app-links';
@@ -1095,6 +1101,23 @@ describe('the introspected Expo config', () => {
             const held = permissions.filter((at) => at?.['tools:node'] !== 'remove').map((at) => at?.['android:name']);
             expect(held.filter((name) => /RECORD_AUDIO|READ_MEDIA_|EXTERNAL_STORAGE/.test(name ?? ''))).toEqual([]);
             expect(held).toContain('android.permission.CAMERA');
+        },
+    );
+
+    it.each(variants)(
+        '%s: the app lock: Face ID’s purpose string on iOS, and the biometric permission on Android',
+        (variant) => {
+            const config = of(variant);
+            expect(FACE_ID_PURPOSE).toMatch(/Face ID to unlock the app/);
+            const plugin = config.plugins.find(
+                (entry) => Array.isArray(entry) && entry[0] === 'expo-local-authentication',
+            );
+            expect(plugin?.[1]).toEqual({ faceIDPermission: FACE_ID_PURPOSE });
+            const { android, ios } = config._internal.modResults;
+            expect(ios.infoPlist.NSFaceIDUsageDescription).toBe(FACE_ID_PURPOSE);
+            const permissions = attrs(android.manifest.manifest['uses-permission'] ?? []);
+            const held = permissions.filter((at) => at?.['tools:node'] !== 'remove').map((at) => at?.['android:name']);
+            expect(held).toContain('android.permission.USE_BIOMETRIC');
         },
     );
 
