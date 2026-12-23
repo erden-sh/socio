@@ -28,6 +28,7 @@ import {
     stampRetryDelayMs,
     stampWaitOf,
 } from '../../src/sync/view-stamps';
+import { en } from '../helpers/words';
 
 // A view read while the server builds the dataset's row stamps after an upgrade (503
 // `dataspace.stamps_preparing` with its progress, `dataspace.stamps_not_ready` at the setup's
@@ -456,7 +457,7 @@ describe('each read’s stamp line is its own', () => {
         const { hand, server, made } = await opened([refusal(VIEW_STAMP_CODES.noSpace, PARAMS)]);
         await made.open();
         expect(made.state()).toMatchObject({ from: 'stored', error: { kind: 'no-space' } });
-        expect(storedLine(made.state(), 'UTC')).toMatch(/^Showing this view as of /);
+        expect(en(storedLine(made.state(), 'UTC'))).toMatch(/^Showing this view as of /);
         return { hand, server, made };
     }
 
@@ -466,7 +467,7 @@ describe('each read’s stamp line is its own', () => {
         expect(made.state()).toMatchObject({ more: 'idle', from: 'stored', error: { kind: 'no-space' } });
         expect(made.state().page?.rows).toHaveLength(FIRST.rows.length + LATER.rows.length);
         expect(stampWaitOf(shown(made))).toEqual({ state: 'no-space', percent: 30 });
-        expect(storedLine(made.state(), 'UTC')).toMatch(/^Showing this view as of /);
+        expect(en(storedLine(made.state(), 'UTC'))).toMatch(/^Showing this view as of /);
         expect(hand.waits).toEqual([]);
     });
 
@@ -475,7 +476,7 @@ describe('each read’s stamp line is its own', () => {
         await made.column('opt_a');
         expect(made.state()).toMatchObject({ columnRead: null, column: { key: 'opt_a' }, error: { kind: 'no-space' } });
         expect(stampWaitOf(shown(made))).toEqual({ state: 'no-space', percent: 30 });
-        expect(storedLine(made.state(), 'UTC')).toMatch(/^Showing this view as of /);
+        expect(en(storedLine(made.state(), 'UTC'))).toMatch(/^Showing this view as of /);
     });
 
     it('says the first page’s refusal over a later page’s, then the later page’s once the view reads', async () => {

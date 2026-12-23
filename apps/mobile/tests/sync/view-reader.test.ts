@@ -27,6 +27,7 @@ import {
     withTotal,
 } from '../../src/sync/view-reader';
 import { createViewTags, type TableRef, type ViewSource, ViewSourceError, viewUrls } from '../../src/sync/view-source';
+import { en } from '../helpers/words';
 
 import { syncSetup } from './helpers';
 
@@ -403,7 +404,7 @@ describe('a row the person wrote', () => {
             error: { kind: 'offline' },
         });
         expect(made.state().page?.rows[2]?.values.title).toBe('Moved');
-        expect(storedLine(made.state(), 'UTC')).toMatch(/^Offline\. Showing this view as of /);
+        expect(en(storedLine(made.state(), 'UTC'))).toMatch(/^Offline\. Showing this view as of /);
     });
 });
 
@@ -489,7 +490,7 @@ describe('a definition and its rows, of one version', () => {
             opening: false,
             error: { kind: 'cursor-stale', code: VIEW_MOVED },
         });
-        expect(storedLine(again.state(), 'UTC')).toMatch(
+        expect(en(storedLine(again.state(), 'UTC'))).toMatch(
             /^This view changed while it was being read\. Pull to read it again\. Showing this view as of /,
         );
         await pages.flush();
@@ -980,7 +981,7 @@ describe('a refresh whose rows fail', () => {
             opening: false,
             error: { kind: 'offline' },
         });
-        expect(storedLine(state, 'UTC')).toMatch(/^Offline\. Showing this view as of /);
+        expect(en(storedLine(state, 'UTC'))).toMatch(/^Offline\. Showing this view as of /);
 
         failing.fail(false);
         await made.reload();
