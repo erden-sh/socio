@@ -224,25 +224,24 @@ it('takes the old /dashboards/new address to the list with the panel open', asyn
  * opening was asked for, so the header's button isn't listening yet. The
  * opening waits and the panel opens with it once they are in.
  */
+// The `ask` words the test setup loaded, set aside while a test holds them back.
+let heldAskWords: Record<string, unknown> | undefined;
 async function withAskWordsLate(run: () => Promise<void>) {
     const i18n = getI18n();
-    const words = i18n.getResourceBundle('en-US', 'ask') as Record<string, unknown>;
+    heldAskWords = i18n.getResourceBundle('en-US', 'ask') as Record<string, unknown>;
     i18n.removeResourceBundle('en-US', 'ask');
     try {
         await run();
     } finally {
         if (!i18n.hasResourceBundle('en-US', 'ask')) {
-            i18n.addResourceBundle('en-US', 'ask', words);
+            i18n.addResourceBundle('en-US', 'ask', heldAskWords);
         }
     }
 }
 const askWordsArrive = async () => {
     const i18n = getI18n();
-    const words = JSON.parse(
-        JSON.stringify((await import('../../i18n/locales/en-US/ask.json', { with: { type: 'json' } })).default),
-    ) as Record<string, unknown>;
     await act(async () => {
-        i18n.addResourceBundle('en-US', 'ask', words);
+        i18n.addResourceBundle('en-US', 'ask', heldAskWords);
         i18n.emit('loaded', { 'en-US': ['ask'] });
     });
     await settle();
