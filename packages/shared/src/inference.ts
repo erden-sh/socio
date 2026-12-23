@@ -62,6 +62,9 @@ export interface BackendTest {
  */
 export type BackendStatus = 'ready' | 'disabled' | 'incomplete' | 'key_unreadable';
 
+/** Where a backend's effective context window comes from (socio-136). */
+export type ContextWindowSource = 'stored' | 'environment' | 'default';
+
 export interface InferenceBackendView {
     id: string;
     kind: string;
@@ -72,7 +75,14 @@ export interface InferenceBackendView {
     wireApi: WireApi;
     /** A key is stored (it is never sent back). */
     hasApiKey: boolean;
+    /** As stored: what the operator set (the editor's values). */
     capabilities: InferenceCapabilities;
+    /**
+     * The context window turns use (socio-136): the stored one, else the
+     * server's MODEL_CONTEXT_WINDOW when this backend is the one the
+     * environment describes, else the default. Older servers leave it out.
+     */
+    contextWindow?: { tokens: number; source: ContextWindowSource };
     status: BackendStatus;
     isDefault: boolean;
     lastTest: BackendTest | null;

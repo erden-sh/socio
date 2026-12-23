@@ -202,6 +202,39 @@ it('seeds the first backend from the environment once; then the database wins', 
     expect(raw.value).not.toContain('local-key');
 });
 
+it('uses MODEL_CONTEXT_WINDOW for the seeded backend when it stores no window (socio-136)', async () => {
+    const { inference, log } = service();
+    // Seeded before the setting existed: no window stored.
+    expect(await inference.seed(MODEL_CONFIG)).toBe('seeded');
+    const view = async () => (await inference.operatorState()).backends[0];
+    expect((await view()).contextWindow).toEqual({ tokens: 32_768, source: 'default' });
+    // A later boot sets it: turns and the Operator page use it, the stored row is unchanged,
+    // and the notice doesn't claim the change is ignored.
+    log.length = 0;
+    expect(await inference.seed({ ...MODEL_CONFIG, contextWindow: 262_144 })).toBe('kept');
+    expect(log).toEqual([]);
+    expect((await view()).contextWindow).toEqual({ tokens: 262_144, source: 'environment' });
+    expect((await view()).capabilities.contextWindow).toBeUndefined();
+    expect((await inference.shared())?.capabilities.contextWindow).toBe(262_144);
+    // A window set on the Operator page wins over the environment.
+    const stored = await view();
+    await inference.updateBackend(stored.id, {
+        ...backend,
+        baseUrl: MODEL_CONFIG.baseUrl,
+        model: MODEL_CONFIG.model,
+        contextWindow: 65_536,
+    });
+    expect((await view()).contextWindow).toEqual({ tokens: 65_536, source: 'stored' });
+    expect((await inference.shared())?.capabilities.contextWindow).toBe(65_536);
+});
+
+it('keeps MODEL_CONTEXT_WINDOW off backends for another model (socio-136)', async () => {
+    const { inference } = service();
+    await inference.seed({ ...MODEL_CONFIG, contextWindow: 262_144 });
+    const other = await inference.createBackend({ ...backend, model: 'another-model' });
+    expect(other.contextWindow).toEqual({ tokens: 32_768, source: 'default' });
+});
+
 it('does not seed over backends an operator created first', async () => {
     const { inference } = service();
     const created = await inference.createBackend(backend);
