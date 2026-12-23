@@ -21,7 +21,9 @@ function asOptions(
     defaultOrOptions?: string | Record<string, unknown>,
     options?: Record<string, unknown>,
 ): Record<string, unknown> | undefined {
-    if (typeof defaultOrOptions === 'string') return { ...options, defaultValue: defaultOrOptions };
+    if (typeof defaultOrOptions === 'string') {
+        return { ...options, defaultValue: defaultOrOptions };
+    }
     return defaultOrOptions ?? options;
 }
 
