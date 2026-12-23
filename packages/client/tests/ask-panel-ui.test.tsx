@@ -451,3 +451,35 @@ it('puts the draft in the conversation’s own box when there is one, unsent', a
     expect(readDraft('alice', chatDraft('t1')).text).toBe('Build me a dashboard: ');
     expect(requests.filter((request) => request.method !== 'GET')).toEqual([]);
 });
+
+it('uses an opening’s draft once: sent, it leaves no draft behind, after a rerender or closing and reopening', async () => {
+    await render('/');
+    await ask({ draft: 'Build me a dashboard: ' });
+    const box = document.querySelector<HTMLTextAreaElement>('#ask-prompt')!;
+    expect(box.value).toBe('Build me a dashboard: ');
+    await act(async () => {
+        box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    await settle();
+    expect(requests.filter((request) => request.method === 'POST')).toHaveLength(1);
+    // The message went to the conversation once; no box or saved draft holds it.
+    const chat = () => document.querySelector<HTMLElement>('[data-testid="chat"]');
+    expect(chat()!.dataset.prompt).toBe('Build me a dashboard:');
+    expect(document.querySelector('#ask-prompt')).toBeNull();
+    expect(readDraft('alice', chatDraft('t1')).text).toBe('');
+    // The server has the conversation now.
+    existing = thread;
+    await settle();
+    await settle();
+    expect(readDraft('alice', chatDraft('t1')).text).toBe('');
+    // Closed and opened again with the shortcut (no new opening): no draft comes back.
+    await key({ key: 'j', ctrlKey: true });
+    await settle();
+    expect(dialog()).toBeNull();
+    await key({ key: 'j', ctrlKey: true });
+    await settle();
+    await settle();
+    expect(chat()!.dataset).toMatchObject({ thread: 't1', prompt: '' });
+    expect(readDraft('alice', chatDraft('t1')).text).toBe('');
+    expect(requests.filter((request) => request.method === 'POST')).toHaveLength(1);
+});
