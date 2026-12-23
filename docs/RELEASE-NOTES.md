@@ -29,10 +29,18 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### Changed
+
+- **New dashboard:** opens on asking a socio to build a draft, with the JSON editor behind Advanced (CB-452)
+
 ### Fixed
 
 - **Socios can read the help docs.** A socio now has the help articles (a new Help docs capability: `list_docs`, `search_docs`, `read_docs`, filtered by the role of the person it acts for), so it can build dashboards and views from a request and answer how-to questions. Its dashboard and view tools point to the format reference, and a refusal says what was expected at each path instead of "Invalid input" (CB-452)
 - Huge dashboard tile values now show in short form instead of every digit (CB-452)
+- **A computer that keeps failing to start tells the admins, and its panel says why (CB-644).** After 3 failed starts in a row of one socio’s computer, on a schedule or by hand, every admin gets one notice with the socio, the count, when the first failure happened and the cause. They aren’t told again until the computer starts. An admin changes the count in **Settings → General → Computers** (`COMPUTER_START_FAILURES_ALERT`). The Computer panel now explains a failed start or action in plain words instead of “Computer service returned HTTP 503”: a missing computer image says so and that an admin needs to fix it, and any other 503 says the computer service isn’t available right now. A job that starts a computer whose image is missing now fails at once instead of waiting out its start time.
+- **New dashboard:** when the socio you ask can't read the dataset you picked, the screen says so and, for your own dataset, offers to give it read access (CB-452)
+- **Charts:** bars and lines no longer vanish when values are near the largest a number can hold (CB-452); a stack too large to add up says so instead of drawing nothing
+- **A missing computer image is named.** When the image computers start from is not on the server, the computer supervisor says so in one line at start-up and in its health check, and a computer start answers "The computer image … is not on this server" with the code `computer_image_missing` instead of a bare "could not reach Docker" (CB-644)
 - A socio that sees only its scratch dataset is told how other datasets reach it (the person's grant or approval, an admin's grant for a plugin's dataset), and that sources are named by id. Connected agents' `preview_query` no longer lists a `limit` key (CB-645, CB-403)
 
 ## v0.70.0 (2026-12-22)

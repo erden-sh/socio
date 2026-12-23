@@ -70,6 +70,19 @@ function healthOf(status: string | undefined): ComputerState["health"] {
       ...(healthOf(container.Status) ? { health: healthOf(container.Status) } : {}),`,
     ],
     [
+        // CB-644: a create that fails because the image is not on this server
+        // says so, instead of reading as "could not reach Docker".
+        `          HostConfig: hostConfig(names, options),
+        });
+      } catch (error) {`,
+        `          HostConfig: hostConfig(names, options),
+        });
+      } catch (error) {
+        if (await createFailedForMissingImage(docker, options.image, error)) {
+          throw new ComputerImageMissingError(options.image);
+        }`,
+    ],
+    [
         '    RestartPolicy: { Name: "unless-stopped" },',
         `    RestartPolicy: { Name: "unless-stopped" },
     // An init as PID 1 reaps the processes Chromium leaves behind (CB-125).
@@ -81,7 +94,7 @@ export const hardenSupervisorDocker = (source) =>
     `${replaceOnce(
         dockerEdits.reduce((text, [before, after]) => replaceOnce(text, before, after, 'docker'), source),
         'import Docker from "dockerode";',
-        'import Docker from "dockerode";\nimport { readComputerStats } from "./resource-stats.mjs";\nimport { destroyComputer } from "./computer-destroy.mjs";',
+        'import Docker from "dockerode";\nimport { readComputerStats } from "./resource-stats.mjs";\nimport { destroyComputer } from "./computer-destroy.mjs";\nimport { COMPUTER_IMAGE_MISSING, computerImageMissingMessage, computerImageState, createFailedForMissingImage } from "./computer-image.mjs";',
         'resource stats import',
     )}
 
@@ -102,6 +115,18 @@ export async function computerDestroy(names: ComputerNames) {
     throw new DockerUnavailableError(String(error));
   }
 }
+
+/** The computer image is not on this server, so no computer can be created from it (CB-644). */
+export class ComputerImageMissingError extends Error {
+  readonly code = COMPUTER_IMAGE_MISSING;
+  constructor(readonly image: string) {
+    super(computerImageMissingMessage(image));
+    this.name = "ComputerImageMissingError";
+  }
+}
+
+/** Whether the computer image is on this server, for /health and the boot check (CB-644). */
+export const computerImage = (image: string) => computerImageState(docker, image);
 `;
 
 export function hardenSupervisorRoutes(source) {
@@ -161,6 +186,50 @@ serve({ port, fetch: app.fetch, idleTimeout: 120 });`,
     );
 }
 
+// CB-644: the supervisor checks its computer image at boot and logs one line
+// when it is missing, reports it in GET /health (still 200, so a missing image
+// does not restart the service), and an ensure that fails for it answers 503
+// with the stable code "computer_image_missing" rather than "could not reach
+// Docker". The inserted code is plain JavaScript, so the tests can run it.
+export function hardenSupervisorImage(source) {
+    return [
+        [
+            '  NameHeldError,\n  reachable,',
+            '  NameHeldError,\n  ComputerImageMissingError,\n  computerImage,\n  reachable,',
+        ],
+        [
+            'import { listenPort } from "./listen-port";',
+            'import { listenPort } from "./listen-port";\nimport { computerImageBootLine } from "./computer-image.mjs";',
+        ],
+        [
+            'const app = new Hono();',
+            `const app = new Hono();
+
+// One clear line at boot when no computer can start from this image (CB-644).
+void computerImage(image).then((state) => {
+  const line = computerImageBootLine(state);
+  if (line) console.error(line);
+});`,
+        ],
+        [
+            `app.get("/health", async (context) =>
+  context.json({ status: "ok", docker: await reachable() }),
+);`,
+            `app.get("/health", async (context) => {
+  const [dockerUp, computerImageNow] = await Promise.all([reachable(), computerImage(image)]);
+  return context.json({ status: "ok", docker: dockerUp, computerImage: computerImageNow });
+});`,
+        ],
+        [
+            '    if (error instanceof NameHeldError) {',
+            `    if (error instanceof ComputerImageMissingError) {
+      return context.json({ error: error.message, code: error.code }, 503);
+    }
+    if (error instanceof NameHeldError) {`,
+        ],
+    ].reduce((text, [before, after]) => replaceOnce(text, before, after, 'computer image'), source);
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
     const dir = process.argv[2];
     if (!dir) throw new Error('Pass the pinned supervisor src directory.');
@@ -168,7 +237,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         ['environment.ts', hardenSupervisorEnvironment],
         ['names.ts', hardenSupervisorNames],
         ['docker.ts', hardenSupervisorDocker],
-        ['index.ts', (source) => hardenSupervisorSandboxes(hardenSupervisorRoutes(source))],
+        ['index.ts', (source) => hardenSupervisorSandboxes(hardenSupervisorImage(hardenSupervisorRoutes(source)))],
     ]) {
         const path = join(dir, file);
         await writeFile(path, harden(await readFile(path, 'utf8')));

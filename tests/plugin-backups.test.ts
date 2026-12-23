@@ -415,6 +415,7 @@ it('sends a plugin notice again when the admins’ notices adapter reached none 
     await expect(notices.deliverToAdmins!({ trigger: 't', title: 't', message: 'm', path: '/' })).resolves.toEqual({
         sent: 0,
         failed: 1,
+        reached: 0,
     });
     attempts.length = 0;
 

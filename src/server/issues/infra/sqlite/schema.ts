@@ -283,6 +283,7 @@ export const issueWatchOutbox = sqliteTable('issue_watch_outbox', {
     path: str().notNull(),
     createdAt: ms().notNull(),
     claimedAt: ms(),
+    words: str(),
 });
 
 /** Every table the Board owns, for the drift test and the SQL check. */

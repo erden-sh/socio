@@ -360,6 +360,7 @@ export const REFERENCES: Reference[] = [
     owns('socio_souls', 'dotId', 'socios'),
     history('socio_souls', 'createdBy', 'users'),
     owns('computer_permissions', 'dotId', 'socios'),
+    owns('computer_start_failures', 'dotId', 'socios'),
     owns('web_identity', 'dotId', 'socios'),
     owns('runtime_data_tokens', 'dotId', 'socios'),
 

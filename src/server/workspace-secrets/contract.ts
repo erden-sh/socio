@@ -27,6 +27,7 @@
 import { Context } from 'effect';
 
 import type { SealState } from '@socio/foundation/keys/secret-box';
+import type { AppNoticeWords } from '@socio/shared/notifications';
 import type {
     AppManifestSecret,
     SecretHistory,
@@ -75,7 +76,13 @@ export interface WorkspaceSecretsDeps {
     };
     audit(entry: WorkspaceAuditEntry): void;
     /** Tells every active admin about new read flags. */
-    notifyAdmins?(notice: { trigger: string; title: string; message: string; path: string }): Promise<unknown>;
+    notifyAdmins?(notice: {
+        trigger: string;
+        title: string;
+        message: string;
+        words?: AppNoticeWords;
+        path: string;
+    }): Promise<unknown>;
     /** A person's display name, for the admin view. */
     userName(userId: string): string | undefined;
     now?: () => number;

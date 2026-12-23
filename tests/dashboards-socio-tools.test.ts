@@ -209,3 +209,32 @@ it('tells a socio with only its scratch dataset how others reach it, and names s
         });
     }
 });
+
+it('tells New dashboard exactly the datasets the socio lists with its own tools', async () => {
+    const f = await fixture();
+    const granted = await f.dataset('Granted', true);
+    const ungranted = await f.dataset('Ungranted', false);
+    const listed = ((await f.call('list_data_sources')).sources as Array<{ id: string }>).map(({ id }) => id);
+    const told = f.dashboards.socioDatasets('alice', f.dot.id).datasets;
+    expect(told.toSorted()).toEqual(listed.toSorted());
+    expect(told).toContain(granted);
+    expect(told).not.toContain(ungranted);
+    // Bob can't read Alice's dataset, so it's not his socio's to reach in his chats either.
+    expect(f.dashboards.socioDatasets('bob', f.dot.id).datasets).not.toContain(granted);
+    expect(f.dashboards.socioDatasets('alice', 'no-such-socio').datasets).toEqual([]);
+});
+
+it('throws a failed check instead of answering that the socio reaches nothing', async () => {
+    const f = await fixture();
+    // oxlint-disable-next-line typescript/no-explicit-any -- the service's private ports, swapped for this test
+    const specs = (f.dashboards as any).ports.specs as { sources: (reader: unknown) => unknown };
+    const sources = specs.sources;
+    specs.sources = () => {
+        throw Object.assign(new Error('Too many data operations.'), { status: 429, code: 'dataspace.rate_limited' });
+    };
+    try {
+        expect(() => f.dashboards.socioDatasets('alice', f.dot.id)).toThrow('Too many data operations.');
+    } finally {
+        specs.sources = sources;
+    }
+});
