@@ -9,6 +9,11 @@ export const computerPermissionsSchema = z
     })
     .strict();
 export type ComputerPermissions = z.infer<typeof computerPermissionsSchema>;
+/**
+ * How many failed starts in a row of one socio's computer tell every admin
+ * (CB-644) unless `COMPUTER_START_FAILURES_ALERT` or an admin sets another.
+ */
+export const DEFAULT_COMPUTER_START_FAILURES_ALERT = 3;
 export interface ComputerAudit {
     id: string;
     action: string;

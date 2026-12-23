@@ -129,6 +129,21 @@ export const computerAudit = sqliteTable('computer_audit', {
     userId: str(),
 });
 
+/**
+ * A socio's computer's failed starts in a row (CB-644): one row while they
+ * last, removed by the next start that works. `claimedAt`: when a notice
+ * of this run began to be sent; `notifiedAt`: when one reached an admin.
+ */
+export const computerStartFailures = sqliteTable('computer_start_failures', {
+    dotId: id().primaryKey(),
+    failures: int().notNull(),
+    firstFailedAt: ms().notNull(),
+    lastFailedAt: ms().notNull(),
+    cause: str().notNull(),
+    claimedAt: ms(),
+    notifiedAt: ms(),
+});
+
 // Domains
 
 export const domainHosts = sqliteTable('domain_hosts', {
@@ -171,6 +186,7 @@ export const integrationTables = [
     webAudit,
     computerPermissions,
     computerAudit,
+    computerStartFailures,
     domainHosts,
     domainOps,
 ] as const;

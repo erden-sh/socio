@@ -40,11 +40,20 @@ An answer is JSON, also in `structuredContent`. A missing item (`outcome: "not_f
 
 ### Reading data
 
-**`list_data_sources`** takes nothing. It answers `{ sources: [{ id, name, description, owner, spaceId, tables }] }`. `owner` is `person`, `space`, `socio` or `workspace`; `tables` is the number of tables.
+**`list_data_sources`** takes nothing. It answers `{ sources: [{ id, name, description, owner, spaceId, tables }] }`. `owner` is `person`, `space`, `socio` or `workspace`; `tables` is the number of tables. A socio that reaches only its scratch dataset also gets a short `hint` on how others reach it (see [Datasets you can't see](#datasets-you-cant-see)).
 
 **`describe_source`** takes `source`, a dataset id. It answers the same summary with `tables: [{ name, rows, analytical, fields: [{ name, type, kind, key?, label?, settings? }] }]`, and never rows. `kind` is what a query's operators follow (see [Fields and operators](#fields-and-operators)); `key` marks a primary key; `analytical` marks a table kept for analytics.
 
 **`preview_query`** takes `spec` (a query spec, below) and optionally `timeZone` (an IANA zone, for a spec without one). It answers `{ columns, rows, rowsShown, totals, timeZone, truncated }`, plus `window`, `windows`, `coverage` or `users` when the query has them, `unverifiedRows` and `partialRows` (positions of rows whose figures aren't settled), and `excluded`. A spec with problems answers `{ ok: false, problems }`. Each column has `name`, `kind` and `role` (`field`, `group`, `time`, `segment`, `measure` or `period`); a currency column also has `currency` and `minorUnits`: when `minorUnits` is true, 12345 means 123.45.
+
+### Datasets you can't see
+
+`list_data_sources` lists only what you may query. A connected agent sees the datasets the person reads. A socio sees its own scratch dataset and the datasets granted to it that the person reads too. Any other dataset reaches a socio only when:
+
+- the person grants it to the socio in the socio's data grants settings, or approves the card the socio's `data_request_access` shows them;
+- for a plugin's dataset (one a plugin keeps in sync, such as bookings or payments), an admin grants it to the socio.
+
+Name a dataset by the `id` that `list_data_sources` answers (`source` in `describe_source`, `source.dataset` in a spec), not by its name: a name answers `not_found`.
 
 ### Reading dashboards
 
@@ -136,6 +145,8 @@ A field's `kind` (from `describe_source`) decides its operators.
 | `file`, `json`                               | `is_empty`, `is_not_empty`                                                                              |
 | `id`                                         | the operators of the type it is stored as                                                               |
 | `blob`                                       | none                                                                                                    |
+
+A `datetime` field may be stored as a date and time, as milliseconds since 1970, or as ISO 8601 text: `YYYY-MM-DDTHH:MM`, optional seconds and fraction (any number of digits, read to the millisecond), a space allowed for the `T`, and an optional `Z` or offset (`+02:00`, `+0200`). Text without an offset is UTC. Text that names no instant, empty text included, is in no date window, time bucket or comparison, and sorts last; `is_empty` matches only empty cells. Time buckets and `within` follow the query's `timeZone`.
 
 `between` takes a pair, `within` a period token, the `is_any_of`-style operators a list, and `is_empty` and `is_not_empty` no value.
 
