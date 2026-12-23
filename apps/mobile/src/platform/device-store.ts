@@ -6,6 +6,7 @@ import { madeStore } from '../data';
 import { rootState } from '../navigation/root-gate';
 
 import { followRootGate } from './active-scope';
+import { appLock, startAppLock, stopAppLock } from './app-lock';
 import { forgetAppSnapshots } from './app-snapshots';
 import { buildNotice, INSTALLED_BUILD } from './build-info';
 import { markStoreOpened } from './cold-start';
@@ -59,6 +60,8 @@ function deviceDeps(): LaunchDeps {
 let status: LaunchStatus = { kind: 'opening' };
 let running = false;
 const listeners = new Set<() => void>();
+/** The app lock's listener on the root gate, which a failed launch takes away with the lock. */
+let unfollowRoot: (() => void) | null = null;
 
 function settle(next: LaunchStatus) {
     status = next;
@@ -84,6 +87,10 @@ export function startLaunch(): void {
             await rootState.load(launched.opened.store.registry);
             // Advanced mode and haptics, before any screen draws with them.
             await deviceSettings.load(launched.opened.store.registry);
+            // The app lock, before the first frame: a cold start with it on opens on its cover. A
+            // workspace added or removed reads its policy again (src/shell/app-lock.ts).
+            await startAppLock(launched.opened.store.registry);
+            unfollowRoot = rootState.subscribe(() => void appLock.refresh());
             // The language, before the first frame draws a word (locale.ts).
             await loadAppLocale(launched.opened.store.registry);
             // Whether this build differs from the one the app last ran: never awaited, so it holds
@@ -103,6 +110,10 @@ export function startLaunch(): void {
         })
         .catch((error: unknown) => {
             console.warn('[store] the store did not open', error);
+            // The lock exists only for a launched app: Try again starts it afresh.
+            unfollowRoot?.();
+            unfollowRoot = null;
+            stopAppLock();
             settle({ kind: 'failed', error });
         })
         .finally(() => {

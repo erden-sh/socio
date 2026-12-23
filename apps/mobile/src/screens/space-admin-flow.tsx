@@ -1,6 +1,6 @@
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { useState } from 'react';
-import { AccessibilityInfo, Alert } from 'react-native';
+import { Alert } from 'react-native';
 
 import type { SpaceRole } from '@socio/shared/space-memory';
 
@@ -21,6 +21,7 @@ import {
     type SpaceAdminResult,
     setSpaceRole,
 } from '../sync/space-admin';
+import { announce } from '../ui/announce';
 
 import { useStillMounted } from './still-mounted';
 
@@ -84,7 +85,7 @@ export function useSpaceAdmin(spaceId: string): SpaceAdmin {
         }
         setNotice(line === null ? null : { place, line });
         if (line !== null) {
-            AccessibilityInfo.announceForAccessibility(say(line));
+            announce(say(line));
         }
     };
     const context = (connected: boolean | null): SpaceAdminContext => ({

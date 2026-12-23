@@ -25,6 +25,7 @@ import {
     type PushTarget,
 } from '../push';
 import { workspaceName } from '../shell/account';
+import { appCover } from '../shell/cover-state';
 import { ROOM_INVITES_SNAPSHOT } from '../sync/room-invites';
 
 import { activeScope, switchTo } from './active-scope';
@@ -109,12 +110,14 @@ function openWorkspace(): string | null {
     return state.kind === 'open' ? state.scope.workspace.id : null;
 }
 
-/** The chat on screen in the open workspace, or null. */
-const shownChat = () => chatOnScreen(openWorkspace(), screenPath.get());
+/** The chat on screen in the open workspace, or null: none while the app lock covers it. */
+const shownChat = () => (appCover.covered() ? null : chatOnScreen(openWorkspace(), screenPath.get()));
 
 const hasSocioPush = () => requireOptionalNativeModule('SocioPush') !== null;
 
-// iOS's foreground: the chat on screen's notification is hidden; the rest show,
+// iOS's foreground: the chat on screen's notification is hidden (none is while the app lock
+// covers: the banner is then the only way the person hears of it); the rest show, their text as
+// the extension wrote it by Show message text, as when Socio isn't in front,
 // with no badge from the push (the app sets its own, src/push/badge.ts). Set at
 // import, before any notification can come.
 if (Platform.OS === 'ios') {
@@ -200,6 +203,7 @@ export function startPushTaps(store: Store): void {
         };
         screenPath.subscribe(tell);
         activeScope.subscribe(tell);
+        appCover.subscribe(tell);
         tell();
     }
 

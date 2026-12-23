@@ -1,7 +1,7 @@
 import { useNavigation } from '@react-navigation/native';
 import * as Clipboard from 'expo-clipboard';
 import type { ReactNode } from 'react';
-import { AccessibilityInfo, Alert, View } from 'react-native';
+import { Alert, View } from 'react-native';
 
 import { ACTIONS } from '../chat/long-press';
 import { useSay } from '../i18n/use-t';
@@ -27,6 +27,7 @@ import {
 import { CONVERSATION_IDS, ISSUE_IDS } from '../sync/local-ids';
 import { PAGE_IDS } from '../sync/page-save';
 import { Button, Screen, Text } from '../ui';
+import { announce } from '../ui/announce';
 import { cx } from '../ui/cx';
 
 import { useSaveAsNewPage } from './page-conflict';
@@ -80,7 +81,7 @@ function useUnsentRows(): UnsentRows {
             saveMine({ id: row.id, mine: page.mine }, target)
                 .then((localId) => {
                     if (localId !== null) {
-                        AccessibilityInfo.announceForAccessibility(say(SAVED_AS_NEW));
+                        announce(say(SAVED_AS_NEW));
                     }
                 })
                 .catch((error: unknown) => {

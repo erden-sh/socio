@@ -465,6 +465,59 @@ describe('commitSignIn: the same person again', () => {
         });
     }
 
+    for (const failing of ['install', 'active'] as const) {
+        it(`a failure after ${failing} puts back the app lock policy the manifest changed, exactly`, async () => {
+            const { store } = await setUp();
+            const ada = await addWorkspace(store, ORIGIN, 'u-ada');
+            await store.registry.setAppLockRequired(ada.id, true);
+            const before = await snapshot(store);
+            expect(before.rows.find((row) => row.id === ada.id)).toMatchObject({ appLock: 1 });
+            const { input } = await signIn('u-ada');
+            const manifest = { serverWorkspaceId: 'w-acme', leaseDays: 30, wipeDays: 60, appLock: false };
+            const error = await commitSignIn(
+                store,
+                { ...input, manifest },
+                {
+                    hash: sha256,
+                    afterStep: async (step) => {
+                        if (step === failing) {
+                            // The attempt's manifest landed before the failure.
+                            expect(await store.registry.get(ada.id)).toMatchObject({ appLock: 0 });
+                            throwInjected();
+                        }
+                    },
+                },
+            ).catch((caught: unknown) => caught);
+            expect(error).toMatchObject({ name: 'SignInCommitError', step: failing, rolledBack: true });
+            expect(await snapshot(store)).toEqual(before);
+            expect((await store.registry.appLockRequired()).map((row) => row.id)).toEqual([ada.id]);
+        });
+
+        it(`a failure after ${failing} leaves an app lock policy that wasn't known unknown`, async () => {
+            const { store } = await setUp();
+            const ada = await addWorkspace(store, ORIGIN, 'u-ada');
+            expect(await store.registry.get(ada.id)).toMatchObject({ appLock: null });
+            const before = await snapshot(store);
+            const { input } = await signIn('u-ada');
+            const manifest = { serverWorkspaceId: 'w-acme', leaseDays: 30, wipeDays: 60, appLock: true };
+            const error = await commitSignIn(
+                store,
+                { ...input, manifest },
+                {
+                    hash: sha256,
+                    afterStep: (step) => {
+                        if (step === failing) {
+                            throwInjected();
+                        }
+                    },
+                },
+            ).catch((caught: unknown) => caught);
+            expect(error).toMatchObject({ name: 'SignInCommitError', step: failing, rolledBack: true });
+            expect(await snapshot(store)).toEqual(before);
+            expect(await store.registry.appLockRequired()).toEqual([]);
+        });
+    }
+
     it(`a failure after active, with the person's workspace already the active one, gives its lastUsed back`, async () => {
         const { store } = await setUp();
         const ada = await addWorkspace(store, ORIGIN, 'u-ada');

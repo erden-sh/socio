@@ -2,7 +2,7 @@ import { useNavigation } from '@react-navigation/native';
 import type { StaticScreenProps } from '@react-navigation/native';
 import * as Clipboard from 'expo-clipboard';
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { AccessibilityInfo, Alert, ScrollView, View } from 'react-native';
+import { Alert, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { contentText } from '@socio/shared/chat/content-text';
@@ -36,6 +36,7 @@ import { parseEditorDraft } from '../sync/page-drafts';
 import { decideReview, openReviews, PAGE_REVIEW_VIEW } from '../sync/page-review';
 import { dropEdits, saveEditsAsNewPage } from '../sync/review-edits';
 import { Button, AppSymbol, Text } from '../ui';
+import { announce } from '../ui/announce';
 
 import { OPEN_PAGE } from './chat-cards';
 import { ReplyMarkdown } from './chat-markdown';
@@ -173,7 +174,7 @@ function PageReview({ chat, call, dot }: { chat: string; call: string; dot: stri
             })
                 .then((localId) => {
                     if (localId !== null) {
-                        AccessibilityInfo.announceForAccessibility(say(SAVED_AS_NEW));
+                        announce(say(SAVED_AS_NEW));
                         navigation.goBack();
                     }
                 })

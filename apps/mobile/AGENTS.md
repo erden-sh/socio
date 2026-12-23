@@ -332,7 +332,8 @@ file system, secure storage, SHA-256 and random bytes:
   days (`serverWorkspaceId`, `leaseDays`, `wipeDays`, `setManifest`, migration 10; null on a server with
   none), and the drawer's order (`position`, `setOrder`, migration 11, CB-590: seeded as the drawer
   showed the rows, the open one then the most recent; a new row goes at the end; a row an older build
-  adds has none and goes after the rest). Its schema grows only by additive migrations in `REGISTRY_MIGRATIONS`. Removing a row
+  adds has none and goes after the rest), and the app lock (migration 13: each workspace's `appLock`,
+  `appLockRequired`, `setAppLockRequired`, and the phone's own `appLockChoice`, App lock below). Its schema grows only by additive migrations in `REGISTRY_MIGRATIONS`. Removing a row
   truncates the write-ahead log, so no copy of it is left there.
 - **Wipe with `wipe()`** (`wipe.ts`): mark, revoke push, close, delete the directory, the keys and jar
   (then check both are gone), then the row and index entries, then verify. Revoking push (every
@@ -778,7 +779,8 @@ Signing out is `src/data/sign-out.ts` under Node, bound in `src/platform/sign-ou
   (`cache/http-cache/`). iOS's URL cache (`Library/Caches/<id>/Cache.db`) ignores that, so socio-device
   replaces `URLCache.shared` with one that keeps nothing as the app starts (its README). The app switcher
   shows the app as it was: the privacy cover that hid every screen while the app was inactive or in the
-  background was removed at the owner's request (2026-11-10). Instead every wipe, sign-out's included,
+  background was removed at the owner's request (2026-11-10); only while the app lock is on does a cover
+  go up as the app goes to the background (App lock). Instead every wipe, sign-out's included,
   deletes iOS's snapshots of the app (`Library/SplashBoard/Snapshots`, `Library/Caches/Snapshots`):
   `wipe()` calls `store.wiped` once the files are gone, and `src/platform/app-snapshots.ts` runs
   socio-device's `deleteAppSnapshots`, best effort, logged, never awaited, never on Android (its recents
@@ -1482,6 +1484,94 @@ Expired, Ended and the lease, under Node except the bindings:
   banner (below), then "Reconnecting…" unless Expired. The lock screen (`screens/lock.tsx`) says "Sign in
   to see <workspace>" (`src/shell/session.ts`: the name, else the host), the lease's "Sign in by <date>
   or this phone’s copy is erased", then Sign in, the switcher and Add a workspace.
+
+## App lock
+
+Face ID, Touch ID, a fingerprint or the phone's passcode before Socio shows anything (the owner,
+2026-12-07). Not the session's lock screen (`screens/lock.tsx`, an Ended or Expired copy that needs a
+sign-in): it signs nothing out. The rules are `src/shell/app-lock.ts` under Node
+(`tests/shell/app-lock.test.ts`), bound in `src/platform/app-lock.ts`:
+
+- **The policy** is the workspace's `appPolicy.appLock` (packages/shared's `device-sign-in.ts`: an
+  admin's "Require the app lock" over `AUTH_APP_LOCK`, the web's `AppPolicySetting.tsx`, still hidden
+  there by `WEB_APP_LOCK_SWITCH`). The manifest's `policy.appLock` is kept at sign-in (`manifestRow`,
+  the registry's `setManifest`, restored exactly by a rolled-back re-sign-in), then the open workspace's
+  `/api/state` `settings.appPolicy.appLock` whenever it changes (`keepAppLockPolicy`, `createAppLockPolicy`:
+  one update at a time per workspace, each compared with the registry's kept value, never the lock's
+  in-memory settings, which a read may not have caught up with). Only network
+  answers say it (the scope's `onAppLockPolicy`, the cache's `onAnswerRow`: a 200's body or the row a 304
+  vouches for), never the cached row, which can be older than a re-sign-in's manifest. A server without
+  it keeps the manifest's. A row an older build added is unknown (null) until its workspace answers. Only
+  ready rows count (`appLockRequired`).
+- **On** while any workspace on the phone requires it, or while the person turned it on: Settings' App
+  lock section (`screens/app-lock-setting.tsx`, `appLockRow`), worded by what the phone has
+  (`appLockMethod`: Face ID, Touch ID, a fingerprint, face unlock, both, the passcode or Android's screen
+  lock). Turning it on asks the prompt first and keeps the choice only once it unlocked, then deletes
+  iOS's app-switcher snapshots. While required, the row is on and fixed, its footer naming the
+  workspaces; with nothing to unlock with it is off and fixed and says what to set up.
+- **When it asks:** at a cold start (launch reads it before the first frame, `startAppLock` in
+  `device-store.ts`), and on a return after more than `APP_LOCK_AFTER_MS` (60 s) in the background; a
+  clock set back counts as long. Shorter trips (a picker, a share sheet, Android's passcode screen) and
+  'inactive' (a system prompt, Control Center, Face ID's own sheet) never count. A new policy or choice
+  locks at the next cold start or long trip, not at once. The lock screen asks by itself once each time
+  it appears (each lock is an `episode`), only while AppState is 'active' (or not known yet at launch),
+  so never over a system prompt; Unlock asks again; a cancel or a failure stays locked and says so.
+- **One rule for the state** (`settle` in `src/shell/app-lock.ts`), worked out from facts each time,
+  never from the state before: a prompt in flight stays; a relock due covers (or keeps the lock); a
+  required lock the phone can't meet is `unmet`; a lock that applies and isn't cleared locks; a cleared
+  one covers in the background; otherwise the app is open. A cold start and a long return make a relock
+  due that only a read queued after it decides, so an overlapping refresh (a policy change, a root
+  state change) can't drop it, and they cover at once, whatever the state (the lock may have come on
+  while away: a policy answer, a passcode that makes the person's choice count). A due read that finds
+  the lock applying clears `cleared`, a new episode; an unlock, or a read finding no lock applying,
+  sets it. So the app opens only after an unlock or once a read found no lock applying, and no sequence
+  leaves a bare cover in the foreground: `tests/shell/app-lock-property.test.ts` runs 400 seeded random
+  sequences (starts in either state, trips of every length, policy and capability changes, held and
+  failing reads, every prompt outcome) against a model kept apart from the code. A stay in the
+  background counts from when it began, one from before the start and one after an unlock made there
+  (Android's passcode screen) included. **The lock exists only for a launched app:** any launch failure
+  (the lock's own first read, or a later step such as the language, `device-store.ts`) disposes it
+  (`stopAppLock`, the lock's `dispose`: AppState unfollowed, the store let go, every fact cleared, a read
+  or prompt still out ignored once it ends) with its root gate listener, and `AppLockLayer` covers only
+  once the launch is open (`launched`), so `LaunchFailed`, which shows nothing of a workspace, keeps Try
+  again in reach; Try again starts a fresh lock with the launch, as does every `start`. The property
+  test fails launches and tries again too. A later read that fails keeps the lock on until one
+  succeeds. Reads of the settings (the registry, the choice, the phone's capabilities) run one
+  after another, and every return to the foreground reads the capabilities again, short trips
+  included. A capability read that fails is `'unknown'`, never `'none'`: the lock stays on,
+  Unlock tries again (and reads again after a failure), and Settings' row is fixed with a note.
+- **The cover** (`screens/app-lock.tsx`, `AppLockLayer` around everything in `src/app.tsx` but the system
+  bars) is `CoverLayer` (`screens/cover-layer.tsx`, Update Socio's too): the screens stay mounted, take
+  no touch or screen reader focus, Android's back is the cover's, and on iOS it is a `FullWindowOverlay`.
+  Update Socio's gate stays open under it, so the two overlays never stack. Going to the background with
+  the lock on shows the cover at once (`covered`, the mascot alone), so the app switcher's picture is the
+  cover; a short trip takes it away without asking. Not verified on a device: whether React draws it
+  before iOS takes the snapshot, and Android's alerts (their own windows) over it.
+- **Nothing speaks behind it.** Hiding the screens from VoiceOver doesn't stop an announcement a
+  screen behind the cover makes (announcements are global), so every one goes through
+  `ui/announce.ts` (`announce`, which `useAnnouncement` calls too): nothing else in `src/` calls
+  AccessibilityInfo's announcements (`tests/ui/announce.test.ts`). It drops them while the lock covers,
+  never keeping them for later, reading `appCover` (`src/shell/cover-state.ts`, a small store the
+  platform's lock keeps in step, so code outside the tree reads it too). An in-app notice's card waits
+  while covered (`screens/notice-banner.tsx`), so it shows, and is said, once unlocked
+  (`tests/shell/notice-banner-lock.test.ts`); its seen mark still goes as it becomes the one showing.
+  A chat behind the cover isn't on screen for push (`shownChat`, `push-taps.ts`): its notifications
+  show as the system's banner, their text as Show message text has the extension write it, the same as
+  when Socio isn't in front; the app plays no sound of its own, and haptics say nothing.
+- **The prompt** is expo-local-authentication (`src/platform/local-authentication.ts`, the module handed
+  in, `tests/platform/local-authentication.test.ts`): the passcode allowed (`disableDeviceFallback:
+  false`; Android's `DEVICE_CREDENTIAL`), weak biometrics (face unlock) in, the system's own Cancel and
+  Use Passcode; only its title is ours (`app.shell:app-lock.prompt`). It is androidx.biometric on
+  Android (nothing of Google Play services) and LocalAuthentication on iOS; its config plugin writes
+  `NSFaceIDUsageDescription` (`FACE_ID_PURPOSE`, `app.config.ts`) and Android's `USE_BIOMETRIC`
+  (`tests/native-config.test.ts`). A native module: a change needs a prebuild.
+- **Nothing to unlock with** (no biometrics and no passcode) while a workspace requires it: the cover
+  says the phone can't meet it (`unmet`, `unmetCopy`), with Check again and each requiring workspace's
+  Remove from this device (`askThenRemoveWorkspace`); a return to the foreground reads the phone again,
+  so setting a passcode opens it. The web says nothing about this case; this was the app's choice. The
+  person's own choice isn't kept to on such a phone.
+- Words are `app.shell:app-lock.*` and `app.settings:app-lock.*` (`tests/shell/app-lock-render.test.ts`
+  renders the cover and the row).
 
 ## Client version compatibility
 
@@ -2978,6 +3068,7 @@ Chats) by the chat list's, Home's and Search's rows (`useOpenChat`, `chatAction`
 Settings is the `Settings` route at `/settings`, from More, the drawer, Home and Search
 (`moreItemAction` sends the settings module there; every other module keeps its placeholder):
 
+- **The app lock** is its own section under Feedback (App lock, above).
 - **The phone's own settings** are in the registry (migrations 5 and 9), loaded by launch before the first
   frame (`src/shell/device-settings.ts`, bound in `src/platform/device-settings.ts`). A screen asks
   `useAdvanced()` before it shows technical detail (Advanced mode changes what is shown, never what the
