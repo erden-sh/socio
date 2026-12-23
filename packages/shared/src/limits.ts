@@ -368,6 +368,16 @@ export const LIMIT_SPECS = {
         min: 1,
         max: 10_240,
     }),
+    // Computers (CB-644): a socio's computer that keeps failing to start
+    // tells every admin once, with the cause, until it starts again.
+    computerStartFailuresAlert: spec({
+        env: 'COMPUTER_START_FAILURES_ALERT',
+        label: 'Failed starts before admins hear',
+        unit: 'starts',
+        help: 'When one socio’s computer fails to start this many times in a row, on a schedule or by hand, every admin gets one notice with the cause. They hear again only after it has started once.',
+        min: 1,
+        max: 100,
+    }),
 } as const satisfies Record<string, LimitSpec>;
 
 export type LimitKey = keyof typeof LIMIT_SPECS;
@@ -458,6 +468,12 @@ export const LIMIT_GROUPS: {
         title: 'Extension backups',
         intro: 'Extensions that keep data on their own storage are backed up with every scheduled backup. Changes apply to the next snapshot.',
         keys: ['pluginBackupMaxGb'],
+    },
+    {
+        id: 'computers',
+        title: 'Computers',
+        intro: 'Each socio’s own computer. Changes apply to the next failed start.',
+        keys: ['computerStartFailuresAlert'],
     },
 ];
 
