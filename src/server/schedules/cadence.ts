@@ -20,7 +20,7 @@
  */
 import { withErrorParams } from '@socio/foundation/http/error-body';
 import type { ErrorParams } from '@socio/shared/api-error';
-import type { CadenceCronTimes, CadenceWords } from '@socio/shared/schedules/cadence-words';
+import type { CadenceCronTimes, CadencePhraseWords, CadenceWords } from '@socio/shared/schedules/cadence-words';
 
 export type Cadence =
     | {
@@ -710,4 +710,24 @@ export function cadenceWords(text: string): CadenceWords {
         ...(cadence.domAll ? {} : { monthDays: [...cadence.dom].sort((a, b) => a - b) }),
         ...(cadence.month.size === 12 ? {} : { months: [...cadence.month].sort((a, b) => a - b) }),
     };
+}
+
+/**
+ * A stored phrase cadence (`every day at 09:00`) as structured words, for
+ * a client to show it as written in the reader's words (`cadenceNotation`):
+ * null for a cron, which shows as itself, and for text that isn't the
+ * phrase's normalized form (what `parseCadence` stores), which shows as
+ * stored. In en-US the words give back `text` byte for byte.
+ */
+export function cadencePhrase(text: string): CadencePhraseWords | null {
+    let cadence: Cadence;
+    try {
+        cadence = parseCadence(text);
+    } catch {
+        return null;
+    }
+    if (cadence.kind === 'cron' || cadence.text !== text) {
+        return null;
+    }
+    return cadenceWords(text) as CadencePhraseWords;
 }

@@ -160,6 +160,11 @@ const SCHEDULES: ScheduleView[] = [
     schedule('sc3', { cadence: null, intervalSeconds: 7200, status: 'running', lastRun: null, dotName: null }),
     schedule('sc4', { cadence: null, intervalSeconds: 86_400, status: 'cancelled', kind: 'job' }),
     schedule('sc5', { cadence: null, intervalSeconds: 900, status: 'failed', error: 'Psi' }),
+    // A phrase, which the list and the Scheduled panel show as written, in en-XA.
+    schedule('sc6', {
+        cadence: 'every 2 weeks on friday at 17:00',
+        cadencePhrase: { kind: 'weeks', every: 2, weekday: 5, at: { hour: 17, minute: 0 } },
+    }),
 ];
 const goal = (id: string, extra: Partial<GoalView> = {}): GoalView => ({
     id,
@@ -185,7 +190,13 @@ const goal = (id: string, extra: Partial<GoalView> = {}): GoalView => ({
 const GOALS: GoalView[] = [
     goal('g1'),
     goal('g2', { status: 'paused', progress: null, cadence: null, comments: [], scheduleId: 'sc3' }),
-    goal('g3', { status: 'done', progress: null, scheduleId: 'sc2' }),
+    goal('g3', {
+        status: 'done',
+        progress: null,
+        scheduleId: 'sc2',
+        cadence: 'every day at 09:00',
+        cadencePhrase: { kind: 'days', every: 1, at: { hour: 9, minute: 0 } },
+    }),
 ];
 const jobRun = (id: string, extra: Partial<JobRunView> = {}): JobRunView => ({
     id,
@@ -838,7 +849,7 @@ it('inlines each page’s words on its route, and loads the rest on demand', () 
         .map((name) => name.slice(0, -'.json'.length))
         .filter((ns) => /^(schedules|runs|activity)(\.|$)/.test(ns));
     expect(own.filter((ns) => !inlined.has(ns)).sort()).toEqual(ON_DEMAND);
-    expect(routes.schedules).toEqual(['schedules', 'schedules.list']);
+    expect(routes.schedules).toEqual(['schedules', 'schedules.cadence', 'schedules.list']);
     expect(routes['schedules:schedule']).toEqual([
         'schedules',
         'schedules.cadence',
@@ -856,6 +867,10 @@ it('renders the schedules, their goals, the jobs and everyone’s counts in en-X
     await until(() => !!document.querySelector('[data-slot="schedule-list"]'), 'the schedules');
     expect(untranslated(readable($('[data-slot="app-header"]'), HEADER_SKIP))).toEqual([]);
     expect(untranslated(readable($('[data-slot="schedules-page"]')))).toEqual([]);
+    // The phrases are the dictionary's words, not the stored English.
+    expect($('[data-schedule="sc6"]').textContent).not.toContain('every 2 weeks');
+    expect($('[data-schedule="sc6"]').textContent).toContain('17:00');
+    expect($('[data-goal="g3"]').textContent).not.toContain('every day');
     for (const tab of ['jobs', 'workspace']) {
         await act(async () => router.navigate(`/schedules?tab=${tab}`));
         await settle(4);
@@ -976,7 +991,7 @@ it('shows a socio’s Goals and Scheduled panels in en-XA', async () => {
     const { MemoryRouter } = await import('react-router');
     const shell = { state, workspace, admin: true, configured: true } as never;
     await renderWith(
-        ['schedules', 'schedules.plans'],
+        ['schedules', 'schedules.plans', 'schedules.cadence'],
         <ShellContext.Provider value={shell}>
             <MemoryRouter>
                 <DotPlans dot={workspace.dots[0]!} />
@@ -985,6 +1000,7 @@ it('shows a socio’s Goals and Scheduled panels in en-XA', async () => {
     );
     await until(() => !!document.querySelector('[data-panel="schedules"] a'), 'the panels');
     expect(untranslated(readable(host))).toEqual([]);
+    expect(host.querySelector('[data-panel="schedules"]')!.textContent).not.toContain('every 2 weeks');
 });
 
 /** A server render with the root's namespaces only (its instance has no backend). */

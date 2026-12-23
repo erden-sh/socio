@@ -38,6 +38,7 @@ import type {
     PushSettings,
     QueuedAppNotice,
 } from './contract.js';
+import { IN_APP_REPORT } from './contract.js';
 import { AppDeliveryTasks } from './delivery-tasks.js';
 import type { NotificationRecord, NotificationRepositories } from './domain/repositories.js';
 import { IMAGE_TTL_MS, IN_APP_MS, IN_APP_SHOWN, LIMIT_WINDOW_MS } from './domain/rules.js';
@@ -355,7 +356,8 @@ export class NotificationService
             { label: 'notify from the app' },
         );
         if (presence !== 'away') {
-            return [];
+            // Shown in the app they are using: it reached them (CB-644).
+            return [{ ...IN_APP_REPORT }];
         }
         const views = await this.reaching(userId);
         return this.deliver(

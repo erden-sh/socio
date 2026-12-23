@@ -52,6 +52,15 @@ export type CadenceWords =
     | { kind: 'text'; text: string };
 
 /**
+ * A cadence written as a phrase (`every day at 09:00`), not a cron: what
+ * `cadenceNotation` puts back in the reader's words.
+ */
+export type CadencePhraseWords = Extract<CadenceWords, { kind: 'minutes' | 'hours' | 'days' | 'weeks' }>;
+
+/** The weekdays by number (0 is Sunday), as the notation's keys name them. */
+const NOTATION_DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'] as const;
+
+/**
  * The keys `cadenceSentence` reads, all in the `schedules.cadence`
  * namespace. Each variant (with a time, on a weekday, in some months) is
  * a key of its own rather than an i18next context: a locale that has the
@@ -89,7 +98,18 @@ export type CadenceKey = `schedules.cadence:${
     | 'cron.month-days'
     | 'cron.month-days-or-weekdays'
     | 'cron.month-days-or-named'
-    | 'cron.raw'}`;
+    | 'cron.raw'
+    | 'notation.minutes'
+    | 'notation.hours'
+    | 'notation.hours-at'
+    | 'notation.hours-past'
+    | 'notation.days'
+    | 'notation.days-at'
+    | 'notation.weeks'
+    | 'notation.weeks-at'
+    | 'notation.weeks-on'
+    | 'notation.weeks-on-at'
+    | `notation.day.${(typeof NOTATION_DAYS)[number]}`}`;
 
 /** A translate function for the `schedules.cadence` namespace (the client's `t`, or i18next's). */
 export type CadenceT = (key: CadenceKey, values?: Record<string, unknown>) => string;
@@ -197,4 +217,45 @@ export function cadenceSentence(words: CadenceWords, t: CadenceT, locale: string
               ? t('schedules.cadence:cron.every-months', { times, months })
               : t('schedules.cadence:cron.every', { times });
     return upperFirst(said, locale);
+}
+
+/**
+ * A phrase cadence as the person or socio wrote it, in the reader's words:
+ * `every day at 09:00`, `every 2 weeks on friday at 17:00`. It reads
+ * mid-sentence, after a socio's name or before the time zone (the
+ * Schedules list, a goal's line, a socio's Scheduled panel). In en-US it
+ * is the stored notation, byte for byte (tests/schedule-cadence-i18n.test.ts);
+ * a cron has no words here and shows as written.
+ */
+export function cadenceNotation(words: CadencePhraseWords, t: CadenceT): string {
+    const clock = (at: CadenceClock) => t('schedules.cadence:clock', { at: clockDate(at), formatParams: UTC });
+    const count = words.every;
+    switch (words.kind) {
+        case 'minutes':
+            return t('schedules.cadence:notation.minutes', { count });
+        case 'hours':
+            return words.pastHour !== undefined
+                ? t('schedules.cadence:notation.hours-past', { count, minute: pad(words.pastHour) })
+                : words.at
+                  ? t('schedules.cadence:notation.hours-at', { count, time: clock(words.at) })
+                  : t('schedules.cadence:notation.hours', { count });
+        case 'days':
+            return words.at
+                ? t('schedules.cadence:notation.days-at', { count, time: clock(words.at) })
+                : t('schedules.cadence:notation.days', { count });
+        case 'weeks': {
+            const day =
+                words.weekday === undefined
+                    ? undefined
+                    : t(`schedules.cadence:notation.day.${NOTATION_DAYS[words.weekday]}`);
+            const time = words.at && clock(words.at);
+            return day
+                ? time
+                    ? t('schedules.cadence:notation.weeks-on-at', { count, day, time })
+                    : t('schedules.cadence:notation.weeks-on', { count, day })
+                : time
+                  ? t('schedules.cadence:notation.weeks-at', { count, time })
+                  : t('schedules.cadence:notation.weeks', { count });
+        }
+    }
 }

@@ -406,8 +406,11 @@ export interface TableLayout {
     readonly scrolls: boolean;
 }
 
-/** The narrowest label column: a name like "Northeast" beside its chevron and an Unverified tag. */
-export const TABLE_LABEL_MIN = 132;
+/**
+ * The narrowest label column: a name like "Northeast" on one line beside its chevron (an Unverified
+ * tag goes under the name, never beside it), so a two-figure table fits a 390-point phone's card.
+ */
+export const TABLE_LABEL_MIN = 112;
 /** The narrowest figure column: a figure like "$1,234,567" or "+12.4 pts" at the body size. */
 export const TABLE_FIGURE_MIN = 96;
 /** The gap before each figure column (the rows' `gap-2`). */

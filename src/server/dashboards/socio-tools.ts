@@ -38,6 +38,8 @@ const viewDefinition = jsonObject.describe(
     'The view: name, layout (table, list, board…), query (filter, sort), fields [{ field }], options. Its dataset, table, id, version and visibility are set for you. Format: read_docs /docs/data-for-agents.',
 );
 
+const SOURCE_IDS = 'Sources are dataset ids from list_data_sources, not names.';
+
 const FORMAT = 'First read the format with read_docs /docs/data-for-agents (a worked example included).';
 
 const UNTRUSTED =
@@ -111,19 +113,19 @@ export function dashboardTools(
     const tools = [
         defineTool({
             name: 'list_data_sources',
-            description: `List the datasets you can query with specs for the user you are helping: your scratch dataset and the datasets granted to you, that they can read too. Returns id, name, description, whose it is and how many tables. ${UNTRUSTED}`,
+            description: `List the datasets you can query with specs for the user you are helping: your scratch dataset and the datasets granted to you, that they can read too. Returns id, name, description, whose it is and how many tables, and a hint when only your scratch dataset is there. ${UNTRUSTED}`,
             parameters: z.object({}),
             execute: () => run(() => reads.listSources(reader)),
         }),
         defineTool({
             name: 'describe_source',
-            description: `Describe one dataset from list_data_sources: its tables with row counts, and each field's name, type, kind (what a query spec's operators follow), label and settings. Never rows. ${UNTRUSTED}`,
+            description: `Describe one dataset from list_data_sources: its tables with row counts, and each field's name, type, kind (what a query spec's operators follow), label and settings. Never rows. ${SOURCE_IDS} ${UNTRUSTED}`,
             parameters: z.object({ source: id.describe('The dataset id from list_data_sources.') }),
             execute: ({ source }) => run(() => reads.describeSource(reader, source)),
         }),
         defineTool({
             name: 'preview_query',
-            description: `Run a query spec and see at most 50 rows (fewer when the answer is large), its columns and totals. spec is the same JSON a dashboard block's query uses, with source { dataset, table }. A spec with problems answers { ok: false, problems } with JSON paths. ${FORMAT} ${UNTRUSTED}`,
+            description: `Run a query spec and see at most 50 rows (fewer when the answer is large), its columns and totals. spec is the same JSON a dashboard block's query uses, with source { dataset, table }. A spec with problems answers { ok: false, problems } with JSON paths. ${SOURCE_IDS} ${FORMAT} ${UNTRUSTED}`,
             parameters: z.object({
                 spec: jsonObject.describe(
                     'A query spec: source, filter, groupBy, measures, time, window, windows, sort, totals.',

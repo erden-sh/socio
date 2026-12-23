@@ -1,6 +1,6 @@
 import { VIEW_READ_CODES, type ViewReadCode, type ViewSummary } from '@socio/shared/dataset-views/contract';
 
-import { datasets, type Words } from '../i18n/words';
+import { DATASPACE_VIEWS, datasets, dataspaceViews, type Words } from '../i18n/words';
 import {
     LIVE_LAYOUTS,
     readsLayout,
@@ -18,35 +18,34 @@ import { type StampWait, stampWaitOf } from '../sync/view-stamps';
 // and the paging footer. No React Native: tests/shell runs it under Node.
 
 /**
- * Every shared read code (`VIEW_READ_CODES`) in plain words. A `Record` over the codes, so a code
- * shared adds fails the app's typecheck until it is worded here (and placed in `READ_CODE_KINDS`).
- * The write routes answer these too (a view gone, a body too large): `refusalCopy` words them so.
+ * Every shared read code (`VIEW_READ_CODES`) as a line (`app.datasets:reads.*`). A `Record` over the
+ * codes, so a code shared adds fails the app's typecheck until it is worded here (and placed in
+ * `READ_CODE_KINDS`). The write routes answer these too (a view gone, a body too large):
+ * `refusalCopy` words them so.
  */
-export const READ_CODE_COPY: Readonly<Record<ViewReadCode, string>> = {
-    [VIEW_READ_CODES.flagsUnavailable]: 'This server doesn’t serve dataset views yet. They open here once it does.',
-    [VIEW_READ_CODES.datasetNotFound]: 'This dataset was deleted, or you no longer have access to it.',
-    [VIEW_READ_CODES.tableMissing]: 'This table isn’t in its dataset anymore.',
-    [VIEW_READ_CODES.viewNotFound]: 'This view was deleted, or you no longer have access to its dataset.',
-    [VIEW_READ_CODES.tokenUserOnly]: 'You can’t read this table.',
-    [VIEW_READ_CODES.viewAnalytical]: 'Analytical tables open on the web for now.',
-    [VIEW_READ_CODES.viewLayoutUnsupported]: 'This server can’t show this kind of view yet. Open it on the web.',
-    [VIEW_READ_CODES.viewNoStamps]: 'Couldn’t check this view for changes. Pull to read it again.',
-    [VIEW_READ_CODES.viewNoRowid]: 'This table’s rows have nothing that tells them apart, so they can’t be shown here.',
-    [VIEW_READ_CODES.cursorInvalid]: 'This view changed while you scrolled. Pull to read it again.',
-    [VIEW_READ_CODES.cursorStale]: 'This view changed while you scrolled. Pull to read it again.',
-    [VIEW_READ_CODES.specProblems]: 'This view’s totals or groups can’t be counted here. Open it on the web.',
-    [VIEW_READ_CODES.viewIndexIncomplete]:
-        'This view is sorted by values too long to page through. Sort it by a shorter field to read it here.',
-    [VIEW_READ_CODES.viewRowTooLarge]:
-        'A row in this view is too large to send to the phone. Hide some of its fields, or open it on the web.',
-    [VIEW_READ_CODES.viewKeyTooLong]: 'This table’s rows have keys too long to send to the phone.',
-    [VIEW_READ_CODES.viewTooLarge]: 'This view is too large to save. Remove some of its filters or fields.',
-    [VIEW_READ_CODES.queryRateLimited]: 'Too many reads at once. Wait a minute, then pull to try again.',
-    [VIEW_READ_CODES.queryTimeout]: 'This view took too long to read. Narrow its filter, or pull to try again.',
+export const READ_CODE_COPY: Readonly<Record<ViewReadCode, Words>> = {
+    [VIEW_READ_CODES.flagsUnavailable]: datasets('reads.not-served'),
+    [VIEW_READ_CODES.datasetNotFound]: datasets('reads.dataset-gone'),
+    [VIEW_READ_CODES.tableMissing]: datasets('reads.table-gone'),
+    [VIEW_READ_CODES.viewNotFound]: datasets('reads.view-gone'),
+    [VIEW_READ_CODES.tokenUserOnly]: datasets('reads.cant-read'),
+    [VIEW_READ_CODES.viewAnalytical]: datasets('web.analytical'),
+    [VIEW_READ_CODES.viewLayoutUnsupported]: datasets('reads.layout'),
+    [VIEW_READ_CODES.viewNoStamps]: datasets('reads.no-stamps'),
+    [VIEW_READ_CODES.viewNoRowid]: datasets('reads.no-rowid'),
+    [VIEW_READ_CODES.cursorInvalid]: datasets('reads.scrolled'),
+    [VIEW_READ_CODES.cursorStale]: datasets('reads.scrolled'),
+    [VIEW_READ_CODES.specProblems]: datasets('reads.spec'),
+    [VIEW_READ_CODES.viewIndexIncomplete]: datasets('reads.index-incomplete'),
+    [VIEW_READ_CODES.viewRowTooLarge]: datasets('reads.row-too-large'),
+    [VIEW_READ_CODES.viewKeyTooLong]: datasets('reads.key-too-long'),
+    [VIEW_READ_CODES.viewTooLarge]: datasets('reads.too-large-to-save'),
+    [VIEW_READ_CODES.queryRateLimited]: datasets('reads.rate-limited'),
+    [VIEW_READ_CODES.queryTimeout]: datasets('reads.timeout'),
 };
 
-/** Why a read failed, in plain words; null is no answer at all. */
-export function readErrorCopy(error: Pick<ViewSourceError, 'kind' | 'code'> | null): string {
+/** Why a read failed, as a line; null is no answer at all. */
+export function readErrorCopy(error: Pick<ViewSourceError, 'kind' | 'code'> | null): Words {
     switch (error?.kind) {
         case 'not-served':
             return READ_CODE_COPY[VIEW_READ_CODES.flagsUnavailable];
@@ -56,37 +55,31 @@ export function readErrorCopy(error: Pick<ViewSourceError, 'kind' | 'code'> | nu
                 ? READ_CODE_COPY[error.code]
                 : READ_CODE_COPY[VIEW_READ_CODES.viewNotFound];
         case 'refused':
-            return 'You can’t read this table.';
+            return datasets('reads.cant-read');
         case 'too-large':
             return isReadCode(error.code) && error.code !== VIEW_READ_CODES.viewTooLarge
                 ? READ_CODE_COPY[error.code]
-                : 'This view holds more than the phone can be sent.';
+                : datasets('reads.too-large');
         case 'invalid':
-            return isReadCode(error.code)
-                ? READ_CODE_COPY[error.code]
-                : 'This server can’t read this view yet. Open it on the web.';
+            return isReadCode(error.code) ? READ_CODE_COPY[error.code] : datasets('reads.invalid');
         case 'cursor-stale':
-            return error.code === VIEW_MOVED
-                ? 'This view changed while it was being read. Pull to read it again.'
-                : 'This view changed while you scrolled. Pull to read it again.';
+            return error.code === VIEW_MOVED ? datasets('reads.moved') : datasets('reads.scrolled');
         case 'analytical':
             return READ_CODE_COPY[VIEW_READ_CODES.viewAnalytical];
         case 'layout':
             return READ_CODE_COPY[VIEW_READ_CODES.viewLayoutUnsupported];
         case 'offline':
         case undefined:
-            return 'Couldn’t reach the server. Pull to try again.';
+            return datasets('reads.offline');
         default: {
             const code = error?.code ?? null;
             return code === VIEW_READ_CODES.queryRateLimited || code === VIEW_READ_CODES.queryTimeout
                 ? READ_CODE_COPY[code]
-                : 'Couldn’t read this view. Pull to try again.';
+                : datasets('reads.failed');
         }
     }
 }
 
-/** The web's table views' namespace (`dataspace.views`), for the words a view says as the web's does. */
-export const DATASPACE_VIEWS = 'dataspace.views';
 /** The server's data errors' namespace (`errors.dataspace`), as the web says them by their code. */
 export const DATASPACE_ERRORS = 'errors.dataspace';
 
@@ -124,52 +117,52 @@ export function unavailableCopy(kind: ViewUnavailable, layout: string): { headli
 }
 
 /**
- * A view's line in the dataset's list: who sees it, a draft, and "Opens on the web" for a layout
- * the phone doesn't show (`readsLayout`, with the server's `layouts`).
+ * A view's line in the dataset's list, as its parts (the screen says each and joins them with " · "):
+ * who sees it, a draft, and "Opens on the web" for a layout the phone doesn't show (`readsLayout`,
+ * with the server's `layouts`).
  */
 export function viewRowSubtitle(
     view: Pick<ViewSummary, 'layout' | 'visibility' | 'hasDraft'>,
     served: readonly string[] | undefined,
     live = true,
-): string {
+): readonly Words[] {
     return [
-        view.visibility === 'personal' ? 'Only you' : 'Shared',
-        view.hasDraft ? 'Changed for you' : null,
-        live && !readsLayout(view.layout, served) ? 'Opens on the web' : null,
-    ]
-        .filter(Boolean)
-        .join(' · ');
+        view.visibility === 'personal' ? ONLY_YOU : SHARED,
+        ...(view.hasDraft ? [CHANGED_FOR_YOU] : []),
+        ...(live && !readsLayout(view.layout, served) ? [datasets('list.on-web')] : []),
+    ];
 }
 
-const when = (at: number, timeZone?: string) =>
-    new Intl.DateTimeFormat('en-US', {
-        ...(timeZone === undefined ? {} : { timeZone }),
-        month: 'short',
-        day: 'numeric',
-        hour: 'numeric',
-        minute: '2-digit',
-    }).format(at);
+/** Who sees a view, on its row: only its owner, or everyone who reads the dataset. */
+export const ONLY_YOU: Words = datasets('list.only-you');
+export const SHARED: Words = datasets('list.shared');
+/** A view with the person's own unsaved changes (a draft), as the web's tab marks it. */
+export const CHANGED_FOR_YOU: Words = dataspaceViews('draft-mark');
+
+/** A time a stored copy was read, said in the zone the view's rows are read in. */
+const inZone = (timeZone?: string): Pick<Words, 'formats'> =>
+    timeZone === undefined ? {} : { formats: { at: { timeZone } } };
 
 /** The line over a stored copy the server couldn't refresh: offline, or another failure. */
 export function storedLine(
     read: Pick<ViewReadState, 'from' | 'storedAt' | 'error' | 'opening'>,
     timeZone?: string,
-): string | null {
+): Words | null {
     if (read.from !== 'stored' || read.storedAt === null || read.error === null) {
         return null;
     }
-    const saved = when(read.storedAt, timeZone);
+    const zone = inZone(timeZone);
     // The stamps' own line (`stampWaitCopy`) says why, in a banner of its own; it stays up while the
     // view is read again by itself.
     if (stampWaitOf(read.error) !== null) {
-        return `Showing this view as of ${saved}.`;
+        return { ...datasets('reads.stored', { at: read.storedAt }), ...zone };
     }
     if (read.opening) {
         return null;
     }
     return read.error.kind === 'offline'
-        ? `Offline. Showing this view as of ${saved}.`
-        : `${readErrorCopy(read.error)} Showing this view as of ${saved}.`;
+        ? { ...datasets('reads.stored-offline', { at: read.storedAt }), ...zone }
+        : { ...datasets('reads.stored-failed', { at: read.storedAt, why: readErrorCopy(read.error) }), ...zone };
 }
 
 /** Whether a later page waits: none, one to read, being read, or refused (try again). */
@@ -189,41 +182,40 @@ export function pageMore(read: Pick<ViewReadState, 'page' | 'more'>): PageMore {
  * The line under the rows: how many show, and whether more come. With the first page's `total`
  * (the rows the filter matches) it says "100 of 240 rows"; without one, as before.
  */
-export function footerLine(rows: number, truncated: boolean, more: PageMore, total?: number): string {
-    const plural = (n: number) => (n === 1 ? 'row' : 'rows');
+export function footerLine(rows: number, truncated: boolean, more: PageMore, total?: number): Words {
     const shown =
         total !== undefined && total > rows
-            ? `${rows.toLocaleString('en-US')} of ${total.toLocaleString('en-US')} ${plural(total)}`
-            : `${rows.toLocaleString('en-US')} ${plural(rows)}`;
+            ? datasets('footer.of', { shown: rows, count: total })
+            : dataspaceViews('shown', { count: rows });
     switch (more) {
         case 'more':
-            return `${shown}, more below`;
+            return datasets('footer.more', { rows: shown });
         case 'loading':
-            return `${shown}, loading more…`;
+            return datasets('footer.loading', { rows: shown });
         case 'failed':
-            return `${shown}. Couldn’t load more.`;
+            return datasets('footer.failed', { rows: shown });
         default:
-            return truncated ? `${shown}, more on the next read` : shown;
+            return truncated ? datasets('footer.truncated', { rows: shown }) : shown;
     }
 }
 
 /** The line under a table on the dataset's screen: why its views aren't listed, an offline copy, or none. */
-export function tableNote(read: ViewListRead, timeZone?: string): string | null {
+export function tableNote(read: ViewListRead, timeZone?: string): Words | null {
     if (read.list !== null) {
         if (read.list.table.analytical) {
-            return 'Analytical tables open on the web for now.';
+            return datasets('web.analytical');
         }
         return read.from === 'stored' && read.storedAt !== null
-            ? `Offline. Showing the views as of ${when(read.storedAt, timeZone)}.`
+            ? { ...datasets('table-note.offline', { at: read.storedAt }), ...inZone(timeZone) }
             : null;
     }
     switch (read.error?.kind) {
         case 'not-served':
-            return 'Views open here once this server serves them.';
+            return datasets('table-note.not-served');
         case 'gone':
         case 'refused':
-            return 'You no longer have access to this table.';
+            return datasets('table-note.no-access');
         default:
-            return 'Couldn’t read this table’s views. Pull to try again.';
+            return datasets('table-note.failed');
     }
 }
