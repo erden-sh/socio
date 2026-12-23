@@ -15,7 +15,13 @@ import type {
 } from './contract.js';
 
 /** What the server writes from, and `common` for the nested product name (`$t(common:product)`). */
-const NAMESPACES: readonly (ServerNamespace | 'common')[] = ['notifications', 'telegram.bot', 'emails', 'common'];
+const NAMESPACES: readonly (ServerNamespace | 'common')[] = [
+    'notifications',
+    'telegram.bot',
+    'emails',
+    'approvals.requests',
+    'common',
+];
 
 export interface ServerTextOptions {
     /** The dictionaries: the process's catalog (`processI18nCatalog`), over the build's dist/i18n. */

@@ -2423,6 +2423,19 @@ export interface EnglishResources {
             description: 'Approve to let it go ahead, or deny. <all>All approvals</all>';
         };
     };
+    'approvals.requests': {
+        schedule: {
+            summary: 'Schedule “{{title}}”, {{cadence}}';
+            cadence: 'Cadence: {{cadence}} ({{zone}}); first run {{firstRun}} ({{zone}}).';
+            turn: 'Runs a turn of this socio as you, on your inference, in its own conversation:\n{{prompt}}';
+            job: 'Runs the job “{{name}}” (version {{version}}, at most {{seconds}} s) in this socio’s computer.';
+            manage: 'Pause or cancel it any time under Schedules & jobs.';
+        };
+        goal: {
+            summary: 'Work toward “{{title}}”, {{cadence}}';
+            runs: 'It runs in a conversation of its own, as you, until it is done.';
+        };
+    };
     apps: {
         title: 'Apps';
         refresh: 'Refresh';
@@ -15726,6 +15739,21 @@ export interface EnglishResources {
             already_denied: 'Already denied.';
             already_expired: 'Already expired.';
             already_failed: 'Already failed.';
+            notice: {
+                needed: 'Approval needed: {{summary}}.';
+                card: 'Decide on its card in $t(common:product): {{where}}';
+                where: 'Approvals in $t(common:product)';
+                more: '{{details}}… (the rest is in the app)';
+                review: 'Auto review passed it to you: {{reason}}';
+                decide: 'Approve or deny it below, or in $t(common:product): {{where}}';
+                carries_on: {
+                    dm: 'The socio carries on here once you decide.';
+                    topic: 'The socio carries on in the topic once you decide.';
+                    group: 'The socio carries on in the group once you decide.';
+                };
+                approve: 'Approve';
+                deny: 'Deny';
+            };
         };
         jobs: {
             unavailable: 'Jobs are not available here.';

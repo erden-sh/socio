@@ -75,6 +75,10 @@
         "label": "Approvals · Request card",
         "where": "The card for one request a socio asks permission for, with Approve and Deny buttons. It shows in the chat, in the bar above the message box, on a request's own page, and in the Waiting for you panel on a socio's page. The phone app's cards and bar use some too."
     },
+    "approvals.requests": {
+        "label": "Approvals · What a socio's request says",
+        "where": "The text of some requests a socio asks permission for (creating a schedule, taking on a goal) and their detail lines: on approval cards, the bar above the message box, the Approvals lists, push notifications and Telegram notices."
+    },
     "approvals.capabilities": {
         "label": "Approvals · What a socio asks to do",
         "where": "The words for each kind of action a socio asks permission for: in a request's heading and the bar above the message box (\"Ada asks to create datasets\"), on the Approvals page's policies, and on the phone app's cards, bar and lists."
@@ -1005,7 +1009,7 @@
     },
     "telegram.bot": {
         "label": "Telegram · Bot messages",
-        "where": "What the workspace's Telegram bot writes itself: how to link an account, replies to its commands, buttons, job progress, room topic notices, sign-in codes and links, and why a message wasn't answered."
+        "where": "What the workspace's Telegram bot writes itself: how to link an account, replies to its commands, buttons, the notice of a request waiting for approval, job progress, room topic notices, sign-in codes and links, and why a message wasn't answered."
     },
     "voice": {
         "label": "Chat · Voice and dictation",

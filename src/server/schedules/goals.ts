@@ -12,6 +12,7 @@ import {
 
 import type { ApprovalOutcome, ApprovalsShape } from '../approvals/contract.js';
 
+import { goalSetWords } from './approval-words.js';
 import { type GoalsShape, ScheduleError } from './contract.js';
 import type { Goal } from './domain/repositories.js';
 import type { ScheduleService } from './service.js';
@@ -168,6 +169,8 @@ export class GoalService implements GoalsShape {
                 ...(data.detail ? [data.detail] : []),
                 'It runs in a conversation of its own, as you, until it is done.',
             ],
+            // The same, as words its person reads in their language.
+            words: goalSetWords(data),
             payload,
             ...(threadId ? { threadId } : {}),
         });
