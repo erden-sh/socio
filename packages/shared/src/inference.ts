@@ -111,6 +111,19 @@ export interface OperatorInferenceState {
     backends: InferenceBackendView[];
     defaultBackendId: string | null;
     byoKinds: ByoKindView[];
+    /**
+     * The server's MODEL_CONTEXT_WINDOW and the backend it describes
+     * (socio-136): a backend with this base URL and model and no window of
+     * its own uses it. Absent when unset, or from an older server.
+     */
+    environmentContextWindow?: EnvironmentContextWindow;
+}
+
+/** MODEL_CONTEXT_WINDOW, with the OPENAI_BASE_URL and OPENAI_MODEL it applies to. */
+export interface EnvironmentContextWindow {
+    baseUrl: string;
+    model: string;
+    tokens: number;
 }
 
 /** Create or edit an `openai-compatible` backend. */

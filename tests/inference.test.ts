@@ -228,11 +228,36 @@ it('uses MODEL_CONTEXT_WINDOW for the seeded backend when it stores no window (s
     expect((await inference.shared())?.capabilities.contextWindow).toBe(65_536);
 });
 
-it('keeps MODEL_CONTEXT_WINDOW off backends for another model (socio-136)', async () => {
+it('keeps MODEL_CONTEXT_WINDOW off a backend whose model or base URL differs (socio-136)', async () => {
     const { inference } = service();
     await inference.seed({ ...MODEL_CONFIG, contextWindow: 262_144 });
-    const other = await inference.createBackend({ ...backend, model: 'another-model' });
-    expect(other.contextWindow).toEqual({ tokens: 32_768, source: 'default' });
+    expect((await inference.operatorState()).environmentContextWindow).toEqual({
+        baseUrl: 'https://model.invalid/v1',
+        model: 'custom-model',
+        tokens: 262_144,
+    });
+    // Same base URL, another model.
+    const otherModel = await inference.createBackend({
+        ...backend,
+        baseUrl: 'https://model.invalid/v1',
+        model: 'another-model',
+    });
+    expect(otherModel.contextWindow).toEqual({ tokens: 32_768, source: 'default' });
+    // Same model, another base URL.
+    const otherUrl = await inference.createBackend({ ...backend, model: 'custom-model' });
+    expect(otherUrl.contextWindow).toEqual({ tokens: 32_768, source: 'default' });
+});
+
+it('says MODEL_CONTEXT_WINDOW applies when an operator created the first backend (socio-136)', async () => {
+    const { inference, log } = service();
+    await inference.createBackend({ ...backend, baseUrl: 'https://model.invalid/v1', model: 'custom-model' });
+    log.length = 0;
+    expect(await inference.seed({ ...MODEL_CONFIG, contextWindow: 262_144 })).toBe('kept');
+    expect(log).toEqual([expect.stringContaining('except MODEL_CONTEXT_WINDOW')]);
+    expect((await inference.operatorState()).backends[0].contextWindow).toEqual({
+        tokens: 262_144,
+        source: 'environment',
+    });
 });
 
 it('does not seed over backends an operator created first', async () => {

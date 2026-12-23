@@ -279,19 +279,21 @@ export class InferenceService implements InferenceShape {
             return step.result;
         }
         const { seeded } = step;
+        // MODEL_CONTEXT_WINDOW does apply to a backend with no window of its own (socio-136).
+        const windowApplies = (await this.store.backends()).some(
+            (backend) => this.contextWindowOf(backend).source === 'environment',
+        );
         if (!Object.keys(seeded).length) {
             if (settings.baseUrl) {
                 this.log(
-                    'Inference: OPENAI_BASE_URL and the other model settings are ignored; backends are managed on the Operator page.',
+                    windowApplies
+                        ? 'Inference: OPENAI_BASE_URL and the other model settings are ignored, except MODEL_CONTEXT_WINDOW for the backend with that base URL and model and no window of its own; backends are managed on the Operator page.'
+                        : 'Inference: OPENAI_BASE_URL and the other model settings are ignored; backends are managed on the Operator page.',
                 );
             }
             return 'kept';
         }
         const current = snapshot(settings);
-        // MODEL_CONTEXT_WINDOW does apply to a backend with no window of its own (socio-136).
-        const windowApplies = (await this.store.backends()).some(
-            (backend) => this.contextWindowOf(backend).source === 'environment',
-        );
         const changed = SEEDED_FIELDS.filter(
             ([field]) => JSON.stringify(seeded[field] ?? null) !== JSON.stringify(current[field]),
         )
@@ -768,6 +770,7 @@ export class InferenceService implements InferenceShape {
         return {
             backends: (await this.store.backends()).map((backend) => this.view(backend, defaultId)),
             defaultBackendId: defaultId,
+            ...(this.envWindow ? { environmentContextWindow: { ...this.envWindow } } : {}),
             byoKinds: this.byoKinds().map((kind) => ({
                 id: kind.id,
                 label: kind.label,
