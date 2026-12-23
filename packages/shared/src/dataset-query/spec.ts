@@ -8,7 +8,7 @@
  * SQL text: field names must name real columns, and values are bound as
  * parameters.
  */
-import { z } from 'zod';
+import { z, type ZodError } from 'zod';
 
 import { FILTER_OPS, type FilterOp } from './operators.js';
 
@@ -197,6 +197,16 @@ export const queryGroup = z.union([
             field: fieldName,
             /** A date bucket for date fields; `{ step }` for numbers. */
             bucket: z.union([z.enum(DATE_BUCKETS), z.object({ step: z.number().positive() }).strict()]).optional(),
+            /**
+             * A JSON field of arrays, by element (an aggregate's only): each
+             * row counts once under each distinct element it holds, a text or
+             * a whole number below 2^53 in magnitude (read as a double, as
+             * digits), so the groups' counts may add up to more than the rows.
+             * Decimals and other values are no element; a row with none (null,
+             * `[]`, or a value that isn't an array of scalars) is in the empty
+             * group.
+             */
+            each: z.literal(true).optional(),
         })
         .strict(),
     z.object({ segment: name }).strict(),
@@ -229,7 +239,7 @@ export const baseMeasure = z
     .object({
         name,
         op: z.enum(BASE_MEASURE_OPS),
-        /** Absent for `count`: rows. */
+        /** Optional for `count`: without it rows, with it the rows where the field is not empty. */
         field: fieldName.optional(),
         /** A filtered measure. */
         where: filterNode.optional(),
@@ -329,7 +339,8 @@ export type QuerySpecInput = z.input<typeof querySpec>;
 /**
  * A group's value, as a result holds it: the rows that have it.
  * - `field` (with `bucket`: the date's bucket start or the number's step
- *   floor, as the grouping computes it): rows whose grouping value is `value`.
+ *   floor, as the grouping computes it): rows whose grouping value is `value`
+ *   (with `each`: rows whose JSON array holds the element `value`).
  * - `time`: the rows whose day, the first non-empty of these date fields
  *   in the query's zone, falls in the time bucket that starts on `value`.
  * - `segment`: the rows a segment puts in the rules at these places (a
@@ -340,6 +351,8 @@ export type ExactGroup =
           field: string;
           value: string | number | boolean | null;
           bucket?: DateBucket | { step: number };
+          /** A grouping by element (`each`): the rows holding `value`, or holding none for `null`. */
+          each?: true;
       }
     | { time: string[]; bucket: DateBucket; value: string }
     | { segment: QuerySegment; places: number[] };
@@ -371,6 +384,90 @@ export const coded = (
     params?: Record<string, string | number>,
 ): SpecProblem => ({ path, message, code, ...(params ? { params } : {}) });
 
+/**
+ * What to write at a path that agents often get wrong, in the words a
+ * problem ends with. The first pattern that matches the JSON path wins.
+ */
+const SHAPE_HINTS: ReadonlyArray<readonly [RegExp, string]> = [
+    [
+        /\.measures\[\d+\]$/,
+        'a measure object: { "name", "op": "count" | "count_distinct" | "sum" | "avg" | "min" | "max", "field"? } (count takes an optional "field": without it, rows; with it, the rows where the field is not empty; the other ops need one), { "name", "expr": { "div": ["a", "b"] } } or { "name", "running": { "of": "<measure>" } }, never a bare string',
+    ],
+    [
+        /\.groupBy\[\d+\]$/,
+        'a grouping object: { "field": "<column>", "bucket"?: "month" }, { "field": "<JSON array column>", "each": true } or { "segment": "<name>" }',
+    ],
+    [/\.sort\[\d+\]$/, 'a sort object: { "field": "<column or measure>", "dir"?: "asc" | "desc" }'],
+    [
+        /\.source$/,
+        'a source: { "dataset": "<id>", "table": "<name>" } (inside a dashboard block, the name of one of its "sources"; to reuse the query of another block, put { "block": "<name>" } at the "query" of the block, not here)',
+    ],
+    [
+        /\.time$/,
+        'a time object: { "field": "<date column>", "bucket"?: "day" | "week" | "month" | "quarter" | "year" }',
+    ],
+    [
+        /\.windows?(\[\d+\])?$/,
+        'a window: "ytd", "previous_year", "trailing_12_months", "this_month", "previous_month", { "last_n": { "count", "unit" } } or { "between": [from, to] }',
+    ],
+    [
+        /\.filter(\.(all|any)\[\d+\])?$/,
+        'a condition { "field", "op", "value"? } or a group { "all": [...] } or { "any": [...] }',
+    ],
+    [
+        /\.blocks\.[^.[]+\.query$/,
+        'a query spec: { "source": "<source name>", "measures": [...], ... }, or { "block": "<name>" }',
+    ],
+    [/^\$\.layout$/, 'a layout: { "rows": [{ "blocks": ["<block name>", ...] }] } placing every block once'],
+    [/^\$\.layout\.rows\[\d+\]$/, 'a row: { "blocks": ["<block name>", ...], "widths"?: [n, ...] }'],
+    [
+        /^\$\.blocks$/,
+        'an object of named blocks: { "<name>": { "type": "tiles" | "bar" | "line" | "table" | ..., "title", ... } }',
+    ],
+    [/^\$\.sources$/, 'an object of named sources: { "<name>": { "dataset": "<id>", "table": "<name>" } }'],
+];
+
+/** A short phrase for a value's type, for "received …". */
+const received = (value: unknown) =>
+    value === undefined
+        ? 'nothing'
+        : value === null
+          ? 'null'
+          : Array.isArray(value)
+            ? 'a list'
+            : typeof value === 'object'
+              ? 'an object'
+              : `${typeof value} ${JSON.stringify(value)?.slice(0, 40)}`;
+
+/**
+ * Words for what a path expects, for a problem that would otherwise say
+ * only "Invalid input": the hint for the path, or the types the failing
+ * branches wanted.
+ */
+function expectedAt(at: string, branches: ReadonlyArray<ReadonlyArray<ZodIssue>>) {
+    const hint = SHAPE_HINTS.find(([pattern]) => pattern.test(at));
+    if (hint) {
+        return hint[1];
+    }
+    const types = new Set<string>();
+    for (const branch of branches) {
+        for (const issue of branch) {
+            if (issue.code === 'invalid_type' && issue.path.length === 0) {
+                types.add(String(issue.expected));
+            } else if (issue.code === 'unrecognized_keys' && issue.path.length === 0) {
+                types.add('an object with other keys');
+            }
+        }
+    }
+    return types.size ? [...types].join(' or ') : 'a different shape';
+}
+
+/** A problem's text with what is expected at its path added, when the path is one agents get wrong. */
+function hinted(at: string, message: string) {
+    const hint = SHAPE_HINTS.find(([pattern]) => pattern.test(at));
+    return hint && !message.includes(hint[1]) ? `${message} Expected ${hint[1]}.` : message;
+}
+
 /** A zod issue as a problem, with the code and parameters the clients' words need. */
 export function zodProblem(
     path: ReadonlyArray<string | number | symbol>,
@@ -388,14 +485,86 @@ export function zodProblem(
                 origin: String(more.origin),
             });
         case 'invalid_type':
-            return coded(at, 'invalid_type', issue.message, { expected: String(more.expected) });
+            return coded(at, 'invalid_type', hinted(at, issue.message), { expected: String(more.expected) });
         case 'invalid_value':
             return coded(at, 'invalid_value', issue.message, { values: list(more.values) });
         case 'unrecognized_keys':
             return coded(at, 'unrecognized_keys', issue.message, { keys: list(more.keys) });
         default:
-            return { path: at, message: issue.message };
+            return {
+                path: at,
+                message: issue.message === 'Invalid input' ? hinted(at, 'Not valid here.') : issue.message,
+            };
     }
+}
+
+type ZodIssue = ZodError['issues'][number];
+
+/**
+ * A schema's zod problems as paths, each with what was expected there
+ * and what came. A union whose branches all miss is narrowed to its
+ * closest branch (one with a key missing over one of the wrong type or
+ * with unknown keys), so a filter group with a bad member says what is
+ * wrong with that member; when no branch is close, the problem says what
+ * the path expects (`SHAPE_HINTS`, or the branches' types) and what it got,
+ * never just "Invalid input". `at` is where `input` sits in the larger
+ * document, for a schema run on a part of it.
+ */
+export function zodProblems(
+    error: ZodError,
+    input: unknown,
+    at: ReadonlyArray<string | number | symbol> = [],
+): SpecProblem[] {
+    const out: SpecProblem[] = [];
+    const valueAt = (path: PropertyKey[]) =>
+        path.reduce<unknown>(
+            (v, key) => (v && typeof v === 'object' ? (v as Record<PropertyKey, unknown>)[key] : undefined),
+            input,
+        );
+    const walk = (issues: readonly ZodIssue[]) => {
+        for (const issue of issues) {
+            if (issue.code === 'invalid_union' && issue.errors.length) {
+                const here = issue.path;
+                // A branch of the wrong type or with unknown keys misses
+                // the input by far; one with a key missing, by a little.
+                const misfits = (branch: readonly ZodIssue[]) =>
+                    branch.reduce(
+                        (sum, i) =>
+                            sum +
+                            // Branch paths are relative to the union's.
+                            ((i.code === 'unrecognized_keys' || i.code === 'invalid_type') && i.path.length === 0
+                                ? 10
+                                : i.code === 'invalid_type' &&
+                                    i.path.length === 1 &&
+                                    valueAt([...here, ...i.path]) === undefined
+                                  ? 1
+                                  : 0),
+                        0,
+                    );
+                const best = [...issue.errors].sort((a, b) => misfits(a) - misfits(b) || a.length - b.length)[0]!;
+                if (misfits(best) >= 10) {
+                    // Nothing fits well enough to narrow it: say what is expected and what came.
+                    const path = specPath([...at, ...here]);
+                    const value = valueAt(here);
+                    const expected = expectedAt(path, issue.errors);
+                    out.push({
+                        path,
+                        message:
+                            value === undefined
+                                ? `Required: expected ${expected}.`
+                                : `Expected ${expected}, received ${received(value)}.`,
+                    });
+                } else {
+                    walk(best.map((i) => ({ ...i, path: [...here, ...i.path] })) as ZodIssue[]);
+                }
+                continue;
+            }
+            out.push(zodProblem([...at, ...issue.path], issue));
+        }
+    };
+    walk(error.issues);
+    // One problem per path and message.
+    return out.filter((p, i) => out.findIndex((q) => q.path === p.path && q.message === p.message) === i);
 }
 
 /** The answer of `POST /api/data/specs/validate`. */

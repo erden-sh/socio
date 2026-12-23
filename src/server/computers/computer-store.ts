@@ -71,6 +71,20 @@ export class ComputerStore implements ComputerRecordsShape {
     audit(id: string): Promise<ComputerAudit[]> {
         return this.audits.latest(id, 50);
     }
+    /** Counts a failed start, claiming the run's notice when it is due (CB-644). */
+    startFailed(dotId: string, failure: { at: number; cause: string }, threshold: number, leaseMs: number) {
+        return this.audits.startFailed(dotId, failure, threshold, leaseMs);
+    }
+    noticeSent(dotId: string, claim: number, at: number) {
+        return this.audits.noticeSent(dotId, claim, at);
+    }
+    noticeFailed(dotId: string, claim: number) {
+        return this.audits.noticeFailed(dotId, claim);
+    }
+    /** A start that worked ends the streak. */
+    startSucceeded(dotId: string) {
+        this.audits.startSucceeded(dotId);
+    }
     /** The socio's entries at or before `before`, newest first (its activity). */
     activity(dotId: string, before: number, limit: number) {
         return this.audits.activity(dotId, before, limit);

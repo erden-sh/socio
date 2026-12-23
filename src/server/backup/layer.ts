@@ -13,10 +13,12 @@
 import { Context, Effect, Layer } from 'effect';
 
 import type { CopyAlertThresholds } from '@socio/shared/continuous-copy';
+import type { AppNoticeWords } from '@socio/shared/notifications';
 import { DEFAULT_PLUGIN_BACKUP_MAX_GB, GIB, type PluginBackupStatus } from '@socio/shared/plugins/plugin-backup';
 import type { BackupSchedule, RestoreDrillResult, Settings } from '@socio/shared/types';
 
 import { Data, type DataSpaceShape } from '../dataspace/contract.js';
+import type { ServerNoticeWords } from '../notifications/contract.js';
 import { WorkspaceSettings } from '../settings/contract.js';
 import { ObjectStores, StorageConfig, type ObjectStoresShape, type StorageConfigShape } from '../storage/contract.js';
 
@@ -27,8 +29,10 @@ import type { PluginSnapshotHost } from './plugin-snapshots.js';
 /** A notice to every active admin, from the app itself (`AdminNotices.notifyAdmins`). */
 export interface AdminNotice {
     trigger: string;
+    /** In English; `words` holds the same by key, written in each reader's language. */
     title: string;
     message: string;
+    words?: AppNoticeWords;
     path: string;
 }
 
@@ -95,20 +99,14 @@ export function makeBackupService({ config, data, stores, storage, schedule, hos
         // Settings → General → Backup schedule, over the intervals (CB-112).
         schedule: () => schedule().backupSchedule,
         // The restore drill (CB-111): admins hear of a failure wherever they are.
-        onDrillFailure: (result: RestoreDrillResult) =>
-            host.notifyAdmins({
-                trigger: 'restore_drill',
-                title: 'Restore drill failed',
-                message: `${result.error ?? 'A restore from the continuous copy failed.'} See Service setup.`,
-                path: '/settings/workspace',
-            }),
+        onDrillFailure: (result: RestoreDrillResult) => host.notifyAdmins(drillFailedNotice(result.error)),
         // The continuous copy's alerts (CB-315): an admin's thresholds from
         // Settings over the environment's; admins hear of each change.
         ...(config.copyAlerts
             ? {
                   copyAlerts: () => copyAlertsInForce(config.copyAlerts!, schedule().limits),
-                  onCopyAlert: ({ title, message, path }: { title: string; message: string; path: string }) =>
-                      host.notifyAdmins({ trigger: 'continuous_copy', title, message, path }),
+                  onCopyAlert: ({ title, message, words, path }: Omit<AdminNotice, 'trigger'>) =>
+                      host.notifyAdmins({ trigger: 'continuous_copy', title, message, words, path }),
               }
             : {}),
         // Plugins that keep state on their own volumes (CB-458): admins hear
@@ -126,8 +124,8 @@ export function makeBackupService({ config, data, stores, storage, schedule, hos
                             },
                         }
                       : {}),
-                  onPluginGap: async ({ title, message, path }: { title: string; message: string; path: string }) => {
-                      const notice = { trigger: 'plugin_backup', title, message, path };
+                  onPluginGap: async ({ title, message, words, path }: Omit<AdminNotice, 'trigger'>) => {
+                      const notice = { trigger: 'plugin_backup', title, message, words, path };
                       if (!host.deliverToAdmins) {
                           return host.notifyAdmins(notice);
                       }
@@ -177,3 +175,21 @@ export const backupService = Effect.gen(function* () {
 
 /** `Backups`, over a service made once. */
 export const BackupsLive = Layer.effect(Backups, backupService);
+
+/** What admins are told when a restore drill failed (CB-111): the English, and the same by key. */
+export function drillFailedNotice(error: string | undefined): AdminNotice {
+    return {
+        trigger: 'restore_drill',
+        title: 'Restore drill failed',
+        message: `${error ?? 'A restore from the continuous copy failed.'} See Service setup.`,
+        words: {
+            title: { key: 'notifications:app.backup.drill.title' },
+            message: {
+                key: 'notifications:app.backup.drill.message',
+                // The drill's error is the system's own English, kept as it is.
+                values: { error: error ?? { key: 'notifications:app.backup.drill.unknown' } },
+            },
+        } satisfies ServerNoticeWords,
+        path: '/settings/workspace',
+    };
+}

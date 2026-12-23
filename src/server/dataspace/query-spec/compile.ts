@@ -157,6 +157,9 @@ export function exactProblems(exact: ReadonlyArray<ExactGroup>, fields: Map<stri
             });
         }
         const f = fields.get(group.field);
+        if (group.each) {
+            return f && f.nameable && f.kind === 'json' && group.bucket === undefined ? [] : [cant(group.field)];
+        }
         if (!f || !f.nameable || !GROUPABLE_KINDS.includes(f.kind)) {
             return [cant(group.field)];
         }
@@ -358,6 +361,8 @@ class Compiler {
     private byName = new Map<string, QueryMeasure>();
     /** `q3`'s extra columns. */
     private q3: string[] = [];
+    /** A grouping by element (`each`): `qe`, `q3` with a row per element, holds its key. */
+    private each?: { alias: string; raw: string; type: string };
     private span: { from: number; to: number } = { from: -Infinity, to: Infinity };
 
     constructor(private input: CompileInput) {
@@ -714,6 +719,10 @@ class Compiler {
                 return `coalesce(${this.d.binary(this.d.bucketOf(day, group.bucket))} = ${this.d.binary(this.b.bind(group.value))}, 0)`;
             }
             const { field, value } = group;
+            if (group.each) {
+                const bound = value === null ? null : this.b.bind(String(value));
+                return this.d.holdsElement(this.refs.raw(field), this.refs.typeOf(field), bound);
+            }
             const key = this.groupValue(group);
             if (value === null) {
                 return `(${key} IS NULL)`;
@@ -752,6 +761,11 @@ class Compiler {
         const field = this.field(group.field);
         const kind = this.kindOf(group.field);
         const nullsLast = (key: string, dir: string) => [`(${key} IS NULL)`, `${key}${dir}`];
+        if (group.each) {
+            // Its key is made in `qe`, a row per element, not in `q3`.
+            this.each = { alias, raw: this.refs.raw(group.field), type: this.refs.typeOf(group.field) };
+            return { name: group.field, field: group.field, kind: 'text', order: nullsLast };
+        }
         const key = this.groupValue(group);
         let order = nullsLast;
         const shownKind: FieldKind = DATE_KINDS.includes(kind) ? 'date' : field.kind;
@@ -850,6 +864,9 @@ class Compiler {
             `q1 AS (SELECT ${['*', ...q1].join(', ')} FROM q0)`,
             `q2 AS (SELECT ${['*', ...q2].join(', ')} FROM q1 WHERE ${where})`,
             `q3 AS (SELECT ${['*', ...this.q3].join(', ')} FROM q2)`,
+            ...(this.each
+                ? [`qe AS (${this.d.eachElement('q3', this.each.raw, this.each.type, this.each.alias)})`]
+                : []),
         ];
     }
 
@@ -1397,7 +1414,7 @@ class Compiler {
             const readCond = bucket ? and(['c_t IS NOT NULL', this.inRange(read)]) : this.inRange(display);
             // a: the grouped rows the window reads.
             blocks.push(
-                `a${j} AS (SELECT ${[...(bucket ? [`${bucketExpr} AS c_b`] : []), ...g, ...this.baseAggregates('1', false), 'count(*) AS c_rows'].join(', ')} FROM q3 WHERE ${readCond}${keys.length ? ` GROUP BY ${keys.join(', ')}` : ''})`,
+                `a${j} AS (SELECT ${[...(bucket ? [`${bucketExpr} AS c_b`] : []), ...g, ...this.baseAggregates('1', false), 'count(*) AS c_rows'].join(', ')} FROM ${this.each ? 'qe' : 'q3'} WHERE ${readCond}${keys.length ? ` GROUP BY ${keys.join(', ')}` : ''})`,
             );
             let filled = `a${j}`;
             if (bucket) {
@@ -1483,7 +1500,7 @@ class Compiler {
                 const totals = (kind: number, by: string[]) => {
                     const aggs = this.baseAggregates('1', false);
                     const keyed = by.map((k) => (k === 'c_b' ? `${this.d.bucketOf('c_t', bucket!)} AS c_b` : k));
-                    const inner = `SELECT ${[...keyed, ...aggs, 'count(*) AS c_rows', ...(kind === 0 && this.timeFields().length > 1 ? [...this.timeFields().map((_, i) => `count(CASE WHEN c_tf = ${i} THEN 1 END) AS c_cov${i}`), `(SELECT count(*) FROM q3 WHERE c_t IS NULL) AS c_none`] : [])].join(', ')} FROM q3 WHERE ${and([inWin, ...(by.includes('c_b') ? ['c_t IS NOT NULL'] : [])].filter((p) => p !== '1'))}${by.length ? ` GROUP BY ${by.join(', ')}` : ''}`;
+                    const inner = `SELECT ${[...keyed, ...aggs, 'count(*) AS c_rows', ...(kind === 0 && this.timeFields().length > 1 ? [...this.timeFields().map((_, i) => `count(CASE WHEN c_tf = ${i} THEN 1 END) AS c_cov${i}`), `(SELECT count(*) FROM q3 WHERE c_t IS NULL) AS c_none`] : [])].join(', ')} FROM ${this.each && by.includes(this.each.alias) ? 'qe' : 'q3'} WHERE ${and([inWin, ...(by.includes('c_b') ? ['c_t IS NOT NULL'] : [])].filter((p) => p !== '1'))}${by.length ? ` GROUP BY ${by.join(', ')}` : ''}`;
                     const values: Record<string, string> = {
                         c_kind: String(kind),
                         c_w: String(j),

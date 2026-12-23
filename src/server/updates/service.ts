@@ -24,6 +24,7 @@ import {
 } from '@socio/shared/updates/updates';
 
 import type { BackupsShape } from '../backup/contract.js';
+import type { AppNotice, ServerNoticeWords } from '../notifications/contract.js';
 import type { SecretSetting, SecretSettingsShape, WorkspaceSettingsShape } from '../settings/contract.js';
 
 import {
@@ -36,22 +37,67 @@ import {
 import { fetchReleases, UpdateFeedError } from './feed.js';
 import { UpdaterClient, UpdaterError } from './updater-client.js';
 
-/** The staleness warning as a notice (CB-323): the same channels as "available". */
-export function staleNotice(stale: UpdateStaleness, version: string) {
-    const security = stale.security.length
-        ? `${stale.security.join(', ')} ${stale.security.length === 1 ? 'is a security release' : 'are security releases'}`
-        : '';
+/** "1 day", "90 days": the English, and the same by key. */
+const days = (count: number): [string, ServerNoticeWords['message']] => [
+    `${count} ${count === 1 ? 'day' : 'days'}`,
+    { key: 'notifications:app.update.days', values: { count } },
+];
+
+/**
+ * The staleness warning as a notice (CB-323): the same channels as
+ * "available". The English, and the same by key for each operator's language.
+ */
+export function staleNotice(stale: UpdateStaleness, version: string): Omit<AppNotice, 'userId'> {
+    const read = 'Read the notes and Upgrading steps on the Platform page and update.';
+    if (stale.reason === 'security') {
+        const count = stale.security.length;
+        const releases = stale.security.join(', ');
+        return {
+            trigger: 'update_stale',
+            title: `Socio ${stale.security[0]} is a security update`,
+            message: `This server runs ${version}${
+                count ? `, and ${releases} ${count === 1 ? 'is a security release' : 'are security releases'}` : ''
+            }. ${read}`,
+            words: {
+                title: { key: 'notifications:app.update.security.title', values: { release: stale.security[0] ?? '' } },
+                message: {
+                    key: 'notifications:app.update.security.message',
+                    values: { version, releases: stale.security, count },
+                },
+            } satisfies ServerNoticeWords,
+            path: '/settings/operator',
+        };
+    }
+    const [behind, behindWords] = days(stale.behindDays ?? 0);
+    const [window, windowWords] = days(stale.staleDays);
     return {
         trigger: 'update_stale',
-        title:
-            stale.reason === 'security'
-                ? `Socio ${stale.security[0]} is a security update`
-                : `Socio is ${stale.behindDays} days behind ${stale.newest}`,
-        message: `This server runs ${version}${
-            stale.reason === 'security'
-                ? `, and ${security}`
-                : `, released ${stale.behindDays} days before ${stale.newest} (the warning comes after ${stale.staleDays})`
-        }. Read the notes and Upgrading steps on the Platform page and update.`,
+        title: `Socio is ${behind} behind ${stale.newest}`,
+        message: `This server runs ${version}, released ${behind} before ${stale.newest} (the warning comes after ${window}). ${read}`,
+        words: {
+            title: {
+                key: 'notifications:app.update.behind.title',
+                values: { days: behindWords, newest: stale.newest },
+            },
+            message: {
+                key: 'notifications:app.update.behind.message',
+                values: { version, days: behindWords, newest: stale.newest, window: windowWords },
+            },
+        } satisfies ServerNoticeWords,
+        path: '/settings/operator',
+    };
+}
+
+/** A newer release is out (CB-259): the English, and the same by key. */
+export function availableNotice(tag: string, version: string): Omit<AppNotice, 'userId'> {
+    return {
+        trigger: 'update_available',
+        title: `Socio ${tag} is available`,
+        message: `This server runs ${version}. Read its notes and Upgrading steps on the Platform page before updating.`,
+        words: {
+            title: { key: 'notifications:app.update.available.title', values: { release: tag } },
+            message: { key: 'notifications:app.update.available.message', values: { version } },
+        } satisfies ServerNoticeWords,
         path: '/settings/operator',
     };
 }
@@ -378,16 +424,7 @@ export class UpdateService implements UpdatesShape {
         });
         const { version } = this.options.running();
         await this.options
-            .notifyOperators(
-                warn
-                    ? staleNotice(stale!, version)
-                    : {
-                          trigger: 'update_available',
-                          title: `Socio ${newest.tag} is available`,
-                          message: `This server runs ${version}. Read its notes and Upgrading steps on the Platform page before updating.`,
-                          path: '/settings/operator',
-                      },
-            )
+            .notifyOperators(warn ? staleNotice(stale!, version) : availableNotice(newest.tag, version))
             .catch(() => undefined);
     }
 

@@ -2,9 +2,16 @@ import { readFileSync } from 'node:fs';
 
 import { describe, expect, it } from 'vitest';
 
-import { VIEW_READ_CODES, VIEW_REFUSAL_CODES, VIEW_WRITE_CODES } from '@socio/shared/dataset-views/contract';
+import {
+    type InvalidWrite,
+    VIEW_READ_CODES,
+    VIEW_REFUSAL_CODES,
+    VIEW_WRITE_CODES,
+    VIEW_WRITE_LIMITS,
+} from '@socio/shared/dataset-views/contract';
 import { ACME_DIFF, ACME_MINE, TABLE_FIXTURE, WRITE_FIXTURES } from '@socio/shared/dataset-views/fixtures/index';
 
+import { firstProblem, PROBLEM_UNKNOWN, problemWords } from '../../src/shell/dataset-problems';
 import {
     conflictLines,
     copyName,
@@ -40,6 +47,7 @@ import {
 } from '../../src/shell/dataset-writes';
 import { ACME_REF, createFixtureViewSource } from '../../src/sync/fixture-source';
 import { LOCAL_WRITE_CODES } from '../../src/sync/view-source';
+import { en } from '../helpers/words';
 
 // The write screens' words and view models (CB-469, CB-451),
 // under Node with the shared write fixtures.
@@ -47,31 +55,32 @@ import { LOCAL_WRITE_CODES } from '../../src/sync/view-source';
 describe('refusals in plain words', () => {
     it('words every code the contract names and the phone’s own, never the server’s text', () => {
         for (const code of [...Object.values(VIEW_WRITE_CODES), ...Object.values(LOCAL_WRITE_CODES)]) {
-            expect(REFUSAL_COPY[code], code).toMatch(/\.$/);
+            expect(en(REFUSAL_COPY[code]), code).toMatch(/\.$/);
         }
         for (const fixture of WRITE_FIXTURES.writeRefusal) {
             const said = refusalCopy({ code: fixture.code, body: { ...fixture, error: 'Server words' } });
             expect(said).toBe(REFUSAL_COPY[fixture.code as keyof typeof REFUSAL_COPY]);
+            expect(en(said)).not.toContain('Server words');
         }
         expect(refusalCopy({ code: 'something_new', body: null })).toBe(REFUSAL_COPY.failed);
         // The data routes' own codes a view's draft or save meets (step 8).
-        expect(refusalCopy({ code: 'dataspace.view_not_found', body: null })).toBe(
+        expect(en(refusalCopy({ code: 'dataspace.view_not_found', body: null }))).toBe(
             'This view was deleted, or you no longer have access to its dataset.',
         );
-        expect(refusalCopy({ code: 'dataspace.view_too_large', body: null })).toMatch(/too large to save/);
+        expect(en(refusalCopy({ code: 'dataspace.view_too_large', body: null }))).toMatch(/too large to save/);
     });
 
     it('words every write code in the app’s own lines (#162, #171)', () => {
         const said = (code: string, body: unknown = { error: 'Server words', code }) => refusalCopy({ code, body });
-        expect(said(VIEW_WRITE_CODES.cellConflict)).toBe('Someone else changed this cell since you opened it.');
-        expect(said(VIEW_WRITE_CODES.rowGone)).toBe('This row was deleted. Pull to refresh the view.');
-        expect(said(VIEW_WRITE_CODES.keyTaken)).toBe('A row with this key already exists. Use another.');
-        expect(said(VIEW_WRITE_CODES.quotaFull)).toBe('This workspace’s data is full. Ask your admin.');
-        expect(said(VIEW_WRITE_CODES.databaseError)).toBe(
+        expect(en(said(VIEW_WRITE_CODES.cellConflict))).toBe('Someone else changed this cell since you opened it.');
+        expect(en(said(VIEW_WRITE_CODES.rowGone))).toBe('This row was deleted. Pull to refresh the view.');
+        expect(en(said(VIEW_WRITE_CODES.keyTaken))).toBe('A row with this key already exists. Use another.');
+        expect(en(said(VIEW_WRITE_CODES.quotaFull))).toBe('This workspace’s data is full. Ask your admin.');
+        expect(en(said(VIEW_WRITE_CODES.databaseError))).toBe(
             'A value clashes with one of this table’s rules. Change it, then save again.',
         );
-        expect(said(VIEW_WRITE_CODES.readOnly)).toBe('You can read this dataset but not change it.');
-        expect(said(VIEW_WRITE_CODES.tooManyRows, { code: 'too_many_rows', rows: 2500, limit: 1000 })).toBe(
+        expect(en(said(VIEW_WRITE_CODES.readOnly))).toBe('You can read this dataset but not change it.');
+        expect(en(said(VIEW_WRITE_CODES.tooManyRows, { code: 'too_many_rows', rows: 2500, limit: 1000 }))).toBe(
             'This view has 2,500 rows; an export takes at most 1,000. Narrow its filter, then export again.',
         );
         // Without its counts, the line still says what to do.
@@ -80,28 +89,28 @@ describe('refusals in plain words', () => {
 
     it('words every code a view route refuses with, reads’ included, and never the server’s text', () => {
         for (const code of Object.values(VIEW_REFUSAL_CODES)) {
-            const line = refusalCopy({ code, body: { error: 'Server words', code } });
-            expect(line, code).not.toBe(REFUSAL_COPY.failed);
+            const line = en(refusalCopy({ code, body: { error: 'Server words', code } }));
+            expect(line, code).not.toBe(en(REFUSAL_COPY.failed));
             expect(line, code).not.toContain('Server words');
             expect(line, code).toMatch(/\.$/);
         }
-        expect(refusalCopy({ code: VIEW_READ_CODES.viewLayoutUnsupported, body: null })).toMatch(/on the web/);
+        expect(en(refusalCopy({ code: VIEW_READ_CODES.viewLayoutUnsupported, body: null }))).toMatch(/on the web/);
     });
 
     it('words a new row’s replay: its row deleted since, or its key taken', () => {
         const rowGone = { code: VIEW_WRITE_CODES.rowGone, body: null };
         const keyTaken = { code: VIEW_WRITE_CODES.keyTaken, body: null };
-        expect(newRowRefusalCopy(rowGone, true)).toBe(
+        expect(en(newRowRefusalCopy(rowGone, true))).toBe(
             'Your row was added, then someone deleted it. Save to add it again.',
         );
-        expect(newRowRefusalCopy(keyTaken, true)).toBe(
+        expect(en(newRowRefusalCopy(keyTaken, true))).toBe(
             'A row with this key already exists. It may be the one you just saved: check the view before you save again.',
         );
         // A first Save's are the plain lines.
         expect(newRowRefusalCopy(keyTaken, false)).toBe(REFUSAL_COPY.key_taken);
         expect(newRowRefusalCopy(rowGone, false)).toBe(REFUSAL_COPY.row_gone);
-        expect(newRowRefusalCopy({ code: LOCAL_WRITE_CODES.network, body: null }, false)).toBe(
-            `${REFUSAL_COPY.network} Your row isn’t saved yet; Save sends it again, once.`,
+        expect(en(newRowRefusalCopy({ code: LOCAL_WRITE_CODES.network, body: null }, false))).toBe(
+            `${en(REFUSAL_COPY.network)} Your row isn’t saved yet; Save sends it again, once.`,
         );
         // What may have saved makes the next Save a replay: no answer, a 5xx, an unreadable answer.
         expect(mayHaveSaved({ status: null, code: LOCAL_WRITE_CODES.network })).toBe(true);
@@ -113,10 +122,10 @@ describe('refusals in plain words', () => {
 
     it('says an export’s counts, a wait’s seconds and the options in use', () => {
         const [tooLarge] = WRITE_FIXTURES.exportTooLarge;
-        expect(refusalCopy({ code: tooLarge.code, body: tooLarge })).toBe(
+        expect(en(refusalCopy({ code: tooLarge.code, body: tooLarge }))).toBe(
             'This view has 140,000 rows; an export takes at most 100,000. Narrow its filter, then export again.',
         );
-        expect(refusalCopy({ code: 'rate_limited', body: null, retryAfterSeconds: 1 })).toBe(
+        expect(en(refusalCopy({ code: 'rate_limited', body: null, retryAfterSeconds: 1 }))).toBe(
             'Too many at once. Try again in 1 second.',
         );
         expect(optionsInUseCopy(WRITE_FIXTURES.optionsInUse[0].inUse)).toEqual({
@@ -131,12 +140,68 @@ describe('refusals in plain words', () => {
         ).toBe('Remove 2 options?');
     });
 
-    it('puts a 400’s problems under their fields', () => {
-        expect(problemsByField(WRITE_FIXTURES.invalidWrite[0])).toEqual({
-            fields: { title: 'Title is required.', status: '"opt_gone" is not an option of Status.' },
-            other: [],
+    it('puts a 400’s problems under their fields, in words, never the server’s English', () => {
+        const invalid: Pick<InvalidWrite, 'problems'> = {
+            problems: [
+                { path: '$.values.title', message: 'SERVER-ENGLISH', code: 'cell_empty', params: { field: 'Title' } },
+                {
+                    path: '$.values.status',
+                    message: 'SERVER-ENGLISH',
+                    code: 'cell_option_named',
+                    params: { value: 'opt_gone', field: 'Status' },
+                },
+                { path: '$.values.status', message: 'SERVER-ENGLISH', code: 'cell_text' },
+                { path: '$.createId', message: 'SERVER-ENGLISH', code: 'key_empty' },
+                { path: '$.other', message: 'SERVER-ENGLISH' },
+            ],
+        };
+        const { fields, other } = problemsByField(invalid);
+        expect(Object.fromEntries(Object.entries(fields).map(([field, words]) => [field, en(words)]))).toEqual({
+            title: '“Title” can’t be empty.',
+            status: '“opt_gone” is not an option of “Status”.',
         });
-        expect(problemsByField({ problems: [{ path: '$.createId', message: 'Bad id.' }] }).other).toEqual(['Bad id.']);
+        expect(other.map((words) => en(words))).toEqual(['A key can’t be empty.', 'Not valid here.']);
+        // The fixture's problems carry no code: each says only that the value can't be saved.
+        const fixture = problemsByField(WRITE_FIXTURES.invalidWrite[0]);
+        expect(Object.values(fixture.fields)).toEqual([PROBLEM_UNKNOWN, PROBLEM_UNKNOWN]);
+        for (const words of [...Object.values(fields), ...other, ...Object.values(fixture.fields)]) {
+            expect(en(words)).not.toMatch(/SERVER-ENGLISH|is required|\{\{/);
+        }
+    });
+
+    it('words a problem by its code and params, and says the generic line for anything else', () => {
+        expect(en(problemWords({ code: 'cell_whole_number', params: { field: 'Amount' } }))).toBe(
+            '“Amount” holds whole numbers.',
+        );
+        expect(en(problemWords({ code: 'too_big', params: { maximum: 1000 } }))).toBe('Too large here: 1,000 at most.');
+        expect(problemWords({ code: 'cell_number' })).toEqual({ key: 'dataspace.views:problems.cell_number' });
+        // No code, a newer server's code, or params missing what the words name: the generic line.
+        expect(problemWords({})).toBe(PROBLEM_UNKNOWN);
+        expect(problemWords({ code: 'cell_brand_new', params: { field: 'Title' } })).toBe(PROBLEM_UNKNOWN);
+        expect(problemWords({ code: 'cell_empty' })).toBe(PROBLEM_UNKNOWN);
+        expect(problemWords({ code: 'cell_empty', params: { other: 'x' } })).toBe(PROBLEM_UNKNOWN);
+        expect(problemWords({ code: 'toString' })).toBe(PROBLEM_UNKNOWN);
+        // The web's own fallback quotes the server's English: never shown, whatever params come.
+        expect(problemWords({ code: 'unknown', params: { message: 'SERVER-ENGLISH' } })).toBe(PROBLEM_UNKNOWN);
+        expect(en(problemWords({ code: 'unknown', params: { message: 'SERVER-ENGLISH' } }))).not.toContain(
+            'SERVER-ENGLISH',
+        );
+        expect(en(PROBLEM_UNKNOWN)).toBe('Not valid here.');
+    });
+
+    it('words a refused cell edit’s first problem from its body', () => {
+        const body = {
+            error: 'SERVER-ENGLISH',
+            code: 'invalid',
+            problems: [{ path: '$.values.title', message: 'SERVER-ENGLISH: Title is longer than 10 characters.' }],
+        };
+        expect(firstProblem(body)).toBe(PROBLEM_UNKNOWN);
+        expect(
+            en(firstProblem({ problems: [{ path: '$.values.x', message: 'x', code: 'cell_email', params: [] }] })),
+        ).toBe('Not an email address.');
+        expect(firstProblem({ problems: [] })).toBeNull();
+        expect(firstProblem(null)).toBeNull();
+        expect(firstProblem('text')).toBeNull();
     });
 });
 
@@ -144,7 +209,7 @@ describe('a view conflict, theirs beside yours', () => {
     it('lines up each part and each field of the fixture’s diff', async () => {
         const fields = (await createFixtureViewSource().list(ACME_REF)).fields;
         const lines = conflictLines(ACME_DIFF, fields);
-        expect(lines.map((l) => [l.label, l.theirs, l.mine])).toEqual([
+        expect(lines.map((l) => [en(l.label), en(l.theirs), en(l.mine)])).toEqual([
             ['Sort', 'Due, ascending', 'Title, ascending'],
             ['Fields: Title', 'Shown, 240 wide (moved)', 'Shown, 240 wide (moved)'],
             ['Fields: Status', 'Shown (moved)', 'Shown (moved)'],
@@ -153,8 +218,12 @@ describe('a view conflict, theirs beside yours', () => {
             ['Fields: Notes', 'Not listed', 'Hidden'],
             ['Layout options', 'None', 'rowHeight'],
         ]);
-        expect(savedByLine('u_bo', WRITE_FIXTURES.viewConflict[0].users)).toBe('Bo saved this view');
-        expect(savedByLine(null, {})).toBe('Someone saved this view');
+        expect(en(savedByLine('u_bo', WRITE_FIXTURES.viewConflict[0].users))).toBe(
+            'Bo saved this view after you started changing it. Nothing was merged: choose which to keep.',
+        );
+        expect(en(savedByLine(null, {}))).toBe(
+            'Someone saved this view after you started changing it. Nothing was merged: choose which to keep.',
+        );
     });
 
     it('words a filter, grouping and who sees it', () => {
@@ -170,7 +239,7 @@ describe('a view conflict, theirs beside yours', () => {
             },
             fields,
         );
-        expect(lines.map((l) => [l.theirs, l.mine])).toEqual([
+        expect(lines.map((l) => [en(l.theirs), en(l.mine)])).toEqual([
             ['Room is Room A', 'No filter'],
             ['Not grouped', 'Room'],
             ['Everyone', 'Only the owner'],
@@ -189,7 +258,8 @@ describe('a view conflict, theirs beside yours', () => {
         expect(made).not.toHaveProperty('id');
         expect(made).not.toHaveProperty('version');
         expect(made).toMatchObject({ name: 'Mine', visibility: 'personal', options: { rowHeight: 'tall' } });
-        expect(copyName('Open tasks')).toBe('Open tasks (copy)');
+        expect(copyName('Open tasks', en)).toBe('Open tasks (copy)');
+        expect(copyName('x'.repeat(200), en)).toHaveLength(VIEW_WRITE_LIMITS.label);
     });
 });
 

@@ -10,6 +10,7 @@ import {
     pageMore,
     READ_CODE_COPY,
     readErrorCopy,
+    stampWaitCopy,
     storedLine,
     tableNote,
     unavailableCopy,
@@ -18,7 +19,7 @@ import {
 import { LIVE_LAYOUTS, readsLayout, VIEW_MOVED } from '../../src/sync/view-reader';
 import { READ_CODE_KINDS, ViewSourceError } from '../../src/sync/view-source';
 import { NEAR_END, nearEnd } from '../../src/ui/near-end';
-import { en } from '../helpers/words';
+import { en, enLabel } from '../helpers/words';
 
 // A dataset view's reads in words (CB-469 step 8): each refusal by its kind and
 // code, a view the phone doesn't read rows of yet, the stored copy offline with
@@ -29,23 +30,23 @@ const error = (kind: ViewSourceError['kind'], code: string | null = null) =>
 
 describe('a read in words', () => {
     it('words every kind, the 413s by code, and never the server’s text', () => {
-        expect(readErrorCopy(error('not-served'))).toBe(
+        expect(en(readErrorCopy(error('not-served')))).toBe(
             'This server doesn’t serve dataset views yet. They open here once it does.',
         );
-        expect(readErrorCopy(error('gone'))).toBe(
+        expect(en(readErrorCopy(error('gone')))).toBe(
             'This view was deleted, or you no longer have access to its dataset.',
         );
-        expect(readErrorCopy(error('too-large', 'dataspace.view_row_too_large'))).toMatch(/^A row in this view/);
-        expect(readErrorCopy(error('too-large', 'dataspace.view_index_incomplete'))).toMatch(/shorter field/);
-        expect(readErrorCopy(error('too-large', 'dataspace.view_key_too_long'))).toMatch(/keys too long/);
-        expect(readErrorCopy(error('refused'))).toBe('You can’t read this table.');
-        expect(readErrorCopy(error('cursor-stale', 'cursor_stale'))).toBe(
+        expect(en(readErrorCopy(error('too-large', 'dataspace.view_row_too_large')))).toMatch(/^A row in this view/);
+        expect(en(readErrorCopy(error('too-large', 'dataspace.view_index_incomplete')))).toMatch(/shorter field/);
+        expect(en(readErrorCopy(error('too-large', 'dataspace.view_key_too_long')))).toMatch(/keys too long/);
+        expect(en(readErrorCopy(error('refused')))).toBe('You can’t read this table.');
+        expect(en(readErrorCopy(error('cursor-stale', 'cursor_stale')))).toBe(
             'This view changed while you scrolled. Pull to read it again.',
         );
-        expect(readErrorCopy(error('cursor-stale', VIEW_MOVED))).toBe(
+        expect(en(readErrorCopy(error('cursor-stale', VIEW_MOVED)))).toBe(
             'This view changed while it was being read. Pull to read it again.',
         );
-        expect(readErrorCopy(null)).toBe('Couldn’t reach the server. Pull to try again.');
+        expect(en(readErrorCopy(null))).toBe('Couldn’t reach the server. Pull to try again.');
         for (const kind of [
             'not-served',
             'gone',
@@ -58,29 +59,29 @@ describe('a read in words', () => {
             'offline',
             'failed',
         ] as const) {
-            expect(readErrorCopy(error(kind))).not.toContain('server text');
+            expect(en(readErrorCopy(error(kind)))).not.toContain('server text');
         }
     });
 
     it('words every shared read code, by its kind as the source places it, never the server’s text', () => {
         for (const code of Object.values(VIEW_READ_CODES)) {
-            expect(READ_CODE_COPY[code], code).toMatch(/\.$/);
-            const said = readErrorCopy(error(READ_CODE_KINDS[code], code));
+            expect(en(READ_CODE_COPY[code]), code).toMatch(/\.$/);
+            const said = en(readErrorCopy(error(READ_CODE_KINDS[code], code)));
             expect(said, code).not.toContain('server text');
         }
-        expect(readErrorCopy(error('gone', VIEW_READ_CODES.tableMissing))).toBe(
+        expect(en(readErrorCopy(error('gone', VIEW_READ_CODES.tableMissing)))).toBe(
             'This table isn’t in its dataset anymore.',
         );
-        expect(readErrorCopy(error('gone', VIEW_READ_CODES.datasetNotFound))).toBe(
+        expect(en(readErrorCopy(error('gone', VIEW_READ_CODES.datasetNotFound)))).toBe(
             'This dataset was deleted, or you no longer have access to it.',
         );
-        expect(readErrorCopy(error('layout', VIEW_READ_CODES.viewLayoutUnsupported))).toMatch(/Open it on the web/);
-        expect(readErrorCopy(error('failed', VIEW_READ_CODES.queryTimeout))).toBe(
+        expect(en(readErrorCopy(error('layout', VIEW_READ_CODES.viewLayoutUnsupported)))).toMatch(/Open it on the web/);
+        expect(en(readErrorCopy(error('failed', VIEW_READ_CODES.queryTimeout)))).toBe(
             'This view took too long to read. Narrow its filter, or pull to try again.',
         );
-        expect(readErrorCopy(error('failed', VIEW_READ_CODES.queryRateLimited))).toMatch(/^Too many reads/);
-        expect(readErrorCopy(error('invalid', VIEW_READ_CODES.viewNoRowid))).toMatch(/tells them apart/);
-        expect(readErrorCopy(error('cursor-stale', VIEW_READ_CODES.cursorInvalid))).toBe(
+        expect(en(readErrorCopy(error('failed', VIEW_READ_CODES.queryRateLimited)))).toMatch(/^Too many reads/);
+        expect(en(readErrorCopy(error('invalid', VIEW_READ_CODES.viewNoRowid)))).toMatch(/tells them apart/);
+        expect(en(readErrorCopy(error('cursor-stale', VIEW_READ_CODES.cursorInvalid)))).toBe(
             'This view changed while you scrolled. Pull to read it again.',
         );
     });
@@ -130,31 +131,60 @@ describe('a read in words', () => {
 
     it('marks a view in the dataset’s list that opens on the web', () => {
         const view = { layout: 'table', visibility: 'dataset', hasDraft: false };
-        expect(viewRowSubtitle(view, undefined)).toBe('Shared');
-        expect(viewRowSubtitle({ ...view, visibility: 'personal', hasDraft: true }, ['table'])).toBe(
+        expect(enLabel(viewRowSubtitle(view, undefined), ' · ')).toBe('Shared');
+        expect(enLabel(viewRowSubtitle({ ...view, visibility: 'personal', hasDraft: true }, ['table']), ' · ')).toBe(
             'Only you · Changed for you',
         );
-        expect(viewRowSubtitle({ ...view, layout: 'timeline' }, ['table', 'timeline'])).toBe(
+        expect(enLabel(viewRowSubtitle({ ...view, layout: 'timeline' }, ['table', 'timeline']), ' · ')).toBe(
             'Shared · Opens on the web',
         );
         for (const layout of ['board', 'list', 'calendar', 'gallery']) {
-            expect(viewRowSubtitle({ ...view, layout }, ['table', layout])).toBe('Shared');
-            expect(viewRowSubtitle({ ...view, layout }, ['table'])).toBe('Shared · Opens on the web');
+            expect(enLabel(viewRowSubtitle({ ...view, layout }, ['table', layout]), ' · ')).toBe('Shared');
+            expect(enLabel(viewRowSubtitle({ ...view, layout }, ['table']), ' · ')).toBe('Shared · Opens on the web');
         }
-        expect(viewRowSubtitle(view, ['board'])).toBe('Shared · Opens on the web');
+        expect(enLabel(viewRowSubtitle(view, ['board']), ' · ')).toBe('Shared · Opens on the web');
         // The dev preview's fixtures draw every layout.
-        expect(viewRowSubtitle({ ...view, layout: 'board' }, undefined, false)).toBe('Shared');
+        expect(enLabel(viewRowSubtitle({ ...view, layout: 'board' }, undefined, false), ' · ')).toBe('Shared');
     });
 
     it('labels a stored copy with its time only when the server couldn’t refresh it', () => {
         const at = Date.UTC(2026, 11, 2, 15, 4);
         const read = { from: 'stored' as const, storedAt: at, opening: false, error: error('offline') };
-        expect(storedLine(read, 'UTC')).toBe('Offline. Showing this view as of Dec 2, 3:04 PM.');
-        expect(storedLine({ ...read, error: error('failed') }, 'UTC')).toBe(
+        expect(en(storedLine(read, 'UTC'))).toBe('Offline. Showing this view as of Dec 2, 3:04 PM.');
+        expect(en(storedLine({ ...read, error: error('failed') }, 'UTC'))).toBe(
             'Couldn’t read this view. Pull to try again. Showing this view as of Dec 2, 3:04 PM.',
         );
-        expect(storedLine({ ...read, opening: true }, 'UTC')).toBeNull();
-        expect(storedLine({ ...read, from: 'live' }, 'UTC')).toBeNull();
+        expect(en(storedLine({ ...read, opening: true }, 'UTC'))).toBeNull();
+        expect(en(storedLine({ ...read, from: 'live' }, 'UTC'))).toBeNull();
+    });
+
+    it('says a dataset being prepared for views, or the server short of disk space, in the web’s words', () => {
+        expect(en(stampWaitCopy({ state: 'preparing', percent: 30 }))).toBe(
+            'Getting this dataset ready for views (30% done). This only happens once and can take a while for a large dataset.',
+        );
+        // No progress sent (`stamps_not_ready`, or params missing): 0%, as the web shows it.
+        expect(en(stampWaitCopy({ state: 'preparing', percent: null }))).toMatch(/\(0% done\)/);
+        expect(en(stampWaitCopy({ state: 'no-space', percent: 30 }))).toBe(
+            "This dataset can't be prepared for views: the server is low on disk space.",
+        );
+        for (const kind of ['preparing', 'no-space'] as const) {
+            const line = en(stampWaitCopy({ state: kind, percent: 5 }));
+            expect(line).not.toContain('server text');
+            expect(line).not.toMatch(/\{\{|:stamps|:preparing/);
+        }
+    });
+
+    it('keeps a stored copy’s time up while its stamps are prepared, the reason in a banner of its own', () => {
+        const at = Date.UTC(2026, 11, 2, 15, 4);
+        const preparing = new ViewSourceError('preparing', 'server text', 503, 'dataspace.stamps_preparing', {
+            percent: 40,
+        });
+        const read = { from: 'stored' as const, storedAt: at, opening: false, error: preparing };
+        expect(en(storedLine(read, 'UTC'))).toBe('Showing this view as of Dec 2, 3:04 PM.');
+        // Read again by itself: still up.
+        expect(en(storedLine({ ...read, opening: true }, 'UTC'))).toBe('Showing this view as of Dec 2, 3:04 PM.');
+        const noSpace = new ViewSourceError('no-space', 'server text', 503, 'dataspace.stamps_no_space');
+        expect(en(storedLine({ ...read, error: noSpace }, 'UTC'))).toBe('Showing this view as of Dec 2, 3:04 PM.');
     });
 
     it('says the next page in the footer', () => {
@@ -163,39 +193,46 @@ describe('a read in words', () => {
         expect(pageMore({ page: { ...page, next: null }, more: 'idle' })).toBe('none');
         expect(pageMore({ page, more: 'failed' })).toBe('failed');
         expect(pageMore({ page: null, more: 'idle' })).toBe('none');
-        expect(footerLine(1, false, 'none')).toBe('1 row');
-        expect(footerLine(1200, false, 'more')).toBe('1,200 rows, more below');
-        expect(footerLine(200, false, 'loading')).toBe('200 rows, loading more…');
-        expect(footerLine(200, false, 'failed')).toBe('200 rows. Couldn’t load more.');
-        expect(footerLine(40, true, 'none')).toBe('40 rows, more on the next read');
+        expect(en(footerLine(1, false, 'none'))).toBe('1 row');
+        expect(en(footerLine(1200, false, 'more'))).toBe('1,200 rows, more below');
+        expect(en(footerLine(200, false, 'loading'))).toBe('200 rows, loading more…');
+        expect(en(footerLine(200, false, 'failed'))).toBe('200 rows. Couldn’t load more.');
+        expect(en(footerLine(40, true, 'none'))).toBe('40 rows, more on the next read');
     });
 
     it('says the first page’s total where the footer counts, and as before without one', () => {
-        expect(footerLine(100, false, 'more', 240)).toBe('100 of 240 rows, more below');
-        expect(footerLine(200, false, 'loading', 1_240)).toBe('200 of 1,240 rows, loading more…');
-        expect(footerLine(200, false, 'failed', 240)).toBe('200 of 240 rows. Couldn’t load more.');
-        expect(footerLine(40, true, 'none', 90)).toBe('40 of 90 rows, more on the next read');
+        expect(en(footerLine(100, false, 'more', 240))).toBe('100 of 240 rows, more below');
+        expect(en(footerLine(200, false, 'loading', 1_240))).toBe('200 of 1,240 rows, loading more…');
+        expect(en(footerLine(200, false, 'failed', 240))).toBe('200 of 240 rows. Couldn’t load more.');
+        expect(en(footerLine(40, true, 'none', 90))).toBe('40 of 90 rows, more on the next read');
         // Every row read: the count is the rows.
-        expect(footerLine(240, false, 'none', 240)).toBe('240 rows');
-        expect(footerLine(1, false, 'none', 1)).toBe('1 row');
-        expect(footerLine(1200, false, 'more', undefined)).toBe('1,200 rows, more below');
+        expect(en(footerLine(240, false, 'none', 240))).toBe('240 rows');
+        expect(en(footerLine(1, false, 'none', 1))).toBe('1 row');
+        expect(en(footerLine(1200, false, 'more', undefined))).toBe('1,200 rows, more below');
     });
 
     it('notes a table on the dataset’s screen', () => {
         const list = TABLE_FIXTURE.list;
-        expect(tableNote({ list, from: 'live', storedAt: null, error: null })).toBeNull();
+        expect(en(tableNote({ list, from: 'live', storedAt: null, error: null }))).toBeNull();
         expect(
-            tableNote({
-                list: { ...list, table: { ...list.table, analytical: true } },
-                from: 'live',
-                storedAt: null,
-                error: null,
-            }),
+            en(
+                tableNote({
+                    list: { ...list, table: { ...list.table, analytical: true } },
+                    from: 'live',
+                    storedAt: null,
+                    error: null,
+                }),
+            ),
         ).toBe('Analytical tables open on the web for now.');
         expect(
-            tableNote({ list, from: 'stored', storedAt: Date.UTC(2026, 11, 2, 9, 0), error: error('offline') }, 'UTC'),
+            en(
+                tableNote(
+                    { list, from: 'stored', storedAt: Date.UTC(2026, 11, 2, 9, 0), error: error('offline') },
+                    'UTC',
+                ),
+            ),
         ).toBe('Offline. Showing the views as of Dec 2, 9:00 AM.');
-        expect(tableNote({ list: null, from: 'none', storedAt: null, error: error('not-served') })).toBe(
+        expect(en(tableNote({ list: null, from: 'none', storedAt: null, error: error('not-served') }))).toBe(
             'Views open here once this server serves them.',
         );
     });

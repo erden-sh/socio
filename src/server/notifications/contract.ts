@@ -32,15 +32,17 @@ import { Context } from 'effect';
 
 import type { SealState } from '@socio/foundation/keys/secret-box';
 import type {
+    AppNoticeWords,
     InAppNotice,
     NotificationDailyLimits,
+    NotificationNoteCode,
     NotificationTarget,
     NotifyOutcome,
 } from '@socio/shared/notifications';
 import type { Dot } from '@socio/shared/types';
 import type { UserPreferences } from '@socio/shared/voice/dictation';
 
-import type { ServerT } from '../i18n/contract.js';
+import type { ServerKey, ServerT } from '../i18n/contract.js';
 
 // ── Channels ─────────────────────────────────────────────────────────────
 
@@ -85,8 +87,11 @@ export interface NotificationChannel {
     label: string;
     /** Where it reaches this person now; none when it can't. */
     targets(userId: string): NotificationTarget[] | Promise<NotificationTarget[]>;
-    /** Why it reaches nowhere, for Account → Notifications. */
-    note?(userId: string): string | undefined | Promise<string | undefined>;
+    /**
+     * Why it reaches nowhere, for Account → Notifications: English, or
+     * English with its code, which clients show in their own words.
+     */
+    note?(userId: string): ChannelNote | undefined | Promise<ChannelNote | undefined>;
     send(
         userId: string,
         target: NotificationTarget,
@@ -94,6 +99,9 @@ export interface NotificationChannel {
         signal?: AbortSignal,
     ): Promise<ChannelResult>;
 }
+
+/** A channel's note (`NotificationChannel.note`): English, with its code when it has one. */
+export type ChannelNote = string | { readonly code: NotificationNoteCode; readonly text: string };
 
 /** What a notification says, before a channel's content choice. */
 export interface NotificationContentInput {
@@ -157,12 +165,31 @@ export interface NotifyResult {
     message: string;
 }
 
+/**
+ * A notice's words by key, with keys the server's dictionaries have: what
+ * a feature hands `notifyFromApp` and `queueFromApp` (`AppNotice.words`).
+ */
+export type ServerNoticeWords = AppNoticeWords<ServerKey>;
+
+/**
+ * `notifyFromApp`'s report when the notice shows in the app the person is
+ * using (CB-644): it reached them, with no channel.
+ */
+export const IN_APP_REPORT: ChannelReport = { channel: 'in_app', sent: 1, failed: 0 };
+
 /** A notice from Socio itself, without a Dot (`notifyFromApp`). */
 export interface AppNotice {
     userId: string;
     trigger: string;
+    /** In English: what is shown where `words` can't be written (none given, an unknown key), and logs. */
     title: string;
+    /** In English, as `title`. */
     message: string;
+    /**
+     * The same words by key and variables, written in each recipient's
+     * language: when sent, and when a stored in-app notice is shown.
+     */
+    words?: AppNoticeWords;
     path: string;
 }
 
@@ -279,7 +306,11 @@ export interface NotifierShape {
      * they turned on that reaches them, within the daily limits.
      */
     readonly notify: (input: NotifyInput, limits?: NotificationDailyLimits) => Promise<NotifyResult>;
-    /** A notice from Socio itself; Dots' daily limits don't count it. */
+    /**
+     * A notice from Socio itself; Dots' daily limits don't count it. What
+     * reached the person: `IN_APP_REPORT` when it shows in the app they are
+     * using, else each channel's report (none when no channel reaches them).
+     */
     readonly notifyFromApp: (input: AppNotice) => Promise<ChannelReport[]>;
     /** A notice for one person (a room's member, an approval's person); the caller sends each cause once. */
     readonly notifyPerson: (input: PersonNotice) => Promise<{ presence: Presence; channels: ChannelReport[] }>;

@@ -42,10 +42,10 @@ import {
 } from '@socio/shared/dashboards/evaluate';
 import type { ParamValue, ParamValues } from '@socio/shared/dashboards/resolve';
 import type { SpecCell, SpecColumn, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
-import { NAMED_WINDOWS, type QueryWindow } from '@socio/shared/dataset-query/spec';
+import { NAMED_WINDOWS, type QueryWindow, RELATIVE_UNITS, type RelativeUnit } from '@socio/shared/dataset-query/spec';
 import { dateTimeFormat, numberFormat } from '@socio/shared/locale';
 
-import { dashboards, type Line, type Words } from '../i18n/words';
+import { dashboards, type Line, webDashboards, type Words } from '../i18n/words';
 import type { RowDetail } from '../sync/dashboard-reader';
 import { detailKey } from '../sync/dashboard-reader';
 import type { DashboardSourceError } from '../sync/dashboard-source';
@@ -406,8 +406,11 @@ export interface TableLayout {
     readonly scrolls: boolean;
 }
 
-/** The narrowest label column: a name like "Northeast" beside its chevron and an Unverified tag. */
-export const TABLE_LABEL_MIN = 132;
+/**
+ * The narrowest label column: a name like "Northeast" on one line beside its chevron (an Unverified
+ * tag goes under the name, never beside it), so a two-figure table fits a 390-point phone's card.
+ */
+export const TABLE_LABEL_MIN = 112;
 /** The narrowest figure column: a figure like "$1,234,567" or "+12.4 pts" at the body size. */
 export const TABLE_FIGURE_MIN = 96;
 /** The gap before each figure column (the rows' `gap-2`). */
@@ -913,6 +916,8 @@ export type ParamRow =
           readonly value: Line;
           readonly help: string | null;
           readonly options: readonly ParamOption[];
+          /** A window the person set themself (any window, no choices): its two dates or its last few units. */
+          readonly custom?: CustomWindowRow | null;
       }
     | {
           readonly kind: 'date_range';
@@ -922,6 +927,51 @@ export type ParamRow =
           readonly from: string;
           readonly to: string;
       };
+
+/** The settings sheet's entries for a window the person sets themself, as the web's ParamBar: two dates, or the last few units. */
+export const WINDOW_DATES = '~dates';
+export const WINDOW_LAST = '~last';
+
+export type CustomWindowRow =
+    | { readonly kind: 'dates'; readonly from: string; readonly to: string }
+    | { readonly kind: 'last'; readonly count: number; readonly unit: RelativeUnit };
+
+/** The units a "Last" window counts, each in words. */
+export const WINDOW_UNITS = RELATIVE_UNITS.map((unit) => ({
+    value: unit,
+    label: webDashboards(`window.unit.${unit}`),
+}));
+
+/** A window value the person set themself, when it is one. */
+function customWindow(value: ParamValue | undefined): CustomWindowRow | null {
+    if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+        if ('between' in value) {
+            return { kind: 'dates', from: value.between[0], to: value.between[1] };
+        }
+        if ('last_n' in value) {
+            return { kind: 'last', count: value.last_n.count, unit: value.last_n.unit };
+        }
+    }
+    return null;
+}
+
+const isoDay = (date: Date) =>
+    `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+
+/**
+ * The value a window option sets, as the web's: "Dates" starts at the last 30 days (today
+ * included), "Last" at 30 days, to adjust; a named window is its name.
+ */
+export function windowPick(option: string, now: Date = new Date()): ParamValue {
+    if (option === WINDOW_DATES) {
+        const from = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 29);
+        return { between: [isoDay(from), isoDay(now)] } as ParamValue;
+    }
+    if (option === WINDOW_LAST) {
+        return { last_n: { count: 30, unit: 'day' } } as ParamValue;
+    }
+    return option;
+}
 
 /** A window in words: a named one by its name, a last-n one or a range of dates. */
 export function windowLine(window: QueryWindow | ParamValue | undefined): Line {
@@ -973,18 +1023,39 @@ export function paramRows(parameters: readonly DashboardParam[], values: ParamVa
                 })),
             };
         }
+        // Any window (no choices): the person may also set two dates, or the last few units.
+        const anyWindow = !param.choices;
+        const custom = anyWindow ? customWindow(value) : null;
+        const named = (param.choices ?? NAMED_WINDOWS).map((name) => ({
+            value: name,
+            label: dashboards(`window.${name}`),
+            help: null,
+            checked: value === name,
+        }));
         return {
             kind: 'window',
             name: param.name,
             label: param.label,
             value: windowLine(value),
             help: null,
-            options: (param.choices ?? NAMED_WINDOWS).map((name) => ({
-                value: name,
-                label: dashboards(`window.${name}`),
-                help: null,
-                checked: value === name,
-            })),
+            options: anyWindow
+                ? [
+                      ...named,
+                      {
+                          value: WINDOW_DATES,
+                          label: webDashboards('window.dates'),
+                          help: null,
+                          checked: custom?.kind === 'dates',
+                      },
+                      {
+                          value: WINDOW_LAST,
+                          label: webDashboards('window.last'),
+                          help: null,
+                          checked: custom?.kind === 'last',
+                      },
+                  ]
+                : named,
+            custom,
         };
     });
 }

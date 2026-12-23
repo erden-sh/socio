@@ -1,7 +1,7 @@
 import { FileText } from 'lucide-react';
 
 import type { PageTitle } from '@socio/shared/pages/page-library';
-import { freshnessLabel, type PageSearchResult } from '@socio/shared/pages/page-search';
+import type { Freshness, PageSearchResult } from '@socio/shared/pages/page-search';
 import type { Space } from '@socio/shared/types';
 
 import { api } from '../../lib/api';
@@ -18,12 +18,15 @@ export function notePageUse(spaceId: string, pageId: string) {
 
 /**
  * A page entry's words, in the reader's language: `keywords`, what finds a
- * page besides its title (`searchWords`: "page" and its translation), and
- * `untitled`, the name of a page with no title (`spaces.nav:untitled-page`).
+ * page besides its title (`searchWords`: "page" and its translation),
+ * `untitled`, the name of a page with no title (`spaces.nav:untitled-page`),
+ * and `fresh`, its freshness line.
  */
 export interface PageWords {
     keywords: readonly string[];
     untitled: string;
+    /** The entry's note: when the page was last edited or used (`spaces.nav:fresh.*`). */
+    fresh: (freshness: Freshness) => string;
 }
 
 /** One page entry of the palette; opening it counts as a use. */
@@ -41,7 +44,7 @@ function pageCommand(
         keywords: words.keywords,
         icon: FileText,
         searchOnly: true,
-        note: freshnessLabel(page.freshness),
+        note: words.fresh(page.freshness),
         ...extra,
         run: ({ navigate }) => {
             notePageUse(space.id, page.id);

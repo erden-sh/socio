@@ -21,7 +21,7 @@
     },
     "app.datasets": {
         "label": "Mobile app · Datasets",
-        "where": "The phone app's datasets, opened from a Space or Private: a dataset's screen (its tables and views), why a Move was refused, a row's person and file pickers, and a table's views: list, board, calendar and gallery layouts, Move to, ranges and days, and a view that opens on the web."
+        "where": "The phone app's datasets: a dataset's screen (its tables and views), a view's screen (its layouts, Filter, Sort, Group and Fields, a row's sheet, saving and conflicts, Export, why it didn't open), why a Move was refused, a row's pickers."
     },
     "app.getting-in": {
         "label": "Mobile app · Getting in",
@@ -197,7 +197,7 @@
     },
     "dashboards": {
         "label": "Dashboards · Pages and editor",
-        "where": "The Dashboards section: the list of dashboards, a dashboard's page with its row of settings (period, basis …) above the blocks, and the editor where advanced users write a dashboard's definition as JSON."
+        "where": "The Dashboards section: the list of dashboards, a dashboard's page with its row of settings (period, basis …) above the blocks, and the editor where advanced users write a dashboard's definition as JSON. The phone app says some too: a period setting's Dates and Last, with its count and unit."
     },
     "dataspace": {
         "label": "Data · Shared words",
@@ -225,7 +225,7 @@
     },
     "dataspace.views": {
         "label": "Data · Table views",
-        "where": "On a dataset's page, opened from its item in a Space: the tabs of a table's saved views, its rows, the Filter, Sort, Group and Fields editors, the bar after changing a view, Save as new view, and the dialog when someone saved the view first."
+        "where": "On a dataset's page, opened from its item in a Space: the tabs of a table's saved views, its rows, the Filter, Sort, Group and Fields editors, the bar after changing a view, Save as new view, and the dialog when someone saved the view first. The phone app says some too."
     },
     "docs": {
         "label": "Help center · Frame and not found",
@@ -317,7 +317,7 @@
     },
     "errors.dataspace": {
         "label": "Errors · Data",
-        "where": "Error messages on the Data pages: datasets, tables, fields, rows, views, imports, shared areas and retention, and what socios and apps do with them."
+        "where": "Error messages on the Data pages: datasets, tables, fields, rows, views, imports, shared areas and retention, and what socios and apps do with them. The phone app says some too, such as a dataset that can't be prepared for views for lack of disk space."
     },
     "errors.docs": {
         "label": "Errors · Help center",
@@ -691,6 +691,14 @@
         "label": "Chat · Page review card",
         "where": "The card in a conversation where you approve or decline a page a socio drafted; once approved, the draft is saved as a page in the Space. The phone app's page review card and sheet say its titles, hints and Saving… too."
     },
+    "planner": {
+        "label": "Social strategy · Planner page",
+        "where": "The Social strategy extension's planner for X posts: the week, month, agenda and table views with their filters, the post editor with its preview and queue slots, the replies list, and the voice notes panel."
+    },
+    "plugin-ui": {
+        "label": "Extensions · Calendar and editor parts",
+        "where": "Words of the calendar and editor parts an extension's page can use (such as the social planner's): the agenda's Add and All day, a month's More and arrows, the account picker, and the editor's Preview heading."
+    },
     "plugins": {
         "label": "Extensions · Shared words",
         "where": "Words the Extensions page and an extension's admin page share: the page title, badges for how an extension opens and runs and whether its storage is backed up, what each permission lets it do, who can use it, and the Open button."
@@ -702,6 +710,10 @@
     "plugins.catalog": {
         "label": "Extensions · Extensions page",
         "where": "The admin-only Extensions page: the catalog of extensions to install, one list with its search, an extension's details with its permissions and Install or Manage, and the Installed tab listing what is installed."
+    },
+    "plugins.config": {
+        "label": "Extensions · Setting checks",
+        "where": "The error under one of an extension's settings on its admin page when a value doesn't fit, such as a missing required value or a number out of range. The same words follow a setting's name when a save is refused, and in the Extensions page's warning when a setting's default doesn't fit."
     },
     "plugins.dialogs": {
         "label": "Extensions · Update and uninstall dialogs",
@@ -765,7 +777,7 @@
     },
     "schedules.cadence": {
         "label": "Schedules · How often a schedule runs",
-        "where": "The sentence that says when a schedule runs (Every weekday at 09:00, Every 2 weeks on Friday), shown under Runs in the What it does card of a schedule's page."
+        "where": "When a schedule runs: the sentence under Runs on a schedule's page (Every weekday at 09:00), and the cadence as written (every day at 09:00) in the Schedules list, goal lines and a socio's Scheduled panel."
     },
     "schedules.detail": {
         "label": "Schedules · Schedule page",
@@ -973,7 +985,7 @@
     },
     "spaces.nav": {
         "label": "Spaces · Sidebar and breadcrumbs",
-        "where": "The Spaces list in the left sidebar with its button to create a Space, and the breadcrumbs in the header on a Space's tabs."
+        "where": "The Spaces list in the left sidebar with its button to create a Space, the breadcrumbs in the header on a Space's tabs, and when a page found by search was last edited or used."
     },
     "spaces.promote": {
         "label": "Spaces · Follow-up dialog",

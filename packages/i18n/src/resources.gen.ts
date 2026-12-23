@@ -714,6 +714,7 @@ export interface EnglishResources {
         chart: {
             partial: '* {{label}} is still in progress';
             unverified: '{{labels, list}}: includes figures that aren’t checked yet';
+            undrawable: 'These values are too large to draw as a chart.';
             summary_one: '{{title}}: {{series, list}} by {{x}}, {{count, number}} point';
             summary_other: '{{title}}: {{series, list}} by {{x}}, {{count, number}} points';
         };
@@ -874,6 +875,212 @@ export interface EnglishResources {
             'add-file-title': 'Add a file';
             'add-file': 'Add file';
             uploading: 'Uploading…';
+        };
+        view: {
+            title: 'View';
+            views: 'Views';
+            options: 'Filter and sort';
+            more: 'More';
+            exporting: 'Exporting…';
+            'field-settings': 'Field settings';
+            'draft-everyone': 'Changed for you. Save it for everyone, or reset.';
+            'draft-mine': 'Changed for you. Save it, or reset.';
+            saving: 'Saving…';
+            'as-table': 'Show as table';
+            'as-list': 'Show as list';
+            'didnt-open': 'This view didn’t open';
+            opening: 'Opening the view…';
+            'load-more': 'Load more rows';
+            'change-not-kept': 'Your change wasn’t kept';
+            'not-saved': 'Not saved';
+            'not-reset': 'Not reset';
+            'saved-mine': 'View saved.';
+            'saved-everyone': 'Saved for everyone.';
+            'needs-name': 'A view needs a name.';
+            'saved-as': 'Saved as “{{name}}”.';
+            'changed-by-someone': 'Changed by someone else';
+            'cell-changed': '{{field}} changed elsewhere';
+            'cell-alert': 'Theirs, now: {{theirs}}.\nYours: {{mine}}.';
+            'take-theirs': 'Take theirs';
+        };
+        export: {
+            'cant-share': 'Can’t share here';
+            'no-app': 'This phone has no app to share the file with.';
+            'too-many': 'Too many rows to export';
+            'not-exported': 'Not exported';
+            'not-written': 'The file couldn’t be written on this phone. Try again.';
+        };
+        options: {
+            label: 'View options';
+            yours: 'Changes here are yours until someone who may saves them for everyone.';
+            show: 'Show {{field}}';
+            filter: {
+                readonly: '{{note}}: it still applies, and stays as it is.';
+                newer: 'Filter set in a newer version';
+                all: 'All of these';
+                any: 'Any of these';
+                match: 'Match';
+                remove: 'Remove';
+                nested: 'A group inside this filter was set on the web; it stays as it is.';
+                add: 'Add filter';
+                by: 'Filter by';
+                unchecked: 'Unchecked';
+                next: 'The next';
+                unit: 'Unit';
+                units: {
+                    day: 'days';
+                    week: 'weeks';
+                    month: 'months';
+                    quarter: 'quarters';
+                };
+                from: 'From';
+                to: 'To';
+                value: 'Value';
+                values: 'Values, separated by commas';
+                'date-hint': 'YYYY-MM-DD';
+                save: 'Add';
+            };
+            sort: {
+                newer: 'This sort was set in a newer version; it still applies, and stays as it is.';
+                none: 'No sort: rows show in their stored order.';
+                order: '{{field}} order';
+                by: 'Sort by';
+            };
+            group: {
+                hidden: 'Hidden';
+                shown: 'Shown';
+                newer: 'This grouping was set in a newer version; it still applies, and stays as it is.';
+                by: 'Group by';
+                none: 'None';
+                bucket: 'By';
+            };
+            fields: {
+                first: 'Shows first on small screens';
+                'not-first': 'Don’t show first';
+                down: 'Move down';
+            };
+            calendar: {
+                date: 'Calendar date';
+                ends: 'Ends';
+                'no-end': 'No end';
+            };
+        };
+        record: {
+            more: 'More fields ({{count, number}})';
+            conflict: 'Someone saved a new value while you were editing. Choose which to keep.';
+            none: 'None';
+        };
+        conflict: {
+            'theirs-now': 'Theirs, now';
+            'saved-by': '{{name}} saved this view after you started changing it. Nothing was merged: choose which to keep.';
+            'saved-by-someone': 'Someone saved this view after you started changing it. Nothing was merged: choose which to keep.';
+            'keep-mine-hint': 'Saves your changes over theirs for everyone';
+            'take-theirs-hint': 'Drops your changes';
+            'line-label': '{{part}}: theirs {{theirs}}; yours {{mine}}';
+            options: 'Layout options';
+            fields: 'Fields: {{field}}';
+            'no-filter': 'No filter';
+            'filter-and': '{{left}} and {{right}}';
+            'filter-or': '{{left}} or {{right}}';
+            'filter-newer': 'A filter from a newer version';
+            'no-sort': 'No sort';
+            'sort-asc': '{{field}}, ascending';
+            'sort-desc': '{{field}}, descending';
+            'sort-then': '{{left}}; {{right}}';
+            'not-listed': 'Not listed';
+            hidden: 'Hidden';
+            shown: 'Shown';
+            first: 'first on small screens';
+            wide: '{{width}} wide';
+            wraps: 'wraps';
+            and: '{{left}}, {{right}}';
+            moved: '{{entry}} (moved)';
+            name: '“{{name}}”';
+            'not-grouped': 'Not grouped';
+            'only-owner': 'Only the owner';
+            everyone: 'Everyone';
+            'no-fields': 'No fields';
+        };
+        'save-new': {
+            who: 'Who sees it';
+            'only-me': 'Only me';
+        };
+        reads: {
+            'not-served': 'This server doesn’t serve dataset views yet. They open here once it does.';
+            'dataset-gone': 'This dataset was deleted, or you no longer have access to it.';
+            'table-gone': 'This table isn’t in its dataset anymore.';
+            'view-gone': 'This view was deleted, or you no longer have access to its dataset.';
+            'cant-read': 'You can’t read this table.';
+            layout: 'This server can’t show this kind of view yet. Open it on the web.';
+            'no-stamps': 'Couldn’t check this view for changes. Pull to read it again.';
+            'no-rowid': 'This table’s rows have nothing that tells them apart, so they can’t be shown here.';
+            scrolled: 'This view changed while you scrolled. Pull to read it again.';
+            spec: 'This view’s totals or groups can’t be counted here. Open it on the web.';
+            'index-incomplete': 'This view is sorted by values too long to page through. Sort it by a shorter field to read it here.';
+            'row-too-large': 'A row in this view is too large to send to the phone. Hide some of its fields, or open it on the web.';
+            'key-too-long': 'This table’s rows have keys too long to send to the phone.';
+            'too-large-to-save': 'This view is too large to save. Remove some of its filters or fields.';
+            'rate-limited': 'Too many reads at once. Wait a minute, then pull to try again.';
+            timeout: 'This view took too long to read. Narrow its filter, or pull to try again.';
+            'too-large': 'This view holds more than the phone can be sent.';
+            invalid: 'This server can’t read this view yet. Open it on the web.';
+            moved: 'This view changed while it was being read. Pull to read it again.';
+            offline: 'Couldn’t reach the server. Pull to try again.';
+            failed: 'Couldn’t read this view. Pull to try again.';
+            stored: 'Showing this view as of {{at, datetime(month: short; day: numeric; hour: numeric; minute: 2-digit)}}.';
+            'stored-offline': 'Offline. Showing this view as of {{at, datetime(month: short; day: numeric; hour: numeric; minute: 2-digit)}}.';
+            'stored-failed': '{{why}} Showing this view as of {{at, datetime(month: short; day: numeric; hour: numeric; minute: 2-digit)}}.';
+        };
+        footer: {
+            of_one: '{{shown, number}} of {{count, number}} row';
+            of_other: '{{shown, number}} of {{count, number}} rows';
+            more: '{{rows}}, more below';
+            loading: '{{rows}}, loading more…';
+            failed: '{{rows}}. Couldn’t load more.';
+            truncated: '{{rows}}, more on the next read';
+        };
+        'table-note': {
+            offline: 'Offline. Showing the views as of {{at, datetime(month: short; day: numeric; hour: numeric; minute: 2-digit)}}.';
+            'not-served': 'Views open here once this server serves them.';
+            'no-access': 'You no longer have access to this table.';
+            failed: 'Couldn’t read this table’s views. Pull to try again.';
+        };
+        list: {
+            'only-you': 'Only you';
+            shared: 'Shared';
+            'on-web': 'Opens on the web';
+        };
+        writes: {
+            invalid: 'Some of this can’t be saved. Check the fields marked below.';
+            'read-only': 'You can read this dataset but not change it.';
+            'row-gone': 'This row was deleted. Pull to refresh the view.';
+            'view-conflict': 'Someone saved this view after you started changing it.';
+            'cell-conflict': 'Someone else changed this cell since you opened it.';
+            'key-taken': 'A row with this key already exists. Use another.';
+            'field-conflict': 'Someone changed this field’s settings since you opened them.';
+            'options-in-use': 'Some rows still use the options you removed.';
+            'too-many-rows': 'This view has too many rows to export. Narrow its filter, then export again.';
+            'too-many-rows-count': 'This view has {{total, number}} rows; an export takes at most {{limit, number}}. Narrow its filter, then export again.';
+            'file-too-large': 'This file is larger than this dataset takes.';
+            'unsupported-file': 'Datasets take images (PNG, JPEG, GIF, WebP) and PDFs.';
+            'quota-full': 'This workspace’s data is full. Ask your admin.';
+            'database-error': 'A value clashes with one of this table’s rules. Change it, then save again.';
+            network: 'Couldn’t reach the server. Check your connection and try again.';
+            'rate-limited': 'Too many at once. Wait a minute, then try again.';
+            'rate-limited-wait_one': 'Too many at once. Try again in {{count, number}} second.';
+            'rate-limited-wait_other': 'Too many at once. Try again in {{count, number}} seconds.';
+            'not-served': 'This server doesn’t take this change yet. Update Socio on the server to make it here.';
+            unreadable: 'The server answered with something this app can’t read. Update Socio, then try again.';
+            failed: 'That didn’t save. Try again.';
+            analytical: 'Analytical tables are changed on the web for now.';
+            layout: 'This server can’t save this kind of view yet. Change it on the web.';
+            'no-rowid': 'This table’s rows have nothing that tells them apart, so they can’t be changed here.';
+            'new-row-gone': 'Your row was added, then someone deleted it. Save to add it again.';
+            'new-row-key-taken': 'A row with this key already exists. It may be the one you just saved: check the view before you save again.';
+            'new-row-offline': '{{why}} Your row isn’t saved yet; Save sends it again, once.';
+        };
+        problems: {
+            unknown: 'Not valid here.';
         };
     };
     'app.getting-in': {
@@ -2840,6 +3047,7 @@ export interface EnglishResources {
         bucket_week: 'week';
         bucket_month: 'month';
         'no-value': 'No value';
+        'too-large': 'These values are too large to draw as a chart.';
         view: {
             'no-x': 'The query has no column “{{column}}” for the chart’s x axis. It returns {{columns}}.';
             'no-y': 'The query has no column “{{column}}” for the chart’s values. It returns {{columns}}.';
@@ -3961,6 +4169,23 @@ export interface EnglishResources {
             'last-year_one': 'the last year';
             'last-year_other': 'the last {{count, number}} years';
             between: '{{from}} to {{to}}';
+        };
+        ask: {
+            subtitle: 'A socio builds the dashboard as a draft only you see.';
+            dataset: 'Dataset';
+            'no-dataset': 'None';
+            request: 'Request';
+            socio: 'Socio';
+            prompt: 'Build me a dashboard: ';
+            'prompt-dataset': 'Build me a dashboard of {{dataset}}: ';
+            'no-reach': '{{socio}} can’t read {{dataset}} yet.';
+            give: 'Give {{socio}} read access';
+            giving: 'Giving access…';
+            given: '{{socio}} can now read {{dataset}}.';
+            'ask-owner': 'Only datasets you own can be given to {{socio}} from here. Pick one of yours, or ask the dataset’s owner to make the dashboard.';
+            'old-scratch': 'This is an older private scratch dataset of {{socio}}’s. {{socio}} now keeps its work in a shared scratch dataset and can’t be given this one.';
+            submit: 'Ask a socio';
+            advanced: 'Advanced: write the definition';
         };
         editor: {
             'title-new': 'New dashboard';
@@ -5433,6 +5658,8 @@ export interface EnglishResources {
         conflict_control: 'Computer service returned HTTP 409: a person has control of this computer. Wait for them to hand it back; do not bypass takeover.';
         conflict_snapshot: 'Computer service returned HTTP 409: the page changed or the computer restarted. Take a new computer_snapshot, then retry with its refs.';
         conflict_state: 'Computer service returned HTTP 409: the computer refused this action in its current state. Take a computer_snapshot and try again.';
+        image_missing: 'This computer can’t start: its image isn’t on the server. An admin needs to fix the computer image.';
+        service_not_available: 'The computer service isn’t available right now.';
     };
     'errors.context': {
         conversation_not_found: 'Conversation not found.';
@@ -7601,6 +7828,155 @@ export interface EnglishResources {
         };
         app: {
             from: '$t(common:product)';
+            then: '{{first}} {{next}}';
+            device: {
+                title: 'New device signed in';
+                message: "The $t(common:product) app on {{device}} signed in to your account. If this wasn't you, sign that device out in Settings.";
+            };
+            owner: {
+                title: 'New workspace owner';
+                transferred: '{{from}} made {{to}} the workspace owner. {{from}} stays an admin.';
+                transferredUnknown: 'The previous owner made {{to}} the workspace owner. They stay an admin.';
+                made: '{{to}} is now the workspace owner.';
+                replaced: '{{to}} is now the workspace owner: {{from}} is no longer an active admin.';
+            };
+            access: {
+                changed: {
+                    title: 'Access policy changed';
+                    message: '{{person}} changed sign-in: {{summary}}.';
+                    noChange: 'no change in force';
+                    sessions_one: '{{count}} session ended.';
+                    sessions_other: '{{count}} sessions ended.';
+                    codeRuns_one: '{{count}} code run stopped.';
+                    codeRuns_other: '{{count}} code runs stopped.';
+                };
+                locked: {
+                    title: 'Access policy: confirmations failing';
+                    message: "Changes to sign-in were confirmed wrongly several times in a row as {{person}}. Confirming is locked for 15 minutes. If that wasn't them, sign them out everywhere (People).";
+                };
+            };
+            miniApp: {
+                repair: {
+                    title: 'The mini app “{{app}}” needs attention';
+                    message_one: '$t(common:product) tried to repair it {{count}} time and gave up: {{error}}. Its data is kept. Its owner can press Start on the Apps page, or its socio can fix and update it.';
+                    message_other: '$t(common:product) tried to repair it {{count}} times and gave up: {{error}}. Its data is kept. Its owner can press Start on the Apps page, or its socio can fix and update it.';
+                    unknownError: 'it kept failing';
+                };
+            };
+            update: {
+                days_one: '{{count}} day';
+                days_other: '{{count}} days';
+                available: {
+                    title: '$t(common:product) {{release}} is available';
+                    message: 'This server runs {{version}}. Read its notes and Upgrading steps on the Platform page before updating.';
+                };
+                security: {
+                    title: '$t(common:product) {{release}} is a security update';
+                    message_one: 'This server runs {{version}}, and {{releases, list(type: unit)}} is a security release. Read the notes and Upgrading steps on the Platform page and update.';
+                    message_other: 'This server runs {{version}}, and {{releases, list(type: unit)}} are security releases. Read the notes and Upgrading steps on the Platform page and update.';
+                };
+                behind: {
+                    title: '$t(common:product) is {{days}} behind {{newest}}';
+                    message: 'This server runs {{version}}, released {{days}} before {{newest}} (the warning comes after {{window}}). Read the notes and Upgrading steps on the Platform page and update.';
+                };
+            };
+            secrets: {
+                flag: {
+                    title_one: 'Secrets: unusual reads';
+                    title_other: 'Secrets: {{count}} unusual reads';
+                    message: '{{explanation}} See Settings → Secrets.';
+                    messageMore_one: '{{explanation}} (and {{count}} more) See Settings → Secrets.';
+                    messageMore_other: '{{explanation}} (and {{count}} more) See Settings → Secrets.';
+                };
+            };
+            cloud: {
+                revoked: {
+                    title: 'Cloud connection revoked';
+                    message: 'The cloud services no longer accept this server’s key, so the server has stopped calling them. What depends on them is off until the server is enrolled again.';
+                };
+            };
+            backup: {
+                drill: {
+                    title: 'Restore drill failed';
+                    message: '{{error}} See Service setup.';
+                    unknown: 'A restore from the continuous copy failed.';
+                };
+                copy: {
+                    upToDate: 'The database’s continuous copy is up to date.';
+                    upToDateLog: 'The database’s continuous copy is up to date and the write-ahead log is {{size, number}} MB.';
+                    behind: 'The database’s continuous copy is {{lag}} behind the newest write.';
+                    behindLog: 'The database’s continuous copy is {{lag}} behind the newest write and the write-ahead log is {{size, number}} MB.';
+                    minutes_one: '{{count}} minute';
+                    minutes_other: '{{count}} minutes';
+                    hours_one: '{{count}} hour';
+                    hours_other: '{{count}} hours';
+                    recovered: {
+                        title: 'Continuous copy recovered';
+                        message: '{{facts}} Replication is keeping up again.';
+                    };
+                    critical: {
+                        title: 'Continuous copy critical';
+                        reminder: 'Continuous copy still critical';
+                        message: '{{facts}} New writes are not being copied, and the log keeps growing until Litestream checkpoints it. Check that the litestream service is running; see Operations → Health.';
+                    };
+                    behindTitle: 'Continuous copy falling behind';
+                    improving: 'Continuous copy improving';
+                    warning: '{{facts}} Check that the litestream service is running; see Operations → Health.';
+                    checkpointed: {
+                        title: 'Write-ahead log checkpointed';
+                        message: 'Litestream has been behind for a long time and the write-ahead log passed its critical size, so the app checkpointed it: new writes reuse the log instead of growing it. No data is lost; when Litestream is back it starts from a fresh snapshot, so points in time during the outage can’t be restored.';
+                    };
+                    incomplete: {
+                        title: 'Write-ahead log checkpoint incomplete';
+                        message: 'Litestream has been behind for a long time and the write-ahead log passed its critical size. The app’s checkpoint copied {{done, number}} of {{total, number}} pages: a reader still holds the rest, so the log can keep growing. It tries again every 10 minutes; restart the litestream service or free disk space.';
+                    };
+                };
+                plugin: {
+                    gap: {
+                        title: 'Not backed up: {{plugin}}';
+                        reminder: 'Still not backed up: {{plugin}}';
+                        message: '{{plugin}} keeps data on its own storage ({{volumes, list(type: unit)}}), and the installed version doesn’t declare backups, so the workspace’s backups don’t include it. It keeps running. Ask whoever maintains the plugin catalog to add service.backup, then apply the plugin’s Update; a later release refuses to install or update it without one.';
+                    };
+                    lastGood: 'Its last good backup is from {{when}} UTC.';
+                    noGood: 'It has no good backup yet.';
+                    failing: {
+                        title: 'Plugin backup failed: {{plugin}}';
+                        message: 'The workspace couldn’t back up {{plugin}}: {{error}} {{last}} The workspace’s own backup is not affected, and it tries again with the next backup.';
+                        unknown: 'unknown reason';
+                    };
+                    stale: {
+                        title: 'Plugin backup out of date: {{plugin}}';
+                        message: '{{plugin}} hasn’t been backed up for more than two backup intervals. {{last}}';
+                    };
+                    recovered: {
+                        title: 'Plugin backup working again: {{plugin}}';
+                        message: '{{plugin}} was backed up again.';
+                    };
+                };
+            };
+            issues: {
+                matched: {
+                    title: 'Watched issues matched';
+                    message: 'All watched issues reached {{status}}: {{issues, list(type: unit)}}.';
+                };
+                status: {
+                    triage: 'triage';
+                    open: 'open';
+                    ready: 'ready';
+                    in_progress: 'in progress';
+                    in_review: 'in review';
+                    blocked: 'blocked';
+                    done: 'done';
+                    wont_fix: 'won’t fix';
+                };
+            };
+            computers: {
+                startFailures: {
+                    title: 'Computers: {{name}}’s computer keeps failing to start';
+                    message_one: '{{name}}’s computer failed to start at {{first}}. Cause: {{cause}} You won’t hear about it again until it starts.';
+                    message_other: '{{name}}’s computer failed to start {{count}} times in a row, scheduled or by hand, the first at {{first}}. Cause: {{cause}} You won’t hear about it again until it starts.';
+                };
+            };
         };
         test: {
             title: 'Test notification';
@@ -10455,6 +10831,189 @@ export interface EnglishResources {
             save: 'Could not save the approved draft.';
         };
     };
+    planner: {
+        eyebrow: 'PLANNER';
+        hint: 'Times are America/New_York. Drag a post between days or onto a time. Click an empty slot to draft one.';
+        views: {
+            label: 'Planner views';
+            week: 'Week';
+            month: 'Month';
+            agenda: 'Agenda';
+            grid: 'Grid';
+            replies: 'Replies';
+        };
+        nav: {
+            'previous-week': 'Previous week';
+            'previous-month': 'Previous month';
+            today: 'Today';
+            'next-week': 'Next week';
+            'next-month': 'Next month';
+        };
+        'new-post': 'New post';
+        'open-voice': 'Voice';
+        theme: {
+            light: 'Switch to light';
+            dark: 'Switch to dark';
+        };
+        filters: {
+            status: 'Status';
+            'all-statuses': 'All statuses';
+            tag: 'Product tag';
+            'badge-style': 'Badge style';
+            color: 'Color';
+            marker: 'Marker';
+        };
+        notice: {
+            moved: 'Moved to {{day}}.';
+            'reply-saved': 'Reply saved.';
+            'voice-saved': 'Voice saved.';
+            'post-saved': 'Post saved.';
+        };
+        errors: {
+            load: 'The plan could not be loaded.';
+            reschedule: 'Could not reschedule.';
+        };
+        calendar: {
+            'nothing-planned': 'Nothing planned yet. Click a time slot, or add a post. It stays a draft until you open it in X.';
+            add: 'Add post';
+            empty: 'No posts';
+        };
+        event: {
+            untitled: 'Untitled';
+            hint: '{{time}} · @{{account}} · {{status}}';
+        };
+        empty: {
+            'filtered-title': 'No posts match these filters';
+            'filtered-text': 'Clear a filter to see the rest of the plan.';
+            clear: 'Clear filters';
+            title: 'Nothing planned yet';
+            text: 'Add a post for the week. It stays a draft until you open it in X.';
+        };
+        loading: 'Loading the plan';
+        'post-status': {
+            idea: 'Idea';
+            draft: 'Draft';
+            ready: 'Ready';
+            'scheduled-for-manual-posting': 'Scheduled for manual posting';
+            posted: 'Posted';
+            skipped: 'Skipped';
+        };
+        'reply-status': {
+            todo: 'To do';
+            replied: 'Replied';
+            skip: 'Skip';
+        };
+        'open-in-x': 'Open in X';
+        grid: {
+            when: 'When';
+            account: 'Account';
+            status: 'Status';
+            tag: 'Tag';
+            post: 'Post';
+        };
+        editor: {
+            'title-new': 'New post';
+            'title-saved': 'Your post';
+            description: 'Socio keeps the draft. Open in X hands the text to you to publish.';
+            account: 'Account handle';
+            posts_one: '{{count}} post';
+            posts_other: '{{count}} posts';
+            status: 'Status';
+            tag: 'Product tag';
+            'auto-split': 'Auto-split at {{limit}}';
+            split: 'Split thread';
+            becomes_one: 'This draft becomes {{count}} post on X. Split thread writes those parts into the editor.';
+            becomes_other: 'This draft becomes {{count}} posts on X. Split thread writes those parts into the editor.';
+            part: 'Part {{number}}';
+            post: 'Post';
+            placeholder: 'Write something…';
+            'x-id': 'X id for part {{number}}';
+            'x-id-placeholder': 'X id, after you post it';
+            remove: 'Remove';
+            'add-part': 'Add to thread';
+            notes: 'Notes';
+            'pick-time': 'Pick time';
+            when: 'When (New York)';
+            queue: 'Queue';
+            save: 'Save draft';
+            'missing-time': 'Enter a date and time.';
+            'missing-account': 'Enter an account.';
+            'save-failed': 'Could not save.';
+        };
+        queue: {
+            button: 'Queue slots';
+            title: 'Queue slots';
+            help: 'Half hours from 9:00 to 17:30, New York. Picking one schedules the draft for you to post by hand.';
+            taken: 'Taken';
+            open: 'Open';
+        };
+        preview: {
+            label: 'Post preview';
+            notice: 'Preview only. Nothing here is sent to X.';
+            account: 'account';
+            unscheduled: 'Unscheduled';
+            'time-in-thread': '{{time}} · {{number}}/{{total}}';
+            empty: 'Your post will show up here.';
+        };
+        count: 'Characters';
+        replies: {
+            'empty-title': 'Nothing waiting on a reply';
+            'empty-text': 'Add a post worth answering. The draft stays here until you open it in X and publish it yourself.';
+            start: 'Add a reply';
+            source: 'View source post';
+            'no-excerpt': 'No excerpt saved for this post.';
+            why: 'Why it matters';
+            'no-why': 'No note on why it matters yet.';
+            'draft-label': 'Draft reply to @{{author}}';
+            status: 'Reply status';
+            'save-failed': 'Could not save the reply.';
+        };
+        'new-reply': {
+            title: 'Add a reply';
+            description: 'The source post, why it is worth answering, and the draft.';
+            'source-url': 'Source URL';
+            'source-id': 'Source post id';
+            author: 'Author';
+            'author-placeholder': 'handle';
+            excerpt: 'Excerpt';
+            'excerpt-placeholder': 'The part of their post you are answering';
+            why: 'Why it matters';
+            draft: 'Draft';
+            add: 'Add reply';
+            'add-failed': 'Could not add the reply.';
+        };
+        voice: {
+            guide: 'Voice guide';
+            title: 'Voice';
+            hide: 'Hide voice guide';
+            show: 'Show voice guide';
+            description: 'Tone notes beside the editor. They stay in Socio.';
+            notes: 'Voice notes';
+            save: 'Save voice';
+            'save-failed': 'Could not save the voice.';
+        };
+    };
+    'plugin-ui': {
+        agenda: {
+            add: 'Add';
+            empty: 'Nothing scheduled';
+            'all-day': 'All day';
+        };
+        month: {
+            more_one: '{{count, number}} more';
+            more_other: '{{count, number}} more';
+            previous: 'Previous month';
+            next: 'Next month';
+        };
+        account: {
+            label: 'Account';
+            all: 'All';
+            extra: '+{{extra, number}}';
+        };
+        editor: {
+            preview: 'Preview';
+        };
+    };
     plugins: {
         title: 'Extensions';
         'crumb-fallback': 'Extension';
@@ -10604,7 +11163,39 @@ export interface EnglishResources {
             entry: 'Entry {{entry}} of {{catalog}}';
             'needs-socio': '{{name}} needs Socio {{version}} or later. Update Socio to offer it.';
             invalid: '{{name}} can’t be read by this version of Socio: {{reason}}';
+            'invalid-setting': '{{name}} can’t be read by this version of Socio: setting {{key}}: {{problem}}';
         };
+        'setting-problem': {
+            'description-not-string': 'description must be a string.';
+            'default-not-string': 'default must be a string (every value is stored as one).';
+            'type-unknown': 'type must be one of {{types}}.';
+            'required-not-boolean': 'required must be true or false.';
+            'options-invalid': 'an enum lists its options: 1 to 100 distinct, non-empty strings.';
+            'options-not-enum': 'options is for an enum only.';
+            'bound-not-numeric': '{{bound}} is for a number or an integer only.';
+            'bound-not-number': '{{bound}} must be a number.';
+            'min-above-max': 'min is above max.';
+            'default-from-unknown': 'defaultFrom must be one of {{origins}}.';
+            'default-from-not-url': 'defaultFrom is for a url only.';
+            'pattern-not-string': 'pattern is for a string only.';
+            'pattern-too-long': 'pattern must be a regular expression of at most {{max}} characters.';
+            'pattern-invalid': 'pattern is not a valid regular expression.';
+            'default-does-not-fit': 'default does not fit: {{problem}}';
+        };
+    };
+    'plugins.config': {
+        'too-long': 'Use at most {{max}} characters.';
+        required: 'This setting is required.';
+        'not-boolean': 'Use true or false.';
+        'not-number': 'Enter a number.';
+        'not-integer': 'Enter a whole number.';
+        'out-of-range': 'Use a number from {{min}} to {{max}}.';
+        'below-min': 'Use {{min}} or more.';
+        'above-max': 'Use {{max}} or less.';
+        'not-a-choice': 'Choose one of: {{options}}.';
+        'not-cron': 'Enter a cron expression, such as 0 9 * * 1-5 (minute hour day month weekday).';
+        'not-url': 'Enter a full http or https address, such as https://example.com.';
+        'no-match': 'This value doesn’t have the expected format.';
     };
     'plugins.dialogs': {
         update: {
@@ -11582,6 +12173,37 @@ export interface EnglishResources {
             'month-days-or-weekdays': 'on day {{days}} of the month or on weekdays';
             'month-days-or-named': 'on day {{days}} of the month or on {{weekdays}}';
             raw: 'Cron: {{cron}}';
+        };
+        notation: {
+            minutes_one: 'every {{count}} minute';
+            minutes_other: 'every {{count}} minutes';
+            hours_one: 'every hour';
+            hours_other: 'every {{count}} hours';
+            'hours-at_one': 'every hour at {{time}}';
+            'hours-at_other': 'every {{count}} hours at {{time}}';
+            'hours-past_one': 'every hour at :{{minute}}';
+            'hours-past_other': 'every {{count}} hours at :{{minute}}';
+            days_one: 'every day';
+            days_other: 'every {{count}} days';
+            'days-at_one': 'every day at {{time}}';
+            'days-at_other': 'every {{count}} days at {{time}}';
+            weeks_one: 'every week';
+            weeks_other: 'every {{count}} weeks';
+            'weeks-at_one': 'every week at {{time}}';
+            'weeks-at_other': 'every {{count}} weeks at {{time}}';
+            'weeks-on_one': 'every week on {{day}}';
+            'weeks-on_other': 'every {{count}} weeks on {{day}}';
+            'weeks-on-at_one': 'every week on {{day}} at {{time}}';
+            'weeks-on-at_other': 'every {{count}} weeks on {{day}} at {{time}}';
+            day: {
+                sunday: 'sunday';
+                monday: 'monday';
+                tuesday: 'tuesday';
+                wednesday: 'wednesday';
+                thursday: 'thursday';
+                friday: 'friday';
+                saturday: 'saturday';
+            };
         };
     };
     'schedules.detail': {
@@ -12713,6 +13335,14 @@ export interface EnglishResources {
         channelName: {
             push: 'Push notifications';
             telegram: 'Telegram';
+        };
+        channelNote: {
+            noDevices: 'Turn it on in each browser or installed app you want them in.';
+            telegramNotLinked: 'Link your Telegram account first (Settings → Telegram).';
+            telegramOffline: 'Telegram is not connected right now.';
+        };
+        targetName: {
+            telegramUnnamed: 'Telegram';
         };
         content: {
             message: 'Show the message';
@@ -14034,6 +14664,10 @@ export interface EnglishResources {
                 title: 'Extension backups';
                 intro: 'Extensions that keep data on their own storage are backed up with every scheduled backup. Changes apply to the next snapshot.';
             };
+            computers: {
+                title: 'Computers';
+                intro: 'Each socio’s own computer. Changes apply to the next failed start.';
+            };
         };
         limits: {
             scheduleMinIntervalMinutes: {
@@ -14230,6 +14864,11 @@ export interface EnglishResources {
                 label: 'Largest snapshot per extension';
                 unit: 'GiB';
                 help: 'The most one extension’s backup may hold: the data on its own storage. An extension over it isn’t backed up, and admins are told. Raise it for an extension that keeps more.';
+            };
+            computerStartFailuresAlert: {
+                label: 'Failed starts before admins hear';
+                unit: 'starts';
+                help: 'When one socio’s computer fails to start this many times in a row, on a schedule or by hand, every admin gets one notice with the cause. They hear again only after it has started once.';
             };
         };
         saved: '{{title}} saved';
@@ -15074,6 +15713,16 @@ export interface EnglishResources {
             name: 'Private';
             empty: 'No private datasets';
             error: 'Could not load your datasets.';
+        };
+        fresh: {
+            edited_day: 'Edited {{when, relativetime(range: day)}}';
+            edited_week: 'Edited {{when, relativetime(range: week; numeric: always)}}';
+            edited_month: 'Edited {{when, relativetime(range: month; numeric: always)}}';
+            edited_year: 'Edited {{when, relativetime(range: year; numeric: always)}}';
+            used_day: 'Used {{when, relativetime(range: day)}}';
+            used_week: 'Used {{when, relativetime(range: week)}}';
+            used_month: 'Used {{when, relativetime(range: month)}}';
+            used_months: 'Used {{when, relativetime(range: month; numeric: always)}}';
         };
     };
     'spaces.promote': {

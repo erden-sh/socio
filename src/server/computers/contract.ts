@@ -93,6 +93,23 @@ export interface ComputerActivity {
     createdAt: number;
 }
 
+/**
+ * A socio's computer's failed starts in a row (CB-644), after the latest.
+ * The same shape as `ComputerStartStreak` in `integrations/contract.ts`,
+ * which the audit repository returns.
+ */
+export interface ComputerStartStreak {
+    failures: number;
+    firstFailedAt: number;
+    /** What the latest failure said. */
+    cause: string;
+    /**
+     * When the admins are to be told now: this failure claimed the run's
+     * notice (the claim's time). Settle it with `noticeSent` or `noticeFailed`.
+     */
+    claim: number | null;
+}
+
 /** Where a turn's screenshots are kept: the conversation's attachments. */
 export interface ToolImageStore {
     save(image: { name: string; bytes: Uint8Array; width?: number; height?: number }): Promise<ToolImage>;
@@ -205,6 +222,24 @@ export interface ComputerRecordsShape {
     audit(id: string): Promise<ComputerAudit[]>;
     /** The socio's entries at or before `before`, newest first (its activity). */
     activity(dotId: string, before: number, limit: number): Promise<ComputerActivity[]>;
+    /**
+     * Counts a failed start of the socio's computer (CB-644): the failures
+     * in a row so far, and a claim on the admins' notice once they reach
+     * `threshold`, while no notice reached an admin and no other claim is
+     * younger than `leaseMs` (one that crashed or hung is taken over).
+     */
+    startFailed(
+        dotId: string,
+        failure: { at: number; cause: string },
+        threshold: number,
+        leaseMs: number,
+    ): Promise<ComputerStartStreak>;
+    /** The claimed notice reached an admin: none again until a start works. */
+    noticeSent(dotId: string, claim: number, at: number): Promise<void>;
+    /** The claimed notice reached nobody: the next failure claims it again. */
+    noticeFailed(dotId: string, claim: number): Promise<void>;
+    /** A start that worked: the failures in a row, if any, end. */
+    startSucceeded(dotId: string): void;
 }
 
 export class ComputerRecords extends Context.Service<ComputerRecords, ComputerRecordsShape>()(

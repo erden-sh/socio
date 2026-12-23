@@ -232,60 +232,129 @@ export function validUrl(text: string): boolean {
 const NUMBER = /^-?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?$/;
 
 /**
- * Why `value` doesn't fit `field`, in a sentence, or undefined when it
- * does. `value` is what is stored: trimmed, and empty when unset (the plugin
- * then uses its default). The settings form shows this under the field and
- * the server refuses a save with it. `derived` is what a `defaultFrom`
- * setting has with nothing saved (`derivedConfigValue`): a required one is
- * satisfied by it.
+ * What can be wrong with a setting's value (`configValueProblem`), by a
+ * stable code: the settings form shows each in the reader's language
+ * (`plugins.config:value.<code>`), and a refused save sends it as the
+ * `reason` of `plugins.setting_invalid`. A code keeps its meaning once
+ * released; a new kind of problem gets a new code.
  */
-export function configValueError(field: PluginConfigField, value: string, derived = ''): string | undefined {
+export const PLUGIN_CONFIG_PROBLEMS = [
+    'too-long',
+    'required',
+    'not-boolean',
+    'not-number',
+    'not-integer',
+    'out-of-range',
+    'below-min',
+    'above-max',
+    'not-a-choice',
+    'not-cron',
+    'not-url',
+    'no-match',
+] as const;
+export type PluginConfigProblemCode = (typeof PLUGIN_CONFIG_PROBLEMS)[number];
+
+/** A problem's values, by the names its words use: plain strings and numbers. */
+export type PluginConfigProblemParams = Readonly<Record<string, string | number>>;
+
+/** Why a value doesn't fit its field: a code, the values it names, and the English the server has always sent. */
+export interface PluginConfigProblem {
+    readonly code: PluginConfigProblemCode;
+    readonly params: PluginConfigProblemParams;
+    /** In English, as the API's `error` and the logs have it. */
+    readonly message: string;
+}
+
+/** Each value problem's English, from its params. The en-US words in `plugins.config` are these, byte for byte. */
+const VALUE_ENGLISH: Readonly<Record<PluginConfigProblemCode, (params: PluginConfigProblemParams) => string>> = {
+    'too-long': ({ max }) => `Use at most ${max} characters.`,
+    required: () => 'This setting is required.',
+    'not-boolean': () => 'Use true or false.',
+    'not-number': () => 'Enter a number.',
+    'not-integer': () => 'Enter a whole number.',
+    'out-of-range': ({ min, max }) => `Use a number from ${min} to ${max}.`,
+    'below-min': ({ min }) => `Use ${min} or more.`,
+    'above-max': ({ max }) => `Use ${max} or less.`,
+    'not-a-choice': ({ options }) => `Choose one of: ${options}.`,
+    'not-cron': () => 'Enter a cron expression, such as 0 9 * * 1-5 (minute hour day month weekday).',
+    'not-url': () => 'Enter a full http or https address, such as https://example.com.',
+    'no-match': () => 'This value doesn’t have the expected format.',
+};
+
+const valueProblem = (code: PluginConfigProblemCode, params: PluginConfigProblemParams = {}): PluginConfigProblem => ({
+    code,
+    params,
+    message: VALUE_ENGLISH[code](params),
+});
+
+/** Whether `code` is a value problem this build knows (a newer server may send others). */
+export const isPluginConfigProblem = (code: unknown): code is PluginConfigProblemCode =>
+    (PLUGIN_CONFIG_PROBLEMS as readonly unknown[]).includes(code);
+
+/**
+ * Why `value` doesn't fit `field`, as a code with its values and the
+ * English sentence, or undefined when it does. `value` is what is stored:
+ * trimmed, and empty when unset (the plugin then uses its default). The
+ * settings form shows it under the field and the server refuses a save with
+ * it. `derived` is what a `defaultFrom` setting has with nothing saved
+ * (`derivedConfigValue`): a required one is satisfied by it.
+ */
+export function configValueProblem(
+    field: PluginConfigField,
+    value: string,
+    derived = '',
+): PluginConfigProblem | undefined {
     if (value.length > PLUGIN_CONFIG_VALUE_MAX) {
-        return `Use at most ${PLUGIN_CONFIG_VALUE_MAX} characters.`;
+        return valueProblem('too-long', { max: PLUGIN_CONFIG_VALUE_MAX });
     }
     if (value === '') {
         // A `defaultFrom` setting is set by its origin when that is known (`derived`).
-        return field.required && !field.default && derived === '' ? 'This setting is required.' : undefined;
+        return field.required && !field.default && derived === '' ? valueProblem('required') : undefined;
     }
     switch (configType(field)) {
         case 'boolean':
-            return value === 'true' || value === 'false' ? undefined : 'Use true or false.';
+            return value === 'true' || value === 'false' ? undefined : valueProblem('not-boolean');
         case 'number':
         case 'integer': {
             const integer = configType(field) === 'integer';
             if (!NUMBER.test(value) || !Number.isFinite(Number(value))) {
-                return integer ? 'Enter a whole number.' : 'Enter a number.';
+                return valueProblem(integer ? 'not-integer' : 'not-number');
             }
             const number = Number(value);
             if (integer && !Number.isInteger(number)) {
-                return 'Enter a whole number.';
+                return valueProblem('not-integer');
             }
             if (field.min !== undefined && number < field.min) {
                 return field.max !== undefined
-                    ? `Use a number from ${field.min} to ${field.max}.`
-                    : `Use ${field.min} or more.`;
+                    ? valueProblem('out-of-range', { min: field.min, max: field.max })
+                    : valueProblem('below-min', { min: field.min });
             }
             if (field.max !== undefined && number > field.max) {
                 return field.min !== undefined
-                    ? `Use a number from ${field.min} to ${field.max}.`
-                    : `Use ${field.max} or less.`;
+                    ? valueProblem('out-of-range', { min: field.min, max: field.max })
+                    : valueProblem('above-max', { max: field.max });
             }
             return undefined;
         }
         case 'enum':
-            return field.options?.includes(value) ? undefined : `Choose one of: ${(field.options ?? []).join(', ')}.`;
-        case 'cron':
-            return validCron(value)
+            return field.options?.includes(value)
                 ? undefined
-                : 'Enter a cron expression, such as 0 9 * * 1-5 (minute hour day month weekday).';
+                : valueProblem('not-a-choice', { options: (field.options ?? []).join(', ') });
+        case 'cron':
+            return validCron(value) ? undefined : valueProblem('not-cron');
         case 'url':
-            return validUrl(value) ? undefined : 'Enter a full http or https address, such as https://example.com.';
+            return validUrl(value) ? undefined : valueProblem('not-url');
         case 'string':
             if (field.pattern !== undefined && !fullMatch(field.pattern, value)) {
-                return 'This value doesn’t have the expected format.';
+                return valueProblem('no-match');
             }
             return undefined;
     }
+}
+
+/** `configValueProblem`'s English sentence alone, or undefined when the value fits. */
+export function configValueError(field: PluginConfigField, value: string, derived = ''): string | undefined {
+    return configValueProblem(field, value, derived)?.message;
 }
 
 function fullMatch(pattern: string, value: string) {
@@ -296,43 +365,128 @@ function fullMatch(pattern: string, value: string) {
     }
 }
 
-/** Each setting's error, by key, for a whole config; empty when all fit. `derived` as `derivedConfig` gives it. */
-export function configErrors(
+/** Each setting's problem, by key, for a whole config; empty when all fit. `derived` as `derivedConfig` gives it. */
+export function configProblems(
     fields: Record<string, PluginConfigField>,
     config: Record<string, string>,
     derived: Readonly<Record<string, string>> = {},
 ) {
-    const errors: Record<string, string> = {};
+    const problems: Record<string, PluginConfigProblem> = {};
     for (const [key, field] of Object.entries(fields)) {
-        const problem = configValueError(
+        const problem = configValueProblem(
             field,
             config[key] ?? '',
             Object.hasOwn(derived, key) ? (derived[key] ?? '') : '',
         );
         if (problem) {
-            errors[key] = problem;
+            problems[key] = problem;
         }
     }
-    return errors;
+    return problems;
+}
+
+/** Each setting's error in English, by key, for a whole config; empty when all fit. */
+export function configErrors(
+    fields: Record<string, PluginConfigField>,
+    config: Record<string, string>,
+    derived: Readonly<Record<string, string>> = {},
+) {
+    return Object.fromEntries(
+        Object.entries(configProblems(fields, config, derived)).map(([key, problem]) => [key, problem.message]),
+    );
 }
 
 /**
- * What is wrong with a manifest's `config` entry, or undefined when it is
- * well formed (the catalog refuses the manifest with it).
+ * What can be wrong with a manifest's `config` entry
+ * (`pluginConfigFieldProblem`), by a stable code. The Plugins page shows a
+ * skipped catalog entry's in the reader's language
+ * (`plugins.config:manifest.<code>`). The words name manifest fields
+ * (`description`, `defaultFrom`), which stay as they are.
  */
-export function pluginConfigFieldError(field: Record<string, unknown>): string | undefined {
+export const PLUGIN_CONFIG_FIELD_PROBLEMS = [
+    'description-not-string',
+    'default-not-string',
+    'type-unknown',
+    'required-not-boolean',
+    'options-invalid',
+    'options-not-enum',
+    'bound-not-numeric',
+    'bound-not-number',
+    'min-above-max',
+    'default-from-unknown',
+    'default-from-not-url',
+    'pattern-not-string',
+    'pattern-too-long',
+    'pattern-invalid',
+    'default-does-not-fit',
+] as const;
+export type PluginConfigFieldProblemCode = (typeof PLUGIN_CONFIG_FIELD_PROBLEMS)[number];
+
+/** What is wrong with a manifest's setting: a code, its values, and the English the catalog has always given. */
+export interface PluginConfigFieldProblem {
+    readonly code: PluginConfigFieldProblemCode;
+    readonly params: PluginConfigProblemParams;
+    /** In English, for the log and the catalog problem's `reason`. */
+    readonly message: string;
+    /** `default-does-not-fit`: why the default doesn't fit (its English is `params.problem`). */
+    readonly value?: PluginConfigProblem;
+}
+
+/** The longest `pattern` a manifest may give. */
+const PATTERN_MAX = 500;
+
+/** Each manifest problem's English, from its params. The en-US words in `plugins.config` are these, byte for byte. */
+const FIELD_ENGLISH: Readonly<Record<PluginConfigFieldProblemCode, (params: PluginConfigProblemParams) => string>> = {
+    'description-not-string': () => 'description must be a string.',
+    'default-not-string': () => 'default must be a string (every value is stored as one).',
+    'type-unknown': ({ types }) => `type must be one of ${types}.`,
+    'required-not-boolean': () => 'required must be true or false.',
+    'options-invalid': () => 'an enum lists its options: 1 to 100 distinct, non-empty strings.',
+    'options-not-enum': () => 'options is for an enum only.',
+    'bound-not-numeric': ({ bound }) => `${bound} is for a number or an integer only.`,
+    'bound-not-number': ({ bound }) => `${bound} must be a number.`,
+    'min-above-max': () => 'min is above max.',
+    'default-from-unknown': ({ origins }) => `defaultFrom must be one of ${origins}.`,
+    'default-from-not-url': () => 'defaultFrom is for a url only.',
+    'pattern-not-string': () => 'pattern is for a string only.',
+    'pattern-too-long': ({ max }) => `pattern must be a regular expression of at most ${max} characters.`,
+    'pattern-invalid': () => 'pattern is not a valid regular expression.',
+    'default-does-not-fit': ({ problem }) => `default does not fit: ${problem}`,
+};
+
+const fieldProblem = (
+    code: PluginConfigFieldProblemCode,
+    params: PluginConfigProblemParams = {},
+    value?: PluginConfigProblem,
+): PluginConfigFieldProblem => ({
+    code,
+    params,
+    message: FIELD_ENGLISH[code](params),
+    ...(value ? { value } : {}),
+});
+
+/** Whether `code` is a manifest problem this build knows. */
+export const isPluginConfigFieldProblem = (code: unknown): code is PluginConfigFieldProblemCode =>
+    (PLUGIN_CONFIG_FIELD_PROBLEMS as readonly unknown[]).includes(code);
+
+/**
+ * What is wrong with a manifest's `config` entry, as a code with its values
+ * and the English sentence, or undefined when it is well formed (the
+ * catalog refuses the manifest with it).
+ */
+export function pluginConfigFieldProblem(field: Record<string, unknown>): PluginConfigFieldProblem | undefined {
     if (typeof field.description !== 'string') {
-        return 'description must be a string.';
+        return fieldProblem('description-not-string');
     }
     if (field.default !== undefined && typeof field.default !== 'string') {
-        return 'default must be a string (every value is stored as one).';
+        return fieldProblem('default-not-string');
     }
     const type = field.type ?? 'string';
     if (!(PLUGIN_CONFIG_TYPES as readonly unknown[]).includes(type)) {
-        return `type must be one of ${PLUGIN_CONFIG_TYPES.join(', ')}.`;
+        return fieldProblem('type-unknown', { types: PLUGIN_CONFIG_TYPES.join(', ') });
     }
     if (field.required !== undefined && typeof field.required !== 'boolean') {
-        return 'required must be true or false.';
+        return fieldProblem('required-not-boolean');
     }
     if (type === 'enum') {
         const options = field.options;
@@ -346,10 +500,10 @@ export function pluginConfigFieldError(field: Record<string, unknown>): string |
             ) ||
             new Set(options).size !== options.length
         ) {
-            return 'an enum lists its options: 1 to 100 distinct, non-empty strings.';
+            return fieldProblem('options-invalid');
         }
     } else if (field.options !== undefined) {
-        return 'options is for an enum only.';
+        return fieldProblem('options-not-enum');
     }
     const numeric = type === 'number' || type === 'integer';
     for (const bound of ['min', 'max'] as const) {
@@ -357,41 +511,46 @@ export function pluginConfigFieldError(field: Record<string, unknown>): string |
             continue;
         }
         if (!numeric) {
-            return `${bound} is for a number or an integer only.`;
+            return fieldProblem('bound-not-numeric', { bound });
         }
         if (typeof field[bound] !== 'number' || !Number.isFinite(field[bound])) {
-            return `${bound} must be a number.`;
+            return fieldProblem('bound-not-number', { bound });
         }
     }
     if (typeof field.min === 'number' && typeof field.max === 'number' && field.min > field.max) {
-        return 'min is above max.';
+        return fieldProblem('min-above-max');
     }
     if (field.defaultFrom !== undefined) {
         if (!(PLUGIN_CONFIG_DEFAULT_FROM as readonly unknown[]).includes(field.defaultFrom)) {
-            return `defaultFrom must be one of ${PLUGIN_CONFIG_DEFAULT_FROM.join(', ')}.`;
+            return fieldProblem('default-from-unknown', { origins: PLUGIN_CONFIG_DEFAULT_FROM.join(', ') });
         }
         if (type !== 'url') {
-            return 'defaultFrom is for a url only.';
+            return fieldProblem('default-from-not-url');
         }
     }
     if (field.pattern !== undefined) {
         if (type !== 'string') {
-            return 'pattern is for a string only.';
+            return fieldProblem('pattern-not-string');
         }
-        if (typeof field.pattern !== 'string' || field.pattern.length > 500) {
-            return 'pattern must be a regular expression of at most 500 characters.';
+        if (typeof field.pattern !== 'string' || field.pattern.length > PATTERN_MAX) {
+            return fieldProblem('pattern-too-long', { max: PATTERN_MAX });
         }
         try {
             new RegExp(field.pattern, 'u');
         } catch {
-            return 'pattern is not a valid regular expression.';
+            return fieldProblem('pattern-invalid');
         }
     }
     if (typeof field.default === 'string' && field.default !== '') {
-        const problem = configValueError(field as unknown as PluginConfigField, field.default);
+        const problem = configValueProblem(field as unknown as PluginConfigField, field.default);
         if (problem) {
-            return `default does not fit: ${problem}`;
+            return fieldProblem('default-does-not-fit', { problem: problem.message }, problem);
         }
     }
     return undefined;
+}
+
+/** `pluginConfigFieldProblem`'s English sentence alone, or undefined when the entry is well formed. */
+export function pluginConfigFieldError(field: Record<string, unknown>): string | undefined {
+    return pluginConfigFieldProblem(field)?.message;
 }

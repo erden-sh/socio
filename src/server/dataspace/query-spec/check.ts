@@ -11,8 +11,6 @@
  * on: field names are the table's own columns and pass `identifier()`,
  * and values are typed literals the compiler binds as `?` parameters.
  */
-import type { ZodError } from 'zod';
-
 import type { ColumnInfo, TableInfo } from '@socio/shared/data-types';
 import { offsetAt } from '@socio/shared/dataset-query/dates';
 import {
@@ -35,7 +33,7 @@ import {
     QUERY_SPEC_LIMITS,
     querySpec,
     specPath,
-    zodProblem,
+    zodProblems,
     specSegments,
     type FilterNode,
     type FilterValue,
@@ -178,61 +176,6 @@ export function checkSpec(input: unknown, context: SpecContext): SpecCheck {
         ? { ok: false, problems: out, spec }
         : { ok: true, problems: [], spec, engine: context.table.kind === 'analytical' ? 'duckdb' : 'sqlite' };
 }
-
-/**
- * Zod's issues as problems. A union that failed reports, of its
- * branches, the one the input was evidently meant to be (the fewest
- * missing or unknown keys, then the fewest issues), so a filter group
- * with a bad member says what is wrong with that member instead of
- * "Invalid input".
- */
-function zodProblems(error: ZodError, input: unknown): SpecProblem[] {
-    type Issue = ZodError['issues'][number];
-    const out: SpecProblem[] = [];
-    const valueAt = (path: PropertyKey[]) =>
-        path.reduce<unknown>(
-            (v, key) => (v && typeof v === 'object' ? (v as Record<PropertyKey, unknown>)[key] : undefined),
-            input,
-        );
-    const walk = (issues: readonly Issue[]) => {
-        for (const issue of issues) {
-            if (issue.code === 'invalid_union' && issue.errors.length) {
-                const at = issue.path;
-                // A branch of the wrong type or with unknown keys misses
-                // the input by far; one with a key missing, by a little.
-                const misfits = (branch: readonly Issue[]) =>
-                    branch.reduce(
-                        (sum, i) =>
-                            sum +
-                            // Branch paths are relative to the union's.
-                            ((i.code === 'unrecognized_keys' || i.code === 'invalid_type') && i.path.length === 0
-                                ? 10
-                                : i.code === 'invalid_type' &&
-                                    i.path.length === 1 &&
-                                    valueAt([...at, ...i.path]) === undefined
-                                  ? 1
-                                  : 0),
-                        0,
-                    );
-                const best = [...issue.errors].sort((a, b) => misfits(a) - misfits(b) || a.length - b.length)[0];
-                if (misfits(best) >= 10) {
-                    // Nothing fits well enough to say more than the union's own message.
-                    out.push({ path: specPath(at), message: unionMessage(valueAt(at)) });
-                } else {
-                    walk(best.map((i) => ({ ...i, path: [...at, ...i.path] })) as Issue[]);
-                }
-                continue;
-            }
-            out.push(zodProblem(issue.path, issue));
-        }
-    };
-    walk(error.issues);
-    // One problem per path and message.
-    return out.filter((p, i) => out.findIndex((q) => q.path === p.path && q.message === p.message) === i);
-}
-
-const unionMessage = (value: unknown) =>
-    value === undefined ? 'Required.' : 'Not a valid value here: check its keys and types against the query spec.';
 
 const describe = (value: unknown) => JSON.stringify(value)?.slice(0, 80) ?? String(value);
 const kindLabel = (kind: FieldKind) => kind.replace('_', ' ');
@@ -974,8 +917,33 @@ class Checker {
                 this.problem([...path, 'field'], `"${g.field}" is already the time bucket; group by another field.`);
                 return;
             }
+            if (g.each) {
+                // By element: a JSON field's arrays, in an aggregate, one such grouping per query.
+                if (field.kind !== 'json') {
+                    this.problem(
+                        [...path, 'each'],
+                        `"each" groups a JSON field by its arrays' elements; "${field.name}" is a ${kindLabel(field.kind)} field.`,
+                    );
+                } else if (!this.aggregate) {
+                    this.problem(
+                        [...path, 'each'],
+                        'Grouping by element ("each") needs an aggregate (a measure, a time bucket or comparison windows): a row would show once per element.',
+                    );
+                } else if (groups.findIndex((x) => 'field' in x && x.each) !== i) {
+                    this.problem([...path, 'each'], 'A query groups by the elements of one field at most.');
+                }
+                if (g.bucket !== undefined) {
+                    this.problem([...path, 'bucket'], 'A grouping by element ("each") takes no bucket.');
+                }
+                return;
+            }
             if (!GROUPABLE_KINDS.includes(field.kind)) {
-                this.problem([...path, 'field'], `${kindLabel(field.kind)} field "${field.name}" can’t be grouped on.`);
+                this.problem(
+                    [...path, 'field'],
+                    field.kind === 'json'
+                        ? `JSON field "${field.name}" can’t be grouped on as a whole; to group by the elements of its arrays, add "each": true.`
+                        : `${kindLabel(field.kind)} field "${field.name}" can’t be grouped on.`,
+                );
                 return;
             }
             const kind = field.kind === 'id' ? field.baseKind : field.kind;

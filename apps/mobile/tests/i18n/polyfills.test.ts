@@ -99,3 +99,18 @@ describe('Intl through the polyfills, as on Hermes', () => {
         expect(new Intl.NumberFormat('en-US', { signDisplay: 'always' }).format(5)).toBe('+5');
     });
 });
+
+describe('a dashboard chart’s tick labels through the polyfills, as on Hermes', () => {
+    it('writes tiny, huge and minor-unit ticks apart, in scientific notation', async () => {
+        const { tickLabels } = await import('../../src/shell/dashboard-chart');
+        const usd = { kind: 'currency', currency: 'USD', minorUnits: true } as const;
+        expect(tickLabels([0, 1e-100, 2e-100], undefined)).toEqual(['0', '1E-100', '2E-100']);
+        expect(tickLabels([-1.7e308, 1.7e308], undefined)).toEqual(['-1.7E308', '1.7E308']);
+        expect(tickLabels([-1000000000000000300, -1000000000000000100], usd)).toEqual([
+            '-$1.0000000000000003E16',
+            '-$1.0000000000000001E16',
+        ]);
+        expect(tickLabels([0, 5e-324, 1e-323], usd)).toEqual(['$0', '$4.9E-326', '$9.9E-326']);
+        expect(tickLabels([0, 1e-100, 2e-100], { kind: 'percent' }).map(nbsp)).toEqual(['0%', '1E-98%', '2E-98%']);
+    });
+});

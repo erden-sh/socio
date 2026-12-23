@@ -1,5 +1,5 @@
 import { createElement as h, type ReactNode } from 'react';
-import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { DashboardRunResponse } from '@socio/shared/dashboards/api';
@@ -8,7 +8,13 @@ import { salesDashboard, salesRun } from '@socio/shared/dashboards/definition-fi
 import type { result } from '@socio/shared/dashboards/fixtures';
 
 import { DashboardBlock } from '../../src/screens/dashboard-blocks';
-import { type BlockView, dashboardBlocks } from '../../src/shell/dashboards';
+import {
+    type BlockView,
+    dashboardBlocks,
+    TABLE_FIGURE_MIN,
+    TABLE_GAP,
+    TABLE_LABEL_MIN,
+} from '../../src/shell/dashboards';
 
 // A dashboard's table and chart, rendered (CB-452): a table row and a detail
 // row holding unverified figures say "Unverified", and a chart marks each
@@ -152,7 +158,9 @@ describe('unverified figures, rendered', () => {
             now: Date.now(),
         });
         const opened = views.find((view) => view.name === 'by_region')!;
-        const detailMarks = ids(render(opened)).filter((id) => id.startsWith('dashboard-detail-by_region-'));
+        const detailMarks = ids(render(opened)).filter(
+            (id) => id.startsWith('dashboard-detail-by_region-') && !id.endsWith('-label'),
+        );
         expect(detailMarks).toHaveLength(1);
         expect(detailMarks[0]).toMatch(/-unverified$/);
     });
@@ -167,6 +175,48 @@ describe('unverified figures, rendered', () => {
         const found = ids(renderer);
         expect(found.filter((id) => id === 'dashboard-chart-by_month-unverified-mark')).toHaveLength(2);
         expect(found).toContain('dashboard-chart-by_month-unverified');
+    });
+
+    it('says it can’t draw values past the largest number, to sight and to screen readers', () => {
+        const views = dashboardBlocks({ definition, run, failed: null, open: {}, details: {}, now: Date.now() });
+        const view = views.find((view) => view.name === 'by_month')!;
+        if (view.kind !== 'chart' || view.chart === null) {
+            throw new Error('by_month is a chart');
+        }
+        const { model } = view.chart;
+        expect(model.series.length).toBeGreaterThan(1);
+        // Stacked, Number.MAX_VALUE on top of Number.MAX_VALUE adds up to Infinity.
+        const huge: BlockView = {
+            ...view,
+            chart: {
+                ...view.chart,
+                stacked: true,
+                model: {
+                    ...model,
+                    series: model.series.map((series) => ({
+                        ...series,
+                        values: series.values.map(() => Number.MAX_VALUE),
+                    })),
+                },
+            },
+        };
+        const renderer = render(huge);
+        const box = renderer.root.find((node) => node.props.testID === 'dashboard-chart-by_month');
+        expect(box.props.accessibilityLabel).not.toContain('chart.undrawable');
+        act(() => box.props.onLayout({ nativeEvent: { layout: { width: 360 } } }));
+        expect(ids(renderer)).toContain('dashboard-chart-by_month-undrawable');
+        // No chart drawing (the legend's swatches stay), and no path with a non-finite number.
+        expect(renderer.root.findAll((node) => (node.type as unknown) === 'Svg' && node.props.width === 360)).toEqual(
+            [],
+        );
+        for (const path of renderer.root.findAll((node) => (node.type as unknown) === 'Path')) {
+            expect(String(path.props.d)).not.toMatch(/NaN|Infinity/);
+        }
+        const label = String(
+            renderer.root.find((node) => node.props.testID === 'dashboard-chart-by_month').props.accessibilityLabel,
+        );
+        expect(label).toContain(JSON.stringify(view.chart.summary));
+        expect(label).toContain('app.dashboards:chart.undrawable');
     });
 
     it('draws no mark where nothing is unverified', () => {
@@ -203,5 +253,121 @@ describe('unverified figures, rendered', () => {
                 node.props.className === 'text-right',
         );
         expect(cut).toEqual([]);
+    });
+});
+
+describe('a table at a phone’s width (#349)', () => {
+    const views = () => dashboardBlocks({ definition, run, failed: null, open: {}, details: {}, now: Date.now() });
+
+    /** The by_region table, laid out in `width` points. */
+    function laidOut(view: BlockView, width: number) {
+        const renderer = render(view);
+        const box = renderer.root.find((node) => node.props.testID === 'dashboard-table-by_region');
+        act(() => box.props.onLayout({ nativeEvent: { layout: { width } } }));
+        return renderer;
+    }
+
+    /** The nearest host element holding `node` (the mocked components render host elements). */
+    const hostParent = (node: ReactTestInstance): ReactTestInstance => {
+        let up = node.parent;
+        while (up !== null && typeof up.type !== 'string') {
+            up = up.parent;
+        }
+        return up!;
+    };
+
+    const labels = (renderer: ReactTestRenderer, prefix: string) =>
+        renderer.root.findAll(
+            (node) =>
+                String(node.type) === 'Text' &&
+                typeof node.props.testID === 'string' &&
+                node.props.testID.startsWith(prefix) &&
+                node.props.testID.endsWith('-label'),
+        );
+
+    it('keeps each row’s name on one line, cut with an ellipsis, never broken mid-word', () => {
+        const table = views().find((view) => view.name === 'by_region')!;
+        const rows = table.kind === 'table' ? table.table!.rows : [];
+        const found = labels(laidOut(table, 323), 'dashboard-row-by_region-');
+        expect(found).toHaveLength(rows.length);
+        for (const label of found) {
+            expect(label.props.numberOfLines).toBe(1);
+            expect(label.props.ellipsizeMode).toBe('tail');
+        }
+    });
+
+    it('puts the Unverified tag under the name, not beside it, so it never squeezes the name', () => {
+        const table = views().find((view) => view.name === 'by_region')!;
+        const key = table.kind === 'table' ? table.table!.rows[0]!.key : '';
+        const renderer = laidOut(table, 323);
+        const label = renderer.root.find((node) => node.props.testID === `dashboard-row-by_region-${key}-label`);
+        const tag = renderer.root.find(
+            (node) => String(node.type) === 'Text' && node.props.testID === `dashboard-row-by_region-${key}-unverified`,
+        );
+        expect(tag.props.numberOfLines).toBe(1);
+        // Name and tag share a column (no flex-row), the name across its whole width.
+        const box = hostParent(label);
+        expect(String(box.type)).toBe('View');
+        expect(box.props.className).not.toMatch(/flex-row/);
+        expect(box.findAll((node) => node === tag)).toHaveLength(1);
+        expect(label.props.className).toMatch(/self-stretch/);
+    });
+
+    it('scrolls a three-figure table sideways in a 390-point phone’s card, every column reachable', () => {
+        const table = views().find((view) => view.name === 'by_region')!;
+        const columns = table.kind === 'table' ? table.table!.columns.length : 0;
+        expect(columns).toBe(3);
+        // 390 points less the screen's and the card's padding.
+        const renderer = laidOut(table, 323);
+        const scroll = renderer.root.find(
+            (node) => String(node.type) === 'ScrollView' && node.props.testID === 'dashboard-table-by_region-scroll',
+        );
+        const grid = scroll.findAll((node) => String(node.type) === 'View')[0]!;
+        expect(grid.props.style.width).toBe(TABLE_LABEL_MIN + columns * (TABLE_FIGURE_MIN + TABLE_GAP));
+    });
+
+    it('scrolls sideways, with a scroll bar that stays, when the columns don’t fit', () => {
+        const table = views().find((view) => view.name === 'by_region')!;
+        const renderer = laidOut(table, 280);
+        const scroll = renderer.root.find(
+            (node) => String(node.type) === 'ScrollView' && node.props.testID === 'dashboard-table-by_region-scroll',
+        );
+        expect(scroll.props.horizontal).toBe(true);
+        expect(scroll.props.persistentScrollbar).toBe(true);
+        // The grid inside is wider than the card: every column is reachable by scrolling.
+        const grid = scroll.findAll((node) => String(node.type) === 'View')[0]!;
+        expect(grid.props.style.width).toBeGreaterThan(280);
+    });
+
+    it('keeps a detail row’s name on one line too, its tag under it', () => {
+        const base = views().find((view) => view.name === 'by_region');
+        const key = base?.kind === 'table' ? base.table!.rows[1]!.key : '';
+        const opened = dashboardBlocks({
+            definition,
+            run,
+            failed: null,
+            open: { by_region: [key] },
+            details: {
+                [`by_region\u0000${key}`]: {
+                    status: 'ready',
+                    answer: {
+                        status: 'ok',
+                        result: {
+                            ...regions,
+                            rows: regions.rows.map((row, i) => (i === 1 ? { ...row, unverified: true } : row)),
+                        },
+                    },
+                },
+            },
+            now: Date.now(),
+        }).find((view) => view.name === 'by_region')!;
+        const renderer = laidOut(opened, 323);
+        const found = labels(renderer, 'dashboard-detail-by_region-');
+        expect(found).toHaveLength(regions.rows.length);
+        for (const label of found) {
+            expect(label.props.numberOfLines).toBe(1);
+            expect(label.props.ellipsizeMode).toBe('tail');
+            expect(hostParent(label).props.className).not.toMatch(/flex-row/);
+        }
     });
 });
