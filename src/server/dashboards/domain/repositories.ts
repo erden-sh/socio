@@ -24,12 +24,31 @@ export interface StoredDashboard {
 /** A dashboard without its definition (up to 256 KB): what a list needs. */
 export type StoredDashboardSummary = Omit<StoredDashboard, 'definition'>;
 
+/**
+ * What a list shows of a dashboard's definition, read in the list's own
+ * query (`candidates`), as the store answers it: JSON text, or null when
+ * the definition has none. The service checks each before it lists it.
+ */
+export interface StoredDashboardOutline {
+    /** The definition's `description`. */
+    description: unknown;
+    /** The definition's `layout.rows`, as JSON text. */
+    layout: unknown;
+    /** Each block's `type` by its name, as a JSON object's text. */
+    blockTypes: unknown;
+    /** The `dataset` each source reads, each once, as a JSON array's text. */
+    datasets: unknown;
+}
+
+/** A listed dashboard: its summary and what its definition says about it. */
+export type StoredDashboardListing = StoredDashboardSummary & { outline: StoredDashboardOutline };
+
 /** Dashboards' storage (CB-452). Writes are units of work; every update names the version it starts from. */
 export interface DashboardRepository {
     /** A live (not deleted) dashboard. */
     get(id: string): Promise<StoredDashboard | undefined>;
     /** Live dashboards that are personal to `userId`, made for them, or in one of `spaceIds`. */
-    candidates(userId: string, spaceIds: readonly string[]): Promise<StoredDashboardSummary[]>;
+    candidates(userId: string, spaceIds: readonly string[]): Promise<StoredDashboardListing[]>;
     /** The live drafts an agent or a socio made for `userId` (`createdFor`) that nobody has published or deleted. */
     countAgentDrafts(userId: string): Promise<number>;
     /**
