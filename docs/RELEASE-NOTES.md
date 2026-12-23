@@ -29,13 +29,30 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### Summary
+
+Ask a socio now sits beside the page you are working on, and keyboard users get a Skip to content link and their place back after Search. Admins can also set a plugin's own secrets from the server's shell.
+
+- Ask a socio docks beside the page, with one compact header (CB-584)
+- Skip to content jumps past the workspace navigation (CB-483)
+- Closing Search Socio puts keyboard focus back where it was (CB-484)
+- Set a plugin's own secrets from the server's shell (socio-148)
+
 ### New
 
 - **Plugin secrets from the shell:** `secrets-cli.js set-plugin-secret` sets a service plugin's own secret from stdin, as a named workspace admin, audited as theirs with cli; `list-plugin-secrets` shows what is set (socio-148, docs/SETUP.md "Plugin secrets from the shell").
+- **Skip to content:** the first Tab on any workspace page offers a link that jumps past the navigation to the page's content (CB-483).
+
+### Changed
+
+- **Ask a socio docks beside the page:** the panel opens next to the page instead of over it, with one compact header and one content column, so you can read the page while you ask (CB-584, CB-591, CB-595).
+- **Getting-started guide offer:** it sits after Help as a labeled section rather than a popup, so it no longer takes the first Tab; Escape or clicking away dismisses it for good, like Not now (socio-151).
 
 ### Fixed
 
 - The dashboards list now shows a dashboard a socio makes or changes in the Ask panel right away.
+- New chat stays visible on Home while it offers the getting-started guide (CB-482).
+- Closing Search Socio returns keyboard focus to where it was, on desktop and in the phone-sized sheet (CB-484).
 
 ## v0.72.1 (2026-12-23)
 
