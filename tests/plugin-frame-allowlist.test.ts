@@ -260,6 +260,14 @@ describe('pluginFramePath', () => {
             expect(pluginFrameRule(rule), String(rule)).toBe(false);
         }
     });
+    it('refuses a long malformed entry at once, with no catastrophic backtracking', () => {
+        const started = performance.now();
+        for (const rule of [`/${'a'.repeat(290)}?x`, `/${'ab/'.repeat(95)}?`, `/${'a'.repeat(40)}!`]) {
+            expect(pluginFrameRule(rule)).toBe(false);
+            expect(pluginFramePath('/x', [rule])).toBe(false);
+        }
+        expect(performance.now() - started).toBeLessThan(1000);
+    });
 });
 
 describe('manifest bridge.frame', () => {

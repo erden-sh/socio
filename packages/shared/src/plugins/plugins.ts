@@ -777,7 +777,8 @@ export function pluginFrameRule(value: unknown): value is string {
     return (
         typeof value === 'string' &&
         value.length <= 300 &&
-        /^\/(?:[A-Za-z0-9_.~-]+\/?)*$/.test(value) &&
+        // Each repetition ends in its `/`, so a long bad entry fails at once (no backtracking).
+        /^\/(?:[A-Za-z0-9_.~-]+\/)*[A-Za-z0-9_.~-]*$/.test(value) &&
         !value.includes('//') &&
         !value.split('/').some((segment) => segment === '.' || segment === '..') &&
         !/^\/__cb(?:\/|$)/i.test(value)
