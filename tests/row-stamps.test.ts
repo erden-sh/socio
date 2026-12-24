@@ -723,6 +723,98 @@ describe('generations', () => {
         expect(seen).toBe(rows);
     });
 
+    it('shows progress by rows for a table past the count cap, from its rowids or its statistics, and never 100 before done', async () => {
+        // A cap of 1,000 rows stands in for the real one: past it, each table's size is estimated.
+        const small = new DatasetEngine(runner, 1000);
+        const rows = STAMP_BACKFILL_CHUNK * 8 + 5;
+        // Both files are made by this engine alone: no other engine's backfill stamps them first.
+        const fixture = (create: string, table: string, analyze: boolean) => {
+            const path = join(dir, `d${++n}.sqlite`);
+            small.create(path);
+            const db = new DatabaseSync(path);
+            db.exec(create);
+            db.exec('BEGIN');
+            const insert = db.prepare(`INSERT INTO ${table} VALUES (?, ?)`);
+            for (let i = 0; i < rows; i++) {
+                insert.run(`k${String(i).padStart(6, '0')}`, 'v');
+            }
+            db.exec('COMMIT');
+            if (analyze) {
+                db.exec('ANALYZE');
+            }
+            db.close();
+            return path;
+        };
+        const rowidTable = fixture('CREATE TABLE customers (id TEXT PRIMARY KEY, name TEXT)', 'customers', false);
+        // A WITHOUT ROWID table has no rowids: its size comes from ANALYZE's statistics.
+        const keyed = fixture('CREATE TABLE wide (k TEXT PRIMARY KEY, v TEXT) WITHOUT ROWID', 'wide', true);
+        for (const [path, table] of [
+            [rowidTable, 'customers'],
+            [keyed, 'wide'],
+        ] as const) {
+            const token = small.stampToken(path);
+            const seen: Array<{ percent: number; done: number; total: number }> = [];
+            let answered = false;
+            for (let i = 0; i < 1000 && !answered; i++) {
+                try {
+                    small.changes(path, table, `${generation(token)}.0`, { limit: 1 });
+                    answered = true;
+                } catch (error) {
+                    expect(error).toMatchObject({ status: 503, code: 'dataspace.stamps_preparing' });
+                    seen.push(errorParamsOf(error) as { percent: number; done: number; total: number });
+                    await new Promise((resolve) => setImmediate(resolve));
+                }
+            }
+            expect(answered).toBe(true);
+            // One table, so by tables it would read 0 until the end: by rows it climbs part way.
+            const percents = seen.map((step) => step.percent);
+            expect(percents.some((percent) => percent > 0 && percent < 100)).toBe(true);
+            expect(percents.every((percent) => percent <= 99)).toBe(true);
+            expect(percents).toEqual([...percents].sort((a, b) => a - b));
+            // The total is the estimate, not the cap.
+            expect(seen.every((step) => step.total >= step.done && step.total >= rows)).toBe(true);
+            expect(stampsCount(path, table)).toBe(rows);
+        }
+    });
+
+    it('falls back to progress by tables when a capped table’s rowid span is past 2^53, and still finishes', async () => {
+        const small = new DatasetEngine(runner, 1000);
+        const rows = STAMP_BACKFILL_CHUNK * 4;
+        // Made by this engine alone: no other engine's backfill stamps it first.
+        const path = join(dir, `d${++n}.sqlite`);
+        small.create(path);
+        const db = new DatabaseSync(path);
+        db.exec('CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT)');
+        db.exec('BEGIN');
+        const insert = db.prepare('INSERT INTO customers (id, name) VALUES (?, ?)');
+        // Rowids from -2^52 to 2^52: a span of 2^53 + 1, which no JavaScript number holds exactly.
+        insert.run(-4503599627370496n, 'first');
+        insert.run(4503599627370496n, 'last');
+        for (let i = 1; i < rows - 1; i++) {
+            insert.run(i, `Customer ${i}`);
+        }
+        db.exec('COMMIT');
+        db.close();
+        const token = small.stampToken(path);
+        const percents: number[] = [];
+        let answered = false;
+        for (let i = 0; i < 1000 && !answered; i++) {
+            try {
+                small.changes(path, 'customers', `${generation(token)}.0`, { limit: 1 });
+                answered = true;
+            } catch (error) {
+                expect(error).toMatchObject({ status: 503, code: 'dataspace.stamps_preparing' });
+                percents.push((errorParamsOf(error) as { percent: number }).percent);
+                await new Promise((resolve) => setImmediate(resolve));
+            }
+        }
+        expect(answered).toBe(true);
+        expect(stampsCount(path)).toBe(rows);
+        // No estimate: one table, so by tables it reads 0 until done.
+        expect(percents.length).toBeGreaterThan(0);
+        expect(percents.every((percent) => percent === 0)).toBe(true);
+    });
+
     it('keeps what writes stamp while the backfill is still going, and never overwrites a stamp', async () => {
         const path = beforeStamps(STAMP_BACKFILL_CHUNK * 3);
         const token = engine.stampToken(path);
