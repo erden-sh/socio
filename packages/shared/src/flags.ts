@@ -137,15 +137,15 @@ export const FLAGS = [
         removeBy: '2027-06-30',
     },
     {
-        // Read in each socio turn, for the turn's person: tool inputs a model
-        // sent as JSON text where the schema wants an array or object are
-        // read, a failed input's error names each field and how to fix it,
-        // a tool call a model wrote as `<tool_call>` text runs as a call, and
-        // Chat Completions tools show their optional fields as optional.
+        // Read in each socio turn, for the turn's person: a failed input's
+        // error names each field and how to fix it, a tool call a model
+        // wrote as `<tool_call>` text runs as a call, and Chat Completions
+        // tools show their optional fields as optional. Reading JSON text
+        // where the schema wants an array or object is always on now.
         key: 'tool-call-recovery',
         title: 'Tool call recovery',
         description:
-            'Socios recover more of the tool calls a small model gets slightly wrong: inputs sent as text, tool calls written out as text, and clearer errors for the model to fix the rest.',
+            'Socios recover more of the tool calls a small model gets slightly wrong: tool calls written out as text, optional fields shown as optional, and clearer errors for the model to fix the rest.',
         stage: 'early-access',
         default: false,
         owner: 'server',

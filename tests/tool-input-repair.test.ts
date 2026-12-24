@@ -4,7 +4,13 @@ import { lastValueFrom, toArray } from 'rxjs';
 import { afterEach, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
-import { checkToolInput, numberFromText, toolInputRepair } from '../src/server/turns/tool-input-repair.js';
+import {
+    checkToolInput,
+    numberFromText,
+    originalText,
+    toolInputRepair,
+    withCoercedNote,
+} from '../src/server/turns/tool-input-repair.js';
 import { TraceRecorder, TurnTracer } from '../src/server/turns/turn-trace.js';
 
 import { completion, completionStream } from './fixtures/model-stream.js';
@@ -438,4 +444,175 @@ it('holds to the review’s edge cases: precision, -0, path keys, schema words a
     });
     expect(trace.mock.calls[0][0]).not.toHaveProperty('callId');
     expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain(SECRET);
+});
+
+/** Data tools shaped like the socios' own, for the near-misses small models send. */
+const dataQuery = z.object({
+    dataset: z.string().min(1),
+    sql: z.string().min(1),
+    params: z
+        .array(z.union([z.string(), z.number(), z.boolean(), z.null()]))
+        .max(100)
+        .optional(),
+    maxRows: z.number().int().min(1).max(500).optional(),
+});
+const dataCreateTable = z.object({
+    dataset: z.string().min(1),
+    name: z.string().min(1),
+    columns: z.array(z.object({ name: z.string().min(1), type: z.enum(['text', 'integer']), required: z.boolean() })),
+    ifNotExists: z.boolean().optional(),
+});
+const dataUpsert = z.object({
+    dataset: z.string().min(1),
+    table: z.string().min(1),
+    key: z.array(z.string()).min(1),
+    rows: z.array(z.record(z.string(), z.unknown())).min(1),
+});
+
+it('repairs the near-misses of a seeding run without tool-call-recovery, and says what it read', async () => {
+    const ran: Array<{ tool: string; args: unknown }> = [];
+    const tool = (name: string, parameters: z.ZodType, result: unknown) =>
+        defineTool({
+            name,
+            description: name,
+            parameters,
+            execute: async (args) => {
+                ran.push({ tool: name, args });
+                return result;
+            },
+        });
+    const f = dotFixture([
+        tool('data_query', dataQuery, { columns: ['n'], rows: [[1]] }),
+        tool('data_create_table', dataCreateTable, { created: true }),
+        tool('data_upsert', dataUpsert, { written: 1 }),
+    ]);
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const fetch = vi
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(
+            completionStream(
+                [
+                    {
+                        role: 'assistant',
+                        tool_calls: [
+                            // params as JSON text, a number as text.
+                            toolCall(0, 'q1', 'data_query', {
+                                dataset: 'shop',
+                                sql: 'SELECT * FROM orders WHERE id = ?',
+                                params: '["a-1", 2]',
+                                maxRows: '50',
+                            }),
+                            // A boolean as text, nested.
+                            toolCall(1, 't1', 'data_create_table', {
+                                dataset: 'shop',
+                                name: 'orders',
+                                columns: [{ name: 'id', type: 'text', required: 'true' }],
+                                ifNotExists: 'false',
+                            }),
+                            // Malformed JSON: refused.
+                            toolCall(2, 'q2', 'data_query', { dataset: 'shop', sql: 'SELECT 1', params: '["a-1", 2' }),
+                            // A missing required field: refused.
+                            toolCall(3, 'u1', 'data_upsert', { dataset: 'shop', table: 'orders', rows: [{ id: 'a' }] }),
+                            // A string that isn't clearly a number: refused.
+                            toolCall(4, 'q3', 'data_query', { dataset: 'shop', sql: 'SELECT 1', maxRows: 'fifty' }),
+                        ],
+                    },
+                ],
+                'tool_calls',
+            ),
+        )
+        .mockResolvedValueOnce(completion({ role: 'assistant', content: 'Done.' }, 'stop'));
+    const events = await f.run();
+    expect(events.at(-1)?.type).toBe('RUN_FINISHED');
+    expect(ran).toEqual([
+        {
+            tool: 'data_query',
+            args: { dataset: 'shop', sql: 'SELECT * FROM orders WHERE id = ?', params: ['a-1', 2], maxRows: 50 },
+        },
+        {
+            tool: 'data_create_table',
+            args: {
+                dataset: 'shop',
+                name: 'orders',
+                columns: [{ name: 'id', type: 'text', required: true }],
+                ifNotExists: false,
+            },
+        },
+    ]);
+    const second = JSON.parse(String(fetch.mock.calls[1][1]?.body)) as {
+        messages: Array<{ role: string; tool_call_id?: string; content?: string }>;
+    };
+    const results = Object.fromEntries(
+        second.messages.filter((m) => m.role === 'tool').map((m) => [m.tool_call_id, m.content ?? '']),
+    );
+    // The answer says what was read, by field name.
+    expect(JSON.parse(results.q1)).toEqual({
+        columns: ['n'],
+        rows: [[1]],
+        coerced: ['maxRows: text read as a number', 'params: JSON text read as an array'],
+    });
+    expect(JSON.parse(results.t1)).toEqual({
+        created: true,
+        coerced: ['columns.0.required: text read as a boolean', 'ifNotExists: text read as a boolean'],
+    });
+    // The ambiguous ones get the library's error, as before.
+    for (const id of ['q2', 'u1', 'q3']) {
+        expect(results[id]).toContain('Input validation failed');
+        expect(results[id]).not.toContain('coerced');
+    }
+    // The log has the tool, the field, the reading and what the model sent.
+    const logged = errors.mock.calls.flat().map(String).join('\n');
+    expect(logged).toContain(
+        'Model tool call data_query (q1): repaired input (values sent as text); maxRows: "50" to 50; params: JSON text read as an array, was "[\\"a-1\\", 2]"',
+    );
+    expect(logged).toContain(
+        'Model tool call data_create_table (t1): repaired input (number or boolean sent as text); columns.0.required: "true" to true, ifNotExists: "false" to false',
+    );
+    const trace = f.runner.runTrace('run')!.trace!;
+    expect(trace.toolInputs).toEqual([
+        expect.objectContaining({ callId: 'q1', repaired: true, parsed: [['params']] }),
+        expect.objectContaining({ callId: 't1', repaired: true }),
+        expect.objectContaining({ callId: 'q2', repaired: false }),
+        expect.objectContaining({ callId: 'u1', repaired: false }),
+        expect.objectContaining({ callId: 'q3', repaired: false }),
+    ]);
+    // The trace keeps field names, never the JSON text.
+    expect(JSON.stringify(trace)).not.toContain('a-1');
+});
+
+it('adds the note only where a result has room for it', () => {
+    const notes = ['params: JSON text read as an array'];
+    expect(withCoercedNote({ rows: [] }, notes)).toEqual({ rows: [], coerced: notes });
+    expect(withCoercedNote('Saved.', notes)).toBe(
+        'Saved.\n\n(Input coerced: params: JSON text read as an array. Send these fields in that form next time.)',
+    );
+    // Its own `coerced`, an array, a number, null or a class instance stay as they are.
+    for (const result of [{ coerced: 1 }, [1, 2], 3, null, undefined, new Date(0)]) {
+        expect(withCoercedNote(result, notes)).toBe(result);
+    }
+    expect(withCoercedNote({ a: 1 }, [])).toEqual({ a: 1 });
+});
+
+it('logs a model’s JSON text redacted and cut', async () => {
+    const key = `sk-${'a'.repeat(40)}`;
+    expect(originalText(['params'], `["${key}"]`)).not.toContain(key);
+    expect(originalText(['filter'], `{"password": "${SECRET}"}`)).not.toContain(SECRET);
+    // A field named like a credential is never logged.
+    expect(originalText(['auth', 'apiToken'], '{"a": 1}')).toBe('[redacted]');
+    const long = originalText(['params'], `[${'1,'.repeat(200)}1]`);
+    expect(long.length).toBeLessThan(130);
+    expect(long.endsWith('…"')).toBe(true);
+    // Through the middleware: the log line holds the redacted text only.
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const secrets = z.object({ headers: z.object({ name: z.string() }).optional(), params: z.array(z.string()) });
+    await toolInputRepair(vi.fn()).onBeforeToolCall!({} as never, {
+        toolName: 'http_json',
+        toolCallId: 'c1',
+        toolCall: {} as never,
+        tool: { name: 'http_json', description: 'x', inputSchema: secrets, execute: () => 'ok' } as never,
+        args: { params: `["Bearer ${key}"]` },
+    });
+    const logged = errors.mock.calls.flat().map(String).join('\n');
+    expect(logged).toContain('params: JSON text read as an array, was');
+    expect(logged).not.toContain(key);
 });

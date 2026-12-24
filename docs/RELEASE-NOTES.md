@@ -34,6 +34,10 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 - **Plugin secrets from the shell:** `secrets-cli.js set-plugin-secret` sets a service plugin's own secret from stdin, as a named workspace admin, audited as theirs with cli; `list-plugin-secrets` shows what is set (socio-148, docs/SETUP.md "Plugin secrets from the shell").
 - **A short data reference for socios on small models:** a socio whose model has a context window of 64k tokens or less now reads Data and dashboards for agents in short (`/docs/data-for-agents-short`, under 6,000 characters: worked examples first for looking at data, making and changing a dashboard and making a view, then the rules and the codes), and reads any detail of the long article in one call by section name (`read_docs /docs/data-for-agents/query-spec`, `…/codes`, `…/examples/monthly-chart`). `agent-docs-compact` now gives the short reference on any window, for a small model that declares a big one (socio-135, docs/SETUP.md "Feature flags")
 
+### Changed
+
+- **Socios fix small tool input slips themselves:** a list or object a model sends as JSON text (`"params": "[1, 2]"`) is now read for every socio, as numbers and true or false sent as text already were, without the `tool-call-recovery` flag. The tool's answer tells the model which fields were read and how (`coerced: ["params: JSON text read as an array"]`), so it sends them right next time, and the server log keeps what the model sent, with secrets redacted. Anything unclear, such as broken JSON, a word where a number belongs or a missing field, is still refused (socio-134, docs/SETUP.md "Tracing")
+
 ### Fixed
 
 - The dashboards list now shows a dashboard a socio makes or changes in the Ask panel right away.

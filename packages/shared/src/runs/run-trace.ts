@@ -249,7 +249,7 @@ export interface TraceToolInput {
     repairs?: TraceInputRepair[];
     /**
      * Fields whose JSON text the repair read as the array or object their
-     * schema wants (`tool-call-recovery`), when it fixed the input: their
+     * schema wants, when it fixed the input: their
      * paths only, never the text.
      */
     parsed?: TraceInputPath[];

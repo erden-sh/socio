@@ -667,8 +667,9 @@ export class DotAgentCore extends AbstractAgent {
                     }
                     const textOnly = !!this.options.textOnly;
                     // Tool calls a small model gets slightly wrong, recovered for
-                    // the turn's person when the flag is on for them: inputs sent
-                    // as text, calls written as text, errors worded for the model.
+                    // the turn's person when the flag is on for them: loose tool
+                    // schemas, calls written as text, errors worded for the model.
+                    // Inputs sent as text are read for everyone (toolInputRepair).
                     const recovery = !textOnly && !!this.options.extensions?.flagOn?.('tool-call-recovery', actingUser);
                     // Long chats' notes (CB-137, CB-134), as in force when the turn starts.
                     const context = contextSettings(initialSettings, this.config.context);
@@ -1042,8 +1043,9 @@ export class DotAgentCore extends AbstractAgent {
                             ),
                     });
                     // A server tool input that fails its schema: traced, and only
-                    // numbers and booleans sent as text repaired, never `null`;
-                    // with the flag, JSON text too, and the error worded for the model.
+                    // numbers, booleans and JSON arrays or objects sent as text
+                    // repaired, never `null`, with a `coerced` note in the result;
+                    // with the flag, the error worded for the model.
                     const inputRepair = this.services.turns.toolInputRepair((entry) => tracer.toolInput(entry), {
                         recovery,
                     });
