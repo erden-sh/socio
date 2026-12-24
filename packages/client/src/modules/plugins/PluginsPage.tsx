@@ -37,6 +37,7 @@ import {
     type InstalledRow,
     type PluginList,
 } from './plugin-rows';
+import { pluginSettling, usePluginStatusPoll } from './plugin-status';
 import { bindingsNeedAsking, PluginInstallDialog } from './PluginDatasetBindings';
 import { useCatalogSettingProblemText } from './setting-problems';
 
@@ -72,6 +73,15 @@ export function PluginsPage() {
         [failed],
     );
     useEffect(() => void load(), [load]);
+    // Plugins on their way up: their status chips follow them (CB-422), quietly.
+    const poll = useCallback(
+        () =>
+            api<PluginList>('/plugins')
+                .then(setData)
+                .catch(() => undefined),
+        [],
+    );
+    usePluginStatusPoll(!!data?.installed.some(pluginSettling), poll);
     const act = async (path: string, method: string, body?: unknown) => {
         try {
             await api(path, method, body);
@@ -467,7 +477,9 @@ function InstalledList({
                             data-slot="plugin-manage-link"
                         >
                             {plugin.name}
-                            <Badge variant={plugin.enabled ? 'default' : 'secondary'}>{words.runLabel(plugin)}</Badge>
+                            <Badge variant={words.runVariant(plugin)} data-part="plugin-run-state">
+                                {words.runLabel(plugin)}
+                            </Badge>
                             {plugin.update && (
                                 <Badge variant="outline">
                                     {t('plugins:update-to', { version: plugin.update.version })}

@@ -281,7 +281,12 @@ export function pluginRoutes(plugins: PluginService, actions: PluginRoutesAction
         );
         const rows = await Promise.all(
             installed.map(async (row) => {
-                const status = await plugins.status(row.id).catch(() => undefined);
+                // A runtime that didn't answer is a problem to show, not a service still starting (CB-422).
+                let unanswered = false;
+                const status = await plugins.status(row.id).catch(() => {
+                    unanswered = true;
+                    return undefined;
+                });
                 const update = plugins.updateReview(row.id);
                 return {
                     id: row.id,
@@ -299,7 +304,7 @@ export function pluginRoutes(plugins: PluginService, actions: PluginRoutesAction
                     audience: row.audience,
                     replicas: row.replicas,
                     running: status?.running ?? 0,
-                    state: status?.state ?? (row.enabled ? 'starting' : 'stopped'),
+                    state: status?.state ?? (!row.enabled ? 'stopped' : unanswered ? 'failed' : 'starting'),
                     origin: row.mode === 'bundled' ? '' : (plugins.origin(row.id) ?? ''),
                     config: row.config,
                     configFields: row.manifest.config ?? {},

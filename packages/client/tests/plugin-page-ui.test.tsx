@@ -3,13 +3,14 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { getI18n } from 'react-i18next';
 import { createMemoryRouter, RouterProvider } from 'react-router';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { activeLocale, setActiveLocale } from '@socio/shared/locale';
 import type { PluginUpdateReview } from '@socio/shared/plugins/plugin-update';
 import type { State, User, WorkspaceState } from '@socio/shared/types';
 
 import type { InstalledRow, PluginBackups, PluginList } from '../src/modules/plugins/plugin-rows';
+import { PLUGIN_STATUS_POLL_MS } from '../src/modules/plugins/plugin-status';
 import PluginManageRoute from '../src/modules/plugins/PluginManage.route';
 import { PluginsPage } from '../src/modules/plugins/PluginsPage';
 import { ShellContext, type Shell } from '../src/shell/shell-context';
@@ -1289,4 +1290,82 @@ it('shows a defaultFrom setting’s derived origin as its default, so the field 
     expect(site.querySelector('input')!.placeholder).toBe('https://brain.example');
     expect(site.textContent).not.toContain('Required.');
     expect(site.querySelector('[data-slot="plugin-setting-error"]')).toBeNull();
+});
+
+describe('the run chip follows a service on its way up, without a reload (CB-422)', () => {
+    const chip = (scope = slot('plugin-overview')) =>
+        scope ? part('plugin-run-state', scope)?.textContent : undefined;
+    const listReads = () => requests.filter((r) => r.path === '/api/plugins' && r.method === 'GET').length;
+    const tick = () => act(() => vi.advanceTimersByTimeAsync(PLUGIN_STATUS_POLL_MS));
+    const events = (patch: Partial<InstalledRow>) => {
+        list = { ...list, installed: list.installed.map((row) => (row.id === 'events' ? { ...row, ...patch } : row)) };
+    };
+    let visibility: DocumentVisibilityState;
+
+    beforeEach(() => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        visibility = 'visible';
+        vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility);
+        events({ replicas: 3, running: 0, state: 'starting' });
+    });
+    afterEach(() => {
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+    });
+
+    it('goes from Starting to 2 of 3 running in place, then stops asking once all run', async () => {
+        open('/settings/plugins/events');
+        await until(() => chip() === 'Starting', 'Starting');
+        const overview = slot('plugin-overview');
+        const field = slot('plugin-settings');
+
+        events({ running: 2 });
+        await tick();
+        await until(() => chip() === '2 of 3 running', 'two of three');
+        // The same page, not a remount: what was on screen is still there.
+        expect(slot('plugin-overview')).toBe(overview);
+        expect(slot('plugin-settings')).toBe(field);
+
+        events({ running: 3, state: 'running' });
+        await tick();
+        await until(() => chip() === '3 of 3 running', 'all three');
+        const reads = listReads();
+        await tick();
+        await tick();
+        expect(listReads()).toBe(reads);
+    });
+
+    it('shows a service the server got no answer about as not responding, and stops asking', async () => {
+        open('/settings/plugins/events');
+        await until(() => chip() === 'Starting', 'Starting');
+        events({ state: 'failed' });
+        await tick();
+        await until(() => chip() === 'Not responding', 'the failure');
+        const reads = listReads();
+        await tick();
+        expect(listReads()).toBe(reads);
+    });
+
+    it('pauses while the tab is hidden and asks again when it is shown', async () => {
+        open('/settings/plugins/events');
+        await until(() => chip() === 'Starting', 'Starting');
+        visibility = 'hidden';
+        const reads = listReads();
+        await tick();
+        await tick();
+        expect(listReads()).toBe(reads);
+        events({ running: 2 });
+        visibility = 'visible';
+        act(() => document.dispatchEvent(new Event('visibilitychange')));
+        await until(() => chip() === '2 of 3 running', 'two of three after the return');
+    });
+
+    it('follows it on the Installed overview too', async () => {
+        open('/plugins?tab=installed');
+        const row = () => slot('plugin-row');
+        await until(() => chip(row()) === 'Starting', 'Starting');
+        events({ running: 2 });
+        await tick();
+        await until(() => chip(row()) === '2 of 3 running', 'two of three');
+    });
 });

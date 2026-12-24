@@ -28,6 +28,7 @@ import {
     type PluginBackups,
     type PluginList,
 } from './plugin-rows';
+import { pluginSettling, usePluginStatusPoll } from './plugin-status';
 import { PluginDataBudgetField } from './PluginDataBudget';
 import { PluginDatasetsSection } from './PluginDatasetBindings';
 import { PluginSettingsForm, pluginSavesSettled, type PluginSaveResult } from './PluginSettingsForm';
@@ -334,6 +335,30 @@ export function PluginManagePage({ id }: { id: string }) {
         setLoaded(undefined);
         void load();
     }, [load]);
+    // A service on its way up: its status chip follows it (CB-422). Only the
+    // run fields change, so the settings, hosts and forms on screen stay.
+    const poll = useCallback(async () => {
+        const data = await api<PluginList>('/plugins').catch(() => undefined);
+        const row = data?.installed.find((item) => item.id === id);
+        if (!row || shown.current !== id) {
+            return;
+        }
+        setLoaded((now) =>
+            now && 'plugin' in now && now.plugin.id === id
+                ? {
+                      ...now,
+                      plugin: {
+                          ...now.plugin,
+                          enabled: row.enabled,
+                          replicas: row.replicas,
+                          running: row.running,
+                          state: row.state,
+                      },
+                  }
+                : now,
+        );
+    }, [id]);
+    usePluginStatusPoll(!!loaded && 'plugin' in loaded && pluginSettling(loaded.plugin), poll);
     const act = async (path: string, method: string, body?: unknown) => {
         try {
             await api(path, method, body);
@@ -454,7 +479,7 @@ export function PluginManagePage({ id }: { id: string }) {
                         <PluginMark id={plugin.id} />
                         <div className="grid min-w-0 flex-1 gap-1">
                             <div className="flex flex-wrap items-center gap-2">
-                                <Badge variant={plugin.enabled ? 'default' : 'secondary'}>
+                                <Badge variant={words.runVariant(plugin)} data-part="plugin-run-state">
                                     {words.runLabel(plugin)}
                                 </Badge>
                                 <Badge variant="outline">{words.displayLabel(plugin.display, plugin.mode)}</Badge>

@@ -29,6 +29,7 @@
     },
     "run": {
         "disabled": "Disabled",
+        "failed": "Not responding",
         "running_one": "{{running}} of {{count}} running",
         "running_other": "{{running}} of {{count}} running",
         "stopped": "Stopped",

@@ -282,6 +282,13 @@ export function usePluginWords() {
             mode === 'bundled' || display === 'embed' ? t('plugins:display.inside') : t('plugins:display.tab'),
         modeLabel: (mode: Mode = 'service') =>
             mode === 'bundled' ? t('plugins:mode.bundled') : t('plugins:mode.service'),
+        /** The run chip's look: a service the server couldn't get an answer about shows as a problem (CB-422). */
+        runVariant: (plugin: InstalledRow) =>
+            !plugin.enabled
+                ? ('secondary' as const)
+                : plugin.mode !== 'bundled' && plugin.running < 1 && plugin.state === 'failed'
+                  ? ('destructive' as const)
+                  : ('default' as const),
         runLabel: (plugin: InstalledRow) => {
             if (!plugin.enabled) {
                 return t('plugins:run.disabled');
@@ -291,6 +298,9 @@ export function usePluginWords() {
             }
             if (plugin.running > 0) {
                 return t('plugins:run.running', { running: plugin.running, count: plugin.replicas });
+            }
+            if (plugin.state === 'failed') {
+                return t('plugins:run.failed');
             }
             return plugin.state === 'stopped' ? t('plugins:run.stopped') : t('plugins:run.starting');
         },
