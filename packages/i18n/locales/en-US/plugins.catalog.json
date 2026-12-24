@@ -159,7 +159,8 @@
             "added": "{{label}} added.",
             "failed": "Could not add the catalog.",
             "source-refused": "This address isn’t allowed for catalogs on this instance.",
-            "secret-description": "Token for the extension catalog {{host}}"
+            "secret-description": "Token for the extension catalog {{host}}",
+            "secret-taken": "A Socio Secret named {{name}} exists already. Choose another name for this token."
         },
         "closed": "Adding catalogs isn’t enabled on this instance.",
         "docs": "About catalogs"

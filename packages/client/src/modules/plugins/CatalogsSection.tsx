@@ -521,10 +521,12 @@ function AddCatalog({ onAdded, taken }: { onAdded: (answer: CatalogsList) => voi
                     docs: true,
                 });
             } else {
-                setProblem({
-                    text: errorText(error, t('plugins.catalog:catalogs.add.failed')),
-                    ...(code === 'plugins.catalog_secret_exists' ? { field: 'name' as const } : {}),
-                });
+                setProblem(
+                    code === 'plugins.catalog_secret_exists'
+                        ? // The API's words offer leaving the token out; this form always sends it.
+                          { text: t('plugins.catalog:catalogs.add.secret-taken', { name }), field: 'name' }
+                        : { text: errorText(error, t('plugins.catalog:catalogs.add.failed')) },
+                );
             }
         } finally {
             setBusy(false);

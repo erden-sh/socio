@@ -119,5 +119,6 @@
     "catalogs.closed": "Shown in place of the add form when admins may not add catalogs on this instance; a link to the help follows it.",
     "catalogs.docs": "Link to the help’s section on catalogs, after a line saying catalogs can’t be added or an address isn’t allowed.",
     "catalogs.add.source-refused": "Shown when the address typed isn’t one this instance allows catalogs from; a link to the help follows it.",
-    "catalogs.add.secret-description": "Description saved with the Socio Secret that holds a catalog’s token, shown in Settings → Secrets. {{host}} is the catalog’s web host, such as catalog.example.com; keep it as is."
+    "catalogs.add.secret-description": "Description saved with the Socio Secret that holds a catalog’s token, shown in Settings → Secrets. {{host}} is the catalog’s web host, such as catalog.example.com; keep it as is.",
+    "catalogs.add.secret-taken": "Shown when the Socio Secret name chosen for a new catalog’s token is taken. {{name}} is that name (UPPER_CASE); keep it as is."
 }
