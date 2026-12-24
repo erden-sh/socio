@@ -7,7 +7,7 @@ import { defineTool, type ToolDefinition } from '@copilotkit/runtime/v2';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 
-import { sqliteData } from '@socio/data/open';
+import { sqliteData, transaction } from '@socio/data/open';
 import { personSeedOf } from '@socio/data/person-seed';
 import { ACTOR_ENVELOPE_HEADER } from '@socio/foundation/apps/envelope';
 import { redactAppLog } from '@socio/foundation/apps/log-redact';
@@ -36,6 +36,7 @@ import {
 } from '@socio/shared/plugins/plugin-config';
 import {
     checkServiceSpec,
+    PINNED_IMAGE,
     PLUGIN_ID,
     PluginSpecError,
     resolvePluginEgress,
@@ -44,6 +45,9 @@ import {
 import {
     pluginUpdateAcknowledged,
     pluginUpdateDiff,
+    type PluginRollbackAck,
+    type PluginRollbackReview,
+    type PluginRollbackUnavailable,
     type PluginUpdateAck,
     type PluginUpdateAddition,
     type PluginUpdateReview,
@@ -73,7 +77,7 @@ import type { ActorsShape } from '../actors/contract.js';
 
 import { PluginActors } from './actor.js';
 import { bundledPlugins, type PluginContext, type PluginToolCall, type PluginToolDefinition } from './bundled.js';
-import type { CatalogProblem } from './catalog.js';
+import { parseManifest, type CatalogProblem } from './catalog.js';
 import { PluginCatalogs, type CatalogSource } from './catalogs.js';
 import {
     PLUGIN_PERSON_HEADER,
@@ -91,6 +95,7 @@ import {
 import { PluginToolError } from './errors.js';
 import { signHostEnvelope } from './host-envelope.js';
 import { PluginIdentities } from './identity.js';
+import { PluginHistory, ROLLBACK_HOWS, UPDATE_HOWS, type HistoryHow, type HistoryRow } from './infra/history.js';
 import {
     SqlitePlugins,
     adoptPluginManifest,
@@ -141,7 +146,7 @@ export class PluginError extends Error {
         readonly code?: string,
         params?: ErrorParams,
         /** Answered beside the message: an update's review, when the update needs an acknowledgment (CB-531). */
-        readonly detail?: { update: PluginUpdateReview },
+        readonly detail?: { update: PluginUpdateReview } | { rollback: PluginRollbackReview },
     ) {
         super(message);
         withErrorParams(this, params);
@@ -340,6 +345,18 @@ export class PluginService implements PluginsShape, PluginHostShape {
     readonly releaseNotes: PluginReleaseNotes;
     /** What service plugins report of their own jobs, and the admins' notices about them (socio-157). */
     readonly jobs: PluginJobs;
+    /** Each install's adopted manifests, for rollback (socio-173). */
+    readonly history: PluginHistory;
+    /**
+     * socio-173: what the plugins tick saw of an update in its rollback
+     * window, on the leader: by plugin, the history row, how many minute
+     * samples were taken, whether one saw a running task, and whether it was
+     * decided here (told once even without the audit's lines).
+     */
+    readonly rollbackWatch = new Map<
+        string,
+        { seq: number; samples: number; sawRunning: boolean; decided?: boolean }
+    >();
     /** Plugins already warned about calling with the shared token, this process. */
     private sharedTokenWarned = new Set<string>();
     /** The data space's side of plugins' declared datasets, once the composition wires it. */
@@ -422,6 +439,7 @@ export class PluginService implements PluginsShape, PluginHostShape {
         options.sync?.();
         this.repo = new SqlitePlugins(sqliteData(db));
         this.identities = new PluginIdentities(db);
+        this.history = new PluginHistory(db);
         this.releaseNotes = new PluginReleaseNotes(db, {
             installs: () => this.installs(),
             mayUse: (row, person) => this.mayUse(row, person),
@@ -944,11 +962,16 @@ export class PluginService implements PluginsShape, PluginHostShape {
         const base = { review, from: row.version, name: next.name };
         // A site-file approval for this version first; else the plugin's own setting (socio-62).
         const approval = this.approvals.get(id)?.find((item) => item.id === id && item.version === next.version);
+        // socio-173: a version (or image) this install was rolled back from is never installed on its own again.
+        const unlessRolledBack = (decision: ApprovalDecision): ApprovalDecision =>
+            decision.install && this.history.exists() && this.history.isRolledBack(id, row.installedAt ?? 0, next)
+                ? { install: false, reason: 'rolled_back' }
+                : decision;
         if (approval) {
             return {
                 ...base,
                 grant: { kind: 'site', approval },
-                decision: approvalDecision(approval, row.manifest, next, review),
+                decision: unlessRolledBack(approvalDecision(approval, row.manifest, next, review)),
             };
         }
         const policy = this.autoUpdatePolicy(id);
@@ -956,7 +979,7 @@ export class PluginService implements PluginsShape, PluginHostShape {
             return {
                 ...base,
                 grant: { kind: 'setting', ...policy },
-                decision: autoUpdateDecision(row.manifest, next, review),
+                decision: unlessRolledBack(autoUpdateDecision(row.manifest, next, review)),
             };
         }
         return undefined;
@@ -992,6 +1015,8 @@ export class PluginService implements PluginsShape, PluginHostShape {
              * manifest drops a value, it isn't adopted.
              */
             unattended?: boolean;
+            /** socio-173: what the history records it as: an admin's (`update`), the site file's or the setting's. */
+            how?: 'update' | 'site' | 'auto';
         } = {},
     ) {
         const row = this.fresh(id);
@@ -1038,6 +1063,72 @@ export class PluginService implements PluginsShape, PluginHostShape {
                 { update: review },
             );
         }
+        return this.adoptManifest(row, next, by, review, {
+            unattended: options.unattended === true,
+            how: options.how ?? 'update',
+        });
+    }
+
+    /**
+     * Adopts `next` over the installed `row` in place, as `review` (of the
+     * two) says: what **Update** does (CB-370, CB-531) and **Roll back**
+     * (socio-173) too. Unattended (an update the plugins tick installs, a
+     * rollback): never over another manifest than `row`'s, and never
+     * deleting a stored setting other than `allowRemoved`. The history row
+     * is written in the manifest's transaction. A rollback records no
+     * release notes.
+     */
+    private async adoptManifest(
+        row: InstalledPlugin,
+        next: PluginManifest,
+        by: string,
+        review: Pick<PluginUpdateReview, 'from' | 'to' | 'additions' | 'removedSettings'>,
+        options: {
+            unattended: boolean;
+            allowRemoved?: readonly string[];
+            how: HistoryHow;
+            reason?: string;
+        },
+    ) {
+        const id = row.id;
+        const from = { version: row.version, manifest: row.manifest };
+        const rollback = options.how === 'rollback' || options.how === 'auto-rollback';
+        const allowRemoved = new Set(options.allowRemoved ?? []);
+        // socio-173: whether the version it replaces runs, for an update the setting installs.
+        const priorRunning =
+            options.how === 'auto' && row.enabled
+                ? await this.options.runtime
+                      ?.serviceStatus(id)
+                      .then((status) => (status ? Number(status.running > 0) : null))
+                      .catch(() => null)
+                : null;
+        let seq: number | undefined;
+        const record = (adoptedAt: number) => () => {
+            if (!this.history.exists()) {
+                return;
+            }
+            const installedAt = row.installedAt ?? 0;
+            // Another runtime adopted the same manifest first: its row stands.
+            if (this.history.latest(id, installedAt)?.revision === review.to) {
+                return;
+            }
+            const prior = this.history.current({ id, installedAt, manifest: row.manifest }, review.from, adoptedAt);
+            seq = this.history.insert({
+                pluginId: id,
+                installedAt,
+                version: next.version,
+                image: next.service?.image ?? null,
+                revision: review.to,
+                manifest: next,
+                how: options.how,
+                actor: by,
+                fromSeq: prior.seq,
+                removedSettings: review.removedSettings,
+                priorRunning: priorRunning ?? null,
+                ...(options.reason ? { reason: options.reason } : {}),
+                adoptedAt,
+            });
+        };
         const acknowledged: PluginUpdateAddition[] = review.additions;
         const fields = next.config ?? {};
         const config = Object.fromEntries(Object.entries(row.config).filter(([key]) => Object.hasOwn(fields, key)));
@@ -1064,6 +1155,7 @@ export class PluginService implements PluginsShape, PluginHostShape {
         const kept = (current: Record<string, string>) =>
             Object.fromEntries(Object.entries(current).filter(([key]) => Object.hasOwn(fields, key)));
         let adopted;
+        const adoptedAt = Date.now();
         try {
             adopted = await adoptPluginManifest(
                 this.db,
@@ -1073,7 +1165,7 @@ export class PluginService implements PluginsShape, PluginHostShape {
                     display: next.display,
                     permissions: next.permissions,
                     manifest: next,
-                    updatedAt: Date.now(),
+                    updatedAt: adoptedAt,
                 },
                 kept,
                 // Only over the manifest the review was of (or this same update,
@@ -1085,7 +1177,10 @@ export class PluginService implements PluginsShape, PluginHostShape {
                     if (now !== JSON.stringify(row.manifest) && now !== JSON.stringify(next)) {
                         return false;
                     }
-                    if (options.unattended && Object.keys(settings).some((key) => !Object.hasOwn(fields, key))) {
+                    if (
+                        options.unattended &&
+                        Object.keys(settings).some((key) => !Object.hasOwn(fields, key) && !allowRemoved.has(key))
+                    ) {
                         return false;
                     }
                     const keys = pluginUpdateDiff(
@@ -1097,6 +1192,7 @@ export class PluginService implements PluginsShape, PluginHostShape {
                     const reviewed = new Set(review.additions.map((addition) => addition.key));
                     return keys.length === reviewed.size && keys.every((key) => reviewed.has(key));
                 },
+                record(adoptedAt),
             );
         } catch (error) {
             this.restoreDatasets(id, row.manifest, by);
@@ -1126,8 +1222,10 @@ export class PluginService implements PluginsShape, PluginHostShape {
         this.refresh();
         this.datasetsAdopted(id, next, by);
         this.ensureHostActor(id, next, by);
-        // CB-527: the new version's notes, new to whoever may open it now.
-        await this.releaseNotes.record(id, next, from.version);
+        // CB-527: the new version's notes, new to whoever may open it now (not an older one's).
+        if (!rollback) {
+            await this.releaseNotes.record(id, next, from.version);
+        }
         // The update is in: settling the service (another runtime's change,
         // a runtime that didn't answer) never undoes the rest of it.
         await this.settle(id);
@@ -1136,7 +1234,11 @@ export class PluginService implements PluginsShape, PluginHostShape {
         await this.actorAccess
             ?.recheck(id, by)
             .catch(() => this.options.log?.(`Plugins: re-checking socios’ access to ${id} failed.`));
-        this.options.log?.(`Plugins: updated ${id} from ${from.version} to ${next.version} from the catalog.`);
+        this.options.log?.(
+            rollback
+                ? `Plugins: rolled ${id} back from ${from.version} to ${next.version}.`
+                : `Plugins: updated ${id} from ${from.version} to ${next.version} from the catalog.`,
+        );
         return {
             changed: true,
             from: from.version,
@@ -1145,7 +1247,174 @@ export class PluginService implements PluginsShape, PluginHostShape {
             manifest: next,
             acknowledged,
             revision: review.to,
+            ...(seq !== undefined ? { seq } : {}),
         };
+    }
+
+    /**
+     * What **Roll back** would do for an installed service plugin (socio-173):
+     * the manifest it ran before its last update (one step back, this
+     * install's own history only) and its review against the running one;
+     * or why it isn't offered. Undefined for a bundled plugin, or before the
+     * history exists.
+     */
+    rollbackPlan(
+        id: string,
+    ):
+        | { current: HistoryRow; target: HistoryRow; review: PluginRollbackReview }
+        | { unavailable: PluginRollbackUnavailable }
+        | undefined {
+        const row = this.current(id);
+        if (!row || row.mode !== 'service' || !this.history.exists()) {
+            return undefined;
+        }
+        const installedAt = row.installedAt ?? 0;
+        const current = this.history.latest(id, installedAt);
+        // A change this build didn't record (an older build's update): nothing known before it.
+        if (!current || current.revision !== manifestRevision(row.manifest)) {
+            return { unavailable: 'none' };
+        }
+        if (ROLLBACK_HOWS.has(current.how)) {
+            return { unavailable: 'of_rollback' };
+        }
+        const target = UPDATE_HOWS.has(current.how) && current.fromSeq !== null && this.history.row(current.fromSeq);
+        if (!target || target.pluginId !== id || target.installedAt !== installedAt) {
+            return { unavailable: 'none' };
+        }
+        const older = target.manifest;
+        if (!older.service?.image || !PINNED_IMAGE.test(older.service.image)) {
+            return { unavailable: 'not_digest' };
+        }
+        // Stored manifests are checked again: a field this build refuses now is refused here too.
+        try {
+            if (pluginMode(parseManifest(older, `${id}'s history`, () => {})) !== 'service') {
+                return { unavailable: 'unsupported' };
+            }
+        } catch {
+            return { unavailable: 'unsupported' };
+        }
+        // The running version may have converted its own data to a schema the older one can't open.
+        const schema = row.manifest.service?.backup?.schema;
+        if (schema !== undefined && schema > (older.service.backup?.schema ?? 0)) {
+            return { unavailable: 'data_schema' };
+        }
+        const base = this.reviewOf(row, older);
+        const fields = older.config ?? {};
+        const invalidSettings = Object.entries(row.config)
+            .filter(([key, value]) => {
+                const field = Object.hasOwn(fields, key) ? fields[key] : undefined;
+                return field !== undefined && configValueProblem({ ...field, required: false }, value) !== undefined;
+            })
+            .map(([key]) => key);
+        const privateData =
+            (row.manifest.service?.volumes ?? []).some((volume) => !volume.ephemeral) && !row.manifest.service?.backup;
+        const review: PluginRollbackReview = {
+            version: older.version,
+            from: base.from,
+            to: base.to,
+            additions: base.additions,
+            removals: pluginUpdateDiff(older, row.manifest, row.config, this.originsFor(id, row.manifest)).additions,
+            removedSettings: base.removedSettings,
+            invalidSettings,
+            lostSettings: current.removedSettings,
+            privateData,
+            keys: [
+                ...base.additions.map((addition) => addition.key),
+                ...base.removedSettings.map((key) => `setting-removed:${key}`),
+                ...invalidSettings.map((key) => `setting-invalid:${key}`),
+                ...(privateData ? ['private-data'] : []),
+            ],
+        };
+        return { current, target, review };
+    }
+
+    /**
+     * **Roll back** (socio-173): adopts the manifest the plugin ran before its
+     * last update, through the same step as **Update**, with an
+     * acknowledgment of everything its review lists, bound to both
+     * revisions. `reason` is the plugins tick's, for an automatic one.
+     * Refused, with a coded reason, when there is nothing to go back to,
+     * when it would undo a rollback, when the older image isn't pinned by
+     * digest (or the runtime no longer has it pinned), when this build
+     * refuses the older manifest, or when the running version's data schema
+     * is newer.
+     */
+    async rollback(id: string, by: string, options: { acknowledged?: PluginRollbackAck; reason?: string } = {}) {
+        const row = this.fresh(id);
+        if (!row) {
+            throw new PluginError('That plugin is not installed.', 404, 'plugins.not_installed');
+        }
+        if (row.mode !== 'service') {
+            throw new PluginError(
+                'This plugin runs inside Socio and updates with it.',
+                400,
+                'plugins.bundled_no_update',
+            );
+        }
+        const plan = this.rollbackPlan(id);
+        if (!plan || 'unavailable' in plan) {
+            throw rollbackRefusal(plan?.unavailable ?? 'none');
+        }
+        const { review, target } = plan;
+        const ack = options.acknowledged;
+        const named = new Set(ack?.keys ?? []);
+        if (
+            !ack ||
+            ack.from !== review.from ||
+            ack.to !== review.to ||
+            named.size !== review.keys.length ||
+            !review.keys.every((key) => named.has(key))
+        ) {
+            throw new PluginError(
+                `Rolling ${row.manifest.name} back to ${review.version} changed since it was reviewed. Review it and confirm again.`,
+                409,
+                'plugins.rollback_unacknowledged',
+                { name: row.manifest.name, version: review.version },
+                { rollback: review },
+            );
+        }
+        try {
+            const adopted = await this.adoptManifest(row, target.manifest, by, review, {
+                unattended: true,
+                allowRemoved: review.removedSettings,
+                how: options.reason ? 'auto-rollback' : 'rollback',
+                reason: options.reason ?? 'an admin’s rollback',
+            });
+            return {
+                ...adopted,
+                review,
+                fromImage: row.manifest.service?.image ?? '',
+                toImage: target.manifest.service?.image ?? '',
+            };
+        } catch (error) {
+            // The runtime's own words (src/apps-runtime/services.ts): it has no code for these.
+            if (error instanceof Error && /APPS_RUNTIME_IMAGE_(PINS|ALLOW)/.test(error.message)) {
+                throw new PluginError(
+                    `The runtime no longer has ${row.manifest.name} ${review.version}’s image pinned, so it can’t go back to it. The operator can pin it again.`,
+                    409,
+                    'plugins.rollback_not_pinned',
+                    { name: row.manifest.name, version: review.version },
+                );
+            }
+            throw error;
+        }
+    }
+
+    /** For `/metrics` (socio-173): each installed service plugin's last automatic rollback and the 7-day guard's stop. */
+    rollbackMetrics() {
+        return this.history.metrics(
+            this.installs()
+                .filter((row) => row.mode === 'service')
+                .map((row) => ({ id: row.id, installedAt: row.installedAt ?? 0 })),
+        );
+    }
+
+    /** When the install row last changed (settings, enable, audience, an update): socio-173's untouched check. */
+    installChangedAt(id: string) {
+        const row = this.db.prepare('SELECT updatedAt FROM plugin_installs WHERE id=?').get(id) as
+            | { updatedAt: number }
+            | undefined;
+        return row?.updatedAt;
     }
 
     origin(id: string) {
@@ -1501,6 +1770,22 @@ export class PluginService implements PluginsShape, PluginHostShape {
         this.datasetsAdopted(id, manifest);
         if (!bundled) {
             this.ensureHostActor(id, manifest, options.by ?? 'system');
+            // socio-173: the first manifest of this install's history.
+            await transaction(this.db, 'record plugin install', () => {
+                if (this.history.exists()) {
+                    this.history.insert({
+                        pluginId: id,
+                        installedAt: now,
+                        version: manifest.version,
+                        image: manifest.service?.image ?? null,
+                        revision: manifestRevision(manifest),
+                        manifest,
+                        how: 'install',
+                        actor: options.by ?? 'system',
+                        adoptedAt: now,
+                    });
+                }
+            }).catch(() => this.options.log?.(`Plugins: recording ${id}’s install in its history failed.`));
         }
         await this.releaseNotes.record(id, manifest, undefined);
         this.options.log?.(`Plugins: installed ${id}.`);
@@ -1539,6 +1824,8 @@ export class PluginService implements PluginsShape, PluginHostShape {
         this.refresh();
         await this.releaseNotes.forget(id);
         await this.jobs.forget(id);
+        // Its history stays (add-only); a guard's stop of automatic updates ends with it.
+        await this.history.clearStop(id);
         this.closeSockets(id);
         await this.endGrants(id, by);
         this.options.log?.(`Plugins: uninstalled ${id}. Its data was kept.`);
@@ -1994,6 +2281,11 @@ export class PluginService implements PluginsShape, PluginHostShape {
         return row ? { setBy: row.setBy, setAt: row.setAt } : undefined;
     }
 
+    /** socio-173: when the 7-day guard turned automatic updates off, while they stay off; undefined otherwise. */
+    autoUpdateStop(id: string) {
+        return this.history.exists() ? this.history.stop(id) : undefined;
+    }
+
     /**
      * socio-62: turns automatic updates on or off for an installed service
      * plugin (a bundled one updates with Socio). Answers whether it changed.
@@ -2018,6 +2310,10 @@ export class PluginService implements PluginsShape, PluginHostShape {
         }
         if (result === 'same') {
             return { changed: false };
+        }
+        if (on) {
+            // socio-173: an admin turning it on again ends the guard's stop.
+            await this.history.clearStop(id);
         }
         this.options.log?.(`Plugins: ${id} ${on ? 'installs' : 'no longer installs'} catalog updates on its own.`);
         return { changed: true };
@@ -2799,6 +3095,42 @@ export class PluginService implements PluginsShape, PluginHostShape {
 /** Why a plugin step failed, for the log: the error's own message (a runtime's refusal, say), redacted, then cut short. */
 function failure(error: unknown) {
     return error instanceof Error && error.message ? redactAppLog(error.message).slice(0, 300) : 'unknown error';
+}
+
+/** Why **Roll back** is refused (socio-173), as the coded error its route answers. */
+function rollbackRefusal(reason: PluginRollbackUnavailable) {
+    switch (reason) {
+        case 'of_rollback':
+            return new PluginError(
+                'This version is itself a rollback. Use Update to go forward again.',
+                409,
+                'plugins.rollback_of_rollback',
+            );
+        case 'not_digest':
+            return new PluginError(
+                'The earlier version’s image isn’t pinned by digest, so it can’t be run again exactly.',
+                409,
+                'plugins.rollback_not_digest',
+            );
+        case 'unsupported':
+            return new PluginError(
+                'This build of Socio no longer accepts the earlier version’s manifest.',
+                409,
+                'plugins.rollback_unsupported',
+            );
+        case 'data_schema':
+            return new PluginError(
+                'The running version may have converted the plugin’s own data to a newer format, which the earlier version can’t open.',
+                409,
+                'plugins.rollback_data_schema',
+            );
+        case 'none':
+            return new PluginError(
+                'No earlier version of this plugin is recorded to go back to.',
+                409,
+                'plugins.rollback_none',
+            );
+    }
 }
 
 /** The `sha256:…` digest an image ref pins, if it pins one. */

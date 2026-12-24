@@ -172,7 +172,8 @@
                     "not_acknowledged": "it adds what the approval doesn’t list: {{missing}}.",
                     "refused": "installing it failed: {{error}}.",
                     "not_digest": "its image isn’t pinned by digest.",
-                    "adds_access": "it adds access, which only an admin may confirm."
+                    "adds_access": "it adds access, which only an admin may confirm.",
+                    "rolled_back": "this install was rolled back from it, so only an admin installs it again."
                 },
                 "messageAuto": "{{plugin}} is set to install updates automatically, but {{version}} wasn’t installed on its own: {{reason}} An admin can review it and press Update on its page."
             },
@@ -190,6 +191,28 @@
                     "title": "{{plugin}}: Install updates automatically is off",
                     "message": "{{person}} turned off Install updates automatically for {{plugin}}. Its updates wait for Update again, unless the site file approves them."
                 }
+            },
+            "rolledBack": {
+                "title": "{{plugin}} rolled back to {{version}}",
+                "message": "{{person}} rolled {{plugin}} back from {{from}} to {{to}}.",
+                "messageAuto": "{{plugin}} {{from}} wasn’t running after it was installed automatically, so it was rolled back to {{to}}. {{from}} won’t be installed on its own again; an admin can press Update on its page."
+            },
+            "notRunning": {
+                "title": "{{plugin}} {{version}} isn’t running",
+                "messageSite": "{{plugin}} {{version}}, approved in the site file, isn’t running. An admin can check it and press Roll back on its page.",
+                "message": "{{plugin}} {{version}} was installed automatically but isn’t running, and it wasn’t rolled back on its own: {{reason}} An admin can check it on its page.",
+                "reason": {
+                    "prior_not_running": "the version before it wasn’t running either.",
+                    "unlabeled": "the runtime can’t say which version it runs.",
+                    "changed": "its settings or state changed since it was installed.",
+                    "needs_admin": "going back needs an admin’s review.",
+                    "unavailable": "there is no earlier version it can go back to.",
+                    "refused": "going back failed: {{error}}."
+                }
+            },
+            "autoUpdateStopped": {
+                "title": "{{plugin}}: Install updates automatically is off",
+                "message": "{{plugin}} was rolled back automatically twice within 7 days, so Install updates automatically was turned off. An admin can turn it on again on its page."
             }
         },
         "plugins": {

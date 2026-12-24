@@ -9,6 +9,10 @@
  * What it shows: plugins' job health (`socio_plugin_job_*`, labels
  * `plugin` and `plugin_job` only; never a reason, a code or a path) and
  * the Socio version (`socio_build_info`). The scrape adds `site`.
+ * socio-173: each installed service plugin's last automatic rollback
+ * (`socio_plugin_auto_rollback_last_timestamp_seconds`, absent when it had
+ * none) and whether the 7-day guard turned its automatic updates off
+ * (`socio_plugin_auto_update_disabled`), label `plugin` only.
  */
 import { createHash, timingSafeEqual } from 'node:crypto';
 
@@ -70,8 +74,39 @@ const GAUGES = [
 
 const seconds = (ms: number | null) => (ms === null ? 0 : Math.floor(ms / 1000));
 
+/** socio-173: what `/metrics` shows of plugins' automatic rollbacks (`PluginService.rollbackMetrics`). */
+export interface RollbackMetricsSource {
+    rollbackMetrics(): Array<{ pluginId: string; lastAutoRollbackAt?: number; autoUpdateStopped: boolean }>;
+}
+
+function rollbackLines(source: RollbackMetricsSource | undefined) {
+    if (!source) {
+        return [];
+    }
+    const views = source.rollbackMetrics();
+    const last = 'socio_plugin_auto_rollback_last_timestamp_seconds';
+    const disabled = 'socio_plugin_auto_update_disabled';
+    return [
+        `# HELP ${last} When the plugin was last rolled back automatically, in Unix seconds; absent if never.`,
+        `# TYPE ${last} gauge`,
+        ...views.flatMap((view) =>
+            view.lastAutoRollbackAt === undefined
+                ? []
+                : [`${last}{plugin="${label(view.pluginId)}"} ${seconds(view.lastAutoRollbackAt)}`],
+        ),
+        `# HELP ${disabled} 1 while Install updates automatically is off because the plugin was rolled back automatically twice within 7 days.`,
+        `# TYPE ${disabled} gauge`,
+        ...views.map((view) => `${disabled}{plugin="${label(view.pluginId)}"} ${Number(view.autoUpdateStopped)}`),
+    ];
+}
+
 /** The whole exposition, from the plugins' jobs at `now` and the running version. */
-export function renderMetrics(jobs: Pick<PluginJobs, 'metrics'>, version: string, now = Date.now()) {
+export function renderMetrics(
+    jobs: Pick<PluginJobs, 'metrics'>,
+    version: string,
+    now = Date.now(),
+    rollbacks?: RollbackMetricsSource,
+) {
     const views = jobs.metrics(now);
     const lines: string[] = [];
     for (const [name, help] of GAUGES) {
@@ -92,6 +127,7 @@ export function renderMetrics(jobs: Pick<PluginJobs, 'metrics'>, version: string
             lines.push(`${name}{plugin="${label(view.pluginId)}",plugin_job="${label(view.job)}"} ${value}`);
         }
     }
+    lines.push(...rollbackLines(rollbacks));
     lines.push(
         '# HELP socio_build_info The running Socio version.',
         '# TYPE socio_build_info gauge',
@@ -106,6 +142,7 @@ export function metricsRoute(
     jobs: Pick<PluginJobs, 'metrics'>,
     env: Record<string, string | undefined>,
     version = releaseData().version,
+    rollbacks?: RollbackMetricsSource,
 ) {
     const token = metricsToken(env);
     app.get('/metrics', function metrics(c) {
@@ -117,7 +154,7 @@ export function metricsRoute(
             c.header('WWW-Authenticate', 'Bearer');
             return c.json({ error: 'Send the metrics token.', code: 'http.metrics_token_refused' }, 401);
         }
-        return c.body(renderMetrics(jobs, version), 200, {
+        return c.body(renderMetrics(jobs, version, Date.now(), rollbacks), 200, {
             'content-type': 'text/plain; version=0.0.4; charset=utf-8',
         });
     });
@@ -125,7 +162,8 @@ export function metricsRoute(
 
 /** `GET /metrics`, beside `/healthz` (index.ts `mountProcessRoutes`). */
 export function mountMetrics(app: Hono<AppEnv>, edge: AppEdge, env: Record<string, string | undefined> = process.env) {
-    metricsRoute(app, Context.get(edge.services, LegacyPlugins).jobs, env);
+    const plugins = Context.get(edge.services, LegacyPlugins);
+    metricsRoute(app, plugins.jobs, env, undefined, plugins);
 }
 
 /** The step, as index.ts mounts it. */

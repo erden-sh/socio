@@ -71,6 +71,8 @@ const TABLES: Record<string, string> = {
     plugin_catalogs: 'a catalog an admin removed, by URL and token name only; its removal is audited (socio-7)',
     plugin_update_policies:
         'a plugin’s Install updates automatically turned off, or the plugin uninstalled; each change is audited (socio-62)',
+    plugin_auto_update_stops:
+        'the 7-day guard’s stop of automatic updates, ended by an admin turning them on again or an uninstall; audited (socio-173)',
     // socio-157: a plugin's own reports on its jobs (ids, times, a code and a
     // masked reason) when it retires a job, after 14 days stale, or on
     // uninstall; and where its admins' notice stands. No one's content.

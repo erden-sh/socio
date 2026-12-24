@@ -739,6 +739,10 @@
         "label": "Extensions · Extension admin page",
         "where": "An installed extension's admin page under Settings: its overview and on/off switch, who can use it, the hosts it may reach, its datasets and data budget, its backups, and the danger zone with Uninstall."
     },
+    "plugins.versions": {
+        "label": "Extensions · Versions and rollback",
+        "where": "The Versions section of an extension's admin page: the Roll back button, why it can't roll back, and the list of its recent versions."
+    },
     "plugins.settings": {
         "label": "Extensions · Extension settings form",
         "where": "The Settings section of an extension's admin page: the settings its maker declares, which save as you change them, with Undo and Redo, each field's default and required hints, and whether the running extension has them yet."

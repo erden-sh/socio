@@ -208,6 +208,8 @@ export function adoptPluginManifest(
      * stored settings; otherwise `'changed'` and nothing is written.
      */
     over: (stored: string, config: Record<string, string>) => boolean = () => true,
+    /** Written in the same transaction, after the manifest (socio-173: its history row). */
+    after: () => void = () => {},
 ) {
     return transaction(db, 'update plugin from catalog', (): Record<string, string> | 'changed' | undefined => {
         const row = db.prepare('SELECT config, manifest FROM plugin_installs WHERE id=?').get(id) as
@@ -237,6 +239,7 @@ export function adoptPluginManifest(
             patch.updatedAt,
             id,
         );
+        after();
         return config;
     });
 }

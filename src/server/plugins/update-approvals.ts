@@ -314,5 +314,7 @@ export function approvalHoldText(reason: ApprovalHoldReason, missing: readonly s
             return 'its image isn’t pinned by digest.';
         case 'adds_access':
             return 'it adds access, which only an admin may confirm.';
+        case 'rolled_back':
+            return 'this install was rolled back from it, so only an admin installs it again.';
     }
 }
