@@ -34,7 +34,7 @@ type ApprovalProps = NativeStackScreenProps<InboxStack, 'InboxApproval'>;
 type SheetNavigation = NativeStackNavigationProp<InboxStack>;
 
 /** One action at a time: a failure keeps the draft and says why; success closes the sheet if it still shows. */
-function useAction(sheet: Closable) {
+export function useAction(sheet: Closable) {
     const [busy, setBusy] = useState(false);
     const [problem, setProblem] = useState<string | null>(null);
     const run = async (action: () => Promise<void>, after: () => void) => {
@@ -142,12 +142,12 @@ export function ApprovalSheet({ route }: Pick<ApprovalProps, 'route'>) {
     return <ConnectedApproval connection={connection} route={route} />;
 }
 
-type DetailState =
+export type DetailState =
     | { readonly kind: 'loading' }
     | { readonly kind: 'ready'; readonly detail: ApprovalDetail }
     | { readonly kind: 'failed'; readonly message: string };
 
-function useApprovalDetail(connection: BrokerConnection, id: number): DetailState {
+export function useApprovalDetail(connection: BrokerConnection, id: number): DetailState {
     const [state, setState] = useState<DetailState>({ kind: 'loading' });
     useEffect(() => {
         const abort = new AbortController();

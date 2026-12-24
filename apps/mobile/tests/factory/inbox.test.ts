@@ -14,7 +14,16 @@ import {
     inboxSections,
     inboxEmpty,
     needsYouCards,
-    sessionAsksLine,
+    oneChoiceAnswer,
+    questionAnswers,
+    quickChoices,
+    findSessionApproval,
+    FORM_AT_TERMINAL,
+    SESSION_ASK_GONE,
+    sessionAskKind,
+    sessionAskText,
+    sessionAskWord,
+    togglePick,
     sessionStateWord,
     shortAge,
     sheetSubtitle,
@@ -145,7 +154,7 @@ describe('the Inbox', () => {
         expect(inboxEmpty(inboxSections({ ...list, items: [], sessions: [], sessionApprovals: [] }))).toBe(true);
     });
 
-    it("counts a session's permission, question or form alone: never empty, badged and said (Sol r1 on #458)", () => {
+    it("counts a session's permission, question or form alone: never empty, and badged (Sol r1 on #458)", () => {
         for (const id of [42, 43, 44]) {
             const only = inboxSections({
                 ...list,
@@ -156,12 +165,8 @@ describe('the Inbox', () => {
             expect(only.sessionApprovals, String(id)).toHaveLength(1);
             expect(inboxEmpty(only), String(id)).toBe(false);
             expect(inboxBadge(only), String(id)).toBe('1');
-            expect(sessionAsksLine(only), String(id)).toBe(
-                "A session is waiting on a permission or a question you can't answer here yet. Answer in the session's terminal.",
-            );
+            expect(needsYouCards(only), String(id)).toHaveLength(1);
         }
-        expect(sessionAsksLine(inboxSections(list))).toMatch(/^3 sessions are waiting/);
-        expect(sessionAsksLine(inboxSections({ ...list, sessionApprovals: [] }))).toBe(null);
     });
 
     it('says ages the way a card corner does', () => {
@@ -271,5 +276,96 @@ describe("a sheet's action", () => {
         expect(source).toContain("from './sheet-parts'");
         const parts = readFileSync(join(import.meta.dirname, '../../src/factory/sheet-parts.tsx'), 'utf8');
         expect(parts).toContain('automaticallyAdjustKeyboardInsets');
+    });
+});
+
+describe("an interactive session's request in the Inbox", () => {
+    const asks = inboxSections(list).sessionApprovals;
+    const byId = (id: number) => asks.find((item) => item.id === id)!;
+    const question = byId(43).questions![0]!;
+
+    it('lists the permission, the question and the form among Needs you, newest first', () => {
+        expect(asks.map((item) => [item.id, sessionAskKind(item), sessionAskWord(item)])).toEqual([
+            [43, 'question', 'Question'],
+            [42, 'permission', 'Approval'],
+            [44, 'form', 'Question'],
+        ]);
+        const cards = needsYouCards(inboxSections(list));
+        expect(cards.filter((card) => card.type === 'approval' && card.interactive)).toHaveLength(3);
+    });
+
+    it("says what each asks, in the session's words", () => {
+        expect(sessionAskText(byId(43))).toBe('Delete the 2019 tags too?');
+        expect(sessionAskText(byId(44))).toBe('Where should the index go?');
+        expect(sessionAskText(byId(42))).toContain('git push origin main');
+        const two = { ...byId(43), questions: [question, { ...question, question: 'And the 2020 ones?' }] };
+        expect(sessionAskText(two)).toBe('Delete the 2019 tags too? (and 1 more question)');
+        expect(FORM_AT_TERMINAL).toContain('terminal');
+    });
+
+    it('offers chips only when one tap answers the whole request', () => {
+        expect(quickChoices(byId(43))).toEqual(['Delete them', 'Keep them']);
+        expect(quickChoices(byId(42))).toBe(null);
+        expect(quickChoices(byId(44))).toBe(null);
+        expect(quickChoices({ ...byId(43), questions: [{ ...question, multi: true }] })).toBe(null);
+        const five = Array.from({ length: 5 }, (_, index) => ({ label: `Choice ${index}`, description: '' }));
+        expect(quickChoices({ ...byId(43), questions: [{ ...question, options: five }] })).toBe(null);
+        expect(quickChoices({ ...byId(43), questions: [question, question] })).toBe(null);
+        expect(oneChoiceAnswer(question, 'Keep them')).toEqual({ 'Delete the 2019 tags too?': 'Keep them' });
+    });
+
+    it('answers each question by its text, several picks joined, a typed answer first', () => {
+        const multi = { ...question, question: 'Which registries?', multi: true };
+        const questions = [question, multi];
+        expect(questionAnswers(questions, { [question.question]: ['Delete them'] })).toBe(null);
+        expect(
+            questionAnswers(questions, {
+                [question.question]: ['Delete them'],
+                [multi.question]: ['Keep them', 'Delete them'],
+            }),
+        ).toEqual({ 'Delete the 2019 tags too?': 'Delete them', 'Which registries?': 'Keep them, Delete them' });
+        expect(
+            questionAnswers(
+                questions,
+                { [question.question]: ['Delete them'] },
+                { [multi.question]: ' only the old one ' },
+            ),
+        ).toEqual({ 'Delete the 2019 tags too?': 'Delete them', 'Which registries?': 'only the old one' });
+        // A pick that is no choice of the question's is not an answer.
+        expect(questionAnswers([question], { [question.question]: ['Something else'] })).toBe(null);
+    });
+
+    it('takes one pick for a single answer and toggles picks for several', () => {
+        expect(togglePick(question, ['Delete them'], 'Keep them')).toEqual(['Keep them']);
+        const multi = { ...question, multi: true };
+        expect(togglePick(multi, ['Delete them'], 'Keep them')).toEqual(['Delete them', 'Keep them']);
+        expect(togglePick(multi, ['Delete them', 'Keep them'], 'Delete them')).toEqual(['Keep them']);
+    });
+
+    it("finds the sheet's request while it waits, and says so once it left", () => {
+        expect(findSessionApproval(list, 43)?.name).toBe('registry-cleanup');
+        expect(findSessionApproval(list, 41)).toBe(null);
+        expect(findSessionApproval(null, 43)).toBe(null);
+        expect(SESSION_ASK_GONE).toContain('asked in its terminal');
+    });
+
+    it('shows no id in any line it writes', () => {
+        for (const item of asks) {
+            for (const line of [item.name, item.label, sessionAskText(item)]) {
+                expect(showsRawId(line), line).toBe(false);
+            }
+        }
+    });
+
+    it('is a sheet in the Inbox tab that opens the live session, and acts through useAction', () => {
+        const dir = join(import.meta.dirname, '../../src/factory');
+        const sheet = readFileSync(join(dir, 'session-ask-sheet.tsx'), 'utf8');
+        expect(sheet).toContain('useAction(navigation)');
+        expect(sheet).toContain("navigate('LiveSession', { id: item.session })");
+        expect(sheet).toContain('<DecideButtons');
+        const tabs = readFileSync(join(dir, 'tabs-navigator.tsx'), 'utf8');
+        expect(tabs).toMatch(
+            /InboxSessionAsk: \{\s*screen: SessionAskSheet,\s*options: \(\) => onPlatform\(sheet\(\{ detent: 0\.6 \}\)/,
+        );
     });
 });
