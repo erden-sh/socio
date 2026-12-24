@@ -8,7 +8,7 @@
  * instance. A failure's reason is redacted (the token, any credential
  * shape) and names the catalog by its host, never its full URL.
  */
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -194,16 +194,29 @@ export function readCachedCatalog(dir: string | undefined, url: string): CachedC
     }
 }
 
-/** Keeps `document` as `url`'s last good copy: written whole, then renamed into place. */
+/**
+ * Keeps `document` as `url`'s last good copy: written whole to a temporary
+ * file of its own (random name, created exclusively, so runtimes in other
+ * containers sharing the directory never write the same one), then renamed
+ * into place. A failed write leaves no temporary file behind.
+ */
 export function writeCachedCatalog(dir: string | undefined, url: string, copy: CachedCatalog) {
     if (!dir) {
         return;
     }
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     const file = cacheFile(dir, url);
-    const temporary = `${file}.${process.pid}.tmp`;
-    writeFileSync(temporary, JSON.stringify({ url, ...copy }), { mode: 0o600 });
-    renameSync(temporary, file);
+    const temporary = `${file}.${randomBytes(12).toString('hex')}.tmp`;
+    try {
+        writeFileSync(temporary, JSON.stringify({ url, ...copy }), { mode: 0o600, flag: 'wx' });
+        renameSync(temporary, file);
+    } catch (error) {
+        // Never another writer's file: `wx` refused one that existed.
+        if ((error as { code?: unknown }).code !== 'EEXIST') {
+            rmSync(temporary, { force: true });
+        }
+        throw error;
+    }
 }
 
 /** Forgets `url`'s last good copy (its admin catalog was removed). */

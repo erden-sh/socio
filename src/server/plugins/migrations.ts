@@ -71,7 +71,10 @@ CREATE INDEX plugin_release_seen_plugin ON plugin_release_seen(pluginId);`,
             version: 6,
             name: 'plugin catalogs',
             phase: 'expand',
-            up: `CREATE TABLE plugin_catalogs(id TEXT PRIMARY KEY, position INTEGER NOT NULL, url TEXT NOT NULL, secretName TEXT, addedBy TEXT NOT NULL, addedAt INTEGER NOT NULL);`,
+            compatible:
+                'Its unique index is on plugin_catalogs, a table it creates, which no older build uses (socio-7).',
+            up: `CREATE TABLE plugin_catalogs(id TEXT PRIMARY KEY, position INTEGER NOT NULL, url TEXT NOT NULL, secretName TEXT, addedBy TEXT NOT NULL, addedAt INTEGER NOT NULL);
+CREATE UNIQUE INDEX plugin_catalogs_url ON plugin_catalogs(url);`,
         },
     ],
 };

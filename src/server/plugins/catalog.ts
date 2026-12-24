@@ -1328,6 +1328,8 @@ export interface CatalogOptions {
 /** One catalog's entries as this build reads them: its manifests in order, and the entries it skips. */
 export interface CatalogEntries {
     manifests: PluginManifest[];
+    /** Each manifest's place in the document's `plugins`, from 1 (skipped entries keep their numbers). */
+    positions: number[];
     problems: CatalogProblem[];
 }
 
@@ -1353,6 +1355,7 @@ export function parseCatalogDocument(
     }
     const build = options.socioVersion && SOCIO_RELEASE.test(options.socioVersion) ? options.socioVersion : undefined;
     const manifests: PluginManifest[] = [];
+    const positions: number[] = [];
     const problems: CatalogProblem[] = [];
     plugins.forEach((item: unknown, index) => {
         const raw = isRecord(item) ? item : undefined;
@@ -1399,8 +1402,9 @@ export function parseCatalogDocument(
             return;
         }
         manifests.push(manifest);
+        positions.push(index + 1);
     });
-    return { manifests, problems };
+    return { manifests, positions, problems };
 }
 
 /**
@@ -1429,6 +1433,8 @@ export interface CatalogPart {
     id?: string;
     label: string;
     manifests: readonly PluginManifest[];
+    /** Each manifest's entry number in its document (`CatalogEntries.positions`); its index from 1 when unset. */
+    positions?: readonly number[];
 }
 
 /**
@@ -1441,12 +1447,13 @@ export function mergeCatalogs(parts: readonly CatalogPart[]) {
     const offers = new Map<string, PluginManifest>();
     const sources = new Map<string, number>();
     const duplicates: CatalogProblem[] = [];
-    parts.forEach((part, index) => {
-        part.manifests.forEach((manifest, entry) => {
+    parts.forEach((part, partIndex) => {
+        part.manifests.forEach((manifest, index) => {
+            const entry = part.positions?.[index] ?? index + 1;
             const first = sources.get(manifest.id);
             if (first === undefined) {
                 offers.set(manifest.id, manifest);
-                sources.set(manifest.id, index);
+                sources.set(manifest.id, partIndex);
                 return;
             }
             // `bundled:<id>` listed twice: the same manifest, nothing to say.
@@ -1457,7 +1464,7 @@ export function mergeCatalogs(parts: readonly CatalogPart[]) {
             duplicates.push({
                 catalog: part.label,
                 ...(part.id ? { catalogId: part.id } : {}),
-                entry: entry + 1,
+                entry,
                 id: manifest.id,
                 kind: 'duplicate',
                 offeredFrom: winner,
@@ -1494,7 +1501,11 @@ export function readCatalog(refs: readonly CatalogRef[], options: ReadCatalogOpt
             continue;
         }
         const read = ref.kind === 'file' ? readCatalogFile(ref.path, options) : options.url?.(ref);
-        parts.push({ label: ref.kind === 'file' ? ref.path : catalogLabel(ref), manifests: read?.manifests ?? [] });
+        parts.push({
+            label: ref.kind === 'file' ? ref.path : catalogLabel(ref),
+            manifests: read?.manifests ?? [],
+            ...(read ? { positions: read.positions } : {}),
+        });
         problems.push(...(read?.problems ?? []));
     }
     const { offers, duplicates } = mergeCatalogs(parts);
@@ -1515,10 +1526,24 @@ export const catalogProblemLine = (problem: CatalogProblem) =>
  * (`plugins:<id>:read|write`, one per kind of tool), with plain words for
  * the consent screen: its catalog's. Fixed at boot, like the catalog.
  */
-export function pluginOAuthScopes(refs: readonly CatalogRef[], options: ReadCatalogOptions = {}) {
+export function pluginOAuthScopes(
+    refs: readonly CatalogRef[],
+    options: ReadCatalogOptions & {
+        /** Catalogs after `refs` (admins', from their last good copies, socio-7): the first copy of an id wins. */
+        after?: readonly CatalogEntries[];
+    } = {},
+) {
     const scopes: string[] = [];
     const labels: Record<string, string> = {};
-    for (const manifest of loadCatalog(refs, options).values()) {
+    const offers = loadCatalog(refs, options);
+    for (const entries of options.after ?? []) {
+        for (const manifest of entries.manifests) {
+            if (!offers.has(manifest.id)) {
+                offers.set(manifest.id, manifest);
+            }
+        }
+    }
+    for (const manifest of offers.values()) {
         for (const tool of manifest.mcp?.tools ?? []) {
             const scope = pluginScope(manifest.id, tool.scope);
             if (labels[scope]) {

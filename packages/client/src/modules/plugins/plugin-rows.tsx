@@ -339,13 +339,21 @@ export function usePluginWords() {
             mode === 'bundled' || display === 'embed' ? t('plugins:display.inside') : t('plugins:display.tab'),
         modeLabel: (mode: Mode = 'service') =>
             mode === 'bundled' ? t('plugins:mode.bundled') : t('plugins:mode.service'),
-        /** The run chip's look: a service the server couldn't get an answer about shows as a problem (CB-422). */
+        /**
+         * The run chip's look: solid only when a service runs all its copies (or it is built in); a
+         * partial count or Starting reads as not done yet (socio-170); a service the server couldn't
+         * get an answer about shows as a problem (CB-422).
+         */
         runVariant: (plugin: InstalledRow) =>
             !plugin.enabled
                 ? ('secondary' as const)
-                : plugin.mode !== 'bundled' && plugin.running < 1 && plugin.state === 'failed'
-                  ? ('destructive' as const)
-                  : ('default' as const),
+                : plugin.mode === 'bundled'
+                  ? ('default' as const)
+                  : plugin.running < 1 && plugin.state === 'failed'
+                    ? ('destructive' as const)
+                    : plugin.running >= plugin.replicas
+                      ? ('default' as const)
+                      : ('outline' as const),
         runLabel: (plugin: InstalledRow) => {
             if (!plugin.enabled) {
                 return t('plugins:run.disabled');

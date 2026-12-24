@@ -20,8 +20,8 @@
  * why. Their token is a Socio Secret, by name, read at each fetch.
  */
 import { randomBytes } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import type { DatabaseSync } from 'node:sqlite';
+import { existsSync, readFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 
 import { transaction } from '@socio/data/open';
 import { redactAppLog } from '@socio/foundation/apps/log-redact';
@@ -31,6 +31,7 @@ import { SECRET_NAME, SECRET_NAME_HINT } from '@socio/shared/workspace-secrets';
 
 import { bundledPlugins } from './bundled.js';
 import {
+    cachedCatalogEntries,
     CatalogFetchError,
     fetchCatalogDocument,
     readCachedCatalog,
@@ -201,12 +202,12 @@ export class PluginCatalogs {
             }
         });
         this.readAdmin();
-        for (const item of this.listed()) {
-            if (item.ref.kind === 'url') {
-                this.loadCached(item.id, item.ref.url, catalogLabel(item.ref));
-            }
-        }
         this.assemble();
+    }
+
+    /** The admin catalogs the policy offers, from their last good copies on disk (`adminCatalogEntries`). */
+    adminEntries() {
+        return adminCatalogEntries(this.db, this.options);
     }
 
     /** Admin catalogs' tokens: Socio Secrets, by name, read at each fetch. */
@@ -218,9 +219,20 @@ export class PluginCatalogs {
         return this.options.now?.() ?? Date.now();
     }
 
+    /**
+     * Reads the admin catalogs again, then the last good copy of every URL
+     * catalog with none in memory: one another runtime of the deploy added
+     * (and fetched) since this one started offers its kept copy here too,
+     * even while its fetch fails.
+     */
     private readAdmin() {
         this.admin = this.repo.list();
         this.adminStamp = JSON.stringify(this.admin.map((row) => [row.id, row.position, row.url, row.secretName]));
+        for (const item of this.listed()) {
+            if (item.ref.kind === 'url' && !this.urls.get(urlKey(item.id, item.ref.url))?.lastGood) {
+                this.loadCached(item.id, item.ref.url, catalogLabel(item.ref));
+            }
+        }
     }
 
     private listed(): Listed[] {
@@ -246,38 +258,16 @@ export class PluginCatalogs {
         }
         try {
             const entries = this.parse(kept.document, label);
-            this.urls.set(urlKey(id, url), { lastGood: { fetchedAt: kept.fetchedAt, entries } });
+            const key = urlKey(id, url);
+            this.urls.set(key, { ...this.urls.get(key), lastGood: { fetchedAt: kept.fetchedAt, entries } });
         } catch {
             // A copy this build can't read is no copy.
         }
     }
 
     /** Why an admin catalog isn't offered or fetched now, or undefined when it is. */
-    private refusal(url: string): Pick<CatalogStateView, 'reason' | 'code'> | undefined {
-        if (this.options.hostRefusal) {
-            return {
-                code: 'host_refused',
-                reason: `Admin catalogs aren’t offered on this instance: ${this.options.hostRefusal}`,
-            };
-        }
-        const sources = this.options.sources;
-        if (!sources || (!sources.origins.length && !sources.suffixes.length)) {
-            return {
-                code: 'sources_unset',
-                reason: 'PLUGIN_CATALOG_SOURCES is not set, so no admin catalog is offered.',
-            };
-        }
-        const checked = checkCatalogUrl(url);
-        if ('problem' in checked) {
-            return { code: 'source_refused', reason: checked.problem };
-        }
-        if (!catalogSourceAllows(sources, checked.url)) {
-            return {
-                code: 'source_refused',
-                reason: `PLUGIN_CATALOG_SOURCES doesn’t list ${checked.url.host}, so this catalog isn’t offered.`,
-            };
-        }
-        return undefined;
+    private refusal(url: string) {
+        return adminCatalogRefusal(url, this.options);
     }
 
     /** Rebuilds the offers from every catalog's current entries, then hands them to the service. */
@@ -290,13 +280,18 @@ export class PluginCatalogs {
             let entries: CatalogEntries | undefined;
             if (item.ref.kind === 'bundled') {
                 const bundled = bundledPlugins[item.ref.id]?.manifest;
-                entries = { manifests: bundled ? [bundled] : [], problems: [] };
+                entries = { manifests: bundled ? [bundled] : [], positions: bundled ? [1] : [], problems: [] };
             } else if (item.ref.kind === 'file') {
                 entries = this.fixed.get(item.id);
             } else if (item.pinned || !this.refusal(item.ref.url)) {
                 entries = this.urls.get(urlKey(item.id, item.ref.url))?.lastGood?.entries;
             }
-            parts.push({ id: item.id, label, manifests: entries?.manifests ?? [] });
+            parts.push({
+                id: item.id,
+                label,
+                manifests: entries?.manifests ?? [],
+                ...(entries ? { positions: entries.positions } : {}),
+            });
             kinds.push({ catalogId: item.id, kind: item.ref.kind, label: catalogLabel(item.ref) });
             problems.push(...(entries?.problems ?? []).map((problem) => ({ ...problem, catalogId: item.id })));
         }
@@ -591,29 +586,45 @@ export class PluginCatalogs {
             }
             secretName = input.secretName;
         }
-        this.readAdmin();
         const url = checked.url.href;
-        const listed = this.listed().some((item) => item.ref.kind === 'url' && item.ref.url === url);
-        if (listed) {
+        if (this.options.pinned.some((ref) => ref.kind === 'url' && ref.url === url)) {
             throw new PluginCatalogError('That catalog is listed already.', 409, 'plugins.catalog_exists');
         }
-        if (this.admin.length >= ADMIN_CATALOGS_MAX) {
-            throw new PluginCatalogError(
-                `At most ${ADMIN_CATALOGS_MAX} catalogs can be added.`,
-                409,
-                'plugins.catalog_limit',
-                { max: ADMIN_CATALOGS_MAX },
-            );
-        }
-        const row: AdminCatalogRow = {
-            id: `cat_${randomBytes(9).toString('base64url')}`,
-            position: Math.max(0, ...this.admin.map((item) => item.position)) + 1,
-            url,
-            secretName,
-            addedBy: by,
-            addedAt: this.now(),
-        };
-        await transaction(this.db, 'add plugin catalog', () => this.repo.insert(row));
+        const id = `cat_${randomBytes(9).toString('base64url')}`;
+        // Read, checked and written in one write transaction, so two adds
+        // (on this runtime or another) can't both pass the checks; the
+        // unique index on url backs the duplicate check.
+        await transaction(this.db, 'add plugin catalog', () => {
+            const rows = this.repo.list();
+            if (rows.some((row) => row.url === url)) {
+                throw new PluginCatalogError('That catalog is listed already.', 409, 'plugins.catalog_exists');
+            }
+            if (rows.length >= ADMIN_CATALOGS_MAX) {
+                throw new PluginCatalogError(
+                    `At most ${ADMIN_CATALOGS_MAX} catalogs can be added.`,
+                    409,
+                    'plugins.catalog_limit',
+                    { max: ADMIN_CATALOGS_MAX },
+                );
+            }
+            this.repo.insert({
+                id,
+                position: Math.max(0, ...rows.map((row) => row.position)) + 1,
+                url,
+                secretName,
+                addedBy: by,
+                addedAt: this.now(),
+            });
+        }).catch((error: unknown) => {
+            if (error instanceof PluginCatalogError) {
+                throw error;
+            }
+            if (/UNIQUE constraint failed/.test(error instanceof Error ? error.message : '')) {
+                throw new PluginCatalogError('That catalog is listed already.', 409, 'plugins.catalog_exists');
+            }
+            throw error;
+        });
+        const row = { id };
         await this.refresh([row.id]);
         return this.get(row.id)!;
     }
@@ -666,5 +677,86 @@ export class PluginCatalogs {
         this.readAdmin();
         this.assemble();
         return this.list();
+    }
+}
+
+/**
+ * Why an admin catalog isn't offered or fetched (nor its scopes granted),
+ * or undefined when it is: the instance-host policy refuses catalogs here,
+ * `PLUGIN_CATALOG_SOURCES` is unset, or it doesn't list the URL's origin.
+ */
+export function adminCatalogRefusal(
+    url: string,
+    policy: { sources?: CatalogSources; hostRefusal?: string },
+): Pick<CatalogStateView, 'reason' | 'code'> | undefined {
+    if (policy.hostRefusal) {
+        return {
+            code: 'host_refused',
+            reason: `Admin catalogs aren’t offered on this instance: ${policy.hostRefusal}`,
+        };
+    }
+    const sources = policy.sources;
+    if (!sources || (!sources.origins.length && !sources.suffixes.length)) {
+        return {
+            code: 'sources_unset',
+            reason: 'PLUGIN_CATALOG_SOURCES is not set, so no admin catalog is offered.',
+        };
+    }
+    const checked = checkCatalogUrl(url);
+    if ('problem' in checked) {
+        return { code: 'source_refused', reason: checked.problem };
+    }
+    if (!catalogSourceAllows(sources, checked.url)) {
+        return {
+            code: 'source_refused',
+            reason: `PLUGIN_CATALOG_SOURCES doesn’t list ${checked.url.host}, so this catalog isn’t offered.`,
+        };
+    }
+    return undefined;
+}
+
+/**
+ * The admin catalogs' entries from their last good copies, for what is
+ * fixed at boot (the connected agents' scopes): only those the policy
+ * offers, in their order. A database without the table has none.
+ */
+export function adminCatalogEntries(
+    db: DatabaseSync,
+    options: { sources?: CatalogSources; hostRefusal?: string; cacheDir?: string; socioVersion?: string },
+): CatalogEntries[] {
+    const entries: CatalogEntries[] = [];
+    for (const row of new SqlitePluginCatalogs(db).list()) {
+        if (adminCatalogRefusal(row.url, options)) {
+            continue;
+        }
+        const kept = cachedCatalogEntries(options.cacheDir, row.url, options.socioVersion);
+        if (kept) {
+            entries.push(kept);
+        }
+    }
+    return entries;
+}
+
+/**
+ * `adminCatalogEntries` for what is read before the stores open (Better
+ * Auth's connected-agent scopes): the database at `path`, opened read-only
+ * for this one read and closed. None when it doesn't exist yet or can't be
+ * read (a first boot, a database a newer build locked).
+ */
+export function storedAdminCatalogEntries(
+    path: string,
+    options: Parameters<typeof adminCatalogEntries>[1],
+): CatalogEntries[] {
+    if (path === ':memory:' || !existsSync(path)) {
+        return [];
+    }
+    let db: DatabaseSync | undefined;
+    try {
+        db = new DatabaseSync(path, { readOnly: true });
+        return adminCatalogEntries(db, options);
+    } catch {
+        return [];
+    } finally {
+        db?.close();
     }
 }

@@ -3,7 +3,7 @@
 // fetching with a last good copy, first-listed-wins precedence, refresh,
 // and the admin routes. Catalogs are served from a loopback server; no
 // other network.
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -16,14 +16,16 @@ import { afterEach, expect, it } from 'vitest';
 import type { AppEnv } from '@socio/foundation/http/app-env';
 import type { User } from '@socio/shared/types';
 
-import { fetchCatalogDocument } from '../src/server/plugins/catalog-fetch.js';
+import { fetchCatalogDocument, writeCachedCatalog } from '../src/server/plugins/catalog-fetch.js';
 import {
     catalogHostRefusal,
     catalogsFromEnv,
     catalogSourceAllows,
     catalogSourcesFromEnv,
+    pluginOAuthScopes,
+    readCatalog,
 } from '../src/server/plugins/catalog.js';
-import type { CatalogStateView } from '../src/server/plugins/catalogs.js';
+import { storedAdminCatalogEntries, type CatalogStateView } from '../src/server/plugins/catalogs.js';
 import type { CatalogRef, CatalogSources } from '../src/server/plugins/contract.js';
 import { pluginsSchema } from '../src/server/plugins/migrations.js';
 import { pluginRoutes } from '../src/server/plugins/routes.js';
@@ -569,6 +571,145 @@ it('adds only the plugin_catalogs table, leaving the other tables as they were',
     const after = schema();
     expect(after.filter((line) => !before.includes(line))).toEqual([
         expect.stringMatching(/^plugin_catalogs: CREATE TABLE plugin_catalogs\(/),
+        'plugin_catalogs_url: CREATE UNIQUE INDEX plugin_catalogs_url ON plugin_catalogs(url)',
     ]);
     expect(before.filter((line) => !after.includes(line))).toEqual([]);
+});
+
+// ---- review fixes -------------------------------------------------------
+
+it('offers the kept copy of an admin catalog another runtime added after this one started', async () => {
+    const remote = await catalogServer();
+    remote.serve('/c.json', [entry('remote-one')]);
+    const cacheDir = mkdtempSync(join(tmpdir(), 'cb-catalog-shared-'));
+    const db = testDatabase();
+    cleanup.push(() => db.close());
+    const sources = { origins: [remote.origin], suffixes: [] };
+    const b = service([], { db, sources, cacheDir });
+    const a = service([], { db, sources, cacheDir });
+    await a.catalogs.add({ url: `${remote.origin}/c.json` }, 'ada');
+    expect(ids(a)).toEqual(['remote-one']);
+    // The catalog goes down before B ever fetched it.
+    remote.serve('/c.json', () => ({ status: 503 }));
+    await b.refreshCatalogs();
+    expect(ids(b)).toEqual(['remote-one']);
+    expect(b.catalogs.list()[0]).toMatchObject({ state: 'stale', code: 'http_status' });
+    await b.refreshCatalogs();
+    expect(ids(b)).toEqual(['remote-one']);
+});
+
+it('keeps each copy through a temporary file of its own, leaving none behind', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cb-catalog-write-'));
+    const url = 'https://catalog.example.com/c.json';
+    for (let round = 0; round < 3; round++) {
+        writeCachedCatalog(dir, url, { fetchedAt: round, document: { plugins: [] } });
+    }
+    const files = readdirSync(dir);
+    expect(files).toHaveLength(1);
+    expect(files[0]).toMatch(/^[0-9a-f]{32}\.json$/);
+    // A write that fails (the kept file's name is taken by a directory) removes its temporary file.
+    const [target] = files;
+    rmSync(join(dir, target!));
+    mkdirSync(join(dir, target!));
+    writeFileSync(join(dir, target!, 'x'), 'x');
+    expect(() => writeCachedCatalog(dir, url, { fetchedAt: 9, document: { plugins: [] } })).toThrow();
+    expect(readdirSync(dir)).toEqual([target]);
+});
+
+it('refuses concurrent adds past the limit or of the same URL, while another writer holds the lock', async () => {
+    // A database file, so a second connection can hold the write lock the
+    // way another runtime of the deploy would.
+    const dir = mkdtempSync(join(tmpdir(), 'cb-catalog-race-'));
+    const path = join(dir, 'socio.sqlite');
+    const template = testDatabase();
+    writeFileSync(path, template.serialize());
+    template.close();
+    const db = new DatabaseSync(path);
+    const other = new DatabaseSync(path);
+    cleanup.push(() => {
+        other.close();
+        db.close();
+    });
+    const fake: typeof fetch = async () => new Response(JSON.stringify({ plugins: [] }), { status: 200 });
+    const plugins = service([], { db, sources: { origins: [], suffixes: ['.example.test'] }, fetch: fake });
+    for (let n = 0; n < 18; n++) {
+        await plugins.catalogs.add({ url: `https://c${n}.example.test/c.json` }, 'ada');
+    }
+    const rows = () =>
+        db.prepare('SELECT url, position FROM plugin_catalogs').all() as Array<{ url: string; position: number }>;
+    /** Both adds start while `other` holds the write lock, which it lets go once both are waiting. */
+    const race = async (first: string, second: string) => {
+        other.exec('BEGIN IMMEDIATE');
+        const adds = [plugins.catalogs.add({ url: first }, 'ada'), plugins.catalogs.add({ url: second }, 'ada')];
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        other.exec('COMMIT');
+        return Promise.allSettled(adds);
+    };
+    const same = await race('https://same.example.test/c.json', 'https://same.example.test/c.json');
+    expect(same.map((result) => result.status).sort()).toEqual(['fulfilled', 'rejected']);
+    expect(same.find((result) => result.status === 'rejected')).toMatchObject({
+        reason: { code: 'plugins.catalog_exists' },
+    });
+    expect(rows()).toHaveLength(19);
+    const last = await race('https://x.example.test/c.json', 'https://y.example.test/c.json');
+    expect(last.map((result) => result.status).sort()).toEqual(['fulfilled', 'rejected']);
+    expect(last.find((result) => result.status === 'rejected')).toMatchObject({
+        reason: { code: 'plugins.catalog_limit' },
+    });
+    // What was written, not what the list derives: 20 rows, distinct URLs, distinct stored positions.
+    const stored = rows();
+    expect(stored).toHaveLength(20);
+    expect(new Set(stored.map((row) => row.url)).size).toBe(20);
+    expect(new Set(stored.map((row) => row.position)).size).toBe(20);
+});
+
+it('numbers a duplicate by its place in the document, skipped entries counted', () => {
+    const first = catalogFile([entry('shared')]);
+    const second = catalogFile([entry('broken', { futureField: 1 }), entry('shared', { version: '2.0.0' })]);
+    const { duplicates, problems } = readCatalog(
+        [
+            { kind: 'file', path: first },
+            { kind: 'file', path: second },
+        ],
+        { socioVersion: '0.74.0' },
+    );
+    expect(problems).toMatchObject([{ catalog: second, entry: 1, id: 'broken' }]);
+    expect(duplicates).toMatchObject([{ catalog: second, entry: 2, id: 'shared', kind: 'duplicate' }]);
+    const plugins = service([
+        { kind: 'file', path: first },
+        { kind: 'file', path: second },
+    ]);
+    expect(plugins.catalogs.list()[1]!.problems).toMatchObject([
+        { kind: 'invalid', entry: 1 },
+        { kind: 'duplicate', entry: 2 },
+    ]);
+});
+
+it('grants connected-agent scopes at boot from admin catalogs the policy allows, from their kept copies', async () => {
+    const remote = await catalogServer();
+    remote.serve('/c.json', [
+        entry('tooled', {
+            permissions: ['notes:read'],
+            mcp: { tools: [{ name: 'look', description: 'Looks.', scope: 'notes:read' }] },
+        }),
+    ]);
+    const dir = mkdtempSync(join(tmpdir(), 'cb-catalog-scopes-'));
+    const path = join(dir, 'socio.sqlite');
+    const template = testDatabase();
+    writeFileSync(path, template.serialize());
+    template.close();
+    const cacheDir = join(dir, 'plugin-catalogs');
+    const sources = { origins: [remote.origin], suffixes: [] };
+    const db = new DatabaseSync(path);
+    const plugins = service([], { db, sources, cacheDir });
+    await plugins.catalogs.add({ url: `${remote.origin}/c.json` }, 'ada');
+    expect(pluginOAuthScopes([], { after: plugins.catalogs.adminEntries() }).scopes).toEqual(['plugins:tooled:read']);
+    db.close();
+    // What Better Auth reads before the stores open: the database, read-only.
+    const allowed = storedAdminCatalogEntries(path, { sources, cacheDir, socioVersion: '0.74.0' });
+    expect(pluginOAuthScopes([], { after: allowed }).scopes).toEqual(['plugins:tooled:read']);
+    // Outside the policy, none.
+    expect(storedAdminCatalogEntries(path, { cacheDir })).toEqual([]);
+    expect(storedAdminCatalogEntries(path, { sources, cacheDir, hostRefusal: 'denied' })).toEqual([]);
+    expect(storedAdminCatalogEntries(join(dir, 'missing.sqlite'), { sources, cacheDir })).toEqual([]);
 });

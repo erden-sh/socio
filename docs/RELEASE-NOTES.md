@@ -39,6 +39,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ### Changed
 
+- **A plugin's status shows when it isn't fully up:** on the Extensions page and a plugin's own page, the status turns solid green only once every copy of a service runs ("3 of 3 running"). "Starting" and a partial count such as "2 of 3 running" now show in a plain outline, so they no longer look done (socio-170).
 - **Feature names in your language:** the names and descriptions of early-access features on the settings page can now be translated (socio-138).
 - **Socios fix small tool input slips themselves:** a list or object a model sends as JSON text (`"params": "[1, 2]"`) is now read for every socio, as numbers and true or false sent as text already were, without the `tool-call-recovery` flag. The tool's answer tells the model which fields were read and how (`coerced: ["params: JSON text read as an array"]`), so it sends them right next time, and the server log shows the shape each field was read as, with its text replaced by its length. Anything unclear, such as broken JSON, a word where a number belongs or a missing field, is still refused (socio-134, docs/SETUP.md "Tracing").
 
