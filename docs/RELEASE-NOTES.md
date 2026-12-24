@@ -29,6 +29,21 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### Summary
+
+The Operator page now tells an operator when a model backend's saved context window is smaller than the one the site sets, and plugins' job reports can no longer hold up the job they report on.
+
+- A warning when a backend's saved context window is smaller than the site's (socio-182)
+- Plugin job reports give up after 5 seconds instead of holding up the job (socio-157)
+
+### Changed
+
+- **Context window warning on the Operator page:** when a model backend's saved context window is smaller than `MODEL_CONTEXT_WINDOW` for the same base URL and model, the backend's row on Settings → Operator says so, which value is used, and how to clear the saved one. It only warns: nothing stored changes, and the value used stays the same (socio-182).
+
+### Fixed
+
+- A plugin's job health report (`socio.jobs.report` in `@socio/app-sdk`) now gives up after 5 seconds, covering both the request and reading the answer, and never throws, so a slow or stuck Socio can't hold up the job it reports on. A late or cut-off answer no longer makes Socio treat the job as quiet for an hour. A job counts as stopped after twice its interval, at least ten minutes, as the SDK's docs now say (socio-157).
+
 ## v0.76.1 (2026-12-24)
 
 Socio's server log no longer keeps row contents when a socio fixes a tool call a model got slightly wrong, and a plugin whose jobs are failing or have gone quiet now says so on its page.
