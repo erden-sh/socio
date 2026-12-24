@@ -252,19 +252,24 @@ export function createTranscriptReader(
         });
     const headOf = (page: TranscriptPage) => ({ name: page.name, state: page.state, since: page.since, now: page.now });
 
+    // A read works on its own copies of the cursors and commits them with the items and counts it read,
+    // all at once when it ends: a page that fails half way leaves both as they were, so the next read
+    // asks for the same pages again instead of skipping the ones it had read (Sol r1 on #452).
     const catchUp = async () => {
         let items = view.items;
         let unreadable = view.unreadable;
         let head = view.head;
+        let after = next;
+        let first = prev;
         let resets = 0;
         for (let round = 0; round < MAX_ROUNDS; round += 1) {
-            const newest = next === null;
-            const page = await loadTranscriptPage(connection, session, newest ? null : { after: next ?? '' });
+            const newest = after === null;
+            const page = await loadTranscriptPage(connection, session, newest ? null : { after: after ?? '' });
             head = headOf(page);
             if (page.reset) {
                 // The cursor fits nothing in the transcript as it is now: what shows is stale.
-                next = null;
-                prev = null;
+                after = null;
+                first = null;
                 items = [];
                 unreadable = 0;
                 resets += 1;
@@ -275,14 +280,16 @@ export function createTranscriptReader(
             }
             items = newest ? page.items : appendItems(items, page.items);
             if (newest) {
-                prev = page.prev;
+                first = page.prev;
             }
-            next = page.next;
+            after = page.next;
             unreadable += page.unreadable;
             if (!page.more) {
                 break;
             }
         }
+        next = after;
+        prev = first;
         set({ items, head, unreadable, earlier: prev !== null, problem: null, readAt: clock() });
     };
 
@@ -293,8 +300,9 @@ export function createTranscriptReader(
         set({ loadingEarlier: true });
         let got: readonly TranscriptItem[] = [];
         let unreadable = view.unreadable;
-        for (let round = 0; round < MAX_ROUNDS && prev !== null; round += 1) {
-            const page = await loadTranscriptPage(connection, session, { before: prev });
+        let cursor: string | null = prev;
+        for (let round = 0; round < MAX_ROUNDS && cursor !== null; round += 1) {
+            const page = await loadTranscriptPage(connection, session, { before: cursor });
             if (page.reset) {
                 next = null;
                 prev = null;
@@ -304,13 +312,14 @@ export function createTranscriptReader(
             }
             // A `before` page's `next` names only its own last record: the reader's `next` stays.
             got = prependItems(got, page.items);
-            prev = page.prev;
+            cursor = page.prev;
             unreadable += page.unreadable;
             // An empty page with a cursor before it: keep asking.
             if (got.length > 0) {
                 break;
             }
         }
+        prev = cursor;
         set({
             items: prependItems(view.items, got),
             unreadable,
