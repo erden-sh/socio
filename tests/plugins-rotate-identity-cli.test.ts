@@ -73,7 +73,7 @@ async function world() {
     const delivered: string[] = [];
     const failing = new Set<string>();
     const runtime: PluginRuntime = {
-        provisionService: async (id, _spec, identity) => {
+        provisionService: async (id: string, _spec: unknown, identity?: { token: string; version: number }) => {
             provisions.push({ id, ...(identity ? { version: identity.version } : {}) });
             if (identity) {
                 delivered.push(identity.token);
@@ -288,7 +288,12 @@ it('lists what --dry-run would rotate and writes nothing, not even a migration b
 it('refuses where it cannot reach the apps runtime, before it opens the database', async () => {
     const w = await world();
     const before = readFileSync(w.env.DATABASE_PATH);
-    for (const over of [{ APPS_RUNTIME_URL: '' }, { APPS_RUNTIME_TOKEN: '' }, { APPS_HOST: '', APP_ORIGIN: '' }]) {
+    const unreachable: Array<Record<string, string>> = [
+        { APPS_RUNTIME_URL: '' },
+        { APPS_RUNTIME_TOKEN: '' },
+        { APPS_HOST: '', APP_ORIGIN: '' },
+    ];
+    for (const over of unreachable) {
         const outcome = await w.run(['rotate-identity', '--as', 'ada@example.com', '--all'], over);
         expect(outcome.code).toBe(1);
         expect(outcome.out).toBe('');
