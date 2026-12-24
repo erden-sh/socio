@@ -29,6 +29,21 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+## v0.76.2 (2026-12-24)
+
+The Operator page now tells an operator when a model backend's saved context window is smaller than the one the site sets, and plugins' job reports can no longer hold up the job they report on.
+
+- A warning when a backend's saved context window is smaller than the site's (socio-182)
+- Plugin job reports give up after 5 seconds instead of holding up the job (socio-157)
+
+### Changed
+
+- **Context window warning on the Operator page:** when a model backend's saved context window is smaller than `MODEL_CONTEXT_WINDOW` for the same base URL and model, the backend's row on Settings → Operator says so, which value is used, and how to clear the saved one. It only warns: nothing stored changes, and the value used stays the same (socio-182).
+
+### Fixed
+
+- A plugin's job health report (`socio.jobs.report` in `@socio/app-sdk`) now gives up after 5 seconds, covering both the request and reading the answer, and never throws, so a slow or stuck Socio can't hold up the job it reports on. A late or cut-off answer no longer makes Socio treat the job as quiet for an hour. A job counts as stopped after twice its interval, at least ten minutes, as the SDK's docs now say (socio-157).
+
 ## v0.76.1 (2026-12-24)
 
 Socio's server log no longer keeps row contents when a socio fixes a tool call a model got slightly wrong, and a plugin whose jobs are failing or have gone quiet now says so on its page.
@@ -74,7 +89,7 @@ Plugins can now tell Socio when their scheduled jobs keep failing, and admins he
 
 - **@mentions in issue comments:** typing `@` in an issue comment lists the workspace's members; each person mentioned is told once per comment through their own notification channels, and a saved mention shows as a chip with their current name. Only active members can be mentioned, up to 20 per comment (CB-542, socio-6).
 
-- **Several plugin catalogs:** `PLUGIN_CATALOGS` now also takes `https://` catalog URLs, with an optional bearer token named by `|ENV_NAME`, and admins can add catalog URLs of their own, from the sources the operator allows with the new `PLUGIN_CATALOG_SOURCES` (`/api/plugins/catalogs`; the Plugins page's controls follow). The first catalog listed wins when two offer the same plugin, and the other copy is shown as a problem instead of silently replacing it. A URL catalog that can't be fetched keeps offering its last good copy, and never stops the server or the other catalogs (socio-7).
+- **Several plugin catalogs:** `PLUGIN_CATALOGS` now also takes `https://` catalog URLs, with an optional bearer token named by `|ENV_NAME`, and admins can add catalog URLs of their own, from the sources the operator allows with the new `PLUGIN_CATALOG_SOURCES` (`/api/plugins/catalogs`). The Plugins page has a **Catalogs** tab for admins: each catalog in order with its state (OK, last good copy, failed or not offered, and why), its entries, last fetch and skipped or duplicate entries, Refresh, and adding (with an optional token saved as a Socio Secret), removing and reordering admins' own catalogs; when the operator doesn't allow adding, it says so in one line. With more than one catalog, Discover labels each extension with its source. The first catalog listed wins when two offer the same plugin, and the other copy is shown as a problem instead of silently replacing it. A URL catalog that can't be fetched keeps offering its last good copy, and never stops the server or the other catalogs (socio-7).
 
 - **Plugins report failing jobs:** a service plugin tells Socio how each run of its scheduled jobs went with `socio.jobs.report` (`@socio/app-sdk`). A job that fails three times in a row, or keeps failing for an hour, or that stops reporting for twice its interval (at least ten minutes), gets the site's admins a notice (`plugin_job`) at Socio's next check, which runs every five minutes: when it starts, at most once a day while it lasts, and when every job works again. The notice names the job and its error code; the reason shows only on the plugin's page. The new `/metrics` endpoint shows the same to Prometheus, off unless `METRICS_TOKEN` is set (socio-157, docs/PLUGINS.md "Job health").
 

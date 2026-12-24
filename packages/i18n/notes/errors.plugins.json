@@ -71,6 +71,8 @@
     "catalog_not_found": "Settings › Plugins › Catalogs: removing a catalog that is no longer there (another admin removed it, say).",
     "catalog_pinned": "Settings › Plugins › Catalogs: removing a catalog the operator set in PLUGIN_CATALOGS; keep that name as it is.",
     "catalog_order_invalid": "Settings › Plugins › Catalogs: a new order of catalogs that doesn't name every added catalog once. Seen by integrations and developers rather than people; keep the JSON as it is.",
+    "catalog_secret_exists": "Settings › Plugins › Catalogs: adding a catalog with a token, when the Socio Secret name chosen for the token is taken. {{name}} is that name (UPPER_CASE); keep it as it is.",
+    "catalog_token_invalid": "Settings › Plugins › Catalogs: adding a catalog whose token is too long or came without a secret name. {{max}} is a number of bytes.",
     "auto_update_invalid": "Settings › Plugins › a plugin's page › Install updates automatically: the request didn't say on or off. Seen mostly by developers; \"enabled\", \"true\" and \"false\" are the values sent.",
     "job_invalid": "Seen by plugin developers rather than people: a plugin reported on a job whose id isn't valid. Keep the rule's wording precise.",
     "jobs_not_ready": "Seen by plugin developers rather than people: the server can't record a plugin's job report yet (its database isn't upgraded).",
@@ -83,5 +85,6 @@
     "rollback_not_digest": "Shown to an admin who pressed Roll back on a plugin's page. The earlier version's container image isn't fixed to an exact build ('pinned by digest'), so Socio won't run it again.",
     "rollback_unsupported": "Shown to an admin who pressed Roll back on a plugin's page. The current Socio version refuses the earlier version's plugin description (manifest).",
     "rollback_data_schema": "Shown to an admin who pressed Roll back on a plugin's page. The running version declares a newer format for the plugin's own stored data, so the earlier version might not read it.",
-    "rollback_none": "Shown to an admin who pressed Roll back on a plugin's page. Socio has no record of an earlier version for this install (versions are recorded from this release on)."
+    "rollback_none": "Shown to an admin who pressed Roll back on a plugin's page. Socio has no record of an earlier version for this install (versions are recorded from this release on).",
+    "catalog_secret_failed": "Settings › Plugins › Catalogs: adding a catalog with a token failed because the token couldn't be saved, for a reason the server gave no code for. Socio Secret is a feature's name."
 }

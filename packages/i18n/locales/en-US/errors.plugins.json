@@ -71,6 +71,8 @@
     "catalog_not_found": "There is no such catalog.",
     "catalog_pinned": "That catalog is set by the operator (PLUGIN_CATALOGS); it can’t be removed here.",
     "catalog_order_invalid": "Send { \"ids\": [...] } with every added catalog’s id once, in the new order.",
+    "catalog_secret_exists": "A Socio Secret named {{name}} already exists; choose another name, or leave the token out to use that secret.",
+    "catalog_token_invalid": "A catalog’s token is text of at most {{max, number}} bytes, sent with the name of the Socio Secret to keep it in.",
     "auto_update_invalid": "Send enabled: true or false.",
     "job_invalid": "A job id is 1 to 40 lowercase letters, digits and dashes, starting with a letter or digit.",
     "jobs_not_ready": "Job reports aren’t set up yet.",
@@ -83,5 +85,6 @@
     "rollback_not_digest": "The earlier version’s image isn’t pinned by digest, so it can’t be run again exactly.",
     "rollback_unsupported": "This build of Socio no longer accepts the earlier version’s manifest.",
     "rollback_data_schema": "The running version may have converted the plugin’s own data to a newer format, which the earlier version can’t open.",
-    "rollback_none": "No earlier version of this plugin is recorded to go back to."
+    "rollback_none": "No earlier version of this plugin is recorded to go back to.",
+    "catalog_secret_failed": "The catalog’s token couldn’t be saved as a Socio Secret, so the catalog wasn’t added."
 }
