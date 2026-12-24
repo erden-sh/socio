@@ -146,6 +146,22 @@ name: factory-screens
     start: 2%, 50%
     end: 90%, 50%
 - waitForAnimationToEnd
+# An interactive session's whole transcript (S2): messages and tool rows.
+- scrollUntilVisible:
+    element:
+      id: 'sessions-session:s-1'
+    direction: UP
+- tapOn:
+    id: 'sessions-session:s-1'
+- extendedWaitUntil:
+    visible: 'Is #245 ready.*'
+    timeout: 30000
+- waitForAnimationToEnd
+- takeScreenshot: 05j-session-transcript
+- swipe:
+    start: 2%, 50%
+    end: 90%, 50%
+- waitForAnimationToEnd
 # + opens New session (N2) as a page sheet: what it should do first, then the start route's own fields.
 # The bar's buttons go by their label on iOS (their identifier isn't exposed to Maestro).
 - tapOn: 'New session'

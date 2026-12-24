@@ -1,26 +1,56 @@
+import { KeyboardAwareLegendList } from '@legendapp/list/keyboard';
+import type { LegendListRef } from '@legendapp/list/react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { View } from 'react-native';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { ActivityIndicator, Platform, View } from 'react-native';
+import { KeyboardStickyView } from 'react-native-keyboard-controller';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { createFollowSession, isAtEnd } from '../chat/follow-session';
+import { useBarInset } from '../navigation/bar-inset';
 import { useNativeBar } from '../navigation/native-bar';
-import { type FactorySession, loadSessionText, replyToSession } from '../net/factory/sessions';
+import { debounced } from '../net/factory/debounce';
+import { CHANGE_DELAY_MS, type ResourceState } from '../net/factory/resource';
+import { type FactorySession, replyToSession, type SessionsList } from '../net/factory/sessions';
+import { type TranscriptReader, type TranscriptView, transcriptReaderFor } from '../net/factory/transcript';
 import type { BrokerConnection } from '../net/factory/waiting';
-import { Banner, Screen, Text, usePullToRefresh } from '../ui';
+import { Banner, keyboardScroll, Screen, Text, usePullToRefresh } from '../ui';
 
 import type { FactoryStack } from './chat-screen';
 import { useConnection } from './connection';
-import { FactoryButton, FactoryField } from './phone-ui';
-import { rowTime, sessionRows } from './sessions-view';
+import { FailureBanners } from './failure-banners';
+import { FactoryButton, FactoryComposer, TapTitle, WorkingLine } from './phone-ui';
+import { sessionRows } from './sessions-view';
+import { TranscriptRowView } from './transcript-parts';
+import {
+    EARLIER,
+    EARLIER_HINT,
+    liveSubtitle,
+    NOTHING_YET,
+    REPLY_PLACEHOLDER,
+    transcriptRows,
+    UNREADABLE,
+    workingLine,
+} from './transcript-view';
 import { useSessions } from './use-sessions';
 
-// An interactive session (a Sessions row that isn't a broker task): its state, its whole last message
-// (`GET /api/session?id=`) and a reply into it (`POST /api/session-send`). The broker keeps no history
-// for these sessions, so there is no chat, info or tool details to show.
+// An interactive session (a Sessions row that isn't a broker task), board S2: its state, its whole
+// transcript (`GET /api/session/transcript`, the person's and the model's messages and the tool calls
+// between them, each run of calls a row that opens its details, S5) and a reply into it
+// (`POST /api/session-send`). The list is the Socio chat's: it opens at its end, follows the end while
+// the person hasn't scrolled away (src/chat/follow-session.ts) and keeps their place when they have,
+// and reads earlier pages in from the top. What came since is read every few seconds while the
+// session works, every half minute otherwise, on the sessions' signals, when its state moves on, on
+// pull to refresh and after a reply.
 
 const EDGES = ['right', 'bottom', 'left'] as const;
 
 export const HANDED_OVER = 'Handed over. The session reads it when it next looks.';
 export const SESSION_GONE = 'This session has ended.';
+
+/** How often what came since is read while the session works, and otherwise. */
+export const WORKING_REFRESH_MS = 5000;
+export const IDLE_REFRESH_MS = 30_000;
 
 export function LiveSessionScreen({ route }: Pick<NativeStackScreenProps<FactoryStack, 'LiveSession'>, 'route'>) {
     const connection = useConnection();
@@ -33,69 +63,238 @@ export function LiveSessionScreen({ route }: Pick<NativeStackScreenProps<Factory
     );
 }
 
+/** Reads again on the broker's signals that name no task (sessions', a reconnect), a burst once. */
+function useSessionSignals(connection: BrokerConnection, refresh: () => Promise<void>) {
+    useEffect(() => {
+        if (connection.changes === undefined) {
+            return;
+        }
+        const later = debounced(() => void refresh(), CHANGE_DELAY_MS);
+        const stop = connection.changes((change) => {
+            if (change.task === null) {
+                later.call();
+            }
+        });
+        return () => {
+            stop();
+            later.cancel();
+        };
+    }, [connection, refresh]);
+}
+
+/**
+ * The session as the freshest answer has it: the transcript is read every few seconds while it works,
+ * the sessions list less often, so its name, state and since come from whichever the broker answered
+ * last (by the broker's own clock). Null when the sessions list doesn't have it.
+ */
+export function freshest(
+    session: FactorySession | null,
+    list: Pick<SessionsList, 'now'> | null,
+    head: TranscriptView['head'],
+): FactorySession | null {
+    if (session === null || head === null || list === null || head.now < list.now) {
+        return session;
+    }
+    return { ...session, name: head.name === '' ? session.name : head.name, state: head.state, since: head.since };
+}
+
+/** The transcript read as a resource state, for the failure banners (offline with the copy's time). */
+function transcriptState(view: TranscriptView): ResourceState<unknown> {
+    return view.problem === null
+        ? { kind: 'loading' }
+        : {
+              kind: 'failed',
+              message: view.problem.message,
+              unreachable: view.problem.unreachable,
+              list: view.readAt === null ? null : view.items,
+              readAt: view.readAt,
+          };
+}
+
 function ConnectedSession({ connection, id }: { readonly connection: BrokerConnection; readonly id: string }) {
     const { state, refresh } = useSessions(connection);
     const list = state.kind === 'loading' ? null : state.list;
-    const session = list?.sessions.find((candidate) => candidate.id === id) ?? null;
+    const listed = list?.sessions.find((candidate) => candidate.id === id) ?? null;
+    const reader = transcriptReaderFor(connection, id);
+    const view = useSyncExternalStore(reader.subscribe, reader.get);
+    const session = freshest(listed, list, view.head);
     const row = session === null ? null : (sessionRows(null, [session], null)[0] ?? null);
-    const [text, setText] = useState<string | null>(null);
-    const [problem, setProblem] = useState<string | null>(null);
-    const latest = useRef(0);
-    // The whole last message: read as the screen opens, when the session's state or clipped text moves
-    // on, on pull to refresh and after a reply. Only the newest read's answer counts.
-    const readText = useCallback(async () => {
-        latest.current += 1;
-        const mine = latest.current;
-        const outcome = await loadSessionText(connection, { id }).then(
-            (whole) => ({ whole, message: null }),
-            (error: unknown) => ({
-                whole: null,
-                message: error instanceof Error ? error.message : 'The factory could not be reached.',
-            }),
-        );
-        if (mine !== latest.current) {
-            return;
-        }
-        if (outcome.whole !== null) {
-            setText(outcome.whole);
-        }
-        setProblem(outcome.message);
-    }, [connection, id]);
+    const rows = transcriptRows(view.items);
     const since = session?.since ?? null;
-    const clipped = session?.text ?? null;
+    const clipped = listed?.text ?? null;
+    const working = session?.state === 'working';
     useEffect(() => {
-        void readText();
-    }, [readText, since, clipped]);
-    useEffect(
-        () => () => {
-            latest.current += 1; // a read still out answers no one
-        },
-        [],
-    );
-    const refreshAll = useCallback(async () => {
-        await Promise.all([refresh(), readText()]);
-    }, [refresh, readText]);
+        void reader.refresh();
+    }, [reader, since, clipped]);
+    useEffect(() => {
+        const timer = setInterval(() => void reader.refresh(), working ? WORKING_REFRESH_MS : IDLE_REFRESH_MS);
+        return () => clearInterval(timer);
+    }, [reader, working]);
+    useSessionSignals(connection, reader.refresh);
+    const refreshAll = async () => {
+        await Promise.all([refresh(), reader.refresh()]);
+    };
     const refreshControl = usePullToRefresh(refreshAll);
-    useNativeBar({ title: session?.name ?? 'Session' });
-    return (
-        <Screen testID="live-session-screen" edges={EDGES} refreshControl={refreshControl}>
-            {state.kind === 'failed' ? <Banner tone="error">{state.message}</Banner> : null}
-            {list !== null && session === null ? <Banner tone="info">{SESSION_GONE}</Banner> : null}
-            {row === null || list === null ? null : (
-                <View className="gap-1">
-                    <Text variant="meta" weight="semibold">
-                        {row.state}
-                    </Text>
-                    <Text variant="meta">
-                        {[row.who, rowTime(row, list.now)].filter((part) => part !== '').join(' · ')}
-                    </Text>
-                </View>
-            )}
-            {problem === null ? null : <Banner tone="error">{problem}</Banner>}
-            {session === null ? null : <Text>{text ?? session.text}</Text>}
-            {session?.reply === true ? <Reply connection={connection} session={session} done={refreshAll} /> : null}
-        </Screen>
+    useSessionBar(session, row?.state ?? null);
+
+    const insets = useSafeAreaInsets();
+    const barInset = useBarInset();
+    const listRef = useRef<LegendListRef>(null);
+    const [follow] = useState(() => createFollowSession());
+    useEffect(() => () => follow.dispose(), [follow]);
+    const following = useSyncExternalStore(follow.subscribe, () => follow.following);
+    const replied = async () => {
+        await refreshAll();
+        follow.reset();
+        listRef.current?.scrollToEnd({ animated: true }).catch(() => {});
+    };
+    const gone = list !== null && session === null;
+    const header = (
+        <View className="gap-3 pb-4">
+            {/* Board S2's task and goal chips: an interactive session has neither (/api/sessions sends
+                no task or goal for it), so none show. */}
+            <Earlier reader={reader} view={view} />
+            {view.readAt !== null && rows.length === 0 && !view.earlier ? (
+                <Text tone="muted" className="text-center">
+                    {NOTHING_YET}
+                </Text>
+            ) : null}
+        </View>
     );
+    return (
+        <View
+            testID="live-session-screen"
+            className="flex-1 bg-screen"
+            collapsable={false}
+            style={{ paddingLeft: insets.left, paddingRight: insets.right }}
+        >
+            <KeyboardAwareLegendList
+                ref={listRef}
+                testID="live-session-transcript"
+                data={rows}
+                keyExtractor={(item) => item.key}
+                getItemType={(item) => item.kind}
+                renderItem={({ item }) => (
+                    // Each row keeps its gap below it: a separator would need a fixed height of its own.
+                    <View className="pb-3">
+                        <TranscriptRowView row={item} />
+                    </View>
+                )}
+                estimatedItemSize={72}
+                // A long transcript opens at its end; a short one starts at the top, as a Socio chat does.
+                initialScrollAtEnd
+                keyboardOffset={insets.bottom}
+                {...keyboardScroll(Platform.OS)}
+                maintainScrollAtEnd={
+                    following ? { animated: false, on: { dataChange: true, itemLayout: true, layout: true } } : false
+                }
+                // Scrolled away, new rows at the end and earlier ones read in at the top leave the reader's in place.
+                maintainVisibleContentPosition={!following}
+                onStartReached={() => void reader.loadEarlier()}
+                onStartReachedThreshold={0.5}
+                onScrollBeginDrag={() => follow.dragBegin()}
+                onScrollEndDrag={(event) => follow.dragEnd(isAtEnd(event.nativeEvent))}
+                onMomentumScrollBegin={() => follow.momentumBegin()}
+                onMomentumScrollEnd={(event) => follow.momentumEnd(isAtEnd(event.nativeEvent))}
+                onScroll={(event) => follow.scroll(isAtEnd(event.nativeEvent))}
+                ListHeaderComponent={header}
+                refreshControl={refreshControl}
+                // It scrolls under iOS's bar, padded by hand: UIKit's inset would move the end the list keeps.
+                contentInsetAdjustmentBehavior="never"
+                contentContainerStyle={{ padding: 16, paddingTop: 16 + barInset }}
+            />
+            {/* Over the transcript, under the bar, as in Socio's chat: a failure or the session ending
+                shows wherever the person has scrolled, and moves nothing in the list. */}
+            <View
+                pointerEvents="box-none"
+                className="absolute right-0 left-0 gap-3 px-4"
+                style={{ top: barInset + 8 }}
+                testID="live-session-status"
+            >
+                {/* A session that ended answers the transcript with a refusal: "ended" says it. */}
+                <FailureBanners states={gone ? [state] : [state, transcriptState(view)]} />
+                {gone ? <Banner tone="info">{SESSION_GONE}</Banner> : null}
+                {view.unreadable > 0 ? <Banner tone="warning">{UNREADABLE(view.unreadable)}</Banner> : null}
+            </View>
+            {/* Under the list and riding the keyboard, as Socio's composer: a reply growing to several
+                lines pushes the list up, never its Send button out of view. */}
+            <KeyboardStickyView offset={{ closed: 0, opened: insets.bottom }}>
+                {working || session?.reply === true ? (
+                    <View className="gap-3 px-4 pt-2" style={{ paddingBottom: insets.bottom + 8 }}>
+                        {working ? <Working since={since} /> : null}
+                        {session?.reply === true ? (
+                            <Reply connection={connection} session={session} done={replied} />
+                        ) : null}
+                    </View>
+                ) : (
+                    <View style={{ height: insets.bottom }} />
+                )}
+            </KeyboardStickyView>
+        </View>
+    );
+}
+
+/**
+ * The bar (board S2): the session's name, and its state and account under it. No ⋯: Stop and Move are
+ * task actions, and the broker has none for an interactive session.
+ */
+function useSessionBar(session: FactorySession | null, state: string | null) {
+    const title = session?.name ?? 'Session';
+    const subtitle = state === null ? null : liveSubtitle(state, session?.account ?? null);
+    useNativeBar({
+        title,
+        // A transcript under a two-line title: the hard edge keeps the bubbles from showing through it.
+        edge: 'hard',
+        titleView: {
+            signature: `${title}|${subtitle ?? ''}|${session === null ? '' : 'info'}`,
+            element: () => (
+                <TapTitle
+                    testID="live-session-title"
+                    label={subtitle === null ? title : `${title}, ${subtitle}`}
+                    hint="Shows this session's details"
+                    onPress={null}
+                >
+                    <Text weight="semibold" numberOfLines={1}>
+                        {title}
+                    </Text>
+                    {subtitle === null ? null : (
+                        <Text variant="meta" numberOfLines={1}>
+                            {subtitle}
+                        </Text>
+                    )}
+                </TapTitle>
+            ),
+        },
+    });
+}
+
+/** "Working · 12 s" while the broker says it works, counted each second on this phone; the broker names no step, so no "on …". */
+function Working({ since }: { readonly since: number | null }) {
+    const [now, setNow] = useState(() => Date.now());
+    useEffect(() => {
+        const timer = setInterval(() => setNow(Date.now()), 1000);
+        return () => clearInterval(timer);
+    }, []);
+    return <WorkingLine text={workingLine(since, now)} testID="live-session-working" />;
+}
+
+/** Earlier messages: read in by themselves as the list nears its top, and with this button too. */
+function Earlier({ reader, view }: { readonly reader: TranscriptReader; readonly view: TranscriptView }) {
+    if (view.loadingEarlier) {
+        return (
+            <View className="items-center p-2">
+                <ActivityIndicator accessibilityLabel="Reading earlier messages" />
+            </View>
+        );
+    }
+    return view.earlier ? (
+        <FactoryButton
+            label={EARLIER}
+            accessibilityHint={EARLIER_HINT}
+            variant="ghost"
+            onPress={() => void reader.loadEarlier()}
+        />
+    ) : null;
 }
 
 function Reply({
@@ -126,11 +325,20 @@ function Reply({
         setBusy(false);
         await done();
     };
+    // The frame's + and mic are left out: the broker's session-send takes text only (no attachment or voice route).
     return (
         <View className="gap-2" testID="live-session-reply">
-            <FactoryField label="Reply" value={draft} onChangeText={setDraft} multiline editable={!busy} />
             {said === null ? null : <Banner tone={said.tone}>{said.text}</Banner>}
-            <FactoryButton label="Send reply" busy={busy} disabled={draft.trim() === ''} onPress={() => void send()} />
+            <FactoryComposer
+                label="Reply"
+                placeholder={REPLY_PLACEHOLDER}
+                value={draft}
+                onChangeText={setDraft}
+                sendLabel="Send reply"
+                busy={busy}
+                onSend={() => void send()}
+                testID="live-session-composer"
+            />
         </View>
     );
 }

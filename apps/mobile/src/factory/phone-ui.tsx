@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
-import { Pressable, ScrollView, View } from 'react-native';
+import { Platform, Pressable, ScrollView, TextInput, useWindowDimensions, View } from 'react-native';
 
-import { Button, type ButtonProps, Field, type FieldProps, Text } from '../ui';
+import { Button, type ButtonProps, Field, type FieldProps, Text, textMetrics } from '../ui';
 
 import { BUTTON_SLOP, shownText, TOUCH_TARGET_PT } from './phone-rules';
 
@@ -193,5 +193,83 @@ export function PickerRow({
                 {shown}
             </Text>
         </Pressable>
+    );
+}
+
+/**
+ * A chat's one-line composer (board S2): a rounded field that grows with what is typed, its send button
+ * inside it at the end, at least 48 pt tall. `label` is what screen readers call the field; the
+ * placeholder ("Reply or steer…") is what shows while it is empty.
+ */
+export function FactoryComposer({
+    label,
+    placeholder,
+    value,
+    onChangeText,
+    sendLabel,
+    onSend,
+    busy = false,
+    testID,
+}: {
+    readonly label: string;
+    readonly placeholder: string;
+    readonly value: string;
+    readonly onChangeText: (text: string) => void;
+    readonly sendLabel: string;
+    readonly onSend: () => void;
+    readonly busy?: boolean;
+    readonly testID?: string;
+}) {
+    const { fontScale } = useWindowDimensions();
+    return (
+        <View
+            className="flex-row items-end gap-1 rounded-3xl border border-input bg-card pr-1 pl-4 dark:bg-input/30"
+            style={{ minHeight: TOUCH_TARGET_PT + 4 }}
+            testID={testID}
+        >
+            <TextInput
+                accessibilityLabel={label}
+                placeholder={placeholder}
+                value={value}
+                onChangeText={onChangeText}
+                editable={!busy}
+                multiline
+                testID={testID === undefined ? undefined : `${testID}-input`}
+                className="min-w-0 flex-1 py-3 text-foreground"
+                style={[textMetrics('body', fontScale, Platform.OS), { minHeight: TOUCH_TARGET_PT, maxHeight: 160 }]}
+                placeholderTextColorClassName="accent-muted-foreground"
+                cursorColorClassName="accent-primary"
+                selectionColorClassName="accent-primary"
+                selectionHandleColorClassName="accent-primary"
+            />
+            <View className="py-0.5">
+                <Button
+                    label={sendLabel}
+                    icon="send"
+                    iconOnly
+                    busy={busy}
+                    disabled={value.trim() === ''}
+                    onPress={onSend}
+                    hitSlop={BUTTON_SLOP}
+                    {...(testID === undefined ? {} : { testID: `${testID}-send` })}
+                />
+            </View>
+        </View>
+    );
+}
+
+/** "Working · 12 s" with the frame's three dots (S2): drawn still, so Reduce Motion has nothing to stop. */
+export function WorkingLine({ text, testID }: { readonly text: string; readonly testID?: string }) {
+    return (
+        <View className="flex-row items-center gap-2" accessible accessibilityLabel={text} testID={testID}>
+            <View className="flex-row gap-1">
+                <View className="size-1.5 rounded-full bg-primary" />
+                <View className="size-1.5 rounded-full bg-primary/60" />
+                <View className="size-1.5 rounded-full bg-primary/30" />
+            </View>
+            <Text variant="meta" tone="muted">
+                {text}
+            </Text>
+        </View>
     );
 }

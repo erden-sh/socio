@@ -1,0 +1,91 @@
+import { View } from 'react-native';
+
+import { useToneColor } from '../theme/native-colors';
+import { AppSymbol, Text } from '../ui';
+
+import { TapRow } from './phone-ui';
+import { CUT_MESSAGE, diffCounts, groupLabel, groupLine, type ToolGroup, type TranscriptRow } from './transcript-view';
+
+// An interactive session's transcript rows (board S2): the person's messages as bubbles on the right,
+// the model's as text at full width, notes as a quiet line, and each run of tool calls as a card with
+// its icon, what it did and what it acted on. A run with a failed call has its icon and its count in
+// the destructive tone.
+
+export function TranscriptRowView({ row }: { readonly row: TranscriptRow }) {
+    switch (row.kind) {
+        case 'message':
+            return row.who === 'user' ? (
+                <View className="max-w-[85%] gap-1 self-end rounded-2xl bg-user-bubble px-4 py-2">
+                    <Text tone="on-bubble" selectable>
+                        {row.text}
+                    </Text>
+                    {row.more ? (
+                        <Text tone="on-bubble" variant="meta">
+                            {CUT_MESSAGE}
+                        </Text>
+                    ) : null}
+                </View>
+            ) : (
+                <View className="gap-1">
+                    <Text selectable>{row.text}</Text>
+                    {row.more ? (
+                        <Text variant="meta" tone="muted">
+                            {CUT_MESSAGE}
+                        </Text>
+                    ) : null}
+                </View>
+            );
+        case 'note':
+            return (
+                <Text variant="meta" tone={row.failed ? 'destructive' : 'muted'} className="text-center">
+                    {row.text}
+                </Text>
+            );
+        case 'tools':
+            return <ToolRow group={row.group} />;
+    }
+}
+
+function ToolRow({ group }: { readonly group: ToolGroup }) {
+    const failed = group.failed > 0;
+    const counts = diffCounts(group.added, group.removed);
+    const line = groupLine(group);
+    const addedColor = useToneColor('emerald');
+    const removedColor = useToneColor('rose');
+    return (
+        <TapRow
+            onPress={null}
+            label={groupLabel(group)}
+            hint="Shows what these tools did"
+            testID={`transcript-tools:${group.key}`}
+        >
+            <View className="flex-row items-center gap-3">
+                <View
+                    className={
+                        failed
+                            ? 'size-8 items-center justify-center rounded-lg bg-tone-rose-tint'
+                            : 'size-8 items-center justify-center rounded-lg bg-muted'
+                    }
+                >
+                    <AppSymbol name={group.icon} size={16} color={failed ? 'destructive' : 'muted-foreground'} />
+                </View>
+                <View className="min-w-0 flex-1 gap-0.5">
+                    <View className="flex-row flex-wrap items-baseline gap-x-2">
+                        <Text weight="semibold">{group.title}</Text>
+                        {counts === null ? null : (
+                            <Text variant="meta">
+                                <Text variant="meta" style={{ color: addedColor }}>{`+${group.added}`}</Text>{' '}
+                                <Text variant="meta" style={{ color: removedColor }}>{`−${group.removed}`}</Text>
+                            </Text>
+                        )}
+                    </View>
+                    {line === '' ? null : (
+                        <Text variant="meta" tone={failed ? 'destructive' : 'muted'} numberOfLines={1}>
+                            {line}
+                        </Text>
+                    )}
+                </View>
+            </View>
+        </TapRow>
+    );
+}
