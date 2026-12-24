@@ -95,7 +95,9 @@ export interface WorkspaceAuditEntry {
         // What a person owns, moved to another person (CB-360).
         | 'transfer'
         // A data API token's use since its last line: counts, never values.
-        | 'use';
+        | 'use'
+        // A plugin update the site file approved, held for an admin's tap (socio-146).
+        | 'hold';
     targetKind:
         | 'operations_settings'
         /** Model prices and cost pools (CB-195, CB-196). */

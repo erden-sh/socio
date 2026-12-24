@@ -78,5 +78,11 @@
         "pattern-too-long": "pattern must be a regular expression of at most {{max}} characters.",
         "pattern-invalid": "pattern is not a valid regular expression.",
         "default-does-not-fit": "default does not fit: {{problem}}"
+    },
+    "approvals": {
+        "title_one": "One approved update is ignored",
+        "title_other": "{{count}} approved updates are ignored",
+        "body": "Only a catalog file on the server may approve updates that install without an admin. These approvals don’t count; their updates wait for Update on the extension’s page.",
+        "ignored": "{{catalog}}: {{reason}}"
     }
 }

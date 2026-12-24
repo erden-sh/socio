@@ -612,9 +612,27 @@ export class BetterAuthProvider implements AuthProvider {
     /** Closed for good (`close`): nothing opens the database again, a sweep under way included. */
     private closed = false;
 
+    /** Read-only from its first use (`useReadOnlyDatabase`). */
+    private readOnlyDatabase = false;
+
+    /**
+     * Opens the database read-only (a CLI's dry run, socio-172): reads work,
+     * any write throws, and the connection changes nothing, its journal
+     * mode included. Only before the database's first use.
+     */
+    useReadOnlyDatabase() {
+        if (this.db) {
+            throw new Error('The auth database is open already.');
+        }
+        this.readOnlyDatabase = true;
+    }
+
     private database() {
         if (!this.db && this.closed) {
             throw new Error('The auth database is closed.');
+        }
+        if (!this.db && this.readOnlyDatabase) {
+            this.db = new DatabaseSync(this.databasePath, { readOnly: true, timeout: 5000 });
         }
         if (!this.db) {
             this.db = new DatabaseSync(this.databasePath);

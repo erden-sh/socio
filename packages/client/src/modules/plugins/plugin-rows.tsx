@@ -174,7 +174,8 @@ export function StorageWarnings({ warnings }: { warnings?: PluginStorageWarning[
 /**
  * A file catalog entry this Socio skipped at boot: it needs a newer Socio
  * (`needs_socio`), or it doesn't parse here (`invalid`). The other entries
- * are offered.
+ * are offered. `approval` (socio-146): an approved update it ignores;
+ * `entry` is its place in `approvedUpdates`.
  */
 export interface CatalogProblemRow {
     /** The catalog file on the server. */
@@ -183,7 +184,7 @@ export interface CatalogProblemRow {
     entry: number;
     /** Its plugin id, when it has one Socio can read. */
     id?: string;
-    kind: 'needs_socio' | 'invalid';
+    kind: 'needs_socio' | 'invalid' | 'approval';
     /** `needs_socio`: the Socio release it needs. */
     minSocio?: string;
     /** The server's words, in English. */

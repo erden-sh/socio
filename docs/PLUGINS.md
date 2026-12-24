@@ -254,6 +254,43 @@ Install by id only, from a catalog this instance configured. Pasting a manifest 
 
 A bundled plugin skips everything that concerns a service. Install records the row and runs its schema; enable and disable flip the row; settings are saved without a redeploy; it has no replicas; uninstall deletes the install row and keeps its data. No runtime, apps host or identity is needed, and `GET /api/plugins` reports it as running while it is enabled.
 
+### Updates the site file approves
+
+An update can be installed without an admin's tap (socio-146) when the operator approves it in a `file:` catalog, next to `plugins`:
+
+```json
+{
+    "plugins": [
+        { "id": "factory", "version": "0.18.0", "service": { "image": "dcr.erden.sh/socio-factory@sha256:…" } }
+    ],
+    "approvedUpdates": [
+        {
+            "id": "factory",
+            "version": "0.18.0",
+            "image": "dcr.erden.sh/socio-factory@sha256:…",
+            "acknowledged": ["permission:connections.write"],
+            "approvedBy": "owner in chat 2026-12-24",
+            "note": "Factory 0.18.0"
+        }
+    ]
+}
+```
+
+- `id`, `version`, `image` and `approvedBy` are required. `image` is pinned by digest. `acknowledged` lists the addition keys of the review (above; empty or left out for an update that adds nothing). `approvedBy` says who approved it, in plain words (at most 200 characters), and is copied into the audit. `note` is optional. A malformed approval, or one with a field this build doesn't know, is ignored and listed on the **Plugins** page, beside the catalog's skipped entries, never a refused boot.
+- Only the catalog file that offers the plugin approves it. An approval in a URL catalog, pinned or added by an admin, is ignored as a whole and shown as a problem of that catalog: a remote catalog may offer, never approve. So is an approval for a plugin its own file doesn't offer (another catalog's copy wins, or no entry).
+- Releases before this one read only `plugins`, so they ignore `approvedUpdates` and boot as before: on them, the update waits for **Update** as it always did.
+- The plugins tick (every minute, on the leader) installs an approved update through the same path as **Update**: the same review, an acknowledgment of exactly its additions, the same `update` audit line, with `actor` `system:plugin-updates` and `approved by site file <path>: <approvedBy> (<note>)` after the revision. Every admin gets a notice that it was installed.
+- It applies only when the catalog's entry has exactly the approval's `id`, `version` and `image`. An approval for another version does nothing. It never installs on its own, and holds for an admin's **Update**:
+    - another image than the approval's (`image_mismatch`);
+    - a version that isn't newer than the installed one, `MAJOR.MINOR.PATCH` (`not_newer`): an old approval is never replayed;
+    - an update that deletes stored settings (`removes_settings`; a value saved while it provisions is never deleted either: it isn't adopted, and the next check holds it) or adds `bridge.openAnyHttps` (`open_any_https`), whoever publishes the plugin;
+    - an update that adds anything, for a plugin that isn't ours (`third_party_additions`), even when the approval lists the additions. An update of one that adds nothing may still be approved;
+    - an addition the approval doesn't list (`not_acknowledged`, naming the keys);
+    - an update the runtime refuses (`refused`).
+- A plugin is ours when both its installed and its new image are pinned by digest under a first-party registry: `ghcr.io/erden-sh/` (Socio's release workflows) or `dcr.erden.sh/` (erden-sh/socio-plugins' Factory image workflow). The list is compiled into Socio (`FIRST_PARTY_PLUGIN_IMAGES` in `src/server/plugins/update-approvals.ts`), compared lowercased with its trailing slash (`ghcr.io/erden-sh-other/` is not ours). No site file, setting or manifest field widens it. Whether additions may be approved at all is decided in one place, `siteFileMayApproveAdditions`.
+- A hold is one `hold` audit line on `plugin` (`held (<reason>) <version>: …`, who approved it, the approval's fingerprint and both revisions) and one notice to the admins, once per approval and revision; it isn't retried until the approval or the catalog changes, or an admin updates it. The plugin's page says the update is approved, and whether it installs at the next check or waits for **Update**, and why.
+- **Who approves.** The site file is the operator's. On our own instances an approval follows the owner's yes. On a customer's instance it needs that site's admin's OK, named in `approvedBy`, before it is written; that is the operator's process, which Socio can't check.
+
 ## Who may use a plugin
 
 Each install has an audience: `admins` (admins and operators) or `members` (everyone who can sign in). An admin sets it on the plugin's page (**Who can use it**, `PUT /api/plugins/:id/audience`); a new install starts with the manifest's `audience`, else `admins`. Every install from before CB-254 is `admins`.
@@ -948,6 +985,7 @@ What this does not close:
 - A named volume that already existed under `socio-plugin-<id>-<name>` before this proxy (which denies volume create) could be mounted. The proxy cannot see how that volume was created.
 - Volume ownership is read from the services Swarm runs now. A volume left behind by an uninstalled plugin with a longer id (`foo-bar`) is not claimed by anything, so plugin `foo` declaring `bar-<name>` could mount it. Uninstall deletes a plugin's volumes, but only on the node the proxy talks to.
 - A digest in the pin list is started even if it is not the digest you just built. The pin is the operator's.
+- An update the site file approves (socio-146) runs code no review showed, as an admin's **Update** does: the approval binds the exact digest, and the image allow list and pins still apply. A remote catalog can't approve, and a third-party plugin's additions always need an admin. A compromised first-party registry or release is not closed by this.
 - `window.open` from the host, in answer to a plugin `open` message, can be blocked when the browser does not treat the iframe click as a user activation. The workspace's own **Open in a new tab** button is a click in the parent.
 - `bridge.frame` (CB-543) keeps the workspace from framing a plugin's undeclared pages: admin or debug pages, pages that show stored content, a GET with side effects. Without it, a crafted workspace link or launch could sign a person into the plugin and show any such page inside the workspace. It doesn't protect the workspace from a hostile plugin, which writes its own manifest and can list `/`. Against that, the controls are still the per-plugin origin, the sandbox, the per-address `frame-src` (no other plugin's origin and no outside URL can load in the frame) and the bridge's checks. Script on a listed page can still read the origin's other pages with `fetch`: they are the same origin. A top-level tab isn't governed by the list.
 - Every outside link a plugin opens goes through the host: `window.open(url, '_blank', 'noopener,noreferrer')` for a bridge `open` (listed or confirmed), **Open in a new tab** and a tab plugin. Links in its Markdown blocks and release notes get `target="_blank" rel="noopener noreferrer"`. The opened page gets no `window.opener` (so it can't navigate the workspace tab) and no `Referer` (so it doesn't see the workspace address). The sandbox has no `allow-popups`, so the plugin can't open a tab of its own.

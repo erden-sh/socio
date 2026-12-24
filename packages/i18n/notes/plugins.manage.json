@@ -66,5 +66,14 @@
     "danger.uninstall-service": "What uninstalling does, for an extension that runs as its own service. Identity is its service account.",
     "danger.uninstall": "Button that opens the dialog that uninstalls the extension.",
     "danger.failed": "Error toast when uninstalling failed.",
-    "danger.done": "Toast after uninstalling. {{name}} is the extension's name."
+    "danger.done": "Toast after uninstalling. {{name}} is the extension's name.",
+    "approval.pending": "Line on an extension's page: the operator approved its newer version in the server's site file (its deployment settings), so it installs automatically within a minute or so. {{version}} is the version, like 1.3.0; {{approvedBy}} is who approved it, in the operator's own words (often English), kept as written.",
+    "approval.held": "Line on an extension's page: the newer version is approved in the site file but won't install automatically; an admin has to press Update (the button's name, keep it as the app shows it). {{version}} is the version, {{approvedBy}} who approved it in the operator's own words, {{reason}} one of the reasons below.",
+    "approval.reason.image_mismatch": "The reason at the end of the 'approved update waits for Update' line on an extension's page, after a colon; a sentence fragment ending with a period. The extension's container image in the catalog differs from the one the approval names.",
+    "approval.reason.not_newer": "The reason at the end of the 'approved update waits for Update' line on an extension's page, after a colon; a sentence fragment ending with a period. The approved version isn't newer than the one installed (an old approval).",
+    "approval.reason.removes_settings": "The reason at the end of the 'approved update waits for Update' line on an extension's page, after a colon; a sentence fragment ending with a period. The update would delete saved settings.",
+    "approval.reason.open_any_https": "The reason at the end of the 'approved update waits for Update' line on an extension's page, after a colon; a sentence fragment ending with a period. The update lets the extension open any web address; 'https' stays as is.",
+    "approval.reason.third_party_additions": "The reason at the end of the 'approved update waits for Update' line on an extension's page, after a colon; a sentence fragment ending with a period. The extension is from another publisher, and the update asks for more access.",
+    "approval.reason.not_acknowledged": "The reason at the end of the 'approved update waits for Update' line on an extension's page, after a colon; a sentence fragment ending with a period. {{missing}} is a list of technical access keys (like permission:person:read), kept in English.",
+    "approval.reason.refused": "Shown on an extension's page when installing an approved update failed; the audit is the workspace's audit log."
 }

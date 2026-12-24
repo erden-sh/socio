@@ -398,6 +398,39 @@ node dist/server/server/workspace-secrets/secrets-cli.js list-plugin-secrets --p
 - `list-plugin-secrets` prints each declared name, `set` or `not set`, and `required` or `optional`.
 - Exit codes: 0 done, 1 refused, 2 usage, with a one-line reason on stderr.
 
+### Intake tokens from the shell
+
+To make a company dataset, one table in it and an [intake token](#intake-tokens) on that table without **Settings → Data API** (socio-172), run the intake command in the container with the stack's environment and a JSON spec on stdin (or `--spec FILE`). It acts as a named, active workspace admin: the dataset and table are made as that admin's own import script would make them with a data API token, the token as **Intake tokens** makes it, with the same checks and audit lines, each marked `with cli`. The token's maker is that admin, so it stops if they stop being an active admin.
+
+```sh
+node dist/server/server/dataspace/intake-cli.js setup-intake --as admin@example.com < intake.json | secret-store-write SOCIO_INTAKE_TOKEN
+node dist/server/server/dataspace/intake-cli.js setup-intake --as admin@example.com --spec intake.json --dry-run
+```
+
+```json
+{
+    "dataset": { "name": "Infrastructure alerts" },
+    "table": {
+        "name": "alerts",
+        "columns": [
+            { "name": "id", "type": "text", "primaryKey": true },
+            { "name": "alertname", "type": "text" },
+            { "name": "severity", "type": "text" }
+        ]
+    },
+    "token": { "name": "alerts relay", "fileCards": true, "titleTemplate": "[{severity}] {alertname}", "days": null }
+}
+```
+
+- **The token's value is the only thing on stdout**, one line, shown once: pipe it straight into a secret store. It is never written to stderr, the audit or the disk. The plan, what was made (with the dataset's id and the insert path) and any refusal go to stderr.
+- **The spec.** `dataset`: `name` and an optional `description`. `table`: `name` and `columns`, each with `name`, `type` (`TEXT`, `INTEGER`, `REAL`, `NUMERIC`, `BLOB`, `BOOLEAN`, `DATETIME` or `JSON`, in any case; `TEXT` when left out) and optional `primaryKey`, `notNull`, `unique` and `default`. `token`: `name`, and optionally `fileCards` with its `titleTemplate` (and `labels`), `days` until it stops (`null` or left out: no expiry) and `rowsPerMinute`. Unknown fields are refused.
+- **Reruns make nothing twice.** A company dataset with exactly the spec's name is kept (two of that name are refused), and so is its table when it has the spec's columns: the same names (exactly, case included, as intake rows and card titles use them), types, primary key and not-null. Other columns are refused; change the spec or the table. The title template's placeholders, too, must name columns exactly. A missing table is made in the kept dataset.
+- **One live token per name.** If a live intake token of the spec's name is already on that table, the command refuses unless `--rotate`, which makes a new one and then revokes the old one. A live token of that name on another table is always refused.
+- **The run's own data API token.** When it makes a dataset or a table, the command makes a data API token named `Intake setup (cli)` for the admin, with `data:admin` only and one day's life, uses it for those two steps, and revokes it before it ends. Its value never leaves the process. The workspace audit shows its making, its use and its revoke.
+- `--dry-run` checks the spec and the admin and prints the plan without writing anything, not even a migration or its backup: a database this build would still migrate is refused (start the server on this build first).
+- `--as` needs Better Auth (`AUTH_PROVIDER=betterauth`) and an active admin's account email. Run one setup at a time.
+- Exit codes: 0 done, 1 refused, 2 usage, with a one-line reason on stderr.
+
 ### Sessions and security
 
 Sessions are database-backed, in an HttpOnly, `SameSite=Strict` cookie, valid for 7 days and renewed while in use. With an https `APP_ORIGIN` it is `__Host-cb.session_token` (Secure, `Path=/`, no Domain), and so are Better Auth's other cookies (`__Host-cb.*`): the server renames Better Auth's `__Secure-cb.*` cookies on the way out and reads only `__Host-cb.*` ones on the way in, so a page on a subdomain (a mini app) can't plant a session on the app ([cookie tossing](SECURITY-ARCHITECTURE.md#cookie-tossing)). Over http (local development) it stays `cb.session_token`. **Upgrading to this version signs everyone out once**: sessions in the old `__Secure-cb.session_token` cookie are ignored, and people sign in again (their passkeys, passwords and providers still work). **Account & security** has "Sign out everywhere"; changing or resetting a password signs out other sessions; admins can sign a person out under **People**. Tabs of one browser follow each other: sign out in one and the others show sign-in at once; sign in in one (or come back from a provider or a sign-in link) and the others return to the app without a reload. A signed-out tab doesn't poll the server; it checks again when you come back to it. Sign-in endpoints are rate-limited per client address (email sign-in 30 a minute). With Better Auth, mock sign-in is off. There is no owner token any more: the server warns if `OWNER_TOKEN`, `OWNER_TOKEN_FILE` or `AUTH_MOCK_ALLOW_REMOTE` is still set, and ignores them. See [SECURITY.md](../SECURITY.md).
@@ -1093,7 +1126,7 @@ curl -s -H "Authorization: Bearer $SOCIO_DATA_TOKEN" -H "Content-Type: applicati
 
 #### Intake tokens
 
-An outside form, such as a website's (a Cloudflare Worker), adds each submission as a row with an **intake token**, made by an admin in **Settings → Data API** under **Intake tokens** (`GET`, `POST` and `DELETE /api/data/intake-tokens/:id` with a session). It is shown once, as `cbdt_in_` and 43 characters, and the app keeps its SHA-256 only. It is narrower than a data API token and lives longer:
+An outside form, such as a website's (a Cloudflare Worker), adds each submission as a row with an **intake token**, made by an admin in **Settings → Data API** under **Intake tokens** (`GET`, `POST` and `DELETE /api/data/intake-tokens/:id` with a session), or from the server's shell with its dataset and table ([Intake tokens from the shell](#intake-tokens-from-the-shell)). It is shown once, as `cbdt_in_` and 43 characters, and the app keeps its SHA-256 only. It is narrower than a data API token and lives longer:
 
 - **One table, insert only.** It names one company dataset (owner `ws:workspace`, no plugin bound) and one of its tables, and its only routes are `POST /api/data/datasets/:id/tables/:table/rows` for that dataset's id and that table, with `{ "rows": [...], "key": ["id"] }`, and images for those rows' cards (below). Every other request is refused (`403`), and so are reads, updates, deletes and schema changes, other tables and other datasets. If the dataset is deleted or a plugin is bound to it, it adds rows nowhere (`404`).
 - **Insert or ignore.** With `key` (the table's primary key or a unique index), a row whose key is already there is left exactly as it is (`INSERT … ON CONFLICT DO NOTHING`), so a retry never duplicates or overwrites a row someone has triaged since. Without `key`, a duplicate is an error. The answer says which rows were new and which were already there: `{ "status": "done", "dataset", "table", "inserted": [0, 2], "existing": [1] }`, by index.
