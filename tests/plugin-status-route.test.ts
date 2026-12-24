@@ -38,6 +38,8 @@ function routes(status: (id: string) => Promise<unknown>) {
         catalogUpdate: () => undefined,
         updateReview: () => undefined,
         autoUpdatePolicy: () => undefined,
+        rollbackPlan: () => undefined,
+        autoUpdateStop: () => undefined,
     } as unknown as PluginService;
     const app = new Hono<AppEnv>();
     app.use('*', async (c, next) => {

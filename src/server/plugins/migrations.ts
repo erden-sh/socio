@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 import type { SchemaSet } from '@socio/data/migrate';
 
 /**
@@ -98,6 +100,47 @@ CREATE UNIQUE INDEX plugin_catalogs_url ON plugin_catalogs(url);`,
             phase: 'expand',
             up: `CREATE TABLE plugin_jobs(pluginId TEXT NOT NULL, job TEXT NOT NULL, everySeconds INTEGER NOT NULL, lastReportAt INTEGER NOT NULL, lastSuccessAt INTEGER, lastFailureAt INTEGER, streak INTEGER NOT NULL DEFAULT 0, failingSince INTEGER, code TEXT, reason TEXT, PRIMARY KEY(pluginId, job));
 CREATE TABLE plugin_job_notices(pluginId TEXT PRIMARY KEY, open INTEGER NOT NULL DEFAULT 0, announced INTEGER NOT NULL DEFAULT 0, noticedAt INTEGER);`,
+        },
+        {
+            // socio-173: every manifest an install adopted, add-only (rows are
+            // never changed or deleted; uninstall keeps them and a reinstall
+            // starts its own), for rollback and its audit; and the plugins
+            // whose Install updates automatically was turned off after a
+            // second automatic rollback within 7 days. Each install gets one
+            // `baseline` row now: what it runs, the only manifest known.
+            // Expand only: new tables, which an older build ignores.
+            version: 9,
+            name: 'plugin manifest history',
+            phase: 'expand',
+            up: (db) => {
+                db.exec(`CREATE TABLE plugin_manifest_history(seq INTEGER PRIMARY KEY AUTOINCREMENT, pluginId TEXT NOT NULL, installedAt INTEGER NOT NULL, version TEXT NOT NULL, image TEXT, revision TEXT NOT NULL, manifest TEXT NOT NULL, how TEXT NOT NULL CHECK(how IN ('baseline','observed','install','update','site','auto','rollback','auto-rollback')), actor TEXT NOT NULL, fromSeq INTEGER, removedSettings TEXT NOT NULL DEFAULT '[]', priorRunning INTEGER, reason TEXT, adoptedAt INTEGER NOT NULL);
+CREATE INDEX plugin_manifest_history_plugin ON plugin_manifest_history(pluginId, installedAt, seq);
+CREATE TABLE plugin_auto_update_stops(pluginId TEXT PRIMARY KEY, stoppedAt INTEGER NOT NULL, reason TEXT NOT NULL);`);
+                const rows = db
+                    .prepare('SELECT id, version, manifest, installedAt, updatedAt FROM plugin_installs')
+                    .all() as Array<{
+                    id: string;
+                    version: string;
+                    manifest: string;
+                    installedAt: number;
+                    updatedAt: number;
+                }>;
+                const insert = db.prepare(
+                    "INSERT INTO plugin_manifest_history(pluginId, installedAt, version, image, revision, manifest, how, actor, adoptedAt) VALUES (?, ?, ?, ?, ?, ?, 'baseline', 'system', ?)",
+                );
+                for (const row of rows) {
+                    let manifest: { service?: { image?: unknown } };
+                    try {
+                        manifest = JSON.parse(row.manifest) as typeof manifest;
+                    } catch {
+                        continue;
+                    }
+                    // The same revision as `manifestRevision` (service.ts).
+                    const revision = createHash('sha256').update(JSON.stringify(manifest)).digest('hex');
+                    const image = typeof manifest.service?.image === 'string' ? manifest.service.image : null;
+                    insert.run(row.id, row.installedAt, row.version, image, revision, row.manifest, row.updatedAt);
+                }
+            },
         },
     ],
 };

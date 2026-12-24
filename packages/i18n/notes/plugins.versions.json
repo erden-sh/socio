@@ -1,0 +1,23 @@
+{
+    "title": "On an extension's page (admins). Heading of the section about the extension's versions and rolling back. Short.",
+    "intro": "On an extension's page (admins). Intro of the Versions section. 'Roll back' and 'Update' are button names; keep them as the app shows them.",
+    "rollback": "On an extension's page (admins). Button: go back to the version the extension ran before its last update. {{version}} is that version, like 1.2.0.",
+    "unavailable.none": "On an extension's page (admins). Shown instead of the Roll back button: why it can't roll back. No earlier version is recorded for this install, so there is nothing to roll back to.",
+    "unavailable.of_rollback": "On an extension's page (admins). Shown instead of the Roll back button: why it can't roll back. The running version is already a rollback; going forward is done with Update (a button name, keep it as the app shows it).",
+    "unavailable.not_digest": "On an extension's page (admins). Shown instead of the Roll back button: why it can't roll back. The earlier version's container image isn't fixed to an exact build ('pinned by digest').",
+    "unavailable.unsupported": "On an extension's page (admins). Shown instead of the Roll back button: why it can't roll back. The current Socio release refuses the earlier version's description (manifest).",
+    "unavailable.data_schema": "On an extension's page (admins). Shown instead of the Roll back button: why it can't roll back. The running version declares a newer format for the extension's own stored data.",
+    "history": "On an extension's page (admins). Heading over the list of the extension's recent versions.",
+    "entry": "On an extension's page (admins). One line in the list of recent versions, done by Socio itself. {{version}} is a version like 1.2.0, {{how}} one of the phrases below, {{date}} a date and time.",
+    "entryBy": "On an extension's page (admins). One line in the list of recent versions, done by a person. {{version}} is a version like 1.2.0, {{how}} one of the phrases below, {{name}} the person's name, {{date}} a date and time.",
+    "how.baseline": "On an extension's page (admins). The {{how}} phrase in a recent-versions line, lowercase, after the version and a colon: the version that was running when Socio started recording versions.",
+    "how.observed": "On an extension's page (admins). The {{how}} phrase in a recent-versions line, lowercase, after the version and a colon: a version Socio found installed by another (older) Socio release.",
+    "how.install": "On an extension's page (admins). The {{how}} phrase in a recent-versions line, lowercase, after the version and a colon: installed.",
+    "how.update": "On an extension's page (admins). The {{how}} phrase in a recent-versions line, lowercase, after the version and a colon: updated by an admin.",
+    "how.site": "On an extension's page (admins). The {{how}} phrase in a recent-versions line, lowercase, after the version and a colon: updated because the server's site file (the operator's deployment settings) approved it.",
+    "how.auto": "On an extension's page (admins). The {{how}} phrase in a recent-versions line, lowercase, after the version and a colon: updated by the 'Install updates automatically' setting.",
+    "how.rollback": "On an extension's page (admins). The {{how}} phrase in a recent-versions line, lowercase, after the version and a colon: rolled back by an admin.",
+    "how.auto-rollback": "On an extension's page (admins). The {{how}} phrase in a recent-versions line, lowercase, after the version and a colon: rolled back by Socio because the update wasn't running.",
+    "held": "On an extension's page (admins). Line under the overview: a newer version waits for an admin because the extension was rolled back from it earlier, so it isn't installed automatically again. {{version}} is the version. 'Update' is a button name; keep it as the app shows it.",
+    "autoUpdateStopped": "On an extension's page (admins). Under the 'Install updates automatically' switch: Socio turned the setting off because two automatic updates in a week weren't running and were rolled back. {{date}} is a date and time."
+}

@@ -63,7 +63,7 @@ const inlined = new Set(
 // the fetch below serves. Only these, named here rather than worked out
 // from route-namespaces.json, so a namespace a route should inline but
 // doesn't stays missing, and its keys show.
-const ON_DEMAND = ['apps.dialogs', 'apps.dot', 'apps.promote', 'plugins.dialogs'];
+const ON_DEMAND = ['apps.dialogs', 'apps.dot', 'apps.promote', 'plugins.dialogs', 'plugins.versions'];
 // Also served: the install dialog's words, inlined on a plugin's page and
 // loaded on demand on the catalog, and what other modules load on demand on
 // these pages (the header's connection badge, the Report issue dialog), so

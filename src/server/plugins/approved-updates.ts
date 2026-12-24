@@ -250,7 +250,10 @@ export async function runApprovedUpdates(
                 detail: `held (${reason}) ${review.version}: ${text} Approved by ${grantText(grant)}; ${mark}`,
             });
             log(`Plugins: held the update of ${row.id} to ${review.version}: ${text}`);
-            void plugins.tellAdmins(heldNotice(row.id, name, review.version, reason, missing, error, grant.kind));
+            // socio-173: the rollback's own notice already said it won't come back on its own.
+            if (reason !== 'rolled_back') {
+                void plugins.tellAdmins(heldNotice(row.id, name, review.version, reason, missing, error, grant.kind));
+            }
             done.push({ id: row.id, outcome: 'held', reason });
         };
         if (!decision.install) {
@@ -264,6 +267,7 @@ export async function runApprovedUpdates(
                 // Only over the revisions reviewed here, and never deleting a
                 // setting saved meanwhile: the next check sees either again.
                 unattended: true,
+                how: grant.kind === 'site' ? 'site' : 'auto',
             });
         } catch (error) {
             const code = (error as { code?: unknown }).code;
