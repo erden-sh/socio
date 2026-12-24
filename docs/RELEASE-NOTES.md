@@ -29,6 +29,30 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+## v0.76.0 (2026-12-24)
+
+An admin can now let a plugin install its own updates: with **Install updates automatically** on, Socio installs a newer version of that plugin as soon as its catalog offers one, as long as the update asks for nothing new.
+
+- Plugins can install their own updates, when an admin turns it on (socio-62)
+
+### New
+
+- **Install updates automatically:** a service plugin's page has a new setting, off by default, that any admin can turn on. While it is on, Socio installs a newer version from the plugin's catalog by itself, through the same review as **Update**, but only when the image is digest-pinned and the update adds no access, removes no stored settings and doesn't add `bridge.openAnyHttps`. Anything else waits for an admin's Update, with one notice saying why. Every change to the setting and every update it installs is in the audit log, and every admin is told. Uninstalling a plugin turns it off. An update this setting installs can't be rolled back in the app yet; that comes next. A site-file approval (`approvedUpdates`) for the same version is checked first (socio-62).
+
+### Upgrading
+
+- **Install updates automatically (socio-62):** plugins migration 7 adds the `plugin_update_policies` table; older builds never read it. Socio applies migrations 7 and 8 in either order, so a site that skipped v0.75.0 gets both. Nothing changes until an admin turns the setting on for a plugin.
+
+## v0.75.0 (2026-12-24)
+
+Plugins can now tell Socio when their scheduled jobs keep failing, and admins hear about it. A site can list more than one plugin catalog, and its site file can approve plugin updates so they install on their own. Issue comments take @mentions, and an operator can set up an intake token from the server's shell.
+
+- Plugins report failing jobs, with a notice for admins and a metrics page (socio-157)
+- Several plugin catalogs per site (socio-7)
+- Plugin updates the site file approves install on their own (socio-146)
+- @mentions in issue comments
+- Chat step labels in your language (socio-149)
+
 ### New
 
 - **Intake tokens from the shell:** `intake-cli.js setup-intake` makes a company dataset, a table in it and an intake token on that table from a JSON spec, as a named workspace admin, audited as theirs with cli. The token's value is the only thing it prints on stdout, so it can go straight into a secret store. Running it again with the same spec makes no second dataset or table, and a token of the same name is replaced only with `--rotate`; `--dry-run` shows the plan without writing (socio-172, docs/SETUP.md "Intake tokens from the shell").
@@ -37,12 +61,15 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 - **Several plugin catalogs:** `PLUGIN_CATALOGS` now also takes `https://` catalog URLs, with an optional bearer token named by `|ENV_NAME`, and admins can add catalog URLs of their own, from the sources the operator allows with the new `PLUGIN_CATALOG_SOURCES` (`/api/plugins/catalogs`; the Plugins page's controls follow). The first catalog listed wins when two offer the same plugin, and the other copy is shown as a problem instead of silently replacing it. A URL catalog that can't be fetched keeps offering its last good copy, and never stops the server or the other catalogs (socio-7).
 
-- **Plugins report failing jobs:** a service plugin tells Socio how each run of its scheduled jobs went with `socio.jobs.report` (`@socio/app-sdk`). A job that fails three times in a row, or keeps failing for an hour, or that stops reporting for twice its interval (at least ten minutes), gets the site's admins a notice (`plugin_job`): when it starts, at most once a day while it lasts, and when every job works again. The notice names the job and its error code; the reason shows only on the plugin's page. The new `/metrics` endpoint shows the same to Prometheus, off unless `METRICS_TOKEN` is set (socio-157, docs/PLUGINS.md "Job health").
+- **Plugins report failing jobs:** a service plugin tells Socio how each run of its scheduled jobs went with `socio.jobs.report` (`@socio/app-sdk`). A job that fails three times in a row, or keeps failing for an hour, or that stops reporting for twice its interval (at least ten minutes), gets the site's admins a notice (`plugin_job`) at Socio's next check, which runs every five minutes: when it starts, at most once a day while it lasts, and when every job works again. The notice names the job and its error code; the reason shows only on the plugin's page. The new `/metrics` endpoint shows the same to Prometheus, off unless `METRICS_TOKEN` is set (socio-157, docs/PLUGINS.md "Job health").
 
 - **Plugins choose which pages the workspace may frame:** a plugin's manifest can list the paths on its own origin that the workspace may frame, with the optional `bridge.frame` (for example `["/app/", "/help"]`); its other pages refuse to be framed. Plugins without it get exactly the same headers as before (CB-543, socio-5).
 
+- **Updates the site file approves:** a `file:` plugin catalog can list `approvedUpdates` next to `plugins`, each naming a plugin's id, version, digest-pinned image and who approved it. Socio then installs that update by itself within a minute, through the same review and acknowledgment as **Update**, and records it in the audit log with the approval; admins get a notice. It holds the update for an admin instead when anything differs from the approval: another digest, a version that isn't newer, an addition the approval doesn't list, deleted settings, or, for a plugin from outside Socio's own registries, any addition at all. Each hold is one audit line and one notice. URL catalogs can't approve updates. See docs/PLUGINS.md, "Updates the site file approves" (socio-146).
+
 ### Changed
 
+- **Chat steps in your language:** the labels on a socio's steps in chat, such as reading a page or running a query, can now be translated, on the web and in the Socio app (socio-149).
 - **A plugin's status shows when it isn't fully up:** on the Extensions page and a plugin's own page, the status turns solid green only once every copy of a service runs ("3 of 3 running"). "Starting" and a partial count such as "2 of 3 running" now show in a plain outline, so they no longer look done (socio-170).
 - **Feature names in your language:** the names and descriptions of early-access features on the settings page can now be translated (socio-138).
 - **Socios fix small tool input slips themselves:** a list or object a model sends as JSON text (`"params": "[1, 2]"`) is now read for every socio, as numbers and true or false sent as text already were, without the `tool-call-recovery` flag. The tool's answer tells the model which fields were read and how (`coerced: ["params: JSON text read as an array"]`), so it sends them right next time, and the server log shows the shape each field was read as, with its text replaced by its length. Anything unclear, such as broken JSON, a word where a number belongs or a missing field, is still refused (socio-134, docs/SETUP.md "Tracing").
@@ -59,6 +86,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 - **Plugin job health (socio-157):** plugins migration 8 adds the `plugin_jobs` and `plugin_job_notices` tables; older builds never read them. To let Prometheus read `/metrics`, set `METRICS_TOKEN` (24+ characters, or `METRICS_TOKEN_FILE` as a swarm secret) and scrape `http://<app service>:4310/metrics` with `Authorization: Bearer <token>` over a network the app shares with Prometheus. Unset, `/metrics` answers 404 and nothing changes.
 - **A plugin that declares `bridge.frame`:** on Socio 0.69.0 or later but older than this release, its catalog entry is skipped (as "needs Socio X or later" when `minSocio` is set), and an installed copy keeps its current manifest until the site upgrades; the rest of the catalog is unaffected. Before 0.69.0 the unknown field refuses the whole catalog and the instance doesn't boot, so never give such a catalog to an instance before 0.69.0. Set `minSocio` to this release in a manifest that uses it.
 - **Plugin catalogs (socio-7):** nothing to change; existing `PLUGIN_CATALOGS` values work as before. One change in behavior: when two catalog files list the same plugin, the first file listed now wins (it was the last). To let admins add catalogs, set `PLUGIN_CATALOG_SOURCES` to the origins or host suffixes they may add from; unset, they can't add any. URL catalogs' last good copies are kept in `plugin-catalogs/` next to the database. Plugins migration 6 adds the `plugin_catalogs` table for admins' catalogs; older builds never read it.
+- **Approved plugin updates (socio-146):** nothing changes until a catalog file carries `approvedUpdates`. Older releases ignore the key, so a site file with approvals still boots on them and their updates wait for an admin's tap.
 
 ## v0.74.0 (2026-12-23)
 
