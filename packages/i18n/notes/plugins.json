@@ -18,6 +18,7 @@
     "mode.bundled": "Badge: the extension runs inside Socio (the product) itself.",
     "mode.service": "Badge: the extension runs as a separate service (a container) beside Socio.",
     "run.disabled": "Badge: an admin turned the extension off.",
+    "run.failed": "Badge: Socio couldn't learn whether the extension's service runs: the service host didn't answer.",
     "run.running": "Badge: how many copies (replicas) of the extension's service run. {{running}} run now, out of {{count}}.",
     "run.stopped": "Badge: the extension's service is stopped.",
     "run.starting": "Badge: the extension's service is starting.",

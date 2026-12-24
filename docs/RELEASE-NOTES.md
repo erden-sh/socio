@@ -44,6 +44,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 - A socio on a small model asked to fill a table with hundreds of rows now writes them in batches its replies can hold, and when a reply runs out of room before it does anything, the socio tries once more in smaller steps instead of stopping with "replies kept hitting its length limit" (socio-133).
 - After an upgrade, a view of a dataset with a table of more than a million rows now shows how far its one-time preparation is, instead of 0% until it is done (socio-132).
+- A plugin's status on its settings page and on the Installed list now moves from "Starting" to "2 of 3 running" (or to "Not responding" when Socio gets no answer about it) on its own as the service comes up, without reloading the page (socio-3).
 
 ### Upgrading
 
