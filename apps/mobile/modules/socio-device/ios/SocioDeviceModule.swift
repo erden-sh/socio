@@ -114,6 +114,11 @@ public final class SocioDeviceModule: Module {
     AsyncFunction("setAppLocales") { (_: [String]) in
     }
 
+    // Android's dialogs above the app lock's cover (socio-179). iOS dismisses nothing: 0.
+    AsyncFunction("dismissDialogs") { () -> Int in
+      0
+    }
+
     Function("appBuild") { () -> [String: String] in
       let info = Bundle.main.infoDictionary ?? [:]
       return [

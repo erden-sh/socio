@@ -34,6 +34,7 @@ need it to exist, on both platforms, so a call that would fail on iOS fails on A
 | `saveFile(path, mimeType, name)`                | The system's export panel (`UIDocumentPickerViewController(forExporting:asCopy:)`): `saved` or `cancelled`.                                                                                                                                              | `ACTION_CREATE_DOCUMENT` (no storage permission), then the bytes copied to the place picked: `saved`, `cancelled` or `failed`.                                                                                                                                                                           |
 | `appLocales()`                                  | **All empty** (`system`, `app`, `applied`): the app sets no language on iOS; its date picker takes a locale instead (`src/i18n/picker-locale.ts`).                                                                                                       | The phone's languages (`LocaleManager.getSystemLocales()` on Android 13+, the system's own configuration before), the app's per-app languages (`LocaleManager.getApplicationLocales()`, AppCompat's before 13) and what `setAppLocales` last set, kept in the module's preferences (below).              |
 | `setAppLocales(tags)`                           | **No-op.**                                                                                                                                                                                                                                               | Sets the app's per-app languages (`LocaleManager.setApplicationLocales` on Android 13+, `AppCompatDelegate.setApplicationLocales` before), `[]` for the phone's, and keeps them as the app's own. The activity isn't recreated: the manifest declares it handles `locale` and `layoutDirection` (below). |
+| `dismissDialogs()`                              | **No-op:** returns `0`.                                                                                                                                                                                                                                  | Dismisses every `DialogFragment` shown in the current activity's fragment manager and its children's (`dismissAllowingStateLoss`), React Native's Alert and the date picker among them, leaving the biometric prompt's (`androidx.biometric`); returns how many went (socio-179, below).                 |
 
 As the app starts, before any JavaScript runs, the module also clears iOS's shared URL cache
 (`Library/Caches/<bundle id>/Cache.db`) and replaces `URLCache.shared` with one that keeps nothing in
@@ -161,10 +162,30 @@ only when Android holds something else.
   which the call at launch sets again. React Native's activity is an `AppCompatActivity`, so AppCompat is in
   every build; the module compiles against it only.
 
+### Dialogs over the app lock
+
+The app lock's cover (`src/screens/cover-layer.tsx`) is a view over the activity's root on Android, and a
+`DialogFragment` draws in a window of its own, above the activity and so above the cover: React Native's
+Alert (`DialogModule`'s `AlertFragment`) and the date picker (`DateTimePickerAndroid`). As the cover closes,
+`src/platform/cover-dialogs.ts` calls `dismissDialogs()` (`Dialogs.kt`). A dismissal is a cancel: both
+libraries answer it as "dismissed" (Alert's `onDismiss`, the picker's dismissed action), never as a button
+press, so no action runs, and the person opens it again after unlocking. The app's one React Native
+`Modal` (the Android text prompt) hides itself while covered instead, so its text comes back
+(`src/screens/cover-aware-modal.tsx`).
+
 ## Tests
 
 `tests/socio-device/` runs the TypeScript side under Vitest (Node) against a fake native module and a
-fake `AppState`. The native code is checked on devices: on the Android emulator, a process start time
+fake `AppState`. `android/src/test` runs `Dialogs` under Robolectric (two dialog fragments, one in a
+child fragment manager, and the biometric prompt's kept), after a prebuild:
+
+```sh
+cd apps/mobile
+EXPO_NO_TELEMETRY=1 npx expo prebuild --clean -p android
+cd android && ./gradlew :socio-device:testDebugUnitTest
+```
+
+The native code is checked on devices: on the Android emulator, a process start time
 between the launch's `START u0` line and the `Start proc` line, and the `Fully drawn` line; on the iOS
 simulator, a directory that reads back as excluded from backup. From the Mac, `xattr -l` on that directory
 shows `com.apple.metadata:com_apple_backup_excludeItem`.

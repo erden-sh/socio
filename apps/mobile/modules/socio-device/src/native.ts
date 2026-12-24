@@ -61,6 +61,11 @@ export interface SocioDeviceNative extends EventEmitter<SocioDeviceEvents> {
     appLocales(): AppLocaleLists;
     /** Android: sets the app's per-app languages, BCP-47 tags ([]: the phone's). iOS: does nothing. */
     setAppLocales(tags: string[]): Promise<void>;
+    /**
+     * Android: dismisses every DialogFragment shown in the current activity (React Native's Alert, the
+     * date picker), as a cancel, and answers how many went (socio-179). iOS: does nothing, 0.
+     */
+    dismissDialogs(): Promise<number>;
 }
 
 /** What `appLocales` answers: BCP-47 tags, most preferred first. */

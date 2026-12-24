@@ -211,3 +211,14 @@ export function appLocales(): AppLocaleLists {
 export function setAppLocales(tags: string[]): Promise<void> {
     return native().setAppLocales(tags);
 }
+
+/**
+ * Android: dismisses every dialog fragment shown in the current activity, React Native's Alert and
+ * the date picker among them, allowing state loss, and answers how many went. They draw in windows
+ * of their own, above the app lock's cover (socio-179); both libraries answer a dismissal as a
+ * cancel ("dismissed"), never as a button press. The biometric prompt's own fragments stay. iOS:
+ * does nothing, 0. `src/platform/cover-dialogs.ts` is the only caller.
+ */
+export function dismissDialogs(): Promise<number> {
+    return native().dismissDialogs();
+}

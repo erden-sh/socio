@@ -14,6 +14,7 @@ import { appCover } from '../shell/cover-state';
 
 import { forgetAppSnapshots } from './app-snapshots';
 import { appState } from './app-state';
+import { dismissDialogsWhenCovered } from './cover-dialogs';
 import { createLocalAuthentication } from './local-authentication';
 
 // The app lock on this phone (src/shell/app-lock.ts): expo-local-authentication's
@@ -32,6 +33,10 @@ export const appLock = createAppLock({
 // Whether it covers, for what reads it outside the tree: announcements (ui/announce.ts) and push's
 // chat on screen (push-taps.ts). A disposed lock (a failed launch) is open, so it covers nothing.
 appLock.subscribe(() => appCover.set(appLock.get().kind !== 'open'));
+
+// Android's own dialogs (Alert, the date picker) sit in windows above the cover: they go as it
+// closes (cover-dialogs.ts, socio-179).
+dismissDialogsWhenCovered(appCover);
 
 let policy: AppLockPolicy | null = null;
 

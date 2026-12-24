@@ -7,6 +7,7 @@ export {
     appLocales,
     clearWebViewData,
     deleteAppSnapshots,
+    dismissDialogs,
     excludeFromBackup,
     getFileProtection,
     holdBackgroundGrace,
