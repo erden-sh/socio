@@ -311,7 +311,159 @@ export function fixtureAnswers(now: number) {
         's-3': 'Delete the 2019 tags too? Nothing has pulled them since March.',
         's-4': 'The index rebuilds in 40 s now. Want me to open a PR?',
     };
-    return { waiting, work, accounts, sessions, live, projects, approvals, chats, sessionTexts };
+    const transcripts: Record<string, unknown> = {
+        's-1': transcriptOf(sessions.sessions[0]!, now, [
+            ['user', 'Add the new app icon to the build and check it on the home screen.', 40],
+            ['assistant', 'I will render the icon first, then wire it into the app config.', 39],
+            bash('Render the icon', 'pnpm icon:render --pose rest', 'Rendered assets/icon.png (1024 × 1024)', 38, 3),
+            bash('Check it at home screen size', 'pnpm icon:check --size 60', 'OK: readable at 60 px', 37, 2),
+            bash('Stage the files', 'git add app.config.ts assets/', '', 37, 0),
+            [
+                'tool',
+                'Read',
+                { file_path: '/home/ada/code/web/app.config.ts' },
+                [
+                    '    14\t  name: "Example",',
+                    '    15\t  slug: "example",',
+                    '    16\t  icon: "./assets/placeholder.png",',
+                    '    17\t  scheme: "example",',
+                ].join('\n'),
+                36,
+                0,
+            ],
+            [
+                'tool',
+                'Edit',
+                {
+                    file_path: '/home/ada/code/web/app.config.ts',
+                    old_string: '  slug: "example",\n  icon: "./assets/placeholder.png",\n  scheme: "example",',
+                    new_string:
+                        '  slug: "example",\n  icon: "./assets/icon.png",\n  ios: { icon: { dark: "./assets/icon-dark.png" } },\n  backgroundColor: "#141415",\n  scheme: "example",',
+                },
+                'The file /home/ada/code/web/app.config.ts has been updated.',
+                35,
+                0,
+            ],
+            [
+                'tool',
+                'Write',
+                {
+                    file_path: '/home/ada/code/web/assets/README.md',
+                    content: '# Icons\n\nicon.png is rendered by pnpm icon:render.\nDo not edit it by hand.\n',
+                },
+                'File created successfully at: /home/ada/code/web/assets/README.md',
+                35,
+                0,
+            ],
+            ['assistant', 'The icon is in, and it reads well at 60 px. Running the gate once more.', 34],
+            [
+                'tool',
+                'Bash',
+                { command: 'pnpm gate', description: 'Run the gate' },
+                'gate: fail\n  sign-in.test.ts > keeps the draft after a refusal\n    expected "" to be "draft"\n1 failed, 412 passed',
+                33,
+                4,
+                true,
+            ],
+            [
+                'assistant',
+                'One sign-in test fails on main too, so it is not from this change. I opened #245 with the icon.',
+                30,
+            ],
+            ['turn-end', 30],
+            ['user', 'Is #245 ready?', 8],
+            ['assistant', sessionTexts['s-1']!, 6],
+        ]),
+        's-2': transcriptOf(sessions.sessions[1]!, now, [
+            ['user', 'Run the gate on the arm runner.', 5],
+            bash('Run the gate', 'gate --runner arm', 'step 4 of 6: tests', 3, 0, false, true),
+        ]),
+        's-3': transcriptOf(sessions.sessions[2]!, now, [
+            ['user', 'Clean up the old registry tags.', 30],
+            ['assistant', sessionTexts['s-3']!, 25],
+        ]),
+        's-4': transcriptOf(sessions.sessions[3]!, now, [
+            ['user', 'Why does the docs index take so long to rebuild?', 140],
+            bash('Time the rebuild', 'time pnpm docs:index', 'indexed 1,204 pages\nreal 3m12s', 135, 192),
+            ['assistant', sessionTexts['s-4']!, 120],
+        ]),
+    };
+    return { waiting, work, accounts, sessions, live, projects, approvals, chats, sessionTexts, transcripts };
+}
+
+/** One transcript line: a message, a tool call with its result, or a turn's end, so many minutes ago. */
+type TranscriptLine =
+    | readonly [kind: 'user' | 'assistant', text: string, minutesAgo: number]
+    | readonly [
+          kind: 'tool',
+          name: string,
+          input: Record<string, unknown>,
+          output: string,
+          minutesAgo: number,
+          tookSeconds: number,
+          error?: boolean,
+          running?: boolean,
+      ]
+    | readonly [kind: 'turn-end', minutesAgo: number];
+
+function bash(
+    description: string,
+    command: string,
+    output: string,
+    minutesAgo: number,
+    tookSeconds: number,
+    error = false,
+    running = false,
+): TranscriptLine {
+    return ['tool', 'Bash', { command, description }, output, minutesAgo, tookSeconds, error, running];
+}
+
+/** A session's whole transcript as one newest page, as `GET /api/session/transcript` answers it. */
+function transcriptOf(
+    head: { id: string; name: string; state: string; since: number },
+    now: number,
+    lines: readonly TranscriptLine[],
+) {
+    // The broker counts an item's time in seconds since the epoch.
+    const at = (minutesAgo: number) => Math.floor((now - minutesAgo * MIN) / 1000);
+    const items = lines.flatMap((line, index): Record<string, unknown>[] => {
+        const id = `r${index + 1}`;
+        switch (line[0]) {
+            case 'user':
+            case 'assistant':
+                return [{ id: `${id}:0`, ts: at(line[2]), kind: line[0], text: line[1], more: false }];
+            case 'turn-end':
+                return [{ id: `${id}:0`, ts: at(line[1]), kind: 'turn-end', ok: true }];
+            case 'tool': {
+                const [, name, input, output, minutesAgo, tookSeconds, error = false, running = false] = line;
+                const call = { id: `${id}:0`, ts: at(minutesAgo), kind: 'tool', name, input: JSON.stringify(input) };
+                const result = {
+                    id: `${id}r:0`,
+                    ts: at(minutesAgo) + tookSeconds,
+                    kind: 'tool-result',
+                    tool_use_id: `toolu_${index + 1}`,
+                    text: output,
+                    more: false,
+                    error,
+                };
+                return running
+                    ? [{ ...call, more: false, tool_use_id: `toolu_${index + 1}` }]
+                    : [{ ...call, more: false, tool_use_id: `toolu_${index + 1}` }, result];
+            }
+        }
+    });
+    return {
+        session: head.id,
+        name: head.name,
+        state: head.state,
+        since: head.since,
+        items,
+        next: `end:${items.length}`,
+        prev: null,
+        more: false,
+        reset: false,
+        now,
+    };
 }
 
 type Line = readonly [kind: 'user' | 'assistant' | 'note' | 'tool', text: string, minutesAgo: number];
@@ -440,6 +592,18 @@ export function fixtureRead(answers: ReturnType<typeof fixtureAnswers>, url: URL
         case '/api/session': {
             const found = answers.sessionTexts[query.get('id') ?? ''];
             return found === undefined ? json(NOT_FOUND, 404) : json({ text: found });
+        }
+        case '/api/session/transcript': {
+            const id = query.get('id') ?? '';
+            const found = answers.transcripts[id] as { items: readonly unknown[]; next: string } | undefined;
+            if (found === undefined) {
+                // The broker's own answer for a session it doesn't show, the same as an unknown one.
+                return json({ error: `no session ${id}` }, 400);
+            }
+            // The whole transcript is the newest page; nothing comes after it, and nothing before.
+            return query.get('after') === null && query.get('before') === null
+                ? json(found)
+                : json({ ...found, items: [], prev: null });
         }
         default:
             return json(NOT_FOUND, 404);

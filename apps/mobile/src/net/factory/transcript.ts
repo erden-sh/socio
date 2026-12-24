@@ -1,0 +1,377 @@
+import type { SessionState } from './sessions';
+import { type BrokerConnection, BrokerUnreachableError, call } from './waiting';
+
+// The factory app's transcript client: one interactive session's whole conversation, a page at a time
+// (`GET /api/session/transcript?id=&after=|&before=&limit=`, socio-plugins factory/broker/docs/BROKER.md,
+// "A session's transcript"). Node-only, like waiting.ts. No model runs on either side: the broker reads
+// the session's transcript file from an opaque cursor each time.
+//
+// - Items come oldest first inside a page. `next` is the cursor for what came later (kept from the newest
+//   page and from `after` reads only), `prev` for what came before (null at the start), `more` asks
+//   again at once, and `reset` drops everything shown and reads the newest page again.
+// - Tool inputs and results arrive redacted and clipped by the broker (`more` says a piece was cut).
+// - An item of a kind this app doesn't know yet is left out and counted, never the whole page.
+
+export type TranscriptItem =
+    | {
+          readonly id: string;
+          /** When it was written, in milliseconds since the epoch; null when the record has no time. */
+          readonly at: number | null;
+          readonly kind: 'user' | 'assistant';
+          readonly text: string;
+          readonly more: boolean;
+      }
+    | {
+          readonly id: string;
+          readonly at: number | null;
+          readonly kind: 'tool';
+          readonly name: string;
+          /** The call's input as JSON text, up to 4,000 characters. */
+          readonly input: string;
+          readonly more: boolean;
+          readonly toolUseId: string | null;
+      }
+    | {
+          readonly id: string;
+          readonly at: number | null;
+          readonly kind: 'tool-result';
+          readonly toolUseId: string | null;
+          /** Up to 16,000 characters; a picture is `[image]`. */
+          readonly text: string;
+          readonly more: boolean;
+          /** The tool's own failure flag. */
+          readonly error: boolean;
+      }
+    | { readonly id: string; readonly at: number | null; readonly kind: 'note'; readonly text: string }
+    | { readonly id: string; readonly at: number | null; readonly kind: 'turn-end'; readonly ok: boolean };
+
+export interface TranscriptPage {
+    readonly session: string;
+    readonly name: string;
+    readonly state: SessionState;
+    /** Since when it is in that state, in milliseconds since the epoch, or null. */
+    readonly since: number | null;
+    readonly items: readonly TranscriptItem[];
+    readonly next: string;
+    readonly prev: string | null;
+    readonly more: boolean;
+    readonly reset: boolean;
+    /** The broker's clock, in milliseconds since the epoch. */
+    readonly now: number;
+    /** Items this app could not read, left out. */
+    readonly unreadable: number;
+}
+
+/** Where a page is read from: the newest page (no cursor), what came `after` a cursor, or `before` one. */
+export type TranscriptCursor = { readonly after: string } | { readonly before: string } | null;
+
+type Json = Readonly<Record<string, unknown>>;
+const isRecord = (value: unknown): value is Json =>
+    typeof value === 'object' && value !== null && !Array.isArray(value);
+const str = (value: unknown, name: string): string => {
+    if (typeof value !== 'string') {
+        throw new TypeError(`The broker's ${name} isn't text.`);
+    }
+    return value;
+};
+const numOrNull = (value: unknown): number | null =>
+    typeof value === 'number' && Number.isFinite(value) ? value : null;
+const STATES: ReadonlySet<string> = new Set<SessionState>(['needs-you', 'idle', 'working', 'unknown']);
+
+function readItem(raw: unknown): TranscriptItem {
+    if (!isRecord(raw)) {
+        throw new TypeError("A transcript item isn't an object.");
+    }
+    // The broker counts an item's time in seconds (0 when the record has none); the app in milliseconds.
+    const seconds = numOrNull(raw.ts);
+    const at = { id: str(raw.id, 'item id'), at: seconds === null || seconds <= 0 ? null : seconds * 1000 };
+    const more = raw.more === true;
+    const toolUseId = typeof raw.tool_use_id === 'string' ? raw.tool_use_id : null;
+    switch (raw.kind) {
+        case 'user':
+        case 'assistant':
+            return { ...at, kind: raw.kind, text: str(raw.text, 'text'), more };
+        case 'tool':
+            return {
+                ...at,
+                kind: 'tool',
+                name: str(raw.name, 'tool'),
+                input: str(raw.input, 'tool input'),
+                more,
+                toolUseId,
+            };
+        case 'tool-result':
+            return {
+                ...at,
+                kind: 'tool-result',
+                toolUseId,
+                text: str(raw.text, 'tool output'),
+                more,
+                error: raw.error === true,
+            };
+        case 'note':
+            return { ...at, kind: 'note', text: str(raw.text, 'note') };
+        case 'turn-end':
+            return { ...at, kind: 'turn-end', ok: raw.ok === true };
+        default:
+            throw new TypeError('A transcript item has a kind this app does not know.');
+    }
+}
+
+export function readTranscript(raw: unknown): TranscriptPage {
+    if (!isRecord(raw) || !Array.isArray(raw.items)) {
+        throw new TypeError("The broker's transcript isn't a list.");
+    }
+    const now = numOrNull(raw.now);
+    if (now === null) {
+        throw new TypeError("The broker's clock isn't a number.");
+    }
+    const items: TranscriptItem[] = [];
+    let unreadable = 0;
+    for (const entry of raw.items) {
+        try {
+            items.push(readItem(entry));
+        } catch {
+            unreadable += 1;
+        }
+    }
+    const state = typeof raw.state === 'string' && STATES.has(raw.state) ? (raw.state as SessionState) : 'unknown';
+    return {
+        session: str(raw.session, 'session'),
+        name: str(raw.name, 'session name'),
+        state,
+        since: numOrNull(raw.since),
+        items,
+        next: str(raw.next, 'cursor'),
+        prev: raw.prev === null || raw.prev === undefined ? null : str(raw.prev, 'cursor'),
+        more: raw.more === true,
+        reset: raw.reset === true,
+        now,
+        unreadable,
+    };
+}
+
+export async function loadTranscriptPage(
+    connection: BrokerConnection,
+    session: string,
+    cursor: TranscriptCursor = null,
+    signal?: AbortSignal,
+): Promise<TranscriptPage> {
+    // Cursors are opaque and need no encoding, but encoding one that needs none changes nothing.
+    const at =
+        cursor === null
+            ? ''
+            : 'after' in cursor
+              ? `&after=${encodeURIComponent(cursor.after)}`
+              : `&before=${encodeURIComponent(cursor.before)}`;
+    const path = `/api/session/transcript?id=${encodeURIComponent(session)}${at}`;
+    return readTranscript(await call(connection, 'GET', path, undefined, signal));
+}
+
+/** New items after those shown, by id (a record's items keep their ids wherever it is read from). */
+export function appendItems(
+    shown: readonly TranscriptItem[],
+    fresh: readonly TranscriptItem[],
+): readonly TranscriptItem[] {
+    const seen = new Set(shown.map((item) => item.id));
+    const added = fresh.filter((item) => !seen.has(item.id));
+    return added.length === 0 ? shown : [...shown, ...added];
+}
+
+/** Earlier items before those shown, by id. */
+export function prependItems(
+    shown: readonly TranscriptItem[],
+    earlier: readonly TranscriptItem[],
+): readonly TranscriptItem[] {
+    const seen = new Set(shown.map((item) => item.id));
+    const added = earlier.filter((item) => !seen.has(item.id));
+    return added.length === 0 ? shown : [...added, ...shown];
+}
+
+/** What a screen shows of a transcript, as the reader holds it. */
+export interface TranscriptView {
+    readonly items: readonly TranscriptItem[];
+    /** The newest answer's session fields, or null before one. */
+    readonly head: Pick<TranscriptPage, 'name' | 'state' | 'since' | 'now'> | null;
+    /** There is something before the first item shown. */
+    readonly earlier: boolean;
+    readonly loadingEarlier: boolean;
+    /** Items left out because this app could not read them, over every page read. */
+    readonly unreadable: number;
+    /** The last read failed: the broker's words, or `unreachable` when no answer came at all. */
+    readonly problem: { readonly message: string; readonly unreachable: boolean } | null;
+    /** When the items shown were last read, on this device's clock. */
+    readonly readAt: number | null;
+}
+
+export interface TranscriptReader {
+    readonly get: () => TranscriptView;
+    readonly subscribe: (listener: () => void) => () => void;
+    /** Reads what came since (the newest page the first time); one read at a time, a second waits its turn. */
+    readonly refresh: () => Promise<void>;
+    /** Reads the page before the first item shown. */
+    readonly loadEarlier: () => Promise<void>;
+}
+
+/** How many pages one refresh or one earlier read asks for at most, `more` or not: the rest comes next time. */
+export const MAX_ROUNDS = 8;
+
+const EMPTY: TranscriptView = {
+    items: [],
+    head: null,
+    earlier: false,
+    loadingEarlier: false,
+    unreadable: 0,
+    problem: null,
+    readAt: null,
+};
+
+export function createTranscriptReader(
+    connection: BrokerConnection,
+    session: string,
+    clock: () => number = Date.now,
+): TranscriptReader {
+    let view = EMPTY;
+    /** Where the next `after` read goes on; null reads the newest page. */
+    let next: string | null = null;
+    let prev: string | null = null;
+    const listeners = new Set<() => void>();
+    const set = (changes: Partial<TranscriptView>) => {
+        view = { ...view, ...changes };
+        for (const listener of [...listeners]) {
+            listener();
+        }
+    };
+    const failed = (error: unknown) =>
+        set({
+            problem: {
+                message: error instanceof Error ? error.message : 'The factory could not be reached.',
+                unreachable: error instanceof BrokerUnreachableError,
+            },
+            loadingEarlier: false,
+        });
+    const headOf = (page: TranscriptPage) => ({ name: page.name, state: page.state, since: page.since, now: page.now });
+
+    // A read works on its own copies of the cursors and commits them with the items and counts it read,
+    // all at once when it ends: a page that fails half way leaves both as they were, so the next read
+    // asks for the same pages again instead of skipping the ones it had read (Sol r1 on #452).
+    const catchUp = async () => {
+        let items = view.items;
+        let unreadable = view.unreadable;
+        let head = view.head;
+        let after = next;
+        let first = prev;
+        let resets = 0;
+        for (let round = 0; round < MAX_ROUNDS; round += 1) {
+            const newest = after === null;
+            const page = await loadTranscriptPage(connection, session, newest ? null : { after: after ?? '' });
+            head = headOf(page);
+            if (page.reset) {
+                // The cursor fits nothing in the transcript as it is now: what shows is stale.
+                after = null;
+                first = null;
+                items = [];
+                unreadable = 0;
+                resets += 1;
+                if (resets > 1) {
+                    break;
+                }
+                continue;
+            }
+            items = newest ? page.items : appendItems(items, page.items);
+            if (newest) {
+                first = page.prev;
+            }
+            after = page.next;
+            unreadable += page.unreadable;
+            if (!page.more) {
+                break;
+            }
+        }
+        next = after;
+        prev = first;
+        set({ items, head, unreadable, earlier: prev !== null, problem: null, readAt: clock() });
+    };
+
+    const before = async () => {
+        if (prev === null) {
+            return;
+        }
+        set({ loadingEarlier: true });
+        let got: readonly TranscriptItem[] = [];
+        let unreadable = view.unreadable;
+        let cursor: string | null = prev;
+        for (let round = 0; round < MAX_ROUNDS && cursor !== null; round += 1) {
+            const page = await loadTranscriptPage(connection, session, { before: cursor });
+            if (page.reset) {
+                next = null;
+                prev = null;
+                set({ items: [], unreadable: 0, earlier: false, loadingEarlier: false });
+                await catchUp();
+                return;
+            }
+            // A `before` page's `next` names only its own last record: the reader's `next` stays.
+            got = prependItems(got, page.items);
+            cursor = page.prev;
+            unreadable += page.unreadable;
+            // An empty page with a cursor before it: keep asking.
+            if (got.length > 0) {
+                break;
+            }
+        }
+        prev = cursor;
+        set({
+            items: prependItems(view.items, got),
+            unreadable,
+            earlier: prev !== null,
+            loadingEarlier: false,
+            problem: null,
+        });
+    };
+
+    // One read at a time, in the order asked; a refresh asked while another waits joins that one.
+    let chain: Promise<void> = Promise.resolve();
+    let waiting: Promise<void> | null = null;
+    const queue = (run: () => Promise<void>) => {
+        const done = chain.then(run).catch(failed);
+        chain = done;
+        return done;
+    };
+    return {
+        get: () => view,
+        subscribe: (listener) => {
+            listeners.add(listener);
+            return () => {
+                listeners.delete(listener);
+            };
+        },
+        refresh: () => {
+            if (waiting === null) {
+                const mine = queue(async () => {
+                    waiting = null;
+                    await catchUp();
+                });
+                waiting = mine;
+            }
+            return waiting;
+        },
+        loadEarlier: () => (view.loadingEarlier || prev === null ? Promise.resolve() : queue(before)),
+    };
+}
+
+const readers = new WeakMap<BrokerConnection, Map<string, TranscriptReader>>();
+
+/** The one reader of a session's transcript per connection: its screen and its tool details share it. */
+export function transcriptReaderFor(connection: BrokerConnection, session: string): TranscriptReader {
+    let bySession = readers.get(connection);
+    if (bySession === undefined) {
+        bySession = new Map();
+        readers.set(connection, bySession);
+    }
+    let reader = bySession.get(session);
+    if (reader === undefined) {
+        reader = createTranscriptReader(connection, session);
+        bySession.set(session, reader);
+    }
+    return reader;
+}
