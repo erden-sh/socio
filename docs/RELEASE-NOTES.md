@@ -37,6 +37,8 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 - **Several plugin catalogs:** `PLUGIN_CATALOGS` now also takes `https://` catalog URLs, with an optional bearer token named by `|ENV_NAME`, and admins can add catalog URLs of their own, from the sources the operator allows with the new `PLUGIN_CATALOG_SOURCES` (`/api/plugins/catalogs`; the Plugins page's controls follow). The first catalog listed wins when two offer the same plugin, and the other copy is shown as a problem instead of silently replacing it. A URL catalog that can't be fetched keeps offering its last good copy, and never stops the server or the other catalogs (socio-7).
 
+- **Plugins report failing jobs:** a service plugin tells Socio how each run of its scheduled jobs went with `socio.jobs.report` (`@socio/app-sdk`). A job that fails three times in a row, or keeps failing for an hour, or that stops reporting for twice its interval, gets the site's admins a notice (`plugin_job`): when it starts, at most once a day while it lasts, and when every job works again. The notice names the job and its error code; the reason shows only on the plugin's page. The new `/metrics` endpoint shows the same to Prometheus, off unless `METRICS_TOKEN` is set (socio-157, docs/PLUGINS.md "Job health").
+
 - **Plugins choose which pages the workspace may frame:** a plugin's manifest can list the paths on its own origin that the workspace may frame, with the optional `bridge.frame` (for example `["/app/", "/help"]`); its other pages refuse to be framed. Plugins without it get exactly the same headers as before (CB-543, socio-5).
 
 ### Changed
@@ -54,6 +56,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 ### Upgrading
 
 - Issues migration 19 adds two tables for comment mentions and their notices; older builds never read them.
+- **Plugin job health (socio-157):** plugins migration 8 adds the `plugin_jobs` and `plugin_job_notices` tables; older builds never read them. To let Prometheus read `/metrics`, set `METRICS_TOKEN` (24+ characters, or `METRICS_TOKEN_FILE` as a swarm secret) and scrape `http://<app service>:4310/metrics` with `Authorization: Bearer <token>` over a network the app shares with Prometheus. Unset, `/metrics` answers 404 and nothing changes.
 - **A plugin that declares `bridge.frame`:** on Socio 0.69.0 or later but older than this release, its catalog entry is skipped (as "needs Socio X or later" when `minSocio` is set), and an installed copy keeps its current manifest until the site upgrades; the rest of the catalog is unaffected. Before 0.69.0 the unknown field refuses the whole catalog and the instance doesn't boot, so never give such a catalog to an instance before 0.69.0. Set `minSocio` to this release in a manifest that uses it.
 - **Plugin catalogs (socio-7):** nothing to change; existing `PLUGIN_CATALOGS` values work as before. One change in behavior: when two catalog files list the same plugin, the first file listed now wins (it was the last). To let admins add catalogs, set `PLUGIN_CATALOG_SOURCES` to the origins or host suffixes they may add from; unset, they can't add any. URL catalogs' last good copies are kept in `plugin-catalogs/` next to the database. Plugins migration 6 adds the `plugin_catalogs` table for admins' catalogs; older builds never read it.
 

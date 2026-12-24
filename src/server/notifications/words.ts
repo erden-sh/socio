@@ -17,7 +17,16 @@ const MAX_DEPTH = 4;
 export function writeWords(words: NoticeWords, t: ServerT, depth = 0): string {
     const values: Record<string, unknown> = {};
     for (const [name, value] of Object.entries(words.values ?? {})) {
-        if (typeof value === 'object' && !Array.isArray(value)) {
+        if (Array.isArray(value)) {
+            // A list's items that are words are written first, in the same language (socio-157).
+            const items = (value as readonly (string | NoticeWords)[]).map((item) =>
+                typeof item === 'string' ? item : depth < MAX_DEPTH ? writeWords(item, t, depth + 1) : '',
+            );
+            if (items.some((item) => !item)) {
+                return '';
+            }
+            values[name] = items;
+        } else if (typeof value === 'object') {
             const nested = depth < MAX_DEPTH ? writeWords(value as NoticeWords, t, depth + 1) : '';
             if (!nested) {
                 return '';
@@ -56,7 +65,7 @@ export function noticeText(
 const isValue = (value: unknown, depth: number): value is NoticeWordsValue =>
     typeof value === 'string' ||
     (typeof value === 'number' && Number.isFinite(value)) ||
-    (Array.isArray(value) && value.every((item) => typeof item === 'string')) ||
+    (Array.isArray(value) && value.every((item) => typeof item === 'string' || isWords(item, depth + 1))) ||
     isWords(value, depth + 1);
 
 function isWords(value: unknown, depth = 0): value is NoticeWords {

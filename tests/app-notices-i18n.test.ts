@@ -17,6 +17,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { flatten, pluralForm } from '@socio/i18n/keys';
 import type { AppNoticeWords, PushPayload } from '@socio/shared/notifications';
+import { pluginJobView } from '@socio/shared/plugins/plugin-jobs';
 import type { User } from '@socio/shared/types';
 
 import { repairGaveUpNotice } from '../src/server/apps/health.js';
@@ -37,6 +38,7 @@ import { matchedNotice } from '../src/server/issues/subscriptions.js';
 import type { RenderedNotification } from '../src/server/notifications/contract.js';
 import { makeNotificationService } from '../src/server/notifications/layer.js';
 import { writeWords } from '../src/server/notifications/words.js';
+import { pluginJobNotice } from '../src/server/plugins/jobs.js';
 import type { TelegramLink } from '../src/server/telegram/contract.js';
 import { telegramNotificationChannel } from '../src/server/telegram/telegram-notify.js';
 import { availableNotice, staleNotice } from '../src/server/updates/service.js';
@@ -78,6 +80,39 @@ const plugin = (state: 'failing' | 'stale' | 'ok' | 'not_backed_up', extra: obje
     volumes: ['data', 'uploads'],
     ...extra,
 });
+
+/** A plugin job (socio-157) at `T0` with `patch`: its code is `NAME`, to check it goes through as is. */
+const job = (id: string, patch: object = {}) =>
+    pluginJobView(
+        {
+            job: id,
+            everySeconds: 900,
+            lastReportAt: 1_800_000_000_000,
+            lastSuccessAt: null,
+            lastFailureAt: 1_800_000_000_000,
+            streak: 3,
+            failingSince: 1_800_000_000_000,
+            code: 'unauthorized',
+            reason: null,
+            ...patch,
+        },
+        1_800_000_000_000,
+    );
+const JOB_PLUGIN = { id: 'lab-events', name: NAME };
+
+/** Plugin job notices (socio-157): each kind, one and several jobs, and the reminders. */
+function jobNotices() {
+    const one = [job('notion-sync')];
+    const two = [job('notion-sync'), job('highlevel-sync', { code: 'timeout' })];
+    return [
+        pluginJobNotice(JOB_PLUGIN, 'failing', false, one),
+        pluginJobNotice(JOB_PLUGIN, 'failing', true, two),
+        pluginJobNotice(JOB_PLUGIN, 'stale', false, [], one),
+        pluginJobNotice(JOB_PLUGIN, 'stale', true, [], two),
+        pluginJobNotice(JOB_PLUGIN, 'both', false, one, [job('highlevel-sync')]),
+        pluginJobNotice(JOB_PLUGIN, 'recovered', false),
+    ];
+}
 
 /** Every builder's notices, over the cases each can write. */
 function everyNotice(): { label: string; title: string; message: string; words: AppNoticeWords }[] {
@@ -170,6 +205,10 @@ function everyNotice(): { label: string; title: string; message: string; words: 
         ...gaps.map((notice) => ({ label: 'gap', ...notice })),
         ...reminder.map((notice) => ({ label: 'gap reminder', ...notice })),
         ...snapshots.map((notice) => ({ label: `snapshot ${notice.id} ${notice.kind}`, ...notice })),
+        ...jobNotices().map((notice) => ({
+            label: `plugin job ${notice.kind}${notice.reminder ? ' reminder' : ''}`,
+            ...notice,
+        })),
         ...(['in_progress', 'wont_fix', 'done'] as const).map((status) => {
             const notice = matchedNotice(status, ['CB-12', 'CB-14']);
             return { label: `issues ${status}`, ...notice, words: JSON.parse(notice.words) as AppNoticeWords };
@@ -186,7 +225,7 @@ describe('every notice from the app', () => {
     const notices = everyNotice();
 
     it('covers each case its builders write', () => {
-        expect(notices.length).toBe(40);
+        expect(notices.length).toBe(46);
         expect(notices.every((notice) => notice.words)).toBe(true);
     });
 
@@ -227,7 +266,16 @@ describe('every notice from the app', () => {
 // ── Delivery ─────────────────────────────────────────────────────────────
 
 /** Latin American Spanish with only the device notice's title: the rest falls back to en-US. */
-const SPANISH = { app: { device: { title: 'Nuevo dispositivo conectado' } } };
+const SPANISH = {
+    app: {
+        device: { title: 'Nuevo dispositivo conectado' },
+        // A fixture title for a plugin job notice (socio-157); its message falls back to en-US.
+        // Its item key in another order, to check each language orders a failing job (id and code) its own way.
+        plugins: {
+            job: { item: '{{code}}: {{job}}', failing: { title: 'Tarea del complemento con fallas: {{plugin}}' } },
+        },
+    },
+};
 
 /** A catalog over en-US and that es-419, built in memory as the server builds its own, every locale offered. */
 function fixtureCatalog() {
@@ -411,6 +459,79 @@ describe('a notice from the app, delivered', () => {
         f.inApp('bob');
         await f.notifications.notifyFromApp(device('bob'));
         expect(await f.shown('bob')).toEqual([DEVICE_EN]);
+    });
+
+    it('tells two admins of a failing plugin job each in their own language, en-US where es-419 lacks a key', async () => {
+        const f = setup((preference) => createServerText({ catalog: fixtureCatalog(), preference }));
+        f.workspace.setPreferences('alice', { locale: 'en-US' });
+        f.workspace.setPreferences('bob', { locale: 'es-419' });
+        const notice = pluginJobNotice(JOB_PLUGIN, 'failing', false, [job('notion-sync')]);
+        for (const userId of ['alice', 'bob']) {
+            await f.notifications.notifyFromApp({ userId, trigger: 'plugin_job', ...notice });
+        }
+        const message = (item: string) =>
+            `${NAME}’s job ${item} keeps failing. Open the plugin’s page for the reason. The plugin keeps running.`;
+        expect(f.sent.map(({ userId, title, body }) => ({ userId, title, body }))).toEqual([
+            {
+                userId: 'alice',
+                title: `Socio: Plugin job failing: ${NAME}`,
+                body: message('notion-sync (unauthorized)'),
+            },
+            // The message falls back to en-US; the item is es-419's own, in its order.
+            {
+                userId: 'bob',
+                title: `Socio: Tarea del complemento con fallas: ${NAME}`,
+                body: message('unauthorized: notion-sync'),
+            },
+        ]);
+        expect(JSON.stringify(f.sent)).not.toMatch(/notifications:|app\.plugins/);
+    });
+
+    it('writes a plugin job notice as plain text on push, Telegram and in the app: the name byte for byte', async () => {
+        const f = setup((preference) => serverText(preference));
+        f.only({ push: true, telegram: true }, 'alice');
+        const push = await fakePushService();
+        const browser = browserKeys();
+        await f.notifications.push.subscribe('alice', {
+            endpoint: `${push.base}/push/alice`,
+            ...browser.keys,
+            device: 'Firefox',
+        });
+        const telegram: { to: string; text: string }[] = [];
+        f.notifications.register(
+            telegramNotificationChannel({
+                telegram: {
+                    status: 'online',
+                    sendDirect: async (to: string, text: string) => {
+                        telegram.push({ to, text });
+                        return 1;
+                    },
+                    sendPhotoDirect: async () => undefined,
+                },
+                workspace: {
+                    telegram: {
+                        linkFor: async (userId: string) =>
+                            ({ telegramUserId: `tg-${userId}`, linkedAt: 1 }) as TelegramLink,
+                    },
+                },
+            }),
+        );
+        // Two failing jobs: a list of words, kept with a stored in-app notice and written when shown.
+        const notice = pluginJobNotice(JOB_PLUGIN, 'failing', false, [
+            job('notion-sync'),
+            job('highlevel-sync', { code: 'timeout' }),
+        ]);
+        const title = `Plugin job failing: ${NAME}`;
+        const body = `2 jobs of ${NAME} keep failing: notion-sync (unauthorized), highlevel-sync (timeout). Open the plugin’s page for the reason. The plugin keeps running.`;
+        await f.notifications.notifyFromApp({ userId: 'alice', trigger: 'plugin_job', ...notice });
+        const payload = decrypt(push.bodies[0]!, browser.ecdh, browser.auth);
+        expect({ title: payload.title, body: payload.body }).toEqual({ title: `Socio: ${title}`, body });
+        expect(telegram).toEqual([
+            { to: 'tg-alice', text: `Socio: ${title}\n${body}\n\n${ORIGIN}/settings/plugins/lab-events` },
+        ]);
+        f.inApp('bob');
+        await f.notifications.notifyFromApp({ userId: 'bob', trigger: 'plugin_job', ...notice });
+        expect(await f.shown('bob')).toEqual([{ title, body }]);
     });
 
     it('writes a stored in-app notice in its reader’s language when shown, also after they change it', async () => {

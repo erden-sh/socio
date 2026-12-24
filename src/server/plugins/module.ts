@@ -59,6 +59,10 @@ export const pluginsModule: ServerModule = {
             if (plugins.catalogs.refreshDue()) {
                 void plugins.refreshCatalogs().catch(() => undefined);
             }
+            // socio-157: every five minutes, the admins' notices about plugins' failing or stale jobs.
+            if (plugins.jobs.checkDue()) {
+                await plugins.jobs.check().catch(() => console.warn('Plugins: checking plugins’ jobs failed.'));
+            }
             if (!plugins.reconcileDue()) {
                 await plugins.repairNetworks();
                 return;

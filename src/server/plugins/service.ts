@@ -100,6 +100,7 @@ import {
     relocatePluginImage,
     savePluginConfig,
 } from './infra/repository.js';
+import { PluginJobs } from './jobs.js';
 import { signPluginPerson } from './person.js';
 import { migrateBundledPlugin } from './plugin-schemas.js';
 import { PluginReleaseNotes } from './release-notes.js';
@@ -311,6 +312,8 @@ export class PluginService implements PluginsShape, PluginHostShape {
     readonly identities: PluginIdentities;
     /** Plugins' release notes and who saw them (CB-527). */
     readonly releaseNotes: PluginReleaseNotes;
+    /** What service plugins report of their own jobs, and the admins' notices about them (socio-157). */
+    readonly jobs: PluginJobs;
     /** Plugins already warned about calling with the shared token, this process. */
     private sharedTokenWarned = new Set<string>();
     /** The data space's side of plugins' declared datasets, once the composition wires it. */
@@ -397,6 +400,10 @@ export class PluginService implements PluginsShape, PluginHostShape {
             installs: () => this.installs(),
             mayUse: (row, person) => this.mayUse(row, person),
             users: () => this.options.users(),
+            log: (line) => this.options.log?.(line),
+        });
+        this.jobs = new PluginJobs(db, {
+            installed: () => this.installs().map((row) => ({ id: row.id, name: row.manifest.name || row.id })),
             log: (line) => this.options.log?.(line),
         });
         // One entry this build can't read is skipped, not the catalog: the
@@ -1490,6 +1497,7 @@ export class PluginService implements PluginsShape, PluginHostShape {
         await this.datasets?.revokeGrants?.(id, by);
         this.refresh();
         await this.releaseNotes.forget(id);
+        await this.jobs.forget(id);
         this.closeSockets(id);
         await this.endGrants(id, by);
         this.options.log?.(`Plugins: uninstalled ${id}. Its data was kept.`);
