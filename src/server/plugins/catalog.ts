@@ -1335,8 +1335,11 @@ export interface CatalogEntries {
     /** Each manifest's place in the document's `plugins`, from 1 (skipped entries keep their numbers). */
     positions: number[];
     problems: CatalogProblem[];
-    /** The updates the document approves (socio-146): read from `file:` catalogs only. */
-    approvals?: PluginUpdateApproval[];
+    /**
+     * The updates the document approves (socio-146), each with its place in
+     * `approvedUpdates`: read from `file:` catalogs only.
+     */
+    approvals?: Array<PluginUpdateApproval & { entry: number }>;
 }
 
 /**
@@ -1433,7 +1436,7 @@ function readApprovals(
     document: Record<string, unknown>,
     label: string,
     mode: 'read' | 'ignore',
-): { approvals?: PluginUpdateApproval[]; problems: CatalogProblem[] } {
+): { approvals?: Array<PluginUpdateApproval & { entry: number }>; problems: CatalogProblem[] } {
     const value = document[APPROVED_UPDATES_KEY];
     if (value === undefined) {
         return { problems: [] };

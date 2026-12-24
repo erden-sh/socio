@@ -297,11 +297,10 @@ export class PluginCatalogs {
             // Only an operator's file approves (socio-146); a URL catalog's were refused when read.
             approved.push(
                 item.ref.kind === 'file'
-                    ? (entries?.approvals ?? []).map((approval, index) => ({
+                    ? (entries?.approvals ?? []).map((approval) => ({
                           ...approval,
                           catalogId: item.id,
                           catalog: label,
-                          entry: index + 1,
                       }))
                     : [],
             );

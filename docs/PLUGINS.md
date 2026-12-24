@@ -283,12 +283,12 @@ An update can be installed without an admin's tap (socio-146) when the operator 
 - It applies only when the catalog's entry has exactly the approval's `id`, `version` and `image`. An approval for another version does nothing. It never installs on its own, and holds for an admin's **Update**:
     - another image than the approval's (`image_mismatch`);
     - a version that isn't newer than the installed one, `MAJOR.MINOR.PATCH` (`not_newer`): an old approval is never replayed;
-    - an update that deletes stored settings (`removes_settings`) or adds `bridge.openAnyHttps` (`open_any_https`), whoever publishes the plugin;
+    - an update that deletes stored settings (`removes_settings`; a value saved while it provisions is never deleted either: it isn't adopted, and the next check holds it) or adds `bridge.openAnyHttps` (`open_any_https`), whoever publishes the plugin;
     - an update that adds anything, for a plugin that isn't ours (`third_party_additions`), even when the approval lists the additions. An update of one that adds nothing may still be approved;
     - an addition the approval doesn't list (`not_acknowledged`, naming the keys);
     - an update the runtime refuses (`refused`).
 - A plugin is ours when both its installed and its new image are pinned by digest under a first-party registry: `ghcr.io/erden-sh/` (Socio's release workflows) or `dcr.erden.sh/` (erden-sh/socio-plugins' Factory image workflow). The list is compiled into Socio (`FIRST_PARTY_PLUGIN_IMAGES` in `src/server/plugins/update-approvals.ts`), compared lowercased with its trailing slash (`ghcr.io/erden-sh-other/` is not ours). No site file, setting or manifest field widens it. Whether additions may be approved at all is decided in one place, `siteFileMayApproveAdditions`.
-- A hold is one `hold` audit line on `plugin` (`held <version> (<reason>): …`, who approved it, the approval's fingerprint and both revisions) and one notice to the admins, once per approval and revision; it isn't retried until the approval or the catalog changes, or an admin updates it. The plugin's page says the update is approved, and whether it installs at the next check or waits for **Update**, and why.
+- A hold is one `hold` audit line on `plugin` (`held (<reason>) <version>: …`, who approved it, the approval's fingerprint and both revisions) and one notice to the admins, once per approval and revision; it isn't retried until the approval or the catalog changes, or an admin updates it. The plugin's page says the update is approved, and whether it installs at the next check or waits for **Update**, and why.
 - **Who approves.** The site file is the operator's. On our own instances an approval follows the owner's yes. On a customer's instance it needs that site's admin's OK, named in `approvedBy`, before it is written; that is the operator's process, which Socio can't check.
 
 ## Who may use a plugin

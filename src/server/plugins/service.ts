@@ -930,7 +930,19 @@ export class PluginService implements PluginsShape, PluginHostShape {
      * manifest's, so it widens only here, by an admin. Answers the versions
      * before and after; `changed` is false when there was nothing to adopt.
      */
-    async updateFromCatalog(id: string, by = 'system', options: { acknowledged?: PluginUpdateAck } = {}) {
+    async updateFromCatalog(
+        id: string,
+        by = 'system',
+        options: {
+            acknowledged?: PluginUpdateAck;
+            /**
+             * socio-146: an update no admin confirms (one the site file
+             * approves) never deletes a stored setting: when a save meanwhile
+             * gives a setting the new manifest drops a value, it isn't adopted.
+             */
+            keepSettings?: boolean;
+        } = {},
+    ) {
         const row = this.fresh(id);
         if (!row) {
             throw new PluginError('That plugin is not installed.', 404, 'plugins.not_installed');
@@ -1017,6 +1029,9 @@ export class PluginService implements PluginsShape, PluginHostShape {
                 (stored, settings) => {
                     const now = storedManifest(stored);
                     if (now !== JSON.stringify(row.manifest) && now !== JSON.stringify(next)) {
+                        return false;
+                    }
+                    if (options.keepSettings && Object.keys(settings).some((key) => !Object.hasOwn(fields, key))) {
                         return false;
                     }
                     const keys = pluginUpdateDiff(

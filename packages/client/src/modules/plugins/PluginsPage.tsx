@@ -254,7 +254,7 @@ function IgnoredApprovals({ problems }: { problems: CatalogProblemRow[] }) {
             <ul className="grid gap-1">
                 {problems.map((problem) => (
                     <li
-                        key={`${problem.catalog}:${problem.entry}`}
+                        key={`${problem.catalog}:${problem.entry}:${problem.id ?? ''}:${problem.reason}`}
                         data-slot="plugin-catalog-approval"
                         data-kind={problem.kind}
                     >

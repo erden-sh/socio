@@ -74,7 +74,7 @@ function heldBefore(audit: Audit | undefined, id: string, mark: string) {
     if (!line) {
         return undefined;
     }
-    return /^held \S+ \(([a-z_]+)\)/.exec(line.detail ?? '')?.[1] as ApprovalHoldReason | undefined;
+    return (/^held \(([a-z_]+)\)/.exec(line.detail ?? '')?.[1] ?? 'refused') as ApprovalHoldReason;
 }
 
 /**
@@ -191,7 +191,8 @@ export async function runApprovedUpdates(
                 action: 'hold',
                 targetKind: 'plugin',
                 targetId: row.id,
-                detail: `held ${review.version} (${reason}): ${text} Approved by ${approvedByText(approval)}; ${mark}`,
+                // The reason first, so any version label reads back (`heldBefore`).
+                detail: `held (${reason}) ${review.version}: ${text} Approved by ${approvedByText(approval)}; ${mark}`,
             });
             log(`Plugins: held the approved update of ${row.id} to ${review.version}: ${text}`);
             void plugins.tellAdmins(heldNotice(row.id, name, review.version, reason, missing, error));
@@ -205,6 +206,8 @@ export async function runApprovedUpdates(
         try {
             updated = await plugins.updateFromCatalog(row.id, APPROVED_UPDATE_ACTOR, {
                 acknowledged: pluginUpdateAck(review),
+                // A setting saved meanwhile that the update would delete: the next check holds it.
+                keepSettings: true,
             });
         } catch (error) {
             const code = (error as { code?: unknown }).code;

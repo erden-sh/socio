@@ -120,7 +120,15 @@ it('reads a file catalog’s approved updates and refuses malformed ones, each a
     const read = readCatalogFile(path);
     expect(read.manifests.map((m) => m.id)).toEqual(['plain']);
     expect(read.approvals).toEqual([
-        { id: 'plain', version: '1.1.0', image: THEIRS('c'), acknowledged: [], approvedBy: BY, note: 'Factory 0.18.0' },
+        {
+            id: 'plain',
+            version: '1.1.0',
+            image: THEIRS('c'),
+            acknowledged: [],
+            approvedBy: BY,
+            note: 'Factory 0.18.0',
+            entry: 1,
+        },
     ]);
     expect(read.problems.map((p) => [p.kind, p.entry, p.reason])).toEqual([
         ['approval', 2, 'Approved update 2 (plain) needs approvedBy: who approved it.'],
@@ -188,6 +196,8 @@ it('counts an approval only for a plugin its own file offers, never another plug
         JSON.stringify({
             plugins: [manifest('reports'), manifest('plain')],
             approvedUpdates: [
+                // Malformed: skipped, and the next ones keep their places.
+                { id: 'plain', version: '1.0.0', image: IMAGE('plain') },
                 // `plain` is offered from first.json: this file can't approve it.
                 { id: 'plain', version: '1.0.0', image: IMAGE('plain'), approvedBy: BY },
                 // `reports` with plain's image: counts for reports only.
@@ -210,13 +220,22 @@ it('counts an approval only for a plugin its own file offers, never another plug
     const approvals = (plugins as unknown as { approvals: Map<string, FileUpdateApproval[]> }).approvals;
     expect([...approvals.keys()]).toEqual(['reports']);
     expect(approvals.get('reports')!.map((a) => a.id)).toEqual(['reports']);
-    expect(plugins.catalogProblems().find((p) => p.kind === 'approval')).toMatchObject({
-        catalog: second,
-        entry: 1,
-        id: 'plain',
-        reason: `Approved update 1 (plain) is ignored: ${second} doesn't offer plain.`,
-    });
-    expect(plugins.catalogs.list()[1]!.problems.filter((p) => p.kind === 'approval')).toHaveLength(1);
+    expect(approvals.get('reports')![0]!.entry).toBe(3);
+    expect(
+        plugins
+            .catalogProblems()
+            .filter((p) => p.kind === 'approval')
+            .map((p) => [p.entry, p.reason]),
+    ).toEqual([
+        [1, 'Approved update 1 (plain) needs approvedBy: who approved it.'],
+        [2, `Approved update 2 (plain) is ignored: ${second} doesn't offer plain.`],
+    ]);
+    expect(
+        plugins.catalogs
+            .list()[1]!
+            .problems.filter((p) => p.kind === 'approval')
+            .map((p) => p.entry),
+    ).toEqual([1, 2]);
 });
 
 // ---- first-party plugins ------------------------------------------------
@@ -325,7 +344,7 @@ it('holds a third-party plugin’s additions even when the approval lists them, 
     const hold = lines(f, 'plain').filter((line) => line.action === 'hold');
     expect(hold).toHaveLength(1);
     expect(hold[0]!.actor).toBe('system:plugin-updates');
-    expect(hold[0]!.detail).toMatch(/^held 1\.1\.0 \(third_party_additions\): /);
+    expect(hold[0]!.detail).toMatch(/^held \(third_party_additions\) 1\.1\.0: /);
     expect(hold[0]!.detail).toContain(`Approved by site file /run/catalog.json: ${BY}`);
     expect(notices).toEqual([
         expect.objectContaining({
@@ -425,4 +444,43 @@ it('holds an approved update the runtime refuses, once, and leaves the plugin as
     expect(notices[0]!.message).toContain('installing it failed: ');
     expect(await run(f)).toEqual([]);
     expect(notices).toHaveLength(1);
+});
+
+it('tells a hold once whatever the version label, even one with a space', async () => {
+    const { f, notices, base } = await installed();
+    offer(f, { ...base.plain, version: '1.1.0 beta', service: { ...base.plain.service, image: THEIRS('c') } });
+    approve(f, 'plain', [{ version: '1.1.0 beta', image: THEIRS('c') }]);
+    expect(await run(f)).toEqual([{ id: 'plain', outcome: 'held', reason: 'not_newer' }]);
+    expect(await run(f)).toEqual([]);
+    expect(lines(f, 'plain').filter((line) => line.action === 'hold')).toHaveLength(1);
+    expect(notices).toHaveLength(1);
+});
+
+it('never deletes a setting saved while an approved update provisions; the next check holds it', async () => {
+    const f = await world();
+    const admin = await f.as('alice');
+    const withOld = { ...manifest('plain'), config: { OLD: { description: 'Old' } } };
+    offer(f, withOld);
+    expect((await admin('/plugins/plain/install', 'POST', {})).status).toBe(200);
+    // OLD is unset, so the update that drops it deletes nothing: approved.
+    offer(f, { ...manifest('plain'), version: '1.1.0', service: { ...withOld.service, image: THEIRS('c') } });
+    approve(f, 'plain', [{ image: THEIRS('c') }]);
+    expect(f.platform.plugins.approvedUpdate('plain')!.decision).toEqual({ install: true });
+    // An admin saves OLD while the new service is provisioned.
+    const plugins = f.platform.plugins as unknown as { provision: (...args: unknown[]) => Promise<unknown> };
+    const provision = plugins.provision.bind(plugins);
+    let saved = false;
+    plugins.provision = async (...args: unknown[]) => {
+        if (!saved) {
+            saved = true;
+            expect((await admin('/plugins/plain/config', 'PUT', { config: { OLD: 'keep me' } })).status).toBe(200);
+        }
+        return provision(...args);
+    };
+    expect(await run(f)).toEqual([]);
+    expect(version(f, 'plain')).toBe('1.0.0');
+    expect(f.platform.plugins.get('plain')!.config).toEqual({ OLD: 'keep me' });
+    // The next check sees the deletion and holds it for an admin.
+    expect(await run(f)).toEqual([{ id: 'plain', outcome: 'held', reason: 'removes_settings' }]);
+    expect(f.platform.plugins.get('plain')!.config).toEqual({ OLD: 'keep me' });
 });

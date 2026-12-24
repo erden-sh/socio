@@ -85,10 +85,11 @@ const plainText = (value: unknown): value is string =>
  * and version is a problem, and only the first one counts.
  */
 export function parseUpdateApprovals(value: unknown): {
-    approvals: PluginUpdateApproval[];
+    /** With each one's place in `approvedUpdates`, from 1 (malformed ones keep their numbers). */
+    approvals: Array<PluginUpdateApproval & { entry: number }>;
     problems: ApprovalProblem[];
 } {
-    const approvals: PluginUpdateApproval[] = [];
+    const approvals: Array<PluginUpdateApproval & { entry: number }> = [];
     const problems: ApprovalProblem[] = [];
     if (value === undefined) {
         return { approvals, problems };
@@ -147,6 +148,7 @@ export function parseUpdateApprovals(value: unknown): {
             acknowledged: [...(acknowledged as string[])],
             approvedBy: row.approvedBy.trim(),
             ...(row.note !== undefined ? { note: (row.note as string).trim() } : {}),
+            entry,
         });
     });
     return { approvals, problems };
