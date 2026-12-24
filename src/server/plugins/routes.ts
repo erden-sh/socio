@@ -8,16 +8,13 @@ import { requireAdmin } from '@socio/foundation/http/guards';
 import type { PluginBindingChoices } from '@socio/shared/plugins/bindings';
 import { pluginBackupStatuses, pluginStorageWarnings } from '@socio/shared/plugins/plugin-backup';
 import { PluginSpecError } from '@socio/shared/plugins/plugin-service';
-import {
-    PLUGIN_UPDATE_ACK_MAX,
-    pluginUpdateAdditionLabel,
-    type PluginUpdateAck,
-} from '@socio/shared/plugins/plugin-update';
-import { pluginAudience, pluginMode, type PluginManifest } from '@socio/shared/plugins/plugins';
+import { PLUGIN_UPDATE_ACK_MAX, type PluginUpdateAck } from '@socio/shared/plugins/plugin-update';
+import { pluginAudience, pluginMode } from '@socio/shared/plugins/plugins';
 
 import type { ActorActionsShape, ActorCall } from '../actors/contract.js';
 import type { AuditShape } from '../workspace/contract.js';
 
+import { approvalState, updateAuditDetail } from './approved-updates.js';
 import { PluginCatalogError, type CatalogStateView } from './catalogs.js';
 import type { InstalledPlugin } from './contract.js';
 import { PluginError, type PluginService } from './service.js';
@@ -133,7 +130,11 @@ function auditAddress(value: unknown) {
     }
 }
 
-export function pluginRoutes(plugins: PluginService, actions: PluginRoutesActions, audit?: Pick<AuditShape, 'audit'>) {
+export function pluginRoutes(
+    plugins: PluginService,
+    actions: PluginRoutesActions,
+    audit?: Pick<AuditShape, 'audit'> & Partial<Pick<AuditShape, 'auditOf'>>,
+) {
     const app = new Hono<AppEnv>();
     // Everything but launch, data and actor is the admin's.
     app.use('/plugins', requireAdmin);
@@ -313,7 +314,10 @@ export function pluginRoutes(plugins: PluginService, actions: PluginRoutesAction
                     unanswered = true;
                     return undefined;
                 });
-                const update = plugins.updateReview(row.id);
+                const review = plugins.updateReview(row.id);
+                // socio-146: an update the site file approves, installed at the next check or held for a tap.
+                const approval = review && approvalState(plugins, row.id, audit);
+                const update = review && (approval ? { ...review, approval } : review);
                 return {
                     id: row.id,
                     name: row.manifest.name,
@@ -522,9 +526,6 @@ export function pluginRoutes(plugins: PluginService, actions: PluginRoutesAction
             const acknowledged = updateAck(body.acknowledged);
             const updated = await plugins.updateFromCatalog(id, by, acknowledged ? { acknowledged } : {});
             if (updated.changed) {
-                const paths = (manifest: PluginManifest | undefined) =>
-                    (manifest?.webhooks ?? []).map((hook) => `${hook.method ?? 'POST'} ${hook.path}`).join(', ') ||
-                    'none';
                 audit?.audit({
                     actor: by,
                     action: 'update',
@@ -532,13 +533,7 @@ export function pluginRoutes(plugins: PluginService, actions: PluginRoutesAction
                     targetId: id,
                     // The webhooks: at most 10 paths a side. CB-531: the additions the
                     // admin acknowledged, by key and in the words the review showed.
-                    detail: `from ${updated.from} to ${updated.to}; webhooks ${paths(updated.previous)} -> ${paths(updated.manifest)}; acknowledged ${
-                        updated.acknowledged?.length
-                            ? updated.acknowledged
-                                  .map((addition) => `${addition.key} (${pluginUpdateAdditionLabel(addition)})`)
-                                  .join('; ')
-                            : 'nothing (it adds nothing)'
-                    }; revision ${updated.revision}`,
+                    detail: updateAuditDetail(updated),
                 });
             }
             return { changed: updated.changed, from: updated.from, version: updated.to };

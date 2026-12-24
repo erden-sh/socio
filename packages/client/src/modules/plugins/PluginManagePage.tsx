@@ -6,7 +6,11 @@ import { toast } from 'sonner';
 import { useTranslation } from '@socio/i18n/react';
 import { dateTimeFormat } from '@socio/shared/locale';
 import { MODULE_IDS } from '@socio/shared/modules';
-import { pluginUpdateAck, type PluginUpdateReview } from '@socio/shared/plugins/plugin-update';
+import {
+    pluginUpdateAck,
+    type PluginUpdateApprovalState,
+    type PluginUpdateReview,
+} from '@socio/shared/plugins/plugin-update';
 
 import { api } from '../../lib/api';
 import { useShell } from '../../shell/shell-context';
@@ -490,6 +494,9 @@ export function PluginManagePage({ id }: { id: string }) {
                             <p className="text-muted-foreground">{words.permissionLine(plugin.permissions)}</p>
                             {plugin.openAnyHttps && <OpenAnyHttpsScope />}
                             <HostAccessLine access={plugin.hostAccess} />
+                            {plugin.update?.approval && (
+                                <UpdateApprovalLine version={plugin.update.version} approval={plugin.update.approval} />
+                            )}
                             {plugin.backup && (
                                 <p
                                     className={
@@ -670,5 +677,31 @@ export function PluginManagePage({ id }: { id: string }) {
                 />
             )}
         </WorkspacePage>
+    );
+}
+
+/**
+ * socio-146: the catalog's update is approved in the site file. It installs
+ * on its own at the next check, or waits for **Update**, and why.
+ */
+function UpdateApprovalLine({ version, approval }: { version: string; approval: PluginUpdateApprovalState }) {
+    const { t } = useTranslation(['plugins.manage']);
+    if (approval.state === 'pending' || !approval.reason) {
+        return (
+            <p className="text-muted-foreground" data-slot="plugin-update-approval" data-state="pending">
+                {t('plugins.manage:approval.pending', { version, approvedBy: approval.approvedBy })}
+            </p>
+        );
+    }
+    return (
+        <p className="text-muted-foreground" data-slot="plugin-update-approval" data-state="held">
+            {t('plugins.manage:approval.held', {
+                version,
+                approvedBy: approval.approvedBy,
+                reason: t(`plugins.manage:approval.reason.${approval.reason}`, {
+                    missing: (approval.missing ?? []).join(', '),
+                }),
+            })}
+        </p>
     );
 }

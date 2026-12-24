@@ -120,7 +120,10 @@ export function PluginsPage() {
     };
     const installedById = new Map(data?.installed.map((row) => [row.id, row]));
     const catalogIds = new Set(data?.catalog.map((row) => row.id));
-    const skippedIds = new Set(data?.catalogProblems?.flatMap((problem) => (problem.id ? [problem.id] : [])));
+    // socio-146: an ignored approved update is not a skipped entry; it has its own list.
+    const skipped = data?.catalogProblems?.filter((problem) => problem.kind !== 'approval') ?? [];
+    const ignoredApprovals = data?.catalogProblems?.filter((problem) => problem.kind === 'approval') ?? [];
+    const skippedIds = new Set(skipped.flatMap((problem) => (problem.id ? [problem.id] : [])));
     const setTab = (next: string) => {
         const copy = new URLSearchParams(params);
         if (next === 'discover') {
@@ -177,7 +180,8 @@ export function PluginsPage() {
                     <TabsTrigger value="installed">{t('plugins.catalog:tabs.installed')}</TabsTrigger>
                 </TabsList>
             </Tabs>
-            {data?.catalogProblems?.length && !detail ? <CatalogProblems problems={data.catalogProblems} /> : null}
+            {skipped.length && !detail ? <CatalogProblems problems={skipped} /> : null}
+            {ignoredApprovals.length && !detail ? <IgnoredApprovals problems={ignoredApprovals} /> : null}
             {!data ? (
                 <div className="grid gap-4" aria-busy="true" aria-label={t('plugins.catalog:loading')}>
                     <Skeleton className="h-40" />
@@ -229,6 +233,39 @@ export function PluginsPage() {
  * is too old for, or one it can't read. Shown on both tabs, since the other
  * entries are offered and installs keep running as they are.
  */
+/**
+ * Approved updates a catalog lists that this Socio ignores (socio-146): one
+ * in a catalog that may not approve (a URL catalog), one that isn't well
+ * formed, or one for a plugin its own file doesn't offer.
+ */
+function IgnoredApprovals({ problems }: { problems: CatalogProblemRow[] }) {
+    const { t } = useTranslation(['plugins.catalog']);
+    return (
+        <section
+            className="grid gap-2 rounded-xl border border-amber-500/40 bg-amber-500/5 p-4 text-sm"
+            data-slot="plugin-catalog-approvals"
+            aria-labelledby="plugin-catalog-approvals-title"
+        >
+            <h2 id="plugin-catalog-approvals-title" className="flex items-center gap-2 font-medium">
+                <TriangleAlert className="size-4 text-amber-600" aria-hidden="true" />
+                {t('plugins.catalog:approvals.title', { count: problems.length })}
+            </h2>
+            <p className="text-muted-foreground">{t('plugins.catalog:approvals.body')}</p>
+            <ul className="grid gap-1">
+                {problems.map((problem) => (
+                    <li
+                        key={`${problem.catalog}:${problem.entry}:${problem.id ?? ''}:${problem.reason}`}
+                        data-slot="plugin-catalog-approval"
+                        data-kind={problem.kind}
+                    >
+                        {t('plugins.catalog:approvals.ignored', { catalog: problem.catalog, reason: problem.reason })}
+                    </li>
+                ))}
+            </ul>
+        </section>
+    );
+}
+
 function CatalogProblems({ problems }: { problems: CatalogProblemRow[] }) {
     const { t } = useTranslation(['plugins.catalog']);
     const settingProblemText = useCatalogSettingProblemText();

@@ -103,6 +103,7 @@ import {
 import { signPluginPerson } from './person.js';
 import { migrateBundledPlugin } from './plugin-schemas.js';
 import { PluginReleaseNotes } from './release-notes.js';
+import { approvalDecision, type FileUpdateApproval, type PluginAdminNotice } from './update-approvals.js';
 
 /**
  * Refuses (409) unless `acknowledged` names `bridge.openAnyHttps`: the
@@ -289,6 +290,10 @@ export class PluginService implements PluginsShape, PluginHostShape {
     private problems: CatalogProblem[] = [];
     /** Each offer's catalog (socio-7), for Discover's label. */
     private sources = new Map<string, CatalogSource>();
+    /** The updates the offering catalog file approves, by plugin id (socio-146). */
+    private approvals = new Map<string, FileUpdateApproval[]>();
+    /** The admins' notices, once the composition wires them (socio-146: approved updates). */
+    private notifyAdmins?: (notice: PluginAdminNotice) => Promise<unknown>;
     /** Every catalog: the pinned `PLUGIN_CATALOGS`, then admins' (socio-7). */
     readonly catalogs: PluginCatalogs;
     private installed: InstalledPlugin[] = [];
@@ -408,10 +413,11 @@ export class PluginService implements PluginsShape, PluginHostShape {
             ...(options.catalogEnv ? { env: options.catalogEnv } : {}),
             ...(options.catalogTimeoutMs ? { timeoutMs: options.catalogTimeoutMs } : {}),
             log: (line) => (options.log ?? ((text: string) => console.warn(text)))(line),
-            onChange: ({ offers, problems, sources }) => {
+            onChange: ({ offers, problems, sources, approvals }) => {
                 this.catalog = offers;
                 this.problems = problems;
                 this.sources = sources;
+                this.approvals = approvals;
             },
         });
         this.refresh();
@@ -501,6 +507,16 @@ export class PluginService implements PluginsShape, PluginHostShape {
     /** The app wires the auth provider's current accounts, never workspace history. */
     useActiveUsers(users: () => User[]) {
         this.options.users = users;
+    }
+
+    /** The admins' notices (socio-146): an approved update installed, or held for a tap. */
+    useAdminNotices(notify: (notice: PluginAdminNotice) => Promise<unknown>) {
+        this.notifyAdmins = notify;
+    }
+
+    /** Tells every admin, when the composition wired the notices; never throws. */
+    async tellAdmins(notice: PluginAdminNotice) {
+        await this.notifyAdmins?.(notice).catch(() => undefined);
     }
 
     /**
@@ -873,6 +889,32 @@ export class PluginService implements PluginsShape, PluginHostShape {
     }
 
     /**
+     * The update the offering catalog file approves for an installed plugin
+     * (socio-146), when the catalog has an update for it and an approval for
+     * that version: the approval, the review, and whether the plugins tick
+     * may install it on its own (`approvalDecision`). Undefined otherwise.
+     */
+    approvedUpdate(id: string) {
+        const row = this.current(id);
+        const next = row && this.catalogUpdate(id);
+        if (!row || !next) {
+            return undefined;
+        }
+        const approval = this.approvals.get(id)?.find((item) => item.id === id && item.version === next.version);
+        if (!approval) {
+            return undefined;
+        }
+        const review = this.reviewOf(row, next);
+        return {
+            approval,
+            review,
+            from: row.version,
+            name: next.name,
+            decision: approvalDecision(approval, row.manifest, next, review),
+        };
+    }
+
+    /**
      * Adopts the catalog's current manifest for an installed service plugin,
      * in place (CB-370): its version, image, permissions, datasets, webhooks
      * and every other declaration become the catalog's, and its data, config
@@ -888,7 +930,22 @@ export class PluginService implements PluginsShape, PluginHostShape {
      * manifest's, so it widens only here, by an admin. Answers the versions
      * before and after; `changed` is false when there was nothing to adopt.
      */
-    async updateFromCatalog(id: string, by = 'system', options: { acknowledged?: PluginUpdateAck } = {}) {
+    async updateFromCatalog(
+        id: string,
+        by = 'system',
+        options: {
+            acknowledged?: PluginUpdateAck;
+            /**
+             * socio-146: an update no admin confirms (one the site file
+             * approves). It is adopted only over the exact revisions its
+             * acknowledgment names, additions or not (another runtime's
+             * newer update meanwhile is never undone), and never deletes a
+             * stored setting: when a save meanwhile gives a setting the new
+             * manifest drops a value, it isn't adopted.
+             */
+            unattended?: boolean;
+        } = {},
+    ) {
         const row = this.fresh(id);
         if (!row) {
             throw new PluginError('That plugin is not installed.', 404, 'plugins.not_installed');
@@ -921,7 +978,10 @@ export class PluginService implements PluginsShape, PluginHostShape {
         // to both revisions: the catalog, the installed manifest or its
         // settings may have changed since the admin's page listed it.
         const review = this.reviewOf(row, next);
-        if (review.additions.length && !pluginUpdateAcknowledged(review, options.acknowledged)) {
+        const unbound =
+            options.unattended &&
+            (options.acknowledged?.from !== review.from || options.acknowledged?.to !== review.to);
+        if (unbound || (review.additions.length && !pluginUpdateAcknowledged(review, options.acknowledged))) {
             throw new PluginError(
                 `This update adds what ${row.manifest.name} ${row.version} doesn’t have (${next.name} ${next.version}). Review it and confirm again.`,
                 409,
@@ -975,6 +1035,9 @@ export class PluginService implements PluginsShape, PluginHostShape {
                 (stored, settings) => {
                     const now = storedManifest(stored);
                     if (now !== JSON.stringify(row.manifest) && now !== JSON.stringify(next)) {
+                        return false;
+                    }
+                    if (options.unattended && Object.keys(settings).some((key) => !Object.hasOwn(fields, key))) {
                         return false;
                     }
                     const keys = pluginUpdateDiff(

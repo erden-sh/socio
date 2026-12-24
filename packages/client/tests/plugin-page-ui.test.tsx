@@ -1404,3 +1404,82 @@ describe('the run chip follows a service on its way up, without a reload (CB-422
         expect(rowTone()).toBe('outline');
     });
 });
+
+it('lists approved updates the server ignores apart from skipped entries, and keeps the plugin offered (socio-146)', async () => {
+    list = {
+        catalog: [],
+        installed: [planner()],
+        catalogProblems: [
+            {
+                catalog: 'catalog.example.com',
+                entry: 0,
+                kind: 'approval',
+                reason: 'catalog.example.com lists approved updates, which only a catalog file on the server may; they are ignored.',
+            },
+            {
+                catalog: '/run/catalog.json',
+                entry: 1,
+                id: 'events',
+                kind: 'approval',
+                reason: 'Approved update 1 (events) needs approvedBy: who approved it.',
+            },
+        ],
+    };
+    open('/plugins?tab=installed');
+    await until(() => !!slot('plugin-catalog-approvals'), 'the ignored approvals');
+    const box = slot('plugin-catalog-approvals')!;
+    expect(box.querySelector('h2')?.textContent).toBe('2 approved updates are ignored');
+    expect([...box.querySelectorAll('[data-slot="plugin-catalog-approval"]')].map((row) => row.textContent)).toEqual([
+        'catalog.example.com: catalog.example.com lists approved updates, which only a catalog file on the server may; they are ignored.',
+        '/run/catalog.json: Approved update 1 (events) needs approvedBy: who approved it.',
+    ]);
+    // Not a skipped entry: no skipped box, and the plugin isn't marked as skipped.
+    expect(slot('plugin-catalog-problems')).toBeNull();
+    expect(slot('plugin-row')!.textContent).not.toContain('its catalog entry was skipped');
+});
+
+it('says on a plugin’s page when its update is approved in the site file, pending or held and why (socio-146)', async () => {
+    const review: PluginUpdateReview = {
+        version: '1.3.0',
+        from: 'a'.repeat(64),
+        to: 'b'.repeat(64),
+        additions: [],
+        removedSettings: [],
+        openAnyHttps: false,
+        addsOpenAnyHttps: false,
+        approval: { approvedBy: 'owner in chat 2026-12-24', state: 'pending' },
+    };
+    list = { catalog: [], installed: [planner({ update: review })] };
+    open('/settings/plugins/events');
+    await until(() => !!slot('plugin-update-approval'), 'the approval line');
+    expect(slot('plugin-update-approval')!.dataset.state).toBe('pending');
+    expect(slot('plugin-update-approval')!.textContent).toBe(
+        'Update to 1.3.0 is approved in the site file (owner in chat 2026-12-24). It installs on its own at the next check.',
+    );
+    // Update stays on the page for an admin who wants it now.
+    expect(part('plugin-update')?.textContent).toBe('Update to 1.3.0');
+
+    act(() => root.unmount());
+    root = createRoot(host);
+    list = {
+        catalog: [],
+        installed: [
+            planner({
+                update: {
+                    ...review,
+                    approval: {
+                        approvedBy: 'owner in chat 2026-12-24',
+                        state: 'held',
+                        reason: 'not_acknowledged',
+                        missing: ['permission:person:read'],
+                    },
+                },
+            }),
+        ],
+    };
+    open('/settings/plugins/events');
+    await until(() => slot('plugin-update-approval')?.dataset.state === 'held', 'the held line');
+    expect(slot('plugin-update-approval')!.textContent).toBe(
+        'Update to 1.3.0 is approved in the site file (owner in chat 2026-12-24), but it waits for Update: it adds what the approval doesn’t list: permission:person:read.',
+    );
+});

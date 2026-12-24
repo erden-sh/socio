@@ -158,6 +158,25 @@
                 "message_one": "{{name}}’s computer failed to start at {{first}}. Cause: {{cause}} You won’t hear about it again until it starts.",
                 "message_other": "{{name}}’s computer failed to start {{count}} times in a row, scheduled or by hand, the first at {{first}}. Cause: {{cause}} You won’t hear about it again until it starts."
             }
+        },
+        "plugin": {
+            "updateHeld": {
+                "title": "{{plugin}} {{version}} needs an admin",
+                "message": "{{plugin}} {{version}} is approved in the site file, but it wasn’t installed on its own: {{reason}} An admin can review it and press Update on its page.",
+                "reason": {
+                    "image_mismatch": "the catalog’s image isn’t the one the approval names.",
+                    "not_newer": "it isn’t newer than the installed version.",
+                    "removes_settings": "it deletes stored settings, which only an admin may confirm.",
+                    "open_any_https": "it lets the plugin open any https address, which only an admin may confirm.",
+                    "third_party_additions": "it adds access, and only an admin may approve that for a plugin from another publisher.",
+                    "not_acknowledged": "it adds what the approval doesn’t list: {{missing}}.",
+                    "refused": "installing it failed: {{error}}."
+                }
+            },
+            "updateInstalled": {
+                "title": "{{plugin}} updated to {{version}}",
+                "message": "{{plugin}} was updated from {{from}} to {{to}} on its own, as the site file approved ({{approvedBy}})."
+            }
         }
     },
     "test": {
