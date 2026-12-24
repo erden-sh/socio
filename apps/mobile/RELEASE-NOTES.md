@@ -5,7 +5,28 @@ build's "What to Test" in TestFlight (AGENTS.md, Versions). An entry is `## <ver
 <YYYY-MM-DD>)`, or `(build pending)` until it is uploaded, then a short **What to test** list in plain
 words, grouped by screen.
 
-## 0.2.20 (build pending)
+## 0.2.21 (build pending)
+
+Menus that close when Socio locks, so nothing in them runs, and on older Android phones the lock's own fingerprint prompt back while Socio is locked.
+
+**What to test**
+
+App lock and menus
+
+- In More, Settings, turn on the app lock ("Lock Socio with Face ID", or your fingerprint, passcode or screen lock).
+- In Chats, long-press a chat so its menu opens (Rename, Delete), but don't pick anything. Put Socio in the background for more than a minute, then come back and cancel Face ID (or the fingerprint prompt): "Socio is locked" shows, and the menu is gone, not waiting behind the lock.
+- Tap Unlock: the menu stays closed and the chat is neither renamed nor deleted. Long-press the chat again: the menu opens, and Rename and Delete work.
+- Do the same with the menu at the top of a chat (open a chat and tap the socio's name): it closes when Socio locks, nothing in it runs, and after you unlock it opens again with a tap.
+- With a menu open, switch to another app and come back in less than a minute: Socio doesn't ask to unlock, and the menu is closed. Open it again and it works.
+- Prompts still work as in 0.2.20: in Chats, long-press a chat, tap Rename and type a new title, lock Socio the same way and unlock: the Rename prompt is back with what you typed.
+
+Fingerprint unlock (older Android)
+
+- On an Android phone older than Android 9 that has a fingerprint set up, turn on the app lock in More, Settings. Put Socio in the background for more than a minute, then come back: the fingerprint prompt shows over "Socio is locked", and your fingerprint unlocks Socio. In 0.2.20 this prompt could be missing on these phones.
+- Cancel the prompt, then tap Unlock: the fingerprint prompt shows again and unlocks.
+- On newer Android phones and on iPhone, the prompt is the system's own and was not affected: check that Face ID or the fingerprint still unlocks Socio as before.
+
+## 0.2.20 (build 5668, 2026-12-24)
 
 Prompts and confirmations that stay hidden behind the app lock and come back as you left them once you unlock, and a socio's chat steps in Socio's language on Android.
 
