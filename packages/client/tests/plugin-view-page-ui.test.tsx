@@ -133,6 +133,7 @@ function serve(
     answer: PluginPageViewAnswer | { status: number },
     views: Record<string, ViewDefinition>,
     rows: ViewRow[],
+    rowsPatch: Partial<ViewRowsPage> = {},
 ) {
     asked = [];
     const list: ViewListResponse = {
@@ -173,7 +174,7 @@ function serve(
         if (id && views[id[1]!]) {
             const def = views[id[1]!]!;
             if (id[2]) {
-                return json(page(def.id, rows, def.layout === 'board'));
+                return json({ ...page(def.id, rows, def.layout === 'board'), ...rowsPatch });
             }
             const answerDef: ViewDefinitionResponse = { schema: 1, view: def, skipped: [], fields: FIELDS };
             return json(answerDef);
@@ -204,7 +205,13 @@ function mount(
                 path: '/',
                 element: <Outlet />,
                 children: [
-                    { id: 'plugins:frame', path: 'plugins/:pluginId/*', element: <PluginFrame /> },
+                    {
+                        id: 'plugins:frame',
+                        path: 'plugins/:pluginId/*',
+                        element: <PluginFrame />,
+                        // A new object each time, as the route's loader answers.
+                        loader: () => ({ loaded: true }),
+                    },
                     { id: 'dataset', path: 'data/datasets/:datasetId', element: <div data-slot="dataset-page" /> },
                 ],
             },
@@ -290,6 +297,36 @@ it('shows the plugin’s empty state when the view has no rows and no filter, an
     mount('member');
     await until(() => !!slot('view-board'), 'the board');
     expect(slot('view-empty')).toBeNull();
+});
+
+it('keeps the usual note, not the plugin’s empty state, when the answer was cut short', async () => {
+    const empty = { title: 'No items yet', body: 'Add one with the example CLI.' };
+    serve(shown({ empty }), VIEWS, [], { truncated: true });
+    mount('member');
+    await until(() => !!slot('view-board'), 'the board');
+    expect(slot('view-empty')).toBeNull();
+});
+
+it('resolves the page again on a revalidation (the tab came back): a board shared meanwhile shows', async () => {
+    serve({ state: 'not_shared', code: 'plugins.page_view_not_shared', dataset: 'items', layout: 'board' }, VIEWS, []);
+    const router = mount('member');
+    await until(() => !!host.querySelector('[data-state="not-shared"]'), 'the not-shared state');
+    serve(shown(), VIEWS, [row(1, 'open')]);
+    await act(() => router.revalidate());
+    await until(() => !!slot('view-board'), 'the board');
+    expect(asked).toContain('GET /api/plugins/example/page-view?path=%2Fboard');
+    expect(host.querySelector('[data-state="not-shared"]')).toBeNull();
+});
+
+it('rereads the view’s rows on a revalidation, keeping the view it shows', async () => {
+    serve(shown(), VIEWS, [row(1, 'open')]);
+    const router = mount('member');
+    await until(() => host.querySelectorAll('[data-slot="board-card"]').length === 1, 'one card');
+    serve(shown(), VIEWS, [row(1, 'open'), row(2, 'done')]);
+    await act(() => router.revalidate());
+    await until(() => host.querySelectorAll('[data-slot="board-card"]').length === 2, 'two cards');
+    expect(asked.some((call) => call.endsWith(`${BASE}/views/v_board/rows`))).toBe(true);
+    expect(host.querySelector('[role="tab"][aria-selected="true"]')!.getAttribute('data-view-id')).toBe('v_board');
 });
 
 it('opens the table’s default view with a quiet note when the declared view is gone', async () => {

@@ -165,6 +165,13 @@ describe('a page in an update’s review', () => {
         const retitled = { ...PAGE, title: 'Items', view: { ...PAGE.view, empty: { title: 'Nothing here' } } };
         expect(pluginUpdateDiff(version([PAGE]), version([retitled], '2.0.0'), {}).additions).toEqual([]);
         expect(pluginUpdateDiff(version([PAGE, RECENT]), version([PAGE], '2.0.0'), {}).additions).toEqual([]);
+        // A reference respelled in another case is the same view; the path is matched exactly.
+        const shouted = { ...PAGE, view: { ...PAGE.view, dataset: 'ITEMS', table: 'Items', view: 'BOARD' } };
+        expect(pluginUpdateDiff(version([PAGE]), version([shouted], '2.0.0'), {}).additions).toEqual([]);
+        const moved = { ...PAGE, path: '/Board' };
+        expect(pluginUpdateDiff(version([PAGE]), version([moved], '2.0.0'), {}).additions.map((a) => a.key)).toEqual([
+            'page-view:/Board:items/items/board',
+        ]);
     });
 });
 

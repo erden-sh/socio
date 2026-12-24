@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Link } from 'react-router';
+import { Link, useRouteLoaderData } from 'react-router';
 
 import { useTranslation } from '@socio/i18n/react';
 import {
@@ -10,7 +10,9 @@ import {
 } from '@socio/shared/plugins/plugin-pages';
 import type { PluginLauncherEntry } from '@socio/shared/plugins/plugins';
 
+import { useRevalidateOn } from '../../hooks/use-tab-refresh';
 import { api, ApiError } from '../../lib/api';
+import { useLoaderSeed } from '../../lib/page-loader';
 import { WorkspacePage } from '../../views/WorkspacePage';
 import { TableView } from '../dataspace/views/TableView';
 
@@ -45,12 +47,18 @@ export function PluginViewPage({
 }) {
     const { t } = useTranslation(['plugins.frame']);
     const [loaded, setLoaded] = useState<Loaded>();
+    // Refreshed as the dataset's own page is: another tab's note on `data`,
+    // or this tab coming back, revalidates the route's loader, and its new
+    // data resolves the page again (sharing may have changed) and rereads
+    // the view's rows, keeping edits waiting to be sent.
+    useRevalidateOn('data');
+    const [generation, setGeneration] = useState(0);
+    useLoaderSeed(useRouteLoaderData('plugins:frame'), () => setGeneration((n) => n + 1));
     useEffect(() => {
         if (page.problem) {
             return;
         }
         const controller = new AbortController();
-        setLoaded(undefined);
         api<PluginPageViewAnswer>(
             `/plugins/${encodeURIComponent(plugin.id)}/page-view?path=${encodeURIComponent(page.path)}`,
             'GET',
@@ -65,7 +73,7 @@ export function PluginViewPage({
                 setLoaded(error instanceof ApiError && error.status === 404 ? { missing: true } : { failed: true });
             });
         return () => controller.abort();
-    }, [plugin.id, page.path, page.problem]);
+    }, [plugin.id, page.path, page.problem, generation]);
 
     const answer: PluginPageViewAnswer | undefined = page.problem
         ? { state: 'unavailable', code: page.problem }
@@ -151,6 +159,7 @@ export function PluginViewPage({
                     datasetId={answer.datasetId}
                     table={answer.table}
                     openViewId={answer.viewId}
+                    refreshed={generation}
                     {...(answer.empty ? { emptyState: answer.empty } : {})}
                 />
             </div>

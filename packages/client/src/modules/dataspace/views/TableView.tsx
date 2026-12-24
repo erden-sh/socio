@@ -1520,11 +1520,13 @@ export const TableView = onDemand(
         if (clashes[0]) {
             clashKey.current = clashes[0].conflict.row.key;
         }
-        // A page's own empty state (factory-292): no rows at all, nothing more to load, and no filter on.
+        // A page's own empty state (factory-292): no rows at all, nothing more to load, no filter on,
+        // and not an answer cut short (its first row too big to send: the usual note says so).
         const showEmpty =
             !!emptyState &&
             !!rows &&
             !loading &&
+            !rows.page.truncated &&
             layout !== 'calendar' &&
             filterCount === 0 &&
             rows.rows.length === 0 &&

@@ -280,8 +280,10 @@ export function pluginUpdateDiff(
         add({ key: 'bridge.routes', kind: 'bridge-routes' });
     }
     // Pages that show a dataset view: one at a new address, or one that now
-    // shows another view. A new title alone adds nothing.
-    const pageRef = (page: PluginPage) => `${page.view.dataset}/${page.view.table}/${page.view.view}`;
+    // shows another view. A new title alone adds nothing. The references
+    // resolve without regard to case, as the data space compares them; the
+    // path is a route, matched exactly.
+    const pageRef = (page: PluginPage) => `${page.view.dataset}/${page.view.table}/${page.view.view}`.toLowerCase();
     const shownPages = new Set((installed.pages ?? []).map((page) => `${page.path} ${pageRef(page)}`));
     for (const page of next.pages ?? []) {
         if (!shownPages.has(`${page.path} ${pageRef(page)}`)) {
