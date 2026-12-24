@@ -15,6 +15,7 @@ import {
     bridgeOrigin,
     parsePluginToHost,
     pluginAddressFor,
+    pluginFramePath,
     pluginRouteFromAddress,
     pluginRouteFromString,
     pluginRouteString,
@@ -173,6 +174,16 @@ function ServicePlugin({ plugin }: { plugin: PluginLauncherEntry }) {
     const origin = plugin.origin;
     const routes = plugin.routes;
     const query = plugin.query === true;
+    // The only paths the workspace frames (`bridge.frame`, CB-543), one per
+    // line; empty for a plugin without the list (every path). The proxy
+    // refuses the rest; the host never starts the frame on one nor puts
+    // one in the address.
+    const frameList = plugin.frame?.join('\n') ?? '';
+    const frameable = useCallback(
+        (route: PluginRoute | undefined) =>
+            !!route && pluginFramePath(route.path, frameList ? frameList.split('\n') : undefined),
+        [frameList],
+    );
     // This frame's queries in flight, by the plugin's id for each (step 15c):
     // never another frame's, and ended with the frame.
     const queries = useRef(new Map<string, AbortController>());
@@ -193,7 +204,8 @@ function ServicePlugin({ plugin }: { plugin: PluginLauncherEntry }) {
     // deep links; undefined for one without, or when the bridge would
     // refuse it (`/__cb/…`, `//`, a `..` segment): the frame then opens at
     // `entry.path`.
-    const address = routes ? pluginRouteFromAddress(location) : undefined;
+    const named = routes ? pluginRouteFromAddress(location) : undefined;
+    const address = frameable(named) ? named : undefined;
     const addressKey = address ? pluginRouteString(address) : '';
     const addressNow = useRef(address);
     addressNow.current = address;
@@ -477,19 +489,34 @@ function ServicePlugin({ plugin }: { plugin: PluginLauncherEntry }) {
                 return;
             }
             // Deep links only for a plugin whose manifest asks (`bridge.routes`).
+            // Never a path outside `bridge.frame`: the address only names pages the workspace frames.
             if (routes && data.type === 'route') {
-                mirror({ path: data.path, query: data.query, hash: data.hash }, true);
+                const route = { path: data.path, query: data.query, hash: data.hash };
+                if (frameable(route)) {
+                    mirror(route, true);
+                }
             }
             if (routes && data.type === 'navigate') {
                 const route = pluginRouteFromString(data.path);
-                if (route) {
+                if (route && frameable(route)) {
                     mirror(route, data.replace);
                 }
             }
         };
         window.addEventListener('message', onMessage);
         return () => window.removeEventListener('message', onMessage);
-    }, [origin, openAllow, openAnyHttps, navigate, pluginIdStable, routes, query, postAppearance, endQueries]);
+    }, [
+        origin,
+        openAllow,
+        openAnyHttps,
+        navigate,
+        pluginIdStable,
+        routes,
+        query,
+        postAppearance,
+        endQueries,
+        frameable,
+    ]);
 
     // The picker's answer, to the window that asked, at the frame's own origin, while it is still this frame's.
     const answerPick = useCallback(
