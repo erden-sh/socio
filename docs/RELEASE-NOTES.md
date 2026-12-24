@@ -37,8 +37,6 @@ Plugins can now tell Socio when their scheduled jobs keep failing, and admins he
 - Several plugin catalogs per site (socio-7)
 - Plugin updates the site file approves install on their own (socio-146)
 - @mentions in issue comments
-- Intake tokens set up from the shell (socio-172)
-- Plugins choose which of their pages the workspace may frame
 - Chat step labels in your language (socio-149)
 
 ### New
