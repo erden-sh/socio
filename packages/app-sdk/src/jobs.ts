@@ -4,8 +4,9 @@
  * token and proof, so the workspace's admins hear when one keeps failing
  * or stops running, and Prometheus sees it on Socio's `/metrics`.
  *
- * A report never throws for the network or for Socio's answer: it can't
- * break the job it reports on. It throws only for a call that could never
+ * A report never throws for the network or for Socio's answer, and gives
+ * up after `JOB_REPORT_TIMEOUT_MS`: it can't break or stall the job it
+ * reports on. It throws only for a call that could never
  * be right (a bad job id, code or interval), as a programming error.
  *
  * Self-contained (no imports), so a plugin can vendor this file alone.
@@ -19,6 +20,12 @@ export const JOB_CODE = /^[a-z0-9_.-]{1,40}$/;
 export const JOB_REASON_MAX = 200;
 /** How long the client stays quiet after Socio said it doesn't take job reports (an older Socio). */
 export const JOB_UNSUPPORTED_QUIET_MS = 3_600_000;
+/**
+ * The longest one call may take, Socio's answer and its body included.
+ * Past it the call resolves `{ recorded: false, status: 0 }`: a Socio that
+ * hangs never holds up the job.
+ */
+export const JOB_REPORT_TIMEOUT_MS = 5_000;
 
 /** How a run went: a success, or a failure with its code and an optional reason (shown to admins only). */
 export type JobOutcome = { ok: true } | { ok: false; code: string; reason?: string };
@@ -56,7 +63,7 @@ export function jobsClient(options: JobsClientOptions) {
     let quietUntil = 0;
 
     /** What Socio's answer means for the report. */
-    const answered = async (answer: Response, now: number): Promise<JobReportResult> => {
+    const answered = async (answer: Response, now: number, signal: AbortSignal): Promise<JobReportResult> => {
         if (answer.ok) {
             await Promise.resolve()
                 .then(() => answer.body?.cancel())
@@ -66,6 +73,11 @@ export function jobsClient(options: JobsClientOptions) {
         const body: unknown = await Promise.resolve()
             .then(() => answer.json())
             .catch(() => undefined);
+        // Past the deadline (the body read was cut, or this answer came late),
+        // the call already gave up: read nothing into it, and stay ready.
+        if (signal.aborted) {
+            return { recorded: false, status: 0 };
+        }
         const named = body && typeof body === 'object' ? (body as { code?: unknown }).code : undefined;
         const code = typeof named === 'string' ? named : '';
         // An older Socio has no such route: its 404, or its session check's
@@ -100,33 +112,56 @@ export function jobsClient(options: JobsClientOptions) {
         if (!options.apiUrl || !auth) {
             return { recorded: false, status: 0 };
         }
-        let answer: Response;
-        try {
-            answer = await options.fetch(
-                `${options.apiUrl}/plugins/${encodeURIComponent(options.pluginId)}/jobs${path}`,
-                {
+        const url = `${options.apiUrl}/plugins/${encodeURIComponent(options.pluginId)}/jobs${path}`;
+        // One deadline for the whole call: the request, Socio's answer and its
+        // body. The abort cancels what honors it; the race settles the call even
+        // when a fetch ignores it. The timer never keeps the process alive.
+        const abort = new AbortController();
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const deadline = new Promise<JobReportResult>((resolve) => {
+            timer = setTimeout(() => {
+                abort.abort();
+                resolve({ recorded: false, status: 0 });
+            }, JOB_REPORT_TIMEOUT_MS);
+            (timer as { unref?: () => void }).unref?.();
+        });
+        const call = async (): Promise<JobReportResult> => {
+            let answer: Response;
+            try {
+                answer = await options.fetch(url, {
                     method,
                     headers: { ...auth, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
                     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-                },
-            );
-        } catch {
-            return { recorded: false, status: 0 };
-        }
-        // Whatever the answer looks like (no body, not JSON, JSON null, an
-        // array, a body that errors): never a throw.
+                    signal: abort.signal,
+                });
+            } catch {
+                return { recorded: false, status: 0 };
+            }
+            // Whatever the answer looks like (no body, not JSON, JSON null, an
+            // array, a body that errors): never a throw.
+            if (abort.signal.aborted) {
+                return { recorded: false, status: 0 };
+            }
+            try {
+                return await answered(answer, now, abort.signal);
+            } catch {
+                return { recorded: false, status: typeof answer.status === 'number' ? answer.status : 0 };
+            }
+        };
         try {
-            return await answered(answer, now);
-        } catch {
-            return { recorded: false, status: typeof answer.status === 'number' ? answer.status : 0 };
+            return await Promise.race([call(), deadline]);
+        } finally {
+            clearTimeout(timer);
+            abort.abort();
         }
     };
 
     /**
      * Tells Socio how one run of `job` went. `everySeconds` is how often
-     * it runs (60 to 604800): with no report for twice that, the job reads
-     * as stopped. Three failures in a row, or an hour of them, and it reads
-     * as failing.
+     * it runs (60 to 604800): with no report for twice that, and at least
+     * ten minutes, the job reads as stopped. Three failures in a row, or an
+     * hour of them, and it reads as failing. Admins hear of either with
+     * Socio's next check, every five minutes.
      */
     const report = (job: string, outcome: JobOutcome, { everySeconds }: { everySeconds: number }) => {
         checkJob(job);
@@ -152,7 +187,11 @@ export function jobsClient(options: JobsClientOptions) {
     /**
      * Runs `work` and reports it: a success when it resolves, a failure
      * (code `error`, the error's name as the reason) when it throws, then
-     * rethrows. Resolves to what `work` resolved to.
+     * rethrows. Resolves to what `work` resolved to once its report was
+     * answered or gave up (at most `JOB_REPORT_TIMEOUT_MS` later), so a job
+     * run as a one-off process still reports before it exits. A report that
+     * gave up may still reach Socio later: after a timeout, reports aren't
+     * guaranteed to land in the order they were sent.
      */
     const run = async <T>(job: string, { everySeconds }: { everySeconds: number }, work: () => Promise<T> | T) => {
         checkJob(job);

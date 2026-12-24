@@ -4,10 +4,10 @@
 // and proof only, for its own jobs only; bodies are checked, reasons
 // masked, reports rate-limited; admins read a plugin's jobs on its page.
 // The SDK goes quiet on a Socio without the routes.
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { socioApp } from '../packages/app-sdk/src/index.js';
-import { jobsClient } from '../packages/app-sdk/src/jobs.js';
+import { JOB_REPORT_TIMEOUT_MS, jobsClient } from '../packages/app-sdk/src/jobs.js';
 
 import { SHARED, cleanup, world } from './helpers/plugin-world.js';
 
@@ -304,6 +304,131 @@ describe('the SDK on a Socio without job reports', () => {
         // run() resolves with the work's value whatever Socio answered.
         expect(await c.jobs.run('sync', { everySeconds: 900 }, () => 42)).toBe(42);
         expect(await c.jobs.retire('sync')).toEqual({ recorded: false, status: 503 });
+    });
+
+    describe('a Socio that hangs', () => {
+        afterEach(() => {
+            vi.useRealTimers();
+        });
+        /** A fetch that never answers, and records the signal it was given. */
+        const hanging = (signals: AbortSignal[]) =>
+            (async (_url: string, init?: RequestInit) => {
+                signals.push(init!.signal!);
+                return new Promise<Response>(() => undefined);
+            }) as never;
+        /** An answer whose body never ends. */
+        const endless = () =>
+            new Response(new ReadableStream({ pull: () => new Promise<void>(() => undefined) }), { status: 503 });
+        const options = {
+            apiUrl: API,
+            credentials: () => ({ authorization: 'Bearer cbpi_test' }),
+            now: () => 1,
+            pluginId: 'plain',
+        };
+
+        it('gives up on a fetch that never answers at the deadline, and aborts it', async () => {
+            vi.useFakeTimers();
+            const signals: AbortSignal[] = [];
+            const jobs = jobsClient({ ...options, fetch: hanging(signals) });
+            const settled = vi.fn();
+            const report = jobs.report('sync', { ok: true }, { everySeconds: 900 }).then(settled);
+            await vi.advanceTimersByTimeAsync(JOB_REPORT_TIMEOUT_MS - 1);
+            expect(settled).not.toHaveBeenCalled();
+            await vi.advanceTimersByTimeAsync(1);
+            await report;
+            expect(settled).toHaveBeenCalledWith({ recorded: false, status: 0 });
+            expect(signals[0]!.aborted).toBe(true);
+            expect(vi.getTimerCount()).toBe(0);
+        });
+
+        it('gives up on a body that never ends, and retire too', async () => {
+            vi.useFakeTimers();
+            const jobs = jobsClient({ ...options, fetch: (async () => endless()) as never });
+            const report = jobs.report('sync', { ok: false, code: 'unauthorized' }, { everySeconds: 900 });
+            const retire = jobs.retire('sync');
+            await vi.advanceTimersByTimeAsync(JOB_REPORT_TIMEOUT_MS);
+            expect(await report).toEqual({ recorded: false, status: 0 });
+            expect(await retire).toEqual({ recorded: false, status: 0 });
+            expect(vi.getTimerCount()).toBe(0);
+        });
+
+        it('run() returns the work’s value, or rethrows its error, by the deadline', async () => {
+            vi.useFakeTimers();
+            const jobs = jobsClient({ ...options, fetch: hanging([]) });
+            const value = jobs.run('sync', { everySeconds: 900 }, async () => 42);
+            await vi.advanceTimersByTimeAsync(JOB_REPORT_TIMEOUT_MS);
+            expect(await value).toBe(42);
+            const failure = jobs.run('sync', { everySeconds: 900 }, () => {
+                throw new RangeError('nope');
+            });
+            const caught = failure.catch((error: unknown) => error);
+            await vi.advanceTimersByTimeAsync(JOB_REPORT_TIMEOUT_MS);
+            expect(await caught).toBeInstanceOf(RangeError);
+            expect(vi.getTimerCount()).toBe(0);
+        });
+
+        it('stays ready after a 401 whose body stalls past the deadline, or a refusal that comes late', async () => {
+            vi.useFakeTimers();
+            const calls: string[] = [];
+            /** 401 headers at once, then a body that ends only in an error once the call is aborted. */
+            const stalled401 = (signal: AbortSignal) =>
+                new Response(
+                    new ReadableStream({
+                        start(controller) {
+                            signal.addEventListener('abort', () => controller.error(signal.reason));
+                        },
+                    }),
+                    { status: 401, headers: { 'content-type': 'application/json' } },
+                );
+            /** An older Socio's refusal, sent after the deadline, by a fetch that ignores the abort. */
+            const late404 = () =>
+                new Promise<Response>((resolve) =>
+                    setTimeout(() => resolve(json(404, { code: 'api.not_found' })()), JOB_REPORT_TIMEOUT_MS + 1_000),
+                );
+            const answers: Array<(signal: AbortSignal) => Response | Promise<Response>> = [
+                stalled401,
+                late404,
+                () => json(202, { recorded: true })(),
+            ];
+            const jobs = jobsClient({
+                ...options,
+                fetch: (async (url: string, init?: RequestInit) => {
+                    calls.push(url);
+                    return answers.shift()!(init!.signal!);
+                }) as never,
+            });
+            const first = jobs.report('sync', { ok: true }, { everySeconds: 900 });
+            await vi.advanceTimersByTimeAsync(JOB_REPORT_TIMEOUT_MS);
+            expect(await first).toEqual({ recorded: false, status: 0 });
+            const second = jobs.report('sync', { ok: true }, { everySeconds: 900 });
+            await vi.advanceTimersByTimeAsync(JOB_REPORT_TIMEOUT_MS);
+            expect(await second).toEqual({ recorded: false, status: 0 });
+            // The late 404 lands now: too late to count.
+            await vi.advanceTimersByTimeAsync(2_000);
+            // Neither silenced the client: the next report reaches Socio.
+            expect(await jobs.report('sync', { ok: true }, { everySeconds: 900 })).toEqual({ recorded: true });
+            expect(calls).toHaveLength(3);
+        });
+
+        it('clears its timer once Socio answers, and never holds the process open', async () => {
+            vi.useFakeTimers();
+            const jobs = jobsClient({ ...options, fetch: (async () => json(202, { recorded: true })()) as never });
+            expect(await jobs.report('sync', { ok: true }, { everySeconds: 900 })).toEqual({ recorded: true });
+            expect(vi.getTimerCount()).toBe(0);
+            vi.useRealTimers();
+            // A real timer, while a call hangs: unref'd, so Node may exit.
+            const real = vi.spyOn(globalThis, 'setTimeout');
+            const pending = jobsClient({ ...options, fetch: hanging([]) }).report(
+                'sync',
+                { ok: true },
+                { everySeconds: 900 },
+            );
+            const timer = real.mock.results.at(-1)!.value as NodeJS.Timeout;
+            real.mockRestore();
+            expect(timer.hasRef()).toBe(false);
+            clearTimeout(timer);
+            void pending;
+        });
     });
 
     it('throws for a call that could never be right', async () => {
