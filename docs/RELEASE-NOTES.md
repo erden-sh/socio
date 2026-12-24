@@ -29,6 +29,18 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### New
+
+- **@mentions in issue comments:** typing `@` in an issue comment lists the workspace's members; each person mentioned is told once per comment through their own notification channels, and a saved mention shows as a chip with their current name. Only active members can be mentioned, up to 20 per comment (CB-542, socio-6).
+
+### Changed
+
+- **Feature names in your language:** the names and descriptions of early-access features on the settings page can now be translated (socio-138).
+
+### Upgrading
+
+- Issues migration 19 adds two tables for comment mentions and their notices; older builds never read them.
+
 ## v0.74.0 (2026-12-23)
 
 Socios on small models now get a short version of the data and dashboards reference, so it fits their context window and leaves room for the work.
