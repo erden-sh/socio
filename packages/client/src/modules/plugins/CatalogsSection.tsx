@@ -1,0 +1,561 @@
+import { ArrowDown, ArrowUp, KeyRound, Lock, RefreshCw, Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { toast } from 'sonner';
+
+import { useTranslation } from '@socio/i18n/react';
+import { dateTimeFormat } from '@socio/shared/locale';
+import { SECRET_NAME } from '@socio/shared/workspace-secrets';
+
+import { useErrorText } from '../../i18n/error-text';
+import { api } from '../../lib/api';
+
+import { useFailed, type CatalogProblemRow, type CatalogStateRow, type CatalogsList } from './plugin-rows';
+
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Input } from '@/components/ui/input';
+import { Skeleton } from '@/components/ui/skeleton';
+
+/** A time in this section, in the reader's locale and zone. */
+const when = dateTimeFormat({ dateStyle: 'medium', timeStyle: 'short' });
+
+/** The fetch failures this build has words for; any other code shows the server's English. */
+const FETCH_CODES = [
+    'timeout',
+    'unreachable',
+    'http_status',
+    'too_large',
+    'too_many_redirects',
+    'redirect_refused',
+    'not_json',
+    'not_a_catalog',
+    'token_missing',
+] as const;
+const REFUSAL_CODES = ['host_refused', 'sources_unset', 'source_refused'] as const;
+const isOneOf = <T extends string>(list: readonly T[], value: string | undefined): value is T =>
+    !!value && (list as readonly string[]).includes(value);
+
+/** A Socio Secret's name for a catalog's token, from its host: `CATALOG_EXAMPLE_COM_TOKEN`. */
+export function catalogSecretName(url: string) {
+    let host = '';
+    try {
+        host = new URL(url.trim()).hostname;
+    } catch {
+        return 'CATALOG_TOKEN';
+    }
+    const middle = host
+        .toUpperCase()
+        .replace(/[^A-Z0-9]+/g, '_')
+        .replace(/^_+|_+$/g, '');
+    return `CATALOG_${middle}`.slice(0, 58).replace(/_+$/, '') + '_TOKEN';
+}
+
+/**
+ * The Plugins page's Catalogs tab (socio-7), for admins: every catalog in
+ * precedence order (the operator's pinned `PLUGIN_CATALOGS` first, then
+ * the admins'), each with its state, entries, last fetch and problems;
+ * Refresh; and, when the operator allows it (`adding`), adding a catalog by
+ * URL, with its token pasted into Socio Secrets, removing and reordering
+ * the admins' own. `onChanged` reloads the page's offers after a change.
+ */
+export function CatalogsSection({ onChanged }: { onChanged: () => unknown }) {
+    const { t } = useTranslation(['plugins.catalog']);
+    const failed = useFailed();
+    const latestT = useRef(t);
+    latestT.current = t;
+    const [data, setData] = useState<CatalogsList>();
+    const [refreshing, setRefreshing] = useState(false);
+    const [removing, setRemoving] = useState<CatalogStateRow>();
+    const load = useCallback(
+        () =>
+            api<CatalogsList>('/plugins/catalogs')
+                .then(setData)
+                .catch((error) => failed(error, latestT.current('plugins.catalog:catalogs.load-failed'))),
+        [failed],
+    );
+    useEffect(() => void load(), [load]);
+    /** A write's answer lists the catalogs: show it, and reload the offers it may have changed. */
+    const took = (answer: CatalogsList) => {
+        setData((before) => ({ adding: answer.adding ?? before?.adding, catalogs: answer.catalogs }));
+        void onChanged();
+    };
+    const refresh = async () => {
+        setRefreshing(true);
+        try {
+            took(await api<CatalogsList>('/plugins/catalogs/refresh', 'POST'));
+            toast.success(t('plugins.catalog:catalogs.refreshed'));
+        } catch (error) {
+            failed(error, t('plugins.catalog:catalogs.refresh-failed'));
+        } finally {
+            setRefreshing(false);
+        }
+    };
+    const admins = data?.catalogs.filter((item) => !item.pinned) ?? [];
+    const move = async (item: CatalogStateRow, by: -1 | 1) => {
+        const ids = admins.map((row) => row.id);
+        const at = ids.indexOf(item.id);
+        const to = at + by;
+        if (at < 0 || to < 0 || to >= ids.length) {
+            return;
+        }
+        [ids[at], ids[to]] = [ids[to]!, ids[at]!];
+        try {
+            took(await api<CatalogsList>('/plugins/catalogs/order', 'PUT', { ids }));
+        } catch (error) {
+            failed(error, t('plugins.catalog:catalogs.reorder-failed'));
+            void load();
+        }
+    };
+    const remove = async (item: CatalogStateRow) => {
+        try {
+            took(await api<CatalogsList>(`/plugins/catalogs/${encodeURIComponent(item.id)}`, 'DELETE'));
+            toast.success(t('plugins.catalog:catalogs.removed', { label: item.label }));
+        } catch (error) {
+            failed(error, t('plugins.catalog:catalogs.remove-failed'));
+            void load();
+        } finally {
+            setRemoving(undefined);
+        }
+    };
+    const adding = data?.adding ?? { allowed: true as const };
+
+    return (
+        <section className="grid gap-4" data-slot="plugin-catalogs" aria-labelledby="plugin-catalogs-title">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="grid max-w-2xl gap-1">
+                    <h2 id="plugin-catalogs-title" className="font-medium">
+                        {t('plugins.catalog:catalogs.title')}
+                    </h2>
+                    <p className="text-sm text-muted-foreground">{t('plugins.catalog:catalogs.intro')}</p>
+                </div>
+                <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={!data || refreshing}
+                    onClick={() => void refresh()}
+                    data-slot="plugin-catalogs-refresh"
+                >
+                    <RefreshCw className={refreshing ? 'size-4 animate-spin' : 'size-4'} aria-hidden="true" />
+                    {refreshing ? t('plugins.catalog:catalogs.refreshing') : t('plugins.catalog:catalogs.refresh')}
+                </Button>
+            </div>
+            {!data ? (
+                <div className="grid gap-2" aria-busy="true" aria-label={t('plugins.catalog:catalogs.loading')}>
+                    <Skeleton className="h-20" />
+                    <Skeleton className="h-20" />
+                </div>
+            ) : (
+                <ol
+                    className="grid divide-y rounded-xl border bg-card text-card-foreground"
+                    aria-label={t('plugins.catalog:catalogs.list-label')}
+                    data-slot="plugin-catalog-list"
+                >
+                    {data.catalogs.map((item) => {
+                        const index = admins.indexOf(item);
+                        return (
+                            <CatalogItem
+                                key={item.id}
+                                item={item}
+                                onUp={index > 0 ? () => void move(item, -1) : undefined}
+                                onDown={index >= 0 && index < admins.length - 1 ? () => void move(item, 1) : undefined}
+                                onRemove={item.pinned ? undefined : () => setRemoving(item)}
+                            />
+                        );
+                    })}
+                </ol>
+            )}
+            {data &&
+                (adding.allowed ? (
+                    <AddCatalog onAdded={took} />
+                ) : (
+                    <p
+                        className="flex items-center gap-2 text-sm text-muted-foreground"
+                        data-slot="plugin-catalogs-closed"
+                        data-code={adding.code}
+                    >
+                        <Lock className="size-4 shrink-0" aria-hidden="true" />
+                        {adding.code === 'plugins.catalog_host_refused'
+                            ? t('plugins.catalog:catalogs.closed.host_refused')
+                            : t('plugins.catalog:catalogs.closed.sources_unset')}
+                    </p>
+                ))}
+            {removing && (
+                <AlertDialog open onOpenChange={(open) => !open && setRemoving(undefined)}>
+                    <AlertDialogContent data-slot="plugin-catalog-remove">
+                        <AlertDialogHeader>
+                            <AlertDialogTitle>
+                                {t('plugins.catalog:catalogs.remove-dialog.title', { label: removing.label })}
+                            </AlertDialogTitle>
+                            <AlertDialogDescription>
+                                {t('plugins.catalog:catalogs.remove-dialog.body')}
+                            </AlertDialogDescription>
+                        </AlertDialogHeader>
+                        <AlertDialogFooter>
+                            <AlertDialogCancel>{t('plugins.catalog:catalogs.remove-dialog.cancel')}</AlertDialogCancel>
+                            <AlertDialogAction
+                                data-slot="plugin-catalog-remove-confirm"
+                                onClick={() => void remove(removing)}
+                            >
+                                {t('plugins.catalog:catalogs.remove-dialog.confirm')}
+                            </AlertDialogAction>
+                        </AlertDialogFooter>
+                    </AlertDialogContent>
+                </AlertDialog>
+            )}
+        </section>
+    );
+}
+
+const STATE_VARIANT = {
+    ok: 'success',
+    stale: 'warning',
+    failed: 'destructive',
+    refused: 'secondary',
+    pending: 'outline',
+} as const;
+
+/** One catalog's row: label, kind, pinned or not, state chip, entries, last fetch, reason, problems, actions. */
+function CatalogItem({
+    item,
+    onUp,
+    onDown,
+    onRemove,
+}: {
+    item: CatalogStateRow;
+    onUp?: () => void;
+    onDown?: () => void;
+    /** None for a pinned catalog: the operator's. */
+    onRemove?: () => void;
+}) {
+    const { t } = useTranslation(['plugins.catalog']);
+    const reasonText = useCatalogReason();
+    const reason = reasonText(item);
+    return (
+        <li
+            className="grid gap-2 p-4"
+            data-slot="plugin-catalog-item"
+            data-state={item.state}
+            data-pinned={item.pinned ? 'true' : undefined}
+        >
+            <div className="flex flex-wrap items-center gap-2">
+                <span className="w-6 text-sm text-muted-foreground tabular-nums">{item.position}.</span>
+                <span className="font-medium break-all" data-part="plugin-catalog-label">
+                    {item.kind === 'bundled' ? t('plugins.catalog:source.bundled') : item.label}
+                </span>
+                {item.kind === 'bundled' ? (
+                    <span className="text-xs text-muted-foreground">{item.label}</span>
+                ) : (
+                    <span className="text-xs text-muted-foreground">
+                        {t(`plugins.catalog:catalogs.kind.${item.kind}`)}
+                    </span>
+                )}
+                <Badge variant={STATE_VARIANT[item.state] ?? 'outline'} data-part="plugin-catalog-state">
+                    {t(`plugins.catalog:catalogs.state.${item.state}`)}
+                </Badge>
+                {item.pinned && (
+                    <Badge variant="outline" data-part="plugin-catalog-pinned">
+                        <Lock className="size-3" aria-hidden="true" />
+                        {t('plugins.catalog:catalogs.pinned')}
+                    </Badge>
+                )}
+                <span className="ms-auto flex items-center gap-1">
+                    {!item.pinned && (
+                        <>
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                className="size-8"
+                                disabled={!onUp}
+                                onClick={onUp}
+                                aria-label={t('plugins.catalog:catalogs.up', { label: item.label })}
+                            >
+                                <ArrowUp className="size-4" aria-hidden="true" />
+                            </Button>
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                className="size-8"
+                                disabled={!onDown}
+                                onClick={onDown}
+                                aria-label={t('plugins.catalog:catalogs.down', { label: item.label })}
+                            >
+                                <ArrowDown className="size-4" aria-hidden="true" />
+                            </Button>
+                        </>
+                    )}
+                    {onRemove && (
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={onRemove}
+                            aria-label={t('plugins.catalog:catalogs.remove-label', { label: item.label })}
+                            data-slot="plugin-catalog-remove-button"
+                        >
+                            <Trash2 className="size-4" aria-hidden="true" />
+                            {t('plugins.catalog:catalogs.remove')}
+                        </Button>
+                    )}
+                </span>
+            </div>
+            <p className="flex flex-wrap gap-x-3 gap-y-1 ps-8 text-xs text-muted-foreground">
+                <span data-part="plugin-catalog-entries">
+                    {t('plugins.catalog:catalogs.entries', { count: item.entries })}
+                </span>
+                {item.fetchedAt !== undefined && (
+                    <span data-part="plugin-catalog-fetched">
+                        {t('plugins.catalog:catalogs.fetched', { when: when.format(item.fetchedAt) })}
+                    </span>
+                )}
+                {item.authenticated && (
+                    <span className="inline-flex items-center gap-1">
+                        <KeyRound className="size-3" aria-hidden="true" />
+                        {item.secretName
+                            ? t('plugins.catalog:catalogs.token', { name: item.secretName })
+                            : t('plugins.catalog:catalogs.token-operator')}
+                    </span>
+                )}
+            </p>
+            {(item.state === 'stale' || reason) && (
+                <div className="grid gap-0.5 ps-8 text-sm" data-part="plugin-catalog-reason">
+                    {item.state === 'stale' && item.lastGoodAt !== undefined && (
+                        <p>{t('plugins.catalog:catalogs.stale-since', { when: when.format(item.lastGoodAt) })}</p>
+                    )}
+                    {reason?.text && <p>{reason.text}</p>}
+                    {reason?.detail && (
+                        <p className="text-xs break-words text-muted-foreground">
+                            {t('plugins.catalog:catalogs.detail', { reason: reason.detail })}
+                        </p>
+                    )}
+                </div>
+            )}
+            {item.problems.length > 0 && <CatalogItemProblems problems={item.problems} />}
+        </li>
+    );
+}
+
+/**
+ * A catalog's state in the reader's words: the code's sentence, and the
+ * server's own English as its detail for a fetch that failed (it says
+ * which status, which limit). A code this build doesn't know: the English.
+ */
+function useCatalogReason() {
+    const { t } = useTranslation(['plugins.catalog']);
+    return (item: CatalogStateRow): { text?: string; detail?: string } | undefined => {
+        if (!item.reason && !item.code) {
+            return undefined;
+        }
+        if (isOneOf(REFUSAL_CODES, item.code)) {
+            return { text: t(`plugins.catalog:catalogs.reason.${item.code}`, { host: item.label }) };
+        }
+        if (isOneOf(FETCH_CODES, item.code)) {
+            return { text: t(`plugins.catalog:catalogs.reason.${item.code}`), detail: item.reason };
+        }
+        return { text: item.reason };
+    };
+}
+
+/** A catalog's skipped entries and its later copies of plugins an earlier catalog offers, behind a summary. */
+function CatalogItemProblems({ problems }: { problems: CatalogProblemRow[] }) {
+    const { t } = useTranslation(['plugins.catalog']);
+    return (
+        <details className="ps-8 text-sm" data-part="plugin-catalog-problems">
+            <summary className="cursor-pointer text-amber-700 dark:text-amber-400">
+                {t('plugins.catalog:catalogs.problems.summary', { count: problems.length })}
+            </summary>
+            <ul className="mt-1 grid gap-1 text-muted-foreground">
+                {problems.map((problem) => {
+                    const name =
+                        problem.id ??
+                        t('plugins.catalog:skipped.entry', { entry: problem.entry, catalog: problem.catalog });
+                    return (
+                        <li
+                            key={`${problem.kind}:${problem.entry}:${problem.id ?? ''}`}
+                            data-slot="plugin-catalog-item-problem"
+                            data-kind={problem.kind}
+                        >
+                            {problem.kind === 'duplicate'
+                                ? t('plugins.catalog:catalogs.problems.duplicate', {
+                                      name,
+                                      offeredFrom: problem.offeredFrom ?? '',
+                                  })
+                                : problem.kind === 'needs_socio' && problem.minSocio
+                                  ? t('plugins.catalog:skipped.needs-socio', { name, version: problem.minSocio })
+                                  : t('plugins.catalog:skipped.invalid', { name, reason: problem.reason })}
+                        </li>
+                    );
+                })}
+            </ul>
+        </details>
+    );
+}
+
+/**
+ * Adds a catalog by URL. With "Needs a token", the token is saved as a
+ * workspace Socio Secret under the name shown, and the catalog keeps only
+ * that name: the catalog is added first (so a refused URL never stores a
+ * token), then the secret, then the catalogs are fetched again to use it.
+ * The token field is cleared whatever happens, and never shown again.
+ */
+function AddCatalog({ onAdded }: { onAdded: (answer: CatalogsList) => void }) {
+    const { t } = useTranslation(['plugins.catalog']);
+    const errorText = useErrorText(['plugins', 'workspace-secrets']);
+    const [url, setUrl] = useState('');
+    const [needsToken, setNeedsToken] = useState(false);
+    const [secretName, setSecretName] = useState('');
+    /** The secret's name as the admin typed it; until then, one from the URL's host. */
+    const [nameTouched, setNameTouched] = useState(false);
+    const [token, setToken] = useState('');
+    const [busy, setBusy] = useState(false);
+    const [problem, setProblem] = useState<string>();
+    const name = nameTouched ? secretName : catalogSecretName(url);
+    const submit = async (event: FormEvent) => {
+        event.preventDefault();
+        if (busy) {
+            return;
+        }
+        setBusy(true);
+        setProblem(undefined);
+        const value = token;
+        setToken('');
+        try {
+            let answer: CatalogsList & { catalog: CatalogStateRow };
+            try {
+                answer = await api<CatalogsList & { catalog: CatalogStateRow }>('/plugins/catalogs', 'POST', {
+                    url: url.trim(),
+                    ...(needsToken ? { secretName: name } : {}),
+                });
+            } catch (error) {
+                setProblem(errorText(error, t('plugins.catalog:catalogs.add.failed')));
+                return;
+            }
+            if (needsToken) {
+                try {
+                    await api('/workspace-secrets', 'POST', {
+                        name,
+                        scope: 'workspace',
+                        description: `Token for the plugin catalog ${answer.catalog.label}`,
+                        value,
+                    });
+                    answer = { ...answer, ...(await api<CatalogsList>('/plugins/catalogs/refresh', 'POST')) };
+                } catch (error) {
+                    onAdded(answer);
+                    setProblem(
+                        t('plugins.catalog:catalogs.add.secret-failed', {
+                            error: errorText(error, t('plugins.catalog:catalogs.add.failed')),
+                            name,
+                        }),
+                    );
+                    return;
+                }
+            }
+            onAdded(answer);
+            toast.success(t('plugins.catalog:catalogs.add.added', { label: answer.catalog.label }));
+            setUrl('');
+            setNeedsToken(false);
+            setNameTouched(false);
+            setSecretName('');
+        } finally {
+            setBusy(false);
+        }
+    };
+    const validName = SECRET_NAME.test(name);
+    return (
+        <form
+            className="grid gap-3 rounded-xl border border-dashed p-4"
+            aria-labelledby="plugin-catalog-add-title"
+            data-slot="plugin-catalog-add"
+            autoComplete="off"
+            onSubmit={(event) => void submit(event)}
+        >
+            <h3 id="plugin-catalog-add-title" className="text-sm font-medium">
+                {t('plugins.catalog:catalogs.add.title')}
+            </h3>
+            <label className="grid gap-1 text-sm">
+                <span>{t('plugins.catalog:catalogs.add.url')}</span>
+                <Input
+                    type="url"
+                    inputMode="url"
+                    required
+                    spellCheck={false}
+                    placeholder={t('plugins.catalog:catalogs.add.url-placeholder')}
+                    value={url}
+                    onChange={(event) => setUrl(event.target.value)}
+                    data-part="plugin-catalog-add-url"
+                />
+            </label>
+            <label className="flex items-center gap-2 text-sm">
+                <Checkbox
+                    checked={needsToken}
+                    onCheckedChange={(checked) => setNeedsToken(checked === true)}
+                    data-part="plugin-catalog-add-needs-token"
+                />
+                {t('plugins.catalog:catalogs.add.needs-token')}
+            </label>
+            {needsToken && (
+                <div className="grid gap-2 ps-6">
+                    <div className="flex flex-wrap gap-2">
+                        <label className="grid min-w-48 flex-1 gap-1 text-sm">
+                            <span>{t('plugins.catalog:catalogs.add.secret-name')}</span>
+                            <Input
+                                required
+                                maxLength={64}
+                                className="font-mono"
+                                spellCheck={false}
+                                value={name}
+                                aria-invalid={!!name && !validName}
+                                onChange={(event) => {
+                                    setNameTouched(true);
+                                    setSecretName(event.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, '_'));
+                                }}
+                                data-part="plugin-catalog-add-secret-name"
+                            />
+                        </label>
+                        <label className="grid min-w-48 flex-1 gap-1 text-sm">
+                            <span>{t('plugins.catalog:catalogs.add.token')}</span>
+                            <Input
+                                type="password"
+                                autoComplete="new-password"
+                                spellCheck={false}
+                                required
+                                value={token}
+                                onChange={(event) => setToken(event.target.value)}
+                                data-part="plugin-catalog-add-token"
+                            />
+                        </label>
+                    </div>
+                    <p className="text-xs text-muted-foreground">{t('plugins.catalog:catalogs.add.token-hint')}</p>
+                </div>
+            )}
+            {problem && (
+                <p role="alert" className="text-sm text-destructive" data-slot="plugin-catalog-add-problem">
+                    {problem}
+                </p>
+            )}
+            <div>
+                <Button
+                    type="submit"
+                    size="sm"
+                    disabled={busy || !url.trim() || (needsToken && (!validName || !token))}
+                    data-slot="plugin-catalog-add-submit"
+                >
+                    {busy ? t('plugins.catalog:catalogs.add.adding') : t('plugins.catalog:catalogs.add.submit')}
+                </Button>
+            </div>
+        </form>
+    );
+}

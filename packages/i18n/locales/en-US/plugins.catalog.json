@@ -6,7 +6,8 @@
     "tabs": {
         "label": "Extension sections",
         "discover": "Discover",
-        "installed": "Installed"
+        "installed": "Installed",
+        "catalogs": "Catalogs"
     },
     "empty-catalog": {
         "title": "No extensions in the catalog",
@@ -78,5 +79,90 @@
         "pattern-too-long": "pattern must be a regular expression of at most {{max}} characters.",
         "pattern-invalid": "pattern is not a valid regular expression.",
         "default-does-not-fit": "default does not fit: {{problem}}"
+    },
+    "source": {
+        "bundled": "Built in",
+        "label": "Listed in {{source}}"
+    },
+    "catalogs": {
+        "title": "Catalogs",
+        "intro": "Where this instance’s extensions come from. When two catalogs list the same extension, the one higher in this list is offered.",
+        "loading": "Loading catalogs",
+        "load-failed": "Could not load the catalogs.",
+        "list-label": "Catalogs, in the order they are offered",
+        "refresh": "Refresh all",
+        "refreshing": "Refreshing…",
+        "refreshed": "Catalogs refreshed.",
+        "refresh-failed": "Could not refresh the catalogs.",
+        "pinned": "Set by the operator",
+        "kind": {
+            "bundled": "Built in",
+            "file": "File",
+            "url": "Web address"
+        },
+        "state": {
+            "ok": "OK",
+            "stale": "Last good copy",
+            "failed": "Failed",
+            "refused": "Not offered",
+            "pending": "Not fetched yet"
+        },
+        "stale-since": "Offering its last good copy from {{when}}.",
+        "entries_one": "One extension",
+        "entries_other": "{{count, number}} extensions",
+        "fetched": "Fetched {{when}}",
+        "token": "Token from the Socio Secret {{name}}",
+        "token-operator": "Sent with a token the operator set",
+        "reason": {
+            "timeout": "It didn’t answer in time.",
+            "unreachable": "It couldn’t be reached.",
+            "http_status": "Its server answered with an error.",
+            "too_large": "It is larger than a catalog may be.",
+            "too_many_redirects": "It redirected too many times.",
+            "redirect_refused": "It redirected to an address it may not use.",
+            "not_json": "It didn’t answer with JSON.",
+            "not_a_catalog": "It isn’t a catalog this version of Socio can read.",
+            "token_missing": "Its token isn’t set.",
+            "host_refused": "This instance’s host isn’t allowed to offer extensions, so catalogs added here aren’t offered.",
+            "sources_unset": "PLUGIN_CATALOG_SOURCES isn’t set, so catalogs added here aren’t offered.",
+            "source_refused": "PLUGIN_CATALOG_SOURCES doesn’t list {{host}}, so it isn’t offered."
+        },
+        "detail": "Details: {{reason}}",
+        "problems": {
+            "summary_one": "One entry needs attention",
+            "summary_other": "{{count, number}} entries need attention",
+            "duplicate": "{{name}} is also listed in {{offeredFrom}}, which comes first, so that copy is offered."
+        },
+        "up": "Move {{label}} up",
+        "down": "Move {{label}} down",
+        "reorder-failed": "Could not change the order.",
+        "remove": "Remove",
+        "remove-label": "Remove {{label}}",
+        "remove-dialog": {
+            "title": "Remove {{label}}?",
+            "body": "Its extensions are no longer offered. Extensions installed from it stay installed and keep running.",
+            "cancel": "Keep it",
+            "confirm": "Remove"
+        },
+        "removed": "{{label}} removed.",
+        "remove-failed": "Could not remove the catalog.",
+        "add": {
+            "title": "Add a catalog",
+            "url": "Catalog URL",
+            "url-placeholder": "https://catalog.example.com/catalog.json",
+            "needs-token": "Needs a token",
+            "secret-name": "Secret name",
+            "token": "Token",
+            "token-hint": "The token is saved as a Socio Secret with this name and is never shown again. The catalog keeps only the name.",
+            "submit": "Add catalog",
+            "adding": "Adding…",
+            "added": "{{label}} added.",
+            "failed": "Could not add the catalog.",
+            "secret-failed": "The catalog was added, but its token wasn’t saved: {{error}} Set the Socio Secret {{name}} under Settings, then refresh."
+        },
+        "closed": {
+            "sources_unset": "Admins can’t add catalogs here until whoever operates the server sets PLUGIN_CATALOG_SOURCES.",
+            "host_refused": "Catalogs can’t be added on this instance: its host isn’t allowed to offer extensions."
+        }
     }
 }

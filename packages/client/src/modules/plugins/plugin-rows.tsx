@@ -46,7 +46,19 @@ export interface CatalogRow {
     installed: boolean;
     /** What its storage asks of the admin before install (CB-458): no backup, private storage. */
     storageWarnings?: PluginStorageWarning[];
+    /** The catalog it comes from (socio-7): built in, a file's name, or a URL catalog's host. */
+    source?: CatalogSourceRow;
 }
+
+/** Where a catalog entry comes from (socio-7), as `/api/plugins` gives it. */
+export interface CatalogSourceRow {
+    catalogId: string;
+    kind: CatalogKind;
+    /** A bundled plugin's id, a file's name or a URL catalog's host. */
+    label: string;
+}
+
+export type CatalogKind = 'bundled' | 'file' | 'url';
 
 /** One setting a manifest declares under `config`, typed since CB-395. */
 export type ConfigField = PluginConfigField;
@@ -183,9 +195,14 @@ export interface CatalogProblemRow {
     entry: number;
     /** Its plugin id, when it has one Socio can read. */
     id?: string;
-    kind: 'needs_socio' | 'invalid';
+    /** `duplicate` (socio-7): a later catalog's copy of a plugin an earlier one offers (`offeredFrom`). */
+    kind: 'needs_socio' | 'invalid' | 'duplicate';
     /** `needs_socio`: the Socio release it needs. */
     minSocio?: string;
+    /** `duplicate`: the catalog whose copy is offered. */
+    offeredFrom?: string;
+    /** The catalog's id in `/api/plugins/catalogs`, when it has one. */
+    catalogId?: string;
     /** The server's words, in English. */
     reason: string;
     /** `invalid` for one of its settings: that setting's problem by code, for the page to translate. */
@@ -197,6 +214,46 @@ export interface PluginList {
     installed: InstalledRow[];
     /** Present only when the server skipped an entry. */
     catalogProblems?: CatalogProblemRow[];
+}
+
+/** A catalog's state (socio-7): see `CatalogsSection`. */
+export type CatalogStateName = 'ok' | 'stale' | 'failed' | 'refused' | 'pending';
+
+/** One catalog as `/api/plugins/catalogs` lists it, in precedence order (socio-7). */
+export interface CatalogStateRow {
+    id: string;
+    kind: CatalogKind;
+    /** The operator's (`PLUGIN_CATALOGS`): admins can't remove or move it. */
+    pinned: boolean;
+    position: number;
+    /** A bundled plugin's id, a file's name or a URL's host. */
+    label: string;
+    state: CatalogStateName;
+    /** The server's redacted English for `stale`, `failed` or `refused`. */
+    reason?: string;
+    /** `reason` by code: a fetch's, or `host_refused`, `sources_unset`, `source_refused`. */
+    code?: string;
+    lastGoodAt?: number;
+    fetchedAt?: number;
+    authenticated: boolean;
+    /** An admin catalog's token: the Socio Secret's name, never its value. */
+    secretName?: string;
+    entries: number;
+    problems: CatalogProblemRow[];
+    addedBy?: string;
+    addedAt?: number;
+}
+
+/** Whether admins may add catalogs here, else the code an add would be refused with. */
+export type CatalogAdding =
+    | { allowed: true }
+    | { allowed: false; code: string; params?: Record<string, string | number> };
+
+/** What `/api/plugins/catalogs` and its writes answer. */
+export interface CatalogsList {
+    catalogs: CatalogStateRow[];
+    /** Missing from a server before it said so: treated as allowed, so its own errors show. */
+    adding?: CatalogAdding;
 }
 
 /** The permissions Socio knows, by scope; a scope it doesn't know shows as itself. */

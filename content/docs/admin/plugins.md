@@ -7,6 +7,14 @@ description: 'Install features on this instance and choose who can use them.'
 
 Whoever operates the server decides what this instance offers: an extension that ships with Socio is offered only when they list it. If **Extensions** offers nothing, or not the extension you want, ask them. When they stop offering an extension that is already installed, it stays installed and keeps working, and its card under **Installed** says "no longer in the catalog". You can still disable or uninstall it there; uninstalling keeps its data, but it can't be installed again until it is offered again.
 
+## Catalogs
+
+The **Catalogs** tab lists where this instance's extensions come from, in order. When two catalogs list the same extension, the one higher in the list is offered. Catalogs marked **Set by the operator** come from the server's settings: you can't remove or move them.
+
+Each catalog shows whether it is working, how many extensions it lists and when it was last fetched. A catalog that can't be fetched keeps offering its **last good copy**, and says since when; one with no good copy offers nothing and says why. When some of its entries need attention, open that line to see the extensions that were skipped or that an earlier catalog already offers. **Refresh all** fetches every catalog again now; they are also fetched every 15 minutes.
+
+To add a catalog, paste its address. If it needs a token, check **Needs a token** and paste it: it is saved in **Settings → Secrets** under the name shown and never shown again. You can add catalogs only from the addresses whoever operates the server allows; if they allow none, the tab says so. Removing a catalog stops offering its extensions; ones already installed stay installed. Use the arrows to change the order of the catalogs you added. When more than one catalog offers extensions, each card in **Discover** shows where it comes from.
+
 ## Two kinds of extension
 
 - **Runs inside Socio.** Code that ships with Socio. Installing it is the whole setup: there is nothing to deploy, and it has no replicas to scale.
