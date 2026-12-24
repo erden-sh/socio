@@ -25,6 +25,13 @@ export const pluginUpdatePolicies = sqliteTable('plugin_update_policies', {
     setAt: ms().notNull(),
 });
 
+/** socio-173: Install updates automatically, turned off by a second automatic rollback within 7 days (a row is stopped). */
+export const pluginAutoUpdateStops = sqliteTable('plugin_auto_update_stops', {
+    pluginId: str().primaryKey(),
+    stoppedAt: ms().notNull(),
+    reason: str().notNull(),
+});
+
 export const pluginCodes = sqliteTable('plugin_codes', {
     hash: str().primaryKey(),
     pluginId: str().notNull(),

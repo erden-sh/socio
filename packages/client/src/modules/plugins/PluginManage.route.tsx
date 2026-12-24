@@ -33,11 +33,12 @@ export async function loader({ context }: LoaderFunctionArgs) {
 
 /**
  * A navigation in the browser: the route's words, and at the same time
- * those of its dialogs (Update, Uninstall: plugins.dialogs), which load on
- * demand, so a click doesn't wait for them.
+ * those of its dialogs (Update, Uninstall: plugins.dialogs) and of its
+ * Versions section (plugins.versions, socio-173), which load on demand, so
+ * a click doesn't wait for them.
  */
 export function clientLoader({ serverLoader }: ClientLoaderFunctionArgs) {
-    void preloadNamespaces(['plugins.dialogs']);
+    void preloadNamespaces(['plugins.dialogs', 'plugins.versions']);
     return serverLoader<typeof loader>();
 }
 export const shouldRevalidate = revalidateOn({ search: false });

@@ -34,7 +34,7 @@ import {
     statefulVolumes,
     type PluginServiceSpec,
 } from '@socio/shared/plugins/plugin-service';
-import { parsePluginTableViews } from '@socio/shared/plugins/plugin-views';
+import { parsePluginTableViews, PLUGIN_VIEW_KEY } from '@socio/shared/plugins/plugin-views';
 import {
     PLUGIN_AUDIENCES,
     PLUGIN_DATASET_MAX_TABLES,
@@ -966,9 +966,12 @@ export function parseManifestPages(value: unknown, row: Record<string, unknown>,
             throw new Error(`${at} view must be { "dataset", "table", "view" }.`);
         }
         rejectUnknown(view, ['dataset', 'table', 'view', 'empty'], `${at} view`);
+        // Each name by the rule its own declaration follows: a dataset need's
+        // name, a table's identifier (which may start with _) and a view's key.
+        const rules = { dataset: PLUGIN_DATASET_NAME, table: DATASET_IDENTIFIER, view: PLUGIN_VIEW_KEY } as const;
         for (const key of ['dataset', 'table', 'view'] as const) {
             const name = view[key];
-            if (typeof name !== 'string' || !PLUGIN_DATASET_NAME.test(name)) {
+            if (typeof name !== 'string' || !rules[key].test(name)) {
                 throw new Error(`${at} view.${key} must name the plugin's own declared ${key}.`);
             }
         }

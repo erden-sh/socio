@@ -1,7 +1,11 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
-import type { PluginUpdateAddition, PluginUpdateReview } from '@socio/shared/plugins/plugin-update';
+import type {
+    PluginRollbackReview,
+    PluginUpdateAddition,
+    PluginUpdateReview,
+} from '@socio/shared/plugins/plugin-update';
 
 import { onDemand } from '../../i18n/on-demand';
 
@@ -100,6 +104,132 @@ function UpdateReview({
 
 /** The update review (`UpdateReview`), once its words are in. */
 export const UpdateReviewDialog = onDemand(['plugins.dialogs', 'plugins'], UpdateReview);
+
+/** A titled list in a review, when it has items. */
+function ReviewList({
+    title,
+    intro,
+    slot,
+    items,
+}: {
+    title: string;
+    intro?: string;
+    slot: string;
+    items: ReactNode[];
+}) {
+    if (!items.length) {
+        return null;
+    }
+    return (
+        <div className="grid gap-1.5">
+            <p className="font-medium">{title}</p>
+            {intro && <p className="text-muted-foreground">{intro}</p>}
+            <ul className="grid list-disc gap-1 pl-5" data-slot={slot}>
+                {items}
+            </ul>
+        </div>
+    );
+}
+
+/**
+ * Review a rollback before **Roll back** adopts the earlier version
+ * (socio-173), the same way as an update: what the earlier version adds
+ * and lacks, the settings it deletes or may not accept, those the update
+ * deleted for good, and the warning about the plugin's own storage.
+ * Confirming acknowledges exactly this review.
+ */
+function RollbackReview({
+    name,
+    review,
+    onClose,
+    onConfirm,
+}: {
+    name: string;
+    review: PluginRollbackReview;
+    onClose: () => void;
+    onConfirm: (review: PluginRollbackReview) => Promise<void>;
+}) {
+    const { t } = useTranslation(['plugins.dialogs']);
+    const additionLabel = useAdditionLabel();
+    const [busy, setBusy] = useState(false);
+    const confirm = async () => {
+        if (busy) {
+            return;
+        }
+        setBusy(true);
+        try {
+            await onConfirm(review);
+        } finally {
+            setBusy(false);
+        }
+    };
+    const settings = (keys: string[]) =>
+        keys.map((key) => (
+            <li key={key}>
+                <code>{key}</code>
+            </li>
+        ));
+    const additions = (list: PluginUpdateAddition[]) =>
+        list.map((addition) => (
+            <li key={addition.key} data-key={addition.key}>
+                {additionLabel(addition)}
+            </li>
+        ));
+    return (
+        <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
+            <DialogContent data-slot="plugin-rollback-review">
+                <DialogHeader>
+                    <DialogTitle>{t('plugins.dialogs:rollback.title', { name, version: review.version })}</DialogTitle>
+                    <DialogDescription>{t('plugins.dialogs:rollback.intro', { name })}</DialogDescription>
+                </DialogHeader>
+                <ReviewList
+                    title={t('plugins.dialogs:rollback.additions')}
+                    slot="plugin-rollback-additions"
+                    items={additions(review.additions)}
+                />
+                <ReviewList
+                    title={t('plugins.dialogs:rollback.removals')}
+                    slot="plugin-rollback-removals"
+                    items={additions(review.removals)}
+                />
+                <ReviewList
+                    title={t('plugins.dialogs:rollback.removed')}
+                    intro={t('plugins.dialogs:rollback.removed-intro')}
+                    slot="plugin-rollback-removed-settings"
+                    items={settings(review.removedSettings)}
+                />
+                <ReviewList
+                    title={t('plugins.dialogs:rollback.invalid')}
+                    intro={t('plugins.dialogs:rollback.invalid-intro')}
+                    slot="plugin-rollback-invalid-settings"
+                    items={settings(review.invalidSettings)}
+                />
+                <ReviewList
+                    title={t('plugins.dialogs:rollback.lost')}
+                    intro={t('plugins.dialogs:rollback.lost-intro')}
+                    slot="plugin-rollback-lost-settings"
+                    items={settings(review.lostSettings)}
+                />
+                {review.privateData && (
+                    <p className="text-destructive" data-slot="plugin-rollback-private-data">
+                        {t('plugins.dialogs:rollback.private-data')}
+                    </p>
+                )}
+                <DialogFooter>
+                    <Button variant="ghost" disabled={busy} onClick={onClose}>
+                        {t('plugins.dialogs:rollback.cancel')}
+                    </Button>
+                    <Button disabled={busy} onClick={() => void confirm()} data-part="plugin-rollback-confirm">
+                        {busy ? t('plugins.dialogs:rollback.busy') : t('plugins.dialogs:rollback.confirm')}
+                    </Button>
+                </DialogFooter>
+            </DialogContent>
+        </Dialog>
+    );
+}
+
+/** The rollback review (`RollbackReview`), once its words are in. */
+export const RollbackReviewDialog = onDemand(['plugins.dialogs', 'plugins'], RollbackReview);
 
 /**
  * One addition in plain words, in the reader's language (the server's
