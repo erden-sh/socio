@@ -1,6 +1,7 @@
 import { KeyboardAwareLegendList } from '@legendapp/list/keyboard';
 import type { LegendListRef } from '@legendapp/list/react-native';
-import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp, NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, Platform, View } from 'react-native';
 import { KeyboardStickyView } from 'react-native-keyboard-controller';
@@ -99,7 +100,7 @@ export function freshest(
 }
 
 /** The transcript read as a resource state, for the failure banners (offline with the copy's time). */
-function transcriptState(view: TranscriptView): ResourceState<unknown> {
+export function transcriptState(view: TranscriptView): ResourceState<unknown> {
     return view.problem === null
         ? { kind: 'loading' }
         : {
@@ -112,6 +113,7 @@ function transcriptState(view: TranscriptView): ResourceState<unknown> {
 }
 
 function ConnectedSession({ connection, id }: { readonly connection: BrokerConnection; readonly id: string }) {
+    const navigation = useNavigation<NativeStackNavigationProp<FactoryStack>>();
     const { state, refresh } = useSessions(connection);
     const list = state.kind === 'loading' ? null : state.list;
     const listed = list?.sessions.find((candidate) => candidate.id === id) ?? null;
@@ -135,7 +137,7 @@ function ConnectedSession({ connection, id }: { readonly connection: BrokerConne
         await Promise.all([refresh(), reader.refresh()]);
     };
     const refreshControl = usePullToRefresh(refreshAll);
-    useSessionBar(session, row?.state ?? null);
+    useSessionBar(id, session, row?.state ?? null);
 
     const insets = useSafeAreaInsets();
     const barInset = useBarInset();
@@ -177,7 +179,10 @@ function ConnectedSession({ connection, id }: { readonly connection: BrokerConne
                 renderItem={({ item }) => (
                     // Each row keeps its gap below it: a separator would need a fixed height of its own.
                     <View className="pb-3">
-                        <TranscriptRowView row={item} />
+                        <TranscriptRowView
+                            row={item}
+                            onOpenTools={(key) => navigation.navigate('ToolDetails', { session: id, group: key })}
+                        />
                     </View>
                 )}
                 estimatedItemSize={72}
@@ -235,10 +240,12 @@ function ConnectedSession({ connection, id }: { readonly connection: BrokerConne
 }
 
 /**
- * The bar (board S2): the session's name, and its state and account under it. No ⋯: Stop and Move are
- * task actions, and the broker has none for an interactive session.
+ * The bar (board S2): the session's name, its state and account under it, the two together opening its
+ * info (S3), as a task's chat does. No ⋯: Stop and Move are task actions, and the broker has none for an
+ * interactive session.
  */
-function useSessionBar(session: FactorySession | null, state: string | null) {
+function useSessionBar(id: string, session: FactorySession | null, state: string | null) {
+    const navigation = useNavigation<NativeStackNavigationProp<FactoryStack>>();
     const title = session?.name ?? 'Session';
     const subtitle = state === null ? null : liveSubtitle(state, session?.account ?? null);
     useNativeBar({
@@ -252,7 +259,7 @@ function useSessionBar(session: FactorySession | null, state: string | null) {
                     testID="live-session-title"
                     label={subtitle === null ? title : `${title}, ${subtitle}`}
                     hint="Shows this session's details"
-                    onPress={null}
+                    onPress={session === null ? null : () => navigation.navigate('SessionInfo', { session: id })}
                 >
                     <Text weight="semibold" numberOfLines={1}>
                         {title}

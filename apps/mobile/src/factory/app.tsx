@@ -24,11 +24,12 @@ import { LiveSessionScreen } from './live-session-screen';
 import { NewSessionSheet } from './new-session-sheet';
 import { SessionInfoSheet } from './session-info-sheet';
 import { FactoryGate } from './sign-in';
+import { factoryWayOut, hasFactoryTabs } from './tabs';
 
 import '../../global.css';
 
-import { factoryWayOut, hasFactoryTabs } from './tabs';
 import { FactoryTabs } from './tabs-navigator';
+import { ToolDetailsSheet } from './tool-details-sheet';
 
 // The Factory app's root (variant.ts `factory`; a Socio-family app for agent sessions,
 // memos/FACTORY-MOBILE-APP.md). It is compiled into the factory build alone: src/entry.ts
@@ -68,6 +69,11 @@ const Stack = createNativeStackNavigator({
         // in the root stack or the Inbox tab's), so it is the root's: it covers the tabs either way.
         SessionInfo: {
             screen: SessionInfoSheet,
+            options: onPlatform(sheet({ detent: 0.6 }), Platform.OS, hasLiquidGlass()),
+        },
+        // Board S5: a session's tool calls open at the medium height and drag to large, over the session.
+        ToolDetails: {
+            screen: ToolDetailsSheet,
             options: onPlatform(sheet({ detent: 0.6 }), Platform.OS, hasLiquidGlass()),
         },
     },

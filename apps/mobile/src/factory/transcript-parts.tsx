@@ -8,10 +8,16 @@ import { CUT_MESSAGE, diffCounts, groupLabel, groupLine, type ToolGroup, type Tr
 
 // An interactive session's transcript rows (board S2): the person's messages as bubbles on the right,
 // the model's as text at full width, notes as a quiet line, and each run of tool calls as a card with
-// its icon, what it did and what it acted on. A run with a failed call has its icon and its count in
-// the destructive tone.
+// its icon, what it did, what it acted on and a chevron, which opens its details (S5). A run with a
+// failed call has its icon and its count in the destructive tone.
 
-export function TranscriptRowView({ row }: { readonly row: TranscriptRow }) {
+export function TranscriptRowView({
+    row,
+    onOpenTools,
+}: {
+    readonly row: TranscriptRow;
+    readonly onOpenTools: (key: string) => void;
+}) {
     switch (row.kind) {
         case 'message':
             return row.who === 'user' ? (
@@ -42,11 +48,11 @@ export function TranscriptRowView({ row }: { readonly row: TranscriptRow }) {
                 </Text>
             );
         case 'tools':
-            return <ToolRow group={row.group} />;
+            return <ToolRow group={row.group} onPress={() => onOpenTools(row.key)} />;
     }
 }
 
-function ToolRow({ group }: { readonly group: ToolGroup }) {
+function ToolRow({ group, onPress }: { readonly group: ToolGroup; readonly onPress: () => void }) {
     const failed = group.failed > 0;
     const counts = diffCounts(group.added, group.removed);
     const line = groupLine(group);
@@ -54,7 +60,7 @@ function ToolRow({ group }: { readonly group: ToolGroup }) {
     const removedColor = useToneColor('rose');
     return (
         <TapRow
-            onPress={null}
+            onPress={onPress}
             label={groupLabel(group)}
             hint="Shows what these tools did"
             testID={`transcript-tools:${group.key}`}
@@ -85,6 +91,7 @@ function ToolRow({ group }: { readonly group: ToolGroup }) {
                         </Text>
                     )}
                 </View>
+                <AppSymbol name="chevron-right" size={16} color="muted-foreground" />
             </View>
         </TapRow>
     );

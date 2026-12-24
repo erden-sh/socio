@@ -2,7 +2,7 @@ import { createElement as h, type ReactNode } from 'react';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { sessionInfo } from '../../src/factory/session-info-view';
+import { liveSessionInfo, sessionInfo } from '../../src/factory/session-info-view';
 import type { AccountsList } from '../../src/net/factory/accounts';
 import type { WaitingList } from '../../src/net/factory/waiting';
 import type { WorkTask } from '../../src/net/factory/work';
@@ -126,6 +126,43 @@ describe('sessionInfo', () => {
 // The sheet itself, with Socio's components stood in for by plain elements.
 
 const cancel = { result: Promise.resolve() as Promise<void>, calls: 0 };
+describe("an interactive session's info", () => {
+    const session = {
+        id: 's-1',
+        name: 'factory-app',
+        label: 'Ada · Web',
+        account: 'Claude main',
+        state: 'needs-you' as const,
+        since: NOW - 6 * 60_000,
+        text: 'Merge now?',
+        more: false,
+        reply: true,
+    };
+
+    it('says its state, account, profile and whether the phone can reply, with no Stop', () => {
+        const info = liveSessionInfo(session, ACCOUNTS, NOW);
+        expect(info.title).toBe('factory-app');
+        expect(info.subtitle).toBe('Waiting on you · 6 min ago');
+        expect(info.rows).toEqual([
+            { label: 'State', value: 'Waiting on you' },
+            { label: 'Account', value: 'Claude main' },
+            { label: 'Profile', value: 'Ada · Web' },
+            { label: 'Replies from this phone', value: 'Yes' },
+        ]);
+        expect(info.usageTitle).toBe('Usage of Claude main');
+        expect(info.usage).toHaveLength(2);
+        expect(info.canStop).toBe(false);
+    });
+
+    it('has no usage for an account the list lacks, and says when the account is not known', () => {
+        const info = liveSessionInfo({ ...session, account: null, since: null, reply: false }, ACCOUNTS, NOW);
+        expect(info.subtitle).toBe('Waiting on you');
+        expect(info.rows[1]).toEqual({ label: 'Account', value: 'Not known' });
+        expect(info.rows[3]).toEqual({ label: 'Replies from this phone', value: 'No' });
+        expect(info.usageTitle).toBe(null);
+    });
+});
+
 vi.mock('../../src/net/factory/work', () => ({
     cancelTask: () => {
         cancel.calls += 1;
@@ -141,6 +178,10 @@ vi.mock('../../src/factory/use-work', () => ({
 }));
 vi.mock('../../src/factory/use-waiting', () => ({
     useWaiting: () => ({ state: { kind: 'loading' }, refresh: vi.fn() }),
+}));
+const live: { state: unknown } = { state: { kind: 'loading' } };
+vi.mock('../../src/factory/use-sessions', () => ({
+    useSessions: () => ({ state: live.state, refresh: vi.fn() }),
 }));
 vi.mock('../../src/factory/use-accounts', () => ({
     useAccounts: () => ({ state: { kind: 'ready', list: ACCOUNTS }, refresh: vi.fn() }),
@@ -243,5 +284,47 @@ describe('The info sheet', () => {
         expect(
             gone.root.findAll((node) => (node.type as unknown) === 'text').map((node) => node.props.children),
         ).toContain("This task isn't in the factory's list anymore.");
+    });
+});
+
+describe("An interactive session's info sheet", () => {
+    const session = {
+        id: 's-1',
+        name: 'factory-app',
+        label: 'Ada · Web',
+        account: 'Claude main',
+        state: 'needs-you' as const,
+        since: NOW - 6 * 60_000,
+        text: '',
+        more: false,
+        reply: true,
+    };
+    const open = (): ReactTestRenderer => {
+        let tree!: ReactTestRenderer;
+        act(() => {
+            tree = create(h(SessionInfoSheet, { route: { params: { session: 's-1' } } } as never));
+        });
+        return tree;
+    };
+
+    it('shows the rows it read, and no banner while its reads went through', () => {
+        live.state = { kind: 'ready', list: { sessions: [session], now: NOW } };
+        const tree = open();
+        expect(tree.root.find((node) => (node.type as unknown) === 'sheet-head').props.title).toBe('factory-app');
+        expect(banners(tree)).toEqual([]);
+    });
+
+    it('keeps the rows it read and says the refresh failed, with when it last read them', () => {
+        live.state = {
+            kind: 'failed',
+            message: 'The factory could not be reached.',
+            unreachable: true,
+            list: { sessions: [session], now: NOW },
+            readAt: NOW - 60_000,
+        };
+        const tree = open();
+        expect(tree.root.find((node) => (node.type as unknown) === 'sheet-head').props.title).toBe('factory-app');
+        expect(banners(tree)).toHaveLength(1);
+        expect(banners(tree)[0]).toMatch(/offline|reach/i);
     });
 });

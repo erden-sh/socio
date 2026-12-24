@@ -1,10 +1,11 @@
 import type { MenuAction } from '../chat/long-press';
 import type { AccountsList } from '../net/factory/accounts';
+import type { FactorySession } from '../net/factory/sessions';
 import type { WaitingList } from '../net/factory/waiting';
 import type { WorkTask } from '../net/factory/work';
 
 import { windowLine } from './accounts-view';
-import { taskStateWord } from './sessions-view';
+import { sessionRows, taskStateWord } from './sessions-view';
 import { ago } from './waiting-view';
 
 // What a task's info sheet says (board S3), without React Native, so Node tests hold it. It shows only
@@ -73,3 +74,37 @@ export function sessionInfo(
 export const SESSION_GONE = "This task isn't in the factory's list anymore.";
 export const STOP_SESSION_QUESTION = 'Stop this session?';
 export const STOP_SESSION: MenuAction = { name: 'stop', label: 'Stop', destructive: true };
+
+/**
+ * An interactive session's info (S3, from its screen's title): what `/api/sessions` says of it, its
+ * state, account and profile, whether the phone can reply, and its account's windows. The broker can't
+ * stop or move an interactive session, so there is no Stop.
+ */
+export function liveSessionInfo(session: FactorySession, accounts: AccountsList | null, now: number): SessionInfo {
+    const state = sessionRows(null, [session], null)[0]?.state ?? 'Unknown';
+    const rows: InfoRow[] = [
+        { label: 'State', value: state },
+        { label: 'Account', value: session.account ?? 'Not known' },
+        { label: 'Profile', value: session.label },
+        { label: 'Replies from this phone', value: session.reply ? 'Yes' : 'No' },
+    ];
+    const account =
+        session.account === null ? undefined : accounts?.accounts.find((a) => a.account === session.account);
+    const usage =
+        account === undefined || accounts === null
+            ? []
+            : [
+                  windowLine('5-hour', account.pct5h, account.resets5h, accounts.now),
+                  windowLine('Weekly', account.pct7d, account.resets7d, accounts.now),
+              ];
+    return {
+        title: session.name,
+        subtitle: session.since === null ? state : `${state} · ${ago(session.since, now)}`,
+        rows,
+        usageTitle: usage.length === 0 ? null : `Usage of ${session.account ?? ''}`,
+        usage,
+        canStop: false,
+    };
+}
+
+export const LIVE_SESSION_GONE = 'This session has ended.';

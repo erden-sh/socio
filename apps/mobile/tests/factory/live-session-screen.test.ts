@@ -23,6 +23,9 @@ const makeBroker = (): BrokerConnection => ({
     fetch: (input, init) => {
         calls.push({ url: input, method: init?.method ?? 'GET', body: String(init?.body ?? '') });
         const own = answer.fn?.(new URL(input));
+        if (own instanceof Error) {
+            return Promise.reject(own);
+        }
         return own === undefined ? fixture.fetch(input, init) : Promise.resolve(Response.json(own));
     },
     changes: (listener) => {
@@ -98,7 +101,7 @@ vi.mock('@legendapp/list/keyboard', () => ({
 vi.mock('../../src/ui', () => ({
     AppSymbol: ({ name }: { name: string }) => h('icon', { name }),
     Banner: ({ children, tone }: { children: ReactNode; tone: string }) => h('banner', { tone }, children),
-    Text: ({ children }: { children: ReactNode }) => h('text', null, children),
+    Text: ({ children, tone }: { children: ReactNode; tone?: string }) => h('text', { tone }, children),
     Screen: ({ children }: { children: ReactNode }) => h('screen', null, children),
     keyboardScroll: () => ({}),
     usePullToRefresh: (refresh: () => Promise<void>) => {
@@ -139,6 +142,7 @@ vi.mock('../../src/factory/sheet-parts', () => ({
 }));
 
 const { LiveSessionScreen, freshest } = await import('../../src/factory/live-session-screen');
+const { ToolDetailsSheet } = await import('../../src/factory/tool-details-sheet');
 const { CHANGE_DELAY_MS } = await import('../../src/net/factory/resource');
 
 async function render(element: ReturnType<typeof h>): Promise<ReactTestRenderer> {
@@ -196,6 +200,16 @@ describe("an interactive session's screen", () => {
         expect(tree.root.findAll((node) => (node.type as unknown) === 'working')).toHaveLength(0);
     });
 
+    it('opens a tool row as its details, by the session and the row', async () => {
+        const tree = await render(h(LiveSessionScreen, { route: { params: { id: 's-1' } } } as never));
+        const edit = toolRows(tree)[2]!;
+        act(() => (edit.props.onPress as () => void)());
+        expect(navigate).toHaveBeenCalledWith('ToolDetails', {
+            session: 's-1',
+            group: (edit.props.testID as string).replace('transcript-tools:', ''),
+        });
+    });
+
     it('says a session that ended has ended, over the transcript and not in it, and keeps no reply box', async () => {
         sessionState.value = { kind: 'ready', list: { ...sessions, sessions: [] } };
         const tree = await render(h(LiveSessionScreen, { route: { params: { id: 's-1' } } } as never));
@@ -209,7 +223,7 @@ describe("an interactive session's screen", () => {
 });
 
 describe("the session's bar and working line", () => {
-    it('shows its name with its state and account', async () => {
+    it('shows its name with its state and account, and the title opens its info', async () => {
         sessionState.value = { kind: 'ready', list: sessions };
         await render(h(LiveSessionScreen, { route: { params: { id: 's-1' } } } as never));
         expect(bar.last?.title).toBe('factory-app');
@@ -217,7 +231,8 @@ describe("the session's bar and working line", () => {
         const title = await render(h(() => bar.last?.titleView?.element() ?? null));
         const tap = title.root.find((node) => (node.type as unknown) === 'title');
         expect(tap.props.label).toBe('factory-app, Waiting on you · Claude main');
-        expect(tap.props.onPress).toBe(null);
+        act(() => (tap.props.onPress as () => void)());
+        expect(navigate).toHaveBeenCalledWith('SessionInfo', { session: 's-1' });
     });
 
     it('says how long it has worked while the broker says it works', async () => {
@@ -227,6 +242,100 @@ describe("the session's bar and working line", () => {
         expect(line.props.text).toMatch(/^Working · \d+ (s|min|h)$/);
         // A working session takes no reply from the phone in the fixtures.
         expect(tree.root.findAll((node) => (node.type as unknown) === 'composer')).toHaveLength(0);
+    });
+});
+
+describe('a run of tool calls, in its sheet', () => {
+    beforeEach(() => {
+        fresh();
+        sessionState.value = { kind: 'ready', list: sessions };
+    });
+
+    it("shows each edit's diff with its counts, and a failed command's output in the failure's look", async () => {
+        const screen = await render(h(LiveSessionScreen, { route: { params: { id: 's-1' } } } as never));
+        const key = (row: number) => (toolRows(screen)[row]!.props.testID as string).replace('transcript-tools:', '');
+        const edits = await render(
+            h(ToolDetailsSheet, { route: { params: { session: 's-1', group: key(2) } } } as never),
+        );
+        expect(words(edits)).toContain('Edited 2 files');
+        expect(words(edits)).toMatch(/\+7 −1 · .+ ago/);
+        // Paths read from the folder the sheet's files share; the broker sends no session folder.
+        expect(words(edits)).toContain('app.config.ts');
+        expect(words(edits)).toContain('assets/README.md');
+        expect(words(edits)).not.toContain('/home/ada/code/web');
+        const button = (tree: ReactTestRenderer, testID: string) =>
+            tree.root.find((node) => (node.type as unknown) === 'button' && node.props.testID === testID);
+        act(() => (button(edits, 'tool-details-close').props.onPress as () => void)());
+        expect(goBack).toHaveBeenCalled();
+        act(() => (button(edits, 'tool-details-share').props.onPress as () => void)());
+        expect(share).toHaveBeenCalledWith({
+            message: expect.stringContaining(
+                'app.config.ts +3 −1\n    slug: "example",\n-   icon: "./assets/placeholder.png",',
+            ),
+        });
+        expect(words(edits)).toContain('+   icon: "./assets/icon.png",');
+        expect(words(edits)).toContain('-   icon: "./assets/placeholder.png",');
+
+        const gate = await render(
+            h(ToolDetailsSheet, { route: { params: { session: 's-1', group: key(3) } } } as never),
+        );
+        expect(words(gate)).toContain('Failed');
+        expect(words(gate)).toContain('$ pnpm gate');
+        expect(words(gate)).toContain('1 failed, 412 passed');
+        const labels = gate.root.findAll((node) => (node.type as unknown) === 'button').map((node) => node.props.label);
+        expect(labels).toContain('Copy');
+    });
+
+    it("draws a failed output in the failure's look, and a successful one plainly", async () => {
+        const screen = await render(h(LiveSessionScreen, { route: { params: { id: 's-1' } } } as never));
+        const key = (row: number) => (toolRows(screen)[row]!.props.testID as string).replace('transcript-tools:', '');
+        /** The output's text and the box around it. */
+        const output = (tree: ReactTestRenderer, text: string) => {
+            const node = tree.root.find(
+                (each) => (each.type as unknown) === 'text' && String(each.props.children).includes(text),
+            );
+            let box = node.parent;
+            while (box !== null && typeof box.props.className !== 'string') {
+                box = box.parent;
+            }
+            return { tone: node.props.tone as string, box: String(box?.props.className ?? '') };
+        };
+        const gate = await render(
+            h(ToolDetailsSheet, { route: { params: { session: 's-1', group: key(3) } } } as never),
+        );
+        const failed = output(gate, '1 failed, 412 passed');
+        expect(failed.tone).toBe('destructive');
+        expect(failed.box).toContain('border-destructive');
+        expect(failed.box).toContain('bg-tone-rose-tint');
+        const commands = await render(
+            h(ToolDetailsSheet, { route: { params: { session: 's-1', group: key(0) } } } as never),
+        );
+        const fine = output(commands, '$ pnpm icon:render');
+        expect(fine.tone).toBe('default');
+        expect(fine.box).not.toContain('destructive');
+    });
+
+    it('keeps what it read and says a later read failed', async () => {
+        const screen = await render(h(LiveSessionScreen, { route: { params: { id: 's-1' } } } as never));
+        const key = (toolRows(screen)[2]!.props.testID as string).replace('transcript-tools:', '');
+        const sheet = await render(h(ToolDetailsSheet, { route: { params: { session: 's-1', group: key } } } as never));
+        expect(sheet.root.findAll((node) => (node.type as unknown) === 'banner')).toHaveLength(0);
+        answer.fn = (url) =>
+            url.pathname === '/api/session/transcript' ? new TypeError('Network request failed') : undefined;
+        await act(async () => {
+            await pull.refresh?.();
+        });
+        const banners = sheet.root.findAll((node) => (node.type as unknown) === 'banner');
+        expect(banners).toHaveLength(1);
+        expect(String(banners[0]?.props.children)).toMatch(/offline|reach/i);
+        expect(words(sheet)).toContain('assets/README.md');
+    });
+
+    it('says when the run is no longer there', async () => {
+        const sheet = await render(
+            h(ToolDetailsSheet, { route: { params: { session: 's-1', group: 'gone' } } } as never),
+        );
+        expect(words(sheet)).toContain('no longer');
     });
 });
 
