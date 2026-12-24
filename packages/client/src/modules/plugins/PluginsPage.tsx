@@ -22,6 +22,7 @@ import { api } from '../../lib/api';
 import { useShell } from '../../shell/shell-context';
 import { WorkspacePage } from '../../views/WorkspacePage';
 
+import { JobBadges, usePluginJobTrouble, type JobTrouble } from './plugin-jobs';
 import {
     BackupBadge,
     managePath,
@@ -82,6 +83,8 @@ export function PluginsPage() {
         [],
     );
     usePluginStatusPoll(!!data?.installed.some(pluginSettling), poll);
+    // Jobs that keep failing or stopped reporting, badged on the Installed tab (socio-157).
+    const jobTrouble = usePluginJobTrouble(tab === 'installed' ? data?.installed : undefined);
     const act = async (path: string, method: string, body?: unknown) => {
         try {
             await api(path, method, body);
@@ -206,6 +209,7 @@ export function PluginsPage() {
                     )}
                     catalogIds={catalogIds}
                     skippedIds={skippedIds}
+                    jobTrouble={jobTrouble}
                 />
             ) : (
                 <Discover catalog={data.catalog} visible={visible} onOpen={openApp} />
@@ -486,11 +490,14 @@ function InstalledList({
     rows,
     catalogIds,
     skippedIds,
+    jobTrouble,
 }: {
     rows: InstalledRow[];
     catalogIds: Set<string>;
     /** Installed plugins whose catalog entry this Socio skipped: they keep running as installed. */
     skippedIds: Set<string>;
+    /** Each service plugin's jobs that keep failing or stopped reporting (socio-157). */
+    jobTrouble: ReadonlyMap<string, JobTrouble>;
 }) {
     const { t } = useTranslation(['plugins', 'plugins.catalog']);
     const words = usePluginWords();
@@ -523,6 +530,7 @@ function InstalledList({
                                 </Badge>
                             )}
                             <BackupBadge backup={plugin.backup} />
+                            <JobBadges trouble={jobTrouble.get(plugin.id)} />
                         </Link>
                         <p className="line-clamp-2 text-sm text-muted-foreground">{plugin.description}</p>
                         <p className="text-xs text-muted-foreground">

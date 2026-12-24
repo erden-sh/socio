@@ -25,6 +25,8 @@
     "backup-badge.not_backed_up": "Badge: the extension keeps data on its own storage that the workspace's backups don't include.",
     "backup-badge.failing": "Badge: the extension's last backup failed.",
     "backup-badge.stale": "Badge: the extension's last good backup is old.",
+    "job-badge.failing": "Badge: some of the work the extension runs on a schedule (a job, such as a sync) keeps failing. {{count}} is how many jobs. Short.",
+    "job-badge.stale": "Badge: some of the extension's jobs stopped reporting, so they may have stopped running. {{count}} is how many jobs. Short.",
     "storage-warning.not-backed-up": "Badge in the catalog before install: the extension's storage won't be backed up.",
     "storage-warning.private": "Badge in the catalog before install: the extension keeps data on its own storage, which the workspace can't read.",
     "storage-warning.message": "The catalog's own explanation beside that badge, as a sentence. {{message}} comes from the catalog, in English.",

@@ -89,6 +89,25 @@
             "uninstall": "Before uninstall"
         }
     },
+    "jobs": {
+        "title": "Jobs",
+        "intro": "What this extension runs on a schedule, such as a sync, as it reported its last runs. Admins are told when a job keeps failing or stops reporting.",
+        "empty": "No jobs reported yet. A job shows here once the extension reports a run of it.",
+        "load-failed": "The jobs couldn’t be loaded. Open this page again to retry.",
+        "state": {
+            "ok": "Working",
+            "pending": "Failed, retrying",
+            "failing": "Failing",
+            "stale": "Not running"
+        },
+        "last-success": "Last success {{when}}",
+        "never-succeeded": "No success yet",
+        "last-report": "Last report {{when}}",
+        "streak_one": "{{count}} failure in a row",
+        "streak_other": "{{count}} failures in a row",
+        "failing-since": "Failing since {{when}}",
+        "no-reason": "No reason given."
+    },
     "danger": {
         "title": "Danger zone",
         "intro": "Uninstalling can’t be undone from here. Installing it again starts with default settings.",
