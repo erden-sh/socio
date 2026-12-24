@@ -93,7 +93,11 @@ export interface PluginsCliDeps {
     admin(email: string): { userId: string } | { refused: string };
     /** Queues a workspace audit line (the composition marks it `with cli`). */
     audit(entry: ReturnType<typeof identityRotationAudit>): void;
-    /** Writes the queued audit lines, before the command reports what it did. */
+    /**
+     * Writes every queued audit line (the rotation's, and what the attempt
+     * read, such as the registry login's Socio Secret). A failure throws and
+     * keeps them queued for the next flush.
+     */
     flushAudit(): Promise<void>;
     print(line: string): void;
     fail(line: string): void;
@@ -157,26 +161,60 @@ export async function runPluginsCommand(command: RotateIdentityCommand, deps: Pl
     if (!rotate) {
         throw new Error('The plugin service can’t rotate identities here.');
     }
+    /** Writes the queued audit lines; why not, when it can't. */
+    const flushed = async () => {
+        try {
+            await deps.flushAudit();
+            return undefined;
+        } catch (error) {
+            return reasonOf(error);
+        }
+    };
     let failed = 0;
+    let unaudited = 0;
     for (const id of targets) {
         const from = deps.plugins.identityIssue(id)?.version;
+        let rotated;
         try {
-            const rotated = await rotate.call(deps.plugins, id);
-            deps.audit(identityRotationAudit(admin.userId, id, from, rotated.version));
-            // Written before it is reported, a rotation at a time.
-            await deps.flushAudit();
-            deps.print(`${id}: rotated (identity version ${version(from)} → ${version(rotated.version)}).`);
+            rotated = await rotate.call(deps.plugins, id);
         } catch (error) {
             failed += 1;
             deps.fail(`${id}: not rotated: ${reasonOf(error)}`);
+            // What the attempt read is audited all the same.
+            const reason = await flushed();
+            if (reason) {
+                deps.fail(`The audit lines are not written yet: ${reason}`);
+            }
+            continue;
+        }
+        deps.audit(identityRotationAudit(admin.userId, id, from, rotated.version));
+        // Written before it is reported, a rotation at a time.
+        const reason = await flushed();
+        deps.print(`${id}: rotated (identity version ${version(from)} → ${version(rotated.version)}).`);
+        if (reason) {
+            // The identity changed all the same: the line stays queued for the next flush.
+            unaudited += 1;
+            deps.fail(`${id}: rotated, but its audit line is not written yet: ${reason}`);
         }
     }
+    // Lines a failed flush kept: one more try before the command ends.
+    const lost = unaudited ? await flushed() : undefined;
+    if (unaudited) {
+        deps.fail(
+            lost
+                ? `The audit lines of ${unaudited} rotation(s) could not be written: ${lost}`
+                : 'The audit lines held back are written now.',
+        );
+    }
+    const rotatedCount = targets.length - failed;
     if (targets.length > 1) {
         deps.print(
-            `${targets.length - failed} of ${targets.length} rotated${failed ? `; ${failed} failed` : ''}. Audited as ${command.as}, with cli.`,
+            `${rotatedCount} of ${targets.length} rotated${failed ? `; ${failed} failed` : ''}.${
+                rotatedCount && !lost ? ` Audited as ${command.as}, with cli.` : ''
+            }`,
         );
-    } else if (!failed) {
+    } else if (rotatedCount && !lost) {
         deps.print(`Audited as ${command.as}, with cli.`);
     }
-    return failed ? 1 : 0;
+    return failed || lost ? 1 : 0;
 }

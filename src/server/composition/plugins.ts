@@ -58,7 +58,7 @@ export function pluginsPlatformFromEnv(
         // Workspace plugins (docs/PLUGINS.md). Empty unless PLUGIN_CATALOGS is set.
         // They run as services of the same apps runtime as promoted mini apps.
         plugins: {
-            catalogs: catalogsFromEnv(env),
+            catalogs: catalogsFromEnv(env, warn),
             // socio-7: where admins may add catalogs from, and whether this host may offer any.
             catalogSources: catalogSourcesFromEnv(env),
             catalogHostRefusal: catalogHostRefusal(env),

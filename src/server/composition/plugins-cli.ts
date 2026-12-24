@@ -23,6 +23,7 @@
 import { DatabaseSync } from 'node:sqlite';
 
 import { openDatabase } from '@socio/data/open';
+import { redactAppLog } from '@socio/foundation/apps/log-redact';
 import { dataKeysFromEnv } from '@socio/foundation/keys/data-keys';
 import type { DataKeyring } from '@socio/foundation/keys/secret-box';
 
@@ -105,6 +106,9 @@ export async function pluginsCli(
         return 1;
     }
     const provider = auth.provider;
+    // The plugin service's own notes (a provision again, a registry login it
+    // can't use) go to stderr: stdout has the statuses only.
+    const serviceLog = (line: string) => io.fail(redactAppLog(line));
     const config = {
         ...platform,
         plugins: { ...platform.plugins, ...(options.runtime ? { runtime: options.runtime } : {}) },
@@ -137,6 +141,7 @@ export async function pluginsCli(
                         workspaceTimeZone: () => 'UTC',
                         personTimeZone: async () => undefined,
                         sync: () => {},
+                        log: serviceLog,
                     },
                 );
                 return await runPluginsCommand(command, {
@@ -174,16 +179,22 @@ export async function pluginsCli(
                 audit,
                 users: () => workspace.users(),
             });
-            const plugins = pluginService(
-                connection,
-                pluginsConfigOf(config),
-                pluginsHost(store, workspace, config, secrets),
-            );
+            const plugins = pluginService(connection, pluginsConfigOf(config), {
+                ...pluginsHost(store, workspace, config, secrets),
+                log: serviceLog,
+            });
             return await runPluginsCommand(command, {
                 plugins,
                 admin: cliAdmin(provider),
                 audit,
-                flushAudit: () => workspace.auditNow(pending.splice(0)),
+                // Kept queued until they are written: a failed write is tried again.
+                flushAudit: async () => {
+                    const lines = pending.slice();
+                    if (lines.length) {
+                        await workspace.auditNow(lines);
+                        pending.splice(0, lines.length);
+                    }
+                },
                 print: io.print,
                 fail: io.fail,
             });

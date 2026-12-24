@@ -442,7 +442,7 @@ node dist/server/server/plugins/plugins-cli.js rotate-identity --as admin@exampl
 ```
 
 - `--all` rotates every installed, enabled service plugin, one at a time. A plugin whose rotation fails is reported and keeps the identity it runs with; the others still rotate. `--plugin` rotates one, and refuses a plugin that isn't installed, enabled and a service, as the page does.
-- It prints one status line per plugin, with its identity version before and after (`reports-review: rotated (identity version 3 → 4).`), never a token, proof or key.
+- It prints one status line per plugin on stdout, with its identity version before and after (`reports-review: rotated (identity version 3 → 4).`), never a token, proof or key. Refusals, failures and the plugin service's own log lines (`Plugins: rotated reports-review's identity (version 4).`) go to stderr. If a rotation's audit line can't be written, the status still says the plugin rotated, stderr says the line is missing, and the exit code is 1.
 - It needs the apps runtime's settings as the server has them (`APPS_RUNTIME_URL`, `APPS_RUNTIME_TOKEN`, `APPS_HOST` and `APP_ORIGIN`) and `SESSION_SECRET` (and `DATA_ENCRYPTION_KEY`, if the server has one) to read the registry login from Socio Secrets. Without the apps runtime's settings it refuses before it changes anything.
 - `--dry-run` checks the admin and lists the plugins it would rotate, with their current identity versions, without writing anything, not even a migration or its backup.
 - `--as` needs Better Auth (`AUTH_PROVIDER=betterauth`) and an active admin's account email.

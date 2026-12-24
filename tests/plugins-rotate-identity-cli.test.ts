@@ -1,15 +1,19 @@
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 
 import { authCli } from '../src/server/auth/cli.js';
 import { pluginsCli } from '../src/server/composition/plugins-cli.js';
+import { secretsCliHost } from '../src/server/composition/secrets-cli.js';
 import { parsePluginsCommand } from '../src/server/plugins/cli.js';
 import type { PluginRuntime } from '../src/server/plugins/contract.js';
+import { workspaceSecrets } from '../src/server/workspace-secrets/layer.js';
 
 // socio-185: a plugin's identity rotated from the server's shell, as a named
 // workspace admin, through the same service call and audit line as the
@@ -72,9 +76,18 @@ async function world() {
     const provisions: Array<{ id: string; version?: number }> = [];
     const delivered: string[] = [];
     const failing = new Set<string>();
+    const logins: string[] = [];
     const runtime: PluginRuntime = {
-        provisionService: async (id: string, _spec: unknown, identity?: { token: string; version: number }) => {
+        provisionService: async (
+            id: string,
+            _spec: unknown,
+            identity?: { token: string; version: number },
+            registry?: { password: string },
+        ) => {
             provisions.push({ id, ...(identity ? { version: identity.version } : {}) });
+            if (registry) {
+                logins.push(registry.password);
+            }
             if (identity) {
                 delivered.push(identity.token);
             }
@@ -88,6 +101,8 @@ async function world() {
         // No service status: the settle after a provision has nothing to compare.
         serviceStatus: async () => undefined,
     } as unknown as PluginRuntime;
+    const consoles = (['log', 'info', 'warn', 'error', 'debug'] as const).map((method) => vi.spyOn(console, method));
+    cleanup.push(() => vi.restoreAllMocks());
     const run = async (argv: string[], over: Record<string, string> = {}) => {
         const out: string[] = [];
         const err: string[] = [];
@@ -97,6 +112,10 @@ async function world() {
             { print: (line) => out.push(line), fail: (line) => err.push(line) },
             { runtime },
         );
+        // Everything it says goes through print (stdout) and fail (stderr): nothing to the console.
+        for (const spy of consoles) {
+            expect(spy).not.toHaveBeenCalled();
+        }
         return { code, out: out.join('\n'), err: err.join('\n') };
     };
     const rotate = (target: string[], as = 'ada@example.com', extra: string[] = []) =>
@@ -132,7 +151,54 @@ async function world() {
             expect(text).not.toMatch(/cbpi_|proof|CB_ACTOR_KEY|CB_PLUGIN_PROOF/i);
         }
     };
-    return { env, dir, run, rotate, audit, versions, userId, provisions, delivered, failing, secretFree };
+    /** A change to the database as another process would make it. */
+    const write = (sql: string) => {
+        const writer = new DatabaseSync(env.DATABASE_PATH);
+        try {
+            writer.exec(sql);
+        } finally {
+            writer.close();
+        }
+    };
+    /** An admin's PLUGIN_REGISTRY_AUTH workspace secret, as Settings → Secrets saves it. */
+    const saveRegistryLogin = async (password: string) => {
+        const writer = new DatabaseSync(env.DATABASE_PATH);
+        try {
+            const secrets = workspaceSecrets(writer, { legacy: SECRET }, secretsCliHost(writer), {
+                audit: () => {},
+                users: () => [],
+            });
+            await secrets.create(userId('ada@example.com'), {
+                name: 'PLUGIN_REGISTRY_AUTH',
+                scope: 'workspace',
+                description: '',
+                value: JSON.stringify({ registry: 'registry.example.com', username: 'socio-pull', password }),
+            });
+        } finally {
+            writer.close();
+        }
+    };
+    const secretAudit = () =>
+        read<{ actor: string; action: string; detail: string }>(
+            "SELECT actor, action, detail FROM workspace_audit WHERE targetKind = 'workspace_secret' ORDER BY id",
+        );
+    return {
+        env,
+        dir,
+        run,
+        rotate,
+        audit,
+        secretAudit,
+        versions,
+        userId,
+        provisions,
+        delivered,
+        failing,
+        logins,
+        write,
+        saveRegistryLogin,
+        secretFree,
+    };
 }
 
 it('parses one target, --plugin or --all, with --as, and refuses anything else as usage', () => {
@@ -185,7 +251,8 @@ it('rotates one plugin with --plugin, as the page does, audited as the admin wit
     expect(first).toEqual({
         code: 0,
         out: 'sync: rotated (identity version none → 1).\nAudited as ada@example.com, with cli.',
-        err: '',
+        // The plugin service's own log line, as the server logs it: stderr.
+        err: "Plugins: rotated sync's identity (version 1).",
     });
     const second = await w.rotate(['--plugin', 'sync']);
     expect(second.code).toBe(0);
@@ -223,7 +290,9 @@ it('rotates every installed, enabled service plugin with --all; a failure on one
     w.failing.add('reports');
     const outcome = await w.rotate(['--all']);
     expect(outcome.code).toBe(1);
-    expect(outcome.err).toBe('reports: not rotated: The runtime refused.');
+    expect(outcome.err).toBe(
+        ['reports: not rotated: The runtime refused.', "Plugins: rotated sync's identity (version 1)."].join('\n'),
+    );
     expect(outcome.out).toBe(
         [
             'sync: rotated (identity version none → 1).',
@@ -251,7 +320,11 @@ it('rotates every installed, enabled service plugin with --all; a failure on one
             '2 of 2 rotated. Audited as ada@example.com, with cli.',
         ].join('\n'),
     );
-    expect(again.err).toBe('');
+    expect(again.err).toBe(
+        ["Plugins: rotated reports's identity (version 2).", "Plugins: rotated sync's identity (version 2)."].join(
+            '\n',
+        ),
+    );
     w.secretFree(again.out, again.err);
 });
 
@@ -306,6 +379,52 @@ it('refuses where it cannot reach the apps runtime, before it opens the database
     expect(readFileSync(w.env.DATABASE_PATH).equals(before)).toBe(true);
 });
 
+it('says a rotation happened when only its audit line failed, and writes the line once it can', async () => {
+    const w = await world();
+    w.write(
+        "CREATE TRIGGER no_audit BEFORE INSERT ON workspace_audit BEGIN SELECT RAISE(ABORT, 'audit storage unavailable'); END;",
+    );
+    const outcome = await w.rotate(['--plugin', 'sync']);
+    expect(outcome.code).toBe(1);
+    // The identity did change: the status says so, and stderr says the line is missing.
+    expect(outcome.out).toBe('sync: rotated (identity version none → 1).');
+    expect(outcome.err).toBe(
+        [
+            "Plugins: rotated sync's identity (version 1).",
+            'sync: rotated, but its audit line is not written yet: audit storage unavailable',
+            'The audit lines of 1 rotation(s) could not be written: audit storage unavailable',
+        ].join('\n'),
+    );
+    expect(w.versions('sync')).toEqual([1]);
+    expect(w.audit()).toEqual([]);
+    w.write('DROP TRIGGER no_audit;');
+    const next = await w.rotate(['--plugin', 'sync']);
+    expect(next.code).toBe(0);
+    expect(w.audit().map((line) => line.detail)).toEqual(['identity rotated: version 1 → 2; with cli']);
+    w.secretFree(outcome.out, outcome.err, next.out, next.err);
+});
+
+it('audits the registry login read when the provision it was for fails', async () => {
+    const w = await world();
+    const password = 'registry-pull-password-0123456789';
+    await w.saveRegistryLogin(password);
+    w.failing.add('sync');
+    const outcome = await w.rotate(['--plugin', 'sync']);
+    expect(outcome).toEqual({ code: 1, out: '', err: 'sync: not rotated: The runtime refused.' });
+    // The runtime was given the login, so its read is in the audit, by Socio, with cli.
+    expect(w.logins).toEqual([password]);
+    expect(w.secretAudit()).toEqual([
+        {
+            actor: 'system:plugins',
+            action: 'read',
+            detail: 'PLUGIN_REGISTRY_AUTH: version 1 read by system:plugins; with cli',
+        },
+    ]);
+    expect(w.audit()).toEqual([]);
+    w.secretFree(outcome.out, outcome.err);
+    expect(outcome.err).not.toContain(password);
+});
+
 it('runs as a process: exit codes 0, 1 and 2, statuses only', async () => {
     const w = await world();
     const proc = (argv: string[], over: Record<string, string> = {}) =>
@@ -333,9 +452,44 @@ it('runs as a process: exit codes 0, 1 and 2, statuses only', async () => {
     const unreachable = await proc(['rotate-identity', '--as', 'ada@example.com', '--plugin', 'sync']);
     expect(unreachable.code).toBe(1);
     expect(unreachable.output).toMatch(/^sync: not rotated: /m);
+    // A loopback apps runtime that takes the provision: the whole of stdout and stderr is statuses.
+    const tokens: string[] = [];
+    let bearer = '';
+    const server = createServer((request, response) => {
+        const chunks: Buffer[] = [];
+        request.on('data', (chunk: Buffer) => chunks.push(chunk));
+        request.on('end', () => {
+            bearer = request.headers.authorization ?? '';
+            response.setHeader('content-type', 'application/json');
+            if (request.method === 'PUT') {
+                const body = JSON.parse(Buffer.concat(chunks).toString()) as { identity?: { token: string } };
+                if (body.identity) {
+                    tokens.push(body.identity.token);
+                }
+                response.end(JSON.stringify({ id: 'sync', replicas: 1, image: 'x' }));
+                return;
+            }
+            response.statusCode = 404;
+            response.end(JSON.stringify({ error: 'No such service.' }));
+        });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    cleanup.push(() => new Promise((resolve) => server.close(resolve)));
+    const port = (server.address() as AddressInfo).port;
+    const live = await proc(['rotate-identity', '--as', 'ada@example.com', '--plugin', 'sync'], {
+        APPS_RUNTIME_URL: `http://127.0.0.1:${port}`,
+    });
+    expect(live).toEqual({
+        code: 0,
+        // Version 1 was the unreachable attempt's, abandoned.
+        output: "Plugins: rotated sync's identity (version 2).\nsync: rotated (identity version none → 2).\nAudited as ada@example.com, with cli.\n",
+    });
+    expect(bearer).toBe(`Bearer ${RUNTIME_TOKEN}`);
+    expect(tokens).toHaveLength(1);
+    expect(live.output).not.toContain(tokens[0]!);
     const usage = await proc(['rotate-identity', '--all']);
     expect(usage.code).toBe(2);
     expect(usage.output).toMatch(/^Use: /);
     w.secretFree(dry.output, refused.output, unreachable.output, usage.output);
-    expect(w.versions('sync')).toEqual([]);
+    expect(w.versions('sync')).toEqual([2]);
 }, 60_000);
