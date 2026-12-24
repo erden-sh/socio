@@ -218,12 +218,13 @@ export function CatalogsSection({ onChanged }: { onChanged: () => unknown }) {
     );
 }
 
-const STATE_VARIANT = {
-    ok: 'success',
-    stale: 'warning',
-    failed: 'destructive',
-    refused: 'secondary',
-    pending: 'outline',
+/** Each state's chip: the classic badge's variants, with a tone for OK and the last good copy. */
+const STATE_CHIP = {
+    ok: { variant: 'outline', className: 'border-emerald-600/50 text-emerald-700 dark:text-emerald-400' },
+    stale: { variant: 'outline', className: 'border-amber-500 text-amber-700 dark:text-amber-400' },
+    failed: { variant: 'destructive', className: '' },
+    refused: { variant: 'secondary', className: '' },
+    pending: { variant: 'outline', className: '' },
 } as const;
 
 /** One catalog's row: label, kind, pinned or not, state chip, entries, last fetch, reason, problems, actions. */
@@ -261,7 +262,11 @@ function CatalogItem({
                         {t(`plugins.catalog:catalogs.kind.${item.kind}`)}
                     </span>
                 )}
-                <Badge variant={STATE_VARIANT[item.state] ?? 'outline'} data-part="plugin-catalog-state">
+                <Badge
+                    variant={STATE_CHIP[item.state]?.variant ?? 'outline'}
+                    className={STATE_CHIP[item.state]?.className}
+                    data-part="plugin-catalog-state"
+                >
                     {t(`plugins.catalog:catalogs.state.${item.state}`)}
                 </Badge>
                 {item.pinned && (
