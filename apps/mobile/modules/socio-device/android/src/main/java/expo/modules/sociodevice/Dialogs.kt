@@ -1,6 +1,7 @@
 package expo.modules.sociodevice
 
 import android.app.Activity
+import android.util.Log
 import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentActivity
@@ -16,7 +17,8 @@ import java.lang.ref.WeakReference
 // (socio-179, src/platform/cover-dialogs.ts). DialogFragment does the same itself as its activity
 // stops (`onStop` hides, `onStart` shows again), which is also why one that starts while covered
 // (a new alert, or a hidden one whose activity comes back from the background) is hidden again
-// from the fragment lifecycle callbacks.
+// from the fragment lifecycle callbacks. The native menus' popups are dismissed as the cover closes
+// (socio-181, Menus.kt).
 object Dialogs {
   private var activity: WeakReference<FragmentActivity>? = null
   private val hidden = mutableListOf<WeakReference<DialogFragment>>()
@@ -34,10 +36,20 @@ object Dialogs {
    * [covered] true: hides every DialogFragment shown in [activity], in its fragment manager and
    * every child fragment manager, and each one that starts until the cover opens. false: shows the
    * hidden ones again (those still added). The biometric prompt's own fragments (androidx.biometric)
-   * are left: the lock asks through them. Answers how many it hid or showed; 0 when [activity] has
-   * no fragment manager of androidx's.
+   * are left: the lock asks through them. [covered] true also dismisses every open native menu
+   * (Menus.dismissAll), which never comes back. Answers how many dialogs it hid or showed; 0 when
+   * [activity] has no fragment manager of androidx's.
    */
-  fun setCovered(activity: Activity?, covered: Boolean): Int = if (covered) cover(activity) else uncover()
+  fun setCovered(activity: Activity?, covered: Boolean): Int {
+    if (!covered) {
+      return uncover()
+    }
+    val menus = Menus.dismissAll(activity)
+    if (menus > 0) {
+      Log.i(TAG, "dismissed $menus native menu(s) under the app lock")
+    }
+    return cover(activity)
+  }
 
   private fun cover(activity: Activity?): Int {
     val fragmentActivity = activity as? FragmentActivity ?: return 0
@@ -86,5 +98,7 @@ object Dialogs {
     }
   }
 
-  private const val BIOMETRIC = "androidx.biometric."
+  /** Kept from R8 by consumer-rules.pro (ConsumerRulesTest). */
+  internal const val BIOMETRIC = "androidx.biometric."
+  private const val TAG = "SocioDevice"
 }

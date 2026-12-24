@@ -179,7 +179,17 @@ own above it (socio-179): on Android each `DialogFragment` (React Native's Alert
   (`DialogCover.swift`), and the topmost one shown again becomes the key window.
 - **Left alone:** the biometric prompt's fragments (Android, `androidx.biometric`), the keyboard's windows
   (iOS: each hidden window ends its editing first, so the prompt's field gives up the keyboard and is
-  tapped again after unlocking), and the native menus' popups.
+  tapped again after unlocking).
+- **Menus are dismissed,** not hidden (socio-181): a menu holds nothing typed, is one tap to open
+  again, and a dismissed menu runs no item. Android: @react-native-menu/menu's `MenuView` keeps its
+  `PopupMenu` in a private field and has no way to close it from outside, so `Menus.kt` finds each
+  `MenuView` in the activity's views and dismisses its menu through that field (`MenusTest` reads the
+  library's source, so a rename fails there). The app's release build runs R8, so
+  `consumer-rules.pro` keeps the names `Dialogs.kt` and `Menus.kt` look up (the biometric package's
+  dialog fragment, `MenuView` and its two fields); `ConsumerRulesTest` fails on a name the code looks up
+  that it doesn't keep. iOS: every `UIContextMenuInteraction` in the scenes'
+  windows is told `dismissMenu()` (a tap's UIMenu pull-down and a long-press's context menu are both
+  one).
 - **The cover's own questions** are drawn within it (the unmet screen's Remove, `src/screens/app-lock.tsx`):
   a system dialog it opened would be hidden too.
 - **An older development client** without the call: the wrapper answers 0 and warns once, never throwing
@@ -195,7 +205,8 @@ The app's one React Native `Modal` (the Android text prompt) hides itself while 
 `tests/socio-device/` runs the TypeScript side under Vitest (Node) against a fake native module and a
 fake `AppState`. `android/src/test` runs `Dialogs` under Robolectric (two dialog fragments hidden and shown again, one in a
 child fragment manager, one started while covered, the biometric prompt's kept, and no dismissal or
-cancel), after a prebuild:
+cancel) and `Menus` (an open menu dismissed with no item run, against a stand-in `MenuView` with the
+library's class name and fields), after a prebuild:
 
 ```sh
 cd apps/mobile

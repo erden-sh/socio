@@ -219,7 +219,9 @@ export function setAppLocales(tags: string[]): Promise<void> {
  * child fragment managers' too (React Native's Alert, the date picker), and each that starts
  * while covered; the biometric prompt's own stay. iOS: every visible window above the app's
  * (React Native's Alert and Alert.prompt), and each that becomes visible while covered; never the
- * keyboard's. Answers how many it hid or showed; 0, with one warning, in a build without the call.
+ * keyboard's. Closing also dismisses every open native menu (@react-native-menu/menu, socio-181),
+ * which doesn't come back. Answers how many dialogs it hid or showed; 0, with one warning, in a
+ * build without the call.
  * Never throws: a failure rejects. `src/platform/cover-dialogs.ts` is the only caller.
  */
 export async function setDialogsCovered(covered: boolean): Promise<number> {

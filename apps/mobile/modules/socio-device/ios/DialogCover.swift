@@ -9,6 +9,14 @@ import UIKit
 // are never touched: each hidden window ends its editing first, so the prompt's field gives the
 // keyboard up, and the person taps the field again after unlocking.
 //
+// The native menus (@react-native-menu/menu's MenuView, socio-181) are dismissed as the cover
+// closes, not hidden: a menu holds nothing typed, it is one tap to open again, and a dismissed menu
+// runs no item. Both of MenuView's menus are a UIContextMenuInteraction's: a tap's UIMenu pull-down
+// is its button's (MenuViewImplementation, a UIButton with showsMenuAsPrimaryAction, plus the
+// interaction it adds), a long-press's context menu the component view's own. Every interaction
+// in the scenes' windows is told `dismissMenu()`, which does nothing to one with no menu up; this
+// needs nothing of the library's, so any UIKit context menu goes the same way.
+//
 // Not compiled on Linux: build it on a Mac (README.md, Building on iOS).
 @MainActor
 final class DialogCover {
@@ -32,6 +40,7 @@ final class DialogCover {
         }
       }
     }
+    Self.dismissMenus()
     let before = hidden.count
     for window in Self.windows() {
       hideIfAbove(window)
@@ -61,6 +70,24 @@ final class DialogCover {
     window.endEditing(true)
     window.isHidden = true
     hidden.add(window)
+  }
+
+  /// Dismisses every open context menu and button menu in the scenes' windows (not the keyboard's).
+  private static func dismissMenus() {
+    for window in windows() where !isKeyboard(window) {
+      dismissMenus(in: window)
+    }
+  }
+
+  private static func dismissMenus(in view: UIView) {
+    for case let interaction as UIContextMenuInteraction in view.interactions {
+      interaction.dismissMenu()
+    }
+    // A UIButton's own menu interaction, in case UIKit keeps it out of `interactions`.
+    (view as? UIControl)?.contextMenuInteraction?.dismissMenu()
+    for subview in view.subviews {
+      dismissMenus(in: subview)
+    }
   }
 
   private static func windows() -> [UIWindow] {
