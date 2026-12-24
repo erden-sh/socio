@@ -33,7 +33,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 - **@mentions in issue comments:** typing `@` in an issue comment lists the workspace's members; each person mentioned is told once per comment through their own notification channels, and a saved mention shows as a chip with their current name. Only active members can be mentioned, up to 20 per comment (CB-542, socio-6).
 
-- **Plugins choose who may frame their pages:** a plugin's manifest can list the sites allowed to embed its pages with the optional `bridge.frame`; plugins without it get exactly the same headers as before (CB-543, socio-5).
+- **Plugins choose which pages the workspace may frame:** a plugin's manifest can list the paths on its own origin that the workspace may frame, with the optional `bridge.frame` (for example `["/app/", "/help"]`); its other pages refuse to be framed. Plugins without it get exactly the same headers as before (CB-543, socio-5).
 
 ### Changed
 
@@ -45,8 +45,8 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ### Upgrading
 
-- Issues migration 19 adds two tables for comment mentions and their notices; older builds never read them.
-- **`bridge.frame` needs this release on every site that installs the plugin:** a manifest that declares it must set `minSocio` to this release, and older Socio rejects its whole plugin catalog on the unknown field. So no plugin (Factory, Reports review, a customer's own) may declare it until every site that installs that plugin runs this release or later.
+- Iss- **A plugin that declares `bridge.frame`:** on Socio 0.69.0 or later but older than this release, its catalog entry is skipped (as "needs Socio X or later" when `minSocio` is set), and an installed copy keeps its current manifest until the site upgrades; the rest of the catalog is unaffected. Before 0.69.0 the unknown field refuses the whole catalog and the instance doesn't boot, so never give such a catalog to an instance before 0.69.0. Set `minSocio` to this release in a manifest that uses it.
+ customer's own) may declare it until every site that installs that plugin runs this release or later.
 
 ## v0.74.0 (2026-12-23)
 
