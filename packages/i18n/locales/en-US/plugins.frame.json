@@ -35,5 +35,18 @@
     },
     "opening": "Opening the extension",
     "fallback": "This extension did not open inside the workspace.",
-    "opening-settings": "Opening settings…"
+    "opening-settings": "Opening settings…",
+    "page": {
+        "loading": "Loading {{page}}…",
+        "failed": "Could not load this page.",
+        "not-shared": "This view isn’t shared with you yet. Ask an admin to share it with a Space you’re in.",
+        "not-shared_board": "This board isn’t shared with you yet. Ask an admin to share it with a Space you’re in.",
+        "share": "Share with a Space",
+        "unshared": "Members can’t see this view yet. Share its data with a Space so they can.",
+        "unshared_board": "Members can’t see this board yet. Share its data with a Space so they can.",
+        "fallback": "The view this page was made for is gone, so it shows the {{table}} table’s default view.",
+        "invalid": "{{plugin}} describes this page in a way this workspace can’t show. Its maker can fix it in a new version.",
+        "unbound": "This page shows a dataset {{plugin}} isn’t connected to yet. An admin can connect it on the extension’s page in Settings.",
+        "table-missing": "The table this page shows is no longer in its dataset."
+    }
 }

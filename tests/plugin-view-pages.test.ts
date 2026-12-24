@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { PLUGIN_PAGE_PROBLEMS, pluginPageProblem } from '@socio/shared/plugins/plugin-pages';
+import { pluginUpdateAdditionLabel, pluginUpdateDiff } from '@socio/shared/plugins/plugin-update';
 import type { PluginDataset, PluginManifest } from '@socio/shared/plugins/plugins';
 
 import { DEFAULT_MOCK_USERS } from '../src/server/auth/config.js';
@@ -128,6 +129,49 @@ describe('a manifest’s pages', () => {
         expect(code({}, [])).toBe(PLUGIN_PAGE_PROBLEMS.datasetUndeclared);
         expect(code({ table: 'other' })).toBe(PLUGIN_PAGE_PROBLEMS.tableUndeclared);
         expect(code({ view: 'other' })).toBe(PLUGIN_PAGE_PROBLEMS.viewUndeclared);
+    });
+});
+
+describe('a page in an update’s review', () => {
+    const parse = (value: unknown) => parseManifest(value, 'catalog') as PluginManifest;
+    const LIST = { key: 'list', name: 'List', layout: 'list' };
+    const TWO = { name: 'items', tables: [{ table: 'items', columns: COLUMNS, views: [BOARD, LIST] }] };
+    const RECENT = { path: '/recent', title: 'Recent', view: { dataset: 'items', table: 'items', view: 'list' } };
+    const version = (pages: unknown[], to = '1.0.0') => parse({ ...example(pages), datasets: [TWO], version: to });
+
+    it('lists a new page that shows a view, in plain words', () => {
+        const { additions } = pluginUpdateDiff(version([PAGE]), version([PAGE, RECENT], '2.0.0'), {});
+        expect(additions).toEqual([
+            {
+                key: 'page-view:/recent:items/items/list',
+                kind: 'page-view',
+                path: '/recent',
+                title: 'Recent',
+                dataset: 'items',
+            },
+        ]);
+        expect(pluginUpdateAdditionLabel(additions[0]!)).toBe(
+            'Shows Recent as a Socio view of its items data. People see it only if that data is shared with them.',
+        );
+        // A page that now shows another view is listed again.
+        const moved = { ...PAGE, view: { ...PAGE.view, view: 'list' } };
+        expect(pluginUpdateDiff(version([PAGE]), version([moved], '2.0.0'), {}).additions.map((a) => a.key)).toEqual([
+            'page-view:/board:items/items/list',
+        ]);
+    });
+
+    it('adds nothing for an unchanged page, a new title or empty state, or a page dropped', () => {
+        expect(pluginUpdateDiff(version([PAGE]), version([PAGE], '2.0.0'), {}).additions).toEqual([]);
+        const retitled = { ...PAGE, title: 'Items', view: { ...PAGE.view, empty: { title: 'Nothing here' } } };
+        expect(pluginUpdateDiff(version([PAGE]), version([retitled], '2.0.0'), {}).additions).toEqual([]);
+        expect(pluginUpdateDiff(version([PAGE, RECENT]), version([PAGE], '2.0.0'), {}).additions).toEqual([]);
+        // A reference respelled in another case is the same view; the path is matched exactly.
+        const shouted = { ...PAGE, view: { ...PAGE.view, dataset: 'ITEMS', table: 'Items', view: 'BOARD' } };
+        expect(pluginUpdateDiff(version([PAGE]), version([shouted], '2.0.0'), {}).additions).toEqual([]);
+        const moved = { ...PAGE, path: '/Board' };
+        expect(pluginUpdateDiff(version([PAGE]), version([moved], '2.0.0'), {}).additions.map((a) => a.key)).toEqual([
+            'page-view:/Board:items/items/board',
+        ]);
     });
 });
 

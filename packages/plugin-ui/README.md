@@ -131,6 +131,12 @@ installPluginBridge({
 An app whose URL never changes (a memory router) can tell the host
 instead: `navigateInHost('/events/42?tab=a', { replace: true })`.
 
+A page the manifest gives to the workspace (`pages`, factory-292) isn't
+the app's: at that path the workspace draws the plugin's own dataset view
+in place of the frame. Navigating there from the app (a link, a route
+report or `navigateInHost`) leaves the frame; the app needs no code for
+it. See docs/PLUGINS.md, "Pages that show a dataset view".
+
 ## Workspace data
 
 With `bridge.query: true` in the manifest, the page can read workspace
