@@ -29,7 +29,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
-### Summary
+## v0.77.0 (2026-12-24)
 
 Plugins can now give a page to the workspace that shows one of their own dataset views, admins can add and remove plugin catalogs from Settings, an update the plugins installed on their own is rolled back when its service doesn't come up, and operators can rotate plugin identities from the server's shell.
 
