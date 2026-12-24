@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { accountMetaLine, parkedLine, statusLine, windowLine } from '../../src/factory/accounts-view';
-import { metaLine, timeLeft } from '../../src/factory/waiting-view';
+import { metaLine } from '../../src/factory/waiting-view';
 import { stateLine, usageLine, whoLine, workMetaLine } from '../../src/factory/work-view';
 import { readAccounts } from '../../src/net/factory/accounts';
 import { createFactoryData, LEARN } from '../../src/net/factory/factory-data';
@@ -210,7 +210,9 @@ describe('what the screens say', () => {
                     more: false,
                     at: now - 60_000,
                     id: 7,
-                    expires_in: 90,
+                    waited: 60,
+                    notices: 1,
+                    escalated: false,
                 },
                 {
                     type: 'result',
@@ -265,9 +267,7 @@ describe('what the screens say', () => {
             now,
         });
         const lines = [
-            ...waiting.items.map((item) =>
-                metaLine(item, now, item.type === 'approval' ? timeLeft(item.expiresIn) : null),
-            ),
+            ...waiting.items.map((item) => metaLine(item, now)),
             ...accounts.accounts.flatMap((account) => [
                 statusLine(account),
                 accountMetaLine(account),

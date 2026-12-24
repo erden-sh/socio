@@ -37,7 +37,10 @@ const NOW = Date.UTC(2026, 11, 11, 12, 0);
 const SECONDS = NOW / 1000;
 const PARK = { fiveHour: 90, weekly: 90 } as const;
 /** What waits on you, answered and whole. */
-const ANSWERED = { kind: 'ready', list: { items: [], sessions: [], unreadable: 0, now: NOW } } as const;
+const ANSWERED = {
+    kind: 'ready',
+    list: { items: [], sessions: [], sessionApprovals: [], unreadable: 0, now: NOW },
+} as const;
 const NONE = { fiveHour: null, weekly: null } as const;
 
 const usage = (over: Partial<AccountUsage> = {}): AccountUsage => ({

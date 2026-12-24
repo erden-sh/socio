@@ -4,7 +4,8 @@ import { View } from 'react-native';
 import { type ApprovalDetail, type BrokerConnection, decideApproval, loadApprovalDetail } from '../net/factory/waiting';
 import { Banner, Text } from '../ui';
 
-import { FactoryButton, WideBox } from './phone-ui';
+import { DecideButtons } from './decide-buttons';
+import { WideBox } from './phone-ui';
 
 // One pending approval with its whole request and folder, for the chat (the Waiting list has its own
 // card). Approve stays off until the full request has loaded, so nothing is approved half seen; if it
@@ -39,10 +40,10 @@ export function ApprovalPanel({
         );
         return () => abort.abort();
     }, [connection, id]);
-    const decide = async (decision: 'allow' | 'deny') => {
+    const decide = async (decision: 'allow' | 'deny', reason: string) => {
         setBusy(true);
         setProblem(null);
-        const failure = await decideApproval(connection, { id }, decision).then(
+        const failure = await decideApproval(connection, { id }, decision, reason).then(
             () => null,
             (error: unknown) => (error instanceof Error ? error.message : 'That did not go through.'),
         );
@@ -71,16 +72,12 @@ export function ApprovalPanel({
                 </Text>
             ) : null}
             {problem === null ? null : <Banner tone="error">{problem}</Banner>}
-            <View className="flex-row gap-2">
-                <FactoryButton
-                    label="Approve"
-                    icon="circle-check"
-                    busy={busy}
-                    disabled={state.kind !== 'ready'}
-                    onPress={() => void decide('allow')}
-                />
-                <FactoryButton label="Deny" variant="destructive" disabled={busy} onPress={() => void decide('deny')} />
-            </View>
+            <DecideButtons
+                busy={busy}
+                canApprove={state.kind === 'ready'}
+                onDecide={(decision, reason) => void decide(decision, reason)}
+                testID={`approval-${id}-decide`}
+            />
         </View>
     );
 }

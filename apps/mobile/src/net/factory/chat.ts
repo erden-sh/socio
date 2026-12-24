@@ -15,7 +15,10 @@ export interface ChatApproval {
     /** Clipped at 1200 characters; the whole request comes from `loadApprovalDetail`. */
     readonly text: string;
     readonly more: boolean;
-    readonly expiresIn: number;
+    /** Seconds it has waited; the broker never lets an approval run out. */
+    readonly waited: number;
+    /** How many notices went out about it (the first included). */
+    readonly notices: number;
 }
 
 export interface ChatQuestion {
@@ -94,7 +97,8 @@ export function readChat(raw: unknown): ChatPage {
                 id: num(entry.id, 'approval id'),
                 text: str(entry.text, 'approval text'),
                 more: entry.more === true,
-                expiresIn: num(entry.expires_in, 'expiry'),
+                waited: num(entry.waited, 'wait'),
+                notices: typeof entry.notices === 'number' ? entry.notices : 1,
             };
         }),
         questions: list(raw.questions, 'questions').map((entry) => {

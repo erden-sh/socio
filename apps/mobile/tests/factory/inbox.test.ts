@@ -14,6 +14,7 @@ import {
     inboxSections,
     inboxEmpty,
     needsYouCards,
+    sessionAsksLine,
     sessionStateWord,
     shortAge,
     sheetSubtitle,
@@ -56,7 +57,10 @@ describe('the Inbox', () => {
         expect(sections.needsYou.some((item) => item.task === 't-ada-4')).toBe(false);
         // Only these ones: the Inbox doesn't empty out what still waits.
         expect(inboxSections(list).unanswered).toEqual([]);
-        const onlyEnded = inboxSections({ ...list, items: sections.unanswered, sessions: [] }, ended);
+        const onlyEnded = inboxSections(
+            { ...list, items: sections.unanswered, sessions: [], sessionApprovals: [] },
+            ended,
+        );
         expect(inboxBadge(onlyEnded)).toBe(undefined);
         expect(inboxEmpty(onlyEnded)).toBe(false);
     });
@@ -88,9 +92,14 @@ describe('the Inbox', () => {
     });
 
     it('badges the tab with how many need you, and nothing at zero', () => {
-        // Two questions, an approval and a waiting interactive session.
-        expect(inboxBadge(inboxSections(list, ended))).toBe('4');
-        const finishedOnly = { ...list, items: list.items.filter((item) => item.type === 'result'), sessions: [] };
+        // Two questions, an approval, a waiting interactive session and three session requests.
+        expect(inboxBadge(inboxSections(list, ended))).toBe('7');
+        const finishedOnly = {
+            ...list,
+            items: list.items.filter((item) => item.type === 'result'),
+            sessions: [],
+            sessionApprovals: [],
+        };
         expect(inboxBadge(inboxSections(finishedOnly))).toBe(undefined);
     });
 
@@ -100,6 +109,7 @@ describe('the Inbox', () => {
         const oldest = Math.min(...list.items.map((item) => item.at));
         const mixed = inboxSections({
             ...list,
+            sessionApprovals: [],
             sessions: [
                 { ...session, session: 's-new', name: 'newest-session', at: newest + 60_000 },
                 { ...session, session: 's-old', name: 'oldest-session', at: oldest - 60_000 },
@@ -113,7 +123,7 @@ describe('the Inbox', () => {
     });
 
     it('is not empty with only a waiting session, and badges it', () => {
-        const onlySession = inboxSections({ ...list, items: [] });
+        const onlySession = inboxSections({ ...list, items: [], sessionApprovals: [] });
         expect(onlySession.sessions).toHaveLength(1);
         expect(inboxEmpty(onlySession)).toBe(false);
         expect(inboxBadge(onlySession)).toBe('1');
@@ -132,7 +142,26 @@ describe('the Inbox', () => {
             "2 waiting items couldn't be read by this version of the app; the rest are here.",
         );
         expect(unreadableLine(inboxSections(list))).toBe(null);
-        expect(inboxEmpty(inboxSections({ ...list, items: [], sessions: [] }))).toBe(true);
+        expect(inboxEmpty(inboxSections({ ...list, items: [], sessions: [], sessionApprovals: [] }))).toBe(true);
+    });
+
+    it("counts a session's permission, question or form alone: never empty, badged and said (Sol r1 on #458)", () => {
+        for (const id of [42, 43, 44]) {
+            const only = inboxSections({
+                ...list,
+                items: [],
+                sessions: [],
+                sessionApprovals: list.sessionApprovals.filter((item) => item.id === id),
+            });
+            expect(only.sessionApprovals, String(id)).toHaveLength(1);
+            expect(inboxEmpty(only), String(id)).toBe(false);
+            expect(inboxBadge(only), String(id)).toBe('1');
+            expect(sessionAsksLine(only), String(id)).toBe(
+                "A session is waiting on a permission or a question you can't answer here yet. Answer in the session's terminal.",
+            );
+        }
+        expect(sessionAsksLine(inboxSections(list))).toMatch(/^3 sessions are waiting/);
+        expect(sessionAsksLine(inboxSections({ ...list, sessionApprovals: [] }))).toBe(null);
     });
 
     it('says ages the way a card corner does', () => {

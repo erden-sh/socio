@@ -15,7 +15,7 @@ vi.mock('../../src/factory/use-work', () => ({
     useWork: () => ready({ now: 0, kinds: [], profiles: [], tasks: [] }),
 }));
 vi.mock('../../src/factory/use-waiting', () => ({
-    useWaiting: () => ready({ now: 0, unreadable: 0, items: [], sessions: [] }),
+    useWaiting: () => ready({ now: 0, unreadable: 0, items: [], sessions: [], sessionApprovals: [] }),
 }));
 vi.mock('../../src/factory/connection', () => ({ useConnection: () => ({ origin: 'https://factory.example' }) }));
 vi.mock('@react-navigation/native', () => ({ useNavigation: () => ({ navigate: vi.fn() }) }));

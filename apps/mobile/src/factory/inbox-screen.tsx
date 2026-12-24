@@ -28,6 +28,7 @@ import {
     sessionStateWord,
     shortAge,
     unreadableLine,
+    sessionAsksLine,
     endedCheckNote,
 } from './inbox-view';
 import { FactoryButton, TapCard } from './phone-ui';
@@ -83,6 +84,7 @@ function ConnectedInbox({ connection }: { readonly connection: BrokerConnection 
     const now = list?.now ?? Date.now();
     const cards = sections === null ? [] : needsYouCards(sections);
     const unreadable = sections === null ? null : unreadableLine(sections);
+    const sessionAsks = sections === null ? null : sessionAsksLine(sections);
     const endedNote = endedCheckNote(work.state, sections);
     return (
         <Screen testID="inbox-screen" edges={EDGES} refreshControl={refreshControl}>
@@ -93,6 +95,11 @@ function ConnectedInbox({ connection }: { readonly connection: BrokerConnection 
                 </Banner>
             )}
             {unreadable === null ? null : <Banner tone="warning">{unreadable}</Banner>}
+            {sessionAsks === null ? null : (
+                <Banner tone="warning" testID="inbox-session-asks">
+                    {sessionAsks}
+                </Banner>
+            )}
             {sections !== null && inboxEmpty(sections) ? (
                 <View className="items-center gap-1 py-16" testID="inbox-empty">
                     <Text variant="title3" weight="semibold">

@@ -15,12 +15,13 @@ import {
 import { Banner, Text } from '../ui';
 
 import { useConnection } from './connection';
+import { DecideButtons } from './decide-buttons';
 import type { InboxStack } from './inbox-screen';
 import { ANSWERED, type Closable, findApproval, findQuestion, sheetSubtitle, submitThenClose } from './inbox-view';
 import { FactoryButton, FactoryField, WideBox } from './phone-ui';
 import { SheetBody, SheetHead } from './sheet-parts';
 import { useWaiting } from './use-waiting';
-import { SIGN_IN_NEEDED, timeLeft } from './waiting-view';
+import { SIGN_IN_NEEDED } from './waiting-view';
 
 // The Inbox's two sheets (board I2 and I3), each a form sheet at the medium height over the list, in
 // the Inbox tab's own stack. Each finds its item in the live list, so a sheet whose item was answered
@@ -186,18 +187,17 @@ function ConnectedApproval({
     if (item === null) {
         return <SheetBody testID="inbox-approval">{null}</SheetBody>;
     }
-    const decide = (decision: 'allow' | 'deny') =>
+    const decide = (decision: 'allow' | 'deny', reason: string) =>
         void run(
-            () => decideApproval(connection, item, decision),
+            () => decideApproval(connection, item, decision, reason),
             () => void refresh(),
         );
-    const left = timeLeft(item.expiresIn);
     const now = list?.now ?? Date.now();
     return (
         <SheetBody testID="inbox-approval">
             <SheetHead
                 title={detail.kind === 'ready' ? `Approve ${detail.detail.tool}?` : 'Approve?'}
-                subtitle={[item.label, sheetSubtitle(item, now), ...(left === null ? [] : [left])].join(' · ')}
+                subtitle={[item.label, sheetSubtitle(item, now)].join(' · ')}
             />
             <Text variant="body">{item.text}</Text>
             {detail.kind === 'ready' ? (
@@ -216,20 +216,12 @@ function ConnectedApproval({
                 <Banner tone="error">{`The full request could not be loaded, so it can only be denied. ${detail.message}`}</Banner>
             ) : null}
             {problem === null ? null : <Banner tone="error">{problem}</Banner>}
-            <View className="flex-row gap-3">
-                <View className="flex-1">
-                    <FactoryButton label="Deny" variant="destructive" disabled={busy} onPress={() => decide('deny')} />
-                </View>
-                <View className="flex-1">
-                    <FactoryButton
-                        label="Approve"
-                        icon="circle-check"
-                        busy={busy}
-                        disabled={detail.kind !== 'ready'}
-                        onPress={() => decide('allow')}
-                    />
-                </View>
-            </View>
+            <DecideButtons
+                busy={busy}
+                canApprove={detail.kind === 'ready'}
+                onDecide={decide}
+                testID="inbox-approval-decide"
+            />
             {item.chat ? <OpenSession item={item} /> : null}
         </SheetBody>
     );

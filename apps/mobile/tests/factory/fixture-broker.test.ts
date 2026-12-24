@@ -63,8 +63,21 @@ describe('the fixtures', () => {
         expect(projects.available && projects.projects.length).toBe(4);
         expect(readApprovalDetail(answers.approvals[41]).id).toBe(41);
         const approval = readWaiting(answers.waiting).items.find((item) => item.type === 'approval');
-        // Seconds, as the broker sends them: 40 minutes left, not 40,000.
-        expect(approval?.type === 'approval' && approval.expiresIn).toBe(2400);
+        // Seconds, as the broker sends them: 12 minutes waited, not 12,000.
+        expect(approval?.type === 'approval' && approval.waited).toBe(720);
+        // An interactive session's permission request, question and form, each naming its session.
+        const asked = readWaiting(answers.waiting).sessionApprovals;
+        expect(asked.map((item) => [item.session, item.questions === null, item.form === null])).toEqual([
+            ['s-1', true, true],
+            ['s-3', false, true],
+            ['s-4', true, false],
+        ]);
+        for (const item of asked) {
+            expect(readApprovalDetail(answers.approvals[item.id as 42 | 43 | 44])).toMatchObject({
+                task: null,
+                session: item.session,
+            });
+        }
         for (const chat of Object.values(answers.chats)) {
             expect(readChat(chat).items.length).toBeGreaterThan(0);
         }
@@ -117,7 +130,7 @@ describe('the fixture broker', () => {
         const approval = items.find((item): item is WaitingApproval => item.type === 'approval')!;
         const result = items.find((item): item is WaitingResult => item.type === 'result')!;
         await answerQuestion(broker, question, 'Stack');
-        await decideApproval(broker, approval, 'allow');
+        await decideApproval(broker, approval, 'allow', 'checked the diff');
         await acknowledgeResult(broker, result);
         await sendMessage(broker, 't-ada-1', 'Go on.');
         const work = await loadWork(broker);
