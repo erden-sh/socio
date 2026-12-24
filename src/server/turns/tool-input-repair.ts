@@ -47,15 +47,16 @@ import type {
  *
  * A repaired call's result tells the model what was read (`coerced`, by
  * field name only: `params: JSON text read as an array`), so it learns the
- * shape. The server log names each field, how it was read and what it
- * was read as: a number or boolean's text (only a bounded number literal,
- * `true` or `false` is ever read, so nothing else is logged), and a JSON
- * array or object's shape (`originalText`): keys, numbers, booleans and
- * `null`, each string as its length, never the model's text.
+ * shape. The server log names each field and how it was read, never a
+ * value the model sent: a number or boolean's field and kind only, and a
+ * JSON array or object's shape (`originalText`): each string as its length,
+ * each number and boolean as its type, `null`, and only the keys the tool's
+ * schema declares (any other key as its position).
  *
  * Every schema failure is traced (`tool_input`): the tool, each issue's path,
  * code and expected and received types, and the repair, if it fixed the
- * input. Never a text value: only the number and boolean text it repaired.
+ * input. Never a text value: only the number and boolean text it repaired,
+ * and JSON text's field paths, never its content.
  */
 
 /** Issues a trace entry lists; the rest are counted. */
@@ -395,7 +396,8 @@ export type ToolInputCheck =
            * The input with its number, boolean and JSON text read, when
            * that passes the schema. `parsed` lists the fields whose JSON
            * text was read (for the trace); `structured` has what each was
-           * read as too, for the log only (`originalText`), never the text.
+           * read as too, for the log's shape only (`originalText`), never
+           * the text.
            */
           repaired?: {
               input: unknown;
@@ -650,17 +652,78 @@ const MAX_LOG_ITEMS = 20;
 const REDACTED = '[redacted]';
 const redactor = new LogRedactor();
 
+/** Each JSON Schema's declared property names, read once. */
+const schemaNames = new WeakMap<object, ReadonlySet<string>>();
+
 /**
- * A parsed value as the log may show it: its shape only. Every string is
- * `<text N>`, its length, since text may hold anything (a request body,
- * embedded JSON, a credential) no pattern finds every form of; keys,
- * numbers, booleans and `null` stay. The value of every key named like a
- * credential (`isCredentialKey`, at any depth) is `[redacted]` whatever
- * it is; depth, items and keys are cut.
+ * Every property name `schema` declares, at any depth: the keys of each
+ * `properties`, through `items` (one schema or a tuple's list), `anyOf`,
+ * `oneOf`, `allOf`, an object `additionalProperties` and `$defs`. These are
+ * the tool's own words, so the log may show them; any other key is the
+ * model's, and may be data (an email address, a name).
  */
-function loggable(value: unknown, depth = 0): unknown {
-    if (value === null || typeof value === 'number' || typeof value === 'boolean') {
-        return value;
+export function propertyNames(schema: unknown): ReadonlySet<string> {
+    if (!isObject(schema)) {
+        return new Set();
+    }
+    const cached = schemaNames.get(schema);
+    if (cached) {
+        return cached;
+    }
+    const names = new Set<string>();
+    const seen = new Set<object>();
+    const visit = (node: unknown) => {
+        if (Array.isArray(node)) {
+            node.forEach(visit);
+            return;
+        }
+        if (!isObject(node) || seen.has(node)) {
+            return;
+        }
+        seen.add(node);
+        if (isObject(node.properties)) {
+            for (const [key, property] of Object.entries(node.properties)) {
+                names.add(key);
+                visit(property);
+            }
+        }
+        visit(node.items);
+        visit(node.anyOf);
+        visit(node.oneOf);
+        visit(node.allOf);
+        visit(node.additionalProperties);
+        for (const defs of [node.$defs, node.definitions]) {
+            if (isObject(defs)) {
+                Object.values(defs).forEach(visit);
+            }
+        }
+    };
+    visit(schema);
+    schemaNames.set(schema, names);
+    return names;
+}
+
+/**
+ * A parsed value as the log may show it: its shape only, never a value the
+ * model sent. Every string is `<text N>`, its length, since text may hold
+ * anything (a request body, embedded JSON, a credential) no pattern finds
+ * every form of; every number is `<number>` and every boolean `<boolean>`
+ * (a number may be a phone number or an account id); `null` stays. A key
+ * stays only when the tool's schema declares it as a property name
+ * (`names`, from `propertyNames`); any other key is `<key N>`, its position
+ * in its object, since a map's keys may be data (an email address). The
+ * value of every key named like a credential (`isCredentialKey`, at any
+ * depth) is `[redacted]` whatever it is; depth, items and keys are cut.
+ */
+function loggable(value: unknown, names: ReadonlySet<string>, depth = 0): unknown {
+    if (value === null) {
+        return null;
+    }
+    if (typeof value === 'number') {
+        return '<number>';
+    }
+    if (typeof value === 'boolean') {
+        return '<boolean>';
     }
     if (typeof value === 'string') {
         return `<text ${value.length}>`;
@@ -669,15 +732,16 @@ function loggable(value: unknown, depth = 0): unknown {
         return '[…]';
     }
     if (Array.isArray(value)) {
-        const items = value.slice(0, MAX_LOG_ITEMS).map((item) => loggable(item, depth + 1));
+        const items = value.slice(0, MAX_LOG_ITEMS).map((item) => loggable(item, names, depth + 1));
         return value.length > MAX_LOG_ITEMS ? [...items, `(${value.length - MAX_LOG_ITEMS} more)`] : items;
     }
     if (isObject(value)) {
         const entries = Object.entries(value);
         // No prototype: a `__proto__` key the model sent stays a plain key.
         const out = Object.create(null) as Record<string, unknown>;
-        for (const [key, item] of entries.slice(0, MAX_LOG_ITEMS)) {
-            out[key] = isCredentialKey(key) ? REDACTED : loggable(item, depth + 1);
+        for (const [index, [key, item]] of entries.slice(0, MAX_LOG_ITEMS).entries()) {
+            const shown = names.has(key) ? key : `<key ${index + 1}>`;
+            out[shown] = isCredentialKey(key) ? REDACTED : loggable(item, names, depth + 1);
         }
         if (entries.length > MAX_LOG_ITEMS) {
             out['…'] = `(${entries.length - MAX_LOG_ITEMS} more)`;
@@ -689,15 +753,16 @@ function loggable(value: unknown, depth = 0): unknown {
 
 /**
  * What a field's JSON text was read as, for the log: from the parsed
- * value, never the model's text: its shape, with each string replaced
- * by its length and every credential-named key's value redacted
- * (`loggable`). The compact JSON then goes through the line redactor
- * (`LogRedactor`, for a key that looks like a token) and is cut to
- * `MAX_ORIGINAL` characters. All of it is redacted when a field on its path is named
- * like a credential; anything but a parsed array or object shows only its
- * kind and length.
+ * value, never the model's text: its shape, with each string replaced by
+ * its length, each number and boolean by its type, each key the tool's
+ * input JSON Schema (`schema`) doesn't declare by its position, and every
+ * credential-named key's value redacted (`loggable`). Without a schema,
+ * every key is a position. The compact JSON then goes through the line
+ * redactor (`LogRedactor`) and is cut to `MAX_ORIGINAL` characters. All of
+ * it is redacted when a field on its path is named like a credential;
+ * anything but a parsed array or object shows only its kind and length.
  */
-export function originalText(path: TraceInputPath, value: unknown): string {
+export function originalText(path: TraceInputPath, value: unknown, schema?: unknown): string {
     if (path.some((segment) => typeof segment === 'string' && isCredentialKey(segment))) {
         return REDACTED;
     }
@@ -706,7 +771,7 @@ export function originalText(path: TraceInputPath, value: unknown): string {
     }
     let text: string;
     try {
-        text = JSON.stringify(loggable(value)) ?? '';
+        text = JSON.stringify(loggable(value, propertyNames(schema))) ?? '';
     } catch {
         return `(${Array.isArray(value) ? 'array' : 'object'})`;
     }
@@ -768,23 +833,26 @@ export function toolInputRepair(
             }
             const { repairs, structured = [] } = check.repaired;
             try {
+                // The schema the check read (cached), for the keys the log may show.
+                const schema = jsonSchemaOf(tool.inputSchema as StandardSchemaV1);
                 reportFailure(`Model tool call ${name} (${CALL_ID.test(toolCallId) ? toolCallId : 'unknown'})`, [
                     structured.length
                         ? 'repaired input (values sent as text)'
                         : 'repaired input (number or boolean sent as text)',
+                    // The field and the kind of reading, never the value: a number may be data.
                     ...(repairs.length
                         ? [
                               repairs
                                   .map(
-                                      ({ path, from, to }) =>
-                                          `${shownPath(path)}: ${JSON.stringify(from)} to ${String(to)}`,
+                                      ({ path, to }) =>
+                                          `${shownPath(path)}: ${READ_AS[typeof to === 'boolean' ? 'boolean' : 'number']}`,
                                   )
                                   .join(', '),
                           ]
                         : []),
                     ...structured.map(
                         ({ path, kind, value }) =>
-                            `${shownPath(path)}: ${READ_AS[kind]}, now ${originalText(path, value)}`,
+                            `${shownPath(path)}: ${READ_AS[kind]}, now ${originalText(path, value, schema)}`,
                     ),
                 ]);
             } catch {

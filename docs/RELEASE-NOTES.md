@@ -29,6 +29,10 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### Fixed
+
+- When Socio fixes a tool call whose values a model sent as text, its server log now shows only the shape of what it read: numbers and true/false show as their type, and only the field names the tool itself defines are kept, so row contents such as phone numbers or email addresses used as keys no longer reach the log (socio-178).
+
 ## v0.76.0 (2026-12-24)
 
 An admin can now let a plugin install its own updates: with **Install updates automatically** on, Socio installs a newer version of that plugin as soon as its catalog offers one, as long as the update asks for nothing new.
