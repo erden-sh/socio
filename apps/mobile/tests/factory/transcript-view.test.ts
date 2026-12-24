@@ -1,12 +1,20 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+    detailsText,
     diffLines,
     diffText,
     findGroup,
     groupLabel,
     groupLine,
+    INPUT_CUT,
     liveSubtitle,
+    NO_OUTPUT_YET,
+    OUTPUT_CUT,
+    shortPaths,
+    SHOWN_LINES,
+    textBlock,
+    toolDetails,
     type ToolGroup,
     transcriptRows,
     TURN_FAILED,
@@ -169,6 +177,112 @@ describe('diffs', () => {
         const diff = diffLines(big, `${big}\nmore`);
         expect(diff.filter((line) => line.kind === 'del')).toHaveLength(600);
         expect(diff.filter((line) => line.kind === 'add')).toHaveLength(601);
+    });
+});
+
+describe('the details sheet', () => {
+    it('has a card per call: a command with its output, cut to its first lines, and the whole to copy', () => {
+        const long = Array.from({ length: SHOWN_LINES + 5 }, (_, k) => `out ${k}`).join('\n');
+        const [group] = groups([
+            tool('Bash', { command: 'pnpm test', description: 'Run the tests' }, 'a', T),
+            result('a', long, T + 3000, true, true),
+        ]);
+        const details = toolDetails(group!, T + 5 * 60_000);
+        expect(details.title).toBe('Ran a command');
+        expect(details.subtitle).toBe('3 s · 1 failed · 5 min ago');
+        const [section] = details.sections;
+        expect(section).toMatchObject({ heading: 'Run the tests', failed: true, badge: null, diff: null });
+        expect(section?.input?.text).toBe('$ pnpm test');
+        expect(section?.output).toMatchObject({ error: true, hiddenLines: 5, text: long });
+        expect(section?.output?.shown.split('\n')).toHaveLength(SHOWN_LINES);
+        expect(section?.notes).toEqual([OUTPUT_CUT]);
+    });
+
+    it('shows an edit as its diff, with the file and its counts, and the output only when it failed', () => {
+        const [group] = groups([
+            tool('Edit', { file_path: '/w/a.ts', old_string: 'a', new_string: 'b' }, 'a'),
+            result('a', 'The file /w/a.ts has been updated.'),
+            tool('Edit', { file_path: '/w/b.ts', old_string: 'x', new_string: 'y' }, 'b'),
+            result('b', 'String to replace not found.', T, true),
+        ]);
+        const [ok, failed] = toolDetails(group!, T).sections;
+        expect(ok).toMatchObject({ heading: 'a.ts', path: true, badge: '+1 −1', output: null, input: null, notes: [] });
+        expect(ok?.diff).toHaveLength(2);
+        expect(failed).toMatchObject({ failed: true });
+        expect(failed?.output?.text).toBe('String to replace not found.');
+    });
+
+    it('says what is cut or missing: an input the broker cut shows as sent, and a call still running has no output yet', () => {
+        const [group] = groups([tool('Edit', '{"file_path":"/w/a.ts","old_str', 'a', T, true)]);
+        const [section] = toolDetails(group!, T).sections;
+        expect(section?.diff).toBe(null);
+        expect(section?.input?.text).toBe('{"file_path":"/w/a.ts","old_str');
+        expect(section?.notes).toContain(INPUT_CUT);
+        expect(section?.notes).toContain(NO_OUTPUT_YET);
+    });
+
+    it('shows another tool with its input as indented JSON', () => {
+        const [group] = groups([tool('mcp__docs__search', { query: 'icons' }, 'a'), result('a', '3 pages')]);
+        const [section] = toolDetails(group!, T).sections;
+        expect(section?.heading).toBe('search: query: icons');
+        expect(section?.input?.text).toBe('{\n  "query": "icons"\n}');
+        expect(section?.output?.text).toBe('3 pages');
+    });
+
+    it('cuts a block at a line count and says how many lines it left out', () => {
+        expect(textBlock('a\nb\nc', false, 2)).toEqual({
+            text: 'a\nb\nc',
+            shown: 'a\nb',
+            hiddenLines: 1,
+            error: false,
+        });
+        expect(textBlock('a\n\n', false, 2).hiddenLines).toBe(0);
+    });
+});
+
+describe('paths in the sheet', () => {
+    it('read from the folder they all share, by whole folders, and a single one as its name', () => {
+        expect([
+            ...shortPaths([
+                '/home/ada/web/app.config.ts',
+                '/home/ada/web/assets/icon.png',
+                '/home/ada/web/app.config.ts',
+            ]),
+        ]).toEqual([
+            ['/home/ada/web/app.config.ts', 'app.config.ts'],
+            ['/home/ada/web/assets/icon.png', 'assets/icon.png'],
+        ]);
+        expect([...shortPaths(['/w/app-a/x.ts', '/w/app-b/y.ts'])].map(([, short]) => short)).toEqual([
+            'app-a/x.ts',
+            'app-b/y.ts',
+        ]);
+        expect(shortPaths(['/w/web/a.ts']).get('/w/web/a.ts')).toBe('a.ts');
+        expect(shortPaths([]).size).toBe(0);
+    });
+
+    it("shorten an edit run's headings, and leave a command's alone", () => {
+        const [edits] = groups([
+            tool('Edit', { file_path: '/home/ada/web/app.config.ts', old_string: 'a', new_string: 'b' }, 'a'),
+            tool('Write', { file_path: '/home/ada/web/assets/README.md', content: 'x' }, 'b'),
+        ]);
+        expect(toolDetails(edits!, T).sections.map((section) => section.heading)).toEqual([
+            'app.config.ts',
+            'assets/README.md',
+        ]);
+        const [command] = groups([tool('Bash', { command: 'ls /home/ada/web' }, 'c')]);
+        expect(toolDetails(command!, T).sections[0]).toMatchObject({ heading: 'ls /home/ada/web', path: false });
+    });
+});
+
+describe('what Share sends', () => {
+    it('is each call: the command line, or the file and its diff', () => {
+        const [command] = groups([tool('Bash', { command: 'pnpm gate', description: 'Run the gate' }, 'a')]);
+        expect(detailsText(toolDetails(command!, T))).toBe('Run the gate\n$ pnpm gate');
+        const [edit] = groups([
+            tool('Edit', { file_path: '/w/a.ts', old_string: 'a', new_string: 'b' }, 'a'),
+            tool('Edit', { file_path: '/w/b.ts', old_string: 'c', new_string: 'd' }, 'b'),
+        ]);
+        expect(detailsText(toolDetails(edit!, T))).toBe('a.ts\n- a\n+ b\n\nb.ts\n- c\n+ d');
     });
 });
 

@@ -1,6 +1,8 @@
 import type { TranscriptItem } from '../net/factory/transcript';
 import type { SymbolName } from '../ui/symbols';
 
+import { ago } from './waiting-view';
+
 // What an interactive session's screen says about its transcript (board S2 and S5), without React
 // Native, so Node tests hold it: the person's and the model's messages, and the tool calls between
 // them as compact rows, each a run of calls of one kind ("Ran 3 commands", "Edited 2 files +42 −7"),
@@ -426,6 +428,198 @@ export function editDiff(call: Pick<ToolCall, 'name' | 'args'>): readonly DiffLi
         default:
             return null;
     }
+}
+
+// ---- Details (S5) --------------------------------------------------------------------------------
+
+/** A block of text a sheet shows cut to its first lines, with the whole of it to show or copy. */
+export interface TextBlock {
+    readonly text: string;
+    /** The first `SHOWN_LINES` lines. */
+    readonly shown: string;
+    /** Lines past those shown. */
+    readonly hiddenLines: number;
+    readonly error: boolean;
+}
+
+/** How many lines of an input or output show before "Show all". */
+export const SHOWN_LINES = 30;
+/** How many lines of a diff show before "Show all". */
+export const SHOWN_DIFF_LINES = 60;
+
+export function textBlock(value: string, error = false, lines = SHOWN_LINES): TextBlock {
+    const all = value.replace(/\n+$/, '').split('\n');
+    const shown = all.slice(0, lines).join('\n');
+    return { text: value, shown, hiddenLines: Math.max(0, all.length - lines), error };
+}
+
+export interface DetailSection {
+    readonly key: string;
+    /** The command, the file, the pattern or the tool. */
+    readonly heading: string;
+    /** The heading is a file's path: one line, cut in its middle. */
+    readonly path: boolean;
+    /** "+3 −1" on an edit, or null. */
+    readonly badge: string | null;
+    readonly failed: boolean;
+    readonly input: TextBlock | null;
+    readonly diff: readonly DiffLine[] | null;
+    readonly output: TextBlock | null;
+    /** What's missing or cut, in words. */
+    readonly notes: readonly string[];
+}
+
+export interface ToolDetails {
+    readonly title: string;
+    readonly subtitle: string;
+    readonly sections: readonly DetailSection[];
+}
+
+export const INPUT_CUT = 'The factory sent only the first 4,000 characters of this call.';
+export const OUTPUT_CUT = 'The factory sent only the first 16,000 characters of its output.';
+export const NO_OUTPUT_YET = 'No output yet.';
+export const NO_OUTPUT = 'No output.';
+export const DIFF_UNREADABLE = 'The change is shown as the call was sent: its diff could not be worked out.';
+
+function pretty(call: ToolCall): string {
+    return call.args === null ? call.input : JSON.stringify(call.args, null, 2);
+}
+
+function sectionOf(call: ToolCall): DetailSection {
+    const notes: string[] = [];
+    if (call.inputCut) {
+        notes.push(INPUT_CUT);
+    }
+    if (call.result?.more === true) {
+        notes.push(OUTPUT_CUT);
+    }
+    const result = call.result;
+    const output = result === null ? null : result.text.trim() === '' ? null : textBlock(result.text, result.error);
+    if (result === null) {
+        notes.push(NO_OUTPUT_YET);
+    } else if (output === null) {
+        notes.push(NO_OUTPUT);
+    }
+    const base = { key: call.id, failed: result?.error === true, output, notes, path: false };
+    switch (call.kind) {
+        case 'command': {
+            const command = text(call.args?.command) ?? call.input;
+            const description = text(call.args?.description);
+            return {
+                ...base,
+                heading: description ?? firstLine(command),
+                badge: null,
+                input: textBlock(`$ ${command}`),
+                diff: null,
+            };
+        }
+        case 'edit': {
+            const diff = editDiff(call);
+            if (diff === null) {
+                notes.unshift(DIFF_UNREADABLE);
+            }
+            // A successful edit's output is the file's new lines again: the diff says it better.
+            return {
+                ...base,
+                heading: pathOf(call) ?? call.shownName,
+                path: pathOf(call) !== null,
+                badge: diff === null ? null : diffCounts(count(diff, 'add'), count(diff, 'del')),
+                input: diff === null ? textBlock(pretty(call)) : null,
+                diff,
+                output: result?.error === true ? output : null,
+                notes: result !== null && result.error !== true ? notes.filter((note) => note !== NO_OUTPUT) : notes,
+            };
+        }
+        case 'read':
+            return {
+                ...base,
+                heading: pathOf(call) ?? call.shownName,
+                path: pathOf(call) !== null,
+                badge: null,
+                input: null,
+                diff: null,
+            };
+        case 'search': {
+            const pattern = text(call.args?.pattern);
+            const where = text(call.args?.path);
+            const heading = [pattern, where === null ? null : `in ${where}`].filter(Boolean).join(' ');
+            return {
+                ...base,
+                heading: heading === '' ? call.shownName : heading,
+                badge: null,
+                input: null,
+                diff: null,
+            };
+        }
+        default:
+            return {
+                ...base,
+                heading: callSubject(call) === '' ? call.shownName : `${call.shownName}: ${callSubject(call)}`,
+                badge: null,
+                input: textBlock(pretty(call)),
+                diff: null,
+            };
+    }
+}
+
+/** The sheet for a tool row: its title, "+42 −7 · 1 failed · 3 min ago", and one section per call. */
+export function toolDetails(group: ToolGroup, now: number): ToolDetails {
+    const at = group.calls[0]?.at ?? null;
+    const subtitle = [
+        diffCounts(group.added, group.removed),
+        tookWords(group.tookMs),
+        group.failed > 0 ? `${group.failed} failed` : null,
+        group.running > 0 ? `${group.running} running` : null,
+        at === null ? null : ago(at, now),
+    ]
+        .filter((part): part is string => part !== null)
+        .join(' · ');
+    const sections = group.calls.map(sectionOf);
+    // The broker gives no session folder: paths read from the folder all of this sheet's files share.
+    const short = shortPaths(sections.filter((section) => section.path).map((section) => section.heading));
+    return {
+        title: group.title,
+        subtitle,
+        sections: sections.map((section) =>
+            section.path ? { ...section, heading: short.get(section.heading) ?? section.heading } : section,
+        ),
+    };
+}
+
+/**
+ * Paths without the folder they all share (`/home/ada/web/app.ts` and `/home/ada/web/assets/a.png` read
+ * `app.ts` and `assets/a.png`); a single path reads as its file's name. By whole folders, never inside one.
+ */
+export function shortPaths(paths: readonly string[]): ReadonlyMap<string, string> {
+    const unique = [...new Set(paths)];
+    if (unique.length === 0) {
+        return new Map();
+    }
+    const folders = unique.map((path) => path.split('/').slice(0, -1));
+    let shared = folders[0]!.length;
+    for (const folder of folders) {
+        let same = 0;
+        while (same < shared && same < folder.length && folder[same] === folders[0]![same]) {
+            same += 1;
+        }
+        shared = same;
+    }
+    return new Map(
+        unique.map((path) => {
+            const rest = path.split('/').slice(shared).join('/');
+            return [path, rest === '' ? path : rest];
+        }),
+    );
+}
+
+/** What Share sends: each call's file or command, then its command line, diff or input as text. */
+export function detailsText(details: ToolDetails): string {
+    return details.sections
+        .map((section) => {
+            const body = section.diff !== null ? diffText(section.diff) : (section.input?.text ?? '');
+            return body === '' ? section.heading : `${section.heading}\n${body}`;
+        })
+        .join('\n\n');
 }
 
 // ---- The working line (S2) -------------------------------------------------------------------------
