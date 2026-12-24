@@ -499,7 +499,7 @@ it('repairs the near-misses of a seeding run without tool-call-recovery, and say
                             toolCall(0, 'q1', 'data_query', {
                                 dataset: 'shop',
                                 sql: 'SELECT * FROM orders WHERE id = ?',
-                                params: '["a-1", 2]',
+                                params: '["x-1", 2]',
                                 maxRows: '50',
                             }),
                             // A boolean as text, nested.
@@ -510,7 +510,7 @@ it('repairs the near-misses of a seeding run without tool-call-recovery, and say
                                 ifNotExists: 'false',
                             }),
                             // Malformed JSON: refused.
-                            toolCall(2, 'q2', 'data_query', { dataset: 'shop', sql: 'SELECT 1', params: '["a-1", 2' }),
+                            toolCall(2, 'q2', 'data_query', { dataset: 'shop', sql: 'SELECT 1', params: '["x-1", 2' }),
                             // A missing required field: refused.
                             toolCall(3, 'u1', 'data_upsert', { dataset: 'shop', table: 'orders', rows: [{ id: 'a' }] }),
                             // A string that isn't clearly a number: refused.
@@ -527,7 +527,7 @@ it('repairs the near-misses of a seeding run without tool-call-recovery, and say
     expect(ran).toEqual([
         {
             tool: 'data_query',
-            args: { dataset: 'shop', sql: 'SELECT * FROM orders WHERE id = ?', params: ['a-1', 2], maxRows: 50 },
+            args: { dataset: 'shop', sql: 'SELECT * FROM orders WHERE id = ?', params: ['x-1', 2], maxRows: 50 },
         },
         {
             tool: 'data_create_table',
@@ -576,8 +576,8 @@ it('repairs the near-misses of a seeding run without tool-call-recovery, and say
         expect.objectContaining({ callId: 'u1', repaired: false }),
         expect.objectContaining({ callId: 'q3', repaired: false }),
     ]);
-    // The trace keeps field names, never the JSON text.
-    expect(JSON.stringify(trace)).not.toContain('a-1');
+    // The trace keeps field names, never the JSON text. (`x-1` can't occur in a UUID, which is hex.)
+    expect(JSON.stringify(trace)).not.toContain('x-1');
 });
 
 it('adds the note only where a result has room for it', () => {
