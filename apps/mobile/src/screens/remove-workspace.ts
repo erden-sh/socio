@@ -39,6 +39,6 @@ export async function askThenRemoveWorkspace(id: string, name: string, say: (lin
         );
     });
     if (confirmed) {
-        await removeWorkspace(id);
+        await signOut(id);
     }
 }
