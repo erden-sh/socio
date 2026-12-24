@@ -225,8 +225,8 @@ export interface HistoryPruneResult {
 const unmeasured = (): WriteOptions => ({ maintenance: true });
 /** Rows one stamp backfill transaction stamps, so a writer never waits long. */
 export const STAMP_BACKFILL_CHUNK = 500;
-/** Rows a table's count reads at most before the job stops counting it. */
-const STAMP_COUNT_CAP = 1_000_000;
+/** Rows a table's count reads at most before the job stops counting it (and estimates it). */
+export const STAMP_COUNT_CAP = 1_000_000;
 /** A safety margin for the start check: new pages a stamped file takes, per byte of the file in use. */
 const STAMP_SPACE_FACTOR = 3;
 /** Free space the backfill leaves: it stops with `stamps_no_space` below it. */
@@ -235,8 +235,14 @@ const STAMP_SPACE_RESERVE = 64 * 1024 * 1024;
 interface StampBackfill {
     done: number;
     total: number;
-    /** `total` counts every row (no table hit the count cap); else progress goes by tables. */
+    /** `total` counts every row (no table hit the count cap). */
     exact: boolean;
+    /**
+     * Not exact, but every capped table's size was estimated (`sqlite_stat1`
+     * or its largest rowid), so `total` includes the estimates and progress
+     * still goes by rows; else (a WITHOUT ROWID table never analyzed) by tables.
+     */
+    estimated: boolean;
     tables: number;
     tablesDone: number;
     failed?: 'no_space' | 'error';
@@ -246,21 +252,58 @@ interface StampBackfill {
     running: Promise<void> | undefined;
     settled: boolean;
 }
-/** How far a backfill is, 0 to 99: by rows when every table was counted, else by tables. */
+/**
+ * How far a backfill is, 0 to 99 until it is done: by rows when every table
+ * was counted or estimated, else by tables.
+ */
 function backfillPercent(job: StampBackfill | undefined): number {
     if (!job) {
         return 0;
     }
     const total = Math.max(job.total, job.done);
-    const fraction = job.exact ? (total ? job.done / total : 0) : job.tables ? job.tablesDone / job.tables : 0;
+    const byRows = job.exact || job.estimated;
+    const fraction = byRows ? (total ? job.done / total : 0) : job.tables ? job.tablesDone / job.tables : 0;
     return Math.min(99, Math.floor(fraction * 100));
 }
 /** Progress lines of one file's backfill are at least this far apart. */
 const STAMP_LOG_INTERVAL_MS = 60_000;
 /** The dataset id in a file's name (`<id>.sqlite`): the only name a backfill's log lines carry. */
 const datasetIdOf = (path: string) => basename(path, '.sqlite');
-/** A job's row count for a log line: `done/total`, with a `+` when the total was capped. */
-const rowsOf = (job: StampBackfill) => `${job.done}/${Math.max(job.total, job.done)}${job.exact ? '' : '+'}`;
+/** A job's row count for a log line: `done/total`, `done/~total` when estimated, with a `+` when only capped. */
+const rowsOf = (job: StampBackfill) =>
+    `${job.done}/${job.exact || !job.estimated ? '' : '~'}${Math.max(job.total, job.done)}${job.exact || job.estimated ? '' : '+'}`;
+
+/**
+ * A capped table's row count, without a scan: the planner's statistics
+ * (`sqlite_stat1`, the table's own row count as of its last ANALYZE) when
+ * present and not below `cap` (the rows just counted), else the span of its
+ * rowids (two seeks; deleted rows make it an overestimate, which only slows
+ * the percent). None for a WITHOUT ROWID table
+ * never analyzed. Either way the percent stays below 100 until the job ends.
+ */
+function stampRowEstimate(db: DatabaseSync, table: string, order: string | undefined, cap: number): number | undefined {
+    const analyzed = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='sqlite_stat1'").get();
+    if (analyzed) {
+        // `stat` starts with the row count: of the table (its rowid tree, or a
+        // WITHOUT ROWID table's key) or of one of its indexes, which index every row.
+        const stats = db.prepare('SELECT stat FROM sqlite_stat1 WHERE tbl=?').all(table) as Array<{ stat: unknown }>;
+        const rows = Math.max(0, ...stats.map((row) => Number.parseInt(String(row.stat), 10)).filter(Number.isFinite));
+        // Fewer than the count just read: statistics from before the table grew.
+        if (rows >= cap) {
+            return rows;
+        }
+    }
+    if (order === undefined) {
+        return undefined;
+    }
+    // One aggregate a subquery: SQLite answers a lone min() or max() of the rowid with a seek, both together with a scan.
+    const name = `"${table.replaceAll('"', '""')}"`;
+    const span = db
+        .prepare(`SELECT (SELECT max(${order}) FROM ${name}) - (SELECT min(${order}) FROM ${name}) + 1 AS n`)
+        .get() as { n: unknown };
+    const rows = Number(span.n);
+    return Number.isSafeInteger(rows) && rows > 0 ? rows : undefined;
+}
 
 /** Rows one prune transaction deletes, so a writer never waits long. */
 export const PRUNE_CHUNK = 5_000;
@@ -520,7 +563,14 @@ export class DatasetFileMissingError extends DataError {
  * dataset is always a single file (exports and backups copy one file).
  */
 export class DatasetEngine {
-    constructor(private runner: QueryRunner) {}
+    /**
+     * `stampCountCap`: rows a stamp backfill counts in one table before it
+     * estimates the table's size instead (a test lowers it).
+     */
+    constructor(
+        private runner: QueryRunner,
+        private readonly stampCountCap = STAMP_COUNT_CAP,
+    ) {}
     /** The disk space free where a file lives, in bytes (replaced by a test). */
     /** Called after each stamp backfill batch with the free space it was admitted on (a test's probe). */
     onStampBatch?: (margin: number) => void;
@@ -1544,6 +1594,7 @@ export class DatasetEngine {
             done: 0,
             total: 0,
             exact: false,
+            estimated: false,
             tables: 0,
             tablesDone: 0,
             running: undefined,
@@ -1589,25 +1640,36 @@ export class DatasetEngine {
             const orders = new Map<string, string | undefined>();
             let used = 0;
             this.read(path, (db) => {
+                const cap = Math.max(1, Math.trunc(this.stampCountCap));
                 job.total = 0;
                 job.exact = true;
+                job.estimated = true;
                 job.tables = tables.length;
                 job.tablesDone = 0;
                 for (const table of tables) {
-                    orders.set(table, this.rowidAlias(db, table));
+                    const order = this.rowidAlias(db, table);
+                    orders.set(table, order);
                     // A bounded count: no scan past the cap, whatever the table's size.
                     const counted = Number(
                         (
                             db
                                 .prepare(
-                                    `SELECT count(*) AS n FROM (SELECT 1 FROM "${table.replaceAll('"', '""')}" LIMIT ${STAMP_COUNT_CAP})`,
+                                    `SELECT count(*) AS n FROM (SELECT 1 FROM "${table.replaceAll('"', '""')}" LIMIT ${cap})`,
                                 )
                                 .get() as { n: number }
                         ).n,
                     );
-                    job.total += counted;
-                    job.exact &&= counted < STAMP_COUNT_CAP;
+                    if (counted < cap) {
+                        job.total += counted;
+                        continue;
+                    }
+                    // Past the cap, a cheap estimate keeps the percent going by rows.
+                    job.exact = false;
+                    const estimate = stampRowEstimate(db, table, order, cap);
+                    job.estimated &&= estimate !== undefined;
+                    job.total += Math.max(cap, estimate ?? 0);
                 }
+                job.estimated &&= !job.exact;
                 // The file's pages in use, from two pragmas. Three times the data is a
                 // safety margin for a quick refusal, not a bound; each batch is held to
                 // its own margin (`STAMP_BATCH_MARGIN`) before it runs.
