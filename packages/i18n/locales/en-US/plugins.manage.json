@@ -13,7 +13,14 @@
         "off-bundled": "Off, nobody can open it. Its data stays.",
         "off-service": "Off, its service scales to zero. Its data and settings stay.",
         "enable": "Enable {{name}}",
-        "disable": "Disable {{name}}"
+        "disable": "Disable {{name}}",
+        "autoUpdate": {
+            "label": "Install updates automatically",
+            "hint": "Updates that add nothing (no new access, no deleted settings) install on their own. Others wait for Update, unless the site file approves them.",
+            "setBy": "Turned on by {{name}} on {{date}}.",
+            "on": "Turn on Install updates automatically for {{name}}",
+            "off": "Turn off Install updates automatically for {{name}}"
+        }
     },
     "access": {
         "title": "Who can use it",
@@ -121,7 +128,11 @@
             "open_any_https": "it lets the extension open any https address, which only an admin may confirm.",
             "third_party_additions": "it adds access, and only an admin may approve that for an extension from another publisher.",
             "not_acknowledged": "it adds what the approval doesn’t list: {{missing}}.",
-            "refused": "installing it failed. The audit and the server log have the details."
-        }
+            "refused": "installing it failed. The audit and the server log have the details.",
+            "not_digest": "its image isn’t pinned by digest.",
+            "adds_access": "it adds access, which only an admin may confirm."
+        },
+        "pendingAuto": "Update to {{version}} installs on its own at the next check: Install updates automatically is on.",
+        "heldAuto": "Update to {{version}} waits for Update: {{reason}}"
     }
 }

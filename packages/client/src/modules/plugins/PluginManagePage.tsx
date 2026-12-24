@@ -627,6 +627,38 @@ export function PluginManagePage({ id }: { id: string }) {
                             onCheckedChange={(checked) => void act(`${base}/${checked ? 'enable' : 'disable'}`, 'POST')}
                         />
                     </label>
+                    {plugin.autoUpdate && (
+                        <label
+                            className="flex items-center justify-between gap-3 border-t pt-4"
+                            data-slot="plugin-auto-update"
+                        >
+                            <span className="grid gap-0.5">
+                                <span className="font-medium">{t('plugins.manage:overview.autoUpdate.label')}</span>
+                                <span className="text-muted-foreground">
+                                    {t('plugins.manage:overview.autoUpdate.hint')}
+                                </span>
+                                {plugin.autoUpdate.enabled && plugin.autoUpdate.setBy && plugin.autoUpdate.setAt && (
+                                    <span className="text-muted-foreground" data-part="plugin-auto-update-set-by">
+                                        {t('plugins.manage:overview.autoUpdate.setBy', {
+                                            name: plugin.autoUpdate.setBy,
+                                            date: when.format(plugin.autoUpdate.setAt),
+                                        })}
+                                    </span>
+                                )}
+                            </span>
+                            <Switch
+                                checked={plugin.autoUpdate.enabled}
+                                aria-label={
+                                    plugin.autoUpdate.enabled
+                                        ? t('plugins.manage:overview.autoUpdate.off', { name: plugin.name })
+                                        : t('plugins.manage:overview.autoUpdate.on', { name: plugin.name })
+                                }
+                                onCheckedChange={(checked) =>
+                                    void act(`${base}/auto-update`, 'PUT', { enabled: checked })
+                                }
+                            />
+                        </label>
+                    )}
                 </Section>
                 <Section
                     title={t('plugins.manage:access.title')}
@@ -781,27 +813,31 @@ export function PluginManagePage({ id }: { id: string }) {
 }
 
 /**
- * socio-146: the catalog's update is approved in the site file. It installs
- * on its own at the next check, or waits for **Update**, and why.
+ * socio-146: the catalog's update is approved in the site file, or (socio-62)
+ * the plugin is set to install updates automatically. It installs on its own
+ * at the next check, or waits for **Update**, and why.
  */
 function UpdateApprovalLine({ version, approval }: { version: string; approval: PluginUpdateApprovalState }) {
     const { t } = useTranslation(['plugins.manage']);
+    // socio-62: allowed by the plugin's own setting, not a site-file approval.
+    const setting = approval.source === 'setting';
     if (approval.state === 'pending' || !approval.reason) {
         return (
             <p className="text-muted-foreground" data-slot="plugin-update-approval" data-state="pending">
-                {t('plugins.manage:approval.pending', { version, approvedBy: approval.approvedBy })}
+                {setting
+                    ? t('plugins.manage:approval.pendingAuto', { version })
+                    : t('plugins.manage:approval.pending', { version, approvedBy: approval.approvedBy })}
             </p>
         );
     }
+    const reason = t(`plugins.manage:approval.reason.${approval.reason}`, {
+        missing: (approval.missing ?? []).join(', '),
+    });
     return (
         <p className="text-muted-foreground" data-slot="plugin-update-approval" data-state="held">
-            {t('plugins.manage:approval.held', {
-                version,
-                approvedBy: approval.approvedBy,
-                reason: t(`plugins.manage:approval.reason.${approval.reason}`, {
-                    missing: (approval.missing ?? []).join(', '),
-                }),
-            })}
+            {setting
+                ? t('plugins.manage:approval.heldAuto', { version, reason })
+                : t('plugins.manage:approval.held', { version, approvedBy: approval.approvedBy, reason })}
         </p>
     );
 }

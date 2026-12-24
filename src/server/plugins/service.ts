@@ -104,7 +104,13 @@ import { PluginJobs } from './jobs.js';
 import { signPluginPerson } from './person.js';
 import { migrateBundledPlugin } from './plugin-schemas.js';
 import { PluginReleaseNotes } from './release-notes.js';
-import { approvalDecision, type FileUpdateApproval, type PluginAdminNotice } from './update-approvals.js';
+import {
+    approvalDecision,
+    autoUpdateDecision,
+    type ApprovalDecision,
+    type FileUpdateApproval,
+    type PluginAdminNotice,
+} from './update-approvals.js';
 
 /**
  * Refuses (409) unless `acknowledged` names `bridge.openAnyHttps`: the
@@ -164,6 +170,26 @@ const storedManifest = (stored: string) => {
         return '';
     }
 };
+
+/**
+ * What lets the plugins tick install an update on its own: a site-file
+ * approval (socio-146), or the plugin's **Install updates automatically**
+ * and who turned it on (socio-62).
+ */
+export type UpdateGrant =
+    | { kind: 'site'; approval: FileUpdateApproval }
+    | { kind: 'setting'; setBy: string; setAt: number };
+
+/** `PluginService.approvedUpdate`'s answer. */
+export interface ApprovedUpdate {
+    grant: UpdateGrant;
+    review: PluginUpdateReview;
+    /** The installed version. */
+    from: string;
+    /** The plugin's name in the catalog's manifest. */
+    name: string;
+    decision: ApprovalDecision;
+}
 
 /** A manifest's revision for an update's acknowledgment (CB-531): a SHA-256 of it as stored. */
 export const manifestRevision = (manifest: unknown) =>
@@ -514,6 +540,11 @@ export class PluginService implements PluginsShape, PluginHostShape {
     /** The app wires the auth provider's current accounts, never workspace history. */
     useActiveUsers(users: () => User[]) {
         this.options.users = users;
+    }
+
+    /** A person's display name among the active accounts, else their id (socio-62: who set a setting). */
+    personName(userId: string) {
+        return this.options.users().find((user) => user.id === userId)?.name || userId;
     }
 
     /** The admins' notices (socio-146): an approved update installed, or held for a tap. */
@@ -896,29 +927,39 @@ export class PluginService implements PluginsShape, PluginHostShape {
     }
 
     /**
-     * The update the offering catalog file approves for an installed plugin
-     * (socio-146), when the catalog has an update for it and an approval for
-     * that version: the approval, the review, and whether the plugins tick
-     * may install it on its own (`approvalDecision`). Undefined otherwise.
+     * The update the plugins tick may install on its own for an installed
+     * plugin, when the catalog has one: approved by the offering catalog file
+     * for that version (socio-146, `approvalDecision`), or else allowed by
+     * the plugin's own **Install updates automatically** (socio-62,
+     * `autoUpdateDecision`). The grant, the review, and whether it installs
+     * now. Undefined when neither applies.
      */
-    approvedUpdate(id: string) {
+    approvedUpdate(id: string): ApprovedUpdate | undefined {
         const row = this.current(id);
         const next = row && this.catalogUpdate(id);
         if (!row || !next) {
             return undefined;
         }
-        const approval = this.approvals.get(id)?.find((item) => item.id === id && item.version === next.version);
-        if (!approval) {
-            return undefined;
-        }
         const review = this.reviewOf(row, next);
-        return {
-            approval,
-            review,
-            from: row.version,
-            name: next.name,
-            decision: approvalDecision(approval, row.manifest, next, review),
-        };
+        const base = { review, from: row.version, name: next.name };
+        // A site-file approval for this version first; else the plugin's own setting (socio-62).
+        const approval = this.approvals.get(id)?.find((item) => item.id === id && item.version === next.version);
+        if (approval) {
+            return {
+                ...base,
+                grant: { kind: 'site', approval },
+                decision: approvalDecision(approval, row.manifest, next, review),
+            };
+        }
+        const policy = this.autoUpdatePolicy(id);
+        if (policy) {
+            return {
+                ...base,
+                grant: { kind: 'setting', ...policy },
+                decision: autoUpdateDecision(row.manifest, next, review),
+            };
+        }
+        return undefined;
     }
 
     /**
@@ -1944,6 +1985,44 @@ export class PluginService implements PluginsShape, PluginHostShape {
      * session check reads the audience) and drops its tools from their
      * agents and socios at their next call.
      */
+    /**
+     * socio-62: whether a plugin installs catalog updates that add nothing on
+     * its own, and who turned that on and when. Undefined when it is off.
+     */
+    autoUpdatePolicy(id: string) {
+        const row = this.repo.updatePolicy(id);
+        return row ? { setBy: row.setBy, setAt: row.setAt } : undefined;
+    }
+
+    /**
+     * socio-62: turns automatic updates on or off for an installed service
+     * plugin (a bundled one updates with Socio). Answers whether it changed.
+     */
+    async setAutoUpdate(id: string, on: boolean, by: string) {
+        const row = this.fresh(id);
+        if (!row) {
+            throw new PluginError('That plugin is not installed.', 404, 'plugins.not_installed');
+        }
+        if (row.mode !== 'service') {
+            throw new PluginError(
+                'This plugin runs inside Socio and updates with it.',
+                400,
+                'plugins.bundled_no_update',
+            );
+        }
+        // The install's check, the comparison and the change are one transaction:
+        // an uninstall or the same change landing meanwhile is seen, never undone.
+        const result = await this.repo.setUpdatePolicy(id, on ? { setBy: by, setAt: Date.now() } : undefined);
+        if (result === 'missing') {
+            throw new PluginError('That plugin is not installed.', 404, 'plugins.not_installed');
+        }
+        if (result === 'same') {
+            return { changed: false };
+        }
+        this.options.log?.(`Plugins: ${id} ${on ? 'installs' : 'no longer installs'} catalog updates on its own.`);
+        return { changed: true };
+    }
+
     async setAudience(id: string, audience: PluginAudience, by = 'system') {
         const row = this.fresh(id);
         if (!row) {

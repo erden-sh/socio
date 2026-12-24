@@ -1617,3 +1617,75 @@ it('shows no Jobs section, and asks for no jobs, for a plugin that runs inside S
     expect(slot('plugin-jobs')).toBeNull();
     expect(requests.filter((r) => r.path.endsWith('/jobs'))).toEqual([]);
 });
+
+it('turns Install updates automatically on and off from a service plugin’s page, and says who set it (socio-62)', async () => {
+    list = {
+        catalog: [],
+        installed: [
+            planner({ autoUpdate: { enabled: true, setBy: 'Ada Admin', setAt: Date.UTC(2026, 11, 24, 9, 30) } }),
+            planner({ id: 'calendar', name: 'Calendar', mode: 'bundled', configFields: {} }),
+        ],
+    };
+    open('/settings/plugins/events');
+    await until(() => !!slot('plugin-auto-update'), 'the setting');
+    const setting = slot('plugin-auto-update')!;
+    expect(setting.textContent).toContain('Install updates automatically');
+    expect(setting.textContent).toContain(
+        'Updates that add nothing (no new access, no deleted settings) install on their own. Others wait for Update, unless the site file approves them.',
+    );
+    expect(part('plugin-auto-update-set-by', setting)!.textContent).toMatch(/^Turned on by Ada Admin on .+\.$/);
+    const toggle = setting.querySelector<HTMLButtonElement>('[role="switch"]')!;
+    expect(toggle.getAttribute('aria-label')).toBe('Turn off Install updates automatically for Events');
+    act(() => toggle.click());
+    await until(() => requests.some((r) => r.path.endsWith('/auto-update')), 'the change');
+    expect(requests.find((r) => r.path.endsWith('/auto-update'))).toEqual({
+        path: '/api/plugins/events/auto-update',
+        method: 'PUT',
+        body: { enabled: false },
+    });
+
+    // A plugin that runs inside Socio has no such setting.
+    act(() => root.unmount());
+    root = createRoot(host);
+    open('/settings/plugins/calendar');
+    await until(() => !!slot('plugin-overview'), 'the bundled page');
+    expect(slot('plugin-auto-update')).toBeNull();
+});
+
+it('says when the setting installs an update at the next check, or why it waits (socio-62)', async () => {
+    const review: PluginUpdateReview = {
+        version: '1.3.0',
+        from: 'a'.repeat(64),
+        to: 'b'.repeat(64),
+        additions: [],
+        removedSettings: [],
+        openAnyHttps: false,
+        addsOpenAnyHttps: false,
+        approval: { source: 'setting', approvedBy: 'Ada Admin', state: 'pending' },
+    };
+    list = { catalog: [], installed: [planner({ update: review, autoUpdate: { enabled: true } })] };
+    open('/settings/plugins/events');
+    await until(() => !!slot('plugin-update-approval'), 'the line');
+    expect(slot('plugin-update-approval')!.textContent).toBe(
+        'Update to 1.3.0 installs on its own at the next check: Install updates automatically is on.',
+    );
+    act(() => root.unmount());
+    root = createRoot(host);
+    list = {
+        catalog: [],
+        installed: [
+            planner({
+                update: {
+                    ...review,
+                    approval: { source: 'setting', approvedBy: 'Ada Admin', state: 'held', reason: 'adds_access' },
+                },
+                autoUpdate: { enabled: true },
+            }),
+        ],
+    };
+    open('/settings/plugins/events');
+    await until(() => slot('plugin-update-approval')?.dataset.state === 'held', 'the held line');
+    expect(slot('plugin-update-approval')!.textContent).toBe(
+        'Update to 1.3.0 waits for Update: it adds access, which only an admin may confirm.',
+    );
+});

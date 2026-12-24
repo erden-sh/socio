@@ -71,6 +71,11 @@ export interface InstalledRow {
      * adds, which the admin reviews and acknowledges first (CB-531).
      */
     update?: PluginUpdateReview;
+    /**
+     * socio-62: a service plugin's Install updates automatically: on, with
+     * the name of who turned it on and when (ms), or off.
+     */
+    autoUpdate?: { enabled: boolean; setBy?: string; setAt?: number };
     running: number;
     state: string;
     origin: string;
