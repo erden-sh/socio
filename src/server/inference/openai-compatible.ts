@@ -76,6 +76,7 @@ export function openAICompatibleModel(endpoint: {
                     'raw',
                 ),
             modelOptions: { max_output_tokens: cap },
+            maxOutputTokens: cap,
             chatCompletions,
         };
     }
@@ -117,6 +118,7 @@ export function openAICompatibleModel(endpoint: {
         modelOptions: {
             max_completion_tokens: cap,
         },
+        maxOutputTokens: cap,
         chatCompletions,
     };
 }

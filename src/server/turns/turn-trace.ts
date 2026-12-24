@@ -582,7 +582,7 @@ const time = (value: unknown) =>
 const text = (value: unknown, max = 64) => (typeof value === 'string' ? value.slice(0, max) : undefined);
 const shortCode = (value: unknown) => (typeof value === 'string' ? (codeOf(value) ?? 'Error') : undefined);
 const SELECTIONS = ['age', 'relevance', 'pointer'];
-const CAUSES: RetryCause[] = ['rate_limited', 'unavailable', 'fallback'];
+const CAUSES: RetryCause[] = ['rate_limited', 'unavailable', 'fallback', 'output_limit'];
 const BUSY: BusyReason[] = ['rate_limited', 'unavailable', 'usage_limit'];
 const FALLBACKS = ['error', 'empty', 'cap'];
 const drop = <T extends object>(entry: T) =>

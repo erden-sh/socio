@@ -353,9 +353,16 @@ it('sends a round the output limit cut off before any tool call again once, nudg
             JSON.parse(String(entry[1]?.body)) as {
                 messages: Array<{ role: string; content?: unknown }>;
                 tools: Array<{ function: { name: string; description: string } }>;
+                max_completion_tokens?: number;
             },
     );
-    const rows = batchRows(4096, 1000);
+    // The rows a call should write follow the completion cap the request
+    // sends (its default here, as none is set), not a guessed reserve.
+    const cap = bodies[0].max_completion_tokens!;
+    expect(cap).toBeGreaterThan(0);
+    expect(bodies[1].max_completion_tokens).toBe(cap);
+    const rows = batchRows(cap, 1000);
+    expect(rows).toBeLessThan(batchRows(4096, 1000));
     // The tool says how many rows a call should write, not only its hard limit.
     const insert = bodies[0].tools.find((tool) => tool.function.name === 'data_insert')!;
     expect(insert.function.description).toContain(`about ${rows} rows per call`);

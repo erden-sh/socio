@@ -77,15 +77,17 @@ export const incompleteAtLimit = (chunk: { code?: unknown; message?: unknown }) 
  * The adapter, for one turn, with rounds the output limit cut off handled
  * as above. `onStop` gets the `output_limit` failure before it is thrown
  * (the stream passes on only its message); `onCutOff` hears of a round that
- * ended at the limit with only text, which the turn ends with; `nudge` is
- * the system note an empty cut-off round is sent again with (none: the turn
- * ends at once).
+ * ended at the limit with only text, which the turn ends with. `retry`
+ * sends an empty cut-off round again: `note()` is the system note it goes
+ * with, read then so it fits the model in use (after a fallback too), and
+ * `onRetry` hears of it just before, so a trace keeps the round's number
+ * (none: the turn ends at once).
  */
 export function limitedOutput(
     adapter: AnyTextAdapter,
     onStop: (error: TurnFailureError) => void,
     onCutOff?: () => void,
-    nudge?: string,
+    retry?: { note: () => string; onRetry?: () => void },
 ): AnyTextAdapter {
     let cutOff = 0;
     // An empty cut-off round was sent again with the nudge (once a turn).
@@ -100,12 +102,13 @@ export function limitedOutput(
         let request = options;
         let started = false;
         for (;;) {
-            const retry: boolean = yield* attempt(request, started);
-            if (!retry) {
+            const again: boolean = yield* attempt(request, started);
+            if (!again || !retry) {
                 return;
             }
             started = true;
-            request = { ...options, systemPrompts: [...(options.systemPrompts ?? []), nudge!] };
+            request = { ...options, systemPrompts: [...(options.systemPrompts ?? []), retry.note()] };
+            retry.onRetry?.();
         }
     };
     /** One request of a round; true when it should be sent again with the nudge. */
@@ -163,7 +166,7 @@ export function limitedOutput(
             };
             if (!calls.size) {
                 if (!wrote) {
-                    if (nudge && !nudged) {
+                    if (retry && !nudged) {
                         nudged = true;
                         reportFailure('Model round', [
                             'cut off by the output limit before it wrote anything; asked the model to take smaller steps',
