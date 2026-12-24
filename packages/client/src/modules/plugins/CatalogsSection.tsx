@@ -433,20 +433,25 @@ function CatalogItemProblems({ problems }: { problems: CatalogProblemRow[] }) {
                             data-slot="plugin-catalog-item-problem"
                             data-kind={problem.kind}
                         >
-                            {problem.kind === 'duplicate'
-                                ? t('plugins.catalog:catalogs.problems.duplicate', {
-                                      name,
-                                      offeredFrom: problem.offeredFrom ?? '',
+                            {problem.kind === 'approval'
+                                ? t('plugins.catalog:approvals.ignored', {
+                                      catalog: problem.catalog,
+                                      reason: problem.reason,
                                   })
-                                : problem.kind === 'needs_socio' && problem.minSocio
-                                  ? t('plugins.catalog:skipped.needs-socio', { name, version: problem.minSocio })
-                                  : setting
-                                    ? t('plugins.catalog:skipped.invalid-setting', {
-                                          name,
-                                          key: problem.setting!.key,
-                                          problem: setting,
-                                      })
-                                    : t('plugins.catalog:skipped.invalid', { name, reason: problem.reason })}
+                                : problem.kind === 'duplicate'
+                                  ? t('plugins.catalog:catalogs.problems.duplicate', {
+                                        name,
+                                        offeredFrom: problem.offeredFrom ?? '',
+                                    })
+                                  : problem.kind === 'needs_socio' && problem.minSocio
+                                    ? t('plugins.catalog:skipped.needs-socio', { name, version: problem.minSocio })
+                                    : setting
+                                      ? t('plugins.catalog:skipped.invalid-setting', {
+                                            name,
+                                            key: problem.setting!.key,
+                                            problem: setting,
+                                        })
+                                      : t('plugins.catalog:skipped.invalid', { name, reason: problem.reason })}
                         </li>
                     );
                 })}

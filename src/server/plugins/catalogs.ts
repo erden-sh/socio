@@ -54,6 +54,7 @@ import {
 } from './catalog.js';
 import type { CatalogRef, CatalogSources } from './contract.js';
 import { SqlitePluginCatalogs, type AdminCatalogRow } from './infra/catalogs.js';
+import type { FileUpdateApproval } from './update-approvals.js';
 
 /** How often URL catalogs are fetched again. */
 export const CATALOG_REFRESH_MS = 15 * 60_000;
@@ -150,6 +151,11 @@ export interface AssembledCatalog {
     /** Later copies of plugins an earlier catalog offers. */
     duplicates: CatalogProblem[];
     sources: Map<string, CatalogSource>;
+    /**
+     * The updates approved for each offered plugin (socio-146): only by the
+     * catalog file that offers it.
+     */
+    approvals: Map<string, FileUpdateApproval[]>;
 }
 
 export interface PluginCatalogsOptions {
@@ -199,6 +205,8 @@ export class PluginCatalogs {
     private secretRead?: (name: string) => string | undefined;
     private secretWrite?: CatalogSecretWriter;
     private assembled!: AssembledCatalog;
+    /** Approvals for a plugin their own file doesn't offer (socio-146), for the catalogs' list. */
+    private unoffered: CatalogProblem[] = [];
 
     constructor(
         private db: DatabaseSync,
@@ -287,6 +295,7 @@ export class PluginCatalogs {
         const parts: CatalogPart[] = [];
         const problems: CatalogProblem[] = [];
         const kinds: CatalogSource[] = [];
+        const approved: FileUpdateApproval[][] = [];
         for (const item of this.listed()) {
             const label = item.ref.kind === 'file' ? item.ref.path : catalogLabel(item.ref);
             let entries: CatalogEntries | undefined;
@@ -306,19 +315,51 @@ export class PluginCatalogs {
             });
             kinds.push({ catalogId: item.id, kind: item.ref.kind, label: catalogLabel(item.ref) });
             problems.push(...(entries?.problems ?? []).map((problem) => ({ ...problem, catalogId: item.id })));
+            // Only an operator's file approves (socio-146); a URL catalog's were refused when read.
+            approved.push(
+                item.ref.kind === 'file'
+                    ? (entries?.approvals ?? []).map((approval) => ({
+                          ...approval,
+                          catalogId: item.id,
+                          catalog: label,
+                      }))
+                    : [],
+            );
         }
         const merged = mergeCatalogs(parts);
         const sources = new Map<string, CatalogSource>();
         for (const [pluginId, index] of merged.sources) {
             sources.set(pluginId, kinds[index]!);
         }
+        // An approval counts only for a plugin its own file offers: never
+        // for another catalog's copy of it.
+        const approvals = new Map<string, FileUpdateApproval[]>();
+        this.unoffered = [];
+        approved.forEach((list, partIndex) => {
+            for (const approval of list) {
+                if (merged.sources.get(approval.id) !== partIndex) {
+                    const problem: CatalogProblem = {
+                        catalog: approval.catalog,
+                        catalogId: approval.catalogId,
+                        entry: approval.entry,
+                        id: approval.id,
+                        kind: 'approval',
+                        reason: `Approved update ${approval.entry} (${approval.id}) is ignored: ${approval.catalog} doesn't offer ${approval.id}.`,
+                    };
+                    problems.push(problem);
+                    this.unoffered.push(problem);
+                    continue;
+                }
+                approvals.set(approval.id, [...(approvals.get(approval.id) ?? []), approval]);
+            }
+        });
         for (const problem of problems) {
             this.logOnce(problem, catalogProblemLine(problem));
         }
         for (const problem of merged.duplicates) {
             this.logOnce(problem, catalogDuplicateLine(problem));
         }
-        this.assembled = { offers: merged.offers, problems, duplicates: merged.duplicates, sources };
+        this.assembled = { offers: merged.offers, problems, duplicates: merged.duplicates, sources, approvals };
         this.options.onChange(this.assembled);
     }
 
@@ -485,7 +526,11 @@ export class PluginCatalogs {
                     ...base,
                     state: 'ok' as const,
                     entries: file ? file.manifests.length : bundledPlugins[(item.ref as { id: string }).id] ? 1 : 0,
-                    problems: [...own(file?.problems ?? []), ...later],
+                    problems: [
+                        ...own(file?.problems ?? []),
+                        ...this.unoffered.filter((problem) => problem.catalogId === item.id).map((p) => ({ ...p })),
+                        ...later,
+                    ],
                 };
             }
             const refused = item.pinned ? undefined : this.refusal(item.ref.url);

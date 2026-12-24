@@ -89,6 +89,40 @@ export interface PluginUpdateReview {
     openAnyHttps: boolean;
     /** It adds `bridge.openAnyHttps` (one of `additions`). */
     addsOpenAnyHttps: boolean;
+    /**
+     * socio-146: the site file approves this update. `pending`: it installs
+     * on its own at the next check; `held`: it waits for an admin's
+     * **Update**, for `reason`.
+     */
+    approval?: PluginUpdateApprovalState;
+}
+
+/** Why an approved update waits for an admin (socio-146). */
+export type PluginUpdateHoldReason =
+    | 'image_mismatch'
+    | 'not_newer'
+    | 'removes_settings'
+    | 'open_any_https'
+    | 'third_party_additions'
+    | 'not_acknowledged'
+    | 'refused'
+    // socio-62: an update the setting would install isn't digest-pinned, or it adds access.
+    | 'not_digest'
+    | 'adds_access';
+
+/** An approved update's state on the plugin's page (socio-146). */
+export interface PluginUpdateApprovalState {
+    /**
+     * `site`: a site-file approval; `setting` (socio-62): the plugin is set
+     * to install updates automatically. Unset: `site`.
+     */
+    source?: 'site' | 'setting';
+    /** Who approved it: in the site file's words, or the name of who turned the setting on. */
+    approvedBy: string;
+    state: 'pending' | 'held';
+    reason?: PluginUpdateHoldReason;
+    /** `not_acknowledged`: the addition keys the approval doesn't list. */
+    missing?: string[];
 }
 
 /**

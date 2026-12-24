@@ -10,6 +10,7 @@ import type { MessageAuthor } from '@socio/shared/types';
 
 import { useCursorList } from '../../components/infinite-list/use-cursor-list';
 import { useErrorText } from '../../i18n/error-text';
+import { useOnDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 import { useCrumbTitle } from '../../shell/crumb-title';
 import { chatColumn } from '../chat/chat-chrome';
@@ -65,9 +66,12 @@ function useAbout() {
  * messages sit on the left with their names, as another person's do in a
  * team chat, since the reader isn't the one who wrote them. The server
  * names each message's author: in a team topic, several people write.
+ * Its steps' words (`chat.tools`) load on demand: the loading state shows
+ * until they are in, never their keys.
  */
 function Transcript({ chat, via }: { chat: OpsChatView; via: string }) {
     const { t } = useTranslation(['operations.transcript']);
+    const steps = useOnDemand(['chat.tools']);
     const turns = useCursorList<OpsTranscriptRun>(
         `/operations/chats/${encodeURIComponent(chat.id)}/history?via=${via}`,
     );
@@ -81,7 +85,8 @@ function Transcript({ chat, via }: { chat: OpsChatView; via: string }) {
         }
         return { messages, times };
     }, [runs]);
-    const { loading, error, hasMore, loadMore } = turns;
+    const { error, hasMore, loadMore } = turns;
+    const loading = turns.loading || !steps;
     return (
         <div
             data-slot="ops-transcript"
@@ -118,7 +123,7 @@ function Transcript({ chat, via }: { chat: OpsChatView; via: string }) {
             {!loading && !error && !hasMore && !runs.length && (
                 <p className="m-0 text-sm text-muted-foreground">{t('operations.transcript:empty')}</p>
             )}
-            {runs.length > 0 && (
+            {runs.length > 0 && steps && (
                 <ChatTranscript messages={messages} calls={[]} times={times} dotName={chat.socioName ?? undefined} />
             )}
             <p role="status" className="sr-only">

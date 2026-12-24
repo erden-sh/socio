@@ -17,7 +17,7 @@ import { formatTokens } from '@socio/shared/token-count';
 import type { AgentRunStatus, AgentRunSummary } from '@socio/shared/types';
 
 import { runSection, type RunSection, type TraceIcon } from '../chat/turn-trace';
-import type { Words } from '../i18n/words';
+import type { Line, Words } from '../i18n/words';
 import type { BoundedItemState } from '../sync/bounded-kind';
 
 import { moduleEntry, moduleTitleLine } from './modules';
@@ -245,8 +245,8 @@ export interface TimelineStep {
         | 'notebook-pen'
         | 'message-square-more'
         | 'circle-dot';
-    /** The step in words: "Searched the web", "Round 2", "Waiting for approval". */
-    readonly verb: string;
+    /** The step in words: "Searched the web" (`chat.tools`, as on the web), "Round 2", "Waiting for approval". */
+    readonly verb: Line;
     readonly detail?: string;
     /** How it ended when not plainly ("error · http_400", "refused"), else none. */
     readonly outcome?: string;

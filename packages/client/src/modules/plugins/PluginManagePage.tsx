@@ -6,13 +6,19 @@ import { toast } from 'sonner';
 import { useTranslation } from '@socio/i18n/react';
 import { dateTimeFormat } from '@socio/shared/locale';
 import { MODULE_IDS } from '@socio/shared/modules';
-import { pluginUpdateAck, type PluginUpdateReview } from '@socio/shared/plugins/plugin-update';
+import type { PluginJobState, PluginJobView } from '@socio/shared/plugins/plugin-jobs';
+import {
+    pluginUpdateAck,
+    type PluginUpdateApprovalState,
+    type PluginUpdateReview,
+} from '@socio/shared/plugins/plugin-update';
 
 import { api } from '../../lib/api';
 import { useShell } from '../../shell/shell-context';
 import { WorkspacePage } from '../../views/WorkspacePage';
 import { openReport } from '../issues/report';
 
+import { JobBadges, jobTrouble, reportsJobs, usePluginJobs } from './plugin-jobs';
 import {
     BackupBadge,
     backupAlarm,
@@ -289,6 +295,100 @@ function PluginBackupsSection({ id, enabled }: { id: string; enabled: boolean })
     );
 }
 
+/** A job's state, as its badge shows it. */
+const JOB_STATE_VARIANT: Record<PluginJobState, 'secondary' | 'outline' | 'destructive'> = {
+    ok: 'secondary',
+    pending: 'outline',
+    failing: 'destructive',
+    stale: 'outline',
+};
+
+/**
+ * What a service plugin runs on a schedule, such as a sync (socio-157): each
+ * job's state, its last success, its failures in a row and the last
+ * failure's code and reason, masked by the server.
+ */
+function PluginJobsSection({ jobs, error }: { jobs?: PluginJobView[]; error?: unknown }) {
+    const { t } = useTranslation(['plugins.manage']);
+    const title = t('plugins.manage:jobs.title');
+    if (error !== undefined && !jobs) {
+        return (
+            <Section title={title} slot="plugin-jobs">
+                <p className="text-muted-foreground" data-slot="plugin-jobs-load-failed">
+                    {t('plugins.manage:jobs.load-failed')}
+                </p>
+            </Section>
+        );
+    }
+    if (!jobs) {
+        return (
+            <Section title={title} slot="plugin-jobs">
+                <Skeleton className="h-16" />
+            </Section>
+        );
+    }
+    return (
+        <Section title={title} intro={t('plugins.manage:jobs.intro')} slot="plugin-jobs">
+            {jobs.length === 0 ? (
+                <p className="text-muted-foreground" data-slot="plugin-jobs-empty">
+                    {t('plugins.manage:jobs.empty')}
+                </p>
+            ) : (
+                <ul className="grid gap-3" data-slot="plugin-job-list">
+                    {jobs.map((job) => (
+                        <li key={job.job} className="grid gap-1" data-job={job.job} data-state={job.state}>
+                            <div className="flex flex-wrap items-center gap-2">
+                                <code className="font-mono text-sm">{job.job}</code>
+                                <Badge variant={JOB_STATE_VARIANT[job.state]} data-part="plugin-job-state">
+                                    {t(`plugins.manage:jobs.state.${job.state}`)}
+                                </Badge>
+                            </div>
+                            <div className="flex flex-wrap gap-x-4 text-sm text-muted-foreground">
+                                <span data-part="plugin-job-success">
+                                    {job.lastSuccessAt !== null
+                                        ? t('plugins.manage:jobs.last-success', {
+                                              when: when.format(job.lastSuccessAt),
+                                          })
+                                        : t('plugins.manage:jobs.never-succeeded')}
+                                </span>
+                                {job.state === 'stale' && (
+                                    <span data-part="plugin-job-report">
+                                        {t('plugins.manage:jobs.last-report', { when: when.format(job.lastReportAt) })}
+                                    </span>
+                                )}
+                                {job.streak > 0 && (
+                                    <span data-part="plugin-job-streak">
+                                        {t('plugins.manage:jobs.streak', { count: job.streak })}
+                                    </span>
+                                )}
+                                {job.failing && job.failingSince !== null && (
+                                    <span data-part="plugin-job-since">
+                                        {t('plugins.manage:jobs.failing-since', {
+                                            when: when.format(job.failingSince),
+                                        })}
+                                    </span>
+                                )}
+                            </div>
+                            {job.streak > 0 && job.code !== null && (
+                                <p
+                                    className={cn(
+                                        'flex flex-wrap items-baseline gap-x-2 text-sm',
+                                        job.failing ? 'text-destructive' : 'text-muted-foreground',
+                                    )}
+                                    data-part="plugin-job-reason"
+                                >
+                                    <code className="font-mono">{job.code}</code>
+                                    <span>{job.reason ?? t('plugins.manage:jobs.no-reason')}</span>
+                                </p>
+                            )}
+                        </li>
+                    ))}
+                </ul>
+            )}
+        </Section>
+    );
+}
+
 /**
  * `/settings/plugins/:pluginId` (CB-393; under Settings since CB-446): one installed plugin's page, for
  * admins. What it is and whether it runs, who can use it, its settings, and,
@@ -359,6 +459,8 @@ export function PluginManagePage({ id }: { id: string }) {
         );
     }, [id]);
     usePluginStatusPoll(!!loaded && 'plugin' in loaded && pluginSettling(loaded.plugin), poll);
+    // A service plugin's jobs (socio-157): its badges up top and the Jobs section.
+    const jobs = usePluginJobs(id, !!loaded && 'plugin' in loaded && reportsJobs(loaded.plugin));
     const act = async (path: string, method: string, body?: unknown) => {
         try {
             await api(path, method, body);
@@ -485,11 +587,15 @@ export function PluginManagePage({ id }: { id: string }) {
                                 <Badge variant="outline">{words.displayLabel(plugin.display, plugin.mode)}</Badge>
                                 <Badge variant="outline">{words.modeLabel(plugin.mode)}</Badge>
                                 <BackupBadge backup={plugin.backup} />
+                                {jobs.jobs && <JobBadges trouble={jobTrouble(jobs.jobs)} />}
                             </div>
                             <p>{plugin.description}</p>
                             <p className="text-muted-foreground">{words.permissionLine(plugin.permissions)}</p>
                             {plugin.openAnyHttps && <OpenAnyHttpsScope />}
                             <HostAccessLine access={plugin.hostAccess} />
+                            {plugin.update?.approval && (
+                                <UpdateApprovalLine version={plugin.update.version} approval={plugin.update.approval} />
+                            )}
                             {plugin.backup && (
                                 <p
                                     className={
@@ -521,6 +627,38 @@ export function PluginManagePage({ id }: { id: string }) {
                             onCheckedChange={(checked) => void act(`${base}/${checked ? 'enable' : 'disable'}`, 'POST')}
                         />
                     </label>
+                    {plugin.autoUpdate && (
+                        <label
+                            className="flex items-center justify-between gap-3 border-t pt-4"
+                            data-slot="plugin-auto-update"
+                        >
+                            <span className="grid gap-0.5">
+                                <span className="font-medium">{t('plugins.manage:overview.autoUpdate.label')}</span>
+                                <span className="text-muted-foreground">
+                                    {t('plugins.manage:overview.autoUpdate.hint')}
+                                </span>
+                                {plugin.autoUpdate.enabled && plugin.autoUpdate.setBy && plugin.autoUpdate.setAt && (
+                                    <span className="text-muted-foreground" data-part="plugin-auto-update-set-by">
+                                        {t('plugins.manage:overview.autoUpdate.setBy', {
+                                            name: plugin.autoUpdate.setBy,
+                                            date: when.format(plugin.autoUpdate.setAt),
+                                        })}
+                                    </span>
+                                )}
+                            </span>
+                            <Switch
+                                checked={plugin.autoUpdate.enabled}
+                                aria-label={
+                                    plugin.autoUpdate.enabled
+                                        ? t('plugins.manage:overview.autoUpdate.off', { name: plugin.name })
+                                        : t('plugins.manage:overview.autoUpdate.on', { name: plugin.name })
+                                }
+                                onCheckedChange={(checked) =>
+                                    void act(`${base}/auto-update`, 'PUT', { enabled: checked })
+                                }
+                            />
+                        </label>
+                    )}
                 </Section>
                 <Section
                     title={t('plugins.manage:access.title')}
@@ -616,6 +754,7 @@ export function PluginManagePage({ id }: { id: string }) {
                     </Section>
                 )}
                 {plugin.backup?.declared && <PluginBackupsSection id={plugin.id} enabled={plugin.enabled} />}
+                {!bundled && <PluginJobsSection jobs={jobs.jobs} error={jobs.error} />}
                 <Section
                     title={t('plugins.manage:danger.title')}
                     intro={t('plugins.manage:danger.intro')}
@@ -670,5 +809,35 @@ export function PluginManagePage({ id }: { id: string }) {
                 />
             )}
         </WorkspacePage>
+    );
+}
+
+/**
+ * socio-146: the catalog's update is approved in the site file, or (socio-62)
+ * the plugin is set to install updates automatically. It installs on its own
+ * at the next check, or waits for **Update**, and why.
+ */
+function UpdateApprovalLine({ version, approval }: { version: string; approval: PluginUpdateApprovalState }) {
+    const { t } = useTranslation(['plugins.manage']);
+    // socio-62: allowed by the plugin's own setting, not a site-file approval.
+    const setting = approval.source === 'setting';
+    if (approval.state === 'pending' || !approval.reason) {
+        return (
+            <p className="text-muted-foreground" data-slot="plugin-update-approval" data-state="pending">
+                {setting
+                    ? t('plugins.manage:approval.pendingAuto', { version })
+                    : t('plugins.manage:approval.pending', { version, approvedBy: approval.approvedBy })}
+            </p>
+        );
+    }
+    const reason = t(`plugins.manage:approval.reason.${approval.reason}`, {
+        missing: (approval.missing ?? []).join(', '),
+    });
+    return (
+        <p className="text-muted-foreground" data-slot="plugin-update-approval" data-state="held">
+            {setting
+                ? t('plugins.manage:approval.heldAuto', { version, reason })
+                : t('plugins.manage:approval.held', { version, approvedBy: approval.approvedBy, reason })}
+        </p>
     );
 }

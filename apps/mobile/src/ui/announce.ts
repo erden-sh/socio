@@ -9,13 +9,19 @@ import { appCover } from '../shell/cover-state';
 // from VoiceOver and TalkBack, can't stop one a screen behind it makes: this
 // drops it while the lock covers (`appCover`). Dropped, not kept for later:
 // what it said still shows once unlocked (a notice's card waits for that).
+// The cover's own words (`cover`: its Remove question, screens/app-lock.tsx)
+// are said while it covers.
 
 /**
  * Says `text` to the screen reader, unless the app lock covers the app. `queue`: behind what
- * VoiceOver is saying (iOS only). Resolves whether it was said.
+ * VoiceOver is saying (iOS only). `cover`: the cover's own words, said while it covers too.
+ * Resolves whether it was said.
  */
-export function announce(text: string, { queue = false }: { readonly queue?: boolean } = {}): boolean {
-    if (appCover.covered()) {
+export function announce(
+    text: string,
+    { queue = false, cover = false }: { readonly queue?: boolean; readonly cover?: boolean } = {},
+): boolean {
+    if (appCover.covered() && !cover) {
         return false;
     }
     if (queue && Platform.OS === 'ios') {

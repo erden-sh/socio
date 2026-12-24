@@ -100,9 +100,17 @@ import {
     relocatePluginImage,
     savePluginConfig,
 } from './infra/repository.js';
+import { PluginJobs } from './jobs.js';
 import { signPluginPerson } from './person.js';
 import { migrateBundledPlugin } from './plugin-schemas.js';
 import { PluginReleaseNotes } from './release-notes.js';
+import {
+    approvalDecision,
+    autoUpdateDecision,
+    type ApprovalDecision,
+    type FileUpdateApproval,
+    type PluginAdminNotice,
+} from './update-approvals.js';
 
 /**
  * Refuses (409) unless `acknowledged` names `bridge.openAnyHttps`: the
@@ -162,6 +170,26 @@ const storedManifest = (stored: string) => {
         return '';
     }
 };
+
+/**
+ * What lets the plugins tick install an update on its own: a site-file
+ * approval (socio-146), or the plugin's **Install updates automatically**
+ * and who turned it on (socio-62).
+ */
+export type UpdateGrant =
+    | { kind: 'site'; approval: FileUpdateApproval }
+    | { kind: 'setting'; setBy: string; setAt: number };
+
+/** `PluginService.approvedUpdate`'s answer. */
+export interface ApprovedUpdate {
+    grant: UpdateGrant;
+    review: PluginUpdateReview;
+    /** The installed version. */
+    from: string;
+    /** The plugin's name in the catalog's manifest. */
+    name: string;
+    decision: ApprovalDecision;
+}
 
 /** A manifest's revision for an update's acknowledgment (CB-531): a SHA-256 of it as stored. */
 export const manifestRevision = (manifest: unknown) =>
@@ -289,6 +317,10 @@ export class PluginService implements PluginsShape, PluginHostShape {
     private problems: CatalogProblem[] = [];
     /** Each offer's catalog (socio-7), for Discover's label. */
     private sources = new Map<string, CatalogSource>();
+    /** The updates the offering catalog file approves, by plugin id (socio-146). */
+    private approvals = new Map<string, FileUpdateApproval[]>();
+    /** The admins' notices, once the composition wires them (socio-146: approved updates). */
+    private notifyAdmins?: (notice: PluginAdminNotice) => Promise<unknown>;
     /** Every catalog: the pinned `PLUGIN_CATALOGS`, then admins' (socio-7). */
     readonly catalogs: PluginCatalogs;
     private installed: InstalledPlugin[] = [];
@@ -306,6 +338,8 @@ export class PluginService implements PluginsShape, PluginHostShape {
     readonly identities: PluginIdentities;
     /** Plugins' release notes and who saw them (CB-527). */
     readonly releaseNotes: PluginReleaseNotes;
+    /** What service plugins report of their own jobs, and the admins' notices about them (socio-157). */
+    readonly jobs: PluginJobs;
     /** Plugins already warned about calling with the shared token, this process. */
     private sharedTokenWarned = new Set<string>();
     /** The data space's side of plugins' declared datasets, once the composition wires it. */
@@ -394,6 +428,10 @@ export class PluginService implements PluginsShape, PluginHostShape {
             users: () => this.options.users(),
             log: (line) => this.options.log?.(line),
         });
+        this.jobs = new PluginJobs(db, {
+            installed: () => this.installs().map((row) => ({ id: row.id, name: row.manifest.name || row.id })),
+            log: (line) => this.options.log?.(line),
+        });
         // One entry this build can't read is skipped, not the catalog: the
         // others are offered and installs keep their own manifests. A URL
         // catalog offers its last good copy now and its fetch's later
@@ -408,10 +446,11 @@ export class PluginService implements PluginsShape, PluginHostShape {
             ...(options.catalogEnv ? { env: options.catalogEnv } : {}),
             ...(options.catalogTimeoutMs ? { timeoutMs: options.catalogTimeoutMs } : {}),
             log: (line) => (options.log ?? ((text: string) => console.warn(text)))(line),
-            onChange: ({ offers, problems, sources }) => {
+            onChange: ({ offers, problems, sources, approvals }) => {
                 this.catalog = offers;
                 this.problems = problems;
                 this.sources = sources;
+                this.approvals = approvals;
             },
         });
         this.refresh();
@@ -501,6 +540,21 @@ export class PluginService implements PluginsShape, PluginHostShape {
     /** The app wires the auth provider's current accounts, never workspace history. */
     useActiveUsers(users: () => User[]) {
         this.options.users = users;
+    }
+
+    /** A person's display name among the active accounts, else their id (socio-62: who set a setting). */
+    personName(userId: string) {
+        return this.options.users().find((user) => user.id === userId)?.name || userId;
+    }
+
+    /** The admins' notices (socio-146): an approved update installed, or held for a tap. */
+    useAdminNotices(notify: (notice: PluginAdminNotice) => Promise<unknown>) {
+        this.notifyAdmins = notify;
+    }
+
+    /** Tells every admin, when the composition wired the notices; never throws. */
+    async tellAdmins(notice: PluginAdminNotice) {
+        await this.notifyAdmins?.(notice).catch(() => undefined);
     }
 
     /**
@@ -873,6 +927,42 @@ export class PluginService implements PluginsShape, PluginHostShape {
     }
 
     /**
+     * The update the plugins tick may install on its own for an installed
+     * plugin, when the catalog has one: approved by the offering catalog file
+     * for that version (socio-146, `approvalDecision`), or else allowed by
+     * the plugin's own **Install updates automatically** (socio-62,
+     * `autoUpdateDecision`). The grant, the review, and whether it installs
+     * now. Undefined when neither applies.
+     */
+    approvedUpdate(id: string): ApprovedUpdate | undefined {
+        const row = this.current(id);
+        const next = row && this.catalogUpdate(id);
+        if (!row || !next) {
+            return undefined;
+        }
+        const review = this.reviewOf(row, next);
+        const base = { review, from: row.version, name: next.name };
+        // A site-file approval for this version first; else the plugin's own setting (socio-62).
+        const approval = this.approvals.get(id)?.find((item) => item.id === id && item.version === next.version);
+        if (approval) {
+            return {
+                ...base,
+                grant: { kind: 'site', approval },
+                decision: approvalDecision(approval, row.manifest, next, review),
+            };
+        }
+        const policy = this.autoUpdatePolicy(id);
+        if (policy) {
+            return {
+                ...base,
+                grant: { kind: 'setting', ...policy },
+                decision: autoUpdateDecision(row.manifest, next, review),
+            };
+        }
+        return undefined;
+    }
+
+    /**
      * Adopts the catalog's current manifest for an installed service plugin,
      * in place (CB-370): its version, image, permissions, datasets, webhooks
      * and every other declaration become the catalog's, and its data, config
@@ -888,7 +978,22 @@ export class PluginService implements PluginsShape, PluginHostShape {
      * manifest's, so it widens only here, by an admin. Answers the versions
      * before and after; `changed` is false when there was nothing to adopt.
      */
-    async updateFromCatalog(id: string, by = 'system', options: { acknowledged?: PluginUpdateAck } = {}) {
+    async updateFromCatalog(
+        id: string,
+        by = 'system',
+        options: {
+            acknowledged?: PluginUpdateAck;
+            /**
+             * socio-146: an update no admin confirms (one the site file
+             * approves). It is adopted only over the exact revisions its
+             * acknowledgment names, additions or not (another runtime's
+             * newer update meanwhile is never undone), and never deletes a
+             * stored setting: when a save meanwhile gives a setting the new
+             * manifest drops a value, it isn't adopted.
+             */
+            unattended?: boolean;
+        } = {},
+    ) {
         const row = this.fresh(id);
         if (!row) {
             throw new PluginError('That plugin is not installed.', 404, 'plugins.not_installed');
@@ -921,7 +1026,10 @@ export class PluginService implements PluginsShape, PluginHostShape {
         // to both revisions: the catalog, the installed manifest or its
         // settings may have changed since the admin's page listed it.
         const review = this.reviewOf(row, next);
-        if (review.additions.length && !pluginUpdateAcknowledged(review, options.acknowledged)) {
+        const unbound =
+            options.unattended &&
+            (options.acknowledged?.from !== review.from || options.acknowledged?.to !== review.to);
+        if (unbound || (review.additions.length && !pluginUpdateAcknowledged(review, options.acknowledged))) {
             throw new PluginError(
                 `This update adds what ${row.manifest.name} ${row.version} doesn’t have (${next.name} ${next.version}). Review it and confirm again.`,
                 409,
@@ -975,6 +1083,9 @@ export class PluginService implements PluginsShape, PluginHostShape {
                 (stored, settings) => {
                     const now = storedManifest(stored);
                     if (now !== JSON.stringify(row.manifest) && now !== JSON.stringify(next)) {
+                        return false;
+                    }
+                    if (options.unattended && Object.keys(settings).some((key) => !Object.hasOwn(fields, key))) {
                         return false;
                     }
                     const keys = pluginUpdateDiff(
@@ -1427,6 +1538,7 @@ export class PluginService implements PluginsShape, PluginHostShape {
         await this.datasets?.revokeGrants?.(id, by);
         this.refresh();
         await this.releaseNotes.forget(id);
+        await this.jobs.forget(id);
         this.closeSockets(id);
         await this.endGrants(id, by);
         this.options.log?.(`Plugins: uninstalled ${id}. Its data was kept.`);
@@ -1873,6 +1985,44 @@ export class PluginService implements PluginsShape, PluginHostShape {
      * session check reads the audience) and drops its tools from their
      * agents and socios at their next call.
      */
+    /**
+     * socio-62: whether a plugin installs catalog updates that add nothing on
+     * its own, and who turned that on and when. Undefined when it is off.
+     */
+    autoUpdatePolicy(id: string) {
+        const row = this.repo.updatePolicy(id);
+        return row ? { setBy: row.setBy, setAt: row.setAt } : undefined;
+    }
+
+    /**
+     * socio-62: turns automatic updates on or off for an installed service
+     * plugin (a bundled one updates with Socio). Answers whether it changed.
+     */
+    async setAutoUpdate(id: string, on: boolean, by: string) {
+        const row = this.fresh(id);
+        if (!row) {
+            throw new PluginError('That plugin is not installed.', 404, 'plugins.not_installed');
+        }
+        if (row.mode !== 'service') {
+            throw new PluginError(
+                'This plugin runs inside Socio and updates with it.',
+                400,
+                'plugins.bundled_no_update',
+            );
+        }
+        // The install's check, the comparison and the change are one transaction:
+        // an uninstall or the same change landing meanwhile is seen, never undone.
+        const result = await this.repo.setUpdatePolicy(id, on ? { setBy: by, setAt: Date.now() } : undefined);
+        if (result === 'missing') {
+            throw new PluginError('That plugin is not installed.', 404, 'plugins.not_installed');
+        }
+        if (result === 'same') {
+            return { changed: false };
+        }
+        this.options.log?.(`Plugins: ${id} ${on ? 'installs' : 'no longer installs'} catalog updates on its own.`);
+        return { changed: true };
+    }
+
     async setAudience(id: string, audience: PluginAudience, by = 'system') {
         const row = this.fresh(id);
         if (!row) {

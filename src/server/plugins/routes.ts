@@ -1,4 +1,5 @@
 import { Hono, type Context } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 
 import { redactAppLog } from '@socio/foundation/apps/log-redact';
 import { DataError } from '@socio/foundation/dataspace/data-error';
@@ -7,19 +8,23 @@ import { errorBody, errorParamsOf } from '@socio/foundation/http/error-body';
 import { requireAdmin } from '@socio/foundation/http/guards';
 import type { PluginBindingChoices } from '@socio/shared/plugins/bindings';
 import { pluginBackupStatuses, pluginStorageWarnings } from '@socio/shared/plugins/plugin-backup';
-import { PluginSpecError } from '@socio/shared/plugins/plugin-service';
 import {
-    PLUGIN_UPDATE_ACK_MAX,
-    pluginUpdateAdditionLabel,
-    type PluginUpdateAck,
-} from '@socio/shared/plugins/plugin-update';
-import { pluginAudience, pluginMode, type PluginManifest } from '@socio/shared/plugins/plugins';
+    PLUGIN_JOB_CODE,
+    PLUGIN_JOB_EVERY_MAX_SECONDS,
+    PLUGIN_JOB_EVERY_MIN_SECONDS,
+    PLUGIN_JOB_ID,
+} from '@socio/shared/plugins/plugin-jobs';
+import { PluginSpecError } from '@socio/shared/plugins/plugin-service';
+import { PLUGIN_UPDATE_ACK_MAX, type PluginUpdateAck } from '@socio/shared/plugins/plugin-update';
+import { pluginAudience, pluginMode } from '@socio/shared/plugins/plugins';
 
 import type { ActorActionsShape, ActorCall } from '../actors/contract.js';
 import type { AuditShape } from '../workspace/contract.js';
 
+import { approvalState, autoUpdateNotice, updateAuditDetail } from './approved-updates.js';
 import { PluginCatalogError, type CatalogStateView } from './catalogs.js';
 import type { InstalledPlugin } from './contract.js';
+import { maskJobReason, type PluginJobOutcome } from './jobs.js';
 import { PluginError, type PluginService } from './service.js';
 
 /**
@@ -82,6 +87,19 @@ function requestReason(value: unknown) {
     return reason && reason.length <= 200 ? reason : undefined;
 }
 
+/** The largest job report body, in bytes (socio-157). */
+const JOB_REPORT_MAX_BYTES = 2048;
+
+/** A job report's body (socio-157): a JSON object, else null. Its size is held to 2 KB before it is read. */
+function jobReportBody(raw: string): { ok?: unknown; code?: unknown; reason?: unknown; everySeconds?: unknown } | null {
+    try {
+        const value: unknown = JSON.parse(raw);
+        return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+    } catch {
+        return null;
+    }
+}
+
 /** The sensitive scopes a request says the admin reviewed (`acknowledged`), strings only. */
 function acknowledgedScopes(value: unknown): string[] {
     return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string').slice(0, 8) : [];
@@ -133,7 +151,24 @@ function auditAddress(value: unknown) {
     }
 }
 
-export function pluginRoutes(plugins: PluginService, actions: PluginRoutesActions, audit?: Pick<AuditShape, 'audit'>) {
+/** socio-62: a service plugin's Install updates automatically, for its page: on (who, when) or off. */
+function autoUpdateOf(plugins: PluginService, row: Pick<InstalledPlugin, 'id' | 'mode'>) {
+    if (row.mode !== 'service') {
+        return {};
+    }
+    const policy = plugins.autoUpdatePolicy(row.id);
+    return {
+        autoUpdate: policy
+            ? { enabled: true, setBy: plugins.personName(policy.setBy), setAt: policy.setAt }
+            : { enabled: false },
+    };
+}
+
+export function pluginRoutes(
+    plugins: PluginService,
+    actions: PluginRoutesActions,
+    audit?: Pick<AuditShape, 'audit'> & Partial<Pick<AuditShape, 'auditOf'>>,
+) {
     const app = new Hono<AppEnv>();
     // Everything but launch, data and actor is the admin's.
     app.use('/plugins', requireAdmin);
@@ -144,6 +179,14 @@ export function pluginRoutes(plugins: PluginService, actions: PluginRoutesAction
         }
         // A plugin's own backup request (CB-458): its identity and proof, checked at the edge and below.
         if (rest[0] === 'backup' && rest[1] === 'request' && rest.length === 2) {
+            return next();
+        }
+        // Its own job reports and retirements (socio-157), the same way.
+        if (
+            rest[0] === 'jobs' &&
+            ((rest.length === 3 && rest[2] === 'report' && c.req.method === 'POST') ||
+                (rest.length === 2 && c.req.method === 'DELETE'))
+        ) {
             return next();
         }
         return requireAdmin(c, next);
@@ -313,7 +356,10 @@ export function pluginRoutes(plugins: PluginService, actions: PluginRoutesAction
                     unanswered = true;
                     return undefined;
                 });
-                const update = plugins.updateReview(row.id);
+                const review = plugins.updateReview(row.id);
+                // socio-146: an update the site file approves, installed at the next check or held for a tap.
+                const approval = review && approvalState(plugins, row.id, audit);
+                const update = review && (approval ? { ...review, approval } : review);
                 return {
                     id: row.id,
                     name: row.manifest.name,
@@ -341,6 +387,8 @@ export function pluginRoutes(plugins: PluginService, actions: PluginRoutesAction
                     ...(row.mode === 'service' ? { egress: plugins.egress(row) } : {}),
                     // Whether its own volumes are backed up (CB-458); only plugins with state.
                     ...backupOf(row, plugins),
+                    // socio-62: Install updates automatically, and who turned it on when.
+                    ...autoUpdateOf(plugins, row),
                     // The catalog's newer manifest **Update** adopts (CB-370), and
                     // what it adds for the admin to review and acknowledge (CB-531).
                     ...(update ? { update } : {}),
@@ -528,6 +576,34 @@ export function pluginRoutes(plugins: PluginService, actions: PluginRoutesAction
         return c.json(result.body, result.status as 200);
     });
 
+    // socio-62: Install updates automatically, on or off. Any admin may set
+    // it; each change is in the workspace audit, and every admin is told.
+    app.put('/plugins/:id/auto-update', async (c) => {
+        const id = c.req.param('id');
+        const user = c.get('user');
+        const body = (await c.req.json().catch(() => null)) as { enabled?: unknown } | null;
+        if (typeof body?.enabled !== 'boolean') {
+            return c.json({ error: 'Send enabled: true or false.', code: 'plugins.auto_update_invalid' }, 400);
+        }
+        const on = body.enabled;
+        const result = await run(async () => {
+            const changed = await plugins.setAutoUpdate(id, on, user.id);
+            if (changed.changed) {
+                audit?.audit({
+                    actor: user.id,
+                    action: 'update',
+                    targetKind: 'plugin_update_policy',
+                    targetId: id,
+                    detail: `install updates automatically ${on ? 'on' : 'off'}`,
+                });
+                const name = plugins.get(id)?.manifest.name ?? id;
+                void plugins.tellAdmins(autoUpdateNotice(id, name, on, user.name || user.id));
+            }
+            return { changed: changed.changed, enabled: on };
+        });
+        return c.json(result.body, result.status as 200);
+    });
+
     // CB-370: adopt the catalog's current manifest in place (a new version,
     // image, webhooks), keeping the plugin's data, config and identity. In
     // the workspace audit with both versions and the public paths, which an
@@ -540,9 +616,6 @@ export function pluginRoutes(plugins: PluginService, actions: PluginRoutesAction
             const acknowledged = updateAck(body.acknowledged);
             const updated = await plugins.updateFromCatalog(id, by, acknowledged ? { acknowledged } : {});
             if (updated.changed) {
-                const paths = (manifest: PluginManifest | undefined) =>
-                    (manifest?.webhooks ?? []).map((hook) => `${hook.method ?? 'POST'} ${hook.path}`).join(', ') ||
-                    'none';
                 audit?.audit({
                     actor: by,
                     action: 'update',
@@ -550,13 +623,7 @@ export function pluginRoutes(plugins: PluginService, actions: PluginRoutesAction
                     targetId: id,
                     // The webhooks: at most 10 paths a side. CB-531: the additions the
                     // admin acknowledged, by key and in the words the review showed.
-                    detail: `from ${updated.from} to ${updated.to}; webhooks ${paths(updated.previous)} -> ${paths(updated.manifest)}; acknowledged ${
-                        updated.acknowledged?.length
-                            ? updated.acknowledged
-                                  .map((addition) => `${addition.key} (${pluginUpdateAdditionLabel(addition)})`)
-                                  .join('; ')
-                            : 'nothing (it adds nothing)'
-                    }; revision ${updated.revision}`,
+                    detail: updateAuditDetail(updated),
                 });
             }
             return { changed: updated.changed, from: updated.from, version: updated.to };
@@ -639,6 +706,98 @@ export function pluginRoutes(plugins: PluginService, actions: PluginRoutesAction
             return c.json({ error: asked.error, code: asked.code }, asked.status);
         }
         return c.json({ accepted: true, coalesced: asked.coalesced }, 202);
+    });
+
+    // ---- job health (socio-157) -------------------------------------------
+    // A plugin's own report on one of its jobs (`socio.jobs.report`), by
+    // its identity token and proof only (`mountPluginJobReports`): at most
+    // 16 jobs, 60 reports a minute. The reason is masked before it is kept.
+    const ownJob = (c: Context<AppEnv>) => {
+        const id = c.req.param('id') ?? '';
+        const caller = c.get('pluginService');
+        if (caller?.pluginId !== id || !caller.identity) {
+            return {
+                refusal: c.json(
+                    { error: 'Send the plugin’s own identity token and its proof.', code: 'plugins.identity_required' },
+                    401,
+                ),
+            };
+        }
+        const job = c.req.param('job') ?? '';
+        if (!PLUGIN_JOB_ID.test(job)) {
+            return {
+                refusal: c.json(
+                    {
+                        error: 'A job id is 1 to 40 lowercase letters, digits and dashes, starting with a letter or digit.',
+                        code: 'plugins.job_invalid',
+                    },
+                    400,
+                ),
+            };
+        }
+        if (!plugins.jobs.ready()) {
+            return {
+                refusal: c.json({ error: 'Job reports aren’t set up yet.', code: 'plugins.jobs_not_ready' }, 503),
+            };
+        }
+        return { id, job };
+    };
+    const JOB_REPORT_SHAPE =
+        'Send { "ok": true, "everySeconds": n } or { "ok": false, "code": "…", "reason"?: "…", "everySeconds": n }, at most 2 KB: everySeconds 60 to 604800, code 1 to 40 of a-z 0-9 _ . -.';
+    app.post(
+        '/plugins/:id/jobs/:job/report',
+        // Bytes, counted as the body streams in: a bigger one is never buffered whole.
+        bodyLimit({
+            maxSize: JOB_REPORT_MAX_BYTES,
+            onError: (c) => c.json({ error: JOB_REPORT_SHAPE, code: 'plugins.job_report_invalid' }, 400),
+        }),
+        async (c) => {
+            const own = ownJob(c);
+            if ('refusal' in own) {
+                return own.refusal;
+            }
+            const body = jobReportBody(await c.req.text().catch(() => ''));
+            const every = body?.everySeconds;
+            const everyOk =
+                typeof every === 'number' &&
+                Number.isInteger(every) &&
+                every >= PLUGIN_JOB_EVERY_MIN_SECONDS &&
+                every <= PLUGIN_JOB_EVERY_MAX_SECONDS;
+            const failed = body?.ok === false;
+            const codeOk = !failed || (typeof body?.code === 'string' && PLUGIN_JOB_CODE.test(body.code));
+            const reasonOk = body?.reason === undefined || (failed && typeof body.reason === 'string');
+            if (!body || (body.ok !== true && !failed) || !everyOk || !codeOk || !reasonOk) {
+                return c.json({ error: JOB_REPORT_SHAPE, code: 'plugins.job_report_invalid' }, 400);
+            }
+            const reason = failed ? maskJobReason(body.reason) : undefined;
+            const outcome: PluginJobOutcome = failed
+                ? { ok: false, code: body.code as string, ...(reason ? { reason } : {}) }
+                : { ok: true };
+            const result = await plugins.jobs.report(own.id, own.job, outcome, every);
+            if (!result.ok) {
+                if (result.status === 429) {
+                    c.header('Retry-After', String(result.retryAfterSeconds));
+                }
+                return c.json(errorBody(result.error, result.code, result.params), result.status);
+            }
+            return c.json({ recorded: true }, 202);
+        },
+    );
+    // The plugin no longer runs this job: it is forgotten (and leaves /metrics).
+    app.delete('/plugins/:id/jobs/:job', async (c) => {
+        const own = ownJob(c);
+        if ('refusal' in own) {
+            return own.refusal;
+        }
+        return c.json({ retired: await plugins.jobs.retire(own.id, own.job) });
+    });
+    // A plugin's jobs, for its page (admins): the masked reason shows only here.
+    app.get('/plugins/:id/jobs', (c) => {
+        const row = plugins.get(c.req.param('id'));
+        if (!row) {
+            return c.json({ error: 'That plugin isn’t installed.', code: 'plugins.not_installed' }, 404);
+        }
+        return c.json({ jobs: plugins.jobs.views(row.id) });
     });
 
     // A new identity token for the plugin's service now.

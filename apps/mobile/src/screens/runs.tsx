@@ -407,13 +407,14 @@ function RunTrace({ runId, version }: { runId: string; version: string }) {
 }
 
 function Step({ step }: { step: TimelineStep }) {
+    const say = useSay();
     const bad = step.tone === 'bad';
     return (
         <View accessible className="min-h-11 flex-row items-start gap-2 py-1.5" testID={`run-step-${step.id}`}>
             <AppSymbol name={STEP_ICONS[step.icon]} color={bad ? 'destructive' : 'muted-foreground'} />
             <View className="min-w-0 flex-1 gap-0.5">
                 <Text tone={step.tone === 'muted' ? 'muted' : 'default'}>
-                    {step.verb}
+                    {say(step.verb)}
                     {step.detail ? <Text variant="subheadline" tone="muted">{` · ${step.detail}`}</Text> : null}
                 </Text>
                 {step.outcome ? (

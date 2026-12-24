@@ -2,7 +2,10 @@
  * The friendly names of the socios' tools (CB-72), shared by the web and
  * the app. A label names its icon; each client maps the names to
  * its own icon set (the web's lucide-react, the app's), so nothing here
- * imports one.
+ * imports one. Its words are keys of the `chat.tools` namespace with
+ * their values (the names and titles a step acted on), which each client
+ * says in its reader's language (`sayToolLine`), so nothing here holds
+ * English either.
  */
 
 /** The icons a step may show, by lucide name. */
@@ -49,31 +52,68 @@ export type ToolIcon = (typeof TOOL_ICONS)[number];
 /** A tool call's arguments, parsed (empty while they stream). */
 export type Args = Record<string, unknown>;
 
-/** What a step does while it runs, and once done. */
-type Verbs = readonly [doing: string, done: string];
+/** The namespace of the steps' words. */
+export const TOOL_LABELS_NS = 'chat.tools';
+
+/** A step's words: a `chat.tools` key (with its namespace) and its values, said by the client. */
+export interface ToolWords {
+    /** `chat.tools:<key>`. */
+    readonly key: string;
+    /** Its variables (names, titles, a count), a nested line said first. */
+    readonly values?: Readonly<Record<string, string | number | ToolWords>>;
+}
+
+/** What a step shows: its words, or data as it is (a path, a host, a command, an issue's id). */
+export type ToolLine = string | ToolWords;
+
+/** A `t` as i18next's: a key with its namespace, and its values. */
+export type ToolTranslate = (key: string, values?: Record<string, unknown>) => string;
+
+/** `line` in words through `t`, nested lines first; data as it is. */
+export function sayToolLine(t: ToolTranslate, line: ToolLine): string {
+    if (typeof line === 'string') {
+        return line;
+    }
+    if (line.values === undefined) {
+        return t(line.key);
+    }
+    const values: Record<string, unknown> = {};
+    for (const [name, value] of Object.entries(line.values)) {
+        values[name] = typeof value === 'object' ? sayToolLine(t, value) : value;
+    }
+    return t(line.key, values);
+}
+
+/** A tool's own words: `key` under its name's (`search_web` → `chat.tools:search-web.<key>`). */
+type Own = (key: string, values?: ToolWords['values']) => ToolWords;
 
 interface ToolLabel {
     icon: ToolIcon;
-    verbs: Verbs | ((args: Args) => Verbs);
+    /**
+     * Which of its verb pairs a call reads: a key under the tool's own
+     * (`withdraw` → `vote-improvement.withdraw.running`), or none for its
+     * own `running` and `done`.
+     */
+    variant?: (args: Args) => string | undefined;
     /**
      * What it acted on, finishing the sentence: "for “export”" after
      * "Searched the board". From the arguments, or the result's title.
      */
-    detail?: (args: Args, result: Args) => string | undefined;
+    detail?: (args: Args, result: Args, own: Own) => ToolLine | undefined;
     /** The detail is code (a command): it shows in monospace. */
     code?: boolean;
 }
 
 const text = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim() : undefined);
 const clip = (value: string, max = 60) => (value.length > max ? `${value.slice(0, max - 1)}…` : value);
-const quote = (value: unknown) => {
+/** `make` of the value, clipped, when there is one. */
+const given = (value: unknown, make: (found: string) => ToolLine) => {
     const found = text(value);
-    return found ? `“${clip(found)}”` : undefined;
+    return found ? make(clip(found)) : undefined;
 };
-const prefixed = (word: string, value: unknown) => {
-    const found = text(value);
-    return found ? `${word} ${clip(found)}` : undefined;
-};
+/** A name or title in the reader's quotation marks: “export”. */
+const quote = (value: unknown) =>
+    given(value, (found) => ({ key: `${TOOL_LABELS_NS}:quoted`, values: { text: found } }));
 const host = (value: unknown) => {
     const found = text(value);
     if (!found) {
@@ -94,418 +134,301 @@ const definitionName = (args: Args) => quote(fields(args.definition).name);
 /** The title of the dashboard a result names (`{ dashboard: { title } }`). */
 const dashboardTitle = (result: Args) => quote(fields(result.dashboard).title);
 
+/** The tool's `detail` line with the value as `name`, when there is one. */
+const into = (own: Own, name: string, value: unknown) => given(value, (found) => own('detail', { [name]: found }));
+
 /**
- * An icon and plain verbs per tool,
- * so a step reads "Searched the board for “export”". A tool not listed
- * reads "Used <its name in words>".
+ * An icon, verbs and what each acted on per tool, so a step reads
+ * "Searched the board for “export”". Each tool's words are under its name
+ * in `chat.tools` (`running`, `done`, `detail`, and `none` for what it
+ * acted on when the call doesn't say). A tool not listed reads
+ * "Used <its name in words>".
  */
 const labels: Record<string, ToolLabel> = {
     search_improvements: {
         icon: 'search',
-        verbs: ['Searching the board', 'Searched the board'],
-        detail: (args) => prefixed('for', quote(args.query)),
+        detail: (args, _result, own) => into(own, 'query', args.query),
     },
     read_improvement: {
         icon: 'circle-dot',
-        verbs: ['Reading', 'Read'],
-        detail: (args) => text(args.issue) ?? 'an item on the board',
+        detail: (args, _result, own) => text(args.issue) ?? own('none'),
     },
     file_improvement: {
         icon: 'square-pen',
-        verbs: ['Filing on the board', 'Filed on the board'],
         detail: (args) => quote(args.title),
     },
     vote_improvement: {
         icon: 'thumbs-up',
-        verbs: (args) =>
-            args.withdraw === true ? ['Withdrawing your vote on', 'Withdrew your vote on'] : ['Voting on', 'Voted on'],
+        variant: (args) => (args.withdraw === true ? 'withdraw' : undefined),
         detail: (args) => text(args.issue),
     },
     comment_on_improvement: {
         icon: 'message-square',
-        verbs: ['Commenting on', 'Commented on'],
         detail: (args) => text(args.issue),
     },
     set_improvement_status: {
         icon: 'circle-dot',
-        verbs: ['Changing the status of', 'Changed the status of'],
         detail: (args) => text(args.issue),
     },
-    list_authorized_spaces: {
-        icon: 'library',
-        verbs: ['Listing the Spaces', 'Listed the Spaces'],
-    },
+    list_authorized_spaces: { icon: 'library' },
     create_space: {
         icon: 'folder-plus',
-        verbs: ['Asking to create the Space', 'Asked to create the Space'],
         detail: (args) => quote(args.name),
     },
     rename_space: {
         icon: 'square-pen',
-        verbs: ['Renaming the Space', 'Renamed the Space'],
-        detail: (args) => prefixed('to', quote(args.name)),
+        detail: (args, _result, own) => into(own, 'name', args.name),
     },
-    list_space_pages: {
-        icon: 'files',
-        verbs: ['Listing pages', 'Listed pages'],
-    },
+    list_space_pages: { icon: 'files' },
     search_space_pages: {
         icon: 'search',
-        verbs: ['Searching pages', 'Searched pages'],
-        detail: (args) => prefixed('for', quote(args.query)),
+        detail: (args, _result, own) => into(own, 'query', args.query),
     },
     read_space_page: {
         icon: 'file-text',
-        verbs: ['Reading', 'Read'],
-        detail: (args, result) => titleOf(args, result) ?? 'a page',
+        detail: (args, result, own) => titleOf(args, result) ?? own('none'),
     },
     create_space_page: {
         icon: 'file-plus',
-        verbs: ['Creating', 'Created'],
-        detail: (args, result) => titleOf(args, result) ?? 'a page',
+        detail: (args, result, own) => titleOf(args, result) ?? own('none'),
     },
     edit_space_page: {
         icon: 'file-pen',
-        verbs: ['Editing', 'Edited'],
-        detail: (args, result) => titleOf(args, result) ?? 'a page',
+        detail: (args, result, own) => titleOf(args, result) ?? own('none'),
     },
     move_space_page: {
         icon: 'folder-input',
-        verbs: ['Moving', 'Moved'],
-        detail: (args, result) => titleOf(args, result) ?? 'a page',
+        detail: (args, result, own) => titleOf(args, result) ?? own('none'),
     },
-    review_space_page: {
-        icon: 'file-check',
-        verbs: ['Proposing changes to a page', 'Proposed changes to a page'],
-    },
+    review_space_page: { icon: 'file-check' },
     insert_dataset_view: {
         icon: 'chart-column',
-        verbs: ['Adding a view to a page', 'Added a view to a page'],
         detail: (args) => quote(args.title),
     },
-    data_list: {
-        icon: 'database',
-        verbs: ['Listing datasets', 'Listed datasets'],
-    },
+    data_list: { icon: 'database' },
     data_describe: {
         icon: 'database',
-        verbs: ['Describing', 'Described'],
-        detail: (args) => text(args.dataset) ?? 'a dataset',
+        detail: (args, _result, own) => text(args.dataset) ?? own('none'),
     },
     data_create_table: {
         icon: 'table',
-        verbs: ['Creating the table', 'Created the table'],
         detail: (args) => text(args.table),
     },
     data_add_column: {
         icon: 'table',
-        verbs: ['Adding a column', 'Added a column'],
-        detail: (args) => prefixed('to', args.table),
+        detail: (args, _result, own) => into(own, 'table', args.table),
     },
     data_create_index: {
         icon: 'table',
-        verbs: ['Adding an index', 'Added an index'],
-        detail: (args) => prefixed('to', args.table),
+        detail: (args, _result, own) => into(own, 'table', args.table),
     },
     data_drop_index: {
         icon: 'table',
-        verbs: ['Removing an index', 'Removed an index'],
-        detail: (args) => prefixed('from', args.table),
+        detail: (args, _result, own) => into(own, 'table', args.table),
     },
     data_analyze: {
         icon: 'table',
-        verbs: ['Refreshing query statistics', 'Refreshed query statistics'],
-        detail: (args) => prefixed('for', args.table),
+        detail: (args, _result, own) => into(own, 'table', args.table),
     },
     data_insert: {
         icon: 'table',
-        verbs: ['Adding rows', 'Added rows'],
-        detail: (args) => prefixed('to', args.table),
+        detail: (args, _result, own) => into(own, 'table', args.table),
     },
     data_upsert: {
         icon: 'table',
-        verbs: ['Saving rows', 'Saved rows'],
-        detail: (args) => prefixed('to', args.table),
+        detail: (args, _result, own) => into(own, 'table', args.table),
     },
     data_query: {
         icon: 'database',
-        verbs: ['Querying', 'Queried'],
-        detail: (args) => text(args.dataset) ?? 'a dataset',
+        detail: (args, _result, own) => text(args.dataset) ?? own('none'),
     },
     data_create_dataset: {
         icon: 'database',
-        verbs: ['Creating the dataset', 'Created the dataset'],
         detail: (args) => quote(args.name),
     },
     data_request_access: {
         icon: 'key-round',
-        verbs: ['Asking for access', 'Asked for access'],
-        detail: (args) => prefixed('to', args.dataset ?? args.folder),
+        detail: (args, _result, own) => into(own, 'target', args.dataset ?? args.folder),
     },
     // Data sources, dashboards and views (CB-452).
-    list_data_sources: {
-        icon: 'database',
-        verbs: ['Listing data sources', 'Listed data sources'],
-    },
+    list_data_sources: { icon: 'database' },
     describe_source: {
         icon: 'database',
-        verbs: ['Describing', 'Described'],
-        detail: (args) => text(args.source) ?? 'a dataset',
+        detail: (args, _result, own) => text(args.source) ?? own('none'),
     },
     preview_query: {
         icon: 'database',
-        verbs: ['Trying a query', 'Tried a query'],
-        detail: (args) => prefixed('on', fields(fields(args.spec).source).table),
+        detail: (args, _result, own) => into(own, 'table', fields(fields(args.spec).source).table),
     },
-    list_dashboards: {
-        icon: 'chart-column',
-        verbs: ['Listing dashboards', 'Listed dashboards'],
-    },
+    list_dashboards: { icon: 'chart-column' },
     read_dashboard: {
         icon: 'chart-column',
-        verbs: ['Reading', 'Read'],
-        detail: (_args, result) => dashboardTitle(result) ?? 'a dashboard',
+        detail: (_args, result, own) => dashboardTitle(result) ?? own('none'),
     },
     validate_dashboard: {
         icon: 'file-check',
-        verbs: ['Checking a dashboard', 'Checked a dashboard'],
         detail: (args) => definitionTitle(args),
     },
     preview_dashboard: {
         icon: 'chart-column',
-        verbs: ['Previewing a dashboard', 'Previewed a dashboard'],
         detail: (args) => definitionTitle(args),
     },
     create_dashboard: {
         icon: 'chart-column',
-        verbs: ['Making a dashboard', 'Made a dashboard'],
         detail: (args, result) => dashboardTitle(result) ?? definitionTitle(args),
     },
     update_dashboard: {
         icon: 'chart-column',
-        verbs: ['Changing a dashboard', 'Changed a dashboard'],
         detail: (args, result) => dashboardTitle(result) ?? definitionTitle(args),
     },
     list_views: {
         icon: 'table',
-        verbs: ['Listing views', 'Listed views'],
-        detail: (args) => prefixed('of', args.table),
+        detail: (args, _result, own) => into(own, 'table', args.table),
     },
     create_view: {
         icon: 'table',
-        verbs: ['Making a view', 'Made a view'],
-        detail: (args) => definitionName(args) ?? prefixed('of', args.table),
+        detail: (args, _result, own) => definitionName(args) ?? into(own, 'table', args.table),
     },
     update_view: {
         icon: 'table',
-        verbs: ['Changing a view', 'Changed a view'],
-        detail: (args) => definitionName(args) ?? prefixed('of', args.table),
+        detail: (args, _result, own) => definitionName(args) ?? into(own, 'table', args.table),
     },
     files_put: {
         icon: 'file-up',
-        verbs: ['Saving', 'Saved'],
-        detail: (args) => text(args.path) ?? 'a file',
+        detail: (args, _result, own) => text(args.path) ?? own('none'),
     },
     files_get: {
         icon: 'file-text',
-        verbs: ['Reading', 'Read'],
-        detail: (args) => text(args.path) ?? 'a file',
+        detail: (args, _result, own) => text(args.path) ?? own('none'),
     },
     space_media_upload: {
         icon: 'file-up',
-        verbs: ['Uploading to a Space', 'Uploaded to a Space'],
-        detail: (args) =>
-            Array.isArray(args.files) ? `${args.files.length} file${args.files.length === 1 ? '' : 's'}` : 'files',
+        detail: (args, _result, own) =>
+            Array.isArray(args.files) ? own('files', { count: args.files.length }) : own('none'),
     },
     files_copy: {
         icon: 'copy',
-        verbs: ['Copying', 'Copied'],
-        detail: (args) => text(args.from) ?? 'a file',
+        detail: (args, _result, own) => text(args.from) ?? own('none'),
     },
     files_list: {
         icon: 'folder-open',
-        verbs: ['Listing files', 'Listed files'],
-        detail: (args) => prefixed('in', args.prefix),
+        detail: (args, _result, own) => into(own, 'folder', args.prefix),
     },
-    attachments_list: {
-        icon: 'paperclip',
-        verbs: ['Listing attachments', 'Listed attachments'],
-    },
+    attachments_list: { icon: 'paperclip' },
     search_web: {
         icon: 'globe',
-        verbs: ['Searching the web', 'Searched the web'],
-        detail: (args) =>
-            prefixed('for', quote(Array.isArray(args.search_queries) ? args.search_queries[0] : args.objective)),
+        detail: (args, _result, own) =>
+            into(own, 'query', Array.isArray(args.search_queries) ? args.search_queries[0] : args.objective),
     },
     read_public_page: {
         icon: 'globe',
-        verbs: ['Reading', 'Read'],
-        detail: (args) => host(args.url) ?? 'a web page',
+        detail: (args, _result, own) => host(args.url) ?? own('none'),
     },
     http_get: {
         icon: 'globe',
-        verbs: ['Fetching', 'Fetched'],
-        detail: (args) => host(args.url) ?? 'a web address',
+        detail: (args, _result, own) => host(args.url) ?? own('none'),
     },
     http_json: {
         icon: 'globe',
-        verbs: ['Fetching', 'Fetched'],
-        detail: (args) => host(args.url) ?? 'a web address',
+        detail: (args, _result, own) => host(args.url) ?? own('none'),
     },
-    request_capability: {
-        icon: 'lightbulb',
-        verbs: ['Asking the team for a capability', 'Asked the team for a capability'],
-    },
+    request_capability: { icon: 'lightbulb' },
     job_save: {
         icon: 'file-code',
-        verbs: ['Saving the job', 'Saved the job'],
         detail: (args) => quote(args.name),
     },
-    job_run: { icon: 'play', verbs: ['Running a job', 'Ran a job'] },
-    job_list: { icon: 'list-checks', verbs: ['Listing jobs', 'Listed jobs'] },
-    job_logs: {
-        icon: 'scroll-text',
-        verbs: ['Reading a job’s logs', 'Read a job’s logs'],
-    },
-    job_status: {
-        icon: 'list-checks',
-        verbs: ['Checking on a job', 'Checked on a job'],
-    },
-    job_inspect: {
-        icon: 'list-checks',
-        verbs: ['Inspecting a job', 'Inspected a job'],
-    },
-    job_retry: { icon: 'play', verbs: ['Retrying a job', 'Retried a job'] },
+    job_run: { icon: 'play' },
+    job_list: { icon: 'list-checks' },
+    job_logs: { icon: 'scroll-text' },
+    job_status: { icon: 'list-checks' },
+    job_inspect: { icon: 'list-checks' },
+    job_retry: { icon: 'play' },
     schedule_create: {
         icon: 'calendar-clock',
-        verbs: ['Scheduling', 'Scheduled'],
-        detail: (args) => quote(args.title) ?? 'a task',
+        detail: (args, _result, own) => quote(args.title) ?? own('none'),
     },
-    schedule_list: {
-        icon: 'calendar-clock',
-        verbs: ['Listing schedules', 'Listed schedules'],
-    },
+    schedule_list: { icon: 'calendar-clock' },
     goal_set: {
         icon: 'target',
-        verbs: ['Setting a goal', 'Set a goal'],
         detail: (args) => quote(args.title),
     },
-    goal_list: { icon: 'target', verbs: ['Listing goals', 'Listed goals'] },
-    goal_comment: {
-        icon: 'target',
-        verbs: ['Commenting on a goal', 'Commented on a goal'],
-    },
-    goal_update: { icon: 'target', verbs: ['Updating a goal', 'Updated a goal'] },
+    goal_list: { icon: 'target' },
+    goal_comment: { icon: 'target' },
+    goal_update: { icon: 'target' },
     app_register: {
         icon: 'app-window',
-        verbs: ['Registering the app', 'Registered the app'],
         detail: (args) => quote(args.name),
     },
-    app_list: { icon: 'app-window', verbs: ['Listing apps', 'Listed apps'] },
+    app_list: { icon: 'app-window' },
     app_logs: {
         icon: 'app-window',
-        verbs: ['Reading the app’s logs', 'Read the app’s logs'],
         detail: (args) => quote(args.app),
     },
     app_unregister: {
         icon: 'app-window',
-        verbs: ['Removing the app', 'Removed the app'],
         detail: (args) => quote(args.app),
     },
     app_package: {
         icon: 'app-window',
-        verbs: ['Packaging the app', 'Packaged the app'],
         detail: (args) => quote(args.app),
     },
-    app_promote: {
-        icon: 'app-window',
-        verbs: ['Promoting an app', 'Promoted an app'],
-    },
-    app_update: {
-        icon: 'app-window',
-        verbs: ['Updating an app', 'Updated an app'],
-    },
-    app_combine: {
-        icon: 'app-window',
-        verbs: ['Combining apps', 'Combined apps'],
-    },
+    app_promote: { icon: 'app-window' },
+    app_update: { icon: 'app-window' },
+    app_combine: { icon: 'app-window' },
     copilotkit_load_skill: {
         icon: 'book-open',
-        verbs: ['Loading the skill', 'Loaded the skill'],
         detail: (args) => quote(args.skill_name),
     },
     copilotkit_read_skill_file: {
         icon: 'book-open',
-        verbs: ['Reading', 'Read'],
-        detail: (args) => text(args.path) ?? 'a skill file',
+        detail: (args, _result, own) => text(args.path) ?? own('none'),
     },
     // The socio's computer (CB-72: the inline computer card's labels).
     computer_navigate: {
         icon: 'globe',
-        verbs: ['Opening', 'Opened'],
-        detail: (args) => host(args.url) ?? 'a website',
+        detail: (args, _result, own) => host(args.url) ?? own('none'),
     },
-    computer_snapshot: {
-        icon: 'monitor',
-        verbs: ['Inspecting the browser', 'Inspected the browser'],
-    },
-    computer_read: {
-        icon: 'monitor',
-        verbs: ['Reading the page', 'Read the page'],
-    },
-    computer_screenshot: {
-        icon: 'monitor',
-        verbs: ['Looking at the browser', 'Looked at the browser'],
-    },
-    computer_click: {
-        icon: 'mouse-pointer-click',
-        verbs: ['Clicking in the browser', 'Clicked in the browser'],
-    },
-    computer_type: {
-        icon: 'keyboard',
-        verbs: ['Typing in the browser', 'Typed in the browser'],
-    },
+    computer_snapshot: { icon: 'monitor' },
+    computer_read: { icon: 'monitor' },
+    computer_screenshot: { icon: 'monitor' },
+    computer_click: { icon: 'mouse-pointer-click' },
+    computer_type: { icon: 'keyboard' },
     computer_key: {
         icon: 'keyboard',
-        verbs: ['Pressing', 'Pressed'],
-        detail: (args) => text(args.key) ?? 'a key',
+        detail: (args, _result, own) => text(args.key) ?? own('none'),
     },
-    computer_scroll: {
-        icon: 'monitor',
-        verbs: ['Scrolling the page', 'Scrolled the page'],
-    },
+    computer_scroll: { icon: 'monitor' },
     computer_files_write: {
         icon: 'file-up',
-        verbs: ['Saving', 'Saved'],
-        detail: (args) => text(args.path) ?? 'a file',
+        detail: (args, _result, own) => text(args.path) ?? own('none'),
     },
     computer_files_read: {
         icon: 'file-text',
-        verbs: ['Reading', 'Read'],
-        detail: (args) => text(args.path) ?? 'a file',
+        detail: (args, _result, own) => text(args.path) ?? own('none'),
     },
     computer_files_list: {
         icon: 'folder-open',
-        verbs: ['Listing files', 'Listed files'],
-        detail: (args) => prefixed('in', args.path),
+        detail: (args, _result, own) => into(own, 'folder', args.path),
     },
     computer_exec: {
         icon: 'terminal',
         // A command of several lines is a script.
-        verbs: (args) =>
-            text(args.command)?.includes('\n')
-                ? ['Running a script', 'Ran a script']
-                : ['Running a command', 'Ran a command'],
+        variant: (args) => (text(args.command)?.includes('\n') ? 'script' : 'command'),
         detail: (args) => text(args.command)?.split('\n')[0],
         code: true,
     },
 };
 
+/** The tools with labels of their own, by name. */
+export const LABELED_TOOLS: readonly string[] = Object.keys(labels);
+
 /** A step's label as it shows. */
 export interface ToolLabelText {
     icon: ToolIcon;
-    verb: string;
-    detail?: string;
+    /** "Searched the board", in `chat.tools` words. */
+    verb: ToolWords;
+    /** What it acted on, muted after the verb: words, or data as it is. */
+    detail?: ToolLine;
     code?: boolean;
 }
 
@@ -517,21 +440,36 @@ const words = (name: string) =>
         .toLowerCase()
         .trim();
 
+/** A tool's key in `chat.tools`: its name with hyphens (`search_web` → `search-web`). */
+const keyOf = (name: string) => name.replace(/_/g, '-');
+
 /**
  * A step's icon (by name) and sentence, split as it shows: the verb, then
- * what it acted on (muted). `done` picks the past tense.
+ * what it acted on (muted). `done` picks the past tense. A tool without a
+ * label of its own (one added later, or an old run's) reads "Used <its
+ * name in words>".
  */
 export function toolLabel(name: string, args: Args, result: Args, done: boolean): ToolLabelText {
+    const tense = done ? 'done' : 'running';
     const label = labels[name];
     if (!label) {
-        const named = words(name) || 'a tool';
-        return { icon: 'wrench', verb: done ? `Used ${named}` : `Using ${named}` };
+        const named = words(name);
+        return {
+            icon: 'wrench',
+            verb: named
+                ? { key: `${TOOL_LABELS_NS}:unknown.${tense}`, values: { name: named } }
+                : { key: `${TOOL_LABELS_NS}:unnamed.${tense}` },
+        };
     }
-    const verbs = typeof label.verbs === 'function' ? label.verbs(args) : label.verbs;
+    const base = `${TOOL_LABELS_NS}:${keyOf(name)}`;
+    const own: Own = (key, values) =>
+        values === undefined ? { key: `${base}.${key}` } : { key: `${base}.${key}`, values };
+    const variant = label.variant?.(args);
+    const detail = label.detail?.(args, result, own);
     return {
         icon: label.icon,
-        verb: verbs[done ? 1 : 0],
-        detail: label.detail?.(args, result),
-        code: label.code,
+        verb: { key: variant === undefined ? `${base}.${tense}` : `${base}.${variant}.${tense}` },
+        ...(detail === undefined ? {} : { detail }),
+        ...(label.code ? { code: true } : {}),
     };
 }

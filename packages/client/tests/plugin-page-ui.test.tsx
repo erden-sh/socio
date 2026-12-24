@@ -6,9 +6,11 @@ import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { activeLocale, setActiveLocale } from '@socio/shared/locale';
+import type { PluginJobView } from '@socio/shared/plugins/plugin-jobs';
 import type { PluginUpdateReview } from '@socio/shared/plugins/plugin-update';
 import type { State, User, WorkspaceState } from '@socio/shared/types';
 
+import type { PluginJobs } from '../src/modules/plugins/plugin-jobs';
 import type { InstalledRow, PluginBackups, PluginList } from '../src/modules/plugins/plugin-rows';
 import { PLUGIN_STATUS_POLL_MS } from '../src/modules/plugins/plugin-status';
 import PluginManageRoute from '../src/modules/plugins/PluginManage.route';
@@ -80,6 +82,8 @@ let holdApplies: Promise<void> | undefined;
 let refuseApply: string | undefined;
 /** What `/api/plugins/events/backups` answers (CB-458 step 5). */
 let backups: PluginBackups | undefined;
+/** What `/api/plugins/:id/jobs` answers, by plugin id (socio-157): its jobs, or a status to fail with. */
+let jobsBy: Record<string, PluginJobs | number>;
 
 beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -92,6 +96,7 @@ beforeEach(() => {
     applyInMs = 60_000;
     saveEgress = undefined;
     backups = undefined;
+    jobsBy = {};
     list = {
         catalog: [],
         installed: [
@@ -112,6 +117,13 @@ beforeEach(() => {
             new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
         if (url.pathname === '/api/plugins' && method === 'GET') {
             return reply(list);
+        }
+        const jobsOf = /^\/api\/plugins\/([^/]+)\/jobs$/.exec(url.pathname);
+        if (jobsOf && method === 'GET') {
+            const answer = jobsBy[decodeURIComponent(jobsOf[1]!)];
+            return typeof answer === 'number'
+                ? reply({ error: 'No.', code: 'plugins.not_installed' }, answer)
+                : reply(answer ?? { jobs: [] });
         }
         if (url.pathname === '/api/plugins/events/backups' && method === 'GET' && backups) {
             return reply(backups);
@@ -387,6 +399,7 @@ it('opens a plugin’s page from its path, with settings and no replica control 
         'plugin-access',
         'plugin-settings-card',
         'plugin-datasets-card',
+        'plugin-jobs',
         'plugin-danger-zone',
     ]);
     expect(button('Uninstall…', slot('plugin-settings-card')!)).toBeUndefined();
@@ -884,6 +897,7 @@ it('shows the hosts a service plugin may reach, a url setting’s included, and 
         'plugin-settings-card',
         'plugin-egress',
         'plugin-datasets-card',
+        'plugin-jobs',
         'plugin-danger-zone',
     ]);
     const hosts = () => [...slot('plugin-egress-hosts')!.querySelectorAll('li')].map((li) => li.textContent);
@@ -1403,4 +1417,296 @@ describe('the run chip follows a service on its way up, without a reload (CB-422
         await until(() => chip(row()) === '2 of 3 running', 'two of three');
         expect(rowTone()).toBe('outline');
     });
+});
+
+it('lists approved updates the server ignores apart from skipped entries, and keeps the plugin offered (socio-146)', async () => {
+    list = {
+        catalog: [],
+        installed: [planner()],
+        catalogProblems: [
+            {
+                catalog: 'catalog.example.com',
+                entry: 0,
+                kind: 'approval',
+                reason: 'catalog.example.com lists approved updates, which only a catalog file on the server may; they are ignored.',
+            },
+            {
+                catalog: '/run/catalog.json',
+                entry: 1,
+                id: 'events',
+                kind: 'approval',
+                reason: 'Approved update 1 (events) needs approvedBy: who approved it.',
+            },
+        ],
+    };
+    open('/plugins?tab=installed');
+    await until(() => !!slot('plugin-catalog-approvals'), 'the ignored approvals');
+    const box = slot('plugin-catalog-approvals')!;
+    expect(box.querySelector('h2')?.textContent).toBe('2 approved updates are ignored');
+    expect([...box.querySelectorAll('[data-slot="plugin-catalog-approval"]')].map((row) => row.textContent)).toEqual([
+        'catalog.example.com: catalog.example.com lists approved updates, which only a catalog file on the server may; they are ignored.',
+        '/run/catalog.json: Approved update 1 (events) needs approvedBy: who approved it.',
+    ]);
+    // Not a skipped entry: no skipped box, and the plugin isn't marked as skipped.
+    expect(slot('plugin-catalog-problems')).toBeNull();
+    expect(slot('plugin-row')!.textContent).not.toContain('its catalog entry was skipped');
+});
+
+it('says on a plugin’s page when its update is approved in the site file, pending or held and why (socio-146)', async () => {
+    const review: PluginUpdateReview = {
+        version: '1.3.0',
+        from: 'a'.repeat(64),
+        to: 'b'.repeat(64),
+        additions: [],
+        removedSettings: [],
+        openAnyHttps: false,
+        addsOpenAnyHttps: false,
+        approval: { approvedBy: 'owner in chat 2026-12-24', state: 'pending' },
+    };
+    list = { catalog: [], installed: [planner({ update: review })] };
+    open('/settings/plugins/events');
+    await until(() => !!slot('plugin-update-approval'), 'the approval line');
+    expect(slot('plugin-update-approval')!.dataset.state).toBe('pending');
+    expect(slot('plugin-update-approval')!.textContent).toBe(
+        'Update to 1.3.0 is approved in the site file (owner in chat 2026-12-24). It installs on its own at the next check.',
+    );
+    // Update stays on the page for an admin who wants it now.
+    expect(part('plugin-update')?.textContent).toBe('Update to 1.3.0');
+
+    act(() => root.unmount());
+    root = createRoot(host);
+    list = {
+        catalog: [],
+        installed: [
+            planner({
+                update: {
+                    ...review,
+                    approval: {
+                        approvedBy: 'owner in chat 2026-12-24',
+                        state: 'held',
+                        reason: 'not_acknowledged',
+                        missing: ['permission:person:read'],
+                    },
+                },
+            }),
+        ],
+    };
+    open('/settings/plugins/events');
+    await until(() => slot('plugin-update-approval')?.dataset.state === 'held', 'the held line');
+    expect(slot('plugin-update-approval')!.textContent).toBe(
+        'Update to 1.3.0 is approved in the site file (owner in chat 2026-12-24), but it waits for Update: it adds what the approval doesn’t list: permission:person:read.',
+    );
+});
+
+/** A job as `GET /api/plugins/:id/jobs` gives it (socio-157). */
+const jobView = (patch: Partial<PluginJobView> = {}): PluginJobView => ({
+    job: 'notion-sync',
+    everySeconds: 900,
+    lastReportAt: Date.UTC(2026, 10, 22, 9),
+    lastSuccessAt: Date.UTC(2026, 10, 22, 9),
+    lastFailureAt: null,
+    streak: 0,
+    failingSince: null,
+    code: null,
+    reason: null,
+    state: 'ok',
+    failing: false,
+    stale: false,
+    ...patch,
+});
+const FAILING = jobView({
+    lastSuccessAt: Date.UTC(2026, 10, 18, 12),
+    lastFailureAt: Date.UTC(2026, 10, 22, 9),
+    streak: 384,
+    failingSince: Date.UTC(2026, 10, 18, 12, 15),
+    code: 'unauthorized',
+    reason: 'Notion refused the token for api.notion.com',
+    state: 'failing',
+    failing: true,
+});
+const STALE = jobView({
+    job: 'digest',
+    lastReportAt: Date.UTC(2026, 10, 20, 12),
+    lastSuccessAt: Date.UTC(2026, 10, 20, 12),
+    state: 'stale',
+    stale: true,
+});
+
+it('badges service plugins whose jobs keep failing or stopped reporting on the Installed tab (socio-157)', async () => {
+    jobsBy = { events: { jobs: [FAILING, STALE, jobView({ job: 'mail' })] }, typed: { jobs: [jobView()] } };
+    open('/plugins?tab=installed');
+    await until(() => !!part('plugin-job-failing'), 'the job badges');
+    const rows = [...document.querySelectorAll<HTMLElement>('[data-slot="plugin-row"]')];
+    const badges = (row: HTMLElement) =>
+        [...row.querySelectorAll('[data-part^="plugin-job-"]')].map((badge) => badge.textContent);
+    expect(rows.map(badges)).toEqual([['Job failing', 'Job not running'], [], []]);
+    // Only service plugins report jobs: none is asked of the bundled Calendar.
+    const asked = requests.filter((r) => r.path.endsWith('/jobs')).map((r) => r.path);
+    expect(asked.sort()).toEqual(['/api/plugins/events/jobs', '/api/plugins/typed/jobs']);
+});
+
+it('counts several failing jobs in one badge, and leaves a plugin whose jobs don’t load unbadged', async () => {
+    jobsBy = { events: { jobs: [FAILING, { ...FAILING, job: 'mail' }] }, typed: 500 };
+    open('/plugins?tab=installed');
+    await until(() => !!part('plugin-job-failing'), 'the job badges');
+    expect(part('plugin-job-failing')!.textContent).toBe('2 jobs failing');
+    expect(document.querySelectorAll('[data-part="plugin-job-failing"]').length).toBe(1);
+    expect(part('plugin-job-stale')).toBeNull();
+});
+
+it('counts a failing job that also went silent as failing, on the list and the plugin’s page', async () => {
+    // Failing, then no report for over two intervals: state stale, still failing.
+    const silent = { ...FAILING, lastReportAt: Date.UTC(2026, 10, 22, 8), state: 'stale' as const, stale: true };
+    jobsBy = { events: { jobs: [silent, STALE] } };
+    open('/plugins?tab=installed');
+    await until(() => !!part('plugin-job-failing'), 'the job badges');
+    expect(part('plugin-job-failing')!.textContent).toBe('Job failing');
+    expect(part('plugin-job-stale')!.textContent).toBe('Job not running');
+    act(() => root.unmount());
+    root = createRoot(host);
+    open('/settings/plugins/events');
+    await until(() => !!slot('plugin-job-list'), 'the jobs');
+    const overview = slot('plugin-overview')!;
+    expect(part('plugin-job-failing', overview)!.textContent).toBe('Job failing');
+    expect(part('plugin-job-stale', overview)!.textContent).toBe('Job not running');
+    const row = slot('plugin-job-list')!.querySelector<HTMLElement>('[data-job="notion-sync"]')!;
+    expect(part('plugin-job-state', row)!.textContent).toBe('Not running');
+    expect(part('plugin-job-since', row)!.textContent).toMatch(/^Failing since /);
+    expect(part('plugin-job-reason', row)!.className).toContain('text-destructive');
+});
+
+it('asks for no jobs on the Discover tab', async () => {
+    open('/plugins');
+    await until(() => requests.some((r) => r.path === '/api/plugins'), 'the list');
+    await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+    expect(requests.filter((r) => r.path.endsWith('/jobs'))).toEqual([]);
+});
+
+it('shows a plugin’s jobs: state, last success, failures in a row and the masked reason (socio-157)', async () => {
+    jobsBy = {
+        events: { jobs: [FAILING, STALE, jobView({ job: 'mail', streak: 1, code: 'timeout', state: 'pending' })] },
+    };
+    open('/settings/plugins/events');
+    await until(() => !!slot('plugin-job-list'), 'the jobs');
+    const overview = slot('plugin-overview')!;
+    expect(part('plugin-job-failing', overview)?.textContent).toBe('Job failing');
+    expect(part('plugin-job-stale', overview)?.textContent).toBe('Job not running');
+    const rows = [...slot('plugin-job-list')!.querySelectorAll<HTMLElement>('[data-job]')];
+    expect(rows.map((row) => [row.dataset.job, row.dataset.state, part('plugin-job-state', row)?.textContent])).toEqual(
+        [
+            ['notion-sync', 'failing', 'Failing'],
+            ['digest', 'stale', 'Not running'],
+            ['mail', 'pending', 'Failed, retrying'],
+        ],
+    );
+    const [failing, stale, pending] = rows as [HTMLElement, HTMLElement, HTMLElement];
+    expect(part('plugin-job-success', failing)!.textContent).toMatch(/^Last success Nov 18, 2026/);
+    expect(part('plugin-job-streak', failing)!.textContent).toBe('384 failures in a row');
+    expect(part('plugin-job-since', failing)!.textContent).toMatch(/^Failing since Nov 18, 2026/);
+    const reason = part('plugin-job-reason', failing)!;
+    expect(reason.querySelector('code')!.textContent).toBe('unauthorized');
+    expect(reason.textContent).toContain('Notion refused the token for api.notion.com');
+    expect(reason.className).toContain('text-destructive');
+    // Not running: when it last reported, and no failure to show.
+    expect(part('plugin-job-report', stale)!.textContent).toMatch(/^Last report Nov 20, 2026/);
+    expect(part('plugin-job-reason', stale)).toBeNull();
+    // One failure: the count and code, not in red, and no reason given.
+    expect(part('plugin-job-streak', pending)!.textContent).toBe('1 failure in a row');
+    expect(part('plugin-job-since', pending)).toBeNull();
+    expect(part('plugin-job-reason', pending)!.textContent).toBe('timeoutNo reason given.');
+    expect(part('plugin-job-reason', pending)!.className).not.toContain('text-destructive');
+});
+
+it('says a plugin reports no jobs yet, or that its jobs didn’t load, with no badge', async () => {
+    open('/settings/plugins/events');
+    await until(() => !!slot('plugin-jobs-empty'), 'no jobs');
+    expect(part('plugin-job-failing')).toBeNull();
+    act(() => root.unmount());
+    root = createRoot(host);
+    jobsBy = { typed: 503 };
+    open('/settings/plugins/typed');
+    await until(() => !!slot('plugin-jobs-load-failed'), 'the failed load');
+    expect(slot('plugin-jobs-load-failed')!.textContent).toBe(
+        'The jobs couldn’t be loaded. Open this page again to retry.',
+    );
+});
+
+it('shows no Jobs section, and asks for no jobs, for a plugin that runs inside Socio (socio-157)', async () => {
+    open('/settings/plugins/calendar');
+    await until(() => !!slot('plugin-overview'), 'the page');
+    await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+    expect(slot('plugin-jobs')).toBeNull();
+    expect(requests.filter((r) => r.path.endsWith('/jobs'))).toEqual([]);
+});
+
+it('turns Install updates automatically on and off from a service plugin’s page, and says who set it (socio-62)', async () => {
+    list = {
+        catalog: [],
+        installed: [
+            planner({ autoUpdate: { enabled: true, setBy: 'Ada Admin', setAt: Date.UTC(2026, 11, 24, 9, 30) } }),
+            planner({ id: 'calendar', name: 'Calendar', mode: 'bundled', configFields: {} }),
+        ],
+    };
+    open('/settings/plugins/events');
+    await until(() => !!slot('plugin-auto-update'), 'the setting');
+    const setting = slot('plugin-auto-update')!;
+    expect(setting.textContent).toContain('Install updates automatically');
+    expect(setting.textContent).toContain(
+        'Updates that add nothing (no new access, no deleted settings) install on their own. Others wait for Update, unless the site file approves them.',
+    );
+    expect(part('plugin-auto-update-set-by', setting)!.textContent).toMatch(/^Turned on by Ada Admin on .+\.$/);
+    const toggle = setting.querySelector<HTMLButtonElement>('[role="switch"]')!;
+    expect(toggle.getAttribute('aria-label')).toBe('Turn off Install updates automatically for Events');
+    act(() => toggle.click());
+    await until(() => requests.some((r) => r.path.endsWith('/auto-update')), 'the change');
+    expect(requests.find((r) => r.path.endsWith('/auto-update'))).toEqual({
+        path: '/api/plugins/events/auto-update',
+        method: 'PUT',
+        body: { enabled: false },
+    });
+
+    // A plugin that runs inside Socio has no such setting.
+    act(() => root.unmount());
+    root = createRoot(host);
+    open('/settings/plugins/calendar');
+    await until(() => !!slot('plugin-overview'), 'the bundled page');
+    expect(slot('plugin-auto-update')).toBeNull();
+});
+
+it('says when the setting installs an update at the next check, or why it waits (socio-62)', async () => {
+    const review: PluginUpdateReview = {
+        version: '1.3.0',
+        from: 'a'.repeat(64),
+        to: 'b'.repeat(64),
+        additions: [],
+        removedSettings: [],
+        openAnyHttps: false,
+        addsOpenAnyHttps: false,
+        approval: { source: 'setting', approvedBy: 'Ada Admin', state: 'pending' },
+    };
+    list = { catalog: [], installed: [planner({ update: review, autoUpdate: { enabled: true } })] };
+    open('/settings/plugins/events');
+    await until(() => !!slot('plugin-update-approval'), 'the line');
+    expect(slot('plugin-update-approval')!.textContent).toBe(
+        'Update to 1.3.0 installs on its own at the next check: Install updates automatically is on.',
+    );
+    act(() => root.unmount());
+    root = createRoot(host);
+    list = {
+        catalog: [],
+        installed: [
+            planner({
+                update: {
+                    ...review,
+                    approval: { source: 'setting', approvedBy: 'Ada Admin', state: 'held', reason: 'adds_access' },
+                },
+                autoUpdate: { enabled: true },
+            }),
+        ],
+    };
+    open('/settings/plugins/events');
+    await until(() => slot('plugin-update-approval')?.dataset.state === 'held', 'the held line');
+    expect(slot('plugin-update-approval')!.textContent).toBe(
+        'Update to 1.3.0 waits for Update: it adds access, which only an admin may confirm.',
+    );
 });

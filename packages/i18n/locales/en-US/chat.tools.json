@@ -1,0 +1,410 @@
+{
+    "quoted": "“{{text}}”",
+    "unknown": {
+        "running": "Using {{name}}",
+        "done": "Used {{name}}"
+    },
+    "unnamed": {
+        "running": "Using a tool",
+        "done": "Used a tool"
+    },
+    "search-improvements": {
+        "running": "Searching the board",
+        "done": "Searched the board",
+        "detail": "for “{{query}}”"
+    },
+    "read-improvement": {
+        "running": "Reading",
+        "done": "Read",
+        "none": "an item on the board"
+    },
+    "file-improvement": {
+        "running": "Filing on the board",
+        "done": "Filed on the board"
+    },
+    "vote-improvement": {
+        "running": "Voting on",
+        "done": "Voted on",
+        "withdraw": {
+            "running": "Withdrawing your vote on",
+            "done": "Withdrew your vote on"
+        }
+    },
+    "comment-on-improvement": {
+        "running": "Commenting on",
+        "done": "Commented on"
+    },
+    "set-improvement-status": {
+        "running": "Changing the status of",
+        "done": "Changed the status of"
+    },
+    "list-authorized-spaces": {
+        "running": "Listing the Spaces",
+        "done": "Listed the Spaces"
+    },
+    "create-space": {
+        "running": "Asking to create the Space",
+        "done": "Asked to create the Space"
+    },
+    "rename-space": {
+        "running": "Renaming the Space",
+        "done": "Renamed the Space",
+        "detail": "to “{{name}}”"
+    },
+    "list-space-pages": {
+        "running": "Listing pages",
+        "done": "Listed pages"
+    },
+    "search-space-pages": {
+        "running": "Searching pages",
+        "done": "Searched pages",
+        "detail": "for “{{query}}”"
+    },
+    "read-space-page": {
+        "running": "Reading",
+        "done": "Read",
+        "none": "a page"
+    },
+    "create-space-page": {
+        "running": "Creating",
+        "done": "Created",
+        "none": "a page"
+    },
+    "edit-space-page": {
+        "running": "Editing",
+        "done": "Edited",
+        "none": "a page"
+    },
+    "move-space-page": {
+        "running": "Moving",
+        "done": "Moved",
+        "none": "a page"
+    },
+    "review-space-page": {
+        "running": "Proposing changes to a page",
+        "done": "Proposed changes to a page"
+    },
+    "insert-dataset-view": {
+        "running": "Adding a view to a page",
+        "done": "Added a view to a page"
+    },
+    "data-list": {
+        "running": "Listing datasets",
+        "done": "Listed datasets"
+    },
+    "data-describe": {
+        "running": "Describing",
+        "done": "Described",
+        "none": "a dataset"
+    },
+    "data-create-table": {
+        "running": "Creating the table",
+        "done": "Created the table"
+    },
+    "data-add-column": {
+        "running": "Adding a column",
+        "done": "Added a column",
+        "detail": "to {{table}}"
+    },
+    "data-create-index": {
+        "running": "Adding an index",
+        "done": "Added an index",
+        "detail": "to {{table}}"
+    },
+    "data-drop-index": {
+        "running": "Removing an index",
+        "done": "Removed an index",
+        "detail": "from {{table}}"
+    },
+    "data-analyze": {
+        "running": "Refreshing query statistics",
+        "done": "Refreshed query statistics",
+        "detail": "for {{table}}"
+    },
+    "data-insert": {
+        "running": "Adding rows",
+        "done": "Added rows",
+        "detail": "to {{table}}"
+    },
+    "data-upsert": {
+        "running": "Saving rows",
+        "done": "Saved rows",
+        "detail": "to {{table}}"
+    },
+    "data-query": {
+        "running": "Querying",
+        "done": "Queried",
+        "none": "a dataset"
+    },
+    "data-create-dataset": {
+        "running": "Creating the dataset",
+        "done": "Created the dataset"
+    },
+    "data-request-access": {
+        "running": "Asking for access",
+        "done": "Asked for access",
+        "detail": "to {{target}}"
+    },
+    "list-data-sources": {
+        "running": "Listing data sources",
+        "done": "Listed data sources"
+    },
+    "describe-source": {
+        "running": "Describing",
+        "done": "Described",
+        "none": "a dataset"
+    },
+    "preview-query": {
+        "running": "Trying a query",
+        "done": "Tried a query",
+        "detail": "on {{table}}"
+    },
+    "list-dashboards": {
+        "running": "Listing dashboards",
+        "done": "Listed dashboards"
+    },
+    "read-dashboard": {
+        "running": "Reading",
+        "done": "Read",
+        "none": "a dashboard"
+    },
+    "validate-dashboard": {
+        "running": "Checking a dashboard",
+        "done": "Checked a dashboard"
+    },
+    "preview-dashboard": {
+        "running": "Previewing a dashboard",
+        "done": "Previewed a dashboard"
+    },
+    "create-dashboard": {
+        "running": "Making a dashboard",
+        "done": "Made a dashboard"
+    },
+    "update-dashboard": {
+        "running": "Changing a dashboard",
+        "done": "Changed a dashboard"
+    },
+    "list-views": {
+        "running": "Listing views",
+        "done": "Listed views",
+        "detail": "of {{table}}"
+    },
+    "create-view": {
+        "running": "Making a view",
+        "done": "Made a view",
+        "detail": "of {{table}}"
+    },
+    "update-view": {
+        "running": "Changing a view",
+        "done": "Changed a view",
+        "detail": "of {{table}}"
+    },
+    "files-put": {
+        "running": "Saving",
+        "done": "Saved",
+        "none": "a file"
+    },
+    "files-get": {
+        "running": "Reading",
+        "done": "Read",
+        "none": "a file"
+    },
+    "space-media-upload": {
+        "running": "Uploading to a Space",
+        "done": "Uploaded to a Space",
+        "files_one": "{{count, number}} file",
+        "files_other": "{{count, number}} files",
+        "none": "files"
+    },
+    "files-copy": {
+        "running": "Copying",
+        "done": "Copied",
+        "none": "a file"
+    },
+    "files-list": {
+        "running": "Listing files",
+        "done": "Listed files",
+        "detail": "in {{folder}}"
+    },
+    "attachments-list": {
+        "running": "Listing attachments",
+        "done": "Listed attachments"
+    },
+    "search-web": {
+        "running": "Searching the web",
+        "done": "Searched the web",
+        "detail": "for “{{query}}”"
+    },
+    "read-public-page": {
+        "running": "Reading",
+        "done": "Read",
+        "none": "a web page"
+    },
+    "http-get": {
+        "running": "Fetching",
+        "done": "Fetched",
+        "none": "a web address"
+    },
+    "http-json": {
+        "running": "Fetching",
+        "done": "Fetched",
+        "none": "a web address"
+    },
+    "request-capability": {
+        "running": "Asking the team for a capability",
+        "done": "Asked the team for a capability"
+    },
+    "job-save": {
+        "running": "Saving the job",
+        "done": "Saved the job"
+    },
+    "job-run": {
+        "running": "Running a job",
+        "done": "Ran a job"
+    },
+    "job-list": {
+        "running": "Listing jobs",
+        "done": "Listed jobs"
+    },
+    "job-logs": {
+        "running": "Reading a job’s logs",
+        "done": "Read a job’s logs"
+    },
+    "job-status": {
+        "running": "Checking on a job",
+        "done": "Checked on a job"
+    },
+    "job-inspect": {
+        "running": "Inspecting a job",
+        "done": "Inspected a job"
+    },
+    "job-retry": {
+        "running": "Retrying a job",
+        "done": "Retried a job"
+    },
+    "schedule-create": {
+        "running": "Scheduling",
+        "done": "Scheduled",
+        "none": "a task"
+    },
+    "schedule-list": {
+        "running": "Listing schedules",
+        "done": "Listed schedules"
+    },
+    "goal-set": {
+        "running": "Setting a goal",
+        "done": "Set a goal"
+    },
+    "goal-list": {
+        "running": "Listing goals",
+        "done": "Listed goals"
+    },
+    "goal-comment": {
+        "running": "Commenting on a goal",
+        "done": "Commented on a goal"
+    },
+    "goal-update": {
+        "running": "Updating a goal",
+        "done": "Updated a goal"
+    },
+    "app-register": {
+        "running": "Registering the app",
+        "done": "Registered the app"
+    },
+    "app-list": {
+        "running": "Listing apps",
+        "done": "Listed apps"
+    },
+    "app-logs": {
+        "running": "Reading the app’s logs",
+        "done": "Read the app’s logs"
+    },
+    "app-unregister": {
+        "running": "Removing the app",
+        "done": "Removed the app"
+    },
+    "app-package": {
+        "running": "Packaging the app",
+        "done": "Packaged the app"
+    },
+    "app-promote": {
+        "running": "Promoting an app",
+        "done": "Promoted an app"
+    },
+    "app-update": {
+        "running": "Updating an app",
+        "done": "Updated an app"
+    },
+    "app-combine": {
+        "running": "Combining apps",
+        "done": "Combined apps"
+    },
+    "copilotkit-load-skill": {
+        "running": "Loading the skill",
+        "done": "Loaded the skill"
+    },
+    "copilotkit-read-skill-file": {
+        "running": "Reading",
+        "done": "Read",
+        "none": "a skill file"
+    },
+    "computer-navigate": {
+        "running": "Opening",
+        "done": "Opened",
+        "none": "a website"
+    },
+    "computer-snapshot": {
+        "running": "Inspecting the browser",
+        "done": "Inspected the browser"
+    },
+    "computer-read": {
+        "running": "Reading the page",
+        "done": "Read the page"
+    },
+    "computer-screenshot": {
+        "running": "Looking at the browser",
+        "done": "Looked at the browser"
+    },
+    "computer-click": {
+        "running": "Clicking in the browser",
+        "done": "Clicked in the browser"
+    },
+    "computer-type": {
+        "running": "Typing in the browser",
+        "done": "Typed in the browser"
+    },
+    "computer-key": {
+        "running": "Pressing",
+        "done": "Pressed",
+        "none": "a key"
+    },
+    "computer-scroll": {
+        "running": "Scrolling the page",
+        "done": "Scrolled the page"
+    },
+    "computer-files-write": {
+        "running": "Saving",
+        "done": "Saved",
+        "none": "a file"
+    },
+    "computer-files-read": {
+        "running": "Reading",
+        "done": "Read",
+        "none": "a file"
+    },
+    "computer-files-list": {
+        "running": "Listing files",
+        "done": "Listed files",
+        "detail": "in {{folder}}"
+    },
+    "computer-exec": {
+        "command": {
+            "running": "Running a command",
+            "done": "Ran a command"
+        },
+        "script": {
+            "running": "Running a script",
+            "done": "Ran a script"
+        }
+    }
+}

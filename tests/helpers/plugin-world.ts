@@ -61,6 +61,8 @@ export async function world(
     flags: Record<string, boolean> = {},
     /** The app's database on disk (a path), for tests that need another connection to it. */
     database?: string,
+    /** The runtime's image allow list (default `company-brain-plugin-`). */
+    allow: string[] = ['company-brain-plugin-'],
 ) {
     const dir = mkdtempSync(join(tmpdir(), 'socio-plugin-datasets-'));
     cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
@@ -100,7 +102,7 @@ export async function world(
     );
     const engine = new MemoryDocker();
     const services = new PluginServices(engine, {
-        allow: ['company-brain-plugin-'],
+        allow,
         maxReplicas: 5,
         secret: SECRET,
         pull: false,

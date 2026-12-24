@@ -63,6 +63,7 @@ import { SECRET_NAME, SECRET_NAME_HINT, type AppManifestSecret } from '@socio/sh
 
 import { bundledPlugins } from './bundled.js';
 import type { CatalogRef, CatalogSources } from './contract.js';
+import { APPROVED_UPDATES_KEY, parseUpdateApprovals, type PluginUpdateApproval } from './update-approvals.js';
 
 export type { CatalogRef, CatalogSources };
 
@@ -1271,9 +1272,12 @@ export interface CatalogProblem {
     id?: string;
     /**
      * `duplicate` (socio-7): a later catalog's copy of a plugin an earlier
-     * one offers; `offeredFrom` names that one.
+     * one offers; `offeredFrom` names that one. `approval` (socio-146): an
+     * approved update this build doesn't accept, or one in a catalog that
+     * may not approve (a URL catalog); `entry` is its place in
+     * `approvedUpdates` (0 for the list as a whole).
      */
-    kind: 'needs_socio' | 'invalid' | 'duplicate';
+    kind: 'needs_socio' | 'invalid' | 'duplicate' | 'approval';
     /** `needs_socio`: the release it needs. */
     minSocio?: string;
     /** `duplicate`: the catalog whose copy is offered. */
@@ -1331,6 +1335,11 @@ export interface CatalogEntries {
     /** Each manifest's place in the document's `plugins`, from 1 (skipped entries keep their numbers). */
     positions: number[];
     problems: CatalogProblem[];
+    /**
+     * The updates the document approves (socio-146), each with its place in
+     * `approvedUpdates`: read from `file:` catalogs only.
+     */
+    approvals?: Array<PluginUpdateApproval & { entry: number }>;
 }
 
 /**
@@ -1347,12 +1356,22 @@ export interface CatalogEntries {
 export function parseCatalogDocument(
     parsed: unknown,
     label: string,
-    options: { socioVersion?: string; shipped: 'refuse' | 'skip' },
+    options: {
+        socioVersion?: string;
+        shipped: 'refuse' | 'skip';
+        /**
+         * `read` an operator's file's approved updates (socio-146); `ignore`
+         * them in a catalog that may not approve (a URL catalog), with a
+         * problem. `ignore` unless set.
+         */
+        approvals?: 'read' | 'ignore';
+    },
 ): CatalogEntries {
     const plugins = (parsed as { plugins?: unknown } | null)?.plugins;
     if (!Array.isArray(plugins)) {
         throw new Error(`${label} must be { plugins: [...] }.`);
     }
+    const approved = readApprovals(parsed as Record<string, unknown>, label, options.approvals ?? 'ignore');
     const build = options.socioVersion && SOCIO_RELEASE.test(options.socioVersion) ? options.socioVersion : undefined;
     const manifests: PluginManifest[] = [];
     const positions: number[] = [];
@@ -1404,7 +1423,49 @@ export function parseCatalogDocument(
         manifests.push(manifest);
         positions.push(index + 1);
     });
-    return { manifests, positions, problems };
+    problems.push(...approved.problems);
+    return { manifests, positions, problems, ...(approved.approvals ? { approvals: approved.approvals } : {}) };
+}
+
+/**
+ * A catalog document's approved updates (socio-146), and a problem for
+ * each one it doesn't accept. In a catalog that may not approve, one
+ * problem says the list is ignored.
+ */
+function readApprovals(
+    document: Record<string, unknown>,
+    label: string,
+    mode: 'read' | 'ignore',
+): { approvals?: Array<PluginUpdateApproval & { entry: number }>; problems: CatalogProblem[] } {
+    const value = document[APPROVED_UPDATES_KEY];
+    if (value === undefined) {
+        return { problems: [] };
+    }
+    if (mode === 'ignore') {
+        return {
+            problems: [
+                {
+                    catalog: label,
+                    entry: 0,
+                    kind: 'approval',
+                    reason: problemReason(
+                        `${label} lists approved updates, which only a catalog file on the server may; they are ignored.`,
+                    ),
+                },
+            ],
+        };
+    }
+    const { approvals, problems } = parseUpdateApprovals(value);
+    return {
+        approvals,
+        problems: problems.map((problem) => ({
+            catalog: label,
+            entry: problem.entry,
+            ...(problem.id ? { id: problem.id } : {}),
+            kind: 'approval' as const,
+            reason: problemReason(problem.reason),
+        })),
+    };
 }
 
 /**
@@ -1419,7 +1480,11 @@ export function readCatalogFile(path: string, options: CatalogOptions = {}): Cat
     } catch {
         throw new Error(`Could not read the plugin catalog ${path}.`);
     }
-    return parseCatalogDocument(parsed, path, { socioVersion: options.socioVersion, shipped: 'refuse' });
+    return parseCatalogDocument(parsed, path, {
+        socioVersion: options.socioVersion,
+        shipped: 'refuse',
+        approvals: 'read',
+    });
 }
 
 /** `readCatalog`'s options: the build's version, and what a URL catalog offers now (its last good copy, say). */
@@ -1519,7 +1584,9 @@ export function loadCatalog(refs: readonly CatalogRef[], options: ReadCatalogOpt
 
 /** One log line for a skipped catalog entry. */
 export const catalogProblemLine = (problem: CatalogProblem) =>
-    `Plugins: skipped a catalog entry. ${problem.reason}${problem.kind === 'invalid' ? ' It may need a newer Socio; the plugin should set minSocio.' : ''}`;
+    problem.kind === 'approval'
+        ? `Plugins: ignored an approved update in ${problem.catalog}. ${problem.reason}`
+        : `Plugins: skipped a catalog entry. ${problem.reason}${problem.kind === 'invalid' ? ' It may need a newer Socio; the plugin should set minSocio.' : ''}`;
 
 /**
  * The per-plugin connected-agent scopes this instance may grant

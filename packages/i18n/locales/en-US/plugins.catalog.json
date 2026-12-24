@@ -164,5 +164,11 @@
         },
         "closed": "Adding catalogs isn’t enabled on this instance.",
         "docs": "About catalogs"
+    },
+    "approvals": {
+        "title_one": "One approved update is ignored",
+        "title_other": "{{count}} approved updates are ignored",
+        "body": "Only a catalog file on the server may approve updates that install without an admin. These approvals don’t count; their updates wait for Update on the extension’s page.",
+        "ignored": "{{catalog}}: {{reason}}"
     }
 }

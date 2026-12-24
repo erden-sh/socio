@@ -95,7 +95,9 @@ export interface WorkspaceAuditEntry {
         // What a person owns, moved to another person (CB-360).
         | 'transfer'
         // A data API token's use since its last line: counts, never values.
-        | 'use';
+        | 'use'
+        // A plugin update the site file approved, held for an admin's tap (socio-146).
+        | 'hold';
     targetKind:
         | 'operations_settings'
         /** Model prices and cost pools (CB-195, CB-196). */
@@ -137,6 +139,8 @@ export interface WorkspaceAuditEntry {
         | 'service_key'
         /** The app on a person's device (CB-352): its id and label, never its install id. */
         | 'device'
+        /** socio-62: a plugin's Install updates automatically turned on or off, by plugin id. */
+        | 'plugin_update_policy'
         /** An installed plugin updated from the catalog (CB-370): its versions and public webhook paths, by id. */
         | 'plugin'
         /** A plugin catalog an admin added, removed or reordered (socio-7): its host and path, never its query string or token. */

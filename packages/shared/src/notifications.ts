@@ -79,14 +79,20 @@ export interface NotificationChannelView {
  * write in each reader's language: when it sends, or when it is shown
  * later (a stored in-app notice, an outbox row). Plain JSON, so it can be
  * stored. A variable that is itself `NoticeWords` is written first, in the
- * same language (a status name, a sentence inside another). `K` is the
- * key's type: the server narrows it to the keys its dictionaries have.
+ * same language (a status name, a sentence inside another); so is each
+ * `NoticeWords` item of a list, before the list is joined in that language
+ * (`{{jobs, list}}`; socio-157). `K` is the key's type: the server narrows
+ * it to the keys its dictionaries have.
  */
 export interface NoticeWords<K extends string = string> {
     readonly key: K;
     readonly values?: Readonly<Record<string, NoticeWordsValue<K>>>;
 }
-export type NoticeWordsValue<K extends string = string> = string | number | readonly string[] | NoticeWords<K>;
+export type NoticeWordsValue<K extends string = string> =
+    | string
+    | number
+    | readonly (string | NoticeWords<K>)[]
+    | NoticeWords<K>;
 
 /** A notice's title and message as `NoticeWords`. */
 export interface AppNoticeWords<K extends string = string> {

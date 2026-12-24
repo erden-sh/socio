@@ -492,6 +492,7 @@ it('gives the Plugins page each catalog entry’s storage warnings and each inst
         derivedConfig: () => ({}),
         catalogUpdate: () => undefined,
         updateReview: () => undefined,
+        autoUpdatePolicy: () => undefined,
     } as unknown as PluginService;
     const app = new Hono<AppEnv>();
     app.use('*', async (c, next) => {

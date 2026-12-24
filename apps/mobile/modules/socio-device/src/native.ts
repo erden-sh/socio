@@ -61,6 +61,14 @@ export interface SocioDeviceNative extends EventEmitter<SocioDeviceEvents> {
     appLocales(): AppLocaleLists;
     /** Android: sets the app's per-app languages, BCP-47 tags ([]: the phone's). iOS: does nothing. */
     setAppLocales(tags: string[]): Promise<void>;
+    /**
+     * The app lock's cover closed (true) or opened (false): the dialogs above it hide, then show
+     * again (socio-179). Android: every DialogFragment of the current activity (React Native's
+     * Alert, the date picker), one that starts while covered too. iOS: every window above the
+     * app's (React Native's Alert and Alert.prompt), one that appears while covered too. Answers
+     * how many it hid or showed.
+     */
+    setDialogsCovered(covered: boolean): Promise<number>;
 }
 
 /** What `appLocales` answers: BCP-47 tags, most preferred first. */

@@ -11,6 +11,9 @@ import { loadRunTrace, runTracePath } from '../../src/chat/run-trace';
 import { resultEntries, valueEntries } from '../../src/chat/trace-values';
 import { transcriptRows } from '../../src/chat/transcript';
 import { chatTurns, liveSummary, STEP_FAILED, traceSheet, traceSummary } from '../../src/chat/turn-trace';
+import { BUNDLED } from '../../src/i18n/bundled';
+import { createAppI18n } from '../../src/i18n/instance';
+import { say, type Line, type Translate } from '../../src/i18n/words';
 import type { AuthedFetch } from '../../src/net/authed-fetch';
 import { enLabel, enView } from '../helpers/words';
 
@@ -151,6 +154,33 @@ describe('the trace sheet with Advanced mode off', () => {
             },
             { verb: 'Thought for 2s', detail: undefined, state: 'done', message: undefined },
         ]);
+    });
+
+    it("says each tool step in the reader's language, the web's chat.tools words (socio-149)", () => {
+        const app = createAppI18n('en-US', {
+            ...BUNDLED,
+            'es-419': { ...BUNDLED['es-419'], 'chat.tools': { 'search-space-pages': { done: 'Buscó páginas' } } },
+        });
+        const words = (locale: string) => {
+            app.setLanguage(locale);
+            const t: Translate = (key, options) => app.i18n.t(key, options as never) as unknown as string;
+            const line = (value: Line | undefined) =>
+                value === undefined ? undefined : typeof value === 'string' ? value : say(t, value);
+            return sheet.steps.map((step) => [line(step.verb), line(step.detail)]);
+        };
+        // es-419 has one line of its own; the rest of chat.tools is en-US's, never a key.
+        expect(words('es-419').slice(1, 4)).toEqual([
+            ['Listed the Spaces', undefined],
+            ['Buscó páginas', 'for “export”'],
+            ['Queried', 'a dataset'],
+        ]);
+        // en-XA: every tool step in its words, “export” as written.
+        const pseudo = words('en-XA');
+        for (const [verb, detail] of pseudo.slice(1, 4)) {
+            expect(verb).not.toMatch(/Listed|Searched|Queried|chat\.tools/);
+            expect(detail ?? '').not.toMatch(/^(for|a dataset)|chat\.tools/);
+        }
+        expect(pseudo[2]![1]).toContain('export');
     });
 
     it('opens reasoning to its text, and shows no inputs, results, ids, times or codes', () => {

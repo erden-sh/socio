@@ -1,5 +1,5 @@
 {
-    "release": "v0.74.0",
+    "release": "v0.76.1",
     "checksums": {
         "actors 1": "9fc7cb2d0be2e471",
         "agent-grants 1": "a35fe99c70199332",
@@ -140,6 +140,7 @@
         "issues 16": "1ae078a69850a73a",
         "issues 17": "720846e28227cf04",
         "issues 18": "26f920915fda088f",
+        "issues 19": "cd7fdc546e9af909",
         "learning 1": "4296308b3bc196e5",
         "learning 2": "e23e94885467e4b5",
         "learning 3": "b96bd1615a06c807",
@@ -184,6 +185,9 @@
         "plugins 3": "6997c16a695293cc",
         "plugins 4": "18170a87a1f8e578",
         "plugins 5": "1532260700e69047",
+        "plugins 6": "795107798175a628",
+        "plugins 7": "db8ba7f03981b2e7",
+        "plugins 8": "b8fdc8fe58bef966",
         "rooms 1": "7823e96b0caebfdd",
         "rooms 2": "7f4f55aa1ad7d6a1",
         "rooms 3": "588d6fb2f6cc5ab6",

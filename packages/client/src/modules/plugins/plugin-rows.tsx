@@ -83,6 +83,11 @@ export interface InstalledRow {
      * adds, which the admin reviews and acknowledges first (CB-531).
      */
     update?: PluginUpdateReview;
+    /**
+     * socio-62: a service plugin's Install updates automatically: on, with
+     * the name of who turned it on and when (ms), or off.
+     */
+    autoUpdate?: { enabled: boolean; setBy?: string; setAt?: number };
     running: number;
     state: string;
     origin: string;
@@ -186,7 +191,8 @@ export function StorageWarnings({ warnings }: { warnings?: PluginStorageWarning[
 /**
  * A file catalog entry this Socio skipped at boot: it needs a newer Socio
  * (`needs_socio`), or it doesn't parse here (`invalid`). The other entries
- * are offered.
+ * are offered. `approval` (socio-146): an approved update it ignores;
+ * `entry` is its place in `approvedUpdates`.
  */
 export interface CatalogProblemRow {
     /** The catalog file on the server. */
@@ -195,8 +201,11 @@ export interface CatalogProblemRow {
     entry: number;
     /** Its plugin id, when it has one Socio can read. */
     id?: string;
-    /** `duplicate` (socio-7): a later catalog's copy of a plugin an earlier one offers (`offeredFrom`). */
-    kind: 'needs_socio' | 'invalid' | 'duplicate';
+    /**
+     * `duplicate` (socio-7): a later catalog's copy of a plugin an earlier one
+     * offers (`offeredFrom`); `approval`: an ignored install approval (main).
+     */
+    kind: 'needs_socio' | 'invalid' | 'duplicate' | 'approval';
     /** `needs_socio`: the Socio release it needs. */
     minSocio?: string;
     /** `duplicate`: the catalog whose copy is offered. */

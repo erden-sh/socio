@@ -16,7 +16,7 @@ import {
     traceable,
     traceState,
 } from '../../src/shell/runs';
-import { enView } from '../helpers/words';
+import { en, enView } from '../helpers/words';
 
 // Learning and Runs' view models: the web's RunsView and RunTimeline,
 // and its PublishedSkillList, under Node.
@@ -134,7 +134,7 @@ describe('a run’s trace', () => {
             dropped: '4 more steps were left out.',
             advanced: null,
         });
-        expect(timeline.steps.map((step) => [step.verb, step.outcome, step.tone])).toEqual([
+        expect(timeline.steps.map((step) => [en(step.verb), step.outcome, step.tone])).toEqual([
             ['Searched pages', 'error', 'bad'],
             ['Waiting for approval', undefined, 'muted'],
         ]);
@@ -143,7 +143,7 @@ describe('a run’s trace', () => {
 
     it('with Advanced on, adds the rounds, raw codes, call ids and the run’s detail', () => {
         const timeline = runTimeline(view, true)!;
-        expect(timeline.steps.map((step) => step.verb)).toEqual([
+        expect(timeline.steps.map((step) => en(step.verb))).toEqual([
             'Round 1',
             'Searched pages',
             'Waiting for approval',

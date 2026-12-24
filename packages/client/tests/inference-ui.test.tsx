@@ -312,6 +312,33 @@ it('adds a backend with a write-only key', async () => {
     });
 });
 
+it('says when a smaller saved window wins over MODEL_CONTEXT_WINDOW, and how to change it (socio-182)', async () => {
+    const saved = (contextWindow: InferenceBackendView['contextWindow']): InferenceBackendView => ({
+        ...seeded,
+        capabilities: { ...seeded.capabilities, contextWindow: 32_768 },
+        contextWindow,
+    });
+    const hint = () => document.querySelector('[data-slot="backend-window-hint"]');
+    const show = async (backend: InferenceBackendView) => {
+        routes['GET /api/inference'] = () => [200, { backends: [backend], defaultBackendId: 'b1', byoKinds: [] }];
+        act(() => root.unmount());
+        root = createRoot(host);
+        render(<OperatorPage />);
+        await until(() => text().includes('Self-hosted (qwen38-flash)'), 'backend');
+    };
+    await show(saved({ tokens: 32_768, source: 'stored', environmentTokens: 262_144 }));
+    expect(hint()?.textContent).toBe(
+        "This backend's saved 32,768-token window is used, not MODEL_CONTEXT_WINDOW (262,144). To use that, choose Edit and clear the context window.",
+    );
+    expect(text()).toContain('32,768-token context');
+    // No larger environment window for this backend (or an older server): no hint.
+    await show(saved({ tokens: 32_768, source: 'stored' }));
+    expect(hint()).toBeNull();
+    await show(saved(undefined));
+    expect(hint()).toBeNull();
+    expect(text()).toContain('32,768-token context');
+});
+
 it('edits a backend on its own page, its context window included', async () => {
     routes['GET /api/inference'] = () => [200, { backends: [seeded], defaultBackendId: 'b1', byoKinds: [] }];
     routes['PUT /api/inference/backends/b1'] = () => [200, seeded];

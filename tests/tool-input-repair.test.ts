@@ -206,7 +206,7 @@ it('traces each failure without values, and passes a valid input by', async () =
         args: { command: SECRET, timeoutMs: 18000 },
     });
     expect(console.error).toHaveBeenCalledWith(
-        'Model tool call computer_exec (call-computer_exec): repaired input (number or boolean sent as text); timeoutMs: "18000" to 18000',
+        'Model tool call computer_exec (call-computer_exec): repaired input (number or boolean sent as text); timeoutMs: text read as a number',
     );
     // Not repaired: the call goes on as the model sent it, to the schema's error.
     expect(await call('computer_files_write', { path: SECRET, contents: null, append: SECRET }, write)).toBeUndefined();
@@ -499,7 +499,7 @@ it('repairs the near-misses of a seeding run without tool-call-recovery, and say
                             toolCall(0, 'q1', 'data_query', {
                                 dataset: 'shop',
                                 sql: 'SELECT * FROM orders WHERE id = ?',
-                                params: '["a-1", 2]',
+                                params: '["x-1", 2]',
                                 maxRows: '50',
                             }),
                             // A boolean as text, nested.
@@ -510,7 +510,7 @@ it('repairs the near-misses of a seeding run without tool-call-recovery, and say
                                 ifNotExists: 'false',
                             }),
                             // Malformed JSON: refused.
-                            toolCall(2, 'q2', 'data_query', { dataset: 'shop', sql: 'SELECT 1', params: '["a-1", 2' }),
+                            toolCall(2, 'q2', 'data_query', { dataset: 'shop', sql: 'SELECT 1', params: '["x-1", 2' }),
                             // A missing required field: refused.
                             toolCall(3, 'u1', 'data_upsert', { dataset: 'shop', table: 'orders', rows: [{ id: 'a' }] }),
                             // A string that isn't clearly a number: refused.
@@ -527,7 +527,7 @@ it('repairs the near-misses of a seeding run without tool-call-recovery, and say
     expect(ran).toEqual([
         {
             tool: 'data_query',
-            args: { dataset: 'shop', sql: 'SELECT * FROM orders WHERE id = ?', params: ['a-1', 2], maxRows: 50 },
+            args: { dataset: 'shop', sql: 'SELECT * FROM orders WHERE id = ?', params: ['x-1', 2], maxRows: 50 },
         },
         {
             tool: 'data_create_table',
@@ -560,13 +560,13 @@ it('repairs the near-misses of a seeding run without tool-call-recovery, and say
         expect(results[id]).toContain('Input validation failed');
         expect(results[id]).not.toContain('coerced');
     }
-    // The log has the tool, the field, the reading and what the model sent.
+    // The log has the tool, the field and the reading, never a value the model sent.
     const logged = errors.mock.calls.flat().map(String).join('\n');
     expect(logged).toContain(
-        'Model tool call data_query (q1): repaired input (values sent as text); maxRows: "50" to 50; params: JSON text read as an array, now ["<text 3>",2]',
+        'Model tool call data_query (q1): repaired input (values sent as text); maxRows: text read as a number; params: JSON text read as an array, now ["<text 3>","<number>"]',
     );
     expect(logged).toContain(
-        'Model tool call data_create_table (t1): repaired input (number or boolean sent as text); columns.0.required: "true" to true, ifNotExists: "false" to false',
+        'Model tool call data_create_table (t1): repaired input (number or boolean sent as text); columns.0.required: text read as a boolean, ifNotExists: text read as a boolean',
     );
     const trace = f.runner.runTrace('run')!.trace!;
     expect(trace.toolInputs).toEqual([
@@ -576,8 +576,8 @@ it('repairs the near-misses of a seeding run without tool-call-recovery, and say
         expect.objectContaining({ callId: 'u1', repaired: false }),
         expect.objectContaining({ callId: 'q3', repaired: false }),
     ]);
-    // The trace keeps field names, never the JSON text.
-    expect(JSON.stringify(trace)).not.toContain('a-1');
+    // The trace keeps field names, never the JSON text. (`x-1` can't occur in a UUID, which is hex.)
+    expect(JSON.stringify(trace)).not.toContain('x-1');
 });
 
 it('adds the note only where a result has room for it', () => {
@@ -593,11 +593,29 @@ it('adds the note only where a result has room for it', () => {
     expect(withCoercedNote({ a: 1 }, [])).toEqual({ a: 1 });
 });
 
-it('logs the shape JSON text was read as: text as its length, credentials redacted, cut', async () => {
+it('logs the shape JSON text was read as: text as its length, numbers and undeclared keys hidden, credentials redacted, cut', async () => {
     const key = `sk-${'a'.repeat(40)}`;
-    expect(originalText(['params'], [key, 3, true, null])).toBe('["<text 43>",3,true,null]');
-    expect(originalText(['filter'], { password: SECRET, n: 1 })).toBe('{"password":"[redacted]","n":1}');
-    expect(originalText(['filter'], { a: { b: [{ c: SECRET }] } })).toBe('{"a":{"b":[{"c":"<text 15>"}]}}');
+    expect(originalText(['params'], [key, 3, true, null])).toBe('["<text 43>","<number>","<boolean>",null]');
+    expect(originalText(['filter'], { password: SECRET, n: 1 })).toBe('{"<key 1>":"[redacted]","<key 2>":"<number>"}');
+    // Keys the schema declares stay, at any depth; others are positions.
+    const filter = { type: 'object', properties: { password: { type: 'string' }, n: { type: 'number' } } };
+    expect(originalText(['filter'], { password: SECRET, n: 1, m: 2 }, filter)).toBe(
+        '{"password":"[redacted]","n":"<number>","<key 3>":"<number>"}',
+    );
+    expect(originalText(['filter'], { a: { b: [{ c: SECRET }] } })).toBe(
+        '{"<key 1>":{"<key 1>":[{"<key 1>":"<text 15>"}]}}',
+    );
+    const nested = {
+        anyOf: [
+            {
+                type: 'object',
+                additionalProperties: { type: 'object', properties: { b: { items: { properties: { c: {} } } } } },
+            },
+        ],
+    };
+    expect(originalText(['filter'], { a: { b: [{ c: SECRET }] } }, nested)).toBe(
+        '{"<key 1>":{"b":[{"c":"<text 15>"}]}}',
+    );
     // A field named like a credential is never logged.
     expect(originalText(['auth', 'apiToken'], { a: 1 })).toBe('[redacted]');
     // Anything but a parsed array or object: its kind and length only.
@@ -639,11 +657,13 @@ it('never logs a credential sent inside JSON text (review cases)', async () => {
         expect(await call(schema, args, `c${index}`)).toMatchObject({ type: 'transformArgs' });
     }
     const logged = errors.mock.calls.flat().map(String).join('\n');
-    expect(logged).toContain('arguments: JSON text read as an object, now {"headers":{"Cookie":"[redacted]"}}');
-    expect(logged).toContain('arguments: JSON text read as an object, now {"credentials":"[redacted]"}');
-    expect(logged).toContain('arguments: JSON text read as an object, now {"user":"<text 3>","password":"[redacted]"}');
+    expect(logged).toContain('arguments: JSON text read as an object, now {"<key 1>":{"<key 1>":"[redacted]"}}');
+    expect(logged).toContain('arguments: JSON text read as an object, now {"<key 1>":"[redacted]"}');
     expect(logged).toContain(
-        'items: JSON text read as an array, now [{"id":1},{"id":2,"auth":{"refresh_token":"[redacted]"}}]',
+        'arguments: JSON text read as an object, now {"<key 1>":"<text 3>","<key 2>":"[redacted]"}',
+    );
+    expect(logged).toContain(
+        'items: JSON text read as an array, now [{"<key 1>":"<number>"},{"<key 1>":"<number>","<key 2>":{"<key 1>":"[redacted]"}}]',
     );
     for (const value of [cookie, credential, password, nested]) {
         expect(logged).not.toContain(value);
@@ -678,14 +698,69 @@ it('never logs the text of a request body embedded as JSON in a string (review r
         'b2',
     );
     const logged = errors.mock.calls.flat().map(String).join('\n');
-    // The shape shows: keys, numbers, booleans, null and each text's length.
+    // The shape shows: each key's position, each value's type, null and each text's length.
     expect(logged).toContain(
-        `arguments: JSON text read as an object, now {"method":"<text 4>","body":"<text ${body.length}>","retries":2}`,
+        `arguments: JSON text read as an object, now {"<key 1>":"<text 4>","<key 2>":"<text ${body.length}>","<key 3>":"<number>"}`,
     );
     expect(logged).toContain(
-        `requests: JSON text read as an array, now [{"body":"<text ${arrayBody.length}>","ok":true},{"body":null}]`,
+        `requests: JSON text read as an array, now [{"<key 1>":"<text ${arrayBody.length}>","<key 2>":"<boolean>"},{"<key 1>":null}]`,
     );
     for (const value of [password, token]) {
         expect(logged).not.toContain(value);
     }
+});
+
+it('never logs a number from rows sent as JSON text (socio-178)', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const insert = z.object({
+        dataset: z.string().min(1),
+        table: z.string().min(1),
+        rows: z.array(z.record(z.string(), z.unknown())).min(1),
+    });
+    const middleware = toolInputRepair(vi.fn());
+    const result = await middleware.onBeforeToolCall!({} as never, {
+        toolName: 'data_insert',
+        toolCallId: 'i1',
+        toolCall: {} as never,
+        tool: { name: 'data_insert', description: 'x', inputSchema: insert, execute: () => 'ok' } as never,
+        args: { dataset: 'crm', table: 'people', rows: '[{"phone": 4155550123, "name": "Ada", "active": true}]' },
+    });
+    expect(result).toMatchObject({ type: 'transformArgs' });
+    const logged = errors.mock.calls.flat().map(String).join('\n');
+    expect(logged).toContain(
+        'rows: JSON text read as an array, now [{"<key 1>":"<number>","<key 2>":"<text 3>","<key 3>":"<boolean>"}]',
+    );
+    expect(logged).not.toContain('4155550123');
+    expect(logged).not.toContain('phone');
+});
+
+it('logs only the keys the tool schema declares (socio-178)', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const tag = z.object({
+        dataset: z.string().min(1),
+        columns: z.array(z.object({ field: z.string(), label: z.string().optional() })),
+        labels: z.record(z.string(), z.unknown()),
+    });
+    const middleware = toolInputRepair(vi.fn());
+    const result = await middleware.onBeforeToolCall!({} as never, {
+        toolName: 'tag_people',
+        toolCallId: 'k1',
+        toolCall: {} as never,
+        tool: { name: 'tag_people', description: 'x', inputSchema: tag, execute: () => 'ok' } as never,
+        args: {
+            dataset: 'crm',
+            columns: '[{"field": "email"}]',
+            labels: '{"pat@example.com": {"field": "vip", "score": 7}, "token": "x"}',
+        },
+    });
+    expect(result).toMatchObject({ type: 'transformArgs' });
+    const logged = errors.mock.calls.flat().map(String).join('\n');
+    // A key the schema declares stays, wherever it is.
+    expect(logged).toContain('columns: JSON text read as an array, now [{"field":"<text 5>"}]');
+    // A map's own keys are positions; a credential-named key's value is still redacted.
+    expect(logged).toContain(
+        'labels: JSON text read as an object, now {"<key 1>":{"field":"<text 3>","<key 2>":"<number>"},"<key 2>":"[redacted]"}',
+    );
+    expect(logged).not.toContain('pat@example.com');
+    expect(logged).not.toContain('example.com');
 });

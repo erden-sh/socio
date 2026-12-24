@@ -264,6 +264,13 @@ it('lists the catalogs in order with their states, and no Remove or moves on a p
                     minSocio: '9.0.0',
                     reason: 'needs 9.0.0',
                 },
+                {
+                    catalog: 'catalog.example.com',
+                    entry: 1,
+                    id: 'maps',
+                    kind: 'approval',
+                    reason: 'Approved update 1 (maps) is ignored.',
+                },
             ],
         }),
         added('cat_a', 'a.example.com', {
@@ -321,6 +328,10 @@ it('lists the catalogs in order with their states, and no Remove or moves on a p
     expect(button('Move catalog.example.com up', first!)).toBeUndefined();
     expect(part('plugin-catalog-entries', first!)?.textContent).toBe('4 extensions');
     expect(part('plugin-catalog-problems', first!)?.textContent).toMatch(/old needs Socio 9\.0\.0/);
+    // An ignored approval (socio-146) reads as one, not as an unreadable entry.
+    expect(part('plugin-catalog-problems', first!)?.textContent).toMatch(
+        /catalog\.example\.com: Approved update 1 \(maps\) is ignored\./,
+    );
     expect(part('plugin-catalog-reason', stale!)?.textContent).toMatch(/last good copy from .*2026/);
     expect(part('plugin-catalog-reason', stale!)?.textContent).toMatch(/answered with an error.*HTTP 503/);
     expect(part('plugin-catalog-problems', stale!)?.textContent).toMatch(

@@ -158,6 +158,63 @@
                 "message_one": "{{name}}’s computer failed to start at {{first}}. Cause: {{cause}} You won’t hear about it again until it starts.",
                 "message_other": "{{name}}’s computer failed to start {{count}} times in a row, scheduled or by hand, the first at {{first}}. Cause: {{cause}} You won’t hear about it again until it starts."
             }
+        },
+        "plugin": {
+            "updateHeld": {
+                "title": "{{plugin}} {{version}} needs an admin",
+                "message": "{{plugin}} {{version}} is approved in the site file, but it wasn’t installed on its own: {{reason}} An admin can review it and press Update on its page.",
+                "reason": {
+                    "image_mismatch": "the catalog’s image isn’t the one the approval names.",
+                    "not_newer": "it isn’t newer than the installed version.",
+                    "removes_settings": "it deletes stored settings, which only an admin may confirm.",
+                    "open_any_https": "it lets the plugin open any https address, which only an admin may confirm.",
+                    "third_party_additions": "it adds access, and only an admin may approve that for a plugin from another publisher.",
+                    "not_acknowledged": "it adds what the approval doesn’t list: {{missing}}.",
+                    "refused": "installing it failed: {{error}}.",
+                    "not_digest": "its image isn’t pinned by digest.",
+                    "adds_access": "it adds access, which only an admin may confirm."
+                },
+                "messageAuto": "{{plugin}} is set to install updates automatically, but {{version}} wasn’t installed on its own: {{reason}} An admin can review it and press Update on its page."
+            },
+            "updateInstalled": {
+                "title": "{{plugin}} updated to {{version}}",
+                "message": "{{plugin}} was updated from {{from}} to {{to}} on its own, as the site file approved ({{approvedBy}}).",
+                "messageAuto": "{{plugin}} was updated from {{from}} to {{to}} on its own: {{approvedBy}} set it to install updates automatically."
+            },
+            "autoUpdate": {
+                "on": {
+                    "title": "{{plugin}}: Install updates automatically is on",
+                    "message": "{{person}} turned on Install updates automatically for {{plugin}}. Its updates that add nothing now install on their own; others wait for Update unless the site file approves them."
+                },
+                "off": {
+                    "title": "{{plugin}}: Install updates automatically is off",
+                    "message": "{{person}} turned off Install updates automatically for {{plugin}}. Its updates wait for Update again, unless the site file approves them."
+                }
+            }
+        },
+        "plugins": {
+            "job": {
+                "item": "{{job}} ({{code}})",
+                "failing": {
+                    "title": "Plugin job failing: {{plugin}}",
+                    "reminder": "Plugin job still failing: {{plugin}}",
+                    "message_one": "{{plugin}}’s job {{jobs, list(type: unit)}} keeps failing. Open the plugin’s page for the reason. The plugin keeps running.",
+                    "message_other": "{{count}} jobs of {{plugin}} keep failing: {{jobs, list(type: unit)}}. Open the plugin’s page for the reason. The plugin keeps running."
+                },
+                "stale": {
+                    "title": "Plugin job not running: {{plugin}}",
+                    "reminder": "Plugin job still not running: {{plugin}}",
+                    "message_one": "{{plugin}}’s job {{jobs, list(type: unit)}} hasn’t reported for more than two of its intervals: it may have stopped running.",
+                    "message_other": "{{count}} jobs of {{plugin}} haven’t reported for more than two of their intervals: {{jobs, list(type: unit)}}. They may have stopped running."
+                },
+                "both": {
+                    "message": "{{plugin}} has jobs that keep failing ({{failing, list(type: unit)}}) and jobs that stopped reporting ({{stale, list(type: unit)}}). Open the plugin’s page for the details."
+                },
+                "recovered": {
+                    "title": "Plugin jobs working again: {{plugin}}",
+                    "message": "Every job of {{plugin}} reports success again."
+                }
+            }
         }
     },
     "test": {

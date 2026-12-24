@@ -72,5 +72,11 @@
     "catalog_pinned": "That catalog is set by the operator (PLUGIN_CATALOGS); it can’t be removed here.",
     "catalog_order_invalid": "Send { \"ids\": [...] } with every added catalog’s id once, in the new order.",
     "catalog_secret_exists": "A Socio Secret named {{name}} already exists; choose another name, or leave the token out to use that secret.",
-    "catalog_token_invalid": "A catalog’s token is text of at most {{max, number}} bytes, sent with the name of the Socio Secret to keep it in."
+    "catalog_token_invalid": "A catalog’s token is text of at most {{max, number}} bytes, sent with the name of the Socio Secret to keep it in.",
+    "auto_update_invalid": "Send enabled: true or false.",
+    "job_invalid": "A job id is 1 to 40 lowercase letters, digits and dashes, starting with a letter or digit.",
+    "jobs_not_ready": "Job reports aren’t set up yet.",
+    "job_report_invalid": "Send { \"ok\": true, \"everySeconds\": n } or { \"ok\": false, \"code\": \"…\", \"reason\"?: \"…\", \"everySeconds\": n }, at most 2 KB: everySeconds 60 to 604800, code 1 to 40 of a-z 0-9 _ . -.",
+    "jobs_limit": "A plugin reports on at most {{max, number}} jobs; retire one first.",
+    "job_reports_limited": "Too many job reports: at most {{max, number}} a minute."
 }

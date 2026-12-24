@@ -11,7 +11,7 @@
  * its contract's slice (`refuseStaleIdentity`).
  */
 import { Context } from 'effect';
-import type { Hono } from 'hono';
+import type { Context as HonoContext, Hono } from 'hono';
 
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import { allowedHost, originList } from '@socio/foundation/http/allowed-host';
@@ -22,6 +22,7 @@ import { PLUGIN_IDENTITY_PREFIX } from '@socio/shared/identity-delivery';
 
 import type { AppEdge } from '../../main.js';
 import { hostIssuesAllow, hostIssuesLevelFor } from '../../plugins/host-access.js';
+import type { PluginService } from '../../plugins/service.js';
 import { LegacyWorkspace } from '../base.js';
 import { LegacyData } from '../dataspace.js';
 import { LegacyPlugins } from '../plugins.js';
@@ -330,14 +331,13 @@ export function mountPluginActorCalls(app: Hono<AppEnv>, edge: AppEdge | undefin
 }
 
 /**
- * CB-458 step 5: a service plugin asks for a snapshot of its own storage
- * (`socio.backup.request`) with its own identity token (`cbpi_`) and the
- * proof of its id, never the shared token or a person's session: no
- * fallback past this check. The route rate-limits it (plugins/routes.ts).
+ * A service plugin's own calls into Socio that its identity alone opens:
+ * its own token (`cbpi_`) and the proof of its id, never the shared
+ * token or a person's session, for the plugin the path names only. No
+ * fallback past this check: one place for every such route.
  */
-export function mountPluginBackupRequests(app: Hono<AppEnv>, edge: AppEdge | undefined) {
-    const plugins = edge && Context.get(edge.services, LegacyPlugins);
-    app.use('/api/plugins/:id/backup/request', async function pluginBackupRequest(c, next) {
+function pluginOwnIdentity(plugins: PluginService | undefined, { json }: { json: boolean }) {
+    return async function pluginOwnCall(c: HonoContext<AppEnv>, next: () => Promise<void>) {
         if (!plugins) {
             return next();
         }
@@ -347,13 +347,44 @@ export function mountPluginBackupRequests(app: Hono<AppEnv>, edge: AppEdge | und
         if (!identity || identity.pluginId !== c.req.param('id')) {
             return c.json({ error: 'The plugin identity was refused.', code: 'plugins.identity_refused' }, 401);
         }
-        if (!c.req.header('content-type')?.includes('application/json')) {
+        if (json && !c.req.header('content-type')?.includes('application/json')) {
             return c.json({ error: 'Use application/json.', code: 'http.json_required' }, 415);
         }
         c.header('Cache-Control', 'no-store');
         c.header('X-Content-Type-Options', 'nosniff');
         c.set('pluginService', { pluginId: identity.pluginId, identity: true, identityVersion: identity.version });
         await next();
+    };
+}
+
+/**
+ * CB-458 step 5: a service plugin asks for a snapshot of its own storage
+ * (`socio.backup.request`) with its own identity (`pluginOwnIdentity`).
+ * The route rate-limits it (plugins/routes.ts).
+ */
+export function mountPluginBackupRequests(app: Hono<AppEnv>, edge: AppEdge | undefined) {
+    const plugins = edge && Context.get(edge.services, LegacyPlugins);
+    const guard = pluginOwnIdentity(plugins, { json: true });
+    app.use('/api/plugins/:id/backup/request', async function pluginBackupRequest(c, next) {
+        return guard(c, next);
+    });
+}
+
+/**
+ * socio-157: a service plugin reports on its own jobs
+ * (`socio.jobs.report`, `POST …/jobs/<job>/report`) and retires one
+ * (`DELETE …/jobs/<job>`), with its own identity (`pluginOwnIdentity`).
+ * The routes check the body and rate-limit it (plugins/routes.ts).
+ */
+export function mountPluginJobReports(app: Hono<AppEnv>, edge: AppEdge | undefined) {
+    const plugins = edge && Context.get(edge.services, LegacyPlugins);
+    const reports = pluginOwnIdentity(plugins, { json: true });
+    const retires = pluginOwnIdentity(plugins, { json: false });
+    app.use('/api/plugins/:id/jobs/:job/report', async function pluginJobReport(c, next) {
+        return reports(c, next);
+    });
+    app.use('/api/plugins/:id/jobs/:job', async function pluginJobRetire(c, next) {
+        return retires(c, next);
     });
 }
 
@@ -491,5 +522,7 @@ export const pluginsRoutes = {
         mountPluginActorCalls(app, edge);
         // CB-458: beside the actor calls, before the session, as theirs is.
         mountPluginBackupRequests(app, edge);
+        // socio-157: its reports on its own jobs, the same way.
+        mountPluginJobReports(app, edge);
     },
 };

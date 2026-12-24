@@ -163,6 +163,10 @@
         "label": "Chat · Steps of a reply",
         "where": "The expandable list of steps under a socio's reply (tools it used, thinking time) and each step's details, such as what the tool was given and what it returned."
     },
+    "chat.tools": {
+        "label": "Chat · What each step did",
+        "where": "The lines in the list of steps under a socio's reply, one per tool it used: what it did (Searched the web, Created) and, muted after it, what it acted on. On the web and in the phone app."
+    },
     "coding": {
         "label": "Coding · Session states",
         "where": "The states and end reasons of a coding session, where a socio works on a code repository: on its card in a chat and in the Coding tab of a socio's Computer panel."

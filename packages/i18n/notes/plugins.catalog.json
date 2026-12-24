@@ -120,5 +120,8 @@
     "catalogs.docs": "Link to the help’s section on catalogs, after a line saying catalogs can’t be added or an address isn’t allowed.",
     "catalogs.add.source-refused": "Shown when the address typed isn’t one this instance allows catalogs from; a link to the help follows it.",
     "catalogs.add.secret-description": "Description saved with the Socio Secret that holds a catalog’s token, shown in Settings → Secrets. {{host}} is the catalog’s web host, such as catalog.example.com; keep it as is.",
-    "catalogs.add.secret-taken": "Shown when the Socio Secret name chosen for a new catalog’s token is taken. {{name}} is that name (UPPER_CASE); keep it as is."
+    "catalogs.add.secret-taken": "Shown when the Socio Secret name chosen for a new catalog’s token is taken. {{name}} is that name (UPPER_CASE); keep it as is.",
+    "approvals.title": "Heading of a warning box on the Extensions page when a catalog lists approved updates (updates that would install without an admin) that the server ignores; {{count}} is how many.",
+    "approvals.body": "Text under that heading. A catalog file on the server is part of the operator's deployment settings; Update is the button's name on the extension's page, keep it as the app shows it.",
+    "approvals.ignored": "One line in that box: {{catalog}} is the catalog's file path or web host (keep it as is), {{reason}} the server's explanation in English, not translated."
 }

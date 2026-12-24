@@ -254,6 +254,49 @@ Install by id only, from a catalog this instance configured. Pasting a manifest 
 
 A bundled plugin skips everything that concerns a service. Install records the row and runs its schema; enable and disable flip the row; settings are saved without a redeploy; it has no replicas; uninstall deletes the install row and keeps its data. No runtime, apps host or identity is needed, and `GET /api/plugins` reports it as running while it is enabled.
 
+### Updates the site file approves
+
+An update can be installed without an admin's tap (socio-146) when the operator approves it in a `file:` catalog, next to `plugins`:
+
+```json
+{
+    "plugins": [
+        { "id": "factory", "version": "0.18.0", "service": { "image": "dcr.erden.sh/socio-factory@sha256:…" } }
+    ],
+    "approvedUpdates": [
+        {
+            "id": "factory",
+            "version": "0.18.0",
+            "image": "dcr.erden.sh/socio-factory@sha256:…",
+            "acknowledged": ["permission:connections.write"],
+            "approvedBy": "owner in chat 2026-12-24",
+            "note": "Factory 0.18.0"
+        }
+    ]
+}
+```
+
+- `id`, `version`, `image` and `approvedBy` are required. `image` is pinned by digest. `acknowledged` lists the addition keys of the review (above; empty or left out for an update that adds nothing). `approvedBy` says who approved it, in plain words (at most 200 characters), and is copied into the audit. `note` is optional. A malformed approval, or one with a field this build doesn't know, is ignored and listed on the **Plugins** page, beside the catalog's skipped entries, never a refused boot.
+- Only the catalog file that offers the plugin approves it. An approval in a URL catalog, pinned or added by an admin, is ignored as a whole and shown as a problem of that catalog: a remote catalog may offer, never approve. So is an approval for a plugin its own file doesn't offer (another catalog's copy wins, or no entry).
+- Releases before this one read only `plugins`, so they ignore `approvedUpdates` and boot as before: on them, the update waits for **Update** as it always did.
+- The plugins tick (every minute, on the leader) installs an approved update through the same path as **Update**: the same review, an acknowledgment of exactly its additions, the same `update` audit line, with `actor` `system:plugin-updates` and `approved by site file <path>: <approvedBy> (<note>)` after the revision. Every admin gets a notice that it was installed.
+- It applies only when the catalog's entry has exactly the approval's `id`, `version` and `image`. An approval for another version does nothing. It never installs on its own, and holds for an admin's **Update**:
+    - another image than the approval's (`image_mismatch`);
+    - a version that isn't newer than the installed one, `MAJOR.MINOR.PATCH` (`not_newer`): an old approval is never replayed;
+    - an update that deletes stored settings (`removes_settings`; a value saved while it provisions is never deleted either: it isn't adopted, and the next check holds it) or adds `bridge.openAnyHttps` (`open_any_https`), whoever publishes the plugin;
+    - an update that adds anything, for a plugin that isn't ours (`third_party_additions`), even when the approval lists the additions. An update of one that adds nothing may still be approved;
+    - an addition the approval doesn't list (`not_acknowledged`, naming the keys);
+    - an update the runtime refuses (`refused`).
+- A plugin is ours when both its installed and its new image are pinned by digest under a first-party registry: `ghcr.io/erden-sh/` (Socio's release workflows) or `dcr.erden.sh/` (erden-sh/socio-plugins' Factory image workflow). The list is compiled into Socio (`FIRST_PARTY_PLUGIN_IMAGES` in `src/server/plugins/update-approvals.ts`), compared lowercased with its trailing slash (`ghcr.io/erden-sh-other/` is not ours). No site file, setting or manifest field widens it. Whether additions may be approved at all is decided in one place, `siteFileMayApproveAdditions`.
+- A hold is one `hold` audit line on `plugin` (`held (<reason>) <version>: …`, who approved it, the approval's fingerprint and both revisions) and one notice to the admins, once per approval and revision; it isn't retried until the approval or the catalog changes, or an admin updates it. The plugin's page says the update is approved, and whether it installs at the next check or waits for **Update**, and why.
+- **Who approves.** The site file is the operator's. On our own instances an approval follows the owner's yes. On a customer's instance it needs that site's admin's OK, named in `approvedBy`, before it is written; that is the operator's process, which Socio can't check.
+
+### Install updates automatically
+
+A service plugin's page has **Install updates automatically** (socio-62), off by default. Any admin may turn it on or off (`PUT /api/plugins/<id>/auto-update` with `{ "enabled": true | false }`). Each change is a workspace audit line (`update` on `plugin_update_policy`, `install updates automatically on|off`, by the admin) and a notice to every admin. Uninstalling a plugin turns it off; installed again, it starts off. A plugin that runs inside Socio updates with Socio and has no such setting. `GET /api/plugins` gives an installed service plugin's `autoUpdate`: `{ enabled }`, with `setBy` (a name) and `setAt` while it is on.
+
+While it is on, the plugins tick installs a catalog update on its own through the same step as an approved one (above): the same review, the same `update` audit line, with `actor` `system:plugin-auto-update:<who turned it on>` and `approved by the setting Install updates automatically, turned on by <user id> at <time>`, and a notice to every admin. It installs only an update that adds nothing (no addition in the review), to a newer `MAJOR.MINOR.PATCH` version, from an image pinned by digest. It holds for an admin's **Update**, once per setting and revision as above, an update that adds access (`adds_access`), adds `bridge.openAnyHttps` (`open_any_https`), deletes stored settings (`removes_settings`), isn't newer (`not_newer`) or isn't pinned by digest (`not_digest`). A site-file approval for the catalog's version is checked first; the setting applies only when there is none. Turning the setting off stops only what it allows: an update the site file approves still installs on its own. Turning it on, off and the install's check run in one transaction, so a change racing an uninstall never survives it, and two admins setting the same value at once change it (and are audited and told) once. Releases before this one ignore the setting's table: their updates wait for a tap.
+
 ## Who may use a plugin
 
 Each install has an audience: `admins` (admins and operators) or `members` (everyone who can sign in). An admin sets it on the plugin's page (**Who can use it**, `PUT /api/plugins/:id/audience`); a new install starts with the manifest's `audience`, else `admins`. Every install from before CB-254 is `admins`.
@@ -518,6 +561,29 @@ A comment may carry `mentions` to @mention workspace members, in the same form a
 **Never as a person.** A call with `x-cb-obo` is refused (`400 plugins.host_obo_refused`): the plugin acts as its **own actor**, a workspace user named after the plugin (`svc_plugin_<id>`, the manifest's `name`), so the board shows the plugin (for example "Factory") as the author of its issues, comments and changes. The actor is a service account the plugin owns, made at install (or at the update that adds `hostAccess`), renamed when an update renames the plugin and kept across updates. It is always a member in the users table: `triage`'s admin rights are the request's, on the routes above only, so the actor is never one of the workspace's admins anywhere else. It is not on the service accounts page, no key can be made for it, nobody signs in as it, and People, rooms and connected agents leave it out, as for every service account. A disabled plugin's identity is refused, so its actor can't act; uninstalling marks the actor disabled and keeps it as the author of what it did; installing the plugin again brings the same actor back.
 
 Each plugin may make 300 board calls a minute on one Socio process (`429 plugins.host_rate_limited`, with `Retry-After`). Every write that succeeds is a workspace audit line (`create` or `update` on `plugin`, by the actor, with the method, path and level), besides the issue's own history. The level is shown on the install page and the plugin's page, and a new or raised level is an update's addition the admin acknowledges (CB-531); a lower level adds nothing and applies at once.
+
+### Job health
+
+A service plugin that runs scheduled work (a sync, an import, a digest) reports each run with `socio.jobs.report` from `@socio/app-sdk` (socio-157), so the workspace's admins hear when one keeps failing or stops running, instead of finding it in logs:
+
+```ts
+await socio.jobs.report('notion-sync', { ok: true }, { everySeconds: 900 });
+await socio.jobs.report(
+    'notion-sync',
+    { ok: false, code: 'unauthorized', reason: 'Notion answered 401' },
+    { everySeconds: 900 },
+);
+await socio.jobs.run('digest', { everySeconds: 86_400 }, () => sendDigest()); // reports how it went, rethrows a failure
+await socio.jobs.retire('old-sync'); // the plugin no longer runs it
+```
+
+- **The call.** `POST /api/plugins/<id>/jobs/<job>/report` with `{ "ok": true, "everySeconds": n }` or `{ "ok": false, "code": "…", "reason"?: "…", "everySeconds": n }` (JSON, at most 2 KB), and `DELETE /api/plugins/<id>/jobs/<job>` to retire one. Only the plugin's own identity token (`cbpi_`) with its proof is accepted, for its own id only: the shared token, another plugin's identity, a person's session or a service key get `401 plugins.identity_refused` (or `plugins.identity_required`), so a plugin can only report on its own jobs. A job id is `[a-z0-9][a-z0-9-]{0,39}`, a code `[a-z0-9_.-]{1,40}` (such as `unauthorized`), `everySeconds` how often the job runs (60 to 604800), and the reason at most 200 characters.
+- **Limits.** A plugin reports on at most 16 jobs (`409 plugins.jobs_limit` for a new one past that; retire one first) and sends at most 60 reports a minute across them (`429 plugins.job_reports_limited`, with `Retry-After`).
+- **The reason** is for the plugin's page only. Socio masks it before keeping it: credentials (as in app logs: `Bearer …`, `key=…`, known token shapes), URLs down to their host, email addresses, absolute paths and long token-like strings. Notices and `/metrics` never carry it; notices carry the code.
+- **States.** A job is **failing** after 3 failed reports in a row, or once its first failure in a row is an hour old (a daily job that fails once is failing an hour later); one or two failures under an hour are only shown on its page. It is **stale** when it sent no report for twice its interval, at least 10 minutes: it may have stopped running. A job can be both. A stale job is forgotten 14 days later, and an uninstalled plugin's jobs go with it.
+- **Notices** (`plugin_job`), to the site's admins (operators included), on the same cadence as plugin backups: when a plugin first has a failing or stale job, a reminder at most once a day while that lasts, and one when every job works again. One notice per plugin, naming its jobs and their codes. A plugin whose job fails again within a day of the last notice (it flaps) gets no new notice; the reminder comes a day after the last one. A notice that reached no admin is sent again with the next check (every 5 minutes, on the leader). Admins read each job's state, last success, streak, code and reason with `GET /api/plugins/<id>/jobs`.
+- **The team** sees the same through Prometheus: `socio_plugin_job_failing` and `socio_plugin_job_stale`, by `plugin` and `plugin_job`, on `/metrics` ([SETUP.md, Metrics for Prometheus](SETUP.md#metrics-for-prometheus)).
+- **Older Socio.** A Socio before this release has no such route: it answers 404, or 401 from its session check. The SDK reads either as `{ recorded: false, unsupported: true }` and sends nothing more for an hour, so a plugin can ship the call before its sites upgrade. A report never throws for the network or for Socio's answer; it throws only for a call that could never be right (a bad id, code or interval). `jobs.ts` imports nothing, so a plugin can vendor it alone.
 
 ## Datasets
 
@@ -925,6 +991,7 @@ What this does not close:
 - A named volume that already existed under `socio-plugin-<id>-<name>` before this proxy (which denies volume create) could be mounted. The proxy cannot see how that volume was created.
 - Volume ownership is read from the services Swarm runs now. A volume left behind by an uninstalled plugin with a longer id (`foo-bar`) is not claimed by anything, so plugin `foo` declaring `bar-<name>` could mount it. Uninstall deletes a plugin's volumes, but only on the node the proxy talks to.
 - A digest in the pin list is started even if it is not the digest you just built. The pin is the operator's.
+- An update the site file approves (socio-146) runs code no review showed, as an admin's **Update** does: the approval binds the exact digest, and the image allow list and pins still apply. A remote catalog can't approve, and a third-party plugin's additions always need an admin. A compromised first-party registry or release is not closed by this.
 - `window.open` from the host, in answer to a plugin `open` message, can be blocked when the browser does not treat the iframe click as a user activation. The workspace's own **Open in a new tab** button is a click in the parent.
 - `bridge.frame` (CB-543) keeps the workspace from framing a plugin's undeclared pages: admin or debug pages, pages that show stored content, a GET with side effects. Without it, a crafted workspace link or launch could sign a person into the plugin and show any such page inside the workspace. It doesn't protect the workspace from a hostile plugin, which writes its own manifest and can list `/`. Against that, the controls are still the per-plugin origin, the sandbox, the per-address `frame-src` (no other plugin's origin and no outside URL can load in the frame) and the bridge's checks. Script on a listed page can still read the origin's other pages with `fetch`: they are the same origin. A top-level tab isn't governed by the list.
 - Every outside link a plugin opens goes through the host: `window.open(url, '_blank', 'noopener,noreferrer')` for a bridge `open` (listed or confirmed), **Open in a new tab** and a tab plugin. Links in its Markdown blocks and release notes get `target="_blank" rel="noopener noreferrer"`. The opened page gets no `window.opener` (so it can't navigate the workspace tab) and no `Referer` (so it doesn't see the workspace address). The sandbox has no `allow-popups`, so the plugin can't open a tab of its own.
