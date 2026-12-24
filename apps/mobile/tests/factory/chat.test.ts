@@ -15,7 +15,7 @@ const page = (over: Record<string, unknown> = {}) => ({
         { id: 4, ts: 4, kind: 'turn-end', ok: false },
         { id: 5, ts: 5, kind: 'note', text: 'Bash: allow (phone)' },
     ],
-    approvals: [{ id: 9, text: 'Bash {}', more: false, expires_in: 60 }],
+    approvals: [{ id: 9, text: 'Bash {}', more: false, waited: 60, notices: 1, escalated: false }],
     questions: [{ id: 'q-1', text: 'Which one?' }],
     last: 5,
     more: false,
@@ -39,7 +39,7 @@ describe('the chat', () => {
     it('reads every kind of item, the approvals and the questions', () => {
         const read = readChat(page());
         expect(read.items.map((item) => item.kind)).toEqual(['user', 'assistant', 'tool', 'turn-end', 'note']);
-        expect(read.approvals[0]).toEqual({ id: 9, text: 'Bash {}', more: false, expiresIn: 60 });
+        expect(read.approvals[0]).toEqual({ id: 9, text: 'Bash {}', more: false, waited: 60, notices: 1 });
         expect(read.questions).toEqual([{ id: 'q-1', text: 'Which one?' }]);
         expect(() => readChat(page({ items: [{ id: 1, ts: 1, kind: 'poll' }] }))).toThrow(TypeError);
         expect(() => readChat(page({ last: 'x' }))).toThrow(TypeError);

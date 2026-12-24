@@ -10,7 +10,10 @@ const NOW = Date.UTC(2026, 11, 11, 12, 0);
 const FAILED = { kind: 'failed', message: 'Sessions could not be read.', list: null } as const;
 const READY_WORK = { kind: 'ready', list: { tasks: [], profiles: [], kinds: [], now: NOW } } as const;
 const READY_SESSIONS = { kind: 'ready', list: { sessions: [], now: NOW } } as const;
-const READY_WAITING = { kind: 'ready', list: { items: [], sessions: [], unreadable: 0, now: NOW } } as const;
+const READY_WAITING = {
+    kind: 'ready',
+    list: { items: [], sessions: [], sessionApprovals: [], unreadable: 0, now: NOW },
+} as const;
 const ACCOUNTS = {
     kind: 'ready',
     list: {

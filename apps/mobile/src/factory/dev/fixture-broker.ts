@@ -39,8 +39,82 @@ export function fixtureAnswers(now: number) {
                 text: 'Push 3 commits to example/plugins#31',
                 more: false,
                 at: now - 12 * MIN,
-                // The broker counts what's left of an approval in seconds.
-                expires_in: 40 * 60,
+                // An approval never runs out (broker.ts waiting()): how long it has waited, in seconds, and
+                // the notices sent about it.
+                waited: 12 * 60,
+                notices: 2,
+                escalated: false,
+            },
+            // An interactive session's permission request (the factory-agent `ask` hook), as broker.ts
+            // waiting() builds it: no task, the session's id and name, neither questions nor form.
+            {
+                type: 'approval',
+                interactive: true,
+                id: 42,
+                goal: 'factory-app',
+                session: 's-1',
+                account: 'Claude main',
+                label: 'Ada · Web',
+                chat: false,
+                text: 'Bash {"command":"git push origin main","description":"Push 2 commits to main"}',
+                more: false,
+                at: now - 2 * MIN,
+                waited: 2 * 60,
+                notices: 1,
+                escalated: false,
+            },
+            // An interactive session's AskUserQuestion: its questions with their choices.
+            {
+                type: 'approval',
+                interactive: true,
+                id: 43,
+                goal: 'registry-cleanup',
+                session: 's-3',
+                account: 'Codex',
+                label: 'Alice · Registry',
+                chat: false,
+                text: 'AskUserQuestion {"questions":[{"question":"Delete the 2019 tags too?"}]}',
+                more: false,
+                questions: [
+                    {
+                        question: 'Delete the 2019 tags too?',
+                        header: 'Old tags',
+                        multi: false,
+                        options: [
+                            { label: 'Delete them', description: 'Nothing has pulled them since March.' },
+                            { label: 'Keep them', description: 'Leave the 2019 tags where they are.' },
+                        ],
+                    },
+                ],
+                at: now - 1 * MIN,
+                waited: 60,
+                notices: 1,
+                escalated: false,
+            },
+            // An MCP server's form (Elicitation) in an interactive session.
+            {
+                type: 'approval',
+                interactive: true,
+                id: 44,
+                goal: 'docs-search',
+                session: 's-4',
+                account: 'Claude main',
+                label: 'Ada · Docs',
+                chat: false,
+                text: 'Elicitation {"server":"docs","message":"Where should the index go?"}',
+                more: false,
+                form: {
+                    message: 'Where should the index go?',
+                    fields: [
+                        { name: 'folder', type: 'string', title: 'Folder', required: true, options: null },
+                        { name: 'rebuild', type: 'boolean', title: 'Rebuild now', required: false, options: null },
+                    ],
+                    more: false,
+                },
+                at: now - 3 * MIN,
+                waited: 3 * 60,
+                notices: 1,
+                escalated: false,
             },
             {
                 type: 'question',
@@ -244,6 +318,34 @@ export function fixtureAnswers(now: number) {
             cwd: '/home/bob/code/gates',
             input: 'git push origin gates/arm64-images',
         },
+        // An interactive session's request: no task, the session that asked (broker.ts approvalDetail()).
+        42: {
+            id: 42,
+            task: null,
+            session: 's-1',
+            name: 'factory-app',
+            tool: 'Bash',
+            cwd: '/home/ada/code/web',
+            input: '{\n  "command": "git push origin main",\n  "description": "Push 2 commits to main"\n}',
+        },
+        43: {
+            id: 43,
+            task: null,
+            session: 's-3',
+            name: 'registry-cleanup',
+            tool: 'AskUserQuestion',
+            cwd: '/home/alice/code/registry',
+            input: '{\n  "questions": [\n    {\n      "question": "Delete the 2019 tags too?"\n    }\n  ]\n}',
+        },
+        44: {
+            id: 44,
+            task: null,
+            session: 's-4',
+            name: 'docs-search',
+            tool: 'Elicitation',
+            cwd: '/home/ada/code/docs',
+            input: '{\n  "server": "docs",\n  "message": "Where should the index go?"\n}',
+        },
     };
     const chats: Record<string, unknown> = {
         't-ada-1': chatOf(
@@ -273,7 +375,16 @@ export function fixtureAnswers(now: number) {
                 ['assistant', 'The images build on arm64. Pushing the branch needs your approval.', 12],
             ],
             [],
-            [{ id: 41, text: 'Push 3 commits to example/plugins#31', more: false, expires_in: 40 * 60 }],
+            [
+                {
+                    id: 41,
+                    text: 'Push 3 commits to example/plugins#31',
+                    more: false,
+                    waited: 12 * 60,
+                    notices: 2,
+                    escalated: false,
+                },
+            ],
         ),
         't-alice-3': chatOf(
             't-alice-3',
@@ -476,7 +587,14 @@ function chatOf(
     now: number,
     lines: readonly Line[],
     questions: readonly { id: string; text: string }[] = [],
-    approvals: readonly { id: number; text: string; more: boolean; expires_in: number }[] = [],
+    approvals: readonly {
+        id: number;
+        text: string;
+        more: boolean;
+        waited: number;
+        notices: number;
+        escalated: boolean;
+    }[] = [],
 ) {
     const items = lines.map(([kind, text, minutesAgo], index) => {
         const at = { id: index + 1, ts: now - minutesAgo * MIN };

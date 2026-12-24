@@ -13,9 +13,10 @@ import {
 import { Banner, Screen, Text, usePullToRefresh } from '../ui';
 
 import { useConnection } from './connection';
+import { DecideButtons } from './decide-buttons';
 import { FactoryButton, FactoryField, WideBox } from './phone-ui';
 import { useWaiting } from './use-waiting';
-import { groupWaiting, metaLine, NOTHING_WAITING, SIGN_IN_NEEDED, timeLeft } from './waiting-view';
+import { groupWaiting, metaLine, NOTHING_WAITING, SIGN_IN_NEEDED } from './waiting-view';
 
 // Waiting on you: questions, approvals and finished work across every session and account. Reply,
 // approve or deny, or dismiss. The list is the broker's (`GET /api/waiting`); each action is one
@@ -104,14 +105,13 @@ function WaitingCard({
         await done();
     };
     const detail = useApprovalDetail(connection, item);
-    const left = item.type === 'approval' ? timeLeft(item.expiresIn) : null;
     return (
         <View
             className="gap-2 rounded-2xl border border-border bg-card p-4"
             testID={`waiting-${item.type}-${item.task}`}
         >
             <Text variant="row-title">{item.goal}</Text>
-            <Text variant="meta">{metaLine(item, now, left)}</Text>
+            <Text variant="meta">{metaLine(item, now)}</Text>
             {item.type === 'result' && item.state === 'failed' ? (
                 <Text tone="destructive" variant="meta">
                     Failed
@@ -141,21 +141,12 @@ function WaitingCard({
             ) : null}
             {problem === null ? null : <Banner tone="error">{problem}</Banner>}
             {item.type === 'approval' ? (
-                <View className="flex-row gap-2">
-                    <FactoryButton
-                        label="Approve"
-                        icon="circle-check"
-                        busy={busy}
-                        disabled={detail.kind !== 'ready'}
-                        onPress={() => void run(() => decideApproval(connection, item, 'allow'))}
-                    />
-                    <FactoryButton
-                        label="Deny"
-                        variant="destructive"
-                        disabled={busy}
-                        onPress={() => void run(() => decideApproval(connection, item, 'deny'))}
-                    />
-                </View>
+                <DecideButtons
+                    busy={busy}
+                    canApprove={detail.kind === 'ready'}
+                    onDecide={(decision, reason) => void run(() => decideApproval(connection, item, decision, reason))}
+                    testID={`waiting-decide-${item.id}`}
+                />
             ) : null}
             {item.type === 'question' ? (
                 <>

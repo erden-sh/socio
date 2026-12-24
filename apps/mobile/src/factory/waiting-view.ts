@@ -35,9 +35,9 @@ export function sourceLine(item: WaitingItem): string {
     return item.account === null ? item.label : `${item.account} · ${item.label}`;
 }
 
-/** A row's meta line: who it came from, when, and the time left to decide. Names only, never the task's id. */
-export function metaLine(item: WaitingItem, now: number, left: string | null): string {
-    return [sourceLine(item), ago(item.at, now), ...(left === null ? [] : [left])].join(' · ');
+/** A row's meta line: who it came from and when. Names only, never the task's id. */
+export function metaLine(item: WaitingItem, now: number): string {
+    return [sourceLine(item), ago(item.at, now)].join(' · ');
 }
 
 /** How long ago, in the short words a list uses: "just now", "5 min ago", "3 h ago", "2 d ago". */
@@ -53,10 +53,11 @@ export function ago(at: number, now: number): string {
     return hours < 24 ? `${hours} h ago` : `${Math.floor(hours / 24)} d ago`;
 }
 
-/** The time left to decide an approval, or null once it is over: "2 min left". */
-export function timeLeft(secondsLeft: number): string | null {
-    if (secondsLeft <= 0) {
-        return null;
-    }
-    return secondsLeft < 60 ? `${secondsLeft} s left` : `${Math.ceil(secondsLeft / 60)} min left`;
+/** The reason field's label and hint: the broker keeps a reason beside every decision. */
+export const REASON_LABEL = 'Why?';
+export const REASON_HINT = 'Kept on record with your decision.';
+
+/** The button that sends a decision once its reason is typed. */
+export function confirmLabel(decision: 'allow' | 'deny'): string {
+    return decision === 'allow' ? 'Approve' : 'Deny';
 }
