@@ -152,8 +152,9 @@ const reasoningSeconds = (step: ReasoningStep) => {
 
 // The trace's own words are keys of `app.chat` (words.ts): the summary, thinking, durations (Intl,
 // through `{{ms, duration}}`), failure lines and Advanced mode's labels. A tool step's verb and
-// detail (shared's toolLabel), a loop's end (LOOP_END_LABELS) and the server's codes stay as they
-// are, in English like the web's.
+// detail are shared's toolLabel's, keys of the web's `chat.tools` with their values (a name, a
+// title) or data as it is (a path, a command), said in the reader's language as the web's are. A
+// loop's end (LOOP_END_LABELS) and the server's codes stay as they are, in English like the web's.
 
 const count = (steps: number) => line('trace.steps', { count: steps });
 
@@ -200,10 +201,10 @@ export interface StepLine {
     readonly id: string;
     readonly kind: TraceStep['kind'];
     readonly icon: TraceIcon;
-    /** "Searched the board for" (a tool's, English as on the web), "Thinking", "Thought for 12s". */
+    /** "Searched the board" (a tool's, `chat.tools` as on the web), "Thinking", "Thought for 12s". */
     readonly verb: Line;
-    /** What it acted on, muted after the verb. */
-    readonly detail?: string;
+    /** What it acted on, muted after the verb: `chat.tools` words ("for “export”"), or data as it is. */
+    readonly detail?: Line;
     /** The detail is code (a command, a query). */
     readonly code?: boolean;
     readonly state: StepState;
@@ -339,8 +340,8 @@ export interface StepView {
     readonly kind: TraceStep['kind'];
     readonly icon: TraceIcon;
     readonly verb: Line;
-    /** What it acted on, muted after the verb. */
-    readonly detail?: string;
+    /** What it acted on, muted after the verb: `chat.tools` words, or data as it is. */
+    readonly detail?: Line;
     /** The detail is code (a command, a query). */
     readonly code?: boolean;
     readonly state: StepState;

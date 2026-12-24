@@ -141,7 +141,7 @@ function Step({ step, history, opened }: { step: StepView; history: ChatHistory;
     const say = useSay();
     const label = [
         say(step.verb),
-        step.detail,
+        step.detail === undefined ? undefined : say(step.detail),
         failed ? say(FAILED) : step.state === 'stopped' ? say(STOPPED) : undefined,
     ]
         .filter(Boolean)
@@ -161,7 +161,7 @@ function Step({ step, history, opened }: { step: StepView; history: ChatHistory;
                     {say(step.verb)}
                     {step.detail ? (
                         <Text variant="subheadline" tone="muted" style={step.code ? { fontFamily: MONO } : undefined}>
-                            {` ${step.detail}`}
+                            {` ${say(step.detail)}`}
                         </Text>
                     ) : null}
                 </Text>

@@ -147,7 +147,7 @@ function Line({ line, onPress }: { line: StepLine; onPress: (() => void) | undef
     const failed = line.state === 'failed';
     const label = [
         say(line.verb),
-        line.detail,
+        line.detail === undefined ? undefined : say(line.detail),
         failed
             ? say(FAILED)
             : line.state === 'stopped'
@@ -181,7 +181,7 @@ function Line({ line, onPress }: { line: StepLine; onPress: (() => void) | undef
                 <Text variant="footnote">{say(line.verb)}</Text>
                 {line.detail ? (
                     <Text variant="footnote" tone="muted" style={line.code ? { fontFamily: MONO } : undefined}>
-                        {` ${line.detail}`}
+                        {` ${say(line.detail)}`}
                     </Text>
                 ) : null}
             </Text>

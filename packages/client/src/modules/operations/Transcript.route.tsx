@@ -26,10 +26,11 @@ export async function loader({ context }: LoaderFunctionArgs) {
 /**
  * A navigation in the browser: the route's data, and at the same time the
  * words its collapsed panels load on demand (what the chat read, a room's
- * audit), so they don't wait after the data comes.
+ * audit) and its steps' (`chat.tools`, over the route's budget inlined),
+ * so they don't wait after the data comes.
  */
 export function clientLoader({ serverLoader }: ClientLoaderFunctionArgs) {
-    void preloadNamespaces(['operations.chat-grounding', 'operations.room-audit']);
+    void preloadNamespaces(['operations.chat-grounding', 'operations.room-audit', 'chat.tools']);
     return serverLoader<typeof loader>();
 }
 export const shouldRevalidate = revalidateOn({ search: false });

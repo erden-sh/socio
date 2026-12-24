@@ -1,10 +1,55 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { expect, it } from 'vitest';
 
-import { TOOL_ICONS, toolLabel } from '@socio/shared/runs/tool-labels';
+import { createI18n } from '@socio/i18n';
+import type { Dictionary } from '@socio/i18n/keys';
+import { pseudoDictionary } from '@socio/i18n/pseudo';
+import {
+    LABELED_TOOLS,
+    sayToolLine,
+    TOOL_ICONS,
+    TOOL_LABELS_NS,
+    toolLabel,
+    type Args,
+    type ToolLabelText,
+    type ToolLine,
+    type ToolTranslate,
+} from '@socio/shared/runs/tool-labels';
 import { formatDuration, toolOutcome } from '@socio/shared/runs/turn-steps';
 
 // A turn's trace as the web and the app show it (CB-72): how a
-// tool step ended, its label in plain words and the icon it names.
+// tool step ended, its label in plain words and the icon it names. The
+// words are `chat.tools` keys with their values, which each client says
+// in its reader's language (socio-149); here in en-US, as it reads.
+
+const ENGLISH = JSON.parse(
+    readFileSync(join(import.meta.dirname, `../packages/i18n/locales/en-US/${TOOL_LABELS_NS}.json`), 'utf8'),
+) as Dictionary;
+
+/** A `t` over `chat.tools` in `locale`, unescaped as in React and the app; en-US for what it lacks. */
+function translator(locale: string, resources: Record<string, Dictionary> = {}): ToolTranslate {
+    const i18n = createI18n({
+        locale,
+        namespaces: [TOOL_LABELS_NS],
+        resources: {
+            'en-US': { [TOOL_LABELS_NS]: ENGLISH },
+            ...Object.fromEntries(Object.entries(resources).map(([tag, dict]) => [tag, { [TOOL_LABELS_NS]: dict }])),
+        },
+        escapeValue: false,
+    });
+    return i18n.t.bind(i18n) as unknown as ToolTranslate;
+}
+
+const english = translator('en-US');
+
+/** A label's verb and detail in en-US, as a client shows them. */
+const en = ({ verb, detail, ...rest }: ToolLabelText) => ({
+    ...rest,
+    verb: sayToolLine(english, verb),
+    ...(detail === undefined ? {} : { detail: sayToolLine(english, detail) }),
+});
 
 it('tells how a tool step ended from its result', () => {
     expect(toolOutcome(undefined, true)).toEqual({ state: 'running' });
@@ -43,21 +88,21 @@ it('tells how a tool step ended from its result', () => {
 });
 
 it('names tools in plain words, with a fallback for unknown ones', () => {
-    expect(toolLabel('search_web', { search_queries: ['otters'] }, {}, true)).toMatchObject({
+    expect(en(toolLabel('search_web', { search_queries: ['otters'] }, {}, true))).toMatchObject({
         icon: 'globe',
         verb: 'Searched the web',
         detail: 'for “otters”',
     });
-    expect(toolLabel('computer_navigate', { url: 'https://example.com/a' }, {}, false)).toMatchObject({
+    expect(en(toolLabel('computer_navigate', { url: 'https://example.com/a' }, {}, false))).toMatchObject({
         verb: 'Opening',
         detail: 'example.com',
     });
-    expect(toolLabel('computer_exec', { command: 'ls -la' }, {}, true)).toMatchObject({
+    expect(en(toolLabel('computer_exec', { command: 'ls -la' }, {}, true))).toMatchObject({
         verb: 'Ran a command',
         detail: 'ls -la',
         code: true,
     });
-    expect(toolLabel('frobnicate_widgetList', {}, {}, true)).toMatchObject({
+    expect(en(toolLabel('frobnicate_widgetList', {}, {}, true))).toMatchObject({
         icon: 'wrench',
         verb: 'Used frobnicate widget list',
     });
@@ -84,24 +129,26 @@ it('names the data and dashboard tools, with the title they acted on (CB-452)', 
         'update_view',
     ];
     for (const name of names) {
-        expect(toolLabel(name, {}, {}, true).verb, name).not.toMatch(/^Used /);
+        expect(en(toolLabel(name, {}, {}, true)).verb, name).not.toMatch(/^Used /);
     }
     expect(
-        toolLabel(
-            'create_dashboard',
-            { definition: { title: 'Sales' } },
-            { dashboard: { title: 'Sales by month' } },
-            true,
+        en(
+            toolLabel(
+                'create_dashboard',
+                { definition: { title: 'Sales' } },
+                { dashboard: { title: 'Sales by month' } },
+                true,
+            ),
         ),
     ).toMatchObject({ icon: 'chart-column', verb: 'Made a dashboard', detail: '“Sales by month”' });
-    expect(toolLabel('validate_dashboard', { definition: { title: 'Sales' } }, {}, false)).toMatchObject({
+    expect(en(toolLabel('validate_dashboard', { definition: { title: 'Sales' } }, {}, false))).toMatchObject({
         verb: 'Checking a dashboard',
         detail: '“Sales”',
     });
     expect(
-        toolLabel('preview_query', { spec: { source: { dataset: 'ds1', table: 'orders' } } }, {}, true),
+        en(toolLabel('preview_query', { spec: { source: { dataset: 'ds1', table: 'orders' } } }, {}, true)),
     ).toMatchObject({ verb: 'Tried a query', detail: 'on orders' });
-    expect(toolLabel('update_view', { table: 'orders', definition: {} }, {}, true)).toMatchObject({
+    expect(en(toolLabel('update_view', { table: 'orders', definition: {} }, {}, true))).toMatchObject({
         verb: 'Changed a view',
         detail: 'of orders',
     });
@@ -113,4 +160,152 @@ it('names only icons in its list, so each client can map them all', () => {
     for (const name of ['search_web', 'computer_exec', 'data_query', 'read_space_page', 'not_a_tool']) {
         expect(names.has(toolLabel(name, {}, {}, true).icon), name).toBe(true);
     }
+});
+
+/** Arguments and results that fill every field a label reads, so each tool's detail key shows up. */
+const FULL_ARGS: Args = {
+    query: 'export',
+    issue: 'CB-7',
+    title: 'Sales',
+    name: 'Ops',
+    dataset: 'ds1',
+    folder: 'reports',
+    table: 'orders',
+    source: 'warehouse',
+    spec: { source: { table: 'orders' } },
+    definition: { title: 'Sales', name: 'Open orders' },
+    path: 'notes/a.md',
+    files: ['a.png', 'b.png'],
+    from: 'a.md',
+    prefix: 'notes/',
+    search_queries: ['otters'],
+    objective: 'otters',
+    url: 'https://example.com/a',
+    skill_name: 'charts',
+    app: 'crm',
+    key: 'Enter',
+    command: 'ls',
+};
+const FULL_RESULT: Args = { title: 'Sales', dashboard: { title: 'Sales by month' } };
+/** The calls whose words differ by an argument: a withdrawn vote, a script. */
+const VARIANTS: Args[] = [{ withdraw: true }, { command: 'ls\nwc -l' }, { definition: {}, table: 'orders' }];
+
+/** Every key a line names, nested values' too. */
+function keysOf(line: ToolLine | undefined, into: Set<string>) {
+    if (line === undefined || typeof line === 'string') {
+        return;
+    }
+    into.add(line.key);
+    for (const value of Object.values(line.values ?? {})) {
+        if (typeof value === 'object') {
+            keysOf(value, into);
+        }
+    }
+}
+
+/** Every key the labels name, over each tool's calls with nothing, everything and each variant. */
+function everyKey(): Set<string> {
+    const keys = new Set<string>();
+    for (const name of [...LABELED_TOOLS, 'frobnicate_widgetList', '']) {
+        for (const done of [false, true]) {
+            for (const [args, result] of [
+                [{}, {}],
+                [FULL_ARGS, FULL_RESULT],
+                ...VARIANTS.map((variant) => [variant, {}]),
+            ] as const) {
+                const label = toolLabel(name, args, result, done);
+                keysOf(label.verb, keys);
+                keysOf(label.detail, keys);
+            }
+        }
+    }
+    return keys;
+}
+
+/** en-US's keys, plural forms by their base (`space-media-upload.files`). */
+function englishKeys(dictionary: Dictionary, prefix = ''): string[] {
+    return Object.entries(dictionary).flatMap(([key, value]) =>
+        typeof value === 'string'
+            ? [`${prefix}${key.replace(/_(zero|one|two|few|many|other)$/, '')}`]
+            : englishKeys(value, `${prefix}${key}.`),
+    );
+}
+
+it('has en-US words for every key a tool label names, and no words no label names (socio-149)', () => {
+    const named = [...everyKey()].map((key) => {
+        expect(key.startsWith(`${TOOL_LABELS_NS}:`), key).toBe(true);
+        return key.slice(TOOL_LABELS_NS.length + 1);
+    });
+    const english = new Set(englishKeys(ENGLISH));
+    expect(named.filter((key) => !english.has(key))).toEqual([]);
+    expect([...english].filter((key) => !named.includes(key))).toEqual([]);
+    // Each one says something in en-US, never its key.
+    const t = translator('en-US');
+    for (const name of LABELED_TOOLS) {
+        for (const done of [false, true]) {
+            const label = toolLabel(name, FULL_ARGS, FULL_RESULT, done);
+            const said = sayToolLine(t, label.verb);
+            expect(said, name).not.toContain(TOOL_LABELS_NS);
+            expect(said, name).not.toMatch(/\.(running|done)$/);
+        }
+    }
+});
+
+it('reads in en-US as the labels read before they were keys (socio-149)', () => {
+    expect(en(toolLabel('vote_improvement', { withdraw: true, issue: 'CB-7' }, {}, false))).toEqual({
+        icon: 'thumbs-up',
+        verb: 'Withdrawing your vote on',
+        detail: 'CB-7',
+    });
+    expect(en(toolLabel('computer_exec', { command: 'cd /\nls' }, {}, true))).toEqual({
+        icon: 'terminal',
+        verb: 'Ran a script',
+        detail: 'cd /',
+        code: true,
+    });
+    expect(en(toolLabel('space_media_upload', { files: ['a'] }, {}, true)).detail).toBe('1 file');
+    expect(en(toolLabel('space_media_upload', { files: ['a', 'b'] }, {}, true)).detail).toBe('2 files');
+    expect(en(toolLabel('space_media_upload', {}, {}, true)).detail).toBe('files');
+    expect(en(toolLabel('read_space_page', {}, {}, false))).toMatchObject({ verb: 'Reading', detail: 'a page' });
+    expect(en(toolLabel('rename_space', { name: 'Ops' }, {}, true)).detail).toBe('to “Ops”');
+    expect(en(toolLabel('data_drop_index', { table: 'orders' }, {}, true)).detail).toBe('from orders');
+    expect(en(toolLabel('create_view', { definition: { name: 'Open' } }, {}, true)).detail).toBe('“Open”');
+    expect(en(toolLabel('', {}, {}, true)).verb).toBe('Used a tool');
+    // A long title is cut, as before.
+    expect(en(toolLabel('goal_set', { title: 'x'.repeat(80) }, {}, true)).detail).toBe(`“${'x'.repeat(59)}…”`);
+});
+
+it('passes names and titles through as they are written, unescaped (socio-149)', () => {
+    const value = 'A<b & *c_d*';
+    expect(en(toolLabel('create_space_page', { title: value }, {}, true)).detail).toBe('“A<b & *c_d*”');
+    expect(en(toolLabel('search_web', { search_queries: [value] }, {}, true)).detail).toBe('for “A<b & *c_d*”');
+    expect(en(toolLabel('data_insert', { table: value }, {}, true)).detail).toBe('to A<b & *c_d*');
+    expect(en(toolLabel('files_get', { path: value }, {}, true)).detail).toBe(value);
+    expect(en(toolLabel('a<b_&', {}, {}, true)).verb).toBe('Used a<b &');
+});
+
+it('says the labels in the reader’s language, en-US where a locale lacks a key (socio-149)', () => {
+    const spanish = translator('es-419', {
+        'es-419': { 'search-web': { done: 'Buscó en la web', detail: 'por «{{query}}»' } } as Dictionary,
+    });
+    const label = toolLabel('search_web', { search_queries: ['nutrias'] }, {}, true);
+    expect(sayToolLine(spanish, label.verb)).toBe('Buscó en la web');
+    expect(sayToolLine(spanish, label.detail!)).toBe('por «nutrias»');
+    // es-419 has no words for this one: en-US's, never the key.
+    expect(sayToolLine(spanish, toolLabel('list_dashboards', {}, {}, true).verb)).toBe('Listed dashboards');
+    // A quoted title in the reader's quotation marks.
+    const quoted = toolLabel('create_space_page', { title: 'Plan' }, {}, true).detail!;
+    expect(sayToolLine(translator('es-419', { 'es-419': { quoted: '«{{text}}»' } }), quoted)).toBe('«Plan»');
+
+    // en-XA, the pseudo-locale, has every label in its own words, never en-US's or a key.
+    const pseudo = translator('en-XA', { 'en-XA': pseudoDictionary(ENGLISH) });
+    for (const name of LABELED_TOOLS) {
+        const label = toolLabel(name, FULL_ARGS, FULL_RESULT, true);
+        const said = sayToolLine(pseudo, label.verb);
+        expect(said, name).not.toBe(sayToolLine(english, label.verb));
+        expect(said, name).not.toContain(TOOL_LABELS_NS);
+    }
+    expect(sayToolLine(pseudo, toolLabel('search_web', { search_queries: ['otters'] }, {}, true).detail!)).toContain(
+        'otters',
+    );
 });

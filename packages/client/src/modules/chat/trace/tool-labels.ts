@@ -38,7 +38,16 @@ import {
     type LucideIcon,
 } from 'lucide-react';
 
-import { toolLabel as labelOf, type Args, type ToolIcon } from '@socio/shared/runs/tool-labels';
+import { useTranslation } from '@socio/i18n/react';
+import {
+    sayToolLine,
+    toolLabel as labelOf,
+    type Args,
+    type ToolIcon,
+    type ToolLine,
+    type ToolTranslate,
+    type ToolWords,
+} from '@socio/shared/runs/tool-labels';
 
 export type { Args };
 
@@ -85,13 +94,25 @@ const ICONS: Record<ToolIcon, LucideIcon> = {
 /**
  * A step's icon and sentence (shared's label, CB-72), split as it shows:
  * the verb, then what it acted on (muted). `done` picks the past tense.
+ * The words are `chat.tools` keys with their values; `useToolWords` says them.
  */
 export function toolLabel(
     name: string,
     args: Args,
     result: Args,
     done: boolean,
-): { icon: LucideIcon; verb: string; detail?: string; code?: boolean } {
+): { icon: LucideIcon; verb: ToolWords; detail?: ToolLine; code?: boolean } {
     const label = labelOf(name, args, result, done);
     return { ...label, icon: ICONS[label.icon] };
+}
+
+/**
+ * Says a step's words in the reader's language (`chat.tools`, falling
+ * back to en-US key by key), and data (a path, a command) as it is.
+ */
+export function useToolWords(): (line: ToolLine) => string {
+    const { t } = useTranslation(['chat.tools']);
+    // The keys are built from a tool's name, so they aren't literal types: shared's tests hold each to en-US.
+    const say = t as unknown as ToolTranslate;
+    return (line) => sayToolLine(say, line);
 }

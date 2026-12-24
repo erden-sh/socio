@@ -19,7 +19,7 @@ import { openAppPath } from '../../pages/page-navigation';
 import { Markdown } from '../ChatMarkdown';
 
 import { ToolDetails } from './StepDetails';
-import { toolLabel } from './tool-labels';
+import { toolLabel, useToolWords } from './tool-labels';
 
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
@@ -256,6 +256,7 @@ function ReasoningLine({ step }: { step: ReasoningStep }) {
 }
 
 function ToolLine({ step, live }: { step: ToolStep; live: boolean }) {
+    const say = useToolWords();
     const outcome = toolOutcome(step.result, live);
     const label = toolLabel(
         step.call.function.name,
@@ -269,8 +270,8 @@ function ToolLine({ step, live }: { step: ToolStep; live: boolean }) {
             tool={step.call.function.name}
             state={outcome.state}
             icon={label.icon}
-            verb={label.verb}
-            detail={label.detail}
+            verb={say(label.verb)}
+            detail={label.detail === undefined ? undefined : say(label.detail)}
             code={label.code}
             ms={outcome.state === 'running' ? undefined : spanMs(step.span)}
         >

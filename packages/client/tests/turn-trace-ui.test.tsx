@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { AbstractAgent, compactEvents, type BaseEvent, type Message } from '@ag-ui/client';
 // @vitest-environment jsdom
 import { Search, Terminal, Wrench } from 'lucide-react';
@@ -6,6 +9,9 @@ import { createRoot, type Root } from 'react-dom/client';
 import { from, type Observable } from 'rxjs';
 import { afterEach, expect, it } from 'vitest';
 
+import type { Dictionary } from '@socio/i18n/keys';
+import { pseudoDictionary } from '@socio/i18n/pseudo';
+import { createReactI18n, I18nextProvider } from '@socio/i18n/react';
 import { TraceTimes } from '@socio/shared/runs/trace-times';
 
 import { ChatTranscript } from '../src/modules/chat/ChatTranscript';
@@ -50,16 +56,37 @@ async function history(timed = true) {
     return { messages: replay.messages, times: new TraceTimes(events) };
 }
 
-function render(messages: Message[], options: { times?: TraceTimes; running?: boolean } = {}) {
+function render(
+    messages: Message[],
+    options: { times?: TraceTimes; running?: boolean; i18n?: ReturnType<typeof createReactI18n> } = {},
+) {
     if (!host) {
         host = document.createElement('div');
         document.body.append(host);
         root = createRoot(host);
     }
+    const transcript = (
+        <ChatTranscript messages={messages} calls={[]} times={options.times} running={options.running} />
+    );
     act(() =>
-        root!.render(<ChatTranscript messages={messages} calls={[]} times={options.times} running={options.running} />),
+        root!.render(options.i18n ? <I18nextProvider i18n={options.i18n}>{transcript}</I18nextProvider> : transcript),
     );
     return host;
+}
+
+const english = (ns: string) =>
+    JSON.parse(readFileSync(join(import.meta.dirname, `../../i18n/locales/en-US/${ns}.json`), 'utf8')) as Dictionary;
+/** The trace's namespaces, en-US's and `locale`'s (sparse: en-US fills what it lacks). */
+function instance(locale: string, dictionaries: Record<string, Dictionary>) {
+    const namespaces = ['chat', 'chat.trace', 'chat.tools'];
+    return createReactI18n({
+        locale,
+        namespaces,
+        resources: {
+            'en-US': Object.fromEntries(namespaces.map((ns) => [ns, english(ns)])),
+            [locale]: dictionaries,
+        },
+    });
 }
 const trace = (view: HTMLElement) => view.querySelector<HTMLDetailsElement>('[data-slot="turn-trace"]')!;
 const steps = (view: HTMLElement) => [...view.querySelectorAll<HTMLDetailsElement>('[data-slot="trace-step"]')];
@@ -340,4 +367,52 @@ it('shows a shared-dataset notice under the folded trace, with a link to the dat
     expect(shown).toHaveLength(1);
     expect(shown[0].textContent).toContain('Sebas’s shared dataset');
     expect(shown[0].querySelector('a')!.getAttribute('href')).toBe('/data/datasets/d1');
+});
+
+it('says each step in the reader’s language, the names it acted on as written (socio-149)', async () => {
+    const { messages, times } = await history();
+    const pseudo = instance('en-XA', {
+        'chat.trace': pseudoDictionary(english('chat.trace')),
+        'chat.tools': pseudoDictionary(english('chat.tools')),
+    });
+    const view = render(messages, { times, i18n: pseudo });
+    toggle(trace(view));
+    const said = lines(view);
+    expect(said).toHaveLength(8);
+    for (const line of said) {
+        // No en-US verb and no key: every step in en-XA's words.
+        expect(line).not.toMatch(/Searched|Read “|Ran a|Queried|chat\.tools/);
+    }
+    // What a step acted on is data: “export” and the command stay as written.
+    expect(said[1]).toContain('export');
+    expect(said[5]).toContain('cd reports');
+});
+
+it('falls back to en-US for a step the reader’s language lacks, and never escapes a title (socio-149)', async () => {
+    const value = 'A<b & *c_d*';
+    const messages = [
+        { id: 'u', role: 'user', content: 'Write it up' },
+        {
+            id: 'a',
+            role: 'assistant',
+            content: '',
+            toolCalls: [
+                {
+                    id: 'c1',
+                    type: 'function',
+                    function: { name: 'create_space_page', arguments: JSON.stringify({ title: value }) },
+                },
+                { id: 'c2', type: 'function', function: { name: 'list_dashboards', arguments: '{}' } },
+            ],
+        },
+        { id: 't1', role: 'tool', toolCallId: 'c1', content: '{}' },
+        { id: 't2', role: 'tool', toolCallId: 'c2', content: '[]' },
+        { id: 'a2', role: 'assistant', content: 'Done.' },
+    ] as Message[];
+    const spanish = instance('es-419', {
+        'chat.tools': { quoted: '«{{text}}»', 'create-space-page': { done: 'Creó' } } as Dictionary,
+    });
+    const view = render(messages, { i18n: spanish });
+    toggle(trace(view));
+    expect(lines(view)).toEqual([`Creó «${value}»`, 'Listed dashboards']);
 });

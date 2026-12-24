@@ -64,6 +64,8 @@ import { LOCALE_FILES } from './locale-files';
  * `app.media` Media's uploads and the notices of its changes; `media`, `media.dialogs` and
  * `errors.media` the web's Media words the phone says as the web does (New folder, Upload, Delete's
  * questions, what came of each) and the web's words for its refusals' codes.
+ * `chat.tools` the web's words for what each step of a socio's turn did ("Searched the web", "for
+ * “export”"), which a chat's trace and a run's steps say as the web's trace does.
  */
 export const APP_NAMESPACES = [
     'common',
@@ -128,6 +130,7 @@ export const APP_NAMESPACES = [
     'media',
     'media.dialogs',
     'errors.media',
+    'chat.tools',
 ] as const;
 
 export type AppNamespace = (typeof APP_NAMESPACES)[number];
