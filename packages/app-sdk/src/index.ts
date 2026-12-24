@@ -93,6 +93,7 @@ export {
     JOB_CODE,
     JOB_ID,
     JOB_REASON_MAX,
+    JOB_REPORT_TIMEOUT_MS,
     jobsClient,
     type JobOutcome,
     type JobReportResult,
