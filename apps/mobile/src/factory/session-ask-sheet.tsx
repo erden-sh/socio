@@ -206,6 +206,8 @@ export function QuestionBody({
                                     label={option.label}
                                     variant={on ? 'primary' : 'secondary'}
                                     icon={question.multi && on ? 'circle-check' : undefined}
+                                    // A tap that answers at once picks nothing; otherwise the pick is said.
+                                    selected={oneTap ? undefined : on}
                                     disabled={busy}
                                     accessibilityHint={option.description === '' ? undefined : option.description}
                                     onPress={() =>

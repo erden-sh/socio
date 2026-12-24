@@ -369,7 +369,7 @@ function SessionCard({
  * A question with one answer and a few choices shows them as chips (board I1), each answering at once;
  * anything else opens the request's sheet. The session waits about 90 s, then asks in its terminal.
  */
-function SessionAskCard({
+export function SessionAskCard({
     item,
     now,
     navigation,
@@ -440,6 +440,15 @@ function SessionAskCard({
                             testID={`inbox-session-ask-${item.id}-choice-${index}`}
                         />
                     ))}
+                    {/* The card itself isn't a screen reader element: Reply opens the sheet, with the choices'
+                        descriptions, an answer of the person's own, Decline and Open session. */}
+                    <FactoryButton
+                        label="Reply"
+                        variant="ghost"
+                        accessibilityHint={`${word} from ${item.name}: ${text}`}
+                        onPress={open}
+                        testID={`inbox-session-ask-${item.id}-reply`}
+                    />
                 </View>
             )}
         </TapCard>
