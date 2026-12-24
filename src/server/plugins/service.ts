@@ -57,6 +57,7 @@ import {
     pluginScopeLabel,
     parsePluginScope,
     pluginAddress,
+    pluginFramePath,
     PLUGIN_ROUTE_MAX,
     type PluginAudience,
     type PluginLauncherEntry,
@@ -214,6 +215,21 @@ export const safeNext = (next: string) => {
     } catch {
         return '/';
     }
+};
+
+/**
+ * Where a launch lands (CB-543): `next` (already `safeNext`), unless the
+ * plugin is an embed whose `bridge.frame` doesn't cover its path, which
+ * opens at `entry.path` instead, so a launch never starts the frame on a
+ * page the workspace won't frame.
+ */
+export const frameNext = (row: Pick<InstalledPlugin, 'display' | 'manifest'>, next: string) => {
+    const frame = row.display === 'embed' ? row.manifest.bridge?.frame : undefined;
+    if (!frame) {
+        return next;
+    }
+    const path = /^[^?#]*/.exec(next)![0];
+    return pluginFramePath(path, frame) ? next : safeNext(row.manifest.entry?.path ?? '/');
 };
 
 /** JSON with every object's keys sorted, so equal values give equal text. */
@@ -1032,6 +1048,9 @@ export class PluginService implements PluginsShape, PluginHostShape {
                         routes:
                             row.mode === 'service' && row.display === 'embed' && row.manifest.bridge?.routes === true,
                         query: row.mode === 'service' && row.display === 'embed' && row.manifest.bridge?.query === true,
+                        ...(row.mode === 'service' && row.display === 'embed' && row.manifest.bridge?.frame
+                            ? { frame: [...row.manifest.bridge.frame] }
+                            : {}),
                     },
                 ];
             });
@@ -2057,7 +2076,7 @@ export class PluginService implements PluginsShape, PluginHostShape {
             hash: pluginHash(code),
             pluginId: id,
             userId,
-            next: safeNext(next),
+            next: frameNext(row, safeNext(next)),
             createdAt: now,
             expiresAt: now + Math.min(settings.codeTtlMs, 60_000),
         });

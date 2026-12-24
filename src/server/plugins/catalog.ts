@@ -39,6 +39,9 @@ import {
     PLUGIN_WEBHOOK_BODY_MAX,
     PLUGIN_WEBHOOK_PER_MINUTE_MAX,
     bridgeOpenRule,
+    PLUGIN_FRAME_MAX,
+    pluginFramePath,
+    pluginFrameRule,
     pluginPermissionAccess,
     pluginScope,
     pluginScopeLabel,
@@ -270,12 +273,52 @@ function isRecord(value: unknown): value is Record<string, unknown> {
     return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
+/**
+ * A manifest's `bridge.frame` (CB-543): an embed's list of at most
+ * `PLUGIN_FRAME_MAX` paths (`pluginFrameRule`), each once, that covers its
+ * `entry.path` and no webhook path (a public path is never a page).
+ */
+function parseBridgeFrame(frame: unknown, row: Record<string, unknown>, from: string) {
+    if (row.display !== 'embed') {
+        throw new Error(`${from} bridge.frame is for an embed; a tab plugin's pages aren't framed.`);
+    }
+    if (!Array.isArray(frame) || frame.length === 0 || frame.length > PLUGIN_FRAME_MAX) {
+        throw new Error(`${from} bridge.frame must be a list of 1 to ${PLUGIN_FRAME_MAX} paths.`);
+    }
+    const seen = new Set<string>();
+    for (const entry of frame) {
+        if (!pluginFrameRule(entry)) {
+            throw new Error(
+                `${from} bridge.frame entry ${String(entry).slice(0, 80)} must be a path of letters, digits, _, ., ~ or - segments (no . or .., no %, query or fragment), not under /__cb/.`,
+            );
+        }
+        if (seen.has(entry)) {
+            throw new Error(`${from} bridge.frame: ${entry} is listed twice.`);
+        }
+        seen.add(entry);
+    }
+    const list = frame as string[];
+    const entryPath = pluginEntryPathname(
+        isRecord(row.entry) && typeof row.entry.path === 'string' ? row.entry.path : '/',
+    );
+    if (!pluginFramePath(entryPath, list)) {
+        throw new Error(`${from} bridge.frame must include the entry path ${entryPath}.`);
+    }
+    for (const hook of Array.isArray(row.webhooks) ? row.webhooks : []) {
+        const hookPath = isRecord(hook) ? hook.path : undefined;
+        if (typeof hookPath === 'string' && pluginFramePath(hookPath, list)) {
+            throw new Error(`${from} bridge.frame covers the webhook ${hookPath}, which is never framed.`);
+        }
+    }
+}
+
 /** A checked manifest's `bridge`, copied. */
 const bridgeSpec = (bridge: PluginBridgeSpec): PluginBridgeSpec => ({
     ...(bridge.open ? { open: [...bridge.open] } : {}),
     ...(bridge.openAnyHttps !== undefined ? { openAnyHttps: bridge.openAnyHttps } : {}),
     ...(bridge.routes !== undefined ? { routes: bridge.routes } : {}),
     ...(bridge.query !== undefined ? { query: bridge.query } : {}),
+    ...(bridge.frame ? { frame: [...bridge.frame] } : {}),
 });
 
 function rejectUnknown(row: Record<string, unknown>, allowed: readonly string[], where: string) {
@@ -821,12 +864,13 @@ export function parseManifest(
         if (!isRecord(row.bridge)) {
             throw new Error(`${from} bridge must be an object.`);
         }
-        rejectUnknown(row.bridge, ['open', 'openAnyHttps', 'routes', 'query'], `${from} bridge`);
-        const { open, openAnyHttps, routes, query } = row.bridge as {
+        rejectUnknown(row.bridge, ['open', 'openAnyHttps', 'routes', 'query', 'frame'], `${from} bridge`);
+        const { open, openAnyHttps, routes, query, frame } = row.bridge as {
             open?: unknown;
             openAnyHttps?: unknown;
             routes?: unknown;
             query?: unknown;
+            frame?: unknown;
         };
         if (open !== undefined) {
             if (!Array.isArray(open) || open.length > 20) {
@@ -854,6 +898,9 @@ export function parseManifest(
         }
         if (query === true && row.display !== 'embed') {
             throw new Error(`${from} bridge.query is for an embed; a tab plugin's pages aren't in the workspace.`);
+        }
+        if (frame !== undefined) {
+            parseBridgeFrame(frame, row, from);
         }
     }
     // Only a plugin this build ships may run inside Socio (bundled mode).

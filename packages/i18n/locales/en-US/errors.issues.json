@@ -29,6 +29,7 @@
     "subscription_not_found": "Subscription not found.",
     "subscription_status": "An issue subscription has a status this server doesn’t know.",
     "subscription_sign_in": "Sign in to manage your subscriptions.",
+    "people_sign_in": "Sign in to see whom you can mention.",
     "socio_owner_only": "This socio acts only for its owner.",
     "request_capability": "Name the capability in a few words.",
     "action_trigger": "Unknown trigger for a socio action.",

@@ -25,6 +25,7 @@ import type {
     IssueArea,
     IssueAttachment,
     IssueComment,
+    IssueCommentMention,
     IssueDetail,
     IssueEvent,
     IssueEventKind,
@@ -40,6 +41,7 @@ import type {
     TriageProposal,
 } from '@socio/shared/issues/issue-types';
 import type { AppNoticeWords } from '@socio/shared/notifications';
+import type { PersonMention } from '@socio/shared/rooms/room-people-mentions';
 import type { AutoTriageSettings } from '@socio/shared/types';
 
 // ── Plain types and constants ─────────────────────────────────────────────
@@ -336,6 +338,28 @@ export interface BoardWatches {
     flush(notifications: Pick<DeliveriesShape, 'queueFromApp'>, now?: number): Promise<void>;
 }
 
+/**
+ * Comments' @mentions of workspace members (CB-542): checked and stored
+ * with the comment, each person told once per comment.
+ */
+export interface BoardMentions {
+    /** Whether `userId` may be mentioned on an issue (an active member who reads it). */
+    mayMention(userId: string): boolean;
+    /** Records a saved comment's mentions, in its unit of work; what is kept. */
+    record(
+        issue: Pick<Issue, 'id' | 'number' | 'title'>,
+        comment: Pick<IssueComment, 'id' | 'body' | 'authorId'>,
+        picked?: readonly PersonMention[],
+        now?: number,
+    ): Promise<IssueCommentMention[]>;
+    /** An issue's comments' current mentions, by comment id. */
+    forIssue(issueId: string): Promise<Map<string, IssueCommentMention[]>>;
+    /** Calls `listener` once a saved comment mentions someone new; returns the unsubscribe. */
+    onMentioned(listener: () => void): () => void;
+    /** Claims waiting mention notices and queues them; external sends happen after commit. */
+    flush(notifications: Pick<DeliveriesShape, 'queueFromApp'>, now?: number): Promise<void>;
+}
+
 /** Capability requests from Dots, filed as issues. */
 export interface BoardRequests {
     demand(): Promise<Map<string, number>>;
@@ -518,6 +542,7 @@ export interface ComponentTagRow {
 export interface BoardShape {
     readonly issues: BoardIssues;
     readonly watches: BoardWatches;
+    readonly mentions: BoardMentions;
     readonly requests: BoardRequests;
     readonly votes: BoardVotes;
     readonly filings: BoardFilings;

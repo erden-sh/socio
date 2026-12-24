@@ -204,6 +204,27 @@ export interface IssueComment {
      * the author. Set by the routes.
      */
     agent?: AgentAttribution;
+    /**
+     * The workspace members it @mentions (CB-542), as the server checked
+     * them: each by id with the name its text gives them (`@label`), in the
+     * order picked. Set by the routes; none when it mentions nobody.
+     */
+    mentions?: IssueCommentMention[];
+}
+
+/**
+ * One member a comment mentions (CB-542). The body keeps `@label` as plain
+ * text; this ties it to the member by id, so a rename keeps the mention.
+ * The same shape a room message's people mentions have (CB-216).
+ */
+export interface IssueCommentMention {
+    userId: string;
+    label: string;
+}
+
+/** `GET /api/issues/people`: whom a comment may @mention (CB-542), by name. */
+export interface IssueMentionPeople {
+    people: Array<{ userId: string; name: string }>;
 }
 
 /** One history row: `kind` names the field or action that changed. */

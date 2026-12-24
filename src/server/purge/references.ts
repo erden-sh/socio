@@ -170,6 +170,10 @@ export const REFERENCES: Reference[] = [
     history('issue_watches', 'threadId', 'threads'),
     history('issue_watches', 'cancelThreadId', 'threads'),
     owns('issue_watch_outbox', 'userId', 'users'),
+    // CB-542: comments' @mentions of a person, and the notice of each.
+    owns('issue_comment_mentions', 'userId', 'users'),
+    history('issue_comment_mentions', 'authorId', 'users'),
+    owns('issue_mention_outbox', 'userId', 'users'),
     owns('issue_votes', 'userId', 'users'),
     owns('issue_votes', 'dotId', 'socios'),
     owns('dot_request_notices', 'userId', 'users'),
