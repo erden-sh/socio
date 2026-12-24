@@ -146,16 +146,28 @@ it('names flags in en-XA in the cards, the search and the save toast', async () 
     expect(saved).toBe(i18n.t('settings.features:flag.saved', { flag: flags.dashboards!.title }));
     expect(saved).toContain(flags.dashboards!.title);
     expect(saved).not.toContain('Dashboards');
-    // The search reads the words the page shows.
+    // The search reads the words the page shows: a translated title's word
+    // and a translated description's word each find their one flag, and the
+    // English words, which the page no longer shows, find none.
     const search = host.querySelector<HTMLInputElement>('[data-slot=features-search]')!;
-    const word = flags['dataset-views']!.title.split(/\s+/)[0]!;
-    await act(async () => {
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, word);
-        search.dispatchEvent(new Event('input', { bubbles: true }));
-    });
-    expect([...host.querySelectorAll('[data-slot=flag]')].map((c) => c.getAttribute('data-key'))).toContain(
-        'dataset-views',
-    );
+    const type = (value: string) =>
+        act(async () => {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, value);
+            search.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+    const shown = () => [...host.querySelectorAll('[data-slot=flag]')].map((c) => c.getAttribute('data-key'));
+    // The pseudo-locale keeps the words apart, so the n-th English word is the n-th word.
+    const wordOf = (english: string, pseudo: string, word: string) => {
+        const at = english.split(/\s+/).indexOf(word);
+        expect(at, word).toBeGreaterThanOrEqual(0);
+        return pseudo.split(/\s+/)[at]!.replace(/^\[/, '');
+    };
+    await type(wordOf(english.flags['dataset-views']!.title, flags['dataset-views']!.title, 'views'));
+    expect(shown()).toEqual(['dataset-views']);
+    await type(wordOf(english.flags.dashboards!.description, flags.dashboards!.description, 'tiles,'));
+    expect(shown()).toEqual(['dashboards']);
+    await type('tiles');
+    expect(host.querySelector('[data-slot=features-no-match]')).not.toBeNull();
 });
 
 it('takes a flag’s words a locale lacks from en-US, never a key', async () => {
