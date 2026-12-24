@@ -11,6 +11,8 @@ import { Banner, Text } from '../ui';
 
 import type { FactoryStack } from './chat-screen';
 import { useConnection } from './connection';
+import { FailureBanners } from './failure-banners';
+import { transcriptState } from './live-session-screen';
 import { FactoryButton, WideBox } from './phone-ui';
 import { SheetBody } from './sheet-parts';
 import {
@@ -63,9 +65,12 @@ function ConnectedDetails({
     const reader = transcriptReaderFor(connection, session);
     const view = useSyncExternalStore(reader.subscribe, reader.get);
     const found = findGroup(transcriptRows(view.items), group);
+    // A read that failed since says so over what this phone last read, with when it read it.
+    const failure = <FailureBanners states={[transcriptState(view)]} />;
     if (found === null) {
         return (
             <SheetBody testID="tool-details">
+                {failure}
                 <Text tone="muted" className="text-center">
                     {GROUP_GONE}
                 </Text>
@@ -76,6 +81,7 @@ function ConnectedDetails({
     return (
         <SheetBody testID="tool-details">
             <DetailsHead details={details} />
+            {failure}
             {details.sections.map((section) => (
                 <Section key={section.key} section={section} />
             ))}

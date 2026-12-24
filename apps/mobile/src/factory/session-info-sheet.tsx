@@ -10,6 +10,7 @@ import { Banner, GroupedCard, RowSeparator, ROW_INSET, Text } from '../ui';
 
 import type { FactoryStack } from './chat-screen';
 import { useConnection } from './connection';
+import { FailureBanners } from './failure-banners';
 import { submitThenClose } from './inbox-view';
 import { FactoryButton } from './phone-ui';
 import {
@@ -133,14 +134,30 @@ function ConnectedLiveInfo({
         );
     }
     const accountList = accounts.state.kind === 'loading' ? null : accounts.state.list;
-    return <InfoBody info={liveSessionInfo(listed, accountList, Date.now())} />;
+    // A read that failed since says so over the rows this phone last read, with when it read them.
+    return (
+        <InfoBody
+            info={liveSessionInfo(listed, accountList, Date.now())}
+            notice={<FailureBanners states={[sessions.state, accounts.state]} />}
+        />
+    );
 }
 
 /** The rows and the account's windows, as a task's and a session's info both show them. */
-function InfoBody({ info, children }: { readonly info: SessionInfo; readonly children?: ReactNode }) {
+function InfoBody({
+    info,
+    notice,
+    children,
+}: {
+    readonly info: SessionInfo;
+    /** Under the head: what failed to read. */
+    readonly notice?: ReactNode;
+    readonly children?: ReactNode;
+}) {
     return (
         <SheetBody testID="session-info">
             <SheetHead title={info.title} subtitle={info.subtitle} />
+            {notice}
             <GroupedCard testID="session-info-rows">
                 {info.rows.map((row, index) => (
                     <Fragment key={row.label}>

@@ -100,7 +100,7 @@ export function freshest(
 }
 
 /** The transcript read as a resource state, for the failure banners (offline with the copy's time). */
-function transcriptState(view: TranscriptView): ResourceState<unknown> {
+export function transcriptState(view: TranscriptView): ResourceState<unknown> {
     return view.problem === null
         ? { kind: 'loading' }
         : {

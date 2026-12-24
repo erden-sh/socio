@@ -23,6 +23,9 @@ const makeBroker = (): BrokerConnection => ({
     fetch: (input, init) => {
         calls.push({ url: input, method: init?.method ?? 'GET', body: String(init?.body ?? '') });
         const own = answer.fn?.(new URL(input));
+        if (own instanceof Error) {
+            return Promise.reject(own);
+        }
         return own === undefined ? fixture.fetch(input, init) : Promise.resolve(Response.json(own));
     },
     changes: (listener) => {
@@ -98,7 +101,7 @@ vi.mock('@legendapp/list/keyboard', () => ({
 vi.mock('../../src/ui', () => ({
     AppSymbol: ({ name }: { name: string }) => h('icon', { name }),
     Banner: ({ children, tone }: { children: ReactNode; tone: string }) => h('banner', { tone }, children),
-    Text: ({ children }: { children: ReactNode }) => h('text', null, children),
+    Text: ({ children, tone }: { children: ReactNode; tone?: string }) => h('text', { tone }, children),
     Screen: ({ children }: { children: ReactNode }) => h('screen', null, children),
     keyboardScroll: () => ({}),
     usePullToRefresh: (refresh: () => Promise<void>) => {
@@ -243,6 +246,11 @@ describe("the session's bar and working line", () => {
 });
 
 describe('a run of tool calls, in its sheet', () => {
+    beforeEach(() => {
+        fresh();
+        sessionState.value = { kind: 'ready', list: sessions };
+    });
+
     it("shows each edit's diff with its counts, and a failed command's output in the failure's look", async () => {
         const screen = await render(h(LiveSessionScreen, { route: { params: { id: 's-1' } } } as never));
         const key = (row: number) => (toolRows(screen)[row]!.props.testID as string).replace('transcript-tools:', '');
@@ -276,6 +284,51 @@ describe('a run of tool calls, in its sheet', () => {
         expect(words(gate)).toContain('1 failed, 412 passed');
         const labels = gate.root.findAll((node) => (node.type as unknown) === 'button').map((node) => node.props.label);
         expect(labels).toContain('Copy');
+    });
+
+    it("draws a failed output in the failure's look, and a successful one plainly", async () => {
+        const screen = await render(h(LiveSessionScreen, { route: { params: { id: 's-1' } } } as never));
+        const key = (row: number) => (toolRows(screen)[row]!.props.testID as string).replace('transcript-tools:', '');
+        /** The output's text and the box around it. */
+        const output = (tree: ReactTestRenderer, text: string) => {
+            const node = tree.root.find(
+                (each) => (each.type as unknown) === 'text' && String(each.props.children).includes(text),
+            );
+            let box = node.parent;
+            while (box !== null && typeof box.props.className !== 'string') {
+                box = box.parent;
+            }
+            return { tone: node.props.tone as string, box: String(box?.props.className ?? '') };
+        };
+        const gate = await render(
+            h(ToolDetailsSheet, { route: { params: { session: 's-1', group: key(3) } } } as never),
+        );
+        const failed = output(gate, '1 failed, 412 passed');
+        expect(failed.tone).toBe('destructive');
+        expect(failed.box).toContain('border-destructive');
+        expect(failed.box).toContain('bg-tone-rose-tint');
+        const commands = await render(
+            h(ToolDetailsSheet, { route: { params: { session: 's-1', group: key(0) } } } as never),
+        );
+        const fine = output(commands, '$ pnpm icon:render');
+        expect(fine.tone).toBe('default');
+        expect(fine.box).not.toContain('destructive');
+    });
+
+    it('keeps what it read and says a later read failed', async () => {
+        const screen = await render(h(LiveSessionScreen, { route: { params: { id: 's-1' } } } as never));
+        const key = (toolRows(screen)[2]!.props.testID as string).replace('transcript-tools:', '');
+        const sheet = await render(h(ToolDetailsSheet, { route: { params: { session: 's-1', group: key } } } as never));
+        expect(sheet.root.findAll((node) => (node.type as unknown) === 'banner')).toHaveLength(0);
+        answer.fn = (url) =>
+            url.pathname === '/api/session/transcript' ? new TypeError('Network request failed') : undefined;
+        await act(async () => {
+            await pull.refresh?.();
+        });
+        const banners = sheet.root.findAll((node) => (node.type as unknown) === 'banner');
+        expect(banners).toHaveLength(1);
+        expect(String(banners[0]?.props.children)).toMatch(/offline|reach/i);
+        expect(words(sheet)).toContain('assets/README.md');
     });
 
     it('says when the run is no longer there', async () => {
