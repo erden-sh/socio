@@ -94,7 +94,7 @@
         "refreshing": "Refreshing…",
         "refreshed": "Catalogs refreshed.",
         "refresh-failed": "Could not refresh the catalogs.",
-        "pinned": "Set by the operator",
+        "pinned": "Can’t be removed here",
         "kind": {
             "bundled": "Built in",
             "file": "File",

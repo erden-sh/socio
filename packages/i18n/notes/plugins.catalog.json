@@ -65,7 +65,7 @@
     "catalogs.refreshing": "The same button while it works.",
     "catalogs.refreshed": "Toast after the catalogs were fetched again.",
     "catalogs.refresh-failed": "Error toast when refreshing failed.",
-    "catalogs.pinned": "Badge on a catalog the server’s operator configured (PLUGIN_CATALOGS); admins can’t remove or move it.",
+    "catalogs.pinned": "Badge, next to a lock icon, on a catalog set in the server’s settings: admins can’t remove or move it from this page.",
     "catalogs.kind.bundled": "A catalog’s kind: an extension that ships with Socio.",
     "catalogs.kind.file": "A catalog’s kind: a file on the server.",
     "catalogs.kind.url": "A catalog’s kind: fetched from a web address.",

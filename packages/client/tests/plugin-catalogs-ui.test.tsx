@@ -303,7 +303,7 @@ it('lists the catalogs in order with their states, and no Remove or moves on a p
         'Not fetched yet',
     ]);
     const [first, stale, failed, refused] = items();
-    expect(part('plugin-catalog-pinned', first!)?.textContent).toBe('Set by the operator');
+    expect(part('plugin-catalog-pinned', first!)?.textContent).toBe('Can’t be removed here');
     expect(part('plugin-catalog-remove-button', first!)).toBeNull();
     expect(button('Move catalog.example.com up', first!)).toBeUndefined();
     expect(part('plugin-catalog-entries', first!)?.textContent).toBe('4 extensions');

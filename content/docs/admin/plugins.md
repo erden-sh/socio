@@ -9,7 +9,7 @@ Whoever operates the server decides what this instance offers: an extension that
 
 ## Catalogs
 
-The **Catalogs** tab lists where this instance's extensions come from, in order. When two catalogs list the same extension, the one higher in the list is offered. Catalogs marked **Set by the operator** come from the server's settings: you can't remove or move them.
+The **Catalogs** tab lists where this instance's extensions come from, in order. When two catalogs list the same extension, the one higher in the list is offered. Catalogs marked **Can't be removed here** come from the server's settings: you can't remove or move them from this page.
 
 Each catalog shows whether it is working, how many extensions it lists and when it was last fetched. A catalog that can't be fetched keeps offering its **last good copy**, and says since when; one with no good copy offers nothing and says why. When some of its entries need attention, open that line to see the extensions that were skipped or that an earlier catalog already offers. **Refresh all** fetches every catalog again now; they are also fetched every 15 minutes.
 
