@@ -11,7 +11,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { authCli } from '../src/server/auth/cli.js';
 import { pluginsCli } from '../src/server/composition/plugins-cli.js';
 import { secretsCliHost } from '../src/server/composition/secrets-cli.js';
-import { parsePluginsCommand } from '../src/server/plugins/cli.js';
+import { parsePluginsCommand, runPluginsCommand } from '../src/server/plugins/cli.js';
 import type { PluginRuntime } from '../src/server/plugins/contract.js';
 import { workspaceSecrets } from '../src/server/workspace-secrets/layer.js';
 
@@ -392,7 +392,7 @@ it('says a rotation happened when only its audit line failed, and writes the lin
         [
             "Plugins: rotated sync's identity (version 1).",
             'sync: rotated, but its audit line is not written yet: audit storage unavailable',
-            'The audit lines of 1 rotation(s) could not be written: audit storage unavailable',
+            'The audit lines held back could not be written: audit storage unavailable',
         ].join('\n'),
     );
     expect(w.versions('sync')).toEqual([1]);
@@ -402,6 +402,42 @@ it('says a rotation happened when only its audit line failed, and writes the lin
     expect(next.code).toBe(0);
     expect(w.audit().map((line) => line.detail)).toEqual(['identity rotated: version 1 → 2; with cli']);
     w.secretFree(outcome.out, outcome.err, next.out, next.err);
+});
+
+it('tries a held-back audit flush again before it ends, after a failed rotation too', async () => {
+    const queued: string[] = [];
+    const written: string[] = [];
+    let refusals = 1;
+    const err: string[] = [];
+    const code = await runPluginsCommand(parsePluginsCommand(['rotate-identity', '--as', 'ada@example.com', '--all']), {
+        plugins: {
+            list: () => [{ id: 'sync', mode: 'service', enabled: true }],
+            identityIssue: () => undefined,
+            rotateIdentity: async () => {
+                // What the attempt read before the runtime refused.
+                queued.push('PLUGIN_REGISTRY_AUTH read');
+                throw new Error('The runtime refused.');
+            },
+        },
+        admin: () => ({ userId: 'u-ada' }),
+        audit: (entry) => queued.push(entry.detail ?? ''),
+        flushAudit: async () => {
+            if (refusals-- > 0) {
+                throw new Error('database is locked');
+            }
+            written.push(...queued.splice(0));
+        },
+        print: () => {},
+        fail: (line) => err.push(line),
+    });
+    expect(code).toBe(1);
+    expect(written).toEqual(['PLUGIN_REGISTRY_AUTH read']);
+    expect(queued).toEqual([]);
+    expect(err).toEqual([
+        'sync: not rotated: The runtime refused.',
+        'The audit lines are not written yet: database is locked',
+        'The audit lines held back are written now.',
+    ]);
 });
 
 it('audits the registry login read when the provision it was for fails', async () => {
@@ -428,30 +464,42 @@ it('audits the registry login read when the provision it was for fails', async (
 it('runs as a process: exit codes 0, 1 and 2, statuses only', async () => {
     const w = await world();
     const proc = (argv: string[], over: Record<string, string> = {}) =>
-        new Promise<{ code: number | null; output: string }>((resolve, reject) => {
+        new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
             const child = spawn(process.execPath, ['--import', 'tsx', 'src/server/plugins/plugins-cli.ts', ...argv], {
                 cwd: join(import.meta.dirname, '..'),
                 env: { PATH: process.env.PATH, HOME: process.env.HOME, ...w.env, ...over },
                 stdio: ['ignore', 'pipe', 'pipe'],
             });
-            const chunks: Buffer[] = [];
-            child.stdout.on('data', (chunk: Buffer) => chunks.push(chunk));
-            child.stderr.on('data', (chunk: Buffer) => chunks.push(chunk));
+            const stdout: Buffer[] = [];
+            const stderr: Buffer[] = [];
+            child.stdout.on('data', (chunk: Buffer) => stdout.push(chunk));
+            child.stderr.on('data', (chunk: Buffer) => stderr.push(chunk));
             child.on('error', reject);
-            child.on('close', (code) => resolve({ code, output: Buffer.concat(chunks).toString() }));
+            child.on('close', (code) =>
+                resolve({
+                    code,
+                    stdout: Buffer.concat(stdout).toString(),
+                    stderr: Buffer.concat(stderr).toString(),
+                }),
+            );
         });
     const dry = await proc(['rotate-identity', '--as', 'ada@example.com', '--all', '--dry-run']);
     expect(dry).toEqual({
         code: 0,
-        output: 'reports: would rotate (identity version none).\nsync: would rotate (identity version none).\nDry run: nothing was rotated.\n',
+        stdout: 'reports: would rotate (identity version none).\nsync: would rotate (identity version none).\nDry run: nothing was rotated.\n',
+        stderr: '',
     });
     const refused = await proc(['rotate-identity', '--as', 'ada@example.com', '--all'], { APPS_RUNTIME_URL: '' });
     expect(refused.code).toBe(1);
-    expect(refused.output).toMatch(/^The apps runtime isn’t set here/);
+    expect(refused.stdout).toBe('');
+    expect(refused.stderr).toMatch(/^The apps runtime isn’t set here[^\n]*\n$/);
     // The real runtime client, with nothing listening: each plugin fails, none prints a secret.
     const unreachable = await proc(['rotate-identity', '--as', 'ada@example.com', '--plugin', 'sync']);
-    expect(unreachable.code).toBe(1);
-    expect(unreachable.output).toMatch(/^sync: not rotated: /m);
+    expect(unreachable).toEqual({
+        code: 1,
+        stdout: '',
+        stderr: 'sync: not rotated: The workspace app runtime is unavailable right now.\n',
+    });
     // A loopback apps runtime that takes the provision: the whole of stdout and stderr is statuses.
     const tokens: string[] = [];
     let bearer = '';
@@ -482,14 +530,21 @@ it('runs as a process: exit codes 0, 1 and 2, statuses only', async () => {
     expect(live).toEqual({
         code: 0,
         // Version 1 was the unreachable attempt's, abandoned.
-        output: "Plugins: rotated sync's identity (version 2).\nsync: rotated (identity version none → 2).\nAudited as ada@example.com, with cli.\n",
+        stdout: 'sync: rotated (identity version none → 2).\nAudited as ada@example.com, with cli.\n',
+        // The plugin service's own log line: stderr, never stdout.
+        stderr: "Plugins: rotated sync's identity (version 2).\n",
     });
     expect(bearer).toBe(`Bearer ${RUNTIME_TOKEN}`);
     expect(tokens).toHaveLength(1);
-    expect(live.output).not.toContain(tokens[0]!);
+    expect(live.stdout + live.stderr).not.toContain(tokens[0]!);
     const usage = await proc(['rotate-identity', '--all']);
-    expect(usage.code).toBe(2);
-    expect(usage.output).toMatch(/^Use: /);
-    w.secretFree(dry.output, refused.output, unreachable.output, usage.output);
+    expect(usage).toEqual({
+        code: 2,
+        stdout: '',
+        stderr: 'Use: rotate-identity --as ADMIN_EMAIL (--plugin ID | --all) [--dry-run]\n',
+    });
+    for (const outcome of [dry, refused, unreachable, live, usage]) {
+        w.secretFree(outcome.stdout, outcome.stderr);
+    }
     expect(w.versions('sync')).toEqual([2]);
 }, 60_000);

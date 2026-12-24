@@ -171,7 +171,8 @@ export async function runPluginsCommand(command: RotateIdentityCommand, deps: Pl
         }
     };
     let failed = 0;
-    let unaudited = 0;
+    /** Whether a flush failed: its lines stay queued for the next one, and a last try at the end. */
+    let held = false;
     for (const id of targets) {
         const from = deps.plugins.identityIssue(id)?.version;
         let rotated;
@@ -183,6 +184,7 @@ export async function runPluginsCommand(command: RotateIdentityCommand, deps: Pl
             // What the attempt read is audited all the same.
             const reason = await flushed();
             if (reason) {
+                held = true;
                 deps.fail(`The audit lines are not written yet: ${reason}`);
             }
             continue;
@@ -193,16 +195,16 @@ export async function runPluginsCommand(command: RotateIdentityCommand, deps: Pl
         deps.print(`${id}: rotated (identity version ${version(from)} → ${version(rotated.version)}).`);
         if (reason) {
             // The identity changed all the same: the line stays queued for the next flush.
-            unaudited += 1;
+            held = true;
             deps.fail(`${id}: rotated, but its audit line is not written yet: ${reason}`);
         }
     }
     // Lines a failed flush kept: one more try before the command ends.
-    const lost = unaudited ? await flushed() : undefined;
-    if (unaudited) {
+    const lost = held ? await flushed() : undefined;
+    if (held) {
         deps.fail(
             lost
-                ? `The audit lines of ${unaudited} rotation(s) could not be written: ${lost}`
+                ? `The audit lines held back could not be written: ${lost}`
                 : 'The audit lines held back are written now.',
         );
     }
