@@ -450,6 +450,16 @@ it('notes reads with a stale identity, audits a retired one’s refused use, and
     expect((await read(second, proof, '/STRIPE_API_KEY')).status).toBe(200);
     expect(audit().at(-1)!.detail).toBe('STRIPE_API_KEY: version 1 read plugin=sync identity v2');
 
+    // The route's workspace audit line (socio-185): by the admin, versions only.
+    expect(
+        workspace.db
+            .prepare(
+                "SELECT actor, action, detail FROM workspace_audit WHERE targetKind='plugin' AND targetId='sync' AND detail LIKE 'identity rotated%'",
+            )
+            .all()
+            .map((row) => ({ ...row })),
+    ).toEqual([{ actor: 'alice', action: 'update', detail: 'identity rotated: version 1 → 2' }]);
+
     // Another rotation retires version 1: its use is refused and audited as stale.
     await platform.plugins.rotateIdentity('sync');
     expect((await read(first, proof, '/STRIPE_API_KEY')).status).toBe(401);

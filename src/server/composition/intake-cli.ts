@@ -21,7 +21,6 @@ import { DatabaseSync } from 'node:sqlite';
 import { openDatabase } from '@socio/data/open';
 import { dataKeysFromEnv } from '@socio/foundation/keys/data-keys';
 import type { DataKeyring } from '@socio/foundation/keys/secret-box';
-import { isAdmin } from '@socio/shared/roles';
 
 import { sqliteApprovals } from '../approvals/services.js';
 import { BetterAuthProvider } from '../auth/better-auth.js';
@@ -37,6 +36,7 @@ import type { WorkspaceAuditEntry } from '../workspace/contract.js';
 import { WorkspaceStore } from '../workspace/workspace.js';
 
 import { authFromEnv } from './auth.js';
+import { cliAdmin } from './cli-admin.js';
 import { openCoreStore } from './core-store.js';
 import { workspaceStoreParts } from './workspace-parts.js';
 
@@ -158,19 +158,7 @@ export async function intakeCli(
         try {
             return await runIntakeSetup(command, {
                 space,
-                admin: (email) => {
-                    const account = provider.accounts().find((entry) => entry.email.toLowerCase() === email);
-                    if (!account || !account.userId) {
-                        return { refused: `No account with the email ${email}.` };
-                    }
-                    if (account.deactivated) {
-                        return { refused: `${email} is deactivated.` };
-                    }
-                    if (!isAdmin(account)) {
-                        return { refused: `${email} is not a workspace admin.` };
-                    }
-                    return { userId: account.userId };
-                },
+                admin: cliAdmin(provider),
                 readSpec: (path) =>
                     path ? (io.readFile ?? ((file: string) => readFile(file, 'utf8')))(path) : io.readStdin(),
                 flushAudit: async () => {
