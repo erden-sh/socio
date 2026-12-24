@@ -1,5 +1,8 @@
+import { existsSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+
 import type { BackupSealer } from '@socio/data/backup';
-import { migrateDatabase, MigrationError } from '@socio/data/migrate';
+import { migrateDatabase, MigrationError, planMigrations } from '@socio/data/migrate';
 
 import { installedPluginSchemas } from '../plugins/plugin-schemas.js';
 
@@ -28,4 +31,21 @@ export function bootDatabase(
         throw new MigrationError('DATABASE_PATH must be a file: each connection to :memory: is a separate database.');
     }
     return migrateDatabase(path, schemas, { ...options, conditional: installedPluginSchemas });
+}
+
+/**
+ * What `bootDatabase` would migrate in the file, read without writing to it
+ * (a dry run's check): refuses, as it would, a database from a newer build.
+ */
+export function pendingBootMigrations(path: string) {
+    if (path === ':memory:' || !existsSync(path)) {
+        throw new MigrationError(`No database at ${path}.`);
+    }
+    const db = new DatabaseSync(path, { readOnly: true });
+    try {
+        const steps = planMigrations(db, schemas, { strict: true });
+        return steps.length ? steps : planMigrations(db, installedPluginSchemas(db));
+    } finally {
+        db.close();
+    }
 }
