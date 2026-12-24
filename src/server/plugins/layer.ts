@@ -27,7 +27,7 @@ import { Context, Effect, Layer } from 'effect';
 import type { RegistryCredential } from '@socio/shared/plugins/registry-auth';
 
 import { cachedCatalogEntries } from './catalog-fetch.js';
-import { pluginOAuthScopes } from './catalog.js';
+import { pluginOAuthScopes, type CatalogEntries } from './catalog.js';
 import {
     PluginCatalog,
     Plugins,
@@ -109,6 +109,8 @@ export const makePlugins = (db: DatabaseSync) =>
 /** The catalog's connected-agent scopes, read from the catalog on first use. */
 export function pluginCatalog(
     config: Pick<PluginsConfigShape, 'catalogs' | 'socioVersion' | 'catalogCacheDir'>,
+    /** The admin catalogs the policy offers, from their last good copies (socio-7). */
+    admin?: () => readonly CatalogEntries[],
 ): PluginCatalogShape {
     let scopes: ReturnType<typeof pluginOAuthScopes> | undefined;
     return {
@@ -117,6 +119,7 @@ export function pluginCatalog(
                 socioVersion: config.socioVersion,
                 // A pinned URL catalog's last good copy, as at the previous run.
                 url: (ref) => cachedCatalogEntries(config.catalogCacheDir, ref.url, config.socioVersion),
+                ...(admin ? { after: admin() } : {}),
             })),
     };
 }
@@ -125,7 +128,13 @@ export function pluginCatalog(
 export const pluginsContext = (
     plugins: PluginService,
     config: Pick<PluginsConfigShape, 'catalogs' | 'socioVersion' | 'catalogCacheDir'>,
-) => Context.make(Plugins, plugins).pipe(Context.add(PluginCatalog, pluginCatalog(config)));
+) =>
+    Context.make(Plugins, plugins).pipe(
+        Context.add(
+            PluginCatalog,
+            pluginCatalog(config, () => plugins.catalogs.adminEntries()),
+        ),
+    );
 
 /**
  * `Plugins` and `PluginCatalog`, built once over `db`; needs

@@ -763,7 +763,7 @@ Two operator settings say where a catalog set in `PLUGIN_CATALOGS` (or added by 
 - Each URL catalog's last good copy is kept in `plugin-catalogs/` next to the database, and read at boot, so a restart offers it at once. While a fetch fails, that copy is offered and the catalog reads "last good copy from <time>". With no good copy yet, that catalog offers nothing and shows its error; every other catalog is offered as usual.
 - Within any catalog, one entry this build can't read is skipped with a problem, and the rest are offered. A URL catalog that lists a plugin this build ships has that entry skipped, not the boot refused.
 - A refresh replaces what is offered the same way a restart does: **Update** sees a new version, and a plugin a catalog stops listing is "no longer in the catalog". Installed plugins keep their own manifests.
-- Connected-agent scopes are read at boot: a pinned URL catalog's come from its last good copy; plugins from admin catalogs get theirs after a restart.
+- Connected-agent scopes are fixed at boot. A URL catalog's, pinned or added by an admin (and allowed by the settings below), come from its last good copy on disk at that moment; a catalog added or first fetched since then grants its plugins' scopes after the next restart.
 
 ### Catalogs admins add
 
