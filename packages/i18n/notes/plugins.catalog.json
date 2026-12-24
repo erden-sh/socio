@@ -88,9 +88,9 @@
     "catalogs.reason.not_json": "Why a catalog failed: the answer isn’t JSON.",
     "catalogs.reason.not_a_catalog": "Why a catalog failed: the answer isn’t a catalog Socio can read.",
     "catalogs.reason.token_missing": "Why a catalog failed: the secret or setting holding its token is empty.",
-    "catalogs.reason.host_refused": "Why a catalog isn’t offered: the server’s host policy refuses catalogs.",
-    "catalogs.reason.sources_unset": "Why a catalog isn’t offered. PLUGIN_CATALOG_SOURCES is a server setting’s name; keep it.",
-    "catalogs.reason.source_refused": "Why a catalog isn’t offered. PLUGIN_CATALOG_SOURCES is a server setting’s name; keep it. {{host}} is a web host.",
+    "catalogs.reason.host_refused": "Why a catalog isn’t offered: this instance’s host may not offer extensions from catalogs.",
+    "catalogs.reason.sources_unset": "Why a catalog an admin added isn’t offered: adding catalogs isn’t enabled here.",
+    "catalogs.reason.source_refused": "Why a catalog isn’t offered: its address isn’t one this instance allows catalogs from.",
     "catalogs.detail": "The server’s own words about the failure, in English. {{reason}} is that text.",
     "catalogs.problems.summary": "Summary of a catalog’s entries that were skipped or are listed in an earlier catalog too; it opens the list.",
     "catalogs.problems.duplicate": "An extension two catalogs list. {{name}} is the extension’s id; {{offeredFrom}} the earlier catalog’s name.",
@@ -117,6 +117,7 @@
     "catalogs.add.added": "Toast after a catalog was added. {{label}} is its web host.",
     "catalogs.add.failed": "Shown when adding failed and the server gave no reason.",
     "catalogs.add.secret-failed": "Shown when the catalog was added but its token could not be saved. {{error}} is the reason, a full sentence; {{name}} the secret’s name.",
-    "catalogs.closed.sources_unset": "Shown in place of the add form when the server doesn’t let admins add catalogs. PLUGIN_CATALOG_SOURCES is a setting’s name; keep it.",
-    "catalogs.closed.host_refused": "Shown in place of the add form when this instance’s host may not offer extensions."
+    "catalogs.closed": "Shown in place of the add form when admins may not add catalogs on this instance; a link to the help follows it.",
+    "catalogs.docs": "Link to the help’s section on catalogs, after a line saying catalogs can’t be added or an address isn’t allowed.",
+    "catalogs.add.source-refused": "Shown when the address typed isn’t one this instance allows catalogs from; a link to the help follows it."
 }

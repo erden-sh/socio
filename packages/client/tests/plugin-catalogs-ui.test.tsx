@@ -304,7 +304,7 @@ it('lists the catalogs in order with their states, and no Remove or moves on a p
     ]);
     const [first, stale, failed, refused] = items();
     expect(part('plugin-catalog-pinned', first!)?.textContent).toBe('Set by the operator');
-    expect(slot('plugin-catalog-remove-button', first!)).toBeNull();
+    expect(part('plugin-catalog-remove-button', first!)).toBeNull();
     expect(button('Move catalog.example.com up', first!)).toBeUndefined();
     expect(part('plugin-catalog-entries', first!)?.textContent).toBe('4 extensions');
     expect(part('plugin-catalog-problems', first!)?.textContent).toMatch(/old needs Socio 9\.0\.0/);
@@ -315,9 +315,10 @@ it('lists the catalogs in order with their states, and no Remove or moves on a p
     );
     expect(part('plugin-catalog-reason', failed!)?.textContent).toMatch(/couldn’t be reached/);
     expect(part('plugin-catalog-reason', refused!)?.textContent).toMatch(
-        /PLUGIN_CATALOG_SOURCES doesn’t list c\.example\.com/,
+        /This address isn’t allowed for catalogs on this instance/,
     );
-    expect(slot('plugin-catalog-remove-button', stale!)).not.toBeNull();
+    expect(part('plugin-catalog-reason', refused!)?.textContent).not.toMatch(/PLUGIN_CATALOG/);
+    expect(part('plugin-catalog-remove-button', stale!)).not.toBeNull();
     // The skipped-entries box of Discover isn't repeated here.
     expect(slot('plugin-catalog-problems')).toBeNull();
 });
@@ -325,7 +326,7 @@ it('lists the catalogs in order with their states, and no Remove or moves on a p
 it('refreshes every catalog', async () => {
     open('/plugins?tab=catalogs');
     await until(() => items().length === 3, 'the catalogs');
-    act(() => slot('plugin-catalogs-refresh')!.click());
+    act(() => part('plugin-catalogs-refresh')!.click());
     await until(() => requests.some((r) => r.path === '/api/plugins/catalogs/refresh'), 'the refresh');
     expect(requests.find((r) => r.path === '/api/plugins/catalogs/refresh')?.method).toBe('POST');
     // The offers are read again after it.
@@ -368,7 +369,7 @@ it('adds a catalog with its token saved as a Socio Secret, then fetches it', asy
         'CATALOG_PRIVATE_EXAMPLE_COM_TOKEN',
     );
     type(part('plugin-catalog-add-token') as HTMLInputElement, 'fake-token-value');
-    act(() => slot('plugin-catalog-add-submit')!.click());
+    act(() => part('plugin-catalog-add-submit')!.click());
     await until(() => requests.some((r) => r.path === '/api/plugins/catalogs/refresh'), 'the fetch with the token');
     const writes = requests.filter((r) => r.method !== 'GET').map((r) => r.path);
     expect(writes).toEqual(['/api/plugins/catalogs', '/api/workspace-secrets', '/api/plugins/catalogs/refresh']);
@@ -390,7 +391,7 @@ it('adds a catalog with its token saved as a Socio Secret, then fetches it', asy
     expect(slot('plugin-catalog-add-problem')).toBeNull();
 });
 
-it('shows an add refused by PLUGIN_CATALOG_SOURCES in plain words, and stores no token', async () => {
+it('shows an add refused by the allowed sources in plain words with the docs, and stores no token', async () => {
     refuseAdd = {
         status: 403,
         body: {
@@ -405,11 +406,12 @@ it('shows an add refused by PLUGIN_CATALOG_SOURCES in plain words, and stores no
     act(() => part('plugin-catalog-add-needs-token')!.click());
     await until(() => !!part('plugin-catalog-add-token'), 'the token field');
     type(part('plugin-catalog-add-token') as HTMLInputElement, 'fake-token-value');
-    act(() => slot('plugin-catalog-add-submit')!.click());
+    act(() => part('plugin-catalog-add-submit')!.click());
     await until(() => !!slot('plugin-catalog-add-problem'), 'the refusal');
     expect(slot('plugin-catalog-add-problem')?.textContent).toBe(
-        'PLUGIN_CATALOG_SOURCES doesn’t list other.example.com, so it can’t be added.',
+        'This address isn’t allowed for catalogs on this instance. About catalogs',
     );
+    expect(part('plugin-catalogs-docs')?.getAttribute('href')).toBe('/docs/admin/plugins#catalogs');
     expect(requests.some((r) => r.path === '/api/workspace-secrets')).toBe(false);
     expect((part('plugin-catalog-add-token') as HTMLInputElement).value).toBe('');
 });
@@ -425,8 +427,11 @@ it('says in one line why admins can’t add catalogs, instead of the form', asyn
     };
     open('/plugins?tab=catalogs');
     await until(() => !!slot('plugin-catalogs-closed'), 'the closed state');
-    expect(slot('plugin-catalogs-closed')?.textContent).toMatch(
-        /until whoever operates the server sets PLUGIN_CATALOG_SOURCES/,
+    expect(slot('plugin-catalogs-closed')?.textContent).toBe(
+        'Adding catalogs isn’t enabled on this instance. About catalogs',
+    );
+    expect(part('plugin-catalogs-docs', slot('plugin-catalogs-closed')!)?.getAttribute('href')).toBe(
+        '/docs/admin/plugins#catalogs',
     );
     expect(slot('plugin-catalog-add')).toBeNull();
 });

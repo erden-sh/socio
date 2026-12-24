@@ -7,7 +7,7 @@ import { dateTimeFormat } from '@socio/shared/locale';
 import { SECRET_NAME } from '@socio/shared/workspace-secrets';
 
 import { useErrorText } from '../../i18n/error-text';
-import { api } from '../../lib/api';
+import { api, ApiError } from '../../lib/api';
 
 import { useFailed, type CatalogProblemRow, type CatalogStateRow, type CatalogsList } from './plugin-rows';
 
@@ -43,6 +43,28 @@ const FETCH_CODES = [
     'token_missing',
 ] as const;
 const REFUSAL_CODES = ['host_refused', 'sources_unset', 'source_refused'] as const;
+/** An add refused by where this instance takes catalogs from: said in plain words, with the docs. */
+const CLOSED_ADD_CODES = [
+    'plugins.catalog_source_refused',
+    'plugins.catalog_sources_unset',
+    'plugins.catalog_host_refused',
+] as const;
+
+/** The admin help's section on catalogs, which names the server settings. */
+export const CATALOGS_DOCS_PATH = '/docs/admin/plugins#catalogs';
+
+function CatalogsDocsLink() {
+    const { t } = useTranslation(['plugins.catalog']);
+    return (
+        <a
+            href={CATALOGS_DOCS_PATH}
+            className="whitespace-nowrap underline underline-offset-4 hover:text-foreground"
+            data-part="plugin-catalogs-docs"
+        >
+            {t('plugins.catalog:catalogs.docs')}
+        </a>
+    );
+}
 const isOneOf = <T extends string>(list: readonly T[], value: string | undefined): value is T =>
     !!value && (list as readonly string[]).includes(value);
 
@@ -145,7 +167,7 @@ export function CatalogsSection({ onChanged }: { onChanged: () => unknown }) {
                     size="sm"
                     disabled={!data || refreshing}
                     onClick={() => void refresh()}
-                    data-slot="plugin-catalogs-refresh"
+                    data-part="plugin-catalogs-refresh"
                 >
                     <RefreshCw className={refreshing ? 'size-4 animate-spin' : 'size-4'} aria-hidden="true" />
                     {refreshing ? t('plugins.catalog:catalogs.refreshing') : t('plugins.catalog:catalogs.refresh')}
@@ -186,9 +208,9 @@ export function CatalogsSection({ onChanged }: { onChanged: () => unknown }) {
                         data-code={adding.code}
                     >
                         <Lock className="size-4 shrink-0" aria-hidden="true" />
-                        {adding.code === 'plugins.catalog_host_refused'
-                            ? t('plugins.catalog:catalogs.closed.host_refused')
-                            : t('plugins.catalog:catalogs.closed.sources_unset')}
+                        <span>
+                            {t('plugins.catalog:catalogs.closed')} <CatalogsDocsLink />
+                        </span>
                     </p>
                 ))}
             {removing && (
@@ -309,7 +331,7 @@ function CatalogItem({
                             size="sm"
                             onClick={onRemove}
                             aria-label={t('plugins.catalog:catalogs.remove-label', { label: item.label })}
-                            data-slot="plugin-catalog-remove-button"
+                            data-part="plugin-catalog-remove-button"
                         >
                             <Trash2 className="size-4" aria-hidden="true" />
                             {t('plugins.catalog:catalogs.remove')}
@@ -426,7 +448,7 @@ function AddCatalog({ onAdded }: { onAdded: (answer: CatalogsList) => void }) {
     const [nameTouched, setNameTouched] = useState(false);
     const [token, setToken] = useState('');
     const [busy, setBusy] = useState(false);
-    const [problem, setProblem] = useState<string>();
+    const [problem, setProblem] = useState<{ text: string; docs?: boolean }>();
     const name = nameTouched ? secretName : catalogSecretName(url);
     const submit = async (event: FormEvent) => {
         event.preventDefault();
@@ -445,7 +467,21 @@ function AddCatalog({ onAdded }: { onAdded: (answer: CatalogsList) => void }) {
                     ...(needsToken ? { secretName: name } : {}),
                 });
             } catch (error) {
-                setProblem(errorText(error, t('plugins.catalog:catalogs.add.failed')));
+                // The instance's own limits on where catalogs come from: plain
+                // words and the docs, never the server setting's name.
+                const code = error instanceof ApiError ? error.code : undefined;
+                if (isOneOf(CLOSED_ADD_CODES, code)) {
+                    setProblem({
+                        text: t(
+                            code === 'plugins.catalog_source_refused'
+                                ? 'plugins.catalog:catalogs.add.source-refused'
+                                : 'plugins.catalog:catalogs.closed',
+                        ),
+                        docs: true,
+                    });
+                } else {
+                    setProblem({ text: errorText(error, t('plugins.catalog:catalogs.add.failed')) });
+                }
                 return;
             }
             if (needsToken) {
@@ -459,12 +495,12 @@ function AddCatalog({ onAdded }: { onAdded: (answer: CatalogsList) => void }) {
                     answer = { ...answer, ...(await api<CatalogsList>('/plugins/catalogs/refresh', 'POST')) };
                 } catch (error) {
                     onAdded(answer);
-                    setProblem(
-                        t('plugins.catalog:catalogs.add.secret-failed', {
+                    setProblem({
+                        text: t('plugins.catalog:catalogs.add.secret-failed', {
                             error: errorText(error, t('plugins.catalog:catalogs.add.failed')),
                             name,
                         }),
-                    );
+                    });
                     return;
                 }
             }
@@ -548,7 +584,13 @@ function AddCatalog({ onAdded }: { onAdded: (answer: CatalogsList) => void }) {
             )}
             {problem && (
                 <p role="alert" className="text-sm text-destructive" data-slot="plugin-catalog-add-problem">
-                    {problem}
+                    {problem.text}
+                    {problem.docs && (
+                        <>
+                            {' '}
+                            <CatalogsDocsLink />
+                        </>
+                    )}
                 </p>
             )}
             <div>
@@ -556,7 +598,7 @@ function AddCatalog({ onAdded }: { onAdded: (answer: CatalogsList) => void }) {
                     type="submit"
                     size="sm"
                     disabled={busy || !url.trim() || (needsToken && (!validName || !token))}
-                    data-slot="plugin-catalog-add-submit"
+                    data-part="plugin-catalog-add-submit"
                 >
                     {busy ? t('plugins.catalog:catalogs.add.adding') : t('plugins.catalog:catalogs.add.submit')}
                 </Button>
