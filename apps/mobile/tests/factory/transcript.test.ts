@@ -227,6 +227,56 @@ describe('the transcript reader', () => {
         expect(reader.get().problem).toEqual({ message: 'no session s-1', unreachable: false });
     });
 
+    it('keeps the pages it read and its cursor together when a later page fails, and reads them again', async () => {
+        const { conn, urls } = connection([
+            page({ items: [say('a', 'one')], next: 'c-1' }),
+            page({ items: [say('b', 'two')], next: 'c-2', more: true }),
+            new TypeError('Network request failed'),
+            page({ items: [say('b', 'two')], next: 'c-2', more: true }),
+            page({ items: [say('c', 'three')], next: 'c-3' }),
+        ]);
+        const reader = createTranscriptReader(conn, 's-1');
+        await reader.refresh();
+        await reader.refresh();
+        expect(texts(reader.get().items)).toEqual(['one']);
+        expect(reader.get().problem?.unreachable).toBe(true);
+        await reader.refresh();
+        expect(texts(reader.get().items)).toEqual(['one', 'two', 'three']);
+        expect(reader.get().problem).toBe(null);
+        expect(urls.map((url) => url.split('?')[1])).toEqual([
+            'id=s-1',
+            'id=s-1&after=c-1',
+            'id=s-1&after=c-2',
+            'id=s-1&after=c-1',
+            'id=s-1&after=c-2',
+        ]);
+    });
+
+    it('keeps its earlier cursor and unreadable count together when an earlier page fails', async () => {
+        const { conn, urls } = connection([
+            page({ items: [say('c', 'three')], next: 'c-3', prev: 'p-3' }),
+            page({ items: [{ id: 'x', ts: 1, kind: 'mystery' }], prev: 'p-2' }),
+            new TypeError('Network request failed'),
+            page({ items: [{ id: 'x', ts: 1, kind: 'mystery' }], prev: 'p-2' }),
+            page({ items: [say('a', 'one')], prev: null }),
+        ]);
+        const reader = createTranscriptReader(conn, 's-1');
+        await reader.refresh();
+        await reader.loadEarlier();
+        expect(reader.get()).toMatchObject({ unreadable: 0, earlier: true, loadingEarlier: false });
+        expect(texts(reader.get().items)).toEqual(['three']);
+        await reader.loadEarlier();
+        expect(texts(reader.get().items)).toEqual(['one', 'three']);
+        expect(reader.get()).toMatchObject({ unreadable: 1, earlier: false, problem: null });
+        expect(urls.map((url) => url.split('?')[1])).toEqual([
+            'id=s-1',
+            'id=s-1&before=p-3',
+            'id=s-1&before=p-2',
+            'id=s-1&before=p-3',
+            'id=s-1&before=p-2',
+        ]);
+    });
+
     it('reads one page at a time: a refresh asked while another waits joins it', async () => {
         let inFlight = 0;
         let most = 0;
