@@ -6,6 +6,8 @@ import { retiredSetting } from '@socio/foundation/settings/renamed-setting';
 import { PLUGIN_IDENTITY_PREFIX, PLUGIN_IDENTITY_TOKEN } from '@socio/shared/identity-delivery';
 import { parseRegistryCredential, PLUGIN_REGISTRY_SECRET } from '@socio/shared/plugins/registry-auth';
 
+import type { WorkspaceAuditEntry } from '../workspace/contract.js';
+
 import { SqlitePluginIdentities } from './infra/identities.js';
 import { pluginHash } from './infra/repository.js';
 
@@ -14,6 +16,26 @@ import { pluginHash } from './infra/repository.js';
  * update's old tasks to drain (they keep the file they mounted).
  */
 export const PLUGIN_IDENTITY_OVERLAP_MS = 15 * 60_000;
+
+/**
+ * The workspace audit line of an admin's identity rotation (the plugin
+ * page's Rotate identity, and the plugins command's `rotate-identity`,
+ * socio-185): the versions only, never a token, proof or key.
+ */
+export function identityRotationAudit(
+    actor: string,
+    pluginId: string,
+    from: number | undefined,
+    to: number | undefined,
+): WorkspaceAuditEntry {
+    return {
+        actor,
+        action: 'update',
+        targetKind: 'plugin',
+        targetId: pluginId,
+        detail: `identity rotated: version ${from ?? 'none'} → ${to ?? 'none'}`,
+    };
+}
 
 export interface IssuedIdentity {
     token: string;

@@ -15,7 +15,6 @@ import { sqliteData, openDatabase } from '@socio/data/open';
 import { dataKeysFromEnv } from '@socio/foundation/keys/data-keys';
 import type { DataKeyring } from '@socio/foundation/keys/secret-box';
 import { pluginMode } from '@socio/shared/plugins/plugins';
-import { isAdmin } from '@socio/shared/roles';
 
 import { BetterAuthProvider } from '../auth/better-auth.js';
 import { localBackupFromEnv, localSealer } from '../backup/local-seal.js';
@@ -33,6 +32,7 @@ import type { WorkspaceAuditEntry } from '../workspace/contract.js';
 import { WorkspaceStore } from '../workspace/workspace.js';
 
 import { authFromEnv } from './auth.js';
+import { cliAdmin } from './cli-admin.js';
 import { workspaceStoreParts } from './workspace-parts.js';
 
 /** How the command's audit lines say it was made: the `with <how>` other lines use. */
@@ -131,19 +131,7 @@ export async function secretsCli(
                 command,
                 {
                     secrets,
-                    admin: (email) => {
-                        const account = provider?.accounts().find((entry) => entry.email.toLowerCase() === email);
-                        if (!account || !account.userId) {
-                            return { refused: `No account with the email ${email}.` };
-                        }
-                        if (account.deactivated) {
-                            return { refused: `${email} is deactivated.` };
-                        }
-                        if (!isAdmin(account)) {
-                            return { refused: `${email} is not a workspace admin.` };
-                        }
-                        return { userId: account.userId };
-                    },
+                    admin: cliAdmin(provider),
                     readStdin: () => io.readStdin(),
                     flushAudit: () => workspace.auditNow(pending.splice(0)),
                     print: io.print,

@@ -12,7 +12,6 @@ import { openDatabase } from '@socio/data/open';
 import { stopLockWaits } from '@socio/data/sqlite-pragmas';
 import { storageSettingsFromEnv } from '@socio/data/storage/settings';
 import { appLogRetentionFromEnv } from '@socio/foundation/apps/log-retention';
-import { appsSettingsFromEnv } from '@socio/foundation/apps/settings';
 import { contextSettingsFromEnv } from '@socio/foundation/context/settings';
 import { resolveAppOrigins } from '@socio/foundation/http/app-origin';
 import { networkTrustFromEnv } from '@socio/foundation/http/network-trust';
@@ -32,7 +31,6 @@ import { appInviteLinksFromEnv, appPolicyFromEnv } from '@socio/shared/device-si
 import { dictationAllowedFromEnv } from '@socio/shared/voice/dictation';
 
 import { createApp } from './app.js';
-import { appsRuntimeFromEnv } from './apps/runtime-client.js';
 import { backupSettingsFromEnv } from './backup/backup-service.js';
 import { localSealer } from './backup/local-seal.js';
 import { classifySettingsFromEnv } from './classify/settings.js';
@@ -72,6 +70,7 @@ import {
     syncAccounts,
     warmUp,
 } from './composition/lifecycle/index.js';
+import { pluginsPlatformFromEnv } from './composition/plugins.js';
 import { workspaceStoreParts } from './composition/workspace-parts.js';
 import { dataSettingsFromEnv } from './dataspace/limits.js';
 import { domainsSettingsFromEnv } from './domains/settings.js';
@@ -81,8 +80,6 @@ import { startAppRuntime } from './main.js';
 import { bootDatabase } from './modules/boot.js';
 import { priceSyncOrigin } from './operations/pricing/fetch.js';
 import { operationsSettingsFromEnv } from './operations/settings.js';
-import { catalogHostRefusal, catalogsFromEnv, catalogSourcesFromEnv } from './plugins/catalog.js';
-import { pluginRegistryAuthFromEnv, pluginServiceTokenFromEnv } from './plugins/identity.js';
 import { sharedReplayer } from './replay/pool.js';
 import { hungExitMsFromEnv, startHungWatchdog } from './runtime/hung-watchdog.js';
 import { drainMsFromEnv } from './runtime/shutdown.js';
@@ -182,31 +179,17 @@ const config: PlatformConfig = {
     // be read after a restart, like sign-ins.
     sessionSecret: process.env.SESSION_SECRET?.trim() || undefined,
     dataKeys,
-    appOrigin: resolveAppOrigins(process.env.APP_ORIGIN, process.env.NODE_ENV)?.[0],
     // The data space: /data/userdata next to /data/company-brain.sqlite.
     data: dataSettingsFromEnv(process.env, join(dirname(database), 'userdata')),
     // Its files in S3 (SeaweedFS in the stack) when S3_ENDPOINT is set (CB-54).
     storage: storageSettingsFromEnv(process.env),
     media: mediaSettingsFromEnv(process.env),
-    // Mini apps: `<APPS_LABEL_PREFIX><app>--<dot>.<APPS_HOST>`,
-    // apps.<APP_ORIGIN host> by default.
-    apps: appsSettingsFromEnv(process.env, resolveAppOrigins(process.env.APP_ORIGIN, process.env.NODE_ENV)?.[0]),
     schedules: scheduleSettingsFromEnv(process.env),
     jobs: jobSettingsFromEnv(process.env),
 
-    // Workspace plugins (docs/PLUGINS.md). Empty unless PLUGIN_CATALOGS is set.
-    // They run as services of the same apps runtime as promoted mini apps.
-    plugins: {
-        catalogs: catalogsFromEnv(process.env),
-        // socio-7: where admins may add catalogs from, and whether this host may offer any.
-        catalogSources: catalogSourcesFromEnv(process.env),
-        catalogHostRefusal: catalogHostRefusal(process.env),
-        catalogCacheDir: join(dirname(database), 'plugin-catalogs'),
-        // Deprecated by Socio Secrets: read for one release, with a warning.
-        ...pluginServiceTokenFromEnv(process.env, (line) => console.warn(line)),
-        ...pluginRegistryAuthFromEnv(process.env, (line) => console.warn(line)),
-    },
-    appsRuntime: appsRuntimeFromEnv(process.env, process.env.DATA_API_URL?.trim() || undefined),
+    // The app's origin, mini apps, workspace plugins and the apps runtime
+    // they run in, as the plugins command reads them too (socio-185).
+    ...pluginsPlatformFromEnv(process.env, database, (line) => console.warn(line)),
     // Hostnames through NPM and Cloudflare; off until all are set.
     domains: domainsSettingsFromEnv(process.env),
     // Updates (CB-259): the release feed operators see, and the updater

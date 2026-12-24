@@ -29,6 +29,10 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### New
+
+- **Plugin identities from the shell:** `plugins-cli.js rotate-identity` rotates a service plugin's identity, or every installed, enabled one with `--all`, as a named workspace admin, the same way as Rotate identity on the plugin's page, audited as theirs with cli. Run it right after rotating the apps runtime's token, so each plugin's keys follow the new one. A plugin that fails is reported and the rest still rotate; `--dry-run` lists what it would rotate without writing. It prints identity versions only, never a token or key. Rotate identity on the plugin's page is now in the workspace audit too (socio-185, docs/SETUP.md "Plugin identities from the shell").
+
 ## v0.76.2 (2026-12-24)
 
 The Operator page now tells an operator when a model backend's saved context window is smaller than the one the site sets, and plugins' job reports can no longer hold up the job they report on.
