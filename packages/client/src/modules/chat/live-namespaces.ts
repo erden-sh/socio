@@ -4,4 +4,12 @@
  * with their data (ChatThread.route.tsx); the Ask panel and pages don't,
  * so the chat waits for them behind its loading state.
  */
-export const CHAT_NAMESPACES = ['chat', 'chat.composer', 'chat.model', 'chat.trace', 'chat.menu', 'voice'] as const;
+export const CHAT_NAMESPACES = [
+    'chat',
+    'chat.composer',
+    'chat.model',
+    'chat.trace',
+    'chat.tools',
+    'chat.menu',
+    'voice',
+] as const;

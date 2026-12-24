@@ -76,8 +76,9 @@ const SECTION_ON_DEMAND: Record<string, string[]> = {
     settings: ['operations.labeling'],
 };
 // Also served: what the shell loads on demand on these pages (the header's
-// connection badge, the sidebar's role), so they never show keys whenever they come.
-const SERVED = [...ON_DEMAND, 'shell.status', 'roles'];
+// connection badge, the sidebar's role), so they never show keys whenever they come,
+// and a transcript's steps' words (`chat.tools`), which it waits for.
+const SERVED = [...ON_DEMAND, 'shell.status', 'roles', 'chat.tools'];
 const manifest = {
     release: '1.0.0',
     locales: {
