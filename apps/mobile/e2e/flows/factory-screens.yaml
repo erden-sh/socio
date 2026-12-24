@@ -66,6 +66,9 @@ name: factory-screens
 - extendedWaitUntil:
     visible: 'Decline'
     timeout: 15000
+# Its fields: the folder to type, Rebuild now's Yes and No; Send waits for the folder.
+- assertVisible: 'Rebuild now \(optional\)'
+- assertVisible: 'Fill in Folder\.'
 - waitForAnimationToEnd
 - takeScreenshot: 03d-session-form
 - swipe:
