@@ -219,8 +219,21 @@ export function setAppLocales(tags: string[]): Promise<void> {
  * child fragment managers' too (React Native's Alert, the date picker), and each that starts
  * while covered; the biometric prompt's own stay. iOS: every visible window above the app's
  * (React Native's Alert and Alert.prompt), and each that becomes visible while covered; never the
- * keyboard's. Answers how many it hid or showed. `src/platform/cover-dialogs.ts` is the only caller.
+ * keyboard's. Answers how many it hid or showed; 0, with one warning, in a build without the call.
+ * Never throws: a failure rejects. `src/platform/cover-dialogs.ts` is the only caller.
  */
-export function setDialogsCovered(covered: boolean): Promise<number> {
-    return native().setDialogsCovered(covered);
+export async function setDialogsCovered(covered: boolean): Promise<number> {
+    // Async, so nothing throws into the cover's subscribers: a module that doesn't load rejects.
+    const module = native();
+    // A development client built before the call has none: nothing to hide, said once.
+    if (typeof module.setDialogsCovered !== 'function') {
+        if (!dialogsCallMissing) {
+            dialogsCallMissing = true;
+            console.warn('[socio-device] setDialogsCovered is not in this build: dialogs stay over the app lock');
+        }
+        return 0;
+    }
+    return module.setDialogsCovered(covered);
 }
+
+let dialogsCallMissing = false;

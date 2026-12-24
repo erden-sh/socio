@@ -180,6 +180,10 @@ own above it (socio-179): on Android each `DialogFragment` (React Native's Alert
 - **Left alone:** the biometric prompt's fragments (Android, `androidx.biometric`), the keyboard's windows
   (iOS: each hidden window ends its editing first, so the prompt's field gives up the keyboard and is
   tapped again after unlocking), and the native menus' popups.
+- **The cover's own questions** are drawn within it (the unmet screen's Remove, `src/screens/app-lock.tsx`):
+  a system dialog it opened would be hidden too.
+- **An older development client** without the call: the wrapper answers 0 and warns once, never throwing
+  into the cover's subscribers.
 - **Not covered:** a dialog of an activity made while covered (a recreated activity's restored
   fragments) shows over the cover.
 
