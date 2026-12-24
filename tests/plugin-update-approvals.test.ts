@@ -484,3 +484,31 @@ it('never deletes a setting saved while an approved update provisions; the next 
     expect(await run(f)).toEqual([{ id: 'plain', outcome: 'held', reason: 'removes_settings' }]);
     expect(f.platform.plugins.get('plain')!.config).toEqual({ OLD: 'keep me' });
 });
+
+it('never undoes a newer update another runtime committed after the approval was checked', async () => {
+    const { f, admin, base } = await installed();
+    const v11 = { ...base.plain, version: '1.1.0', service: { ...base.plain.service, image: THEIRS('c') } };
+    const v12 = { ...base.plain, version: '1.2.0', service: { ...base.plain.service, image: THEIRS('d') } };
+    offer(f, v11);
+    approve(f, 'plain', [{ image: THEIRS('c') }]);
+    const plugins = f.platform.plugins as unknown as {
+        updateFromCatalog: (...args: unknown[]) => Promise<unknown>;
+    };
+    const update = plugins.updateFromCatalog.bind(plugins);
+    let raced = false;
+    plugins.updateFromCatalog = async (...args: unknown[]) => {
+        if (!raced) {
+            raced = true;
+            // Another runtime: an admin's update to 1.2.0 lands, and this one's catalog still offers 1.1.0.
+            offer(f, v12);
+            expect((await admin('/plugins/plain/update', 'POST', {})).status).toBe(200);
+            offer(f, v11);
+        }
+        return update(...args);
+    };
+    expect(await run(f)).toEqual([]);
+    expect(version(f, 'plain')).toBe('1.2.0');
+    // Checked again over 1.2.0: the 1.1.0 approval is old now.
+    expect(await run(f)).toEqual([{ id: 'plain', outcome: 'held', reason: 'not_newer' }]);
+    expect(version(f, 'plain')).toBe('1.2.0');
+});

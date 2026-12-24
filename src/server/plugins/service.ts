@@ -937,10 +937,13 @@ export class PluginService implements PluginsShape, PluginHostShape {
             acknowledged?: PluginUpdateAck;
             /**
              * socio-146: an update no admin confirms (one the site file
-             * approves) never deletes a stored setting: when a save meanwhile
-             * gives a setting the new manifest drops a value, it isn't adopted.
+             * approves). It is adopted only over the exact revisions its
+             * acknowledgment names, additions or not (another runtime's
+             * newer update meanwhile is never undone), and never deletes a
+             * stored setting: when a save meanwhile gives a setting the new
+             * manifest drops a value, it isn't adopted.
              */
-            keepSettings?: boolean;
+            unattended?: boolean;
         } = {},
     ) {
         const row = this.fresh(id);
@@ -975,7 +978,10 @@ export class PluginService implements PluginsShape, PluginHostShape {
         // to both revisions: the catalog, the installed manifest or its
         // settings may have changed since the admin's page listed it.
         const review = this.reviewOf(row, next);
-        if (review.additions.length && !pluginUpdateAcknowledged(review, options.acknowledged)) {
+        const unbound =
+            options.unattended &&
+            (options.acknowledged?.from !== review.from || options.acknowledged?.to !== review.to);
+        if (unbound || (review.additions.length && !pluginUpdateAcknowledged(review, options.acknowledged))) {
             throw new PluginError(
                 `This update adds what ${row.manifest.name} ${row.version} doesn’t have (${next.name} ${next.version}). Review it and confirm again.`,
                 409,
@@ -1031,7 +1037,7 @@ export class PluginService implements PluginsShape, PluginHostShape {
                     if (now !== JSON.stringify(row.manifest) && now !== JSON.stringify(next)) {
                         return false;
                     }
-                    if (options.keepSettings && Object.keys(settings).some((key) => !Object.hasOwn(fields, key))) {
+                    if (options.unattended && Object.keys(settings).some((key) => !Object.hasOwn(fields, key))) {
                         return false;
                     }
                     const keys = pluginUpdateDiff(

@@ -206,8 +206,9 @@ export async function runApprovedUpdates(
         try {
             updated = await plugins.updateFromCatalog(row.id, APPROVED_UPDATE_ACTOR, {
                 acknowledged: pluginUpdateAck(review),
-                // A setting saved meanwhile that the update would delete: the next check holds it.
-                keepSettings: true,
+                // Only over the revisions reviewed here, and never deleting a
+                // setting saved meanwhile: the next check sees either again.
+                unattended: true,
             });
         } catch (error) {
             const code = (error as { code?: unknown }).code;
