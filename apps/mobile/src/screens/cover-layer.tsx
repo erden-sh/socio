@@ -20,7 +20,8 @@ import { FullWindowOverlay } from 'react-native-screens';
 //     they were: the one React Native Modal (the text prompt,
 //     cover-aware-modal.tsx), and every DialogFragment (Alert, the date picker;
 //     setDialogsCovered), never dismissed, so nothing is canceled.
-//   The native menus' popups (@react-native-menu/menu) are not covered;
+//   The native menus (@react-native-menu/menu) are dismissed as the app lock
+//   closes, on both platforms (setDialogsCovered, socio-181);
 // - the cover is opaque edge to edge, in the screen color: the safe areas (the
 //   home indicator's strip, Android's edge-to-edge system bars) are painted by
 //   the cover itself, never left to its content, so nothing underneath shows

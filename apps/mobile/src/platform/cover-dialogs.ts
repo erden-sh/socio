@@ -6,7 +6,8 @@ import type { CoverState } from '../shell/cover-state';
 // DialogFragments, windows over the activity; on iOS Alert and Alert.prompt are a window above the
 // app's. On every change of the cover, socio-device hides them (closed) or shows them again
 // (open). Hidden, never dismissed: no callback runs, no ask's promise is left waiting, and a
-// confirmation open before a quick trip to another app is still there after it. The app's one
+// confirmation open before a quick trip to another app is still there after it. The native menus
+// (@react-native-menu/menu) are dismissed instead as it closes (socio-181). The app's one
 // React Native Modal hides itself instead (screens/cover-aware-modal.tsx).
 
 /** Follows `cover`: on each change the dialogs hide or show again. Returns the unfollow. */
