@@ -6,7 +6,8 @@
  * Better Auth accounts that name the admin it acts as. The database is
  * migrated first (with a backup), as the server and the other CLIs do;
  * a dry run instead refuses a database with migrations pending and reads
- * the rest on a read-only connection, so it writes nothing.
+ * the rest on read-only connections (its own and the sign-in provider's),
+ * opening no workspace store, so it writes nothing.
  *
  * Its workspace audit lines are the ones Settings → Data API writes, by the
  * admin's user id (the run's own data API token's use by that token), each
@@ -103,7 +104,8 @@ export async function intakeCli(
                 );
                 return 1;
             }
-            connection = new DatabaseSync(database, { readOnly: true });
+            connection = new DatabaseSync(database, { readOnly: true, timeout: 5000 });
+            provider.useReadOnlyDatabase();
         } else {
             const local = localBackupFromEnv(env, { dataKey: !!dataKeys.current });
             bootDatabase(database, {
@@ -115,7 +117,10 @@ export async function intakeCli(
             });
             connection = openDatabase(database);
         }
-        const workspace = new WorkspaceStore(connection, workspaceStoreParts);
+        // A dry run opens no workspace store, which may seed a new
+        // workspace's first Space: the plan reads people from the sign-in
+        // provider and needs no Spaces or socios.
+        const workspace = command.dryRun ? undefined : new WorkspaceStore(connection, workspaceStoreParts);
         // Settings an admin saved over the environment's limits; a dry run makes nothing they limit.
         const store = command.dryRun ? undefined : openCoreStore(connection);
         const pending: WorkspaceAuditEntry[] = [];
@@ -133,13 +138,14 @@ export async function intakeCli(
             limits: data.limits,
             overrides: () => (store ? dataOverrides(store.slices.settings.settings()) : {}),
             secret: keys,
-            approvals: sqliteApprovals(connection, { dotName: (id) => workspace.dot(id)?.name }),
+            approvals: sqliteApprovals(connection, { dotName: (id) => workspace?.dot(id)?.name }),
             workspace: {
-                dot: (id) => workspace.dot(id),
-                dots: () => workspace.dots(),
-                users: () => workspace.users(),
-                spaces: () => workspace.spaces(),
-                deactivated: (userId) => workspace.isDeactivated(userId),
+                dot: (id) => workspace?.dot(id),
+                dots: () => workspace?.dots() ?? [],
+                users: () => workspace?.users() ?? provider.users(),
+                spaces: () => workspace?.spaces() ?? [],
+                deactivated: (userId) =>
+                    workspace ? workspace.isDeactivated(userId) : provider.deactivatedUsers().includes(userId),
                 audit: (line) =>
                     pending.push({
                         ...line,
@@ -167,14 +173,20 @@ export async function intakeCli(
                 },
                 readSpec: (path) =>
                     path ? (io.readFile ?? ((file: string) => readFile(file, 'utf8')))(path) : io.readStdin(),
-                flushAudit: () => workspace.auditNow(pending.splice(0)),
+                flushAudit: async () => {
+                    const lines = pending.splice(0);
+                    // A dry run makes no line.
+                    if (workspace && lines.length) {
+                        await workspace.auditNow(lines);
+                    }
+                },
                 print: io.print,
                 note: io.note,
             });
         } finally {
             space.close();
             store?.close();
-            workspace.close();
+            workspace?.close();
             if (connection.isOpen) {
                 connection.close();
             }

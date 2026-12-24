@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { afterEach, expect, it } from 'vitest';
 
+import { backupDatabase } from '@socio/data/backup';
 import { userDirName } from '@socio/data/storage/keys';
 
 import { authCli } from '../src/server/auth/cli.js';
@@ -406,6 +407,59 @@ it('plans on --dry-run and writes nothing', async () => {
     expect(dryRotate.err).toMatch(/then revokes the live one\(s\) of that name/);
     expect(w.intakeTokens()).toHaveLength(1);
     expect(w.audit()).toHaveLength(before);
+});
+
+/** A dry run's outcome against `env`, its stdout and stderr apart. */
+async function dryRun(env: Record<string, string>) {
+    const out: string[] = [];
+    const err: string[] = [];
+    const code = await intakeCli(['setup-intake', '--as', 'ada@example.com', '--dry-run'], env, {
+        readStdin: async () => JSON.stringify(SPEC),
+        print: (line) => out.push(line),
+        note: (line) => err.push(line),
+    });
+    return { code, out, err: err.join('\n') };
+}
+
+it('changes not a byte of a restored backup on a dry run, its journal mode included', async () => {
+    const w = await world();
+    // A backup is a VACUUM INTO copy: rollback journal, not WAL.
+    const copy = backupDatabase(w.env.DATABASE_PATH, join(w.dir, 'restored')).path;
+    const mode = () => {
+        const db = new DatabaseSync(copy, { readOnly: true });
+        try {
+            return (db.prepare('PRAGMA journal_mode').get() as { journal_mode: string }).journal_mode;
+        } finally {
+            db.close();
+        }
+    };
+    expect(mode()).toBe('delete');
+    const files = snapshot(join(w.dir, 'restored'));
+    const dry = await dryRun({ ...w.env, DATABASE_PATH: copy });
+    expect(dry).toMatchObject({ code: 0, out: [] });
+    expect(dry.err).toMatch(/Dry run: nothing was written\.$/);
+    expect(snapshot(join(w.dir, 'restored'))).toEqual(files);
+    expect(mode()).toBe('delete');
+});
+
+it('plans a dry run on a workspace the server has never opened, seeding nothing', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'socio-intake-cli-'));
+    cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+    const env = {
+        AUTH_PROVIDER: 'betterauth',
+        APP_ORIGIN: ORIGIN,
+        SESSION_SECRET: SECRET,
+        DATABASE_PATH: join(dir, 'brain.sqlite'),
+        BACKUP_DIR: join(dir, 'backups'),
+        USER_DATA_DIR: join(dir, 'userdata'),
+    };
+    // Only the first admin: no Space, no socio yet.
+    await authCli(['create-user', '--email', 'ada@example.com', '--name', 'Ada'], env, () => {});
+    const files = snapshot(dir);
+    const dry = await dryRun(env);
+    expect(dry).toMatchObject({ code: 0, out: [] });
+    expect(dry.err).toMatch(/Dataset “Infrastructure alerts”: new company dataset\./);
+    expect(snapshot(dir)).toEqual(files);
 });
 
 it('refuses a dry run on a database with migrations pending, migrating nothing', async () => {
