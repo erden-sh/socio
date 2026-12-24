@@ -29,6 +29,10 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### Fixed
+
+- When Socio fixes a tool call whose values a model sent as text, its server log now shows only the shape of what it read: numbers and true/false show as their type, and only the field names the tool itself defines are kept, so row contents such as phone numbers or email addresses used as keys no longer reach the log (socio-178).
+
 ## v0.76.0 (2026-12-24)
 
 An admin can now let a plugin install its own updates: with **Install updates automatically** on, Socio installs a newer version of that plugin as soon as its catalog offers one, as long as the update asks for nothing new.
@@ -76,7 +80,6 @@ Plugins can now tell Socio when their scheduled jobs keep failing, and admins he
 
 ### Fixed
 
-- When Socio fixes a tool call whose values a model sent as text, its server log now shows only the shape of what it read: numbers and true/false show as their type, and only the field names the tool itself defines are kept, so row contents such as phone numbers or email addresses used as keys no longer reach the log (socio-178).
 - A socio on a small model asked to fill a table with hundreds of rows now writes them in batches its replies can hold, and when a reply runs out of room before it does anything, the socio tries once more in smaller steps instead of stopping with "replies kept hitting its length limit" (socio-133).
 - After an upgrade, a view of a dataset with a table of more than a million rows now shows how far its one-time preparation is, instead of 0% until it is done (socio-132).
 - A plugin's status on its settings page and on the Installed list now moves from "Starting" to "2 of 3 running" (or to "Not responding" when Socio gets no answer about it) on its own as the service comes up, without reloading the page (socio-3).
