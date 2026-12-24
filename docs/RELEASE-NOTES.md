@@ -29,6 +29,20 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### Summary
+
+An admin can now let a plugin install its own updates: with **Install updates automatically** on, Socio installs a newer version of that plugin as soon as its catalog offers one, as long as the update asks for nothing new.
+
+- Plugins can install their own updates, when an admin turns it on (socio-62)
+
+### New
+
+- **Install updates automatically:** a service plugin's page has a new setting, off by default, that any admin can turn on. While it is on, Socio installs a newer version from the plugin's catalog by itself, through the same review as **Update**, but only when the image is digest-pinned and the update adds no access, removes no stored settings and doesn't add `bridge.openAnyHttps`. Anything else waits for an admin's Update, with one notice saying why. Every change to the setting and every update it installs is in the audit log, and every admin is told. Uninstalling a plugin turns it off. An update this setting installs can't be rolled back in the app yet; that comes next. A site-file approval (`approvedUpdates`) for the same version is checked first (socio-62).
+
+### Upgrading
+
+- **Install updates automatically (socio-62):** plugins migration 7 adds the `plugin_update_policies` table; older builds never read it. Socio applies migrations 7 and 8 in either order, so a site that skipped v0.75.0 gets both. Nothing changes until an admin turns the setting on for a plugin.
+
 ## v0.75.0 (2026-12-24)
 
 Plugins can now tell Socio when their scheduled jobs keep failing, and admins hear about it. A site can list more than one plugin catalog, and its site file can approve plugin updates so they install on their own. Issue comments take @mentions, and an operator can set up an intake token from the server's shell.
