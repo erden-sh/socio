@@ -29,7 +29,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
-### Summary
+## v0.76.1 (2026-12-24)
 
 Socio's server log no longer keeps row contents when a socio fixes a tool call a model got slightly wrong, and a plugin whose jobs are failing or have gone quiet now says so on its page.
 
