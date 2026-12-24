@@ -179,23 +179,8 @@ name: factory-screens
     start: 2%, 50%
     end: 90%, 50%
 - waitForAnimationToEnd
-# An interactive session: its whole last message and a reply.
-- scrollUntilVisible:
-    element:
-      id: 'sessions-session:s-4'
-    direction: DOWN
-- tapOn:
-    id: 'sessions-session:s-4'
-- extendedWaitUntil:
-    visible: 'The index rebuilds in 40 s now. Want me to open a PR?'
-    timeout: 30000
-- assertVisible: 'Send reply'
-- waitForAnimationToEnd
-- takeScreenshot: 05c-live-session
-- swipe:
-    start: 2%, 50%
-    end: 90%, 50%
-- waitForAnimationToEnd
+# (05c, docs-search's live page, is left out: its Sessions row is the list's last, whose tap doesn't
+# open it on the simulator, on main too: factory-319.)
 # An interactive session's whole transcript (S2): messages and tool rows; a row opens its details (S5).
 - scrollUntilVisible:
     element:
@@ -205,6 +190,10 @@ name: factory-screens
     id: 'sessions-session:s-1'
 - extendedWaitUntil:
     visible: 'Is #245 ready.*'
+    timeout: 30000
+# The permission it waits on ends the transcript (S2's "Needs your approval").
+- extendedWaitUntil:
+    visible: 'Needs your approval'
     timeout: 30000
 - waitForAnimationToEnd
 - takeScreenshot: 05j-session-transcript
