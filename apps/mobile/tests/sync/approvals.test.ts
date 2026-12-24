@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { AuthedFetch, AuthedRequestInit } from '../../src/net/authed-fetch';
 import { NetworkError } from '../../src/net/errors';
+import { badgeCount } from '../../src/push/badge';
+import { approvalsList } from '../../src/shell/approvals';
 import {
     APPROVAL_CARRYING_POLL_MS,
     APPROVAL_POLL_MS,
@@ -11,6 +13,7 @@ import {
     RECONCILE_CONCURRENCY,
 } from '../../src/sync/approval-actions';
 import { APPROVALS, APPROVALS_SNAPSHOT } from '../../src/sync/approvals';
+import { cleanupScopeCollections, createScopeCollections } from '../../src/sync/collections';
 import { SnapshotShapeError } from '../../src/sync/errors';
 import { APPROVALS_KIND } from '../../src/sync/kinds';
 import type { WriteHold } from '../../src/sync/session';
@@ -442,6 +445,34 @@ describe('a late read', () => {
         });
     }
 
+    /**
+     * The request is `status` everywhere the collection shows it: the cache's
+     * row, the scope's mirrored `approvals` (made now, so it listens after the
+     * actions), the Approvals list's waiting section, the badge, and actions made
+     * anew over the same cache (a scope opened again), whose rules refuse a decision.
+     */
+    async function settledEverywhere(s: Awaited<ReturnType<typeof racing>>, id: string, status: string) {
+        await vi.waitFor(() => expect(s.row(id)).toMatchObject({ status }));
+        const collections = createScopeCollections('scope-a', s.cache, []);
+        disposers.push(() => void cleanupScopeCollections(collections).catch(() => {}));
+        const rows = collections.approvals.toArray;
+        expect(rows.find((item) => item.id === id)).toMatchObject({ status });
+        expect(approvalsList(rows).waiting.map((item) => item.id)).not.toContain(id);
+        expect(badgeCount(rows, [])).toBe(rows.filter((item) => item.status === 'pending').length);
+        const again = createApprovalActions({
+            fetch: s.authed,
+            cache: s.cache,
+            appState: fakeAppState(),
+            network: fakeNetwork(WIFI),
+            away: () => false,
+            hold: () => null,
+        });
+        disposers.push(() => again.dispose());
+        expect(again.view(id)).toMatchObject({ status });
+        expect(approvalRule(again.view(id), 'approve')).toBe('decided');
+        expect(approvalRule(again.view(id), 'deny')).toBe('decided');
+    }
+
     it('never puts back a request a pull saw decided while a read was out', async () => {
         const s = await racing();
         const read = await s.heldRead('a2');
@@ -465,8 +496,8 @@ describe('a late read', () => {
         await list.done;
         s.releaseRead();
         expect(await read.done).toMatchObject({ id: 'a2', status: 'denied' });
-        expect(s.row('a2')).toMatchObject({ status: 'denied' });
         expect(s.actions.view('a2')).toMatchObject({ status: 'denied' });
+        await settledEverywhere(s, 'a2', 'denied');
     });
 
     it('keeps a read whose request a list left out while it was out', async () => {
@@ -491,10 +522,22 @@ describe('a late read', () => {
         s.item('a2').status = 'denied';
         // Not held yet, and decided: kept in memory.
         expect(await s.actions.refresh('a2')).toMatchObject({ status: 'denied' });
+        const told = vi.fn();
+        disposers.push(s.actions.subscribe(told));
+        // A mirror listening already, after the actions: it ends on the settled copy too.
+        const live = createScopeCollections('scope-b', s.cache, []);
+        disposers.push(() => void cleanupScopeCollections(live).catch(() => {}));
         s.releaseList();
         await list.done;
-        expect(s.row('a2')).toMatchObject({ status: 'pending' });
+        // The older list wrote it back to waiting; the settled copy is confirmed over it.
+        await settledEverywhere(s, 'a2', 'denied');
+        expect(live.approvals.get('a2')).toMatchObject({ status: 'denied' });
         expect(s.actions.view('a2')).toMatchObject({ status: 'denied' });
+        expect(told).toHaveBeenCalledTimes(1);
+        // The source's tag is dropped: the next pull reads the whole list, and agrees.
+        expect(s.cache.cursor(APPROVALS_SNAPSHOT, '')).toBeNull();
+        await s.source.pull('', null);
+        expect(s.row('a2')).toMatchObject({ status: 'denied' });
     });
 
     it('keeps a late settled answer over a waiting copy kept meanwhile (details opened)', async () => {

@@ -1390,8 +1390,9 @@ in `src/platform/push-taps.ts`, which launch starts after push:
   replaces the waiting one natively, and clears it with socio-push's `cancelTag` (`deliveredTags` lists
   them): a native change, in every build after a prebuild. A read begun before a decision answers with the
   decision, and since the server never moves a request back to pending, a settled copy (a row, a pull's, an
-  answer) always beats a waiting one, whichever was asked for first (approval-actions.ts), so a late answer
-  or an older list never puts the request back to waiting.
+  answer) always beats a waiting one, whichever was asked for first (approval-actions.ts): a late answer
+  keeps nothing, and a row an older list puts back to waiting is confirmed back to the settled copy at
+  once, so the request never waits again, in the collection either.
   `tests/push/approval-cleanup.test.ts`, `tests/platform/push-taps.test.ts`.
 
 ## Presence and in-app notices

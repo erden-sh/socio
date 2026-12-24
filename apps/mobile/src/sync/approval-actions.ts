@@ -46,9 +46,12 @@ import { type AppStateSource, isForeground, type NetworkSource, returnsFromBackg
 // (src/server/approvals/infra/sqlite/requests.ts), so a settled copy always
 // beats a waiting one, whenever either was asked for: a read answering
 // `pending` keeps nothing over a settled copy, a late read answering settled
-// over a waiting copy is kept, and `view` holds each request's last settled copy
-// (`settled`), so a pull that answers with an older list never shows it waiting
-// again. Pulls are ordered by the cache itself; they never make a read late.
+// over a waiting copy is kept, and the module remembers each request's last
+// settled copy (`settled`): a pull (or cache.db's rows) that writes one back to
+// waiting, an older list, is confirmed over at once with the settled copy, so
+// the collection (the Approvals list, Chats, the badge, a scope opened later)
+// never shows it waiting again. Pulls are ordered by the cache itself; they
+// never make a read late.
 // Every answer that brings a request updates its row in the `approvals`
 // collection (`cache.confirm`) when the collection holds it or it waits; any
 // other is kept in memory for the card that asked (`view`).
@@ -119,7 +122,7 @@ export interface ApprovalActionsOptions {
 export interface ApprovalActions {
     /** Why nothing can be sent now, or null. */
     blocked(): ApprovalBlock | null;
-    /** The newest copy of a request this device has: its row, else the last answer about it; settled before waiting. */
+    /** The newest copy of a request this device has: its row, else the last answer about it. */
     view(id: string): ApprovalView | undefined;
     /** Whether the server's last answer about the request was that it isn't there (a 404). */
     gone(id: string): boolean;
@@ -244,11 +247,7 @@ export function createApprovalActions(options: ApprovalActionsOptions): Approval
         const held = cache.rows(APPROVALS).get(id);
         return held === undefined ? undefined : (JSON.parse(held.json) as ApprovalView);
     };
-    const view = (id: string): ApprovalView | undefined => {
-        const current = row(id) ?? known.get(id);
-        // A row an older list wrote back to waiting: the cache can't refuse it, so the settled copy wins here.
-        return current === undefined || current.status === 'pending' ? (settled.get(id) ?? current) : current;
-    };
+    const view = (id: string) => row(id) ?? known.get(id);
     const remember = (id: string, next: ApprovalView) => {
         if (next.status !== 'pending') {
             settled.set(id, next);
@@ -337,7 +336,8 @@ export function createApprovalActions(options: ApprovalActionsOptions): Approval
                 if (disposed || answer === undefined) {
                     return undefined;
                 }
-                const current = view(id);
+                // A settled copy of a request a list left out since still counts.
+                const current = view(id) ?? settled.get(id);
                 const settles = answer !== null && answer.status !== 'pending';
                 // A waiting answer never undoes a settled copy, whenever it was asked for.
                 const behind = answer !== null && !settles && current !== undefined && current.status !== 'pending';
@@ -534,20 +534,50 @@ export function createApprovalActions(options: ApprovalActionsOptions): Approval
     for (const held of cache.rows(APPROVALS).values()) {
         remember(held.key, JSON.parse(held.json) as ApprovalView);
     }
+    /** While the listener confirms settled copies back: their own changes tell nothing more (one `tell`). */
+    let restoring = false;
     const unsubscribes = [
-        // The rows `view` reads: a pull that changes a request tells the listeners too, and a settled one
-        // is remembered.
+        // The rows `view` reads: a pull that changes a request tells the listeners too. A settled row is
+        // remembered; a waiting one over a settled copy (an older list) is confirmed back to that copy
+        // (which also drops the source's tag, so the next pull reads the whole list again).
         cache.subscribe((change) => {
             let changed = change.removes.some((row) => row.collection === APPROVALS);
+            const behind: [string, ApprovalView][] = [];
             for (const upsert of change.upserts) {
-                if (upsert.collection === APPROVALS) {
-                    changed = true;
-                    remember(upsert.key, upsert.value as ApprovalView);
+                if (upsert.collection !== APPROVALS) {
+                    continue;
+                }
+                changed = true;
+                const next = upsert.value as ApprovalView;
+                const last = settled.get(upsert.key);
+                if (next.status === 'pending' && last !== undefined) {
+                    behind.push([upsert.key, last]);
+                } else {
+                    remember(upsert.key, next);
                 }
             }
-            if (changed) {
-                tell();
+            if (!changed || restoring) {
+                return;
             }
+            if (behind.length === 0) {
+                tell();
+                return;
+            }
+            // After every listener has heard this change: the collections apply each change's rows as told,
+            // so a confirmation told inside it would reach a later listener before the waiting row does.
+            queueMicrotask(() => {
+                restoring = true;
+                try {
+                    for (const [key, last] of behind) {
+                        if (!disposed && row(key)?.status === 'pending') {
+                            cache.confirm({ collection: APPROVALS, scope: '', key, value: last }).catch(onError);
+                        }
+                    }
+                } finally {
+                    restoring = false;
+                }
+                tell();
+            });
         }),
         appState.subscribe((next) => {
             if (!isForeground(next)) {
