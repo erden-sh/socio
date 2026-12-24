@@ -151,6 +151,7 @@ export function responseHeaders(
     origin: string,
     frameAncestors = "'none'",
     plugin = false,
+    offFrameList = false,
 ) {
     const named = new Set(
         String(incoming.connection ?? '')
@@ -209,10 +210,12 @@ export function responseHeaders(
             headers.set('referrer-policy', 'same-origin');
             headers.delete('x-frame-options');
         }
-    } else if (plugin) {
-        // Any document a plugin serves (a PDF, an SVG, JSON) is framed only
-        // where its path may be (CB-543); a subresource ignores this.
-        headers.append('content-security-policy', `frame-ancestors ${frameAncestors}`);
+    } else if (offFrameList) {
+        // A path off an embed's `bridge.frame` (CB-543): no document there
+        // (a PDF, an SVG, JSON) is framed either; a subresource ignores
+        // this. A plugin without the list, and a listed path, keep non-HTML
+        // as before, with no frame-ancestors of the proxy's.
+        headers.append('content-security-policy', "frame-ancestors 'none'");
     }
     return headers;
 }
@@ -879,8 +882,9 @@ async function servePlugin(
     if (isReservedTarget(url.pathname)) {
         return appPage(404, 'Not found', ['There is nothing here.']);
     }
-    // An embed's pages the workspace may frame (`bridge.frame`, CB-543).
-    // The per-path `frame-ancestors` below is the control; a frame load of
+    // An embed's pages the workspace may frame (`bridge.frame`, CB-543);
+    // without the list, every path, exactly as before. The per-path
+    // `frame-ancestors` below is the control; a frame load of
     // any other path isn't even forwarded: the host shows its new-tab
     // fallback instead of the browser's blocked page.
     const frameable = plugin.display === 'embed' && pluginFramePath(url.pathname, plugin.manifest.bridge?.frame);
@@ -951,7 +955,8 @@ async function servePlugin(
     }
     const status = response.statusCode ?? 502;
     const ancestors = frameable ? plugins.parentOrigin : "'none'";
-    const out = responseHeaders(response.headers, target, origin, ancestors, true);
+    const offFrameList = plugin.display === 'embed' && plugin.manifest.bridge?.frame !== undefined && !frameable;
+    const out = responseHeaders(response.headers, target, origin, ancestors, true, offFrameList);
     const empty = c.req.method === 'HEAD' || status === 204 || status === 304 || status < 200;
     if (empty) {
         response.resume();

@@ -60,7 +60,7 @@ const entry = (id: string, extra: Record<string, unknown> = {}) => ({
     ...extra,
 });
 
-/** The plugins' task: HTML for any path, a PDF at `/file.pdf`, and a redirect at `/app/away` to `/admin`. */
+/** The plugins' task: HTML for any path, a PDF at any `…/file.pdf`, and a redirect at `/app/away` to `/admin`. */
 async function task() {
     const seen: string[] = [];
     const server = createServer((req, res) => {
@@ -68,7 +68,7 @@ async function task() {
         if (req.url === '/app/away') {
             res.writeHead(302, { location: '/admin' });
             res.end();
-        } else if (req.url?.startsWith('/file.pdf')) {
+        } else if (req.url?.endsWith('/file.pdf')) {
             res.writeHead(200, { 'content-type': 'application/pdf' });
             res.end('%PDF-1.7');
         } else {
@@ -306,7 +306,7 @@ describe('the apps proxy', () => {
             // The plugin's own X-Frame-Options can't override it.
             expect(response.headers.get('x-frame-options'), path).toBeNull();
         }
-        // Any document, not only HTML.
+        // Any document off the list, not only HTML.
         expect(ancestors(await get('crm', '/file.pdf'))).toBe("'none'");
     });
 
@@ -338,13 +338,22 @@ describe('the apps proxy', () => {
         expect((await get('crm', '/admin', true)).status).toBe(401);
     });
 
-    it('frames every path of a plugin without bridge.frame, as before', async () => {
+    it('frames every path of a plugin without bridge.frame, with the same headers as before', async () => {
         const { get } = await fixture();
-        for (const path of ['/', '/admin', '/anything/deep', '/file.pdf']) {
+        for (const path of ['/', '/admin', '/anything/deep', '/app/%2e%2e/x', '/a%2fb']) {
             const response = await get('notes', path, true);
             expect(response.status, path).toBe(200);
-            expect(ancestors(response), path).toBe(WORKSPACE);
+            // HTML: the plugin's default CSP, then frame-ancestors <workspace>, exactly as before.
+            expect(response.headers.get('content-security-policy'), path).toBe(
+                `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self', frame-ancestors ${WORKSPACE}`,
+            );
         }
+        // Non-HTML: no frame-ancestors of the proxy's, as before.
+        const pdf = await get('notes', '/file.pdf', true);
+        expect(pdf.status).toBe(200);
+        expect(pdf.headers.get('content-security-policy')).toBeNull();
+        // A listed path's non-HTML is unchanged too.
+        expect((await get('crm', '/app/file.pdf')).headers.get('content-security-policy')).toBeNull();
     });
 });
 
