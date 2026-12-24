@@ -408,7 +408,7 @@
             },
             {
                 "name": "data_insert",
-                "description": "Insert rows into a table. Write about 40 rows per call: a reply has an output limit, so for hundreds of rows call this several times (at most 1000 per call; never one call per row). Values are bound safely; unknown columns are refused, so add them first.",
+                "description": "Insert rows into a table. Write about 22 rows per call: a reply has an output limit, so for hundreds of rows call this several times (at most 1000 per call; never one call per row). Values are bound safely; unknown columns are refused, so add them first.",
                 "parameters": {
                     "$schema": "https://json-schema.org/draft/2020-12/schema",
                     "type": "object",
@@ -492,7 +492,7 @@
             },
             {
                 "name": "data_upsert",
-                "description": "Insert rows, or update the existing row with the same key: the key columns must be the table’s primary key or a unique set. Use it to keep one row per item current (latest price per product). Write about 40 rows per call: a reply has an output limit, so for hundreds of rows call this several times (at most 1000 per call; never one call per row).",
+                "description": "Insert rows, or update the existing row with the same key: the key columns must be the table’s primary key or a unique set. Use it to keep one row per item current (latest price per product). Write about 22 rows per call: a reply has an output limit, so for hundreds of rows call this several times (at most 1000 per call; never one call per row).",
                 "parameters": {
                     "$schema": "https://json-schema.org/draft/2020-12/schema",
                     "type": "object",
@@ -2294,7 +2294,7 @@
             },
             {
                 "name": "data_insert",
-                "description": "Insert rows into a table. Write about 40 rows per call: a reply has an output limit, so for hundreds of rows call this several times (at most 1000 per call; never one call per row). Values are bound safely; unknown columns are refused, so add them first.",
+                "description": "Insert rows into a table. Write about 22 rows per call: a reply has an output limit, so for hundreds of rows call this several times (at most 1000 per call; never one call per row). Values are bound safely; unknown columns are refused, so add them first.",
                 "parameters": {
                     "$schema": "https://json-schema.org/draft/2020-12/schema",
                     "type": "object",
@@ -2378,7 +2378,7 @@
             },
             {
                 "name": "data_upsert",
-                "description": "Insert rows, or update the existing row with the same key: the key columns must be the table’s primary key or a unique set. Use it to keep one row per item current (latest price per product). Write about 40 rows per call: a reply has an output limit, so for hundreds of rows call this several times (at most 1000 per call; never one call per row).",
+                "description": "Insert rows, or update the existing row with the same key: the key columns must be the table’s primary key or a unique set. Use it to keep one row per item current (latest price per product). Write about 22 rows per call: a reply has an output limit, so for hundreds of rows call this several times (at most 1000 per call; never one call per row).",
                 "parameters": {
                     "$schema": "https://json-schema.org/draft/2020-12/schema",
                     "type": "object",
@@ -4198,7 +4198,7 @@
             },
             {
                 "name": "data_insert",
-                "description": "Insert rows into a table. Write about 40 rows per call: a reply has an output limit, so for hundreds of rows call this several times (at most 1000 per call; never one call per row). Values are bound safely; unknown columns are refused, so add them first.",
+                "description": "Insert rows into a table. Write about 22 rows per call: a reply has an output limit, so for hundreds of rows call this several times (at most 1000 per call; never one call per row). Values are bound safely; unknown columns are refused, so add them first.",
                 "parameters": {
                     "$schema": "https://json-schema.org/draft/2020-12/schema",
                     "type": "object",
@@ -4282,7 +4282,7 @@
             },
             {
                 "name": "data_upsert",
-                "description": "Insert rows, or update the existing row with the same key: the key columns must be the table’s primary key or a unique set. Use it to keep one row per item current (latest price per product). Write about 40 rows per call: a reply has an output limit, so for hundreds of rows call this several times (at most 1000 per call; never one call per row).",
+                "description": "Insert rows, or update the existing row with the same key: the key columns must be the table’s primary key or a unique set. Use it to keep one row per item current (latest price per product). Write about 22 rows per call: a reply has an output limit, so for hundreds of rows call this several times (at most 1000 per call; never one call per row).",
                 "parameters": {
                     "$schema": "https://json-schema.org/draft/2020-12/schema",
                     "type": "object",
@@ -6217,7 +6217,7 @@
             },
             {
                 "name": "data_insert",
-                "description": "Insert rows into a table. Write about 40 rows per call: a reply has an output limit, so for hundreds of rows call this several times (at most 1000 per call; never one call per row). Values are bound safely; unknown columns are refused, so add them first.",
+                "description": "Insert rows into a table. Write about 22 rows per call: a reply has an output limit, so for hundreds of rows call this several times (at most 1000 per call; never one call per row). Values are bound safely; unknown columns are refused, so add them first.",
                 "parameters": {
                     "$schema": "https://json-schema.org/draft/2020-12/schema",
                     "type": "object",
@@ -6301,7 +6301,7 @@
             },
             {
                 "name": "data_upsert",
-                "description": "Insert rows, or update the existing row with the same key: the key columns must be the table’s primary key or a unique set. Use it to keep one row per item current (latest price per product). Write about 40 rows per call: a reply has an output limit, so for hundreds of rows call this several times (at most 1000 per call; never one call per row).",
+                "description": "Insert rows, or update the existing row with the same key: the key columns must be the table’s primary key or a unique set. Use it to keep one row per item current (latest price per product). Write about 22 rows per call: a reply has an output limit, so for hundreds of rows call this several times (at most 1000 per call; never one call per row).",
                 "parameters": {
                     "$schema": "https://json-schema.org/draft/2020-12/schema",
                     "type": "object",
@@ -8371,7 +8371,7 @@
             },
             {
                 "name": "data_insert",
-                "description": "Insert rows into a table. Write about 40 rows per call: a reply has an output limit, so for hundreds of rows call this several times (at most 1000 per call; never one call per row). Values are bound safely; unknown columns are refused, so add them first.",
+                "description": "Insert rows into a table. Write about 22 rows per call: a reply has an output limit, so for hundreds of rows call this several times (at most 1000 per call; never one call per row). Values are bound safely; unknown columns are refused, so add them first.",
                 "parameters": {
                     "$schema": "https://json-schema.org/draft/2020-12/schema",
                     "type": "object",
@@ -8455,7 +8455,7 @@
             },
             {
                 "name": "data_upsert",
-                "description": "Insert rows, or update the existing row with the same key: the key columns must be the table’s primary key or a unique set. Use it to keep one row per item current (latest price per product). Write about 40 rows per call: a reply has an output limit, so for hundreds of rows call this several times (at most 1000 per call; never one call per row).",
+                "description": "Insert rows, or update the existing row with the same key: the key columns must be the table’s primary key or a unique set. Use it to keep one row per item current (latest price per product). Write about 22 rows per call: a reply has an output limit, so for hundreds of rows call this several times (at most 1000 per call; never one call per row).",
                 "parameters": {
                     "$schema": "https://json-schema.org/draft/2020-12/schema",
                     "type": "object",
@@ -10532,7 +10532,7 @@
             },
             {
                 "name": "data_insert",
-                "description": "Insert rows into a table. Write about 40 rows per call: a reply has an output limit, so for hundreds of rows call this several times (at most 1000 per call; never one call per row). Values are bound safely; unknown columns are refused, so add them first.",
+                "description": "Insert rows into a table. Write about 22 rows per call: a reply has an output limit, so for hundreds of rows call this several times (at most 1000 per call; never one call per row). Values are bound safely; unknown columns are refused, so add them first.",
                 "parameters": {
                     "$schema": "https://json-schema.org/draft/2020-12/schema",
                     "type": "object",
@@ -10616,7 +10616,7 @@
             },
             {
                 "name": "data_upsert",
-                "description": "Insert rows, or update the existing row with the same key: the key columns must be the table’s primary key or a unique set. Use it to keep one row per item current (latest price per product). Write about 40 rows per call: a reply has an output limit, so for hundreds of rows call this several times (at most 1000 per call; never one call per row).",
+                "description": "Insert rows, or update the existing row with the same key: the key columns must be the table’s primary key or a unique set. Use it to keep one row per item current (latest price per product). Write about 22 rows per call: a reply has an output limit, so for hundreds of rows call this several times (at most 1000 per call; never one call per row).",
                 "parameters": {
                     "$schema": "https://json-schema.org/draft/2020-12/schema",
                     "type": "object",
@@ -12597,7 +12597,7 @@
             },
             {
                 "name": "data_insert",
-                "description": "Insert rows into a table. Write about 40 rows per call: a reply has an output limit, so for hundreds of rows call this several times (at most 1000 per call; never one call per row). Values are bound safely; unknown columns are refused, so add them first.",
+                "description": "Insert rows into a table. Write about 22 rows per call: a reply has an output limit, so for hundreds of rows call this several times (at most 1000 per call; never one call per row). Values are bound safely; unknown columns are refused, so add them first.",
                 "parameters": {
                     "$schema": "https://json-schema.org/draft/2020-12/schema",
                     "type": "object",
@@ -12681,7 +12681,7 @@
             },
             {
                 "name": "data_upsert",
-                "description": "Insert rows, or update the existing row with the same key: the key columns must be the table’s primary key or a unique set. Use it to keep one row per item current (latest price per product). Write about 40 rows per call: a reply has an output limit, so for hundreds of rows call this several times (at most 1000 per call; never one call per row).",
+                "description": "Insert rows, or update the existing row with the same key: the key columns must be the table’s primary key or a unique set. Use it to keep one row per item current (latest price per product). Write about 22 rows per call: a reply has an output limit, so for hundreds of rows call this several times (at most 1000 per call; never one call per row).",
                 "parameters": {
                     "$schema": "https://json-schema.org/draft/2020-12/schema",
                     "type": "object",
@@ -15042,7 +15042,7 @@
             },
             {
                 "name": "data_insert",
-                "description": "Insert rows into a table. Write about 40 rows per call: a reply has an output limit, so for hundreds of rows call this several times (at most 1000 per call; never one call per row). Values are bound safely; unknown columns are refused, so add them first.",
+                "description": "Insert rows into a table. Write about 22 rows per call: a reply has an output limit, so for hundreds of rows call this several times (at most 1000 per call; never one call per row). Values are bound safely; unknown columns are refused, so add them first.",
                 "parameters": {
                     "$schema": "https://json-schema.org/draft/2020-12/schema",
                     "type": "object",
@@ -15126,7 +15126,7 @@
             },
             {
                 "name": "data_upsert",
-                "description": "Insert rows, or update the existing row with the same key: the key columns must be the table’s primary key or a unique set. Use it to keep one row per item current (latest price per product). Write about 40 rows per call: a reply has an output limit, so for hundreds of rows call this several times (at most 1000 per call; never one call per row).",
+                "description": "Insert rows, or update the existing row with the same key: the key columns must be the table’s primary key or a unique set. Use it to keep one row per item current (latest price per product). Write about 22 rows per call: a reply has an output limit, so for hundreds of rows call this several times (at most 1000 per call; never one call per row).",
                 "parameters": {
                     "$schema": "https://json-schema.org/draft/2020-12/schema",
                     "type": "object",
