@@ -126,6 +126,7 @@ function ConnectedChat({ connection, task }: { readonly connection: BrokerConnec
                     task={task}
                     id={question.id}
                     text={question.text}
+                    choices={question.choices}
                     asked={askedLine(waitingList, task, question.id)}
                     ended={taskEnded(page.state)}
                     done={refresh}

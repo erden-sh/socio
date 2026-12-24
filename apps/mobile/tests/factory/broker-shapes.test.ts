@@ -7,6 +7,7 @@ import { readApprovalDetail, readWaiting } from '../../src/net/factory/waiting';
 import {
     BROKER_APPROVAL_DETAILS,
     BROKER_CHAT_APPROVAL,
+    BROKER_CHAT_QUESTION,
     BROKER_WAITING_ITEMS,
     UNREAD_KINDS,
     waitingVariant,
@@ -25,6 +26,10 @@ describe("the broker's answers", () => {
         const all = Object.values(BROKER_WAITING_ITEMS);
         const read = readWaiting({ items: all, now: 1 });
         expect(read.unreadable).toBe(UNREAD_KINDS.length);
+        // A task's offered answers (factory-136).
+        expect(read.items.find((item) => item.type === 'question')).toMatchObject({
+            choices: [{ label: 'Main', text: 'Build from main.' }],
+        });
         expect(read.items.length + read.sessions.length + read.sessionApprovals.length).toBe(
             all.length - UNREAD_KINDS.length,
         );
@@ -35,11 +40,23 @@ describe("the broker's answers", () => {
                 goal: 'x',
                 items: [],
                 approvals: [BROKER_CHAT_APPROVAL],
-                questions: [],
+                questions: [BROKER_CHAT_QUESTION],
                 last: 0,
                 more: false,
             }).approvals,
         ).toHaveLength(1);
+        expect(
+            readChat({
+                task: 't-1',
+                state: 'running',
+                goal: 'x',
+                items: [],
+                approvals: [],
+                questions: [BROKER_CHAT_QUESTION],
+                last: 0,
+                more: false,
+            }).questions[0]?.choices,
+        ).toEqual(BROKER_CHAT_QUESTION.choices);
         for (const detail of Object.values(BROKER_APPROVAL_DETAILS)) {
             expect(readApprovalDetail(detail).id).toBe(detail.id);
         }
@@ -68,9 +85,15 @@ describe("the fixture broker's answers", () => {
     });
 
     it("carry the broker's fields on chat approvals and approval details", () => {
-        for (const chat of Object.values(answers.chats) as { approvals: readonly Json[] }[]) {
+        for (const chat of Object.values(answers.chats) as {
+            approvals: readonly Json[];
+            questions: readonly Json[];
+        }[]) {
             for (const approval of chat.approvals) {
                 expect(keys(approval)).toEqual(keys(BROKER_CHAT_APPROVAL));
+            }
+            for (const question of chat.questions) {
+                expect(keys(question)).toEqual(keys(BROKER_CHAT_QUESTION));
             }
         }
         for (const detail of Object.values(answers.approvals) as Json[]) {

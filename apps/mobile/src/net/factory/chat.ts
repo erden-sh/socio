@@ -1,4 +1,4 @@
-import { type BrokerConnection, call } from './waiting';
+import { type BrokerConnection, call, type QuestionChoice, readChoices } from './waiting';
 
 // The factory app's Chat client: one task's conversation from the broker's own records
 // (`GET /api/chat?task=&after=`), and a message into the running turn (`POST /api/send`).
@@ -24,6 +24,8 @@ export interface ChatApproval {
 export interface ChatQuestion {
     readonly id: string;
     readonly text: string;
+    /** The answers the task offers as buttons; none from a broker before factory-136. */
+    readonly choices: readonly QuestionChoice[];
 }
 
 export interface ChatPage {
@@ -105,7 +107,11 @@ export function readChat(raw: unknown): ChatPage {
             if (!isRecord(entry)) {
                 throw new TypeError("A question isn't an object.");
             }
-            return { id: str(entry.id, 'question id'), text: str(entry.text, 'question') };
+            return {
+                id: str(entry.id, 'question id'),
+                text: str(entry.text, 'question'),
+                choices: readChoices(entry.choices),
+            };
         }),
         last: num(raw.last, 'last event'),
         more: raw.more === true,

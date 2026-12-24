@@ -40,7 +40,27 @@ describe('the chat', () => {
         const read = readChat(page());
         expect(read.items.map((item) => item.kind)).toEqual(['user', 'assistant', 'tool', 'turn-end', 'note']);
         expect(read.approvals[0]).toEqual({ id: 9, text: 'Bash {}', more: false, waited: 60, notices: 1 });
-        expect(read.questions).toEqual([{ id: 'q-1', text: 'Which one?' }]);
+        // A broker before factory-136 sends no choices: none.
+        expect(read.questions).toEqual([{ id: 'q-1', text: 'Which one?', choices: [] }]);
+        const offered = readChat(
+            page({
+                questions: [
+                    {
+                        id: 'q-1',
+                        text: 'Which one?',
+                        choices: [
+                            { label: 'A', text: 'Take A.' },
+                            { label: '', text: 'No label' },
+                            { label: 'B', text: 'Take B.' },
+                        ],
+                    },
+                ],
+            }),
+        );
+        expect(offered.questions[0]?.choices).toEqual([
+            { label: 'A', text: 'Take A.' },
+            { label: 'B', text: 'Take B.' },
+        ]);
         expect(() => readChat(page({ items: [{ id: 1, ts: 1, kind: 'poll' }] }))).toThrow(TypeError);
         expect(() => readChat(page({ last: 'x' }))).toThrow(TypeError);
     });

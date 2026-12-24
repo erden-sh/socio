@@ -1,12 +1,15 @@
 import { useState } from 'react';
 import { View } from 'react-native';
 
-import { answerQuestion, type BrokerConnection, type WaitingList } from '../net/factory/waiting';
+import { answerQuestion, type BrokerConnection, type QuestionChoice, type WaitingList } from '../net/factory/waiting';
 import { Banner, Text } from '../ui';
 
 import { FactoryButton, FactoryField } from './phone-ui';
 import { ENDED_NOT_ANSWERED } from './sessions-view';
 import { ago } from './waiting-view';
+
+/** A question's own-answer line when it offers choices (board I2). */
+export const CHOICE_PLACEHOLDER = 'Or write an answer…';
 
 /** "Asked 14 h ago", from the waiting list's item for this question, or null when it doesn't hold it. */
 export function askedLine(list: WaitingList | null, task: string, question: string): string | null {
@@ -22,6 +25,7 @@ export function QuestionPanel({
     task,
     id,
     text,
+    choices = [],
     asked,
     ended,
     done,
@@ -30,6 +34,8 @@ export function QuestionPanel({
     readonly task: string;
     readonly id: string;
     readonly text: string;
+    /** The answers the task offers, each a button that answers with its text (factory-136). */
+    readonly choices?: readonly QuestionChoice[];
     readonly asked: string | null;
     /** Its task has ended: shown, never answered. */
     readonly ended: boolean;
@@ -38,10 +44,10 @@ export function QuestionPanel({
     const [reply, setReply] = useState('');
     const [busy, setBusy] = useState(false);
     const [problem, setProblem] = useState<string | null>(null);
-    const send = async () => {
+    const send = async (answer: string) => {
         setBusy(true);
         setProblem(null);
-        const failure = await answerQuestion(connection, { task, question: id }, reply.trim()).then(
+        const failure = await answerQuestion(connection, { task, question: id }, answer).then(
             () => null,
             (error: unknown) => (error instanceof Error ? error.message : 'That did not go through.'),
         );
@@ -70,13 +76,31 @@ export function QuestionPanel({
                 </Text>
             ) : (
                 <>
-                    <FactoryField label="Your reply" value={reply} onChangeText={setReply} multiline editable={!busy} />
+                    {choices.map((choice, index) => (
+                        <FactoryButton
+                            key={choice.label}
+                            label={choice.label}
+                            variant="secondary"
+                            disabled={busy}
+                            accessibilityHint={`Answers: ${choice.text}`}
+                            onPress={() => void send(choice.text)}
+                            testID={`question-${id}-choice-${index}`}
+                        />
+                    ))}
+                    <FactoryField
+                        label="Your reply"
+                        placeholder={choices.length === 0 ? undefined : CHOICE_PLACEHOLDER}
+                        value={reply}
+                        onChangeText={setReply}
+                        multiline
+                        editable={!busy}
+                    />
                     {problem === null ? null : <Banner tone="error">{problem}</Banner>}
                     <FactoryButton
                         label="Send reply"
                         busy={busy}
                         disabled={reply.trim() === ''}
-                        onPress={() => void send()}
+                        onPress={() => void send(reply.trim())}
                     />
                 </>
             )}
