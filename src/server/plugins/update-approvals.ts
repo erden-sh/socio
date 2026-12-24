@@ -244,6 +244,39 @@ export function approvalDecision(
     return { install: true };
 }
 
+/** Who the audit names for an update the setting installs (socio-62): the setting, and who turned it on. */
+export const autoUpdateActor = (setBy: string) => `system:plugin-auto-update:${setBy}`;
+
+/**
+ * Whether the plugins tick installs `next` over `installed` because the
+ * plugin is set to install updates automatically (socio-62). Only an update
+ * that adds nothing, from an image pinned by digest, to a newer version;
+ * never one that deletes stored settings. Anything more waits for a tap
+ * (or a site-file approval, which is checked first).
+ */
+export function autoUpdateDecision(
+    installed: PluginManifest,
+    next: PluginManifest,
+    review: Pick<PluginUpdateReview, 'additions' | 'removedSettings' | 'addsOpenAnyHttps'>,
+): ApprovalDecision {
+    if (!next.service?.image || !PINNED_IMAGE.test(next.service.image)) {
+        return { install: false, reason: 'not_digest' };
+    }
+    if (!isNewerVersion(next.version, installed.version)) {
+        return { install: false, reason: 'not_newer' };
+    }
+    if (review.removedSettings.length) {
+        return { install: false, reason: 'removes_settings' };
+    }
+    if (review.addsOpenAnyHttps) {
+        return { install: false, reason: 'open_any_https' };
+    }
+    if (review.additions.length) {
+        return { install: false, reason: 'adds_access' };
+    }
+    return { install: true };
+}
+
 /** A short fingerprint of an approval, so a hold is told once per approval and revision. */
 export const approvalFingerprint = (approval: PluginUpdateApproval) =>
     createHash('sha256')
@@ -277,5 +310,9 @@ export function approvalHoldText(reason: ApprovalHoldReason, missing: readonly s
             return `it adds what the approval doesn’t list: ${missing.join(', ')}.`;
         case 'refused':
             return `installing it failed: ${error ?? 'the runtime refused it'}.`;
+        case 'not_digest':
+            return 'its image isn’t pinned by digest.';
+        case 'adds_access':
+            return 'it adds access, which only an admin may confirm.';
     }
 }

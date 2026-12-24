@@ -18,6 +18,13 @@ export const pluginInstalls = sqliteTable('plugin_installs', {
     updatedAt: ms().notNull(),
 });
 
+/** socio-62: a plugin set to install addition-free catalog updates on its own (a row is on). */
+export const pluginUpdatePolicies = sqliteTable('plugin_update_policies', {
+    pluginId: str().primaryKey(),
+    setBy: str().notNull(),
+    setAt: ms().notNull(),
+});
+
 export const pluginCodes = sqliteTable('plugin_codes', {
     hash: str().primaryKey(),
     pluginId: str().notNull(),

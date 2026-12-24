@@ -77,11 +77,22 @@ CREATE INDEX plugin_release_seen_plugin ON plugin_release_seen(pluginId);`,
 CREATE UNIQUE INDEX plugin_catalogs_url ON plugin_catalogs(url);`,
         },
         {
+            // socio-62: the plugins an admin set to install catalog updates
+            // that add nothing on their own, with who turned it on and when.
+            // A row is the setting on; uninstall deletes it. Expand only: a
+            // new table, which an older build ignores (its updates wait for
+            // an admin's tap).
+            version: 7,
+            name: 'plugin update policies',
+            phase: 'expand',
+            up: `CREATE TABLE plugin_update_policies(pluginId TEXT PRIMARY KEY, setBy TEXT NOT NULL, setAt INTEGER NOT NULL);`,
+        },
+        {
             // socio-157: what each plugin reports of its own jobs
             // (`socio.jobs.report`), at most 16 per plugin, and where the
             // admins' notice about its failing or stale jobs stands. Expand
             // only: new tables, which an older build ignores.
-            // Version 8: 7 is plugin_update_policies (socio-62), on its own branch.
+            // Version 8: 7 is plugin_update_policies (socio-62).
             version: 8,
             name: 'plugin job health',
             phase: 'expand',
