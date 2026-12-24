@@ -1,0 +1,265 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+    appendItems,
+    createTranscriptReader,
+    loadTranscriptPage,
+    MAX_ROUNDS,
+    prependItems,
+    readTranscript,
+    type TranscriptItem,
+} from '../../src/net/factory/transcript';
+import type { BrokerConnection } from '../../src/net/factory/waiting';
+
+// The transcript client (GET /api/session/transcript, BROKER.md "A session's transcript"): what it reads
+// from the broker's answer, the cursors it sends, and the reader's paging: `more`, `reset`, earlier pages.
+
+const NOW = Date.UTC(2026, 11, 24, 12, 0);
+
+const page = (over: Record<string, unknown> = {}) => ({
+    session: 's-1',
+    name: 'factory-app',
+    state: 'working',
+    since: NOW - 60_000,
+    items: [],
+    next: 'c-1',
+    prev: null,
+    more: false,
+    reset: false,
+    now: NOW,
+    ...over,
+});
+
+const say = (id: string, text: string, kind = 'assistant') => ({ id, ts: 1_800_000_000, kind, text, more: false });
+
+/** A connection answering `answers` in turn (a function answers by URL); records each URL. */
+function connection(answers: readonly (unknown | ((url: string) => unknown))[]) {
+    const urls: string[] = [];
+    const conn: BrokerConnection = {
+        origin: 'https://factory.example',
+        headers: () => ({}),
+        fetch: (url) => {
+            urls.push(url);
+            const answer = answers[urls.length - 1];
+            if (answer instanceof Error) {
+                return Promise.reject(answer);
+            }
+            const body = typeof answer === 'function' ? (answer as (u: string) => unknown)(url) : answer;
+            const status = typeof body === 'object' && body !== null && 'error' in body ? 400 : 200;
+            return Promise.resolve(new Response(JSON.stringify(body ?? page()), { status }));
+        },
+    };
+    return { conn, urls };
+}
+
+const texts = (items: readonly TranscriptItem[]) =>
+    items.map((item) => ('text' in item ? item.text : item.kind === 'tool' ? item.name : item.kind));
+
+describe("the broker's transcript", () => {
+    it('reads every kind, in milliseconds, with the tool ids and the cut flags', () => {
+        const read = readTranscript(
+            page({
+                items: [
+                    { id: 'a:0', ts: 1_800_000_000, kind: 'user', text: 'Hi', more: false },
+                    { id: 'a:1', ts: 0, kind: 'assistant', text: 'Hello', more: true },
+                    {
+                        id: 'b:0',
+                        ts: 5,
+                        kind: 'tool',
+                        name: 'Bash',
+                        input: '{"command":"ls"}',
+                        more: false,
+                        tool_use_id: 'tu1',
+                    },
+                    {
+                        id: 'c:0',
+                        ts: 6,
+                        kind: 'tool-result',
+                        tool_use_id: 'tu1',
+                        text: 'a\nb',
+                        more: true,
+                        error: true,
+                    },
+                    { id: 'd:0', ts: 7, kind: 'note', text: 'Moved to another account' },
+                    { id: 'e:0', ts: 8, kind: 'turn-end', ok: true },
+                ],
+                prev: 'p-1',
+            }),
+        );
+        expect(read.items).toEqual([
+            { id: 'a:0', at: 1_800_000_000_000, kind: 'user', text: 'Hi', more: false },
+            { id: 'a:1', at: null, kind: 'assistant', text: 'Hello', more: true },
+            {
+                id: 'b:0',
+                at: 5000,
+                kind: 'tool',
+                name: 'Bash',
+                input: '{"command":"ls"}',
+                more: false,
+                toolUseId: 'tu1',
+            },
+            { id: 'c:0', at: 6000, kind: 'tool-result', toolUseId: 'tu1', text: 'a\nb', more: true, error: true },
+            { id: 'd:0', at: 7000, kind: 'note', text: 'Moved to another account' },
+            { id: 'e:0', at: 8000, kind: 'turn-end', ok: true },
+        ]);
+        expect(read).toMatchObject({ session: 's-1', name: 'factory-app', state: 'working', next: 'c-1', prev: 'p-1' });
+        expect(read.unreadable).toBe(0);
+    });
+
+    it('leaves out and counts an item it cannot read, never the whole page; an unknown state reads as unknown', () => {
+        const read = readTranscript(
+            page({
+                state: 'dreaming',
+                items: [say('a:0', 'Hi'), { id: 'x', ts: 1, kind: 'thinking' }, { kind: 'user' }],
+            }),
+        );
+        expect(texts(read.items)).toEqual(['Hi']);
+        expect(read.unreadable).toBe(2);
+        expect(read.state).toBe('unknown');
+    });
+
+    it('refuses an answer that is not a transcript', () => {
+        expect(() => readTranscript({ items: 'no' })).toThrow();
+        expect(() => readTranscript(page({ now: 'later' }))).toThrow();
+        expect(() => readTranscript(page({ next: null }))).toThrow();
+    });
+
+    it('asks for the newest page, or after or before a cursor, with the session id encoded', async () => {
+        const { conn, urls } = connection([page(), page(), page()]);
+        await loadTranscriptPage(conn, 's 1');
+        await loadTranscriptPage(conn, 's-1', { after: 'c-1' });
+        await loadTranscriptPage(conn, 's-1', { before: 'p/1' });
+        expect(urls).toEqual([
+            'https://factory.example/api/session/transcript?id=s%201',
+            'https://factory.example/api/session/transcript?id=s-1&after=c-1',
+            'https://factory.example/api/session/transcript?id=s-1&before=p%2F1',
+        ]);
+    });
+
+    it('adds only items it has not shown, by id', () => {
+        const a = readTranscript(page({ items: [say('a', '1'), say('b', '2')] })).items;
+        const b = readTranscript(page({ items: [say('b', '2'), say('c', '3')] })).items;
+        expect(texts(appendItems(a, b))).toEqual(['1', '2', '3']);
+        expect(texts(prependItems(b, a))).toEqual(['1', '2', '3']);
+        expect(appendItems(a, a)).toBe(a);
+    });
+});
+
+describe('the transcript reader', () => {
+    it('reads the newest page, then only what came after its cursor, asking again at once on more', async () => {
+        const { conn, urls } = connection([
+            page({ items: [say('a', 'one')], next: 'c-1', prev: 'p-0' }),
+            page({ items: [say('b', 'two')], next: 'c-2', more: true }),
+            page({ items: [say('c', 'three')], next: 'c-3' }),
+        ]);
+        const reader = createTranscriptReader(conn, 's-1', () => 42);
+        await reader.refresh();
+        expect(texts(reader.get().items)).toEqual(['one']);
+        expect(reader.get()).toMatchObject({ earlier: true, readAt: 42, problem: null });
+        await reader.refresh();
+        expect(texts(reader.get().items)).toEqual(['one', 'two', 'three']);
+        expect(urls.map((url) => url.split('?')[1])).toEqual(['id=s-1', 'id=s-1&after=c-1', 'id=s-1&after=c-2']);
+    });
+
+    it('stops after MAX_ROUNDS pages in one refresh, and goes on from there the next time', async () => {
+        const many = Array.from({ length: MAX_ROUNDS + 2 }, (_, n) =>
+            page({ items: [say(`i${n}`, String(n))], next: `c-${n}`, more: true }),
+        );
+        const { conn, urls } = connection(many);
+        const reader = createTranscriptReader(conn, 's-1');
+        await reader.refresh();
+        expect(urls).toHaveLength(MAX_ROUNDS);
+        await reader.refresh();
+        expect(urls[MAX_ROUNDS]).toContain(`after=c-${MAX_ROUNDS - 1}`);
+    });
+
+    it('drops what it shows on reset and reads the newest page again', async () => {
+        const { conn, urls } = connection([
+            page({ items: [say('a', 'old')], next: 'c-1' }),
+            page({ items: [], reset: true, next: 'start' }),
+            page({ items: [say('z', 'new')], next: 'c-9' }),
+        ]);
+        const reader = createTranscriptReader(conn, 's-1');
+        await reader.refresh();
+        await reader.refresh();
+        expect(texts(reader.get().items)).toEqual(['new']);
+        expect(urls[2]).toBe('https://factory.example/api/session/transcript?id=s-1');
+    });
+
+    it('reads earlier pages in front, past an empty one, and keeps its own next cursor', async () => {
+        const { conn, urls } = connection([
+            page({ items: [say('c', 'three')], next: 'c-3', prev: 'p-3' }),
+            page({ items: [], next: 'x', prev: 'p-2' }),
+            page({ items: [say('a', 'one'), say('b', 'two')], next: 'before-next', prev: null }),
+            page({ items: [say('d', 'four')], next: 'c-4' }),
+        ]);
+        const reader = createTranscriptReader(conn, 's-1');
+        await reader.refresh();
+        await reader.loadEarlier();
+        expect(texts(reader.get().items)).toEqual(['one', 'two', 'three']);
+        expect(reader.get().earlier).toBe(false);
+        await reader.loadEarlier(); // nothing before the start
+        await reader.refresh();
+        expect(texts(reader.get().items)).toEqual(['one', 'two', 'three', 'four']);
+        expect(urls.map((url) => url.split('?')[1])).toEqual([
+            'id=s-1',
+            'id=s-1&before=p-3',
+            'id=s-1&before=p-2',
+            'id=s-1&after=c-3',
+        ]);
+    });
+
+    it('tells no answer from a refusal, and keeps what it shows with when it was read', async () => {
+        const { conn } = connection([
+            page({ items: [say('a', 'one')] }),
+            new TypeError('Network request failed'),
+            { error: 'no session s-1' },
+        ]);
+        let clock = 1;
+        const reader = createTranscriptReader(conn, 's-1', () => clock);
+        await reader.refresh();
+        clock = 2;
+        await reader.refresh();
+        expect(reader.get().problem).toEqual({ message: 'The factory could not be reached.', unreachable: true });
+        expect(texts(reader.get().items)).toEqual(['one']);
+        expect(reader.get().readAt).toBe(1);
+        await reader.refresh();
+        expect(reader.get().problem).toEqual({ message: 'no session s-1', unreachable: false });
+    });
+
+    it('reads one page at a time: a refresh asked while another waits joins it', async () => {
+        let inFlight = 0;
+        let most = 0;
+        const conn: BrokerConnection = {
+            origin: 'https://factory.example',
+            headers: () => ({}),
+            fetch: async () => {
+                inFlight += 1;
+                most = Math.max(most, inFlight);
+                await new Promise((resolve) => setTimeout(resolve, 5));
+                inFlight -= 1;
+                return new Response(JSON.stringify(page()));
+            },
+        };
+        const reader = createTranscriptReader(conn, 's-1');
+        const first = reader.refresh();
+        const second = reader.refresh();
+        const third = reader.refresh();
+        expect(third).toBe(second);
+        await Promise.all([first, second, third]);
+        expect(most).toBe(1);
+    });
+
+    it('tells its listeners each change, and stops when they leave', async () => {
+        const { conn } = connection([page({ items: [say('a', 'one')] }), page()]);
+        const reader = createTranscriptReader(conn, 's-1');
+        let heard = 0;
+        const stop = reader.subscribe(() => {
+            heard += 1;
+        });
+        await reader.refresh();
+        stop();
+        await reader.refresh();
+        expect(heard).toBe(1);
+    });
+});

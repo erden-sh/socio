@@ -11,6 +11,7 @@ import { readMachines } from '../../src/net/factory/machines';
 import { showsRawId } from '../../src/net/factory/names';
 import { readProjects } from '../../src/net/factory/projects';
 import { loadSessions, loadSessionText, readSessions } from '../../src/net/factory/sessions';
+import { createTranscriptReader, loadTranscriptPage, readTranscript } from '../../src/net/factory/transcript';
 import {
     acknowledgeResult,
     answerQuestion,
@@ -144,6 +145,28 @@ describe('the fixture broker', () => {
         const broker = createFixtureBroker(() => NOW);
         expect((await loadChat(broker, 't-ada-1')).items.map((item) => item.id)).toEqual([1, 2, 3]);
         expect((await loadChat(broker, 't-ada-1', 2)).items.map((item) => item.id)).toEqual([3]);
+    });
+});
+
+describe("the fixture sessions' transcripts", () => {
+    it('are a transcript for every session, each item one the app reads', () => {
+        const answers = fixtureAnswers(NOW);
+        for (const session of readSessions(answers.sessions).sessions) {
+            const page = readTranscript(answers.transcripts[session.id]);
+            expect(page.unreadable, session.id).toBe(0);
+            expect(page.items.length, session.id).toBeGreaterThan(0);
+            expect(page.name).toBe(session.name);
+        }
+    });
+
+    it('answer the newest page, nothing after it, and refuse a session they lack as the broker does', async () => {
+        const broker = createFixtureBroker(() => NOW);
+        const reader = createTranscriptReader(broker, 's-4');
+        await reader.refresh();
+        await reader.refresh();
+        expect(reader.get().items.at(-1)).toMatchObject({ kind: 'assistant', text: expect.stringContaining('40 s') });
+        expect(reader.get().items.filter((item) => item.kind === 'assistant')).toHaveLength(1);
+        await expect(loadTranscriptPage(broker, 's-9')).rejects.toMatchObject({ status: 400 });
     });
 });
 
