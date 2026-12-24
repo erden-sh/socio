@@ -173,6 +173,10 @@ describe("the fixture sessions' transcripts", () => {
             'Ran a command | pnpm gate · 4 s · 1 failed',
         ]);
         expect(rows('s-2')).toEqual(['Ran a command | gate --runner arm · running']);
+        const edits = transcriptRows(readTranscript(answers.transcripts['s-1']).items).flatMap((row) =>
+            row.kind === 'tools' && row.group.kind === 'edit' ? [row.group] : [],
+        );
+        expect(edits.map((group) => [group.added, group.removed])).toEqual([[7, 1]]);
     });
 
     it('answer the newest page, nothing after it, and refuse a session they lack as the broker does', async () => {

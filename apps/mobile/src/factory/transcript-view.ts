@@ -78,6 +78,8 @@ export interface ToolCall {
     readonly args: Readonly<Record<string, unknown>> | null;
     readonly inputCut: boolean;
     readonly result: ToolResult | null;
+    /** Its turn ended with no result for it (stopped, interrupted): it isn't running anymore. */
+    readonly ended: boolean;
     readonly at: number | null;
 }
 
@@ -90,13 +92,18 @@ export interface ToolGroup {
     readonly title: string;
     /** What they acted on: the first command, the files, the patterns; "" when nothing says. */
     readonly detail: string;
-    /** Lines added and removed, for edits; null for other kinds or when the inputs can't be read. */
+    /**
+     * Lines the edits that went through added and removed; null for other kinds, when none went through,
+     * or when an input can't say what changed (see `editCounts`).
+     */
     readonly added: number | null;
     readonly removed: number | null;
     /** Calls whose result is the tool's own failure. */
     readonly failed: number;
-    /** Calls with no result yet. */
+    /** Calls with no result yet, in a turn that hasn't ended. */
     readonly running: number;
+    /** Calls with no result in a turn that ended. */
+    readonly unfinished: number;
     /** From the first call to the last result, in milliseconds, or null when unknown or under a second. */
     readonly tookMs: number | null;
 }
@@ -156,6 +163,13 @@ export function transcriptRows(items: readonly TranscriptItem[]): readonly Trans
             results.set(item.toolUseId, { text: item.text, more: item.more, error: item.error, at: item.at });
         }
     }
+    // A call with no result before the last turn end isn't running: its turn ended without one.
+    let lastEnd = -1;
+    items.forEach((item, index) => {
+        if (item.kind === 'turn-end') {
+            lastEnd = index;
+        }
+    });
     const rows: TranscriptRow[] = [];
     let open: { key: string; kind: ToolKind; name: string; calls: ToolCall[] } | null = null;
     const close = () => {
@@ -164,9 +178,10 @@ export function transcriptRows(items: readonly TranscriptItem[]): readonly Trans
             open = null;
         }
     };
-    for (const item of items) {
+    for (const [index, item] of items.entries()) {
         switch (item.kind) {
             case 'tool': {
+                const result = item.toolUseId === null ? null : (results.get(item.toolUseId) ?? null);
                 const kind = KINDS[item.name] ?? 'other';
                 const call: ToolCall = {
                     id: item.id,
@@ -176,7 +191,8 @@ export function transcriptRows(items: readonly TranscriptItem[]): readonly Trans
                     input: item.input,
                     args: item.more ? null : argsOf(item.input),
                     inputCut: item.more,
-                    result: item.toolUseId === null ? null : (results.get(item.toolUseId) ?? null),
+                    result,
+                    ended: result === null && index < lastEnd,
                     at: item.at,
                 };
                 // Other tools run together only by name: "Used search 3 times", never three tools in one.
@@ -286,10 +302,11 @@ function groupOf(key: string, kind: ToolKind, calls: readonly ToolCall[]): ToolG
     let added: number | null = null;
     let removed: number | null = null;
     if (kind === 'edit') {
-        const counts = calls.map((call) => editDiff(call));
-        if (counts.every((diff) => diff !== null)) {
-            added = counts.reduce((sum, diff) => sum + count(diff, 'add'), 0);
-            removed = counts.reduce((sum, diff) => sum + count(diff, 'del'), 0);
+        // Only what went through: a failed edit changed nothing, and one still running hasn't yet.
+        const counts = calls.filter((call) => call.result !== null && !call.result.error).map(editCounts);
+        if (counts.length > 0 && counts.every((each) => each !== null)) {
+            added = counts.reduce((sum, each) => sum + (each?.added ?? 0), 0);
+            removed = counts.reduce((sum, each) => sum + (each?.removed ?? 0), 0);
         }
     }
     const first = calls[0]?.at ?? null;
@@ -305,7 +322,8 @@ function groupOf(key: string, kind: ToolKind, calls: readonly ToolCall[]): ToolG
         added,
         removed,
         failed: calls.filter((call) => call.result?.error === true).length,
-        running: calls.filter((call) => call.result === null).length,
+        running: calls.filter((call) => call.result === null && !call.ended).length,
+        unfinished: calls.filter((call) => call.ended).length,
         tookMs: first === null || last === null ? null : last - first,
     };
 }
@@ -317,6 +335,7 @@ export function groupLine(group: ToolGroup): string {
         tookWords(group.tookMs),
         group.failed > 0 ? `${group.failed} failed` : null,
         group.running > 0 ? (group.calls.length === 1 ? 'running' : `${group.running} running`) : null,
+        group.unfinished > 0 ? (group.calls.length === 1 ? 'unfinished' : `${group.unfinished} unfinished`) : null,
     ];
     return parts.filter((part): part is string => part !== null && part !== '').join(' · ');
 }
@@ -343,6 +362,50 @@ export interface DiffLine {
 
 const count = (diff: readonly DiffLine[], kind: DiffLine['kind']) => diff.filter((line) => line.kind === kind).length;
 const linesOf = (value: string) => (value === '' ? [] : value.replace(/\n$/, '').split('\n'));
+
+/**
+ * The lines an edit that went through added and removed, or null when its input can't say: a
+ * replace-all changes every match (how many, the transcript doesn't tell), a Write over a file that
+ * existed replaces lines it never names, and a notebook cell replaced or deleted had a source the input
+ * leaves out. A Write counts only when its result says it created the file.
+ */
+export function editCounts(call: Pick<ToolCall, 'name' | 'args' | 'result'>): {
+    readonly added: number;
+    readonly removed: number;
+} | null {
+    const args = call.args;
+    if (args === null) {
+        return null;
+    }
+    const replacesAll = (entry: unknown) =>
+        typeof entry === 'object' && entry !== null && (entry as Record<string, unknown>).replace_all === true;
+    switch (call.name) {
+        case 'Edit':
+            if (replacesAll(args)) {
+                return null;
+            }
+            break;
+        case 'MultiEdit':
+            if (!Array.isArray(args.edits) || args.edits.some(replacesAll)) {
+                return null;
+            }
+            break;
+        case 'Write':
+            if (!/^File created successfully/i.test(call.result?.text ?? '')) {
+                return null;
+            }
+            break;
+        case 'NotebookEdit':
+            if (args.edit_mode !== 'insert') {
+                return null;
+            }
+            break;
+        default:
+            return null;
+    }
+    const diff = editDiff(call);
+    return diff === null ? null : { added: count(diff, 'add'), removed: count(diff, 'del') };
+}
 
 /** Past this many line pairs a diff isn't worked out line by line: the old lines go, the new ones come. */
 const DIFF_CELLS = 250_000;
@@ -478,6 +541,7 @@ export interface ToolDetails {
 export const INPUT_CUT = 'The factory sent only the first 4,000 characters of this call.';
 export const OUTPUT_CUT = 'The factory sent only the first 16,000 characters of its output.';
 export const NO_OUTPUT_YET = 'No output yet.';
+export const NO_RESULT = 'The turn ended before this call sent a result.';
 export const NO_OUTPUT = 'No output.';
 export const DIFF_UNREADABLE = 'The change is shown as the call was sent: its diff could not be worked out.';
 
@@ -496,7 +560,7 @@ function sectionOf(call: ToolCall): DetailSection {
     const result = call.result;
     const output = result === null ? null : result.text.trim() === '' ? null : textBlock(result.text, result.error);
     if (result === null) {
-        notes.push(NO_OUTPUT_YET);
+        notes.push(call.ended ? NO_RESULT : NO_OUTPUT_YET);
     } else if (output === null) {
         notes.push(NO_OUTPUT);
     }
@@ -515,6 +579,7 @@ function sectionOf(call: ToolCall): DetailSection {
         }
         case 'edit': {
             const diff = editDiff(call);
+            const counts = result === null || result.error ? null : editCounts(call);
             if (diff === null) {
                 notes.unshift(DIFF_UNREADABLE);
             }
@@ -523,7 +588,8 @@ function sectionOf(call: ToolCall): DetailSection {
                 ...base,
                 heading: pathOf(call) ?? call.shownName,
                 path: pathOf(call) !== null,
-                badge: diff === null ? null : diffCounts(count(diff, 'add'), count(diff, 'del')),
+                // The diff shows what was sent; the counts only what went through and can be known.
+                badge: counts === null ? null : diffCounts(counts.added, counts.removed),
                 input: diff === null ? textBlock(pretty(call)) : null,
                 diff,
                 output: result?.error === true ? output : null,
@@ -536,7 +602,8 @@ function sectionOf(call: ToolCall): DetailSection {
                 heading: pathOf(call) ?? call.shownName,
                 path: pathOf(call) !== null,
                 badge: null,
-                input: null,
+                // An input the broker cut has no file to name: show what came.
+                input: call.args === null ? textBlock(pretty(call)) : null,
                 diff: null,
             };
         case 'search': {
@@ -547,7 +614,7 @@ function sectionOf(call: ToolCall): DetailSection {
                 ...base,
                 heading: heading === '' ? call.shownName : heading,
                 badge: null,
-                input: null,
+                input: call.args === null ? textBlock(pretty(call)) : null,
                 diff: null,
             };
         }
@@ -570,6 +637,7 @@ export function toolDetails(group: ToolGroup, now: number): ToolDetails {
         tookWords(group.tookMs),
         group.failed > 0 ? `${group.failed} failed` : null,
         group.running > 0 ? `${group.running} running` : null,
+        group.unfinished > 0 ? `${group.unfinished} unfinished` : null,
         at === null ? null : ago(at, now),
     ]
         .filter((part): part is string => part !== null)
@@ -612,12 +680,25 @@ export function shortPaths(paths: readonly string[]): ReadonlyMap<string, string
     );
 }
 
-/** What Share sends: each call's file or command, then its command line, diff or input as text. */
+export const SHARED_FAILED = 'Failed.';
+export const SHARED_OUTPUT = 'Output';
+
+/**
+ * What Share sends: per call, all the sheet says of it as text (its file or command, whether it
+ * failed, its command line, diff or input, its whole output, and what is cut or missing), so a shared
+ * failed edit doesn't read as a change that happened.
+ */
 export function detailsText(details: ToolDetails): string {
     return details.sections
         .map((section) => {
-            const body = section.diff !== null ? diffText(section.diff) : (section.input?.text ?? '');
-            return body === '' ? section.heading : `${section.heading}\n${body}`;
+            const parts = [
+                section.badge === null ? section.heading : `${section.heading} ${section.badge}`,
+                section.failed ? SHARED_FAILED : null,
+                section.diff !== null ? diffText(section.diff) : (section.input?.text ?? null),
+                section.output === null ? null : `${SHARED_OUTPUT}\n${section.output.text.replace(/\n+$/, '')}`,
+                ...section.notes,
+            ];
+            return parts.filter((part): part is string => part !== null && part !== '').join('\n');
         })
         .join('\n\n');
 }

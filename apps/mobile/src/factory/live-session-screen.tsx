@@ -4,6 +4,7 @@ import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp, NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, Platform, View } from 'react-native';
+import { KeyboardStickyView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { createFollowSession, isAtEnd } from '../chat/follow-session';
@@ -11,7 +12,7 @@ import { useBarInset } from '../navigation/bar-inset';
 import { useNativeBar } from '../navigation/native-bar';
 import { debounced } from '../net/factory/debounce';
 import { CHANGE_DELAY_MS, type ResourceState } from '../net/factory/resource';
-import { type FactorySession, replyToSession } from '../net/factory/sessions';
+import { type FactorySession, replyToSession, type SessionsList } from '../net/factory/sessions';
 import { type TranscriptReader, type TranscriptView, transcriptReaderFor } from '../net/factory/transcript';
 import type { BrokerConnection } from '../net/factory/waiting';
 import { Banner, keyboardScroll, Screen, Text, usePullToRefresh } from '../ui';
@@ -82,6 +83,22 @@ function useSessionSignals(connection: BrokerConnection, refresh: () => Promise<
     }, [connection, refresh]);
 }
 
+/**
+ * The session as the freshest answer has it: the transcript is read every few seconds while it works,
+ * the sessions list less often, so its name, state and since come from whichever the broker answered
+ * last (by the broker's own clock). Null when the sessions list doesn't have it.
+ */
+export function freshest(
+    session: FactorySession | null,
+    list: Pick<SessionsList, 'now'> | null,
+    head: TranscriptView['head'],
+): FactorySession | null {
+    if (session === null || head === null || list === null || head.now < list.now) {
+        return session;
+    }
+    return { ...session, name: head.name === '' ? session.name : head.name, state: head.state, since: head.since };
+}
+
 /** The transcript read as a resource state, for the failure banners (offline with the copy's time). */
 function transcriptState(view: TranscriptView): ResourceState<unknown> {
     return view.problem === null
@@ -99,13 +116,14 @@ function ConnectedSession({ connection, id }: { readonly connection: BrokerConne
     const navigation = useNavigation<NativeStackNavigationProp<FactoryStack>>();
     const { state, refresh } = useSessions(connection);
     const list = state.kind === 'loading' ? null : state.list;
-    const session = list?.sessions.find((candidate) => candidate.id === id) ?? null;
-    const row = session === null ? null : (sessionRows(null, [session], null)[0] ?? null);
+    const listed = list?.sessions.find((candidate) => candidate.id === id) ?? null;
     const reader = transcriptReaderFor(connection, id);
     const view = useSyncExternalStore(reader.subscribe, reader.get);
+    const session = freshest(listed, list, view.head);
+    const row = session === null ? null : (sessionRows(null, [session], null)[0] ?? null);
     const rows = transcriptRows(view.items);
     const since = session?.since ?? null;
-    const clipped = session?.text ?? null;
+    const clipped = listed?.text ?? null;
     const working = session?.state === 'working';
     useEffect(() => {
         void reader.refresh();
@@ -135,12 +153,8 @@ function ConnectedSession({ connection, id }: { readonly connection: BrokerConne
     const gone = list !== null && session === null;
     const header = (
         <View className="gap-3 pb-4">
-            {/* A session that ended answers the transcript with a refusal: "ended" says it. */}
-            <FailureBanners states={gone ? [state] : [state, transcriptState(view)]} />
-            {gone ? <Banner tone="info">{SESSION_GONE}</Banner> : null}
             {/* Board S2's task and goal chips: an interactive session has neither (/api/sessions sends
                 no task or goal for it), so none show. */}
-            {view.unreadable > 0 ? <Banner tone="warning">{UNREADABLE(view.unreadable)}</Banner> : null}
             <Earlier reader={reader} view={view} />
             {view.readAt !== null && rows.length === 0 && !view.earlier ? (
                 <Text tone="muted" className="text-center">
@@ -189,19 +203,38 @@ function ConnectedSession({ connection, id }: { readonly connection: BrokerConne
                 onMomentumScrollEnd={(event) => follow.momentumEnd(isAtEnd(event.nativeEvent))}
                 onScroll={(event) => follow.scroll(isAtEnd(event.nativeEvent))}
                 ListHeaderComponent={header}
-                ListFooterComponent={
-                    <View className="gap-4 pt-1">
+                refreshControl={refreshControl}
+                // It scrolls under iOS's bar, padded by hand: UIKit's inset would move the end the list keeps.
+                contentInsetAdjustmentBehavior="never"
+                contentContainerStyle={{ padding: 16, paddingTop: 16 + barInset }}
+            />
+            {/* Over the transcript, under the bar, as in Socio's chat: a failure or the session ending
+                shows wherever the person has scrolled, and moves nothing in the list. */}
+            <View
+                pointerEvents="box-none"
+                className="absolute right-0 left-0 gap-3 px-4"
+                style={{ top: barInset + 8 }}
+                testID="live-session-status"
+            >
+                {/* A session that ended answers the transcript with a refusal: "ended" says it. */}
+                <FailureBanners states={gone ? [state] : [state, transcriptState(view)]} />
+                {gone ? <Banner tone="info">{SESSION_GONE}</Banner> : null}
+                {view.unreadable > 0 ? <Banner tone="warning">{UNREADABLE(view.unreadable)}</Banner> : null}
+            </View>
+            {/* Under the list and riding the keyboard, as Socio's composer: a reply growing to several
+                lines pushes the list up, never its Send button out of view. */}
+            <KeyboardStickyView offset={{ closed: 0, opened: insets.bottom }}>
+                {working || session?.reply === true ? (
+                    <View className="gap-3 px-4 pt-2" style={{ paddingBottom: insets.bottom + 8 }}>
                         {working ? <Working since={since} /> : null}
                         {session?.reply === true ? (
                             <Reply connection={connection} session={session} done={replied} />
                         ) : null}
                     </View>
-                }
-                refreshControl={refreshControl}
-                // It scrolls under iOS's bar, padded by hand: UIKit's inset would move the end the list keeps.
-                contentInsetAdjustmentBehavior="never"
-                contentContainerStyle={{ padding: 16, paddingTop: 16 + barInset, paddingBottom: 16 + insets.bottom }}
-            />
+                ) : (
+                    <View style={{ height: insets.bottom }} />
+                )}
+            </KeyboardStickyView>
         </View>
     );
 }

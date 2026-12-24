@@ -10,6 +10,7 @@ import {
     INPUT_CUT,
     liveSubtitle,
     NO_OUTPUT_YET,
+    NO_RESULT,
     OUTPUT_CUT,
     shortPaths,
     SHOWN_LINES,
@@ -135,7 +136,7 @@ describe('the rows', () => {
             tool('Edit', { file_path: '/w/app.config.ts', old_string: 'a\nb\nc', new_string: 'a\nB\nc\nd' }, 'a'),
             result('a', 'updated'),
             tool('Write', { file_path: '/w/README.md', content: 'one\ntwo\n' }, 'b'),
-            result('b', 'created'),
+            result('b', 'File created successfully at: /w/README.md'),
         ]);
         expect(group).toMatchObject({
             title: 'Edited 2 files',
@@ -144,6 +145,89 @@ describe('the rows', () => {
             detail: 'app.config.ts, README.md',
         });
         expect(groupLabel(group!)).toBe('Edited 2 files, 4 lines added, 1 removed, app.config.ts, README.md');
+    });
+
+    it('counts only the edits that went through: not a failed one, nor one still running', () => {
+        const edit = (use: string) =>
+            tool('Edit', { file_path: `/w/${use}.ts`, old_string: 'a', new_string: 'b' }, use);
+        const [some] = groups([
+            edit('a'),
+            result('a', 'updated'),
+            edit('b'),
+            result('b', 'old_string not found', T, true),
+        ]);
+        expect(some).toMatchObject({ added: 1, removed: 1, failed: 1 });
+        const [none] = groups([edit('c'), result('c', 'old_string not found', T, true), edit('d')]);
+        expect(none).toMatchObject({ added: null, removed: null, failed: 1, running: 1 });
+    });
+
+    it("has no counts when an input can't say what changed", () => {
+        const counted = (name: string, input: unknown, said = 'updated') =>
+            groups([tool(name, input, 'a'), result('a', said)])[0];
+        expect(
+            counted('Edit', { file_path: '/w/a', old_string: 'a', new_string: 'b', replace_all: true }),
+        ).toMatchObject({
+            added: null,
+        });
+        expect(
+            counted('MultiEdit', {
+                file_path: '/w/a',
+                edits: [
+                    { old_string: 'a', new_string: 'b' },
+                    { old_string: 'c', new_string: 'd', replace_all: true },
+                ],
+            }),
+        ).toMatchObject({ added: null });
+        expect(
+            counted('MultiEdit', { file_path: '/w/a', edits: [{ old_string: 'a', new_string: 'b\nc' }] }),
+        ).toMatchObject({ added: 2, removed: 1 });
+        // A Write counts only when it created the file: over one that existed it replaced lines it never names.
+        expect(
+            counted('Write', { file_path: '/w/a', content: 'x\ny' }, 'The file /w/a has been updated.'),
+        ).toMatchObject({
+            added: null,
+        });
+        expect(
+            counted('Write', { file_path: '/w/a', content: 'x\ny' }, 'File created successfully at: /w/a'),
+        ).toMatchObject({
+            added: 2,
+            removed: 0,
+        });
+        // A notebook cell inserted is all new; one replaced or deleted had a source the input leaves out.
+        expect(counted('NotebookEdit', { notebook_path: '/w/n', new_source: 'x', edit_mode: 'insert' })).toMatchObject({
+            added: 1,
+            removed: 0,
+        });
+        expect(counted('NotebookEdit', { notebook_path: '/w/n', new_source: 'x', edit_mode: 'replace' })).toMatchObject(
+            {
+                added: null,
+            },
+        );
+        expect(counted('NotebookEdit', { notebook_path: '/w/n', new_source: '', edit_mode: 'delete' })).toMatchObject({
+            added: null,
+        });
+    });
+
+    it('says a call with no result is unfinished once its turn ended, and running before that', () => {
+        const end = (ok: boolean): TranscriptItem => ({ id: id(), at: T, kind: 'turn-end', ok });
+        for (const ok of [true, false]) {
+            const [stopped, going] = groups([
+                tool('Bash', { command: 'pnpm gate' }, 'a'),
+                end(ok),
+                tool('Bash', { command: 'ls' }, 'b'),
+            ]);
+            expect(stopped).toMatchObject({ running: 0, unfinished: 1 });
+            expect(groupLine(stopped!)).toBe('pnpm gate · unfinished');
+            expect(going).toMatchObject({ running: 1, unfinished: 0 });
+            expect(groupLine(going!)).toBe('ls · running');
+        }
+        const [two] = groups([
+            tool('Bash', { command: 'a' }, 'a'),
+            tool('Bash', { command: 'b' }, 'b'),
+            result('b', 'ok'),
+            end(false),
+        ]);
+        expect(groupLine(two!)).toBe('a · 1 unfinished');
     });
 
     it('has no counts for an edit whose input the broker cut', () => {
@@ -208,8 +292,33 @@ describe('the details sheet', () => {
         const [ok, failed] = toolDetails(group!, T).sections;
         expect(ok).toMatchObject({ heading: 'a.ts', path: true, badge: '+1 −1', output: null, input: null, notes: [] });
         expect(ok?.diff).toHaveLength(2);
-        expect(failed).toMatchObject({ failed: true });
+        // A failed edit keeps its diff (what was sent) but no counts: it changed nothing.
+        expect(failed).toMatchObject({ failed: true, badge: null });
+        expect(failed?.diff).toHaveLength(2);
         expect(failed?.output?.text).toBe('String to replace not found.');
+    });
+
+    it("shows a read's or a search's input as sent when the broker cut it", () => {
+        for (const name of ['Read', 'NotebookRead', 'Grep', 'Glob', 'LS']) {
+            const [group] = groups([tool(name, '{"path":"/w/a', 'a', T, true)]);
+            const [section] = toolDetails(group!, T).sections;
+            expect(section?.input?.text, name).toBe('{"path":"/w/a');
+            expect(section?.notes, name).toContain(INPUT_CUT);
+        }
+        const [read] = groups([tool('Read', { file_path: '/w/a.ts' }, 'a')]);
+        expect(toolDetails(read!, T).sections[0]?.input).toBe(null);
+        const [search] = groups([tool('Grep', { pattern: 'todo' }, 'a')]);
+        expect(toolDetails(search!, T).sections[0]).toMatchObject({ heading: 'todo', input: null });
+    });
+
+    it('says a call whose turn ended had no result, not that it has none yet', () => {
+        const [group] = groups([
+            tool('Bash', { command: 'pnpm gate' }, 'a'),
+            { id: 'e', at: T, kind: 'turn-end', ok: false },
+        ]);
+        const details = toolDetails(group!, T);
+        expect(details.sections[0]?.notes).toEqual([NO_RESULT]);
+        expect(details.subtitle).toMatch(/^1 unfinished · /);
     });
 
     it('says what is cut or missing: an input the broker cut shows as sent, and a call still running has no output yet', () => {
@@ -277,12 +386,43 @@ describe('paths in the sheet', () => {
 describe('what Share sends', () => {
     it('is each call: the command line, or the file and its diff', () => {
         const [command] = groups([tool('Bash', { command: 'pnpm gate', description: 'Run the gate' }, 'a')]);
-        expect(detailsText(toolDetails(command!, T))).toBe('Run the gate\n$ pnpm gate');
+        expect(detailsText(toolDetails(command!, T))).toBe(`Run the gate\n$ pnpm gate\n${NO_OUTPUT_YET}`);
         const [edit] = groups([
             tool('Edit', { file_path: '/w/a.ts', old_string: 'a', new_string: 'b' }, 'a'),
             tool('Edit', { file_path: '/w/b.ts', old_string: 'c', new_string: 'd' }, 'b'),
         ]);
-        expect(detailsText(toolDetails(edit!, T))).toBe('a.ts\n- a\n+ b\n\nb.ts\n- c\n+ d');
+        expect(detailsText(toolDetails(edit!, T))).toBe(
+            ['a.ts', '- a', '+ b', NO_OUTPUT_YET, '', 'b.ts', '- c', '+ d', NO_OUTPUT_YET].join('\n'),
+        );
+    });
+
+    it('keeps what failed, the whole output and what is cut', () => {
+        const [edit] = groups([
+            tool('Edit', { file_path: '/w/a.ts', old_string: 'a', new_string: 'b' }, 'a'),
+            result('a', 'The file /w/a.ts has been updated.'),
+            tool('Edit', { file_path: '/w/b.ts', old_string: 'c', new_string: 'd' }, 'b'),
+            result('b', 'String to replace not found.', T, true),
+        ]);
+        expect(detailsText(toolDetails(edit!, T))).toBe(
+            [
+                'a.ts +1 −1',
+                '- a',
+                '+ b',
+                '',
+                'b.ts',
+                'Failed.',
+                '- c',
+                '+ d',
+                'Output',
+                'String to replace not found.',
+            ].join('\n'),
+        );
+        const long = Array.from({ length: SHOWN_LINES + 5 }, (_, i) => `line ${i}`).join('\n');
+        const [command] = groups([tool('Bash', { command: 'pnpm gate' }, 'c'), result('c', long, T, true, true)]);
+        const shared = detailsText(toolDetails(command!, T));
+        expect(shared).toBe(['pnpm gate', 'Failed.', '$ pnpm gate', 'Output', long, OUTPUT_CUT].join('\n'));
+        const [read] = groups([tool('Read', { file_path: '/w/a.ts' }, 'd'), result('d', 'x = 1')]);
+        expect(detailsText(toolDetails(read!, T))).toBe('a.ts\nOutput\nx = 1');
     });
 });
 

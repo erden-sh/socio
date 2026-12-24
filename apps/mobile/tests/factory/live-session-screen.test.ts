@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createFixtureBroker, fixtureAnswers } from '../../src/factory/dev/fixture-broker';
 import { readSessions } from '../../src/net/factory/sessions';
+import type { BrokerConnection } from '../../src/net/factory/waiting';
 
 // An interactive session's screen (board S2) and its tool details (S5), drawn against the fixture
 // broker: the transcript's messages and tool rows, a tap opening the details with the row's key, the
@@ -11,7 +12,40 @@ import { readSessions } from '../../src/net/factory/sessions';
 // for by plain elements.
 
 const NOW = Date.UTC(2026, 11, 24, 9, 41);
-const broker = createFixtureBroker(() => NOW);
+const fixture = createFixtureBroker(() => NOW);
+/** The fixture broker, recording each request, answering some itself (`answer`), and sending signals. */
+const calls: { url: string; method: string; body: string }[] = [];
+const signals = new Set<(change: { type: string; task: string | null }) => void>();
+const answer: { fn: ((url: URL) => unknown) | null } = { fn: null };
+/** A new connection per test: the screens share one transcript reader per connection and session. */
+const makeBroker = (): BrokerConnection => ({
+    ...fixture,
+    fetch: (input, init) => {
+        calls.push({ url: input, method: init?.method ?? 'GET', body: String(init?.body ?? '') });
+        const own = answer.fn?.(new URL(input));
+        return own === undefined ? fixture.fetch(input, init) : Promise.resolve(Response.json(own));
+    },
+    changes: (listener) => {
+        signals.add(listener);
+        return () => signals.delete(listener);
+    },
+});
+const current = { broker: makeBroker() };
+/** A clean slate: a new connection, no requests or signal listeners, the fixture's own answers. */
+function fresh() {
+    current.broker = makeBroker();
+    calls.length = 0;
+    signals.clear();
+    answer.fn = null;
+    refreshSessions.mockClear();
+}
+/** A fixture session's transcript answer, to answer with changes. */
+const transcriptOf = (session: string) => fixtureAnswers(NOW).transcripts[session] as Record<string, unknown>;
+const transcriptReads = () =>
+    calls.filter((call) => call.url.includes('/api/session/transcript')).map((call) => call.url.split('?')[1]);
+const refreshSessions = vi.fn(() => Promise.resolve());
+const pull: { refresh: (() => Promise<void>) | null } = { refresh: null };
+const list: { props: Record<string, unknown> } = { props: {} };
 const sessions = readSessions(fixtureAnswers(NOW).sessions);
 const navigate = vi.fn();
 const goBack = vi.fn();
@@ -19,9 +53,9 @@ const share = vi.fn((_content: unknown) => Promise.resolve({ action: 'sharedActi
 const bar: { last: { title: string; edge?: string; titleView?: { element: () => ReactNode } } | null } = { last: null };
 const sessionState: { value: unknown } = { value: { kind: 'ready', list: sessions } };
 
-vi.mock('../../src/factory/connection', () => ({ useConnection: () => broker }));
+vi.mock('../../src/factory/connection', () => ({ useConnection: () => current.broker }));
 vi.mock('../../src/factory/use-sessions', () => ({
-    useSessions: () => ({ state: sessionState.value, refresh: () => Promise.resolve() }),
+    useSessions: () => ({ state: sessionState.value, refresh: refreshSessions }),
 }));
 vi.mock('@react-navigation/native', () => ({ useNavigation: () => ({ navigate, goBack }) }));
 vi.mock('../../src/navigation/native-bar', () => ({
@@ -32,6 +66,9 @@ vi.mock('../../src/navigation/native-bar', () => ({
 vi.mock('../../src/navigation/bar-inset', () => ({ useBarInset: () => 0 }));
 vi.mock('../../src/theme/native-colors', () => ({ useToneColor: () => '#00aa00' }));
 vi.mock('expo-clipboard', () => ({ setStringAsync: () => Promise.resolve(true) }));
+vi.mock('react-native-keyboard-controller', () => ({
+    KeyboardStickyView: ({ children }: { children: ReactNode }) => h('sticky', null, children),
+}));
 vi.mock('react-native-safe-area-context', () => ({
     useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
 }));
@@ -42,26 +79,21 @@ vi.mock('react-native', () => ({
     Share: { share: (content: unknown) => share(content) },
 }));
 vi.mock('@legendapp/list/keyboard', () => ({
-    KeyboardAwareLegendList: ({
-        data,
-        renderItem,
-        keyExtractor,
-        ListHeaderComponent,
-        ListFooterComponent,
-    }: {
+    // The list's own props are kept, so a test can scroll it, reach its start, and see what it follows.
+    KeyboardAwareLegendList: (props: {
         data: readonly unknown[];
         renderItem: (info: { item: unknown }) => ReactNode;
         keyExtractor: (item: unknown) => string;
         ListHeaderComponent: ReactNode;
-        ListFooterComponent: ReactNode;
-    }) =>
-        h(
+    }) => {
+        list.props = props;
+        return h(
             'list',
             null,
-            ListHeaderComponent,
-            ...data.map((item) => h('row', { key: keyExtractor(item) }, renderItem({ item }))),
-            ListFooterComponent,
-        ),
+            props.ListHeaderComponent,
+            ...props.data.map((item) => h('row', { key: props.keyExtractor(item) }, props.renderItem({ item }))),
+        );
+    },
 }));
 vi.mock('../../src/ui', () => ({
     AppSymbol: ({ name }: { name: string }) => h('icon', { name }),
@@ -69,7 +101,10 @@ vi.mock('../../src/ui', () => ({
     Text: ({ children }: { children: ReactNode }) => h('text', null, children),
     Screen: ({ children }: { children: ReactNode }) => h('screen', null, children),
     keyboardScroll: () => ({}),
-    usePullToRefresh: () => undefined,
+    usePullToRefresh: (refresh: () => Promise<void>) => {
+        pull.refresh = refresh;
+        return undefined;
+    },
 }));
 vi.mock('../../src/factory/phone-ui', () => ({
     TapRow: ({
@@ -85,8 +120,14 @@ vi.mock('../../src/factory/phone-ui', () => ({
     }) => h('tap-row', { label, onPress, testID }, children),
     FactoryButton: ({ label, onPress, testID }: { label: string; onPress: () => void; testID?: string }) =>
         h('button', { label, onPress, testID }),
-    FactoryComposer: ({ label, placeholder, sendLabel }: { label: string; placeholder: string; sendLabel: string }) =>
-        h('composer', { label, placeholder, sendLabel }),
+    FactoryComposer: (props: {
+        label: string;
+        placeholder: string;
+        sendLabel: string;
+        value: string;
+        onChangeText: (text: string) => void;
+        onSend: () => void;
+    }) => h('composer', props),
     TapTitle: ({ children, label, onPress }: { children: ReactNode; label: string; onPress: (() => void) | null }) =>
         h('title', { label, onPress }, children),
     WorkingLine: ({ text }: { text: string }) => h('working', { text }),
@@ -97,8 +138,9 @@ vi.mock('../../src/factory/sheet-parts', () => ({
     SheetHead: ({ title, subtitle }: { title: string; subtitle: string }) => h('head', { title, subtitle }),
 }));
 
-const { LiveSessionScreen } = await import('../../src/factory/live-session-screen');
+const { LiveSessionScreen, freshest } = await import('../../src/factory/live-session-screen');
 const { ToolDetailsSheet } = await import('../../src/factory/tool-details-sheet');
+const { CHANGE_DELAY_MS } = await import('../../src/net/factory/resource');
 
 async function render(element: ReturnType<typeof h>): Promise<ReactTestRenderer> {
     let tree!: ReactTestRenderer;
@@ -126,6 +168,7 @@ const toolRows = (tree: ReactTestRenderer) => tree.root.findAll((node) => (node.
 describe("an interactive session's screen", () => {
     beforeEach(() => {
         navigate.mockClear();
+        fresh();
         sessionState.value = { kind: 'ready', list: sessions };
     });
 
@@ -141,7 +184,15 @@ describe("an interactive session's screen", () => {
             'Ran a command, pnpm gate · 4 s · 1 failed',
         ]);
         const composer = tree.root.find((node) => (node.type as unknown) === 'composer');
-        expect(composer.props).toEqual({ label: 'Reply', placeholder: 'Reply or steer…', sendLabel: 'Send reply' });
+        expect(composer.props).toMatchObject({
+            label: 'Reply',
+            placeholder: 'Reply or steer…',
+            sendLabel: 'Send reply',
+        });
+        // The reply rides the keyboard under the list, not in it: growing, it can't push Send out of view.
+        expect(
+            tree.root.find((node) => (node.type as unknown) === 'sticky').findAll((node) => node === composer),
+        ).toHaveLength(1);
         // It needs you, so it isn't working: no working line.
         expect(tree.root.findAll((node) => (node.type as unknown) === 'working')).toHaveLength(0);
     });
@@ -156,11 +207,14 @@ describe("an interactive session's screen", () => {
         });
     });
 
-    it('says a session that ended has ended, and keeps no reply box', async () => {
+    it('says a session that ended has ended, over the transcript and not in it, and keeps no reply box', async () => {
         sessionState.value = { kind: 'ready', list: { ...sessions, sessions: [] } };
         const tree = await render(h(LiveSessionScreen, { route: { params: { id: 's-1' } } } as never));
-        const banners = tree.root.findAll((node) => (node.type as unknown) === 'banner');
+        const status = tree.root.find((node) => node.props.testID === 'live-session-status');
+        const banners = status.findAll((node) => (node.type as unknown) === 'banner');
         expect(banners.map((node) => node.props.children)).toEqual(['This session has ended.']);
+        const inList = tree.root.find((node) => (node.type as unknown) === 'list');
+        expect(inList.findAll((node) => (node.type as unknown) === 'banner')).toHaveLength(0);
         expect(tree.root.findAll((node) => (node.type as unknown) === 'composer')).toHaveLength(0);
     });
 });
@@ -208,7 +262,7 @@ describe('a run of tool calls, in its sheet', () => {
         act(() => (button(edits, 'tool-details-share').props.onPress as () => void)());
         expect(share).toHaveBeenCalledWith({
             message: expect.stringContaining(
-                'app.config.ts\n    slug: "example",\n-   icon: "./assets/placeholder.png",',
+                'app.config.ts +3 −1\n    slug: "example",\n-   icon: "./assets/placeholder.png",',
             ),
         });
         expect(words(edits)).toContain('+   icon: "./assets/icon.png",');
@@ -229,5 +283,173 @@ describe('a run of tool calls, in its sheet', () => {
             h(ToolDetailsSheet, { route: { params: { session: 's-1', group: 'gone' } } } as never),
         );
         expect(words(sheet)).toContain('no longer');
+    });
+});
+
+describe('what the screen does when the person acts, or the broker signals', () => {
+    beforeEach(() => {
+        fresh();
+        sessionState.value = { kind: 'ready', list: sessions };
+    });
+
+    it('reads the sessions and what came since on pull to refresh', async () => {
+        await render(h(LiveSessionScreen, { route: { params: { id: 's-1' } } } as never));
+        const before = transcriptReads().length;
+        await act(async () => {
+            await pull.refresh?.();
+        });
+        expect(refreshSessions).toHaveBeenCalledTimes(1);
+        expect(transcriptReads().length).toBe(before + 1);
+        expect(transcriptReads().at(-1)).toMatch(/^id=s-1&after=/);
+    });
+
+    it('sends a reply, says it was handed over, and reads the session again', async () => {
+        const tree = await render(h(LiveSessionScreen, { route: { params: { id: 's-1' } } } as never));
+        const composer = () => tree.root.find((node) => (node.type as unknown) === 'composer');
+        act(() => (composer().props.onChangeText as (text: string) => void)('  Merge it.  '));
+        expect(composer().props.value).toBe('  Merge it.  ');
+        const reads = transcriptReads().length;
+        await act(async () => {
+            (composer().props.onSend as () => void)();
+            await new Promise((resolve) => setTimeout(resolve, 10));
+        });
+        const sent = calls.filter((call) => call.method === 'POST');
+        expect(sent.map((call) => new URL(call.url).pathname)).toEqual(['/api/session-send']);
+        expect(sent[0]?.body).toContain('Merge it.');
+        expect(composer().props.value).toBe('');
+        const banners = tree.root.findAll((node) => (node.type as unknown) === 'banner');
+        expect(banners.map((node) => node.props.children)).toContain(
+            'Handed over. The session reads it when it next looks.',
+        );
+        expect(refreshSessions).toHaveBeenCalled();
+        expect(transcriptReads().length).toBeGreaterThan(reads);
+    });
+
+    it('reads earlier messages when the list nears its start', async () => {
+        answer.fn = (url) =>
+            url.pathname !== '/api/session/transcript'
+                ? undefined
+                : url.searchParams.has('before')
+                  ? {
+                        ...transcriptOf('s-1'),
+                        items: [{ id: 'old', ts: 1, kind: 'user', text: 'An old ask', more: false }],
+                        prev: null,
+                        more: false,
+                        reset: false,
+                    }
+                  : url.searchParams.has('after')
+                    ? { ...transcriptOf('s-1'), items: [], prev: null }
+                    : { ...transcriptOf('s-1'), prev: 'p-1' };
+        const tree = await render(h(LiveSessionScreen, { route: { params: { id: 's-1' } } } as never));
+        await act(async () => {
+            (list.props.onStartReached as () => void)();
+            await new Promise((resolve) => setTimeout(resolve, 10));
+        });
+        expect(transcriptReads()).toContain('id=s-1&before=p-1');
+        expect(words(tree)).toContain('An old ask');
+    });
+
+    it('stops following the end once the person scrolls away, and follows again at the end', async () => {
+        await render(h(LiveSessionScreen, { route: { params: { id: 's-1' } } } as never));
+        expect(list.props.maintainScrollAtEnd).not.toBe(false);
+        const at = (end: boolean) => ({
+            nativeEvent: {
+                contentOffset: { y: end ? 1000 : 0 },
+                contentSize: { height: 1600 },
+                layoutMeasurement: { height: 600 },
+            },
+        });
+        act(() => {
+            (list.props.onScrollBeginDrag as () => void)();
+            (list.props.onScroll as (event: unknown) => void)(at(false));
+            (list.props.onScrollEndDrag as (event: unknown) => void)(at(false));
+        });
+        expect(list.props.maintainScrollAtEnd).toBe(false);
+        expect(list.props.maintainVisibleContentPosition).toBe(true);
+        act(() => {
+            (list.props.onScrollBeginDrag as () => void)();
+            (list.props.onScroll as (event: unknown) => void)(at(true));
+            (list.props.onScrollEndDrag as (event: unknown) => void)(at(true));
+            // Back at the end, the scroll session closes as its momentum ends, and following comes back.
+            (list.props.onMomentumScrollBegin as () => void)();
+            (list.props.onMomentumScrollEnd as (event: unknown) => void)(at(true));
+        });
+        expect(list.props.maintainScrollAtEnd).not.toBe(false);
+    });
+
+    it("reads again shortly after a sessions' signal, once for a burst, and not for a task's", async () => {
+        await render(h(LiveSessionScreen, { route: { params: { id: 's-1' } } } as never));
+        const reads = transcriptReads().length;
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        try {
+            act(() => {
+                for (const listener of signals) {
+                    listener({ type: 'sessions-changed', task: null });
+                    listener({ type: 'session-reply', task: null });
+                    listener({ type: 'task', task: 't-1' });
+                }
+            });
+            act(() => {
+                vi.advanceTimersByTime(CHANGE_DELAY_MS);
+            });
+        } finally {
+            vi.useRealTimers();
+        }
+        await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 10));
+        });
+        expect(transcriptReads().length).toBe(reads + 1);
+    });
+
+    it('counts the time it has worked as it goes', async () => {
+        vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+        try {
+            const working = sessions.sessions.find((session) => session.id === 's-2');
+            vi.setSystemTime((working?.since ?? NOW) + 12_000);
+            const tree = await render(h(LiveSessionScreen, { route: { params: { id: 's-2' } } } as never));
+            const line = () => tree.root.find((node) => (node.type as unknown) === 'working').props.text as string;
+            expect(line()).toBe('Working · 12 s');
+            act(() => {
+                vi.advanceTimersByTime(3000);
+            });
+            expect(line()).toBe('Working · 15 s');
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("takes the state from the transcript when it is the broker's newer answer", async () => {
+        // The sessions list (read a while ago) says it works; the transcript just read says it waits on you.
+        const old = { ...sessions, now: NOW - 30_000 };
+        sessionState.value = { kind: 'ready', list: old };
+        answer.fn = (url) =>
+            url.pathname === '/api/session/transcript'
+                ? { ...transcriptOf('s-2'), state: 'needs-you', since: NOW - 1000, now: NOW }
+                : undefined;
+        const tree = await render(h(LiveSessionScreen, { route: { params: { id: 's-2' } } } as never));
+        expect(tree.root.findAll((node) => (node.type as unknown) === 'working')).toHaveLength(0);
+        const title = await render(h(() => bar.last?.titleView?.element() ?? null));
+        expect(title.root.find((node) => (node.type as unknown) === 'title').props.label).toMatch(/Waiting on you/);
+    });
+});
+
+describe('the freshest session', () => {
+    const session = sessions.sessions.find((each) => each.id === 's-2')!;
+    const head = { name: 'renamed', state: 'idle' as const, since: NOW - 5, now: NOW };
+
+    it("takes the transcript's name, state and since when the broker answered it last", () => {
+        expect(freshest(session, { now: NOW - 1 }, head)).toMatchObject({
+            name: 'renamed',
+            state: 'idle',
+            since: NOW - 5,
+        });
+        expect(freshest(session, { now: NOW }, head)).toMatchObject({ state: 'idle' });
+    });
+
+    it("keeps the sessions list's when it is newer, or when there is no transcript yet, or no session", () => {
+        expect(freshest(session, { now: NOW + 1 }, head)).toBe(session);
+        expect(freshest(session, { now: NOW }, null)).toBe(session);
+        expect(freshest(null, { now: NOW }, head)).toBe(null);
+        expect(freshest(session, { now: NOW - 1 }, { ...head, name: '' })).toMatchObject({ name: session.name });
     });
 });
