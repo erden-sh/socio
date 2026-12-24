@@ -1,15 +1,16 @@
-import { type ReactNode, useEffect } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import { View } from 'react-native';
 
 import MASCOT from '../../assets/icon-512.png';
 import { useSay } from '../i18n/use-t';
 import { APP_LOCK_OS, appLock, useAppLockState } from '../platform/app-lock';
 import { APP_LOCK_COPY, type AppLockState, type AppLockWorkspace, unmetCopy } from '../shell/app-lock';
-import { removeRowLabel } from '../shell/workspaces';
+import { type RemoveWorkspaceQuestion, removeRowLabel } from '../shell/workspaces';
 import { Button, Screen, SquircleImage, Text } from '../ui';
+import { announce } from '../ui/announce';
 
 import { CoverLayer } from './cover-layer';
-import { askThenRemoveWorkspace } from './remove-workspace';
+import { removeWorkspace, removeWorkspaceAsk } from './remove-workspace';
 
 // The app lock's cover (src/shell/app-lock.ts), over everything in src/app.tsx:
 // the workspace, Add workspace, signing out and the notices. Not the session's
@@ -23,7 +24,10 @@ import { askThenRemoveWorkspace } from './remove-workspace';
 //   again, and a cancel or a failure says so and stays;
 // - unmet: a workspace requires the lock and the phone has nothing to unlock
 //   with: what to do (set a passcode, then Check again), and each requiring
-//   workspace's Remove from this device, which asks first.
+//   workspace's Remove from this device, which asks first, within the cover
+//   (RemoveAsk): the cover hides the system's dialogs while it is closed
+//   (platform/cover-dialogs.ts, socio-179), so nothing it shows is an Alert,
+//   a Modal or a date picker.
 
 /**
  * The lock's cover over `children`, only while `launched`: a launch that failed shows nothing of a
@@ -109,17 +113,78 @@ export function AppLockUnmet({ workspaces }: { workspaces: readonly AppLockWorks
                 testID="app-lock-check-again"
             />
             {workspaces.map((workspace) => (
-                <Button
-                    key={workspace.id}
-                    variant="destructive"
-                    icon="log-out"
-                    label={say(removeRowLabel(workspace.name))}
-                    onPress={() =>
-                        void askThenRemoveWorkspace(workspace.id, workspace.name, say).then(() => appLock.refresh())
-                    }
-                    testID={`app-lock-remove-${workspace.id}`}
-                />
+                <RemoveRow key={workspace.id} workspace={workspace} />
             ))}
         </Screen>
+    );
+}
+
+/**
+ * A requiring workspace's Remove from this device: the button, then, in its place, the question
+ * Settings and the drawer ask in an alert (its title, what goes, Cancel and the destructive Remove),
+ * said to the screen reader as it shows. Remove signs out of the workspace and reads the lock again.
+ */
+function RemoveRow({ workspace }: { workspace: AppLockWorkspace }) {
+    const say = useSay();
+    const [question, setQuestion] = useState<RemoveWorkspaceQuestion | null>(null);
+    const [busy, setBusy] = useState(false);
+    const id = `app-lock-remove-${workspace.id}`;
+    const ask = () => {
+        setBusy(true);
+        removeWorkspaceAsk(workspace.id, workspace.name)
+            .then(
+                (asked) => {
+                    setQuestion(asked);
+                    announce(`${say(asked.title)} ${say(asked.message)}`, { cover: true });
+                },
+                (error: unknown) => console.warn('[app-lock] the removal question was not read', error),
+            )
+            .finally(() => setBusy(false));
+    };
+    const remove = () => {
+        setBusy(true);
+        removeWorkspace(workspace.id)
+            .then(
+                () => appLock.refresh(),
+                (error: unknown) => console.warn('[app-lock] not removed', error),
+            )
+            .finally(() => {
+                setBusy(false);
+                setQuestion(null);
+            });
+    };
+    if (question === null) {
+        return (
+            <Button
+                variant="destructive"
+                icon="log-out"
+                label={say(removeRowLabel(workspace.name))}
+                busy={busy}
+                onPress={ask}
+                testID={id}
+            />
+        );
+    }
+    return (
+        <View className="gap-3" testID={`${id}-ask`}>
+            <Text accessibilityRole="header" variant="headline">
+                {say(question.title)}
+            </Text>
+            <Text>{say(question.message)}</Text>
+            <Button
+                variant="secondary"
+                label={say(question.cancel)}
+                disabled={busy}
+                onPress={() => setQuestion(null)}
+                testID={`${id}-cancel`}
+            />
+            <Button
+                variant="destructive"
+                label={say(question.confirm)}
+                busy={busy}
+                onPress={remove}
+                testID={`${id}-confirm`}
+            />
+        </View>
     );
 }

@@ -12,7 +12,7 @@ import { NO_APP_LOCK } from '../../src/shell/app-lock';
 // on). React Native's views and the app's primitives are host elements with
 // their props as given; the platform's app lock is a fake.
 
-const native = vi.hoisted(() => ({ os: 'ios' as 'ios' | 'android' }));
+const native = vi.hoisted(() => ({ os: 'ios' as 'ios' | 'android', alert: vi.fn() }));
 
 vi.mock('react-native', () => {
     const host =
@@ -30,6 +30,8 @@ vi.mock('react-native', () => {
         },
         StyleSheet: { create: <T>(styles: T) => styles, absoluteFill: { position: 'absolute' } },
         Keyboard: { dismiss: () => {} },
+        // The cover never opens a system alert (socio-179): the unmet screen's Remove asks within it.
+        Alert: { alert: native.alert },
         BackHandler: { addEventListener: () => ({ remove: () => {} }) },
     };
 });
@@ -59,10 +61,19 @@ vi.mock('../../src/screens/shell-parts', () => ({
     Section: (props: { title: string; footer?: string; testID?: string; children: ReactNode }) => h('Section', props),
 }));
 
+// The real Remove from this device (screens/remove-workspace.ts) over a fake sign-out.
 const removed: string[] = [];
-vi.mock('../../src/screens/remove-workspace', () => ({
-    askThenRemoveWorkspace: async (id: string) => {
+const announced: Array<[string, unknown]> = [];
+vi.mock('../../src/platform/sign-out', () => ({
+    unsentItems: async () => 2,
+    signOut: async (id: string) => {
         removed.push(id);
+    },
+}));
+vi.mock('../../src/ui/announce', () => ({
+    announce: (text: string, options?: unknown) => {
+        announced.push([text, options]);
+        return true;
     },
 }));
 
@@ -128,6 +139,8 @@ describe('the app lock’s cover', () => {
         fake.unlocks.length = 0;
         fake.refreshes = 0;
         removed.length = 0;
+        announced.length = 0;
+        native.alert.mockClear();
     });
 
     afterEach(async () => {
@@ -218,9 +231,34 @@ describe('the app lock’s cover', () => {
         expect(fake.refreshes).toBe(1);
         const remove = byId(renderer!, 'app-lock-remove-w1');
         expect(remove.props.label).toBe('Remove from this device, Acme');
+
+        // Remove asks within the cover, in the alert's words, and says the question.
         await act(async () => remove.props.onPress());
+        expect(has(renderer!, 'app-lock-remove-w1')).toBe(false);
+        expect(has(renderer!, 'app-lock-remove-w1-ask')).toBe(true);
+        expect(texts(renderer!)).toContain('Remove Acme?');
+        expect(texts(renderer!).some((text) => text.endsWith('2 unsent items will be deleted too.'))).toBe(true);
+        expect(announced).toHaveLength(1);
+        expect(announced[0]![0]).toMatch(/^Remove Acme\? You’ll be signed out of Acme/);
+        expect(announced[0]![1]).toEqual({ cover: true });
+        expect(byId(renderer!, 'app-lock-remove-w1-cancel').props.label).toBe('Cancel');
+
+        // Cancel goes back to the button and removes nothing.
+        await act(async () => byId(renderer!, 'app-lock-remove-w1-cancel').props.onPress());
+        expect(has(renderer!, 'app-lock-remove-w1-ask')).toBe(false);
+        expect(has(renderer!, 'app-lock-remove-w1')).toBe(true);
+        expect(removed).toEqual([]);
+        expect(fake.refreshes).toBe(1);
+
+        // Remove, then the destructive Remove: signed out, and the lock read again.
+        await act(async () => byId(renderer!, 'app-lock-remove-w1').props.onPress());
+        const confirm = byId(renderer!, 'app-lock-remove-w1-confirm');
+        expect(confirm.props.variant).toBe('destructive');
+        await act(async () => confirm.props.onPress());
         expect(removed).toEqual(['w1']);
         expect(fake.refreshes).toBe(2);
+        expect(has(renderer!, 'app-lock-remove-w1')).toBe(true);
+        expect(native.alert).not.toHaveBeenCalled();
     });
 });
 

@@ -14,6 +14,10 @@ android {
     versionCode 1
     versionName '0.1.0'
   }
+  // Robolectric (DialogsTest) reads the manifest and resources.
+  testOptions {
+    unitTests.includeAndroidResources = true
+  }
 }
 
 // Chrome's Auth Tab (androidx.browser 1.9) for the system sign-in sheet (AuthTab.kt), and
@@ -24,8 +28,23 @@ android {
 //
 // AppCompat for the per-app language below Android 13 (AppLocales.kt): compile only, as React
 // Native's own activity is an AppCompatActivity and brings it (1.7.0) to every build.
+//
+// Fragment for the dialogs over the app lock's cover (Dialogs.kt): compile only, at the version
+// the app resolves (`./gradlew :app:dependencies`: Fragment 1.8.9, lifecycle's ViewModel 2.9.3,
+// SavedState 1.3.1, Expo 58 with React Native 0.88); React Native's Alert and the date picker are
+// DialogFragments of it. ViewModel and SavedState hold a Fragment's supertypes
+// (ViewModelStoreOwner, SavedStateRegistryOwner).
 dependencies {
   implementation("androidx.browser:browser:1.9.0") { transitive = false }
   compileOnly("androidx.appcompat:appcompat:1.7.0") { transitive = false }
   compileOnly("androidx.activity:activity:1.10.1") { transitive = false }
+  compileOnly("androidx.fragment:fragment:1.8.9") { transitive = false }
+  compileOnly("androidx.lifecycle:lifecycle-viewmodel-android:2.9.3") { transitive = false }
+  compileOnly("androidx.savedstate:savedstate-android:1.3.1") { transitive = false }
+
+  // JVM unit tests only (`:socio-device:testDebugUnitTest`, ../README.md): Robolectric 4.16.1, as
+  // socio-push's, runs SDK 34 at most on JDK 17; Fragment with its own dependencies at run time.
+  testImplementation 'junit:junit:4.13.2'
+  testImplementation 'org.robolectric:robolectric:4.16.1'
+  testImplementation 'androidx.fragment:fragment:1.8.9'
 }

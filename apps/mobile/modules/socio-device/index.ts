@@ -18,6 +18,7 @@ export {
     reportFullyDrawn,
     saveFile,
     setAppLocales,
+    setDialogsCovered,
     setFileProtection,
     toFilePath,
     wasPrewarmed,

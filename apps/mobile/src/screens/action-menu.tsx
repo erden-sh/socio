@@ -13,7 +13,6 @@ import {
     type AccessibilityProps,
     ActionSheetIOS,
     Alert,
-    Modal,
     Platform,
     Pressable,
     type StyleProp,
@@ -43,6 +42,8 @@ import {
 import { useColors, useScheme } from '../theme/scheme';
 import { Button, GlassSurface, Text, textMetrics } from '../ui';
 import { announce } from '../ui/announce';
+
+import { CoverAwareModal } from './cover-aware-modal';
 
 // The menus (CB-421, the owner's 2026-11-18 rule: each platform's own
 // components). Every ⋯ and every long-press is `ActionMenu`, the system's
@@ -357,7 +358,7 @@ function MaterialPrompt(props: TextPromptProps) {
             .finally(() => setSaving(false));
     };
     return (
-        <Modal transparent visible animationType="fade" onRequestClose={props.onCancel} statusBarTranslucent>
+        <CoverAwareModal transparent visible animationType="fade" onRequestClose={props.onCancel} statusBarTranslucent>
             <View className="flex-1 items-center justify-center bg-black/40 p-12">
                 <View
                     testID={props.testID}
@@ -410,7 +411,7 @@ function MaterialPrompt(props: TextPromptProps) {
                     </View>
                 </View>
             </View>
-        </Modal>
+        </CoverAwareModal>
     );
 }
 

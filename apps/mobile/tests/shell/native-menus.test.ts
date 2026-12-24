@@ -113,7 +113,7 @@ describe('every menu is the system’s', () => {
         expect(menu).toContain('shouldOpenOnLongPress={longPress}');
         expect(menu).not.toContain('function SheetMenu');
         // Only the text prompt is drawn over the screen now.
-        expect(menu.match(/<Modal\b/g)).toHaveLength(1);
+        expect(menu.match(/<CoverAwareModal\b/g)).toHaveLength(1);
     });
 
     it('opens on each ⋯ and filter button, and on each row and message a long-press', () => {

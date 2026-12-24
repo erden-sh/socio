@@ -79,6 +79,13 @@ describe('screen reader announcements', () => {
         expect(announce('Saved')).toBe(true);
         expect(native.said).toEqual([['plain', 'Saved']]);
     });
+
+    it('say the cover’s own words while it covers (`cover`)', () => {
+        appCover.set(true);
+        expect(announce('Remove Acme?', { cover: true })).toBe(true);
+        expect(native.said).toEqual([['plain', 'Remove Acme?']]);
+        appCover.set(false);
+    });
 });
 
 describe('the cover state', () => {

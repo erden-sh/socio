@@ -211,3 +211,29 @@ export function appLocales(): AppLocaleLists {
 export function setAppLocales(tags: string[]): Promise<void> {
     return native().setAppLocales(tags);
 }
+
+/**
+ * The app lock's cover closed (true) or opened (false). Dialogs draw in windows above the cover
+ * (socio-179), so while it is closed they hide, never dismissed: no callback runs, and each shows
+ * again, as it was, when it opens. Android: every DialogFragment of the current activity, its
+ * child fragment managers' too (React Native's Alert, the date picker), and each that starts
+ * while covered; the biometric prompt's own stay. iOS: every visible window above the app's
+ * (React Native's Alert and Alert.prompt), and each that becomes visible while covered; never the
+ * keyboard's. Answers how many it hid or showed; 0, with one warning, in a build without the call.
+ * Never throws: a failure rejects. `src/platform/cover-dialogs.ts` is the only caller.
+ */
+export async function setDialogsCovered(covered: boolean): Promise<number> {
+    // Async, so nothing throws into the cover's subscribers: a module that doesn't load rejects.
+    const module = native();
+    // A development client built before the call has none: nothing to hide, said once.
+    if (typeof module.setDialogsCovered !== 'function') {
+        if (!dialogsCallMissing) {
+            dialogsCallMissing = true;
+            console.warn('[socio-device] setDialogsCovered is not in this build: dialogs stay over the app lock');
+        }
+        return 0;
+    }
+    return module.setDialogsCovered(covered);
+}
+
+let dialogsCallMissing = false;
