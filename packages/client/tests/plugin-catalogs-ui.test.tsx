@@ -2,11 +2,18 @@
 // The Plugins page's catalogs (socio-7): Discover's source labels and the
 // admin's Catalogs tab (state, refresh, add with a token, remove, reorder,
 // the closed state).
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { getI18n } from 'react-i18next';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import type { Dictionary } from '@socio/i18n/keys';
+import { pseudoDictionary } from '@socio/i18n/pseudo';
+import { activeLocale, setActiveLocale } from '@socio/shared/locale';
 import type { State, User, WorkspaceState } from '@socio/shared/types';
 
 import { catalogSecretName } from '../src/modules/plugins/CatalogsSection';
@@ -500,4 +507,39 @@ it('names a catalog’s secret from its host', () => {
     expect(catalogSecretName(`https://${'a'.repeat(80)}.example.com/`).length).toBeLessThanOrEqual(64);
     const taken = new Set(['CATALOG_CATALOG_EXAMPLE_COM_TOKEN', 'CATALOG_CATALOG_EXAMPLE_COM_2_TOKEN']);
     expect(catalogSecretName('https://catalog.example.com/b.json', taken)).toBe('CATALOG_CATALOG_EXAMPLE_COM_3_TOKEN');
+});
+
+it('shows a Socio Secrets refusal of the token in the reader’s language, by its code', async () => {
+    const locales = join(import.meta.dirname, '../../i18n/locales/en-US');
+    const read = (ns: string) => JSON.parse(readFileSync(join(locales, `${ns}.json`), 'utf8')) as Dictionary;
+    const i18n = getI18n();
+    const before = i18n.language;
+    const previousLocale = activeLocale();
+    for (const ns of ['plugins', 'plugins.catalog', 'errors.plugins', 'errors.workspace-secrets', 'errors.common']) {
+        i18n.addResourceBundle('en-XA', ns, pseudoDictionary(read(ns)), true, true);
+    }
+    const words = pseudoDictionary(read('errors.workspace-secrets')) as Record<string, string>;
+    refuseAdd = {
+        status: 409,
+        body: { error: 'At most 500 secrets.', code: 'workspace-secrets.limit', params: { max: 500 } },
+    };
+    try {
+        setActiveLocale('en-XA');
+        await act(async () => void (await i18n.changeLanguage('en-XA')));
+        open('/plugins?tab=catalogs');
+        await until(() => !!slot('plugin-catalog-add'), 'the add form');
+        type(part('plugin-catalog-add-url') as HTMLInputElement, 'https://private.example.com/catalog.json');
+        act(() => part('plugin-catalog-add-needs-token')!.click());
+        await until(() => !!part('plugin-catalog-add-token'), 'the token field');
+        type(part('plugin-catalog-add-token') as HTMLInputElement, 'fake-token-value');
+        act(() => part('plugin-catalog-add-submit')!.click());
+        await until(() => !!slot('plugin-catalog-add-problem'), 'the refusal');
+        const expected = i18n.t('errors.workspace-secrets:limit', { max: 500 });
+        expect(expected).not.toBe('At most 500 secrets.');
+        expect(words.limit).toBeTruthy();
+        expect(slot('plugin-catalog-add-problem')?.textContent).toBe(expected);
+    } finally {
+        setActiveLocale(previousLocale);
+        await act(async () => void (await i18n.changeLanguage(before)));
+    }
 });

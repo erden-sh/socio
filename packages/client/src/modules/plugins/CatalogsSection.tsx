@@ -470,7 +470,7 @@ function CatalogItemProblems({ problems }: { problems: CatalogProblemRow[] }) {
  */
 function AddCatalog({ onAdded, taken }: { onAdded: (answer: CatalogsList) => void; taken: ReadonlySet<string> }) {
     const { t } = useTranslation(['plugins.catalog']);
-    const errorText = useErrorText(['plugins']);
+    const errorText = useErrorText(['plugins', 'workspace-secrets']);
     const [url, setUrl] = useState('');
     const [needsToken, setNeedsToken] = useState(false);
     const [secretName, setSecretName] = useState('');

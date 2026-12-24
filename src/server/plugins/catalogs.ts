@@ -25,6 +25,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { transaction } from '@socio/data/open';
 import { redactAppLog } from '@socio/foundation/apps/log-redact';
+import { errorParamsOf } from '@socio/foundation/http/error-body';
 import type { ErrorParams } from '@socio/shared/api-error';
 import type { PluginManifest } from '@socio/shared/plugins/plugins';
 import { SECRET_NAME, SECRET_NAME_HINT, SECRET_VALUE_MAX_BYTES } from '@socio/shared/workspace-secrets';
@@ -121,6 +122,43 @@ export type CatalogAdding =
           params?: ErrorParams;
       };
 
+/**
+ * Why Socio Secrets refused a catalog's token (socio-7), as the add
+ * answers it: a taken name as the catalogs' own code; any other coded
+ * refusal (`workspace-secrets.limit` and the like) as it is, with its
+ * status, code and params; anything else as one generic error, never
+ * the runtime's.
+ */
+function secretRefusal(error: unknown, name: string) {
+    const coded = error as { code?: unknown; status?: unknown; message?: unknown } | null;
+    if (coded?.code === 'workspace-secrets.name_taken') {
+        return new PluginCatalogError(
+            `A Socio Secret named ${name} already exists; choose another name, or leave the token out to use that secret.`,
+            409,
+            'plugins.catalog_secret_exists',
+            { name },
+        );
+    }
+    if (
+        typeof coded?.code === 'string' &&
+        coded.code.startsWith('workspace-secrets.') &&
+        typeof coded.status === 'number' &&
+        [400, 403, 404, 409, 429].includes(coded.status)
+    ) {
+        return new PluginCatalogError(
+            typeof coded.message === 'string' && coded.message ? coded.message : 'Socio Secrets refused the token.',
+            coded.status as 400 | 403 | 404 | 409 | 429,
+            coded.code,
+            errorParamsOf(error),
+        );
+    }
+    return new PluginCatalogError(
+        'The catalog’s token couldn’t be saved as a Socio Secret, so the catalog wasn’t added.',
+        500,
+        'plugins.catalog_secret_failed',
+    );
+}
+
 /** Saving an admin catalog's token as a Socio Secret, with the catalog (socio-7). */
 export interface CatalogSecretWriter {
     /** Whether a workspace secret of that name exists. */
@@ -135,7 +173,7 @@ export interface CatalogSecretWriter {
 export class PluginCatalogError extends Error {
     constructor(
         message: string,
-        readonly status: 400 | 403 | 404 | 409,
+        readonly status: 400 | 403 | 404 | 409 | 429 | 500,
         readonly code: string,
         readonly params?: ErrorParams,
     ) {
@@ -706,10 +744,7 @@ export class PluginCatalogs {
                     await this.secretWrite.create(by, { name: secretName, description, value: token as string })
                 ).id;
             } catch (error) {
-                if ((error as { code?: unknown } | null)?.code === 'workspace-secrets.name_taken') {
-                    throw secretTaken(secretName);
-                }
-                throw error;
+                throw secretRefusal(error, secretName);
             }
         }
         const id = `cat_${randomBytes(9).toString('base64url')}`;

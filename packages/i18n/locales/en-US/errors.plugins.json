@@ -78,5 +78,6 @@
     "jobs_not_ready": "Job reports aren’t set up yet.",
     "job_report_invalid": "Send { \"ok\": true, \"everySeconds\": n } or { \"ok\": false, \"code\": \"…\", \"reason\"?: \"…\", \"everySeconds\": n }, at most 2 KB: everySeconds 60 to 604800, code 1 to 40 of a-z 0-9 _ . -.",
     "jobs_limit": "A plugin reports on at most {{max, number}} jobs; retire one first.",
-    "job_reports_limited": "Too many job reports: at most {{max, number}} a minute."
+    "job_reports_limited": "Too many job reports: at most {{max, number}} a minute.",
+    "catalog_secret_failed": "The catalog’s token couldn’t be saved as a Socio Secret, so the catalog wasn’t added."
 }

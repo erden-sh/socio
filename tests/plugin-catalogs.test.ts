@@ -797,7 +797,7 @@ it('refuses a token whose secret name is taken, before any catalog, secret or fe
     expect(reused).toMatchObject({ secretName: name, state: 'ok' });
 });
 
-it('stores no secret for a catalog the gate refuses, or one listed already', async () => {
+it('stores no secret for a catalog the gate refuses, or a token without a name', async () => {
     const remote = await catalogServer();
     remote.serve('/c.json', [entry('c-one')]);
     const plugins = service([], { sources: { origins: ['https://catalog.example.com'], suffixes: [] } });
@@ -823,6 +823,74 @@ it('stores no secret for a catalog the gate refuses, or one listed already', asy
     ).rejects.toMatchObject({ code: 'plugins.catalog_token_invalid' });
     expect(secrets.made).toEqual([]);
     expect(remote.heard).toEqual([]);
+});
+
+it('refuses an admin catalog listed already before it saves a new token', async () => {
+    const remote = await catalogServer();
+    remote.serve('/c.json', [entry('c-one')]);
+    const plugins = service([], { sources: { origins: [remote.origin], suffixes: [] } });
+    const secrets = secretsFake();
+    plugins.catalogs.useSecrets(secrets.read, secrets.writer);
+    await plugins.catalogs.add(
+        { url: `${remote.origin}/c.json`, secretName: 'CATALOG_FIRST', token: 'fake-first' },
+        'ada',
+    );
+    const fetches = remote.heard.length;
+    await expect(
+        plugins.catalogs.add(
+            { url: `${remote.origin}/c.json`, secretName: 'CATALOG_SECOND', token: 'fake-second' },
+            'ada',
+        ),
+    ).rejects.toMatchObject({ status: 409, code: 'plugins.catalog_exists' });
+    expect(secrets.made.map((made) => made.name)).toEqual(['CATALOG_FIRST']);
+    expect(secrets.values.has('CATALOG_SECOND')).toBe(false);
+    expect(remote.heard.length).toBe(fetches);
+});
+
+it('refuses the operator’s pinned catalog URL before it saves a new token', async () => {
+    const remote = await catalogServer();
+    remote.serve('/p.json', [entry('p-one')]);
+    const url = `${remote.origin}/p.json`;
+    const plugins = service([{ kind: 'url', url }], { sources: { origins: [remote.origin], suffixes: [] } });
+    const secrets = secretsFake();
+    plugins.catalogs.useSecrets(secrets.read, secrets.writer);
+    const fetches = remote.heard.length;
+    await expect(
+        plugins.catalogs.add({ url, secretName: 'CATALOG_PINNED_COPY', token: 'fake-copy' }, 'ada'),
+    ).rejects.toMatchObject({ status: 409, code: 'plugins.catalog_exists' });
+    expect(secrets.made).toEqual([]);
+    expect(remote.heard.length).toBe(fetches);
+});
+
+it('passes a coded Socio Secrets refusal through, and a generic error for anything else', async () => {
+    const plugins = service([], { sources: { origins: ['https://catalog.example.com'], suffixes: [] } });
+    const secrets = secretsFake();
+    let refusal: unknown;
+    plugins.catalogs.useSecrets(secrets.read, {
+        ...secrets.writer,
+        create: async () => {
+            throw refusal;
+        },
+    });
+    refusal = Object.assign(new Error('Check the secret’s name, value and description.'), {
+        status: 400,
+        code: 'workspace-secrets.invalid_request',
+    });
+    const add = (name: string) =>
+        plugins.catalogs.add(
+            { url: `https://catalog.example.com/${name}.json`, secretName: name, token: 'fake' },
+            'ada',
+        );
+    await expect(add('CATALOG_A')).rejects.toMatchObject({
+        status: 400,
+        code: 'workspace-secrets.invalid_request',
+        message: 'Check the secret’s name, value and description.',
+    });
+    refusal = new Error('disk I/O error');
+    const generic = await add('CATALOG_B').catch((error: unknown) => error);
+    expect(generic).toMatchObject({ status: 500, code: 'plugins.catalog_secret_failed' });
+    expect((generic as Error).message).not.toContain('disk');
+    expect(plugins.catalogs.list()).toEqual([]);
 });
 
 it('removes the secret it saved when the catalog can’t be written', async () => {

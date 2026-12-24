@@ -78,5 +78,6 @@
     "jobs_not_ready": "Seen by plugin developers rather than people: the server can't record a plugin's job report yet (its database isn't upgraded).",
     "job_report_invalid": "Seen by plugin developers rather than people: a plugin's job report isn't in the expected JSON shape. Keep the JSON, the field names (ok, code, reason, everySeconds) and the character list as they are.",
     "jobs_limit": "Seen by plugin developers rather than people: a plugin reported on a new job when it already has the most it may report on. {{max}}: that number. \"Retire\" means telling the server the plugin no longer runs a job.",
-    "job_reports_limited": "Seen by plugin developers rather than people: a plugin sent job reports too often. {{max}}: how many it may send in a minute."
+    "job_reports_limited": "Seen by plugin developers rather than people: a plugin sent job reports too often. {{max}}: how many it may send in a minute.",
+    "catalog_secret_failed": "Settings › Plugins › Catalogs: adding a catalog with a token failed because the token couldn't be saved, for a reason the server gave no code for. Socio Secret is a feature's name."
 }
