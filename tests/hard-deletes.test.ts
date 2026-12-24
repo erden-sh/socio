@@ -69,6 +69,8 @@ const TABLES: Record<string, string> = {
     plugin_release_seen: 'read markers of people who can no longer open the plugin (CB-527)',
     // socio-7: a catalog an admin removed; installed plugins and their data stay. Audited.
     plugin_catalogs: 'a catalog an admin removed, by URL and token name only; its removal is audited (socio-7)',
+    plugin_update_policies:
+        'a plugin’s Install updates automatically turned off, or the plugin uninstalled; each change is audited (socio-62)',
     // socio-157: a plugin's own reports on its jobs (ids, times, a code and a
     // masked reason) when it retires a job, after 14 days stale, or on
     // uninstall; and where its admins' notice stands. No one's content.

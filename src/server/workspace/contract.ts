@@ -139,6 +139,8 @@ export interface WorkspaceAuditEntry {
         | 'service_key'
         /** The app on a person's device (CB-352): its id and label, never its install id. */
         | 'device'
+        /** socio-62: a plugin's Install updates automatically turned on or off, by plugin id. */
+        | 'plugin_update_policy'
         /** An installed plugin updated from the catalog (CB-370): its versions and public webhook paths, by id. */
         | 'plugin'
         /** A plugin catalog an admin added, removed or reordered (socio-7): its host and path, never its query string or token. */

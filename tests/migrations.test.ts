@@ -722,6 +722,7 @@ it('gives a fresh database and a release-1 database the same schema, keeping its
         ['plugin_release_seen', 0],
         ['plugin_release_state', 0],
         ['plugin_sessions', 0],
+        ['plugin_update_policies', 0],
         ['price_sync_runs', 0],
         // CB-166: the newest release each person has seen (workspace 14).
         ['release_seen', 0],

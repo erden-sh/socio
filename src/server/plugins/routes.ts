@@ -21,7 +21,7 @@ import { pluginAudience, pluginMode } from '@socio/shared/plugins/plugins';
 import type { ActorActionsShape, ActorCall } from '../actors/contract.js';
 import type { AuditShape } from '../workspace/contract.js';
 
-import { approvalState, updateAuditDetail } from './approved-updates.js';
+import { approvalState, autoUpdateNotice, updateAuditDetail } from './approved-updates.js';
 import { PluginCatalogError, type CatalogStateView } from './catalogs.js';
 import type { InstalledPlugin } from './contract.js';
 import { maskJobReason, type PluginJobOutcome } from './jobs.js';
@@ -149,6 +149,19 @@ function auditAddress(value: unknown) {
     } catch {
         return 'catalog';
     }
+}
+
+/** socio-62: a service plugin's Install updates automatically, for its page: on (who, when) or off. */
+function autoUpdateOf(plugins: PluginService, row: Pick<InstalledPlugin, 'id' | 'mode'>) {
+    if (row.mode !== 'service') {
+        return {};
+    }
+    const policy = plugins.autoUpdatePolicy(row.id);
+    return {
+        autoUpdate: policy
+            ? { enabled: true, setBy: plugins.personName(policy.setBy), setAt: policy.setAt }
+            : { enabled: false },
+    };
 }
 
 export function pluginRoutes(
@@ -374,6 +387,8 @@ export function pluginRoutes(
                     ...(row.mode === 'service' ? { egress: plugins.egress(row) } : {}),
                     // Whether its own volumes are backed up (CB-458); only plugins with state.
                     ...backupOf(row, plugins),
+                    // socio-62: Install updates automatically, and who turned it on when.
+                    ...autoUpdateOf(plugins, row),
                     // The catalog's newer manifest **Update** adopts (CB-370), and
                     // what it adds for the admin to review and acknowledge (CB-531).
                     ...(update ? { update } : {}),
@@ -540,6 +555,34 @@ export function pluginRoutes(
         const result = await run(() =>
             plugins.setAudience(c.req.param('id'), body?.audience as 'admins' | 'members', c.get('user').id),
         );
+        return c.json(result.body, result.status as 200);
+    });
+
+    // socio-62: Install updates automatically, on or off. Any admin may set
+    // it; each change is in the workspace audit, and every admin is told.
+    app.put('/plugins/:id/auto-update', async (c) => {
+        const id = c.req.param('id');
+        const user = c.get('user');
+        const body = (await c.req.json().catch(() => null)) as { enabled?: unknown } | null;
+        if (typeof body?.enabled !== 'boolean') {
+            return c.json({ error: 'Send enabled: true or false.', code: 'plugins.auto_update_invalid' }, 400);
+        }
+        const on = body.enabled;
+        const result = await run(async () => {
+            const changed = await plugins.setAutoUpdate(id, on, user.id);
+            if (changed.changed) {
+                audit?.audit({
+                    actor: user.id,
+                    action: 'update',
+                    targetKind: 'plugin_update_policy',
+                    targetId: id,
+                    detail: `install updates automatically ${on ? 'on' : 'off'}`,
+                });
+                const name = plugins.get(id)?.manifest.name ?? id;
+                void plugins.tellAdmins(autoUpdateNotice(id, name, on, user.name || user.id));
+            }
+            return { changed: changed.changed, enabled: on };
+        });
         return c.json(result.body, result.status as 200);
     });
 

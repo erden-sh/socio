@@ -170,12 +170,26 @@
                     "open_any_https": "it lets the plugin open any https address, which only an admin may confirm.",
                     "third_party_additions": "it adds access, and only an admin may approve that for a plugin from another publisher.",
                     "not_acknowledged": "it adds what the approval doesn’t list: {{missing}}.",
-                    "refused": "installing it failed: {{error}}."
-                }
+                    "refused": "installing it failed: {{error}}.",
+                    "not_digest": "its image isn’t pinned by digest.",
+                    "adds_access": "it adds access, which only an admin may confirm."
+                },
+                "messageAuto": "{{plugin}} is set to install updates automatically, but {{version}} wasn’t installed on its own: {{reason}} An admin can review it and press Update on its page."
             },
             "updateInstalled": {
                 "title": "{{plugin}} updated to {{version}}",
-                "message": "{{plugin}} was updated from {{from}} to {{to}} on its own, as the site file approved ({{approvedBy}})."
+                "message": "{{plugin}} was updated from {{from}} to {{to}} on its own, as the site file approved ({{approvedBy}}).",
+                "messageAuto": "{{plugin}} was updated from {{from}} to {{to}} on its own: {{approvedBy}} set it to install updates automatically."
+            },
+            "autoUpdate": {
+                "on": {
+                    "title": "{{plugin}}: Install updates automatically is on",
+                    "message": "{{person}} turned on Install updates automatically for {{plugin}}. Its updates that add nothing now install on their own; others wait for Update unless the site file approves them."
+                },
+                "off": {
+                    "title": "{{plugin}}: Install updates automatically is off",
+                    "message": "{{person}} turned off Install updates automatically for {{plugin}}. Its updates wait for Update again, unless the site file approves them."
+                }
             }
         },
         "plugins": {

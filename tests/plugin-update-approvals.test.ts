@@ -300,7 +300,7 @@ it('installs an approved update that adds nothing, audited with who approved it,
     const next = { ...base.plain, version: '1.1.0', service: { ...base.plain.service, image: THEIRS('c') } };
     offer(f, next);
     approve(f, 'plain', [{ image: THEIRS('c'), note: 'release 1.1.0' }]);
-    expect(await approvalOf(admin, 'plain')).toEqual({ approvedBy: BY, state: 'pending' });
+    expect(await approvalOf(admin, 'plain')).toEqual({ source: 'site', approvedBy: BY, state: 'pending' });
 
     expect(await run(f)).toEqual([{ id: 'plain', outcome: 'installed' }]);
     expect(version(f, 'plain')).toBe('1.1.0');
@@ -363,6 +363,7 @@ it('holds a third-party plugin’s additions even when the approval lists them, 
         }),
     ]);
     expect(await approvalOf(admin, 'plain')).toEqual({
+        source: 'site',
         approvedBy: BY,
         state: 'held',
         reason: 'third_party_additions',
@@ -388,6 +389,7 @@ it('installs our plugin’s additions when the approval lists every one, and hol
     expect(await run(f)).toEqual([{ id: 'ours', outcome: 'held', reason: 'not_acknowledged' }]);
     expect(version(f, 'ours')).toBe('1.0.0');
     expect(await approvalOf(admin, 'ours')).toEqual({
+        source: 'site',
         approvedBy: BY,
         state: 'held',
         reason: 'not_acknowledged',
