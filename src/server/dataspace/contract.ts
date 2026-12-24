@@ -58,6 +58,7 @@ import type {
     PluginNeedPlan,
     PluginTokenNeed,
 } from '@socio/shared/plugins/bindings';
+import type { PluginPageView, PluginPageViewAnswer } from '@socio/shared/plugins/plugin-pages';
 import type { PluginDatasetAccess, PluginDatasetTable } from '@socio/shared/plugins/plugins';
 import type { PrivateItemsResponse, SpaceDatasetItem } from '@socio/shared/spaces/space-items';
 import type { User } from '@socio/shared/types';
@@ -805,6 +806,8 @@ export interface DataSpaceShape {
      * the previous release runs; how many it bound and moved.
      */
     adoptPluginOwnedDatasets(): { bound: number; moved: number };
+    /** The view a plugin's page shows a person (factory-292), or why it can't. */
+    pluginPageView(pluginId: string, userId: string, ref: PluginPageView): PluginPageViewAnswer;
     /** The plugin's bound needs, and its declared needs left unbound. */
     pluginDatasets(pluginId: string): {
         bound: PluginTokenNeed[];

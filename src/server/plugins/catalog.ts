@@ -18,6 +18,14 @@ import {
     type PluginConfigProblemCode,
     type PluginConfigProblemParams,
 } from '@socio/shared/plugins/plugin-config';
+import {
+    PLUGIN_PAGES_MAX,
+    PLUGIN_PAGE_BODY_MAX,
+    PLUGIN_PAGE_TITLE_MAX,
+    pluginPagePath,
+    pluginPageProblems,
+    type PluginPage,
+} from '@socio/shared/plugins/plugin-pages';
 import { parsePluginReleaseNotes } from '@socio/shared/plugins/plugin-release-notes';
 import {
     PINNED_IMAGE,
@@ -26,7 +34,7 @@ import {
     statefulVolumes,
     type PluginServiceSpec,
 } from '@socio/shared/plugins/plugin-service';
-import { parsePluginTableViews } from '@socio/shared/plugins/plugin-views';
+import { parsePluginTableViews, PLUGIN_VIEW_KEY } from '@socio/shared/plugins/plugin-views';
 import {
     PLUGIN_AUDIENCES,
     PLUGIN_DATASET_MAX_TABLES,
@@ -58,6 +66,7 @@ import {
     type PluginWebhook,
     pluginEntryPathname,
     pluginWebhookPath,
+    plainLineOk,
 } from '@socio/shared/plugins/plugins';
 import { SECRET_NAME, SECRET_NAME_HINT, type AppManifestSecret } from '@socio/shared/workspace-secrets';
 
@@ -375,6 +384,7 @@ const MANIFEST_KEYS = [
     'webhooks',
     'releaseNotes',
     'hostAccess',
+    'pages',
     'minSocio',
 ] as const;
 const SERVICE_KEYS = [
@@ -904,6 +914,100 @@ export function parseManifestWebhooks(value: unknown, from: string, entryPath = 
 }
 
 /**
+ * A manifest's `pages` (factory-292): an embed's pages that show one of its
+ * own dataset views. Their shape is checked here and refuses the manifest
+ * like any other field; whether each view names a declared need, table and
+ * view key is not: a page that doesn't is invalid on its own
+ * (`pluginPageProblem`), warned about here and shown as such at its address,
+ * and the rest of the plugin works.
+ */
+export function parseManifestPages(value: unknown, row: Record<string, unknown>, from: string): PluginPage[] {
+    if (row.display !== 'embed') {
+        throw new Error(`${from} pages are for an embed; a tab plugin's pages aren't in the workspace.`);
+    }
+    if (!Array.isArray(value) || value.length === 0 || value.length > PLUGIN_PAGES_MAX) {
+        throw new Error(`${from} pages must be a list of 1 to ${PLUGIN_PAGES_MAX} pages.`);
+    }
+    const routes = isRecord(row.bridge) && row.bridge.routes === true;
+    const hooks = new Set(
+        (Array.isArray(row.webhooks) ? row.webhooks : []).flatMap((hook) =>
+            isRecord(hook) && typeof hook.path === 'string' ? [hook.path] : [],
+        ),
+    );
+    const seen = new Set<string>();
+    return value.map((item, index) => {
+        const at = `${from} pages[${index}]`;
+        if (!isRecord(item)) {
+            throw new Error(
+                `${at} must be an object, such as { "path": "/backlog", "title": "Backlog", "view": { … } }.`,
+            );
+        }
+        rejectUnknown(item, ['path', 'title', 'view'], at);
+        const { path, title, view } = item;
+        if (!pluginPagePath(path)) {
+            throw new Error(
+                `${at} path must be / or segments of letters, digits, _, ., ~ or - (no . or .., no trailing /), not under /__cb/.`,
+            );
+        }
+        if (seen.has(path)) {
+            throw new Error(`${from} pages: ${path} is listed twice.`);
+        }
+        seen.add(path);
+        if (path !== '/' && !routes) {
+            throw new Error(`${at} path ${path} needs bridge.routes: without it the plugin's address is / only.`);
+        }
+        if (hooks.has(path)) {
+            throw new Error(`${at} path ${path} is a webhook, which is never a page.`);
+        }
+        if (!plainLineOk(title, PLUGIN_PAGE_TITLE_MAX)) {
+            throw new Error(`${at} title must be 1 to ${PLUGIN_PAGE_TITLE_MAX} characters of plain text.`);
+        }
+        if (!isRecord(view)) {
+            throw new Error(`${at} view must be { "dataset", "table", "view" }.`);
+        }
+        rejectUnknown(view, ['dataset', 'table', 'view', 'empty'], `${at} view`);
+        // Each name by the rule its own declaration follows: a dataset need's
+        // name, a table's identifier (which may start with _) and a view's key.
+        const rules = { dataset: PLUGIN_DATASET_NAME, table: DATASET_IDENTIFIER, view: PLUGIN_VIEW_KEY } as const;
+        for (const key of ['dataset', 'table', 'view'] as const) {
+            const name = view[key];
+            if (typeof name !== 'string' || !rules[key].test(name)) {
+                throw new Error(`${at} view.${key} must name the plugin's own declared ${key}.`);
+            }
+        }
+        let empty: PluginPage['view']['empty'];
+        if (view.empty !== undefined) {
+            if (!isRecord(view.empty)) {
+                throw new Error(`${at} view.empty must be { "title", "body" }.`);
+            }
+            rejectUnknown(view.empty, ['title', 'body'], `${at} view.empty`);
+            if (!plainLineOk(view.empty.title, PLUGIN_PAGE_TITLE_MAX)) {
+                throw new Error(
+                    `${at} view.empty.title must be 1 to ${PLUGIN_PAGE_TITLE_MAX} characters of plain text.`,
+                );
+            }
+            if (view.empty.body !== undefined && !plainLineOk(view.empty.body, PLUGIN_PAGE_BODY_MAX)) {
+                throw new Error(`${at} view.empty.body must be 1 to ${PLUGIN_PAGE_BODY_MAX} characters of plain text.`);
+            }
+            empty = {
+                title: view.empty.title,
+                ...(view.empty.body !== undefined ? { body: view.empty.body as string } : {}),
+            };
+        }
+        return {
+            path,
+            title,
+            view: {
+                dataset: view.dataset as string,
+                table: view.table as string,
+                view: view.view as string,
+                ...(empty ? { empty } : {}),
+            },
+        };
+    });
+}
+
+/**
  * A manifest's `hostAccess`: what the plugin may use of the host workspace
  * as itself. Closed: only `issues`, one of `PLUGIN_ISSUES_ACCESS`, and
  * nothing else; an empty object asks for nothing and is left out.
@@ -1120,6 +1224,13 @@ export function parseManifest(
         row.datasets === undefined ? undefined : parseManifestDatasets(row.datasets, from, row.permissions);
     const webhooks = row.webhooks === undefined ? undefined : parseManifestWebhooks(row.webhooks, from, path);
     const hostAccess = row.hostAccess === undefined ? undefined : parseManifestHostAccess(row.hostAccess, from);
+    const pages = row.pages === undefined ? undefined : parseManifestPages(row.pages, value, from);
+    // A page whose view names nothing the plugin declares is invalid on its own (factory-292).
+    for (const problem of pages ? pluginPageProblems({ datasets, pages }) : []) {
+        warn(
+            `${from}: plugin ${row.id} ${problem.reason} That page shows ${problem.code}; the rest of the plugin works.`,
+        );
+    }
     // CB-527: read at install and update, never fetched; rendered sanitized.
     const releaseNotes =
         row.releaseNotes === undefined ? undefined : parsePluginReleaseNotes(row.releaseNotes, from, row.version!);
@@ -1159,6 +1270,7 @@ export function parseManifest(
         ...(webhooks?.length ? { webhooks } : {}),
         ...(releaseNotes ? { releaseNotes } : {}),
         ...(hostAccess ? { hostAccess } : {}),
+        ...(pages ? { pages } : {}),
         ...(minSocio ? { minSocio } : {}),
     };
 }

@@ -80,6 +80,8 @@ const MOVED: Readonly<Record<string, readonly string[]>> = {
         'src/server/composition/http/plugins.ts',
         // A plugin page's data queries (step 15): the codes the dashboards route answers.
         'packages/shared/src/plugins/plugin-query.ts',
+        // A plugin's pages that show a dataset view (factory-292): the page view route's codes.
+        'packages/shared/src/plugins/plugin-pages.ts',
     ],
     'service-accounts': ['src/server/service-accounts', 'src/server/composition/http/service-accounts.ts'],
     apps: ['src/server/apps'],
