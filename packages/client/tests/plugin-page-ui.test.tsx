@@ -1360,6 +1360,40 @@ describe('the run chip follows a service on its way up, without a reload (CB-422
         await until(() => chip() === '2 of 3 running', 'two of three after the return');
     });
 
+    it('is solid only when every copy runs; a partial count and Starting read as not done yet (socio-170)', async () => {
+        const tone = (scope = slot('plugin-overview')) =>
+            scope ? part('plugin-run-state', scope)?.getAttribute('data-variant') : undefined;
+        open('/settings/plugins/events');
+        await until(() => chip() === 'Starting', 'Starting');
+        expect(tone()).toBe('outline');
+
+        events({ running: 2 });
+        await tick();
+        await until(() => chip() === '2 of 3 running', 'two of three');
+        expect(tone()).toBe('outline');
+
+        events({ running: 3, state: 'running' });
+        await tick();
+        await until(() => chip() === '3 of 3 running', 'all three');
+        expect(tone()).toBe('default');
+    });
+
+    const rowTone = () => part('plugin-run-state', slot('plugin-row')!)?.getAttribute('data-variant');
+
+    it('keeps a failed service destructive', async () => {
+        events({ state: 'failed' });
+        open('/plugins?tab=installed');
+        await until(() => chip(slot('plugin-row')) === 'Not responding', 'the failure');
+        expect(rowTone()).toBe('destructive');
+    });
+
+    it('keeps a disabled plugin secondary', async () => {
+        events({ enabled: false });
+        open('/plugins?tab=installed');
+        await until(() => chip(slot('plugin-row')) === 'Disabled', 'disabled');
+        expect(rowTone()).toBe('secondary');
+    });
+
     it('follows it on the Installed overview too', async () => {
         open('/plugins?tab=installed');
         const row = () => slot('plugin-row');
@@ -1367,5 +1401,6 @@ describe('the run chip follows a service on its way up, without a reload (CB-422
         events({ running: 2 });
         await tick();
         await until(() => chip(row()) === '2 of 3 running', 'two of three');
+        expect(rowTone()).toBe('outline');
     });
 });
