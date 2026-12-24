@@ -33,13 +33,20 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 - **@mentions in issue comments:** typing `@` in an issue comment lists the workspace's members; each person mentioned is told once per comment through their own notification channels, and a saved mention shows as a chip with their current name. Only active members can be mentioned, up to 20 per comment (CB-542, socio-6).
 
+- **Plugins choose who may frame their pages:** a plugin's manifest can list the sites allowed to embed its pages with the optional `bridge.frame`; plugins without it get exactly the same headers as before (CB-543, socio-5).
+
 ### Changed
 
 - **Feature names in your language:** the names and descriptions of early-access features on the settings page can now be translated (socio-138).
 
+### Fixed
+
+- A socio on a small model asked to fill a table with hundreds of rows now writes them in batches its replies can hold, and when a reply runs out of room before it does anything, the socio tries once more in smaller steps instead of stopping with "replies kept hitting its length limit" (socio-133).
+
 ### Upgrading
 
 - Issues migration 19 adds two tables for comment mentions and their notices; older builds never read them.
+- **`bridge.frame` needs this release on every site that installs the plugin:** a manifest that declares it must set `minSocio` to this release, and older Socio rejects its whole plugin catalog on the unknown field. So no plugin (Factory, Reports review, a customer's own) may declare it until every site that installs that plugin runs this release or later.
 
 ## v0.74.0 (2026-12-23)
 

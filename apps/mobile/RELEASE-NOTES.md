@@ -5,7 +5,21 @@ build's "What to Test" in TestFlight (AGENTS.md, Versions). An entry is `## <ver
 <YYYY-MM-DD>)`, or `(build pending)` until it is uploaded, then a short **What to test** list in plain
 words, grouped by screen.
 
-## 0.2.18 (build pending)
+## 0.2.19 (build pending)
+
+Approvals that stay decided on the phone once they're settled on another device, on the web or by expiring, instead of showing as waiting again.
+
+**What to test**
+
+Approvals
+
+- Have a socio ask for an approval. With the phone open on that approval, approve or deny it on the web: the phone shows it decided, without Approve and Deny.
+- Do the same with the phone open on the Approvals list: the approval leaves the waiting list and the rows asking for your attention in Chats, and the badge goes down by one.
+- With another approval waiting, put Socio in the background, decide it on the web (or let it expire), then bring Socio back: it shows decided everywhere, on the approval page, in the waiting list and on the badge. Its notification goes away.
+- Close Socio completely and open it again: the approvals you decided elsewhere stay decided and don't come back as waiting.
+- Approve on the phone still works: open a waiting approval and tap Approve, and it shows approved.
+
+## 0.2.18 (build 5530, 2026-12-23)
 
 Approval notifications that go away once the approval is settled, a Space or chat reopened at launch that stays put, New folder, Delete folder and Leave room that act only on the screen you started them from, Android's date dialog in Socio's language, and plain words for a socio's data and dashboard steps.
 

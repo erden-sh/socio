@@ -83,6 +83,11 @@ export interface InferenceModel {
     }) => AnyTextAdapter;
     /** `chat()` model options for a Dot turn (the completion cap, …). */
     modelOptions: Record<string, unknown>;
+    /**
+     * The completion cap those options send, default included: the tokens
+     * one reply has (socio-133). Absent when the request carries none.
+     */
+    maxOutputTokens?: number;
     /** Present when the model also speaks plain Chat Completions. */
     chatCompletions?: ChatCompletionsEndpoint;
 }
