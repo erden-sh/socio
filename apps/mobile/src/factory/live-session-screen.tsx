@@ -21,6 +21,7 @@ import type { FactoryStack } from './chat-screen';
 import { useConnection } from './connection';
 import { FailureBanners } from './failure-banners';
 import { FactoryButton, FactoryComposer, TapTitle, WorkingLine } from './phone-ui';
+import { asksFor, SessionAskPanel } from './session-ask-panel';
 import { sessionRows } from './sessions-view';
 import { TranscriptRowView } from './transcript-parts';
 import {
@@ -34,6 +35,7 @@ import {
     workingLine,
 } from './transcript-view';
 import { useSessions } from './use-sessions';
+import { useWaiting } from './use-waiting';
 
 // An interactive session (a Sessions row that isn't a broker task), board S2: its state, its whole
 // transcript (`GET /api/session/transcript`, the person's and the model's messages and the tool calls
@@ -133,8 +135,12 @@ function ConnectedSession({ connection, id }: { readonly connection: BrokerConne
         return () => clearInterval(timer);
     }, [reader, working]);
     useSessionSignals(connection, reader.refresh);
+    // The session's permission prompts and questions (the factory-agent ask hook), from the waiting list.
+    const waiting = useWaiting(connection);
+    const waitingList = waiting.state.kind === 'loading' ? null : waiting.state.list;
+    const asks = asksFor(waitingList?.sessionApprovals ?? null, id);
     const refreshAll = async () => {
-        await Promise.all([refresh(), reader.refresh()]);
+        await Promise.all([refresh(), reader.refresh(), waiting.refresh()]);
     };
     const refreshControl = usePullToRefresh(refreshAll);
     useSessionBar(id, session, row?.state ?? null);
@@ -203,6 +209,21 @@ function ConnectedSession({ connection, id }: { readonly connection: BrokerConne
                 onMomentumScrollEnd={(event) => follow.momentumEnd(isAtEnd(event.nativeEvent))}
                 onScroll={(event) => follow.scroll(isAtEnd(event.nativeEvent))}
                 ListHeaderComponent={header}
+                ListFooterComponent={
+                    asks.length === 0 ? null : (
+                        <View className="gap-3">
+                            {asks.map((item) => (
+                                <SessionAskPanel
+                                    key={item.id}
+                                    connection={connection}
+                                    item={item}
+                                    now={waitingList?.now ?? Date.now()}
+                                    done={refreshAll}
+                                />
+                            ))}
+                        </View>
+                    )
+                }
                 refreshControl={refreshControl}
                 // It scrolls under iOS's bar, padded by hand: UIKit's inset would move the end the list keeps.
                 contentInsetAdjustmentBehavior="never"

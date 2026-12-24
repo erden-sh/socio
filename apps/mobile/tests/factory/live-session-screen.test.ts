@@ -88,6 +88,7 @@ vi.mock('@legendapp/list/keyboard', () => ({
         renderItem: (info: { item: unknown }) => ReactNode;
         keyExtractor: (item: unknown) => string;
         ListHeaderComponent: ReactNode;
+        ListFooterComponent?: ReactNode;
     }) => {
         list.props = props;
         return h(
@@ -95,6 +96,7 @@ vi.mock('@legendapp/list/keyboard', () => ({
             null,
             props.ListHeaderComponent,
             ...props.data.map((item) => h('row', { key: props.keyExtractor(item) }, props.renderItem({ item }))),
+            props.ListFooterComponent ?? null,
         );
     },
 }));
@@ -121,8 +123,19 @@ vi.mock('../../src/factory/phone-ui', () => ({
         onPress: () => void;
         testID: string;
     }) => h('tap-row', { label, onPress, testID }, children),
-    FactoryButton: ({ label, onPress, testID }: { label: string; onPress: () => void; testID?: string }) =>
-        h('button', { label, onPress, testID }),
+    FactoryButton: ({
+        label,
+        onPress,
+        testID,
+        disabled,
+    }: {
+        label: string;
+        onPress: () => void;
+        testID?: string;
+        disabled?: boolean;
+    }) => h('button', { label, onPress, testID, disabled }),
+    FactoryField: (props: { value: string; onChangeText: (text: string) => void; testID?: string }) =>
+        h('field', props),
     FactoryComposer: (props: {
         label: string;
         placeholder: string;
@@ -483,6 +496,66 @@ describe('what the screen does when the person acts, or the broker signals', () 
         expect(tree.root.findAll((node) => (node.type as unknown) === 'working')).toHaveLength(0);
         const title = await render(h(() => bar.last?.titleView?.element() ?? null));
         expect(title.root.find((node) => (node.type as unknown) === 'title').props.label).toMatch(/Waiting on you/);
+    });
+});
+
+describe('a request the session waits on, at the end of its transcript (board S2)', () => {
+    beforeEach(() => {
+        fresh();
+        sessionState.value = { kind: 'ready', list: sessions };
+    });
+    const posts = () => calls.filter((call) => call.method === 'POST');
+    const button = (tree: ReactTestRenderer, testID: string) => tree.root.findByProps({ testID });
+    const press = async (tree: ReactTestRenderer, testID: string) => {
+        await act(async () => {
+            (button(tree, testID).props.onPress as () => void)();
+            await new Promise((resolve) => setTimeout(resolve, 10));
+        });
+    };
+
+    it('shows a permission with its whole request, and denies it with the reason typed', async () => {
+        const tree = await render(h(LiveSessionScreen, { route: { params: { id: 's-1' } } } as never));
+        expect(words(tree)).toContain('Needs your approval');
+        // Only this session's request: the question and the form are other sessions'.
+        expect(tree.root.findAll((node) => node.props.testID === 'live-session-ask-43')).toHaveLength(0);
+        expect(calls.some((call) => call.url.includes('/api/approval?id=42'))).toBe(true);
+        await press(tree, 'inbox-session-ask-decide-deny');
+        act(() =>
+            (button(tree, 'inbox-session-ask-decide-reason').props.onChangeText as (text: string) => void)(
+                'Not to main from here',
+            ),
+        );
+        await press(tree, 'inbox-session-ask-decide-confirm');
+        expect(posts().map((call) => new URL(call.url).pathname)).toEqual(['/api/approve']);
+        expect(JSON.parse(posts()[0]!.body)).toEqual({ id: 42, decision: 'deny', reason: 'Not to main from here' });
+    });
+
+    it('answers a question with one tap on its choice', async () => {
+        const tree = await render(h(LiveSessionScreen, { route: { params: { id: 's-3' } } } as never));
+        expect(words(tree)).toContain('Needs your answer');
+        expect(words(tree)).toContain('Delete the 2019 tags too?');
+        await press(tree, 'session-question-0-choice-1');
+        expect(JSON.parse(posts()[0]!.body)).toEqual({
+            id: 43,
+            decision: 'allow',
+            reason: 'answered on the phone',
+            answers: { 'Delete the 2019 tags too?': 'Keep them' },
+        });
+    });
+
+    it('offers a form only Decline, and says it is filled in at the terminal', async () => {
+        const tree = await render(h(LiveSessionScreen, { route: { params: { id: 's-4' } } } as never));
+        expect(words(tree)).toContain('Where should the index go?');
+        expect(words(tree)).toContain('This form is filled in at the terminal for now.');
+        await press(tree, 'live-session-ask-44-decline');
+        expect(JSON.parse(posts()[0]!.body)).toEqual({ id: 44, decision: 'deny', reason: 'declined on the phone' });
+    });
+
+    it('shows nothing for a session with no request', async () => {
+        const tree = await render(h(LiveSessionScreen, { route: { params: { id: 's-2' } } } as never));
+        expect(tree.root.findAll((node) => String(node.props.testID ?? '').startsWith('live-session-ask-'))).toEqual(
+            [],
+        );
     });
 });
 

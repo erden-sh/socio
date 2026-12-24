@@ -130,7 +130,7 @@ function ConnectedSessionAsk({ connection, id }: { readonly connection: BrokerCo
 }
 
 /** A permission: the whole request with its folder, then Deny and Approve with the reason. */
-function PermissionBody({
+export function PermissionBody({
     connection,
     item,
     busy,
