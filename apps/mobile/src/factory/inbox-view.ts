@@ -1,5 +1,6 @@
 import type { ResourceState } from '../net/factory/resource';
 import type {
+    SessionApproval,
     WaitingApproval,
     WaitingList,
     WaitingQuestion,
@@ -26,6 +27,8 @@ export interface InboxSections {
     readonly unanswered: readonly NeedsYou[];
     /** Interactive sessions waiting on the owner. */
     readonly sessions: readonly WaitingSession[];
+    /** Interactive sessions' permission requests and questions (the factory-agent ask hook). */
+    readonly sessionApprovals: readonly SessionApproval[];
     readonly finished: readonly WaitingResult[];
     /** Items the app could not read, left out. */
     readonly unreadable: number;
@@ -40,6 +43,7 @@ export function inboxSections(list: WaitingList, ended: ReadonlySet<string> = ne
         needsYou: asks.filter((item) => !ended.has(item.task)),
         unanswered: asks.filter((item) => ended.has(item.task)),
         sessions: [...list.sessions].sort(newestFirst),
+        sessionApprovals: [...list.sessionApprovals].sort(newestFirst),
         finished: list.items.filter((item): item is WaitingResult => item.type === 'result').sort(newestFirst),
         unreadable: list.unreadable,
     };
@@ -52,7 +56,7 @@ export function needsYouCards(sections: InboxSections): readonly (NeedsYou | Wai
 
 /** The tab's badge: how many need you, or none at zero. */
 export function inboxBadge(sections: InboxSections): string | undefined {
-    const count = sections.needsYou.length + sections.sessions.length;
+    const count = sections.needsYou.length + sections.sessionApprovals.length + sections.sessions.length;
     return count === 0 ? undefined : String(count);
 }
 
@@ -62,6 +66,7 @@ export const inboxEmpty = (sections: InboxSections) =>
     sections.needsYou.length === 0 &&
     sections.unanswered.length === 0 &&
     sections.sessions.length === 0 &&
+    sections.sessionApprovals.length === 0 &&
     sections.finished.length === 0;
 
 /** A waiting session's state, in words: "Needs you", "Idle". */
@@ -79,10 +84,27 @@ export function unreadableLine(sections: InboxSections): string | null {
     }
     const what = count === 1 ? 'One waiting item' : `${count} waiting items`;
     const shown =
-        sections.needsYou.length + sections.unanswered.length + sections.sessions.length + sections.finished.length;
+        sections.needsYou.length +
+        sections.unanswered.length +
+        sections.sessions.length +
+        sections.sessionApprovals.length +
+        sections.finished.length;
     return shown === 0
         ? `${what} couldn't be read by this version of the app. Update the app to see ${count === 1 ? 'it' : 'them'}.`
         : `${what} couldn't be read by this version of the app; the rest are here.`;
+}
+
+/**
+ * What the Inbox says while interactive sessions' requests wait, which this version can't answer yet,
+ * or null when none do. They are counted in the badge, and keep the Inbox from saying nothing needs you.
+ */
+export function sessionAsksLine(sections: InboxSections): string | null {
+    const count = sections.sessionApprovals.length;
+    if (count === 0) {
+        return null;
+    }
+    const what = count === 1 ? 'A session is' : `${count} sessions are`;
+    return `${what} waiting on a permission or a question you can't answer here yet. Answer in the session's terminal.`;
 }
 
 /** A card's kind, in its word. */

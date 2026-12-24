@@ -23,6 +23,11 @@ export function DecideButtons({
 }) {
     const [decision, setDecision] = useState<'allow' | 'deny' | null>(null);
     const [reason, setReason] = useState('');
+    // Back cancels the decision, so its reason goes too: it never carries over to the other button.
+    const back = () => {
+        setDecision(null);
+        setReason('');
+    };
     if (decision === null) {
         return (
             <View className="flex-row gap-3" testID={testID}>
@@ -61,7 +66,7 @@ export function DecideButtons({
             />
             <View className="flex-row gap-3">
                 <View className="flex-1">
-                    <FactoryButton label="Back" variant="secondary" disabled={busy} onPress={() => setDecision(null)} />
+                    <FactoryButton label="Back" variant="secondary" disabled={busy} onPress={back} />
                 </View>
                 <View className="flex-1">
                     <FactoryButton
