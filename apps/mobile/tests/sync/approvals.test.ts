@@ -515,6 +515,23 @@ describe('a late read', () => {
         expect(s.actions.gone('a2')).toBe(false);
     });
 
+    it('still shows a settled request a list left out while a waiting read was out', async () => {
+        const s = await racing();
+        const read = await s.heldRead('a2');
+        s.item('a2').status = 'denied';
+        await s.source.pull('', null);
+        // Settled, then past the list's 100 most recent.
+        const item = s.item('a2');
+        s.server.data.approvals = s.server.data.approvals.filter((entry) => entry !== item);
+        await s.source.pull('', null);
+        s.server.data.approvals.push(item);
+        expect(s.row('a2')).toBeNull();
+        s.releaseRead();
+        expect(await read.done).toMatchObject({ id: 'a2', status: 'denied' });
+        expect(s.actions.view('a2')).toMatchObject({ status: 'denied' });
+        expect(s.row('a2')).toBeNull();
+    });
+
     it('never shows a settled request waiting again after an older list says it waits', async () => {
         const s = await racing({ pull: false });
         s.releaseRead();

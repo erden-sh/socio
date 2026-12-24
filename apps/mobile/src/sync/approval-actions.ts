@@ -247,7 +247,8 @@ export function createApprovalActions(options: ApprovalActionsOptions): Approval
         const held = cache.rows(APPROVALS).get(id);
         return held === undefined ? undefined : (JSON.parse(held.json) as ApprovalView);
     };
-    const view = (id: string) => row(id) ?? known.get(id);
+    // The settled copy only when no row is held (a list left it out): a held row is reconciled already.
+    const view = (id: string) => row(id) ?? known.get(id) ?? settled.get(id);
     const remember = (id: string, next: ApprovalView) => {
         if (next.status !== 'pending') {
             settled.set(id, next);
@@ -336,8 +337,7 @@ export function createApprovalActions(options: ApprovalActionsOptions): Approval
                 if (disposed || answer === undefined) {
                     return undefined;
                 }
-                // A settled copy of a request a list left out since still counts.
-                const current = view(id) ?? settled.get(id);
+                const current = view(id);
                 const settles = answer !== null && answer.status !== 'pending';
                 // A waiting answer never undoes a settled copy, whenever it was asked for.
                 const behind = answer !== null && !settles && current !== undefined && current.status !== 'pending';
