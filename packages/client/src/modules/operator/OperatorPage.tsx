@@ -237,6 +237,16 @@ export function OperatorPage({
                                         ? t('operator:backends.key-stored')
                                         : t('operator:backends.no-key')}
                                 </div>
+                                {!!backend.contextWindow?.environmentTokens && (
+                                    // A smaller saved window wins over MODEL_CONTEXT_WINDOW (socio-182);
+                                    // an older server leaves the field out, and so the hint.
+                                    <p data-slot="backend-window-hint" className="text-amber-700 dark:text-amber-400">
+                                        {t('operator:backends.context-saved-wins', {
+                                            tokens: backend.contextWindow.tokens,
+                                            environment: backend.contextWindow.environmentTokens,
+                                        })}
+                                    </p>
+                                )}
                                 {backend.lastTest && (
                                     <p
                                         data-slot="backend-test"

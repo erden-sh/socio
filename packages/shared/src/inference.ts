@@ -82,7 +82,17 @@ export interface InferenceBackendView {
      * server's MODEL_CONTEXT_WINDOW when this backend is the one the
      * environment describes, else the default. Older servers leave it out.
      */
-    contextWindow?: { tokens: number; source: ContextWindowSource };
+    contextWindow?: {
+        tokens: number;
+        source: ContextWindowSource;
+        /**
+         * The server's MODEL_CONTEXT_WINDOW, only when it describes this
+         * backend (same base URL and model) and is larger than the stored
+         * window, which still wins (socio-182). Absent otherwise, and from
+         * older servers.
+         */
+        environmentTokens?: number;
+    };
     status: BackendStatus;
     isDefault: boolean;
     lastTest: BackendTest | null;

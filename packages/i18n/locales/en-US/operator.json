@@ -28,6 +28,7 @@
         "context": "{{tokens, number}}-token context",
         "context-environment": "{{tokens, number}}-token context (from MODEL_CONTEXT_WINDOW)",
         "context-default": "{{tokens, number}}-token context (default)",
+        "context-saved-wins": "This backend's saved {{tokens, number}}-token window is used, not MODEL_CONTEXT_WINDOW ({{environment, number}}). To use that, choose Edit and clear the context window.",
         "key-stored": "key stored",
         "no-key": "no key",
         "test-passed": "Test passed: {{detail}} <muted>(<when/>)</muted>",
