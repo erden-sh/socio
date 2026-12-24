@@ -60,5 +60,15 @@
     "host_access_undeclared": "This plugin’s manifest doesn’t ask for the issues board (hostAccess.issues).",
     "host_access_level": "This needs hostAccess.issues {{needed}}; the plugin has {{level}}.",
     "host_access_route": "A plugin can’t make this call on the issues board.",
-    "host_rate_limited": "Too many issues board calls for this plugin. Try again in a minute."
+    "host_rate_limited": "Too many issues board calls for this plugin. Try again in a minute.",
+    "catalog_host_refused": "Catalogs can’t be added on this instance: its host isn’t allowed to offer plugins.",
+    "catalog_url_invalid": "A catalog URL must be an https:// address, with no user name, password or #fragment.",
+    "catalog_sources_unset": "Admins can’t add catalogs until the operator sets {{setting}}.",
+    "catalog_source_refused": "{{setting}} doesn’t list {{host}}, so it can’t be added.",
+    "catalog_secret_invalid": "A catalog’s token is a Socio Secret’s name: UPPER_CASE letters, digits and _, starting with a letter (at most 64).",
+    "catalog_exists": "That catalog is listed already.",
+    "catalog_limit": "At most {{max, number}} catalogs can be added.",
+    "catalog_not_found": "There is no such catalog.",
+    "catalog_pinned": "That catalog is set by the operator (PLUGIN_CATALOGS); it can’t be removed here.",
+    "catalog_order_invalid": "Send { \"ids\": [...] } with every added catalog’s id once, in the new order."
 }

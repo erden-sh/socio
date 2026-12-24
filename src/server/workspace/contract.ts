@@ -139,6 +139,8 @@ export interface WorkspaceAuditEntry {
         | 'device'
         /** An installed plugin updated from the catalog (CB-370): its versions and public webhook paths, by id. */
         | 'plugin'
+        /** A plugin catalog an admin added, removed or reordered (socio-7): its host and path, never its query string or token. */
+        | 'plugin_catalog'
         /** An admin's data API token: made, used (a summary), revoked; by id and name, never its value or hash. */
         | 'data_api_token'
         /** An admin's intake token (insert-only, one company table): made, used (a summary), revoked; never its value. */

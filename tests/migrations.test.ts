@@ -708,6 +708,8 @@ it('gives a fresh database and a release-1 database the same schema, keeping its
         // Empty until an admin installs one. Planner tables are not here; they
         // are created when that plugin is installed.
         ['plugin_access_generation', 0],
+        // socio-7: the catalogs admins add (plugins 6), none yet.
+        ['plugin_catalogs', 0],
         ['plugin_codes', 0],
         // Socio Secrets phase 2: each plugin's identity tokens, hashed (plugins 4).
         ['plugin_identities', 0],

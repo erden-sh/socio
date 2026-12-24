@@ -67,6 +67,8 @@ const TABLES: Record<string, string> = {
     plugin_release_notes: 'copies of a plugin manifest’s notes, beyond 50 versions or after uninstall (CB-527)',
     plugin_release_state: 'the version a plugin’s notes were read for, after uninstall (CB-527)',
     plugin_release_seen: 'read markers of people who can no longer open the plugin (CB-527)',
+    // socio-7: a catalog an admin removed; installed plugins and their data stay. Audited.
+    plugin_catalogs: 'a catalog an admin removed, by URL and token name only; its removal is audited (socio-7)',
     telegram_link_codes: 'one-time secrets',
     telegram_room_codes: 'one-time secrets (CB-214)',
     // CB-216: a queued message's picked mentions go with its cancel or once
@@ -292,6 +294,7 @@ const DYNAMIC: Record<string, string> = {
 /** Files that remove files or directories, and why. */
 const REMOVALS: Record<string, string> = {
     'src/server/purge/purge.ts': 'the files of records an operator purges, after their backup',
+    'src/server/plugins/catalog-fetch.ts': 'the last good copy of a URL catalog an admin removed (socio-7)',
     'src/server/purge/run.ts': 'the cleanup manifest of a purge that rolled back',
     // CB-380: workspace bundles.
     'src/server/bundle/files.ts': 'a bundle export’s own partial directory, when the export fails',

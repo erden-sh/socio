@@ -9,6 +9,7 @@
  * routes and boot steps (`composition/http/auth.ts`,
  * `composition/lifecycle/auth.ts`) call the same builders on that setup.
  */
+import { dirname, join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 
 import { Effect, Layer } from 'effect';
@@ -21,6 +22,7 @@ import type { AgentAuthorization } from '../auth/better-auth.js';
 import { authSetupFromEnv, type AuthOptions } from '../auth/config.js';
 import { AuthConfig, type AuthConfigShape, type AuthSetup } from '../auth/contract.js';
 import { AuthServicesLive, CodeAccessLive } from '../auth/layer.js';
+import { cachedCatalogEntries } from '../plugins/catalog-fetch.js';
 import { catalogsFromEnv, pluginOAuthScopes } from '../plugins/catalog.js';
 import { releaseData } from '../updates/releases.js';
 
@@ -59,7 +61,17 @@ export function authFromEnv(
     return authSetupFromEnv(env, host, {
         ...rest,
         agents: agentAuthorization(cimd),
-        pluginScopes: (vars) => pluginOAuthScopes(catalogsFromEnv(vars), { socioVersion: releaseData().version }),
+        // A pinned URL catalog's scopes come from its last good copy (socio-7).
+        pluginScopes: (vars) =>
+            pluginOAuthScopes(catalogsFromEnv(vars), {
+                socioVersion: releaseData().version,
+                url: (ref) =>
+                    cachedCatalogEntries(
+                        join(dirname(vars.DATABASE_PATH ?? 'data/company-brain.sqlite'), 'plugin-catalogs'),
+                        ref.url,
+                        releaseData().version,
+                    ),
+            }),
         // Account email before the workspace is open (`mountSignIn` adds the
         // people's saved languages): the request's language, else en-US.
         text: serverText(() => null),

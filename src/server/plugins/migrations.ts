@@ -62,5 +62,16 @@ CREATE TABLE plugin_release_state(pluginId TEXT PRIMARY KEY, version TEXT NOT NU
 CREATE TABLE plugin_release_seen(userId TEXT NOT NULL, pluginId TEXT NOT NULL, version TEXT NOT NULL, seenAt INTEGER NOT NULL, PRIMARY KEY(userId, pluginId));
 CREATE INDEX plugin_release_seen_plugin ON plugin_release_seen(pluginId);`,
         },
+        {
+            // socio-7: the catalogs admins add (after the pinned
+            // PLUGIN_CATALOGS), in their order, with the name of the Socio
+            // Secret holding a catalog's token (never the token), and who added
+            // each one and when. Expand only: a new table, which an older build
+            // ignores; it keeps offering PLUGIN_CATALOGS alone.
+            version: 6,
+            name: 'plugin catalogs',
+            phase: 'expand',
+            up: `CREATE TABLE plugin_catalogs(id TEXT PRIMARY KEY, position INTEGER NOT NULL, url TEXT NOT NULL, secretName TEXT, addedBy TEXT NOT NULL, addedAt INTEGER NOT NULL);`,
+        },
     ],
 };

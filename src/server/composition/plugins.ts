@@ -13,6 +13,7 @@ import { operationsSettingsView } from '@socio/foundation/operations/settings-vi
 import { parseRegistryCredential, PLUGIN_REGISTRY_SECRET } from '@socio/shared/plugins/registry-auth';
 
 import { AppsRuntimeClient } from '../apps/runtime-client.js';
+import { CATALOG_SECRET_READER } from '../plugins/catalogs.js';
 import { PluginsConfig, PluginsInApps, type PluginsConfigShape, type PluginsInAppsShape } from '../plugins/contract.js';
 import { makePlugins, pluginsContext, PluginsHost, type PluginsHostShape } from '../plugins/layer.js';
 import type { PluginService } from '../plugins/service.js';
@@ -48,6 +49,9 @@ export function pluginsConfigOf(
         runtimeToken: config.appsRuntime?.token,
         ingress: config.appsRuntime?.ingress,
         parentOrigin: config.appOrigin ?? '',
+        catalogSources: config.plugins?.catalogSources,
+        catalogHostRefusal: config.plugins?.catalogHostRefusal,
+        catalogCacheDir: config.plugins?.catalogCacheDir,
     };
 }
 
@@ -68,6 +72,8 @@ export function pluginsHost(
         personTimeZone: async (userId) => (await store.profiles.get(userId))?.fields.timezone,
         sync: () => workspace.counters.sync(),
         registryCredential: pluginRegistryCredential(config.plugins?.registryAuth, secrets),
+        // socio-7: an admin catalog's token, a Socio Secret by name, read at each fetch.
+        ...(secrets ? { catalogSecret: (name: string) => secrets.platformRead(name, CATALOG_SECRET_READER) } : {}),
     };
 }
 

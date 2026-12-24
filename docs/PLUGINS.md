@@ -737,19 +737,54 @@ Install grants the whole `permissions` list. There is no partial grant in this v
 
 ## Catalogs
 
-An instance offers exactly what `PLUGIN_CATALOGS` lists, and nothing else (CB-371). No plugin is offered just because this build ships it: the bundled plugins are catalog entries like any other. Unset, empty or `off`, the catalog is empty. Offering is not installing; nothing runs until an admin installs it. Entries, comma-separated:
+An instance offers exactly what `PLUGIN_CATALOGS` lists, and the catalogs admins add where the operator allows it ([below](#catalogs-admins-add)), and nothing else (CB-371). No plugin is offered just because this build ships it: the bundled plugins are catalog entries like any other. Unset, empty or `off`, the catalog is empty. Offering is not installing; nothing runs until an admin installs it. Entries, comma-separated:
 
 - `bundled:<id>` — a plugin shipped in this build. Unknown ids refuse to boot, except a removed plugin's (`calendar`), which is ignored with one warning.
-- `file:<path>` — a JSON file `{ "plugins": [ PluginManifest, … ] }` on the server. No URL is fetched.
+- `file:<path>` — a JSON file `{ "plugins": [ PluginManifest, … ] }` on the server.
+- `https://<host>/<path>` — the same document, fetched over https (socio-7). Add `|ENV_NAME` to send a bearer token: `ENV_NAME` names the env variable that holds it, or `ENV_NAME_FILE` the file that does (a Docker secret), as for `PLUGIN_REGISTRY_AUTH`. The token itself is never in `PLUGIN_CATALOGS`, the log or any page. Plain `http://` is accepted only for a loopback address (`127.0.0.1`, `[::1]`, `localhost`); a URL with a user name or password, or a `#fragment`, refuses to boot.
 - `-bundled:<id>` — accepted for compatibility: it stopped the calendar's default offer before CB-371. Since nothing is offered unless listed, it now takes nothing away; drop it from your settings when convenient. Unknown ids still refuse to boot (a removed plugin's is ignored, as above), and listing an id as both `bundled:<id>` and `-bundled:<id>` still refuses to boot, since it is contradictory.
 
-The bundled id today is `social-strategy`. For example, `PLUGIN_CATALOGS=bundled:social-strategy,file:/run/catalog.json` offers the planner and the file's plugins.
+The bundled id today is `social-strategy`. For example, `PLUGIN_CATALOGS=bundled:social-strategy,file:/run/catalog.json,https://catalog.example.com/plugins.json|CATALOG_TOKEN` offers the planner, the file's plugins and the URL catalog's.
 
 **The removed calendar in `PLUGIN_CATALOGS`.** `bundled:calendar` and `-bundled:calendar` still boot: Socio logs one warning ("the calendar plugin was removed from Socio. It is ignored; drop it from PLUGIN_CATALOGS") and offers nothing for them. Drop them from your settings.
 
 An exclusion only stops the offer; it never uninstalls anything or deletes data. A plugin already installed when its offer is removed (by `-bundled:<id>`, `off`, or a file entry taken out) stays installed and keeps working, in the state it was in: enabled or disabled, with its audience, settings, tools and data. **Plugins → Installed** shows it marked "no longer in the catalog", and an admin can still disable it or uninstall it there. Uninstall keeps its data, as always. Once uninstalled, it cannot be installed again until the catalog offers it again. Connected-agent scopes come from the catalog at boot, so while a plugin is not offered a new connection cannot be granted its scopes; socios keep its tools.
 
-Two operator settings say where a catalog set in `PLUGIN_CATALOGS` may be used (`bundled:<id>` is a catalog too; an exclusion adds nothing, so a `PLUGIN_CATALOGS` of only `-bundled:` entries is allowed on any host). `PLUGIN_CATALOG_HOSTS` lists the public hosts (from `APP_ORIGIN`, or `HOST`) that may offer one; unset, it is this instance's own host, so it adds no restriction. `PLUGIN_CATALOG_DENY_HOSTS` lists hosts that never may. When `PLUGIN_CATALOGS` is set on a host outside the first list or inside the second, Socio refuses to boot rather than offer plugins there. Pin `PLUGIN_CATALOG_HOSTS` to the instance a catalog is for, so a copy of that environment on another instance fails closed; put other instances' hosts in `PLUGIN_CATALOG_DENY_HOSTS` on their stacks as well. These are boot-time environment settings, not admin settings: an admin of the instance they protect must not be able to turn them off.
+Two operator settings say where a catalog set in `PLUGIN_CATALOGS` (or added by an admin) may be used (`bundled:<id>` is a catalog too; an exclusion adds nothing, so a `PLUGIN_CATALOGS` of only `-bundled:` entries is allowed on any host). `PLUGIN_CATALOG_HOSTS` lists the public hosts (from `APP_ORIGIN`, or `HOST`) that may offer one; unset, it is this instance's own host, so it adds no restriction. `PLUGIN_CATALOG_DENY_HOSTS` lists hosts that never may. When `PLUGIN_CATALOGS` is set on a host outside the first list or inside the second, Socio refuses to boot rather than offer plugins there. Pin `PLUGIN_CATALOG_HOSTS` to the instance a catalog is for, so a copy of that environment on another instance fails closed; put other instances' hosts in `PLUGIN_CATALOG_DENY_HOSTS` on their stacks as well. These are boot-time environment settings, not admin settings: an admin of the instance they protect must not be able to turn them off.
+
+### Several catalogs: precedence and failures
+
+**The first catalog listed wins.** Catalogs are read in order: the entries of `PLUGIN_CATALOGS` first, in the order they are written (they are _pinned_: admins can't remove them), then the catalogs admins add, in the order an admin puts them. When two catalogs list the same plugin id, the earlier one's copy is offered. The other copy is logged once and shown with its catalog as "also listed in X; the copy from Y is offered". To override a public catalog's copy of a plugin, list your own catalog before it. Until socio-7 the last of two files won, silently.
+
+**One catalog failing never hides the others.**
+
+- A file that can't be read, isn't JSON or has no `plugins` list refuses to boot, as before, and so does a file that lists a plugin this build ships. A broken file is a deployment mistake, the same on every build.
+- A URL catalog never stops the boot. It is fetched in the background at start, then every 15 minutes, and when an admin asks for a refresh. A fetch waits at most 10 seconds, reads at most 1 MB and follows at most 2 redirects (https only). It sends `User-Agent: socio-catalog/1` and nothing about the instance. Its token goes only to the catalog URL's own origin, and is dropped on a redirect to another one.
+- Each URL catalog's last good copy is kept in `plugin-catalogs/` next to the database, and read at boot, so a restart offers it at once. While a fetch fails, that copy is offered and the catalog reads "last good copy from <time>". With no good copy yet, that catalog offers nothing and shows its error; every other catalog is offered as usual.
+- Within any catalog, one entry this build can't read is skipped with a problem, and the rest are offered. A URL catalog that lists a plugin this build ships has that entry skipped, not the boot refused.
+- A refresh replaces what is offered the same way a restart does: **Update** sees a new version, and a plugin a catalog stops listing is "no longer in the catalog". Installed plugins keep their own manifests.
+- Connected-agent scopes are read at boot: a pinned URL catalog's come from its last good copy; plugins from admin catalogs get theirs after a restart.
+
+### Catalogs admins add
+
+An admin can add catalog URLs on the Plugins page (the API is `/api/plugins/catalogs`, below), only from sources the operator allows:
+
+- `PLUGIN_CATALOG_SOURCES` is a comma list of https origins (`https://catalog.example.com`, with its port if it isn't 443) and host suffixes (`.example.com`, which matches `catalog.example.com` and `a.b.example.com` over https, but not `example.com` itself). **Unset or empty, admins can't add any catalog.** An add from anywhere else is refused, naming the setting; a redirect from an admin catalog must stay inside it too. A malformed entry refuses to boot.
+- `PLUGIN_CATALOG_HOSTS` and `PLUGIN_CATALOG_DENY_HOSTS` (above) apply too: on a host they refuse, admins can't add catalogs, and the ones already saved aren't offered.
+- A catalog saved earlier whose origin `PLUGIN_CATALOG_SOURCES` no longer lists isn't offered, and its state says why. Plugins installed from it stay installed.
+- A token for an admin catalog is a Socio Secret: paste it in **Settings → Secrets**, and give the catalog the secret's name. It is read at each fetch (the secrets' audit names the reader `system:plugin-catalogs`) and never shown again.
+- Adding, removing and reordering are in the workspace audit (`plugin_catalog`), by the catalog's host and path: never its query string or token. At most 20 catalogs can be added.
+
+A remote catalog is trusted as much as a file: offering is not installing, and installs still go through the image allow list (`APPS_RUNTIME_IMAGE_ALLOW`, the pins) and an admin's approval.
+
+**The API** (admins only):
+
+- `GET /api/plugins/catalogs` lists every catalog in precedence order: `{ catalogs: [{ id, kind, pinned, position, label, state, reason?, code?, lastGoodAt?, fetchedAt?, authenticated, secretName?, entries, problems, addedBy?, addedAt? }] }`. `kind` is `bundled`, `file` or `url`; `label` is a bundled plugin's id, a file's name or a URL's host, never the full URL. `state` is `ok`, `stale` (a fetch failed, or none yet since this start, and the last good copy from `lastGoodAt` is offered), `failed` (no good copy: it offers nothing), `refused` (the settings above don't allow it) or `pending` (not fetched yet). `reason` is the redacted English, `code` the same by code. Times are in ms. `problems` are its skipped entries and its later copies of plugins an earlier catalog offers (`kind: "duplicate"`, with `offeredFrom`).
+- `POST /api/plugins/catalogs` with `{ "url": "https://…", "secretName": "CATALOG_TOKEN" }` (the secret is optional) adds one after the others, fetches it and answers `{ catalog, catalogs }`.
+- `PUT /api/plugins/catalogs/order` with `{ "ids": [...] }`, every added catalog's id once, puts them in that order.
+- `DELETE /api/plugins/catalogs/<id>` removes an added catalog and its kept copy; a pinned one answers `409` `plugins.catalog_pinned`.
+- `POST /api/plugins/catalogs/refresh` fetches every URL catalog now and answers `{ catalogs }`.
+- `GET /api/plugins` gives each catalog entry its `source`: `{ catalogId, kind, label }`.
 
 ## Enable the planner on one instance
 

@@ -34,7 +34,7 @@ import type { DotRequestLimits } from '../issues/contract.js';
 import type { MediaSettings } from '../media/contract.js';
 import { DEFAULT_PUSH_HOSTS, type PushSettings } from '../notifications/contract.js';
 import type { AnalyticsConfig } from '../operations/contract.js';
-import type { CatalogRef, PluginRuntime } from '../plugins/contract.js';
+import type { CatalogRef, CatalogSources, PluginRuntime } from '../plugins/contract.js';
 import type { JobSettings, ScheduleSettings } from '../schedules/contract.js';
 import type { SearchWebConfig } from '../search/contract.js';
 import type { StorageSettings } from '../storage/contract.js';
@@ -288,6 +288,12 @@ export interface PlatformConfig extends SearchWebConfig {
          * pull with, as JSON; the workspace secret of the same name wins.
          */
         registryAuth?: string;
+        /** `PLUGIN_CATALOG_SOURCES` (`catalogSourcesFromEnv`): where admins may add catalogs from. */
+        catalogSources?: CatalogSources;
+        /** Why `PLUGIN_CATALOG_HOSTS` / `PLUGIN_CATALOG_DENY_HOSTS` refuse catalogs here (`catalogHostRefusal`). */
+        catalogHostRefusal?: string;
+        /** Where URL catalogs' last good copies are kept: `plugin-catalogs` next to the database. */
+        catalogCacheDir?: string;
     };
     /** Hostnames through NPM and Cloudflare (`domainsSettingsFromEnv`); off when unset. */
     domains?: DomainsSetup;

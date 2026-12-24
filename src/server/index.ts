@@ -81,7 +81,7 @@ import { startAppRuntime } from './main.js';
 import { bootDatabase } from './modules/boot.js';
 import { priceSyncOrigin } from './operations/pricing/fetch.js';
 import { operationsSettingsFromEnv } from './operations/settings.js';
-import { catalogsFromEnv } from './plugins/catalog.js';
+import { catalogHostRefusal, catalogsFromEnv, catalogSourcesFromEnv } from './plugins/catalog.js';
 import { pluginRegistryAuthFromEnv, pluginServiceTokenFromEnv } from './plugins/identity.js';
 import { sharedReplayer } from './replay/pool.js';
 import { hungExitMsFromEnv, startHungWatchdog } from './runtime/hung-watchdog.js';
@@ -198,6 +198,10 @@ const config: PlatformConfig = {
     // They run as services of the same apps runtime as promoted mini apps.
     plugins: {
         catalogs: catalogsFromEnv(process.env),
+        // socio-7: where admins may add catalogs from, and whether this host may offer any.
+        catalogSources: catalogSourcesFromEnv(process.env),
+        catalogHostRefusal: catalogHostRefusal(process.env),
+        catalogCacheDir: join(dirname(database), 'plugin-catalogs'),
         // Deprecated by Socio Secrets: read for one release, with a warning.
         ...pluginServiceTokenFromEnv(process.env, (line) => console.warn(line)),
         ...pluginRegistryAuthFromEnv(process.env, (line) => console.warn(line)),

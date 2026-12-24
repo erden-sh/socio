@@ -278,6 +278,8 @@ export const REFERENCES: Reference[] = [
     history('issue_links', 'removedBy', 'users'),
     history('issue_relations', 'createdBy', 'users'),
     history('issue_components', 'addedBy', 'users'),
+    // socio-7: who added a plugin catalog; the catalog is the workspace's, kept.
+    history('plugin_catalogs', 'addedBy', 'users'),
     history('issue_relations', 'removedBy', 'users'),
     history('issue_triage', 'decidedBy', 'users'),
     history('issue_agent_actions', 'userId', 'users'),

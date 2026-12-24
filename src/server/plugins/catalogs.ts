@@ -1,0 +1,640 @@
+/**
+ * Several plugin catalogs per instance (socio-7): the operator's pinned
+ * `PLUGIN_CATALOGS` first, in their order, then the catalogs admins add
+ * (`plugin_catalogs`), in theirs. On a duplicate plugin id the first
+ * catalog's copy is offered (`mergeCatalogs`).
+ *
+ * Bundled and file catalogs are read once, at boot; a broken file still
+ * refuses it. URL catalogs are fetched without blocking boot, then every
+ * `CATALOG_REFRESH_MS` and on an admin's refresh. Each one's last good copy
+ * is kept in the data directory and read at boot, so a restart offers it at
+ * once, and is offered while a fetch fails ("last good copy from …"). With
+ * none, that catalog offers nothing and shows why; the others are not
+ * affected. Every change of what is offered goes through `assemble`, the
+ * path boot takes, so update detection and "no longer in the catalog" read
+ * the same after a refresh as after a restart.
+ *
+ * Admin catalogs are offered only while the instance-host policy
+ * (`PLUGIN_CATALOG_HOSTS`, `PLUGIN_CATALOG_DENY_HOSTS`) allows catalogs here
+ * and `PLUGIN_CATALOG_SOURCES` lists their origin; otherwise their state says
+ * why. Their token is a Socio Secret, by name, read at each fetch.
+ */
+import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import type { DatabaseSync } from 'node:sqlite';
+
+import { transaction } from '@socio/data/open';
+import { redactAppLog } from '@socio/foundation/apps/log-redact';
+import type { ErrorParams } from '@socio/shared/api-error';
+import type { PluginManifest } from '@socio/shared/plugins/plugins';
+import { SECRET_NAME, SECRET_NAME_HINT } from '@socio/shared/workspace-secrets';
+
+import { bundledPlugins } from './bundled.js';
+import {
+    CatalogFetchError,
+    fetchCatalogDocument,
+    readCachedCatalog,
+    removeCachedCatalog,
+    writeCachedCatalog,
+    type CatalogFetchCode,
+} from './catalog-fetch.js';
+import {
+    catalogDuplicateLine,
+    catalogLabel,
+    catalogProblemLine,
+    catalogSourceAllows,
+    checkCatalogUrl,
+    mergeCatalogs,
+    parseCatalogDocument,
+    readCatalogFile,
+    type CatalogEntries,
+    type CatalogPart,
+    type CatalogProblem,
+} from './catalog.js';
+import type { CatalogRef, CatalogSources } from './contract.js';
+import { SqlitePluginCatalogs, type AdminCatalogRow } from './infra/catalogs.js';
+
+/** How often URL catalogs are fetched again. */
+export const CATALOG_REFRESH_MS = 15 * 60_000;
+/** The most catalogs admins may add. */
+export const ADMIN_CATALOGS_MAX = 20;
+/** Who reads an admin catalog's token from Socio Secrets, in the secrets' audit. */
+export const CATALOG_SECRET_READER = 'system:plugin-catalogs';
+
+/** Where an offer came from, for Discover's label (PR 2). */
+export interface CatalogSource {
+    catalogId: string;
+    kind: CatalogRef['kind'];
+    /** A bundled plugin's id, a file's name or a URL catalog's host. */
+    label: string;
+}
+
+/**
+ * One catalog's state, as the admin's Catalogs section shows it:
+ * - `ok`: offered from its latest fetch (or, a file or bundled plugin, read at boot);
+ * - `stale`: its latest fetch failed, and its last good copy (`lastGoodAt`) is offered;
+ * - `failed`: no good copy, so it offers nothing (`reason`);
+ * - `refused`: not offered by the operator's settings (`reason`);
+ * - `pending`: not fetched yet, and no good copy kept.
+ */
+export type CatalogStateName = 'ok' | 'stale' | 'failed' | 'refused' | 'pending';
+
+export interface CatalogStateView {
+    id: string;
+    kind: CatalogRef['kind'];
+    /** `PLUGIN_CATALOGS`' (the operator's; admins can't remove it), else an admin's. */
+    pinned: boolean;
+    /** Its place in precedence, from 1: the first catalog listing a plugin is the one offered. */
+    position: number;
+    /** A bundled plugin's id, a file's name or a URL's host: never the full URL or a token. */
+    label: string;
+    state: CatalogStateName;
+    /** Why it is `stale`, `failed` or `refused`, in English, redacted. */
+    reason?: string;
+    /** `reason` by code: a fetch's (`CatalogFetchCode`), or `host_refused`, `sources_unset`, `source_refused`. */
+    code?: CatalogFetchCode | 'host_refused' | 'sources_unset' | 'source_refused';
+    /** When its offered copy was fetched (ms), a URL catalog's. */
+    lastGoodAt?: number;
+    /** When it was last fetched, successfully or not (ms). */
+    fetchedAt?: number;
+    /** Whether a token is sent with its fetch. */
+    authenticated: boolean;
+    /** An admin catalog's token: the Socio Secret's name. */
+    secretName?: string;
+    /** The entries it lists that this build reads, before duplicates. */
+    entries: number;
+    /** Its skipped entries (`needs_socio`, `invalid`) and later copies of plugins an earlier catalog offers (`duplicate`). */
+    problems: CatalogProblem[];
+    /** An admin catalog's: who added it and when. */
+    addedBy?: string;
+    addedAt?: number;
+}
+
+/** A catalog request refused: its English, status and code (`plugins.<reason>`). */
+export class PluginCatalogError extends Error {
+    constructor(
+        message: string,
+        readonly status: 400 | 403 | 404 | 409,
+        readonly code: string,
+        readonly params?: ErrorParams,
+    ) {
+        super(message);
+    }
+}
+
+/** What `PluginCatalogs` hands the service on each change: the offers and their problems. */
+export interface AssembledCatalog {
+    offers: Map<string, PluginManifest>;
+    /** Skipped entries of the catalogs offered. */
+    problems: CatalogProblem[];
+    /** Later copies of plugins an earlier catalog offers. */
+    duplicates: CatalogProblem[];
+    sources: Map<string, CatalogSource>;
+}
+
+export interface PluginCatalogsOptions {
+    pinned: readonly CatalogRef[];
+    socioVersion?: string;
+    /** `PLUGIN_CATALOG_SOURCES`; none: admins can't add catalogs. */
+    sources?: CatalogSources;
+    /** Why the instance-host policy refuses catalogs here (`catalogHostRefusal`). */
+    hostRefusal?: string;
+    /** Where URL catalogs' last good copies are kept; none: not kept. */
+    cacheDir?: string;
+    /** Where a pinned catalog's `|ENV_NAME` token is read (default `process.env`). */
+    env?: Record<string, string | undefined>;
+    /** Reads an `ENV_NAME_FILE` (default the file system). */
+    readFile?: (path: string) => string;
+    fetch?: typeof fetch;
+    /** For tests: the fetch's limit. */
+    timeoutMs?: number;
+    now?: () => number;
+    log: (line: string) => void;
+    onChange: (assembled: AssembledCatalog) => void;
+}
+
+interface UrlState {
+    fetchedAt?: number;
+    lastGood?: { fetchedAt: number; entries: CatalogEntries };
+    error?: { reason: string; code: CatalogFetchCode };
+}
+
+/** One catalog in precedence order: a pinned ref, or an admin's row. */
+type Listed =
+    | { id: string; pinned: true; ref: CatalogRef }
+    | { id: string; pinned: false; ref: Extract<CatalogRef, { kind: 'url' }>; row: AdminCatalogRow };
+
+const urlKey = (id: string, url: string) => `${id} ${url}`;
+
+export class PluginCatalogs {
+    private repo: SqlitePluginCatalogs;
+    /** Bundled and file catalogs, read at boot, by pinned id. */
+    private fixed = new Map<string, CatalogEntries>();
+    private urls = new Map<string, UrlState>();
+    private admin: AdminCatalogRow[] = [];
+    private adminStamp = '';
+    private lastRefresh = 0;
+    private chain: Promise<void> = Promise.resolve();
+    private logged = new Set<string>();
+    private secretRead?: (name: string) => string | undefined;
+    private assembled!: AssembledCatalog;
+
+    constructor(
+        private db: DatabaseSync,
+        private options: PluginCatalogsOptions,
+    ) {
+        this.repo = new SqlitePluginCatalogs(db);
+        options.pinned.forEach((ref, index) => {
+            const id = `env-${index + 1}`;
+            if (ref.kind === 'file') {
+                // A broken file refuses boot, as before.
+                this.fixed.set(id, readCatalogFile(ref.path, { socioVersion: options.socioVersion }));
+            }
+        });
+        this.readAdmin();
+        for (const item of this.listed()) {
+            if (item.ref.kind === 'url') {
+                this.loadCached(item.id, item.ref.url, catalogLabel(item.ref));
+            }
+        }
+        this.assemble();
+    }
+
+    /** Admin catalogs' tokens: Socio Secrets, by name, read at each fetch. */
+    useSecrets(read: (name: string) => string | undefined) {
+        this.secretRead = read;
+    }
+
+    private now() {
+        return this.options.now?.() ?? Date.now();
+    }
+
+    private readAdmin() {
+        this.admin = this.repo.list();
+        this.adminStamp = JSON.stringify(this.admin.map((row) => [row.id, row.position, row.url, row.secretName]));
+    }
+
+    private listed(): Listed[] {
+        return [
+            ...this.options.pinned.map((ref, index) => ({ id: `env-${index + 1}`, pinned: true as const, ref })),
+            ...this.admin.map((row) => ({
+                id: row.id,
+                pinned: false as const,
+                ref: { kind: 'url' as const, url: row.url },
+                row,
+            })),
+        ];
+    }
+
+    private parse(document: unknown, label: string) {
+        return parseCatalogDocument(document, label, { socioVersion: this.options.socioVersion, shipped: 'skip' });
+    }
+
+    private loadCached(id: string, url: string, label: string) {
+        const kept = readCachedCatalog(this.options.cacheDir, url);
+        if (!kept) {
+            return;
+        }
+        try {
+            const entries = this.parse(kept.document, label);
+            this.urls.set(urlKey(id, url), { lastGood: { fetchedAt: kept.fetchedAt, entries } });
+        } catch {
+            // A copy this build can't read is no copy.
+        }
+    }
+
+    /** Why an admin catalog isn't offered or fetched now, or undefined when it is. */
+    private refusal(url: string): Pick<CatalogStateView, 'reason' | 'code'> | undefined {
+        if (this.options.hostRefusal) {
+            return {
+                code: 'host_refused',
+                reason: `Admin catalogs aren’t offered on this instance: ${this.options.hostRefusal}`,
+            };
+        }
+        const sources = this.options.sources;
+        if (!sources || (!sources.origins.length && !sources.suffixes.length)) {
+            return {
+                code: 'sources_unset',
+                reason: 'PLUGIN_CATALOG_SOURCES is not set, so no admin catalog is offered.',
+            };
+        }
+        const checked = checkCatalogUrl(url);
+        if ('problem' in checked) {
+            return { code: 'source_refused', reason: checked.problem };
+        }
+        if (!catalogSourceAllows(sources, checked.url)) {
+            return {
+                code: 'source_refused',
+                reason: `PLUGIN_CATALOG_SOURCES doesn’t list ${checked.url.host}, so this catalog isn’t offered.`,
+            };
+        }
+        return undefined;
+    }
+
+    /** Rebuilds the offers from every catalog's current entries, then hands them to the service. */
+    private assemble() {
+        const parts: CatalogPart[] = [];
+        const problems: CatalogProblem[] = [];
+        const kinds: CatalogSource[] = [];
+        for (const item of this.listed()) {
+            const label = item.ref.kind === 'file' ? item.ref.path : catalogLabel(item.ref);
+            let entries: CatalogEntries | undefined;
+            if (item.ref.kind === 'bundled') {
+                const bundled = bundledPlugins[item.ref.id]?.manifest;
+                entries = { manifests: bundled ? [bundled] : [], problems: [] };
+            } else if (item.ref.kind === 'file') {
+                entries = this.fixed.get(item.id);
+            } else if (item.pinned || !this.refusal(item.ref.url)) {
+                entries = this.urls.get(urlKey(item.id, item.ref.url))?.lastGood?.entries;
+            }
+            parts.push({ id: item.id, label, manifests: entries?.manifests ?? [] });
+            kinds.push({ catalogId: item.id, kind: item.ref.kind, label: catalogLabel(item.ref) });
+            problems.push(...(entries?.problems ?? []).map((problem) => ({ ...problem, catalogId: item.id })));
+        }
+        const merged = mergeCatalogs(parts);
+        const sources = new Map<string, CatalogSource>();
+        for (const [pluginId, index] of merged.sources) {
+            sources.set(pluginId, kinds[index]!);
+        }
+        for (const problem of problems) {
+            this.logOnce(problem, catalogProblemLine(problem));
+        }
+        for (const problem of merged.duplicates) {
+            this.logOnce(problem, catalogDuplicateLine(problem));
+        }
+        this.assembled = { offers: merged.offers, problems, duplicates: merged.duplicates, sources };
+        this.options.onChange(this.assembled);
+    }
+
+    private logOnce(problem: CatalogProblem, line: string) {
+        const key = `${problem.catalogId ?? problem.catalog}|${problem.entry}|${problem.kind}|${problem.reason}`;
+        if (!this.logged.has(key)) {
+            this.logged.add(key);
+            this.options.log(line);
+        }
+    }
+
+    /** The token a URL catalog's fetch sends, or why it can't be read. */
+    private token(item: Listed): { token?: string } | { missing: string } {
+        if (item.pinned) {
+            const name = item.ref.kind === 'url' ? item.ref.tokenEnv : undefined;
+            if (!name) {
+                return {};
+            }
+            const env = this.options.env ?? process.env;
+            const direct = env[name]?.trim();
+            if (direct) {
+                return { token: direct };
+            }
+            const file = env[`${name}_FILE`]?.trim();
+            if (file) {
+                try {
+                    const value = (this.options.readFile ?? ((path) => readFileSync(path, 'utf8')))(file).trim();
+                    if (value) {
+                        return { token: value };
+                    }
+                } catch {
+                    return { missing: `${name}_FILE could not be read.` };
+                }
+            }
+            return { missing: `Its token’s env variable ${name} (or ${name}_FILE) is not set.` };
+        }
+        const name = item.row.secretName;
+        if (!name) {
+            return {};
+        }
+        const value = this.secretRead?.(name);
+        return value ? { token: value } : { missing: `Its token’s Socio Secret ${name} is not set.` };
+    }
+
+    private async fetchOne(item: Listed) {
+        if (item.ref.kind !== 'url') {
+            return;
+        }
+        const key = urlKey(item.id, item.ref.url);
+        const label = catalogLabel(item.ref);
+        const state: UrlState = { ...this.urls.get(key) };
+        const at = this.now();
+        state.fetchedAt = at;
+        const credential = this.token(item);
+        try {
+            if ('missing' in credential) {
+                throw new CatalogFetchError(credential.missing, 'token_missing');
+            }
+            const document = await fetchCatalogDocument(item.ref.url, {
+                ...(credential.token ? { token: credential.token } : {}),
+                ...(item.pinned ? {} : { mayRedirectTo: (url: URL) => catalogSourceAllows(this.options.sources, url) }),
+                ...(this.options.fetch ? { fetch: this.options.fetch } : {}),
+                ...(this.options.timeoutMs ? { timeoutMs: this.options.timeoutMs } : {}),
+            });
+            let entries: CatalogEntries;
+            try {
+                entries = this.parse(document, label);
+            } catch (error) {
+                throw new CatalogFetchError(
+                    error instanceof Error ? error.message : `${label} is not a catalog.`,
+                    'not_a_catalog',
+                );
+            }
+            state.lastGood = { fetchedAt: at, entries };
+            delete state.error;
+            try {
+                writeCachedCatalog(this.options.cacheDir, item.ref.url, { fetchedAt: at, document });
+            } catch {
+                this.options.log(`Plugins: could not keep the last good copy of the catalog ${label}.`);
+            }
+        } catch (error) {
+            const secret = 'token' in credential ? credential.token : undefined;
+            const message = error instanceof Error ? error.message : `${label} could not be fetched.`;
+            const reason = redactAppLog(message, [secret]).slice(0, 300);
+            const code = error instanceof CatalogFetchError ? error.code : 'unreachable';
+            const changed = state.error?.reason !== reason;
+            state.error = { reason, code };
+            if (changed) {
+                this.options.log(
+                    `Plugins: the catalog ${label} could not be fetched: ${reason}${state.lastGood ? ' Its last good copy is offered.' : ' It offers nothing until it can be.'}`,
+                );
+            }
+        }
+        this.urls.set(key, state);
+    }
+
+    private async refreshNow(ids?: readonly string[]) {
+        this.readAdmin();
+        if (!ids) {
+            this.lastRefresh = this.now();
+        }
+        const due = this.listed().filter(
+            (item) =>
+                item.ref.kind === 'url' &&
+                (!ids || ids.includes(item.id)) &&
+                (item.pinned || !this.refusal(item.ref.url)),
+        );
+        await Promise.all(due.map((item) => this.fetchOne(item)));
+        this.assemble();
+    }
+
+    /**
+     * Fetches URL catalogs again (`ids`: only those), one refresh at a
+     * time, then rebuilds the offers. Never throws: a failure is the
+     * catalog's state.
+     */
+    refresh(ids?: readonly string[]) {
+        const next = this.chain.then(() => this.refreshNow(ids));
+        this.chain = next.catch(() => undefined);
+        return next;
+    }
+
+    /**
+     * Whether the plugins tick should refresh now: `CATALOG_REFRESH_MS`
+     * since the last one, or the admin catalogs changed on another
+     * runtime of the deploy.
+     */
+    refreshDue() {
+        if (this.now() - this.lastRefresh >= CATALOG_REFRESH_MS) {
+            return true;
+        }
+        const before = this.adminStamp;
+        this.readAdmin();
+        return this.adminStamp !== before;
+    }
+
+    current() {
+        return this.assembled;
+    }
+
+    /** Every catalog in precedence order, with its state. */
+    list(): CatalogStateView[] {
+        const duplicates = this.assembled.duplicates;
+        return this.listed().map((item, index) => {
+            const label = catalogLabel(item.ref);
+            const base = {
+                id: item.id,
+                kind: item.ref.kind,
+                pinned: item.pinned,
+                position: index + 1,
+                label,
+                authenticated: item.pinned ? item.ref.kind === 'url' && !!item.ref.tokenEnv : !!item.row.secretName,
+                ...(item.pinned ? {} : item.row.secretName ? { secretName: item.row.secretName } : {}),
+                ...(item.pinned ? {} : { addedBy: item.row.addedBy, addedAt: item.row.addedAt }),
+            };
+            const own = (problems: readonly CatalogProblem[]) =>
+                problems.map((problem) => ({ ...problem, catalogId: item.id }));
+            const later = duplicates
+                .filter((problem) => problem.catalogId === item.id)
+                .map((problem) => ({ ...problem }));
+            if (item.ref.kind !== 'url') {
+                const file = item.ref.kind === 'file' ? this.fixed.get(item.id) : undefined;
+                return {
+                    ...base,
+                    state: 'ok' as const,
+                    entries: file ? file.manifests.length : bundledPlugins[(item.ref as { id: string }).id] ? 1 : 0,
+                    problems: [...own(file?.problems ?? []), ...later],
+                };
+            }
+            const refused = item.pinned ? undefined : this.refusal(item.ref.url);
+            const url = this.urls.get(urlKey(item.id, item.ref.url));
+            if (refused) {
+                return {
+                    ...base,
+                    state: 'refused' as const,
+                    ...refused,
+                    entries: 0,
+                    problems: [],
+                    ...(url?.fetchedAt ? { fetchedAt: url.fetchedAt } : {}),
+                };
+            }
+            const good = url?.lastGood;
+            const state: CatalogStateName = url?.error
+                ? good
+                    ? 'stale'
+                    : 'failed'
+                : good
+                  ? url?.fetchedAt
+                      ? 'ok'
+                      : 'stale'
+                  : 'pending';
+            return {
+                ...base,
+                state,
+                ...(url?.error ? { reason: url.error.reason, code: url.error.code } : {}),
+                ...(state === 'stale' && !url?.error
+                    ? { reason: 'Not fetched since this server started; its last good copy is offered.' }
+                    : {}),
+                ...(good ? { lastGoodAt: good.fetchedAt } : {}),
+                ...(url?.fetchedAt ? { fetchedAt: url.fetchedAt } : {}),
+                entries: good?.entries.manifests.length ?? 0,
+                problems: [...own(good?.entries.problems ?? []), ...later],
+            };
+        });
+    }
+
+    /** One catalog's state, or undefined. */
+    get(id: string) {
+        return this.list().find((item) => item.id === id);
+    }
+
+    /**
+     * An admin adds a catalog (after the others): refused, saying why, when
+     * the instance-host policy refuses catalogs here, when
+     * `PLUGIN_CATALOG_SOURCES` is unset or doesn't list its origin, or when
+     * it is listed already. Fetched at once; answers its state.
+     */
+    async add(input: { url: unknown; secretName?: unknown }, by: string) {
+        if (this.options.hostRefusal) {
+            throw new PluginCatalogError(
+                `Catalogs can’t be added on this instance: ${this.options.hostRefusal}`,
+                403,
+                'plugins.catalog_host_refused',
+            );
+        }
+        const raw = typeof input.url === 'string' ? input.url.trim() : '';
+        const checked = checkCatalogUrl(raw);
+        if ('problem' in checked) {
+            throw new PluginCatalogError(checked.problem, 400, 'plugins.catalog_url_invalid');
+        }
+        const sources = this.options.sources;
+        if (!sources || (!sources.origins.length && !sources.suffixes.length)) {
+            throw new PluginCatalogError(
+                'Admins can’t add catalogs until the operator sets PLUGIN_CATALOG_SOURCES.',
+                403,
+                'plugins.catalog_sources_unset',
+                { setting: 'PLUGIN_CATALOG_SOURCES' },
+            );
+        }
+        if (!catalogSourceAllows(sources, checked.url)) {
+            throw new PluginCatalogError(
+                `PLUGIN_CATALOG_SOURCES doesn’t list ${checked.url.host}, so it can’t be added.`,
+                403,
+                'plugins.catalog_source_refused',
+                { host: checked.url.host, setting: 'PLUGIN_CATALOG_SOURCES' },
+            );
+        }
+        let secretName: string | null = null;
+        if (input.secretName !== undefined && input.secretName !== null && input.secretName !== '') {
+            if (typeof input.secretName !== 'string' || !SECRET_NAME.test(input.secretName)) {
+                throw new PluginCatalogError(
+                    `A catalog’s token is a Socio Secret’s name: ${SECRET_NAME_HINT}.`,
+                    400,
+                    'plugins.catalog_secret_invalid',
+                );
+            }
+            secretName = input.secretName;
+        }
+        this.readAdmin();
+        const url = checked.url.href;
+        const listed = this.listed().some((item) => item.ref.kind === 'url' && item.ref.url === url);
+        if (listed) {
+            throw new PluginCatalogError('That catalog is listed already.', 409, 'plugins.catalog_exists');
+        }
+        if (this.admin.length >= ADMIN_CATALOGS_MAX) {
+            throw new PluginCatalogError(
+                `At most ${ADMIN_CATALOGS_MAX} catalogs can be added.`,
+                409,
+                'plugins.catalog_limit',
+                { max: ADMIN_CATALOGS_MAX },
+            );
+        }
+        const row: AdminCatalogRow = {
+            id: `cat_${randomBytes(9).toString('base64url')}`,
+            position: Math.max(0, ...this.admin.map((item) => item.position)) + 1,
+            url,
+            secretName,
+            addedBy: by,
+            addedAt: this.now(),
+        };
+        await transaction(this.db, 'add plugin catalog', () => this.repo.insert(row));
+        await this.refresh([row.id]);
+        return this.get(row.id)!;
+    }
+
+    /** An admin removes a catalog they added; a pinned one is the operator's. Answers what it was. */
+    async remove(id: string) {
+        this.readAdmin();
+        if (this.options.pinned.some((_, index) => `env-${index + 1}` === id)) {
+            throw new PluginCatalogError(
+                'That catalog is set by the operator (PLUGIN_CATALOGS); it can’t be removed here.',
+                409,
+                'plugins.catalog_pinned',
+            );
+        }
+        const row = this.admin.find((item) => item.id === id);
+        if (!row) {
+            throw new PluginCatalogError('There is no such catalog.', 404, 'plugins.catalog_not_found');
+        }
+        await transaction(this.db, 'remove plugin catalog', () => this.repo.delete(id));
+        this.urls.delete(urlKey(id, row.url));
+        try {
+            removeCachedCatalog(this.options.cacheDir, row.url);
+        } catch {
+            /* A copy left behind is never offered: no row lists it. */
+        }
+        this.readAdmin();
+        this.assemble();
+        return { id, label: catalogLabel({ kind: 'url', url: row.url }), url: row.url };
+    }
+
+    /** An admin puts the catalogs they added in a new order: `ids` names every one of them once. */
+    async reorder(ids: unknown) {
+        this.readAdmin();
+        const known = this.admin.map((row) => row.id);
+        if (
+            !Array.isArray(ids) ||
+            ids.length !== known.length ||
+            new Set(ids).size !== ids.length ||
+            !ids.every((id) => typeof id === 'string' && known.includes(id))
+        ) {
+            throw new PluginCatalogError(
+                'Send { "ids": [...] } with every added catalog’s id once, in the new order.',
+                400,
+                'plugins.catalog_order_invalid',
+            );
+        }
+        await transaction(this.db, 'reorder plugin catalogs', () => {
+            (ids as string[]).forEach((id, index) => this.repo.setPosition(id, index + 1));
+        });
+        this.readAdmin();
+        this.assemble();
+        return this.list();
+    }
+}
