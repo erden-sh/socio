@@ -11,6 +11,7 @@ import { TURN_FAILURE_MESSAGES } from '@socio/foundation/observability/failures'
 import { OUTPUT_LIMIT_NOTE } from '@socio/foundation/turns/output-limit';
 import { LOOP_END_EVENT, type LoopEnd } from '@socio/shared/loop-end';
 import { pageReviewTool } from '@socio/shared/pages/page-review';
+import { loopRound } from '@socio/shared/runs/run-trace';
 
 import { dotModelRoundsFromEnv, type PlatformConfig } from '../src/server/composition/config.js';
 import { spacePages } from '../src/server/composition/pages.js';
@@ -101,7 +102,7 @@ async function runStored(agent: DotAgent, input: RunAgentInput) {
             errorDetail: string | null;
         };
         db.close();
-        return { events, row };
+        return { events, row, trace: runner.runTrace(input.runId)?.trace };
     } finally {
         runner.close();
         rmSync(dir, { recursive: true, force: true });
@@ -455,7 +456,7 @@ it('ends a turn whose tool calls the output limit cuts off twice, saying why (CB
     );
 });
 
-it('keeps an answer the output limit cut off, and ends a round cut off before it wrote anything (CB-126)', async () => {
+it('keeps an answer the output limit cut off, and ends a round cut off twice before it wrote anything (CB-126, socio-133)', async () => {
     const f = fixture();
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
         completion({ role: 'assistant', content: 'A long answer that' }, 'length'),
@@ -465,12 +466,41 @@ it('keeps an answer the output limit cut off, and ends a round cut off before it
     expect(loopEnds(events)).toEqual([{ reason: 'output_limit', rounds: 1, cap: 30 }]);
     vi.restoreAllMocks();
 
+    // An empty cut-off round is sent again once, with the nudge, in the same round.
     const empty = fixture();
-    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(completion({ role: 'assistant' }, 'length'));
+    const network = vi
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(completion({ role: 'assistant' }, 'length'))
+        .mockResolvedValueOnce(completion({ role: 'assistant' }, 'length'))
+        .mockResolvedValue(completion({ role: 'assistant', content: 'Never requested.' }));
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const ended = await runStored(empty.agent, empty.input);
+    expect(network).toHaveBeenCalledTimes(2);
     expect(ended.events.find((event) => event.type === EventType.RUN_ERROR)).toMatchObject({ code: 'output_limit' });
+    expect(ended.row.errorDetail).toContain('again after it was asked to take smaller steps');
     expect(loopEnds(ended.events)).toEqual([{ reason: 'output_limit', rounds: 1, cap: 30 }]);
+});
+
+it('traces an empty cut-off round sent again as a retry of its round, so later rounds keep their numbers (socio-133)', async () => {
+    const f = fixture();
+    const network = vi
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(completion({ role: 'assistant' }, 'length'))
+        .mockResolvedValueOnce(callRound('spaces', 'list_authorized_spaces', '{}'))
+        .mockResolvedValueOnce(completion({ role: 'assistant', content: 'Listed the Spaces.' }));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { events, row, trace } = await runStored(f.agent, f.input);
+    expect(network).toHaveBeenCalledTimes(3);
+    expect(row).toMatchObject({ status: 'finished', errorDetail: null });
+    expect(loopEnds(events)).toEqual([{ reason: 'completed', rounds: 2, cap: 30 }]);
+    expect(trace!.rounds.map((round) => [round.round, round.stop, round.retry, round.cause])).toEqual([
+        [1, 'length', undefined, undefined],
+        [1, 'tool_calls', 1, 'output_limit'],
+        [2, 'stop', undefined, undefined],
+    ]);
+    expect(trace!.rounds.filter(loopRound)).toHaveLength(2);
+    expect(trace!.tools.map((tool) => [tool.round, tool.name])).toEqual([[1, 'list_authorized_spaces']]);
+    expect(trace!.totals?.rounds).toBe(2);
 });
 
 it('says how the loop ended when it fails, is stopped or waits for the person', async () => {

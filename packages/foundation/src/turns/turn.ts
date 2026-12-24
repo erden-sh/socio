@@ -47,6 +47,8 @@ export interface DotTurn {
     toolNames: () => readonly string[];
     /** The images this turn's model is shown at most (0: it has no vision). */
     maxImages?: number;
+    /** The tokens one reply of this turn's model has room for, when known (socio-133). */
+    outputTokens?: number;
     /**
      * The context window, in tokens, of this turn's model as its prompt is
      * fitted to (`contextBudget`); absent when the turn's builder doesn't say.
