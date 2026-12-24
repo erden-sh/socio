@@ -115,7 +115,7 @@
         },
         "tool-call-recovery": {
             "title": "Tool call recovery",
-            "description": "Socios recover more of the tool calls a small model gets slightly wrong: inputs sent as text, tool calls written out as text, and clearer errors for the model to fix the rest."
+            "description": "Socios recover more of the tool calls a small model gets slightly wrong: tool calls written out as text, optional fields shown as optional, and clearer errors for the model to fix the rest."
         },
         "datasets-in-spaces": {
             "title": "Datasets in Spaces",
