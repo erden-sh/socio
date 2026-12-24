@@ -31,7 +31,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ### New
 
-- **Plugin pages that show a dataset view (server side):** a plugin's manifest can now declare pages that show one of its own dataset views (`pages`). Socio checks them when it reads the manifest, marks a page that names a view the plugin doesn't declare as invalid without refusing the plugin, and answers what such a page shows each person, falling back to the table's default view when the declared one is gone (`GET /api/plugins/<id>/page-view`). The web page itself comes in a later change: until then, the plugin's own page still shows at that address. Plugins that use this need this release (`minSocio`) (factory-292).
+- **Plugin pages that show a dataset view:** a plugin's manifest can now give one of its pages to the workspace. At that page, Socio shows the plugin's own dataset view (a board, a table, a list), with its filters, sorting and view switcher, as the person, in place of the plugin's own page. If someone deletes the view, the page opens the table's default view and says so. Someone who can't read the dataset is told it isn't shared with them yet, and an admin gets a button to share it with a Space. A page can also say what it shows while the view is still empty. Plugins that use this need this release (`minSocio`) (factory-292).
 
 ## v0.76.2 (2026-12-24)
 
