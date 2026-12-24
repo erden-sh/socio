@@ -40,6 +40,12 @@
         "failing": "Backup failing",
         "stale": "Backup out of date"
     },
+    "job-badge": {
+        "failing_one": "Job failing",
+        "failing_other": "{{count}} jobs failing",
+        "stale_one": "Job not running",
+        "stale_other": "{{count}} jobs not running"
+    },
     "storage-warning": {
         "not-backed-up": "Not backed up",
         "private": "Private storage",

@@ -15,11 +15,13 @@ import ROUTES from '@socio/i18n/route-namespaces.json';
 import type { AppAttemptsState, AppsState, AppView, DotAppsState, PromotionPlan } from '@socio/shared/apps/app-types';
 import type { PluginDataBudget } from '@socio/shared/data-types';
 import type { PluginBindingPlan } from '@socio/shared/plugins/bindings';
+import type { PluginJobView } from '@socio/shared/plugins/plugin-jobs';
 import type { PluginUpdateReview } from '@socio/shared/plugins/plugin-update';
 import type { PluginLauncherEntry } from '@socio/shared/plugins/plugins';
 import type { State, WorkspaceState } from '@socio/shared/types';
 import type { PageI18n } from '@socio/shared/web/web';
 
+import type { PluginJobs } from '../src/modules/plugins/plugin-jobs';
 import type { InstalledRow, PluginBackups, PluginList } from '../src/modules/plugins/plugin-rows';
 
 import { fetchServices, createTestRouter } from './helpers/app-router';
@@ -273,6 +275,47 @@ const BINDINGS: PluginBindingPlan = {
             candidates: [],
             preselected: null,
         },
+    ],
+};
+/** Omega's jobs (socio-157): one of each state, so the Jobs section shows all of its words. */
+const job = (patch: Partial<PluginJobView>): PluginJobView => ({
+    job: 'upsilon',
+    everySeconds: 900,
+    lastReportAt: now - 60_000,
+    lastSuccessAt: now - 60_000,
+    lastFailureAt: null,
+    streak: 0,
+    failingSince: null,
+    code: null,
+    reason: null,
+    state: 'ok',
+    failing: false,
+    stale: false,
+    ...patch,
+});
+const JOBS: PluginJobs = {
+    jobs: [
+        job({}),
+        job({
+            job: 'omicron',
+            lastSuccessAt: null,
+            lastFailureAt: now - 60_000,
+            streak: 4,
+            failingSince: now - 3_600_000,
+            code: 'tau',
+            reason: 'Sigma',
+            state: 'failing',
+            failing: true,
+        }),
+        job({
+            job: 'lambda',
+            lastFailureAt: now - 60_000,
+            streak: 1,
+            failingSince: now - 60_000,
+            code: 'tau',
+            state: 'pending',
+        }),
+        job({ job: 'kappa', lastReportAt: now - DAY, lastSuccessAt: now - DAY, state: 'stale', stale: true }),
     ],
 };
 const BACKUPS: PluginBackups = {
@@ -553,6 +596,12 @@ const FIXTURE_TEXT = [
     'Nu',
     'Xi',
     'Pi',
+    // Omega's jobs and their failure code (socio-157): the plugin's own words.
+    'upsilon',
+    'omicron',
+    'lambda',
+    'kappa',
+    'tau',
     'edge.example.com',
     'social:read',
     'social:write',
@@ -648,6 +697,9 @@ const respond = (path: string, method: string): [number, unknown] => {
     }
     if (path === '/api/plugins/omega/backups') {
         return [200, BACKUPS];
+    }
+    if (path === '/api/plugins/omega/jobs') {
+        return [200, JOBS];
     }
     if (path === '/api/data/plugins/omega/budget') {
         return [200, BUDGET];
@@ -841,6 +893,9 @@ it('renders the Plugins catalog, a plugin’s details and the Installed tab in e
     await act(async () => router.navigate('/plugins?tab=installed'));
     await settle();
     await until(() => !!document.querySelector('[data-slot="plugin-installed"]'), 'the installed plugins');
+    // Omega's jobs: one failing, one not running (socio-157).
+    await until(() => !!document.querySelector('[data-part="plugin-job-stale"]'), 'the job badges');
+    expect(document.querySelector('[data-part="plugin-job-failing"]')).not.toBeNull();
     expect(untranslated(readable($('[data-slot="plugins-page"]')))).toEqual([]);
 });
 
@@ -855,11 +910,18 @@ it('opens the install dialog in en-XA, its words loaded on demand', async () => 
     dialogsRead();
 });
 
-it('renders a plugin’s admin page in en-XA: overview, access, settings, network, datasets, backups', async () => {
+it('renders a plugin’s admin page in en-XA: overview, access, settings, network, datasets, backups, jobs', async () => {
     const asked: string[][] = [];
     await open('/settings/plugins/omega', asked);
     expect(asked).toContainEqual(routes['plugins:manage']);
     await until(() => !!document.querySelector('[data-slot="plugin-backup-history"]'), 'the backups');
+    await until(() => !!document.querySelector('[data-slot="plugin-job-list"]'), 'the jobs');
+    expect([...document.querySelectorAll('[data-job]')].map((row) => row.getAttribute('data-state'))).toEqual([
+        'ok',
+        'failing',
+        'pending',
+        'stale',
+    ]);
     await until(() => !!document.querySelector('[data-slot="plugin-data-budget"]'), 'the data budget');
     await until(() => !!document.querySelector('[data-slot="plugin-datasets"]'), 'the datasets');
     expect(untranslated(readable($('[data-slot="app-header"]'), HEADER_SKIP))).toEqual([]);

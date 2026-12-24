@@ -6,9 +6,11 @@ import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { activeLocale, setActiveLocale } from '@socio/shared/locale';
+import type { PluginJobView } from '@socio/shared/plugins/plugin-jobs';
 import type { PluginUpdateReview } from '@socio/shared/plugins/plugin-update';
 import type { State, User, WorkspaceState } from '@socio/shared/types';
 
+import type { PluginJobs } from '../src/modules/plugins/plugin-jobs';
 import type { InstalledRow, PluginBackups, PluginList } from '../src/modules/plugins/plugin-rows';
 import { PLUGIN_STATUS_POLL_MS } from '../src/modules/plugins/plugin-status';
 import PluginManageRoute from '../src/modules/plugins/PluginManage.route';
@@ -80,6 +82,8 @@ let holdApplies: Promise<void> | undefined;
 let refuseApply: string | undefined;
 /** What `/api/plugins/events/backups` answers (CB-458 step 5). */
 let backups: PluginBackups | undefined;
+/** What `/api/plugins/:id/jobs` answers, by plugin id (socio-157): its jobs, or a status to fail with. */
+let jobsBy: Record<string, PluginJobs | number>;
 
 beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -92,6 +96,7 @@ beforeEach(() => {
     applyInMs = 60_000;
     saveEgress = undefined;
     backups = undefined;
+    jobsBy = {};
     list = {
         catalog: [],
         installed: [
@@ -112,6 +117,13 @@ beforeEach(() => {
             new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
         if (url.pathname === '/api/plugins' && method === 'GET') {
             return reply(list);
+        }
+        const jobsOf = /^\/api\/plugins\/([^/]+)\/jobs$/.exec(url.pathname);
+        if (jobsOf && method === 'GET') {
+            const answer = jobsBy[decodeURIComponent(jobsOf[1]!)];
+            return typeof answer === 'number'
+                ? reply({ error: 'No.', code: 'plugins.not_installed' }, answer)
+                : reply(answer ?? { jobs: [] });
         }
         if (url.pathname === '/api/plugins/events/backups' && method === 'GET' && backups) {
             return reply(backups);
@@ -387,6 +399,7 @@ it('opens a plugin’s page from its path, with settings and no replica control 
         'plugin-access',
         'plugin-settings-card',
         'plugin-datasets-card',
+        'plugin-jobs',
         'plugin-danger-zone',
     ]);
     expect(button('Uninstall…', slot('plugin-settings-card')!)).toBeUndefined();
@@ -884,6 +897,7 @@ it('shows the hosts a service plugin may reach, a url setting’s included, and 
         'plugin-settings-card',
         'plugin-egress',
         'plugin-datasets-card',
+        'plugin-jobs',
         'plugin-danger-zone',
     ]);
     const hosts = () => [...slot('plugin-egress-hosts')!.querySelectorAll('li')].map((li) => li.textContent);
@@ -1482,4 +1496,124 @@ it('says on a plugin’s page when its update is approved in the site file, pend
     expect(slot('plugin-update-approval')!.textContent).toBe(
         'Update to 1.3.0 is approved in the site file (owner in chat 2026-12-24), but it waits for Update: it adds what the approval doesn’t list: permission:person:read.',
     );
+});
+
+/** A job as `GET /api/plugins/:id/jobs` gives it (socio-157). */
+const jobView = (patch: Partial<PluginJobView> = {}): PluginJobView => ({
+    job: 'notion-sync',
+    everySeconds: 900,
+    lastReportAt: Date.UTC(2026, 10, 22, 9),
+    lastSuccessAt: Date.UTC(2026, 10, 22, 9),
+    lastFailureAt: null,
+    streak: 0,
+    failingSince: null,
+    code: null,
+    reason: null,
+    state: 'ok',
+    failing: false,
+    stale: false,
+    ...patch,
+});
+const FAILING = jobView({
+    lastSuccessAt: Date.UTC(2026, 10, 18, 12),
+    lastFailureAt: Date.UTC(2026, 10, 22, 9),
+    streak: 384,
+    failingSince: Date.UTC(2026, 10, 18, 12, 15),
+    code: 'unauthorized',
+    reason: 'Notion refused the token for api.notion.com',
+    state: 'failing',
+    failing: true,
+});
+const STALE = jobView({
+    job: 'digest',
+    lastReportAt: Date.UTC(2026, 10, 20, 12),
+    lastSuccessAt: Date.UTC(2026, 10, 20, 12),
+    state: 'stale',
+    stale: true,
+});
+
+it('badges service plugins whose jobs keep failing or stopped reporting on the Installed tab (socio-157)', async () => {
+    jobsBy = { events: { jobs: [FAILING, STALE, jobView({ job: 'mail' })] }, typed: { jobs: [jobView()] } };
+    open('/plugins?tab=installed');
+    await until(() => !!part('plugin-job-failing'), 'the job badges');
+    const rows = [...document.querySelectorAll<HTMLElement>('[data-slot="plugin-row"]')];
+    const badges = (row: HTMLElement) =>
+        [...row.querySelectorAll('[data-part^="plugin-job-"]')].map((badge) => badge.textContent);
+    expect(rows.map(badges)).toEqual([['Job failing', 'Job not running'], [], []]);
+    // Only service plugins report jobs: none is asked of the bundled Calendar.
+    const asked = requests.filter((r) => r.path.endsWith('/jobs')).map((r) => r.path);
+    expect(asked.sort()).toEqual(['/api/plugins/events/jobs', '/api/plugins/typed/jobs']);
+});
+
+it('counts several failing jobs in one badge, and leaves a plugin whose jobs don’t load unbadged', async () => {
+    jobsBy = { events: { jobs: [FAILING, { ...FAILING, job: 'mail' }] }, typed: 500 };
+    open('/plugins?tab=installed');
+    await until(() => !!part('plugin-job-failing'), 'the job badges');
+    expect(part('plugin-job-failing')!.textContent).toBe('2 jobs failing');
+    expect(document.querySelectorAll('[data-part="plugin-job-failing"]').length).toBe(1);
+    expect(part('plugin-job-stale')).toBeNull();
+});
+
+it('asks for no jobs on the Discover tab', async () => {
+    open('/plugins');
+    await until(() => requests.some((r) => r.path === '/api/plugins'), 'the list');
+    await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+    expect(requests.filter((r) => r.path.endsWith('/jobs'))).toEqual([]);
+});
+
+it('shows a plugin’s jobs: state, last success, failures in a row and the masked reason (socio-157)', async () => {
+    jobsBy = {
+        events: { jobs: [FAILING, STALE, jobView({ job: 'mail', streak: 1, code: 'timeout', state: 'pending' })] },
+    };
+    open('/settings/plugins/events');
+    await until(() => !!slot('plugin-job-list'), 'the jobs');
+    const overview = slot('plugin-overview')!;
+    expect(part('plugin-job-failing', overview)?.textContent).toBe('Job failing');
+    expect(part('plugin-job-stale', overview)?.textContent).toBe('Job not running');
+    const rows = [...slot('plugin-job-list')!.querySelectorAll<HTMLElement>('[data-job]')];
+    expect(rows.map((row) => [row.dataset.job, row.dataset.state, part('plugin-job-state', row)?.textContent])).toEqual(
+        [
+            ['notion-sync', 'failing', 'Failing'],
+            ['digest', 'stale', 'Not running'],
+            ['mail', 'pending', 'Failed, retrying'],
+        ],
+    );
+    const [failing, stale, pending] = rows as [HTMLElement, HTMLElement, HTMLElement];
+    expect(part('plugin-job-success', failing)!.textContent).toMatch(/^Last success Nov 18, 2026/);
+    expect(part('plugin-job-streak', failing)!.textContent).toBe('384 failures in a row');
+    expect(part('plugin-job-since', failing)!.textContent).toMatch(/^Failing since Nov 18, 2026/);
+    const reason = part('plugin-job-reason', failing)!;
+    expect(reason.querySelector('code')!.textContent).toBe('unauthorized');
+    expect(reason.textContent).toContain('Notion refused the token for api.notion.com');
+    expect(reason.className).toContain('text-destructive');
+    // Not running: when it last reported, and no failure to show.
+    expect(part('plugin-job-report', stale)!.textContent).toMatch(/^Last report Nov 20, 2026/);
+    expect(part('plugin-job-reason', stale)).toBeNull();
+    // One failure: the count and code, not in red, and no reason given.
+    expect(part('plugin-job-streak', pending)!.textContent).toBe('1 failure in a row');
+    expect(part('plugin-job-since', pending)).toBeNull();
+    expect(part('plugin-job-reason', pending)!.textContent).toBe('timeoutNo reason given.');
+    expect(part('plugin-job-reason', pending)!.className).not.toContain('text-destructive');
+});
+
+it('says a plugin reports no jobs yet, or that its jobs didn’t load, with no badge', async () => {
+    open('/settings/plugins/events');
+    await until(() => !!slot('plugin-jobs-empty'), 'no jobs');
+    expect(part('plugin-job-failing')).toBeNull();
+    act(() => root.unmount());
+    root = createRoot(host);
+    jobsBy = { typed: 503 };
+    open('/settings/plugins/typed');
+    await until(() => !!slot('plugin-jobs-load-failed'), 'the failed load');
+    expect(slot('plugin-jobs-load-failed')!.textContent).toBe(
+        'The jobs couldn’t be loaded. Open this page again to retry.',
+    );
+});
+
+it('shows no Jobs section, and asks for no jobs, for a plugin that runs inside Socio (socio-157)', async () => {
+    open('/settings/plugins/calendar');
+    await until(() => !!slot('plugin-overview'), 'the page');
+    await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+    expect(slot('plugin-jobs')).toBeNull();
+    expect(requests.filter((r) => r.path.endsWith('/jobs'))).toEqual([]);
 });
