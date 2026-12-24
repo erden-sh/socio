@@ -5,7 +5,27 @@ build's "What to Test" in TestFlight (AGENTS.md, Versions). An entry is `## <ver
 <YYYY-MM-DD>)`, or `(build pending)` until it is uploaded, then a short **What to test** list in plain
 words, grouped by screen.
 
-## 0.2.19 (build pending)
+## 0.2.20 (build pending)
+
+Prompts and confirmations that stay hidden behind the app lock and come back as you left them once you unlock, and a socio's chat steps in Socio's language on Android.
+
+**What to test**
+
+App lock
+
+- In More, Settings, turn on the app lock ("Lock Socio with Face ID", or your fingerprint, passcode or screen lock).
+- In Chats, long-press a chat, tap Rename and type a new title, but don't save. Put Socio in the background for more than a minute, then come back and cancel Face ID (or the fingerprint prompt): "Socio is locked" shows, and the Rename prompt and its text can't be seen or tapped.
+- Tap Unlock: the Rename prompt is back with what you typed. Save renames the chat, and Cancel closes it.
+- Do the same with a delete confirmation (long-press a chat, Delete): it's hidden while Socio is locked and back after you unlock, and Cancel and Delete still work.
+- On Android, do the same with a date field's dialog open (a date field in a dataset's New row): it's hidden while locked and back after you unlock, and picking a date still sets it.
+- With a prompt open, switch to another app and come back in less than a minute: Socio doesn't ask to unlock, and the prompt is still there with its text and works.
+
+Chat steps (Android)
+
+- In Settings, Language, choose Pseudo-locale (for testing). Open a chat where a socio worked and open its steps (like "Searched the web"): they show in the test language's accented letters, not plain English. Set Language back to Match my device: they're in English again.
+- In Home, open Runs and a run: its tool steps change language too, while the screen's other words stay in English for now.
+
+## 0.2.19 (build 5575, 2026-12-24)
 
 Approvals that stay decided on the phone once they're settled on another device, on the web or by expiring, instead of showing as waiting again.
 
