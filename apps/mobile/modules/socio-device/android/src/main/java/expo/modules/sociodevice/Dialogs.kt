@@ -98,6 +98,7 @@ object Dialogs {
     }
   }
 
-  private const val BIOMETRIC = "androidx.biometric."
+  /** Kept from R8 by consumer-rules.pro (ConsumerRulesTest). */
+  internal const val BIOMETRIC = "androidx.biometric."
   private const val TAG = "SocioDevice"
 }

@@ -13,6 +13,9 @@ android {
   defaultConfig {
     versionCode 1
     versionName '0.1.0'
+    // The app's release build runs R8: the names Dialogs.kt and Menus.kt look up are kept
+    // (consumer-rules.pro, ConsumerRulesTest).
+    consumerProguardFiles 'consumer-rules.pro'
   }
   // Robolectric (DialogsTest) reads the manifest and resources.
   testOptions {

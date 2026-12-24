@@ -184,7 +184,10 @@ own above it (socio-179): on Android each `DialogFragment` (React Native's Alert
   again, and a dismissed menu runs no item. Android: @react-native-menu/menu's `MenuView` keeps its
   `PopupMenu` in a private field and has no way to close it from outside, so `Menus.kt` finds each
   `MenuView` in the activity's views and dismisses its menu through that field (`MenusTest` reads the
-  library's source, so a rename fails there). iOS: every `UIContextMenuInteraction` in the scenes'
+  library's source, so a rename fails there). The app's release build runs R8, so
+  `consumer-rules.pro` keeps the names `Dialogs.kt` and `Menus.kt` look up (the biometric package's
+  dialog fragment, `MenuView` and its two fields); `ConsumerRulesTest` fails on a name the code looks up
+  that it doesn't keep. iOS: every `UIContextMenuInteraction` in the scenes'
   windows is told `dismissMenu()` (a tap's UIMenu pull-down and a long-press's context menu are both
   one).
 - **The cover's own questions** are drawn within it (the unmet screen's Remove, `src/screens/app-lock.tsx`):

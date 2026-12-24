@@ -15,12 +15,16 @@ import java.lang.reflect.Field
 // no way to close a menu from outside (no command, no ref method but `show`), and MenuView keeps
 // its PopupMenu in a private field, so this finds each MenuView in the activity's views and reads
 // the field by name. A library that renames it is caught by MenusTest, which reads the library's
-// source; at run time a missing field is logged and that menu is left open. None opens while
+// source; R8 keeps the names in the app's release build (consumer-rules.pro); at run time a missing
+// field is logged and that menu is left open. None opens while
 // covered: the screens under the cover take no touch (ReactViewGroup with pointerEvents 'none'
 // intercepts and refuses every touch), and screen readers can't reach them.
 internal object Menus {
   private const val TAG = "SocioDevice"
-  private const val MENU_VIEW = "com.reactnativemenu.MenuView"
+  // Kept from R8, the class name and both fields, by consumer-rules.pro (ConsumerRulesTest).
+  internal const val MENU_VIEW = "com.reactnativemenu.MenuView"
+  internal const val POPUP_FIELD = "mPopupMenu"
+  internal const val DISPLAYED_FIELD = "mIsMenuDisplayed"
 
   private var fields: Pair<Field, Field?>? = null
 
@@ -59,10 +63,10 @@ internal object Menus {
 
   /** MenuView's `mPopupMenu`, and its `mIsMenuDisplayed` (without it, every menu counts as open). */
   private fun lookUp(type: Class<*>): Pair<Field, Field?> {
-    val popup = type.getDeclaredField("mPopupMenu").apply { isAccessible = true }
+    val popup = type.getDeclaredField(POPUP_FIELD).apply { isAccessible = true }
     val displayed =
       try {
-        type.getDeclaredField("mIsMenuDisplayed").apply { isAccessible = true }
+        type.getDeclaredField(DISPLAYED_FIELD).apply { isAccessible = true }
       } catch (_: NoSuchFieldException) {
         null
       }
