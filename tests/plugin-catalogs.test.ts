@@ -599,31 +599,51 @@ it('keeps each copy through a temporary file of its own, leaving none behind', (
     expect(readdirSync(dir)).toEqual([target]);
 });
 
-it('refuses concurrent adds past the limit or of the same URL, in one write each', async () => {
+it('refuses concurrent adds past the limit or of the same URL, while another writer holds the lock', async () => {
+    // A database file, so a second connection can hold the write lock the
+    // way another runtime of the deploy would.
+    const dir = mkdtempSync(join(tmpdir(), 'cb-catalog-race-'));
+    const path = join(dir, 'socio.sqlite');
+    const template = testDatabase();
+    writeFileSync(path, template.serialize());
+    template.close();
+    const db = new DatabaseSync(path);
+    const other = new DatabaseSync(path);
+    cleanup.push(() => {
+        other.close();
+        db.close();
+    });
     const fake: typeof fetch = async () => new Response(JSON.stringify({ plugins: [] }), { status: 200 });
-    const plugins = service([], { sources: { origins: [], suffixes: ['.example.test'] }, fetch: fake });
+    const plugins = service([], { db, sources: { origins: [], suffixes: ['.example.test'] }, fetch: fake });
     for (let n = 0; n < 18; n++) {
         await plugins.catalogs.add({ url: `https://c${n}.example.test/c.json` }, 'ada');
     }
-    const same = await Promise.allSettled([
-        plugins.catalogs.add({ url: 'https://same.example.test/c.json' }, 'ada'),
-        plugins.catalogs.add({ url: 'https://same.example.test/c.json' }, 'ada'),
-    ]);
+    const rows = () =>
+        db.prepare('SELECT url, position FROM plugin_catalogs').all() as Array<{ url: string; position: number }>;
+    /** Both adds start while `other` holds the write lock, which it lets go once both are waiting. */
+    const race = async (first: string, second: string) => {
+        other.exec('BEGIN IMMEDIATE');
+        const adds = [plugins.catalogs.add({ url: first }, 'ada'), plugins.catalogs.add({ url: second }, 'ada')];
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        other.exec('COMMIT');
+        return Promise.allSettled(adds);
+    };
+    const same = await race('https://same.example.test/c.json', 'https://same.example.test/c.json');
     expect(same.map((result) => result.status).sort()).toEqual(['fulfilled', 'rejected']);
     expect(same.find((result) => result.status === 'rejected')).toMatchObject({
         reason: { code: 'plugins.catalog_exists' },
     });
-    const last = await Promise.allSettled([
-        plugins.catalogs.add({ url: 'https://x.example.test/c.json' }, 'ada'),
-        plugins.catalogs.add({ url: 'https://y.example.test/c.json' }, 'ada'),
-    ]);
+    expect(rows()).toHaveLength(19);
+    const last = await race('https://x.example.test/c.json', 'https://y.example.test/c.json');
     expect(last.map((result) => result.status).sort()).toEqual(['fulfilled', 'rejected']);
     expect(last.find((result) => result.status === 'rejected')).toMatchObject({
         reason: { code: 'plugins.catalog_limit' },
     });
-    const positions = plugins.catalogs.list().map((item) => item.position);
-    expect(positions).toHaveLength(20);
-    expect(new Set(positions).size).toBe(20);
+    // What was written, not what the list derives: 20 rows, distinct URLs, distinct stored positions.
+    const stored = rows();
+    expect(stored).toHaveLength(20);
+    expect(new Set(stored.map((row) => row.url)).size).toBe(20);
+    expect(new Set(stored.map((row) => row.position)).size).toBe(20);
 });
 
 it('numbers a duplicate by its place in the document, skipped entries counted', () => {
