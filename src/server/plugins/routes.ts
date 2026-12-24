@@ -364,7 +364,12 @@ export function pluginRoutes(plugins: PluginService, actions: PluginRoutesAction
     // ---- catalogs (socio-7): pinned PLUGIN_CATALOGS, then admins' ------
     // Registered before the per-plugin routes. Every change is audited by
     // the catalog's host and path, never its query string or a token.
-    const catalogsBody = () => ({ catalogs: plugins.catalogs.list().map(catalogView) });
+    // `adding` says whether admins may add catalogs here, so the page shows
+    // the closed state instead of a form that can only be refused.
+    const catalogsBody = () => ({
+        catalogs: plugins.catalogs.list().map(catalogView),
+        adding: plugins.catalogs.adding(),
+    });
     app.get('/plugins/catalogs', (c) => c.json(catalogsBody()));
     app.post('/plugins/catalogs', async (c) => {
         const body = (await c.req.json().catch(() => null)) as { url?: unknown; secretName?: unknown } | null;
@@ -397,7 +402,7 @@ export function pluginRoutes(plugins: PluginService, actions: PluginRoutesAction
                     .map((item) => `${item.id} (${item.label})`)
                     .join(', ')}`,
             });
-            return { catalogs: list.map(catalogView) };
+            return { catalogs: list.map(catalogView), adding: plugins.catalogs.adding() };
         });
         return c.json(result.body, result.status as 200);
     });

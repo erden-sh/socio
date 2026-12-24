@@ -110,6 +110,15 @@ export interface CatalogStateView {
     addedAt?: number;
 }
 
+/** Whether admins may add catalogs, else the code an add is refused with (`PluginCatalogs.adding`). */
+export type CatalogAdding =
+    | { allowed: true }
+    | {
+          allowed: false;
+          code: 'plugins.catalog_host_refused' | 'plugins.catalog_sources_unset';
+          params?: ErrorParams;
+      };
+
 /** A catalog request refused: its English, status and code (`plugins.<reason>`). */
 export class PluginCatalogError extends Error {
     constructor(
@@ -512,6 +521,27 @@ export class PluginCatalogs {
     /** One catalog's state, or undefined. */
     get(id: string) {
         return this.list().find((item) => item.id === id);
+    }
+
+    /**
+     * Whether admins may add catalogs here at all (for the Catalogs
+     * section's closed state): not while the instance-host policy refuses
+     * catalogs, nor while `PLUGIN_CATALOG_SOURCES` is unset. Answers the
+     * code `add` would refuse with.
+     */
+    adding(): CatalogAdding {
+        if (this.options.hostRefusal) {
+            return { allowed: false, code: 'plugins.catalog_host_refused' };
+        }
+        const sources = this.options.sources;
+        if (!sources || (!sources.origins.length && !sources.suffixes.length)) {
+            return {
+                allowed: false,
+                code: 'plugins.catalog_sources_unset',
+                params: { setting: 'PLUGIN_CATALOG_SOURCES' },
+            };
+        }
+        return { allowed: true };
     }
 
     /**

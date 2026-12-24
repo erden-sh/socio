@@ -215,6 +215,23 @@ it('refuses an add while PLUGIN_CATALOG_SOURCES is unset, naming the setting', a
     expect(audited).toEqual([]);
 });
 
+it('says in the list whether admins may add catalogs, with the code an add would get', async () => {
+    const closed = await routes(service([]), []).request('/api/plugins/catalogs');
+    expect(((await closed.json()) as { adding: unknown }).adding).toEqual({
+        allowed: false,
+        code: 'plugins.catalog_sources_unset',
+        params: { setting: 'PLUGIN_CATALOG_SOURCES' },
+    });
+    const open = service([], { sources: { origins: ['https://catalog.example.com'], suffixes: [] } });
+    const listed = await routes(open, []).request('/api/plugins/catalogs');
+    expect(((await listed.json()) as { adding: unknown }).adding).toEqual({ allowed: true });
+    const denied = service([], {
+        sources: { origins: ['https://catalog.example.com'], suffixes: [] },
+        hostRefusal: 'no',
+    });
+    expect(denied.catalogs.adding()).toEqual({ allowed: false, code: 'plugins.catalog_host_refused' });
+});
+
 it('adds a catalog from an allowed origin, fetches it, offers it and audits the add', async () => {
     const remote = await catalogServer();
     remote.serve('/c.json', [entry('remote-one')]);
