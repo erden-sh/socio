@@ -28,6 +28,7 @@ import type { RegistryCredential } from '@socio/shared/plugins/registry-auth';
 
 import { cachedCatalogEntries } from './catalog-fetch.js';
 import { pluginOAuthScopes, type CatalogEntries } from './catalog.js';
+import type { CatalogSecretWriter } from './catalogs.js';
 import {
     PluginCatalog,
     Plugins,
@@ -61,6 +62,8 @@ export interface PluginsHostShape {
     registryCredential?(): RegistryCredential | undefined;
     /** An admin catalog's token (socio-7): the Socio Secret of that name, or undefined. */
     catalogSecret?(name: string): string | undefined;
+    /** Saves an admin catalog's token as a Socio Secret with the catalog (socio-7). */
+    catalogSecretWriter?: CatalogSecretWriter;
 }
 
 export class PluginsHost extends Context.Service<PluginsHost, PluginsHostShape>()('socio/plugins/PluginsHost') {}
@@ -90,7 +93,7 @@ export function pluginService(db: DatabaseSync, config: PluginsConfigShape, host
         catalogCacheDir: config.catalogCacheDir,
     });
     if (host.catalogSecret) {
-        service.catalogs.useSecrets((name) => host.catalogSecret!(name));
+        service.catalogs.useSecrets((name) => host.catalogSecret!(name), host.catalogSecretWriter);
     }
     if (host.registryCredential) {
         service.useRegistryCredential(() => host.registryCredential!());

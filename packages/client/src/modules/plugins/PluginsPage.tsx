@@ -22,6 +22,7 @@ import { api } from '../../lib/api';
 import { useShell } from '../../shell/shell-context';
 import { WorkspacePage } from '../../views/WorkspacePage';
 
+import { CatalogsSection } from './CatalogsSection';
 import { JobBadges, usePluginJobTrouble, type JobTrouble } from './plugin-jobs';
 import {
     BackupBadge,
@@ -64,7 +65,9 @@ export function PluginsPage() {
     const navigate = useNavigate();
     const [data, setData] = useState<PluginList>();
     const [query, setQuery] = useState('');
-    const tab = params.get('tab') === 'installed' ? 'installed' : 'discover';
+    const asked = params.get('tab');
+    // Catalogs is the admin's (socio-7); the page is behind the admin gate too.
+    const tab = asked === 'installed' ? 'installed' : asked === 'catalogs' && shell.admin ? 'catalogs' : 'discover';
     const appId = params.get('app') ?? '';
     const load = useCallback(
         () =>
@@ -181,11 +184,17 @@ export function PluginsPage() {
                 <TabsList aria-label={t('plugins.catalog:tabs.label')}>
                     <TabsTrigger value="discover">{t('plugins.catalog:tabs.discover')}</TabsTrigger>
                     <TabsTrigger value="installed">{t('plugins.catalog:tabs.installed')}</TabsTrigger>
+                    {shell.admin && <TabsTrigger value="catalogs">{t('plugins.catalog:tabs.catalogs')}</TabsTrigger>}
                 </TabsList>
             </Tabs>
-            {skipped.length && !detail ? <CatalogProblems problems={skipped} /> : null}
-            {ignoredApprovals.length && !detail ? <IgnoredApprovals problems={ignoredApprovals} /> : null}
-            {!data ? (
+            {/* The Catalogs tab shows each catalog's own problems on its row (socio-7). */}
+            {skipped.length && !detail && tab !== 'catalogs' ? <CatalogProblems problems={skipped} /> : null}
+            {ignoredApprovals.length && !detail && tab !== 'catalogs' ? (
+                <IgnoredApprovals problems={ignoredApprovals} />
+            ) : null}
+            {tab === 'catalogs' && !detail ? (
+                <CatalogsSection onChanged={load} />
+            ) : !data ? (
                 <div className="grid gap-4" aria-busy="true" aria-label={t('plugins.catalog:loading')}>
                     <Skeleton className="h-40" />
                     <Skeleton className="h-40" />
@@ -343,6 +352,18 @@ function Discover({
             <CatalogEmpty title={t('plugins.catalog:empty-view.title')} body={t('plugins.catalog:empty-view.body')} />
         );
     }
+    // socio-7: an entry's catalog, shown only when more than one catalog offers something.
+    const several = new Set(catalog.map((row) => row.source?.catalogId ?? '')).size > 1;
+    const sourceText = (row: CatalogRow) =>
+        !several || !row.source
+            ? undefined
+            : row.source.kind === 'bundled'
+              ? t('plugins.catalog:source.bundled')
+              : row.source.label;
+    const sourceTitle = (row: CatalogRow) => {
+        const source = sourceText(row);
+        return source && row.source?.kind !== 'bundled' ? t('plugins.catalog:source.label', { source }) : undefined;
+    };
     const labels = {
         installed: t('plugins.catalog:card.installed'),
         notInstalled: t('plugins.catalog:card.not-installed'),
@@ -365,6 +386,8 @@ function Discover({
                         icon={<PluginMark id={plugin.id} />}
                         onOpen={() => onOpen(plugin.id)}
                         labels={labels}
+                        source={sourceText(plugin)}
+                        sourceLabel={sourceTitle(plugin)}
                     />
                 </li>
             ))}

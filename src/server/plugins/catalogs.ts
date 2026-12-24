@@ -25,9 +25,10 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { transaction } from '@socio/data/open';
 import { redactAppLog } from '@socio/foundation/apps/log-redact';
+import { errorParamsOf } from '@socio/foundation/http/error-body';
 import type { ErrorParams } from '@socio/shared/api-error';
 import type { PluginManifest } from '@socio/shared/plugins/plugins';
-import { SECRET_NAME, SECRET_NAME_HINT } from '@socio/shared/workspace-secrets';
+import { SECRET_NAME, SECRET_NAME_HINT, SECRET_VALUE_MAX_BYTES } from '@socio/shared/workspace-secrets';
 
 import { bundledPlugins } from './bundled.js';
 import {
@@ -112,11 +113,67 @@ export interface CatalogStateView {
     addedAt?: number;
 }
 
+/** Whether admins may add catalogs, else the code an add is refused with (`PluginCatalogs.adding`). */
+export type CatalogAdding =
+    | { allowed: true }
+    | {
+          allowed: false;
+          code: 'plugins.catalog_host_refused' | 'plugins.catalog_sources_unset';
+          params?: ErrorParams;
+      };
+
+/**
+ * Why Socio Secrets refused a catalog's token (socio-7), as the add
+ * answers it: a taken name as the catalogs' own code; any other coded
+ * refusal (`workspace-secrets.limit` and the like) as it is, with its
+ * status, code and params; anything else as one generic error, never
+ * the runtime's.
+ */
+function secretRefusal(error: unknown, name: string) {
+    const coded = error as { code?: unknown; status?: unknown; message?: unknown } | null;
+    if (coded?.code === 'workspace-secrets.name_taken') {
+        return new PluginCatalogError(
+            `A Socio Secret named ${name} already exists; choose another name, or leave the token out to use that secret.`,
+            409,
+            'plugins.catalog_secret_exists',
+            { name },
+        );
+    }
+    if (
+        typeof coded?.code === 'string' &&
+        coded.code.startsWith('workspace-secrets.') &&
+        typeof coded.status === 'number' &&
+        [400, 403, 404, 409, 429].includes(coded.status)
+    ) {
+        return new PluginCatalogError(
+            typeof coded.message === 'string' && coded.message ? coded.message : 'Socio Secrets refused the token.',
+            coded.status as 400 | 403 | 404 | 409 | 429,
+            coded.code,
+            errorParamsOf(error),
+        );
+    }
+    return new PluginCatalogError(
+        'The catalog’s token couldn’t be saved as a Socio Secret, so the catalog wasn’t added.',
+        500,
+        'plugins.catalog_secret_failed',
+    );
+}
+
+/** Saving an admin catalog's token as a Socio Secret, with the catalog (socio-7). */
+export interface CatalogSecretWriter {
+    /** Whether a workspace secret of that name exists. */
+    has(name: string): boolean;
+    /** Creates it as the admin's own; throws `workspace-secrets.name_taken` when the name is taken. */
+    create(actor: string, input: { name: string; description: string; value: string }): Promise<{ id: string }>;
+    /** Removes it again, when the catalog couldn't be saved. */
+    remove(actor: string, id: string): Promise<void>;
+}
+
 /** A catalog request refused: its English, status and code (`plugins.<reason>`). */
 export class PluginCatalogError extends Error {
     constructor(
         message: string,
-        readonly status: 400 | 403 | 404 | 409,
+        readonly status: 400 | 403 | 404 | 409 | 429 | 500,
         readonly code: string,
         readonly params?: ErrorParams,
     ) {
@@ -184,6 +241,7 @@ export class PluginCatalogs {
     private chain: Promise<void> = Promise.resolve();
     private logged = new Set<string>();
     private secretRead?: (name: string) => string | undefined;
+    private secretWrite?: CatalogSecretWriter;
     private assembled!: AssembledCatalog;
     /** Approvals for a plugin their own file doesn't offer (socio-146), for the catalogs' list. */
     private unoffered: CatalogProblem[] = [];
@@ -210,8 +268,9 @@ export class PluginCatalogs {
     }
 
     /** Admin catalogs' tokens: Socio Secrets, by name, read at each fetch. */
-    useSecrets(read: (name: string) => string | undefined) {
+    useSecrets(read: (name: string) => string | undefined, write?: CatalogSecretWriter) {
         this.secretRead = read;
+        this.secretWrite = write;
     }
 
     private now() {
@@ -555,12 +614,33 @@ export class PluginCatalogs {
     }
 
     /**
+     * Whether admins may add catalogs here at all (for the Catalogs
+     * section's closed state): not while the instance-host policy refuses
+     * catalogs, nor while `PLUGIN_CATALOG_SOURCES` is unset. Answers the
+     * code `add` would refuse with.
+     */
+    adding(): CatalogAdding {
+        if (this.options.hostRefusal) {
+            return { allowed: false, code: 'plugins.catalog_host_refused' };
+        }
+        const sources = this.options.sources;
+        if (!sources || (!sources.origins.length && !sources.suffixes.length)) {
+            return {
+                allowed: false,
+                code: 'plugins.catalog_sources_unset',
+                params: { setting: 'PLUGIN_CATALOG_SOURCES' },
+            };
+        }
+        return { allowed: true };
+    }
+
+    /**
      * An admin adds a catalog (after the others): refused, saying why, when
      * the instance-host policy refuses catalogs here, when
      * `PLUGIN_CATALOG_SOURCES` is unset or doesn't list its origin, or when
      * it is listed already. Fetched at once; answers its state.
      */
-    async add(input: { url: unknown; secretName?: unknown }, by: string) {
+    async add(input: { url: unknown; secretName?: unknown; token?: unknown; secretDescription?: unknown }, by: string) {
         if (this.options.hostRefusal) {
             throw new PluginCatalogError(
                 `Catalogs can’t be added on this instance: ${this.options.hostRefusal}`,
@@ -601,9 +681,71 @@ export class PluginCatalogs {
             }
             secretName = input.secretName;
         }
+        // A token comes with the name of a new Socio Secret to hold it
+        // (socio-7): saved here, with the catalog, never from the page first.
+        const token = input.token === undefined || input.token === null || input.token === '' ? undefined : input.token;
+        if (token !== undefined) {
+            if (
+                typeof token !== 'string' ||
+                !secretName ||
+                Buffer.byteLength(token, 'utf8') > SECRET_VALUE_MAX_BYTES ||
+                !this.secretWrite
+            ) {
+                throw new PluginCatalogError(
+                    `A catalog’s token is text of at most ${SECRET_VALUE_MAX_BYTES} bytes, sent with the name of the Socio Secret to keep it in.`,
+                    400,
+                    'plugins.catalog_token_invalid',
+                    { max: SECRET_VALUE_MAX_BYTES },
+                );
+            }
+        }
         const url = checked.url.href;
         if (this.options.pinned.some((ref) => ref.kind === 'url' && ref.url === url)) {
             throw new PluginCatalogError('That catalog is listed already.', 409, 'plugins.catalog_exists');
+        }
+        const listedAlready = () =>
+            new PluginCatalogError('That catalog is listed already.', 409, 'plugins.catalog_exists');
+        const tooMany = () =>
+            new PluginCatalogError(
+                `At most ${ADMIN_CATALOGS_MAX} catalogs can be added.`,
+                409,
+                'plugins.catalog_limit',
+                {
+                    max: ADMIN_CATALOGS_MAX,
+                },
+            );
+        const secretTaken = (name: string) =>
+            new PluginCatalogError(
+                `A Socio Secret named ${name} already exists; choose another name, or leave the token out to use that secret.`,
+                409,
+                'plugins.catalog_secret_exists',
+                { name },
+            );
+        // The secret is saved only for a catalog that will be: checked now,
+        // and again in the write below.
+        let createdSecret: string | undefined;
+        if (token !== undefined && secretName && this.secretWrite) {
+            const rows = this.repo.list();
+            if (rows.some((row) => row.url === url)) {
+                throw listedAlready();
+            }
+            if (rows.length >= ADMIN_CATALOGS_MAX) {
+                throw tooMany();
+            }
+            if (this.secretWrite.has(secretName)) {
+                throw secretTaken(secretName);
+            }
+            const description =
+                typeof input.secretDescription === 'string' && input.secretDescription.trim()
+                    ? input.secretDescription.trim().slice(0, 300)
+                    : `Token for the plugin catalog ${checked.url.host}`;
+            try {
+                createdSecret = (
+                    await this.secretWrite.create(by, { name: secretName, description, value: token as string })
+                ).id;
+            } catch (error) {
+                throw secretRefusal(error, secretName);
+            }
         }
         const id = `cat_${randomBytes(9).toString('base64url')}`;
         // Read, checked and written in one write transaction, so two adds
@@ -612,15 +754,10 @@ export class PluginCatalogs {
         await transaction(this.db, 'add plugin catalog', () => {
             const rows = this.repo.list();
             if (rows.some((row) => row.url === url)) {
-                throw new PluginCatalogError('That catalog is listed already.', 409, 'plugins.catalog_exists');
+                throw listedAlready();
             }
             if (rows.length >= ADMIN_CATALOGS_MAX) {
-                throw new PluginCatalogError(
-                    `At most ${ADMIN_CATALOGS_MAX} catalogs can be added.`,
-                    409,
-                    'plugins.catalog_limit',
-                    { max: ADMIN_CATALOGS_MAX },
-                );
+                throw tooMany();
             }
             this.repo.insert({
                 id,
@@ -630,12 +767,16 @@ export class PluginCatalogs {
                 addedBy: by,
                 addedAt: this.now(),
             });
-        }).catch((error: unknown) => {
+        }).catch(async (error: unknown) => {
+            // No catalog, so no secret for it: the one saved above goes.
+            if (createdSecret) {
+                await this.secretWrite?.remove(by, createdSecret).catch(() => undefined);
+            }
             if (error instanceof PluginCatalogError) {
                 throw error;
             }
             if (/UNIQUE constraint failed/.test(error instanceof Error ? error.message : '')) {
-                throw new PluginCatalogError('That catalog is listed already.', 409, 'plugins.catalog_exists');
+                throw listedAlready();
             }
             throw error;
         });
