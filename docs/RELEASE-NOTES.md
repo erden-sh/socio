@@ -29,7 +29,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
-### Summary
+## v0.76.2 (2026-12-24)
 
 The Operator page now tells an operator when a model backend's saved context window is smaller than the one the site sets, and plugins' job reports can no longer hold up the job they report on.
 
