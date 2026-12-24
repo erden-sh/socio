@@ -1,5 +1,5 @@
 {
-    "release": "v0.76.2",
+    "release": "v0.77.0",
     "checksums": {
         "actors 1": "9fc7cb2d0be2e471",
         "agent-grants 1": "a35fe99c70199332",
@@ -188,6 +188,7 @@
         "plugins 6": "795107798175a628",
         "plugins 7": "db8ba7f03981b2e7",
         "plugins 8": "b8fdc8fe58bef966",
+        "plugins 9": "c660909083c5139c",
         "rooms 1": "7823e96b0caebfdd",
         "rooms 2": "7f4f55aa1ad7d6a1",
         "rooms 3": "588d6fb2f6cc5ab6",
