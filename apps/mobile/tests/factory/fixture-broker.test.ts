@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 import { parkedLine, windowLine } from '../../src/factory/accounts-view';
 import { createFixtureBroker, fixtureAnswers } from '../../src/factory/dev/fixture-broker';
+import { groupLine, transcriptRows } from '../../src/factory/transcript-view';
 import { readAccounts } from '../../src/net/factory/accounts';
 import { loadChat, readChat, sendMessage } from '../../src/net/factory/chat';
 import { readMachines } from '../../src/net/factory/machines';
@@ -157,6 +158,25 @@ describe("the fixture sessions' transcripts", () => {
             expect(page.items.length, session.id).toBeGreaterThan(0);
             expect(page.name).toBe(session.name);
         }
+    });
+
+    it("show the board's rows: commands, a read, edits with their counts, a failed command, a running one", () => {
+        const answers = fixtureAnswers(NOW);
+        const rows = (session: string) =>
+            transcriptRows(readTranscript(answers.transcripts[session]).items).flatMap((row) =>
+                row.kind === 'tools' ? [`${row.group.title} | ${groupLine(row.group)}`] : [],
+            );
+        expect(rows('s-1')).toEqual([
+            'Ran 3 commands | pnpm icon:render --pose rest · 1 min',
+            'Read a file | app.config.ts',
+            'Edited 2 files | app.config.ts, README.md',
+            'Ran a command | pnpm gate · 4 s · 1 failed',
+        ]);
+        expect(rows('s-2')).toEqual(['Ran a command | gate --runner arm · running']);
+        const edits = transcriptRows(readTranscript(answers.transcripts['s-1']).items).flatMap((row) =>
+            row.kind === 'tools' && row.group.kind === 'edit' ? [row.group] : [],
+        );
+        expect(edits.map((group) => [group.added, group.removed])).toEqual([[7, 1]]);
     });
 
     it('answer the newest page, nothing after it, and refuse a session they lack as the broker does', async () => {
