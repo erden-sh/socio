@@ -16,7 +16,7 @@
         "disable": "Disable {{name}}",
         "autoUpdate": {
             "label": "Install updates automatically",
-            "hint": "Updates that add nothing (no new access, no deleted settings) install on their own. Anything more still waits for Update.",
+            "hint": "Updates that add nothing (no new access, no deleted settings) install on their own. Others wait for Update, unless the site file approves them.",
             "setBy": "Turned on by {{name}} on {{date}}.",
             "on": "Turn on Install updates automatically for {{name}}",
             "off": "Turn off Install updates automatically for {{name}}"

@@ -2002,10 +2002,15 @@ export class PluginService implements PluginsShape, PluginHostShape {
                 'plugins.bundled_no_update',
             );
         }
-        if (!!this.autoUpdatePolicy(id) === on) {
+        // The install's check, the comparison and the change are one transaction:
+        // an uninstall or the same change landing meanwhile is seen, never undone.
+        const result = await this.repo.setUpdatePolicy(id, on ? { setBy: by, setAt: Date.now() } : undefined);
+        if (result === 'missing') {
+            throw new PluginError('That plugin is not installed.', 404, 'plugins.not_installed');
+        }
+        if (result === 'same') {
             return { changed: false };
         }
-        await this.repo.setUpdatePolicy(id, on ? { setBy: by, setAt: Date.now() } : undefined);
         this.options.log?.(`Plugins: ${id} ${on ? 'installs' : 'no longer installs'} catalog updates on its own.`);
         return { changed: true };
     }

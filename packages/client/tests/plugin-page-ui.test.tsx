@@ -1497,7 +1497,7 @@ it('turns Install updates automatically on and off from a service plugin’s pag
     const setting = slot('plugin-auto-update')!;
     expect(setting.textContent).toContain('Install updates automatically');
     expect(setting.textContent).toContain(
-        'Updates that add nothing (no new access, no deleted settings) install on their own. Anything more still waits for Update.',
+        'Updates that add nothing (no new access, no deleted settings) install on their own. Others wait for Update, unless the site file approves them.',
     );
     expect(part('plugin-auto-update-set-by', setting)!.textContent).toMatch(/^Turned on by Ada Admin on .+\.$/);
     const toggle = setting.querySelector<HTMLButtonElement>('[role="switch"]')!;

@@ -76,13 +76,35 @@ export class SqlitePlugins {
         return this.db.select().from(pluginUpdatePolicies).where(eq(pluginUpdatePolicies.pluginId, id)).get();
     }
 
-    /** socio-62: turns automatic updates on (`by`, `at`) or off (`undefined`) for an installed plugin. */
+    /**
+     * socio-62: turns automatic updates on (`by`, `at`) or off (`undefined`)
+     * for an installed plugin, in one transaction with the checks: `missing`
+     * when the plugin isn't installed (an uninstall landed first), `same`
+     * when it already was so, else `changed`.
+     */
     setUpdatePolicy(id: string, on: { setBy: string; setAt: number } | undefined) {
-        return this.write('plugin update policy', async () => {
+        return this.write('plugin update policy', async (): Promise<'missing' | 'same' | 'changed'> => {
+            const installed = await this.db
+                .select({ id: pluginInstalls.id })
+                .from(pluginInstalls)
+                .where(eq(pluginInstalls.id, id))
+                .get();
+            if (!installed) {
+                return 'missing';
+            }
+            const current = await this.db
+                .select({ pluginId: pluginUpdatePolicies.pluginId })
+                .from(pluginUpdatePolicies)
+                .where(eq(pluginUpdatePolicies.pluginId, id))
+                .get();
+            if (!!current === !!on) {
+                return 'same';
+            }
             await this.db.delete(pluginUpdatePolicies).where(eq(pluginUpdatePolicies.pluginId, id));
             if (on) {
                 await this.db.insert(pluginUpdatePolicies).values({ pluginId: id, ...on });
             }
+            return 'changed';
         });
     }
 

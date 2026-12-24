@@ -192,10 +192,10 @@ export function installedNotice(
 export function autoUpdateNotice(id: string, name: string, on: boolean, person: string): PluginAdminNotice {
     return {
         trigger: 'plugin_auto_update_changed',
-        title: on ? `${name} installs updates automatically` : `${name} no longer installs updates automatically`,
+        title: `${name}: Install updates automatically is ${on ? 'on' : 'off'}`,
         message: on
-            ? `${person} turned on Install updates automatically for ${name}. Updates that add nothing now install on their own; anything more still waits for Update.`
-            : `${person} turned off Install updates automatically for ${name}. Its updates wait for Update again.`,
+            ? `${person} turned on Install updates automatically for ${name}. Its updates that add nothing now install on their own; others wait for Update unless the site file approves them.`
+            : `${person} turned off Install updates automatically for ${name}. Its updates wait for Update again, unless the site file approves them.`,
         words: {
             title: { key: `notifications:app.plugin.autoUpdate.${on ? 'on' : 'off'}.title`, values: { plugin: name } },
             message: {

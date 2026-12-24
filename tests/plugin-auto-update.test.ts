@@ -81,7 +81,7 @@ it('is off by default; any admin turns it on or off, audited and told to every a
     expect(notices).toEqual([
         expect.objectContaining({
             trigger: 'plugin_auto_update_changed',
-            title: 'Reports installs updates automatically',
+            title: 'Reports: Install updates automatically is on',
             path: '/settings/plugins/plain',
             words: {
                 title: { key: 'notifications:app.plugin.autoUpdate.on.title', values: { plugin: 'Reports' } },
@@ -100,7 +100,11 @@ it('is off by default; any admin turns it on or off, audited and told to every a
     expect((await setAuto(admin, false)).body).toEqual({ changed: true, enabled: false });
     expect((await row(admin)).autoUpdate).toEqual({ enabled: false });
     expect(policyLines(f).at(-1)).toMatchObject({ actor: 'alice', detail: 'install updates automatically off' });
-    expect(notices.at(-1)).toMatchObject({ title: 'Reports no longer installs updates automatically' });
+    expect(notices.at(-1)).toMatchObject({
+        title: 'Reports: Install updates automatically is off',
+        message:
+            'Alice turned off Install updates automatically for Reports. Its updates wait for Update again, unless the site file approves them.',
+    });
 
     // Not a boolean: refused. A member: refused.
     expect((await setAuto(admin, 'yes')).status).toBe(400);
@@ -200,4 +204,22 @@ it('checks a site-file approval first, and starts off again after an uninstall',
     offer(f, base);
     expect((await admin('/plugins/plain/install', 'POST', {})).status).toBe(200);
     expect((await row(admin)).autoUpdate).toEqual({ enabled: false });
+});
+
+it('changes the setting once when two admins set it at once, and never outlives an uninstall racing it', async () => {
+    const { f, admin, notices } = await installed();
+    const both = await Promise.all([setAuto(admin, true), setAuto(admin, true)]);
+    expect(both.map((answer) => answer.body.changed).sort()).toEqual([false, true]);
+    expect(policyLines(f)).toHaveLength(1);
+    expect(notices).toHaveLength(1);
+
+    await setAuto(admin, false);
+    // An uninstall and an enable at once: whichever lands first, a new install starts off.
+    const [removed, enabled] = await Promise.all([admin('/plugins/plain', 'DELETE'), setAuto(admin, true)]);
+    expect(removed.status).toBe(200);
+    expect([200, 404]).toContain(enabled.status);
+    offer(f, base);
+    expect((await admin('/plugins/plain/install', 'POST', {})).status).toBe(200);
+    expect((await row(admin)).autoUpdate).toEqual({ enabled: false });
+    expect(f.platform.plugins.autoUpdatePolicy('plain')).toBeUndefined();
 });

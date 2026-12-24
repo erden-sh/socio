@@ -183,12 +183,12 @@
             },
             "autoUpdate": {
                 "on": {
-                    "title": "{{plugin}} installs updates automatically",
-                    "message": "{{person}} turned on Install updates automatically for {{plugin}}. Updates that add nothing now install on their own; anything more still waits for Update."
+                    "title": "{{plugin}}: Install updates automatically is on",
+                    "message": "{{person}} turned on Install updates automatically for {{plugin}}. Its updates that add nothing now install on their own; others wait for Update unless the site file approves them."
                 },
                 "off": {
-                    "title": "{{plugin}} no longer installs updates automatically",
-                    "message": "{{person}} turned off Install updates automatically for {{plugin}}. Its updates wait for Update again."
+                    "title": "{{plugin}}: Install updates automatically is off",
+                    "message": "{{person}} turned off Install updates automatically for {{plugin}}. Its updates wait for Update again, unless the site file approves them."
                 }
             }
         }

@@ -81,7 +81,7 @@
     "approval.reason.not_digest": "The reason at the end of the 'update waits for Update' line on an extension's page, after a colon; a sentence fragment ending with a period. The extension's container image isn't pinned to an exact build ('pinned by digest' is the technical term).",
     "approval.reason.adds_access": "The reason at the end of the 'update waits for Update' line on an extension's page, after a colon; a sentence fragment ending with a period. The update asks for more access than the installed version has.",
     "overview.autoUpdate.label": "Name of a switch on an extension's page that lets its updates install without an admin.",
-    "overview.autoUpdate.hint": "Text under that switch: which updates install on their own. 'Update' is the button's name on the page; keep it as the app shows it.",
+    "overview.autoUpdate.hint": "Text under that switch: which updates install on their own. 'Update' is the button's name on the page; keep it as the app shows it. The site file is the server's deployment settings, where the operator may approve an update too.",
     "overview.autoUpdate.setBy": "Under that switch when it is on: {{name}} is the admin who turned it on, {{date}} the date.",
     "overview.autoUpdate.on": "Screen reader label of that switch while it is off. {{name}} is the extension's name; 'Install updates automatically' is the switch's name.",
     "overview.autoUpdate.off": "Screen reader label of that switch while it is on. {{name}} is the extension's name; 'Install updates automatically' is the switch's name."
