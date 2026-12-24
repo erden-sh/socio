@@ -45,8 +45,8 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ### Upgrading
 
-- Iss- **A plugin that declares `bridge.frame`:** on Socio 0.69.0 or later but older than this release, its catalog entry is skipped (as "needs Socio X or later" when `minSocio` is set), and an installed copy keeps its current manifest until the site upgrades; the rest of the catalog is unaffected. Before 0.69.0 the unknown field refuses the whole catalog and the instance doesn't boot, so never give such a catalog to an instance before 0.69.0. Set `minSocio` to this release in a manifest that uses it.
- customer's own) may declare it until every site that installs that plugin runs this release or later.
+- Issues migration 19 adds two tables for comment mentions and their notices; older builds never read them.
+- **A plugin that declares `bridge.frame`:** on Socio 0.69.0 or later but older than this release, its catalog entry is skipped (as "needs Socio X or later" when `minSocio` is set), and an installed copy keeps its current manifest until the site upgrades; the rest of the catalog is unaffected. Before 0.69.0 the unknown field refuses the whole catalog and the instance doesn't boot, so never give such a catalog to an instance before 0.69.0. Set `minSocio` to this release in a manifest that uses it.
 
 ## v0.74.0 (2026-12-23)
 
