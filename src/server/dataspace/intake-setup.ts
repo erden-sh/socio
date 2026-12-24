@@ -190,8 +190,9 @@ export function parseIntakeSpec(text: string): IntakeSpec & { card: IntakeCard |
                 ? refuse(`The spec is invalid at token.titleTemplate: ${error.issues[0]?.message ?? 'invalid'}.`)
                 : error;
         }
-        const columns = new Set(spec.table.columns.map((column) => column.name.toLowerCase()));
-        const unknown = templateColumns(card.titleTemplate).find((column) => !columns.has(column.toLowerCase()));
+        // Exactly as declared: a card's title reads each value by its column's own name.
+        const columns = new Set(spec.table.columns.map((column) => column.name));
+        const unknown = templateColumns(card.titleTemplate).find((column) => !columns.has(column));
         if (unknown) {
             throw refuse(`The title names no column “${unknown}” of “${spec.table.name}”.`);
         }
@@ -201,13 +202,16 @@ export function parseIntakeSpec(text: string): IntakeSpec & { card: IntakeCard |
 
 /** Why an existing table's columns don't match the spec's, or undefined when they do. */
 export function columnsMismatch(spec: IntakeSpec['table']['columns'], existing: readonly ColumnInfo[]) {
-    const have = new Map(existing.map((column) => [column.name.toLowerCase(), column]));
+    // Names exactly as the table has them: an intake row's columns and a
+    // card's placeholders are matched by their exact names.
+    const have = new Map(existing.map((column) => [column.name, column]));
     for (const column of spec) {
-        const found = have.get(column.name.toLowerCase());
+        const found = have.get(column.name);
         if (!found) {
-            return `it has no column “${column.name}”`;
+            const other = existing.find((entry) => entry.name.toLowerCase() === column.name.toLowerCase());
+            return other ? `its column is “${other.name}”, not “${column.name}”` : `it has no column “${column.name}”`;
         }
-        have.delete(column.name.toLowerCase());
+        have.delete(column.name);
         if (found.type.toUpperCase() !== column.type) {
             return `“${column.name}” is ${found.type}, not ${column.type}`;
         }
@@ -304,7 +308,13 @@ export async function runIntakeSetup(
             );
         }
         const dataset = named[0];
+        // SQLite's table names ignore case, intake routes' don't: only the exact name is the spec's table.
         const tableName = dataset?.tables.find((name) => name.toLowerCase() === spec.table.name.toLowerCase());
+        if (dataset && tableName && tableName !== spec.table.name) {
+            throw refuse(
+                `“${dataset.name}” has a table “${tableName}”, not “${spec.table.name}”: use its exact name in the spec.`,
+            );
+        }
         if (dataset && tableName) {
             const existing = space.engine
                 .tables(space.datasetPath({ id: dataset.id, ownerUserId: WORKSPACE_OWNER_ID }), { counts: false })

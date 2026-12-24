@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -127,7 +128,7 @@ async function world() {
             file.close();
         }
     };
-    return { env, dir, run, setup, datasets, intakeTokens, apiTokens, audit, userId, columns };
+    return { env, dir, db, run, setup, datasets, intakeTokens, apiTokens, audit, userId, columns };
 }
 
 it('reads the command line and the spec, refusing a bad one with its first problem', () => {
@@ -164,6 +165,7 @@ it('reads the command line and the spec, refusing a bad one with its first probl
         [{ ...SPEC, token: { ...SPEC.token, days: 0 } }, /at token\.days/],
         [{ ...SPEC, token: { name: 'x', titleTemplate: '{id}' } }, /need "fileCards": true/],
         [{ ...SPEC, token: { ...SPEC.token, titleTemplate: '{nope} here' } }, /names no column “nope”/],
+        [{ ...SPEC, token: { ...SPEC.token, titleTemplate: '[{Severity}] here' } }, /names no column “Severity”/],
         [{ ...SPEC, token: { ...SPEC.token, titleTemplate: undefined } }, /at token\.titleTemplate/],
     ];
     for (const [spec, reason] of bad) {
@@ -221,7 +223,6 @@ it('makes the dataset, table and token as the admin, the token on stdout alone, 
         readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
             entry.isDirectory() ? files(join(dir, entry.name)) : [join(dir, entry.name)],
         );
-    const { readFileSync } = await import('node:fs');
     for (const file of files(w.dir)) {
         expect(readFileSync(file).includes(Buffer.from(token.slice(8)))).toBe(false);
     }
@@ -280,6 +281,24 @@ it('reruns without a second dataset, refuses a live token of the name, and rotat
         table: { name: 'alerts', columns: SPEC.table.columns.slice(0, 5) },
     });
     expect(missing.err).toMatch(/it has a column “firedAt” the spec doesn’t/);
+    expect(w.intakeTokens()).toHaveLength(3);
+    // Names are exact: an intake row's columns and a card's placeholders are read by them.
+    const recased = await w.setup('ada@example.com', {
+        ...SPEC,
+        table: {
+            name: 'alerts',
+            columns: SPEC.table.columns.map((c) => (c.name === 'severity' ? { ...c, name: 'Severity' } : c)),
+        },
+        token: { name: 'third relay', fileCards: true, titleTemplate: '[{Severity}] {alertname}' },
+    });
+    expect(recased).toMatchObject({ code: 1, out: [] });
+    expect(recased.err).toMatch(/its column is “severity”, not “Severity”/);
+    const retabled = await w.setup('ada@example.com', {
+        ...SPEC,
+        table: { ...SPEC.table, name: 'Alerts' },
+        token: { name: 'third relay' },
+    });
+    expect(retabled.err).toMatch(/has a table “alerts”, not “Alerts”/);
     expect(w.intakeTokens()).toHaveLength(3);
 
     // A token of that name on another table is refused even with --rotate.
@@ -344,8 +363,23 @@ it('refuses a non-admin, a deactivated admin and an unknown email before reading
     expect(keyless).toBe(1);
 });
 
+/** Every file under a directory and its SHA-256 (SQLite's shared-memory index aside, which a reader may touch). */
+function snapshot(dir: string): Record<string, string> {
+    const walk = (at: string): string[] =>
+        readdirSync(at, { withFileTypes: true }).flatMap((entry) =>
+            entry.isDirectory() ? walk(join(at, entry.name)) : [join(at, entry.name)],
+        );
+    return Object.fromEntries(
+        walk(dir)
+            // An empty write-ahead log is what opening the database leaves, nothing written.
+            .filter((file) => !file.endsWith('-shm') && !(file.endsWith('-wal') && statSync(file).size === 0))
+            .map((file) => [file, createHash('sha256').update(readFileSync(file)).digest('hex')]),
+    );
+}
+
 it('plans on --dry-run and writes nothing', async () => {
     const w = await world();
+    const files = snapshot(w.dir);
     const dry = await w.setup('ada@example.com', SPEC, '--dry-run');
     expect(dry).toMatchObject({ code: 0, out: [] });
     expect(dry.err.split('\n')).toEqual([
@@ -360,6 +394,8 @@ it('plans on --dry-run and writes nothing', async () => {
     expect(w.apiTokens()).toEqual([]);
     expect(w.audit()).toEqual([]);
     expect(existsSync(join(w.env.USER_DATA_DIR, userDirName('ws:workspace')))).toBe(false);
+    // Not a byte anywhere: no migration, backup or dataset file.
+    expect(snapshot(w.dir)).toEqual(files);
 
     // On a rerun's plan: what is kept, and the refusal a live token gets.
     expect((await w.setup()).code).toBe(0);
@@ -370,6 +406,25 @@ it('plans on --dry-run and writes nothing', async () => {
     expect(dryRotate.err).toMatch(/then revokes the live one\(s\) of that name/);
     expect(w.intakeTokens()).toHaveLength(1);
     expect(w.audit()).toHaveLength(before);
+});
+
+it('refuses a dry run on a database with migrations pending, migrating nothing', async () => {
+    const w = await world();
+    // A step the next boot would apply (or adopt): its ledger row gone.
+    const last = w.db.prepare('SELECT rowid, * FROM schema_migrations ORDER BY rowid DESC LIMIT 1').get()!;
+    w.db.prepare('DELETE FROM schema_migrations WHERE rowid = ?').run(last.rowid as number);
+    const files = snapshot(w.dir);
+    const dry = await w.setup('ada@example.com', SPEC, '--dry-run');
+    expect(dry).toMatchObject({ code: 1, out: [] });
+    expect(dry.err).toMatch(/^The database needs 1 migration\(s\) this build would apply/);
+    expect(snapshot(w.dir)).toEqual(files);
+    // Once the server has migrated it, the dry run plans.
+    const { rowid: _rowid, ...row } = last;
+    const keys = Object.keys(row);
+    w.db
+        .prepare(`INSERT INTO schema_migrations (${keys.join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`)
+        .run(...(Object.values(row) as Array<string | number | null>));
+    expect((await w.setup('ada@example.com', SPEC, '--dry-run')).code).toBe(0);
 });
 
 it('runs as a process: the spec from a file, the token alone on stdout, exit codes 0, 1 and 2', async () => {

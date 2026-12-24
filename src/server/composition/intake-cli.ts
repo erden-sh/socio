@@ -4,7 +4,9 @@
  * database and `USER_DATA_DIR` as the server builds it (its keys, its limits
  * and an admin's saved ones), with the workspace's audit, approvals and the
  * Better Auth accounts that name the admin it acts as. The database is
- * migrated first (with a backup), as the server and the other CLIs do.
+ * migrated first (with a backup), as the server and the other CLIs do;
+ * a dry run instead refuses a database with migrations pending and reads
+ * the rest on a read-only connection, so it writes nothing.
  *
  * Its workspace audit lines are the ones Settings → Data API writes, by the
  * admin's user id (the run's own data API token's use by that token), each
@@ -13,6 +15,7 @@
  */
 import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 
 import { openDatabase } from '@socio/data/open';
 import { dataKeysFromEnv } from '@socio/foundation/keys/data-keys';
@@ -25,7 +28,7 @@ import { localBackupFromEnv, localSealer } from '../backup/local-seal.js';
 import { IntakeCliExit, parseIntakeCommand, runIntakeSetup, type IntakeCliCode } from '../dataspace/intake-setup.js';
 import { dataSettingsFromEnv } from '../dataspace/limits.js';
 import { DataSpace } from '../dataspace/space.js';
-import { bootDatabase } from '../modules/boot.js';
+import { bootDatabase, pendingBootMigrations } from '../modules/boot.js';
 import { dataOverrides } from '../settings/limits.js';
 import { LocalObjectStore } from '../storage/local-store.js';
 import { fileMoves } from '../storage/services.js';
@@ -82,17 +85,39 @@ export async function intakeCli(
     }
     const provider = auth.provider;
     try {
-        const local = localBackupFromEnv(env, { dataKey: !!dataKeys.current });
-        bootDatabase(database, {
-            backupDirectory: env.BACKUP_DIR ?? 'data/backups',
-            keep: local.localKeep,
-            // As the server seals them (BACKUP_LOCAL_SEAL).
-            ...(local.sealLocal ? { seal: localSealer({ ...dataKeys, legacy: 'unused-for-backups' }) } : {}),
-            log: () => {},
-        });
-        const connection = openDatabase(database);
+        let connection: DatabaseSync;
+        if (command.dryRun) {
+            // A dry run writes nothing, a migration or its backup included:
+            // a database the server hasn't migrated yet is refused, and the
+            // rest is read on a read-only connection.
+            let steps;
+            try {
+                steps = pendingBootMigrations(database);
+            } catch (error) {
+                io.note(error instanceof Error ? error.message : 'The database can’t be read.');
+                return 1;
+            }
+            if (steps.length) {
+                io.note(
+                    `The database needs ${steps.length} migration(s) this build would apply: start the server on this build first, or run without --dry-run.`,
+                );
+                return 1;
+            }
+            connection = new DatabaseSync(database, { readOnly: true });
+        } else {
+            const local = localBackupFromEnv(env, { dataKey: !!dataKeys.current });
+            bootDatabase(database, {
+                backupDirectory: env.BACKUP_DIR ?? 'data/backups',
+                keep: local.localKeep,
+                // As the server seals them (BACKUP_LOCAL_SEAL).
+                ...(local.sealLocal ? { seal: localSealer({ ...dataKeys, legacy: 'unused-for-backups' }) } : {}),
+                log: () => {},
+            });
+            connection = openDatabase(database);
+        }
         const workspace = new WorkspaceStore(connection, workspaceStoreParts);
-        const store = openCoreStore(connection);
+        // Settings an admin saved over the environment's limits; a dry run makes nothing they limit.
+        const store = command.dryRun ? undefined : openCoreStore(connection);
         const pending: WorkspaceAuditEntry[] = [];
         // As the server's: USER_DATA_DIR, else beside the database.
         const defaultDir = join(dirname(database), 'userdata');
@@ -106,7 +131,7 @@ export async function intakeCli(
             legacy,
             moves: fileMoves,
             limits: data.limits,
-            overrides: () => dataOverrides(store.slices.settings.settings()),
+            overrides: () => (store ? dataOverrides(store.slices.settings.settings()) : {}),
             secret: keys,
             approvals: sqliteApprovals(connection, { dotName: (id) => workspace.dot(id)?.name }),
             workspace: {
@@ -148,7 +173,7 @@ export async function intakeCli(
             });
         } finally {
             space.close();
-            store.close();
+            store?.close();
             workspace.close();
             if (connection.isOpen) {
                 connection.close();
