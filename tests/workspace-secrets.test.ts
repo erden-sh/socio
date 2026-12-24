@@ -526,3 +526,29 @@ it('takes secrets in app manifests: names, uniqueness, and what changed', () => 
         'Secret removed: A_KEY',
     ]);
 });
+
+it('saves a secret for another feature as the admin’s own, says whether a name exists, and removes it (socio-7)', async () => {
+    const { platform, audit } = await world();
+    const secrets = platform.workspaceSecrets;
+    expect(secrets.platformHas('CATALOG_TOKEN')).toBe(false);
+    const { id } = await secrets.platformCreate('alice', {
+        name: 'CATALOG_TOKEN',
+        description: 'Token for the plugin catalog catalog.example.com',
+        value: 'fake-catalog-token',
+    });
+    expect(secrets.platformHas('CATALOG_TOKEN')).toBe(true);
+    expect(secrets.platformRead('CATALOG_TOKEN', 'system:plugin-catalogs')).toBe('fake-catalog-token');
+    await expect(
+        secrets.platformCreate('alice', { name: 'CATALOG_TOKEN', description: '', value: 'other' }),
+    ).rejects.toMatchObject({ code: 'workspace-secrets.name_taken' });
+    await secrets.platformRemove('alice', id);
+    expect(secrets.platformHas('CATALOG_TOKEN')).toBe(false);
+    const lines = audit().filter((line) => line.targetId === id);
+    expect(lines.map((line) => [line.actor, line.action])).toEqual(
+        expect.arrayContaining([
+            ['alice', 'create'],
+            ['alice', 'delete'],
+        ]),
+    );
+    expect(JSON.stringify(audit())).not.toContain('fake-catalog-token');
+});

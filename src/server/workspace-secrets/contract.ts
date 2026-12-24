@@ -113,6 +113,17 @@ export interface WorkspaceSecretsShape {
      * current value, or undefined. Audited once per version per process.
      */
     platformRead(name: string, reader: string): string | undefined;
+    /** Whether a workspace secret of this name exists: no value read, nothing audited. */
+    platformHas(name: string): boolean;
+    /**
+     * A workspace secret saved for an admin by another feature (a plugin
+     * catalog's token, socio-7): created and audited as that admin's own,
+     * granted to no app. Refused as `create` refuses (a taken name:
+     * `workspace-secrets.name_taken`).
+     */
+    platformCreate(actor: string, input: { name: string; description: string; value: string }): Promise<{ id: string }>;
+    /** Removes a secret `platformCreate` made, when what it was for failed; audited as the admin's delete. */
+    platformRemove(actor: string, id: string): Promise<void>;
     /** A plugin's identity that is no longer accepted, used with its proof: audited, throttled. */
     refuseStaleIdentity(pluginId: string, version: number, names: string): void;
     /** Values to keep out of a workload's logs: what it read here and what it may read now. */

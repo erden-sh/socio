@@ -713,3 +713,138 @@ it('grants connected-agent scopes at boot from admin catalogs the policy allows,
     expect(storedAdminCatalogEntries(path, { sources, cacheDir, hostRefusal: 'denied' })).toEqual([]);
     expect(storedAdminCatalogEntries(join(dir, 'missing.sqlite'), { sources, cacheDir })).toEqual([]);
 });
+
+// ---- a token saved with the catalog (socio-7 review) ------------------------
+
+/** Socio Secrets as the catalogs see them: in memory, refusing a taken name like the service. */
+function secretsFake(existing: Record<string, string> = {}) {
+    const values = new Map(Object.entries(existing));
+    const made: Array<{ actor: string; name: string; description: string }> = [];
+    const removed: string[] = [];
+    return {
+        values,
+        made,
+        removed,
+        read: (name: string) => values.get(name),
+        writer: {
+            has: (name: string) => values.has(name),
+            create: async (actor: string, input: { name: string; description: string; value: string }) => {
+                if (values.has(input.name)) {
+                    throw Object.assign(new Error('taken'), { code: 'workspace-secrets.name_taken' });
+                }
+                values.set(input.name, input.value);
+                made.push({ actor, name: input.name, description: input.description });
+                return { id: input.name };
+            },
+            remove: async (_actor: string, id: string) => {
+                values.delete(id);
+                removed.push(id);
+            },
+        },
+    };
+}
+
+it('saves a catalog’s token as a new Socio Secret with the catalog, and fetches with it', async () => {
+    const remote = await catalogServer();
+    remote.serve('/private.json', (headers) =>
+        headers.authorization === 'Bearer fake-new-token'
+            ? { status: 200, body: JSON.stringify({ plugins: [entry('private-one')] }) }
+            : { status: 401, body: 'no' },
+    );
+    const plugins = service([], { sources: { origins: [remote.origin], suffixes: [] } });
+    const secrets = secretsFake();
+    plugins.catalogs.useSecrets(secrets.read, secrets.writer);
+    const audited: WorkspaceAuditEntry[] = [];
+    const answer = await routes(plugins, audited).request('/api/plugins/catalogs', {
+        method: 'POST',
+        body: JSON.stringify({
+            url: `${remote.origin}/private.json`,
+            secretName: 'CATALOG_PRIVATE_TOKEN',
+            token: 'fake-new-token',
+            secretDescription: 'Token del catálogo',
+        }),
+    });
+    expect(answer.status).toBe(200);
+    const body = (await answer.json()) as { catalog: CatalogStateView };
+    expect(body.catalog).toMatchObject({ state: 'ok', authenticated: true, secretName: 'CATALOG_PRIVATE_TOKEN' });
+    expect(JSON.stringify(body)).not.toContain('fake-new-token');
+    expect(secrets.made).toEqual([{ actor: 'ada', name: 'CATALOG_PRIVATE_TOKEN', description: 'Token del catálogo' }]);
+    expect(remote.heard.map((request) => request.headers.authorization)).toEqual(['Bearer fake-new-token']);
+    expect(ids(plugins)).toEqual(['private-one']);
+    expect(audited[0]!.detail).not.toContain('fake-new-token');
+});
+
+it('refuses a token whose secret name is taken, before any catalog, secret or fetch', async () => {
+    const remote = await catalogServer();
+    remote.serve('/a.json', [entry('a-one')]);
+    remote.serve('/b.json', [entry('b-one')]);
+    const plugins = service([], { sources: { origins: [remote.origin], suffixes: [] } });
+    const secrets = secretsFake();
+    plugins.catalogs.useSecrets(secrets.read, secrets.writer);
+    const name = 'CATALOG_127_0_0_1_TOKEN';
+    await plugins.catalogs.add({ url: `${remote.origin}/a.json`, secretName: name, token: 'fake-first' }, 'ada');
+    const fetchesBefore = remote.heard.length;
+    // The second catalog on the same host gets the same suggested name.
+    await expect(
+        plugins.catalogs.add({ url: `${remote.origin}/b.json`, secretName: name, token: 'fake-second' }, 'ada'),
+    ).rejects.toMatchObject({ status: 409, code: 'plugins.catalog_secret_exists', params: { name } });
+    expect(remote.heard.length).toBe(fetchesBefore);
+    expect(secrets.values.get(name)).toBe('fake-first');
+    expect(plugins.catalogs.list().map((item) => item.label)).toHaveLength(1);
+    // Naming the existing secret without a token still references it.
+    const reused = await plugins.catalogs.add({ url: `${remote.origin}/b.json`, secretName: name }, 'ada');
+    expect(reused).toMatchObject({ secretName: name, state: 'ok' });
+});
+
+it('stores no secret for a catalog the gate refuses, or one listed already', async () => {
+    const remote = await catalogServer();
+    remote.serve('/c.json', [entry('c-one')]);
+    const plugins = service([], { sources: { origins: ['https://catalog.example.com'], suffixes: [] } });
+    const secrets = secretsFake();
+    plugins.catalogs.useSecrets(secrets.read, secrets.writer);
+    await expect(
+        plugins.catalogs.add(
+            { url: 'https://other.example.com/c.json', secretName: 'CATALOG_X', token: 'fake' },
+            'ada',
+        ),
+    ).rejects.toMatchObject({ code: 'plugins.catalog_source_refused' });
+    const closed = service([]);
+    closed.catalogs.useSecrets(secrets.read, secrets.writer);
+    await expect(
+        closed.catalogs.add(
+            { url: 'https://catalog.example.com/c.json', secretName: 'CATALOG_X', token: 'fake' },
+            'ada',
+        ),
+    ).rejects.toMatchObject({ code: 'plugins.catalog_sources_unset' });
+    // A token with no secret name is refused too.
+    await expect(
+        plugins.catalogs.add({ url: 'https://catalog.example.com/c.json', token: 'fake' }, 'ada'),
+    ).rejects.toMatchObject({ code: 'plugins.catalog_token_invalid' });
+    expect(secrets.made).toEqual([]);
+    expect(remote.heard).toEqual([]);
+});
+
+it('removes the secret it saved when the catalog can’t be written', async () => {
+    const remote = await catalogServer();
+    remote.serve('/d.json', [entry('d-one')]);
+    const plugins = service([], { sources: { origins: [remote.origin], suffixes: [] } });
+    const secrets = secretsFake();
+    // Another runtime adds the same URL between the check and the write.
+    let raced = false;
+    plugins.catalogs.useSecrets(secrets.read, {
+        ...secrets.writer,
+        create: async (actor, input) => {
+            const made = await secrets.writer.create(actor, input);
+            if (!raced) {
+                raced = true;
+                await plugins.catalogs.add({ url: `${remote.origin}/d.json` }, 'bob');
+            }
+            return made;
+        },
+    });
+    await expect(
+        plugins.catalogs.add({ url: `${remote.origin}/d.json`, secretName: 'CATALOG_D', token: 'fake' }, 'ada'),
+    ).rejects.toMatchObject({ code: 'plugins.catalog_exists' });
+    expect(secrets.removed).toEqual(['CATALOG_D']);
+    expect(secrets.values.has('CATALOG_D')).toBe(false);
+});

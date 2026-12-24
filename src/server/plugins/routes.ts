@@ -372,16 +372,29 @@ export function pluginRoutes(plugins: PluginService, actions: PluginRoutesAction
     });
     app.get('/plugins/catalogs', (c) => c.json(catalogsBody()));
     app.post('/plugins/catalogs', async (c) => {
-        const body = (await c.req.json().catch(() => null)) as { url?: unknown; secretName?: unknown } | null;
+        const body = (await c.req.json().catch(() => null)) as {
+            url?: unknown;
+            secretName?: unknown;
+            token?: unknown;
+            secretDescription?: unknown;
+        } | null;
         const by = c.get('user').id;
         const result = await run(async () => {
-            const added = await plugins.catalogs.add({ url: body?.url, secretName: body?.secretName }, by);
+            const added = await plugins.catalogs.add(
+                {
+                    url: body?.url,
+                    secretName: body?.secretName,
+                    token: body?.token,
+                    secretDescription: body?.secretDescription,
+                },
+                by,
+            );
             audit?.audit({
                 actor: by,
                 action: 'create',
                 targetKind: 'plugin_catalog',
                 targetId: added.id,
-                detail: `catalog ${auditAddress(body?.url)}; ${added.secretName ? `token from the Socio Secret ${added.secretName}` : 'no token'}; at position ${added.position}`,
+                detail: `catalog ${auditAddress(body?.url)}; ${added.secretName ? `token from the Socio Secret ${added.secretName}${body?.token ? ', saved with it' : ''}` : 'no token'}; at position ${added.position}`,
             });
             return { catalog: catalogView(added), ...catalogsBody() };
         });

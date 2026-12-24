@@ -760,6 +760,19 @@ export class WorkspaceSecrets implements WorkspaceSecretsAdminShape {
             },
         };
     }
+    /** Whether a workspace secret of this name exists (`WorkspaceSecretsShape.platformHas`). */
+    platformHas(name: string) {
+        return !!this.repository.byName(name, 'workspace');
+    }
+    /** A workspace secret saved for an admin by another feature: `create`, as theirs. */
+    async platformCreate(actor: string, input: { name: string; description: string; value: string }) {
+        const created = await this.create(actor, { ...input, scope: 'workspace' });
+        return { id: created.id };
+    }
+    /** Removes what `platformCreate` made, when what it was for failed. */
+    platformRemove(actor: string, id: string) {
+        return this.remove(actor, id);
+    }
     /**
      * A workspace secret Socio itself uses, not a workload (the plugin
      * registry login, `PLUGIN_REGISTRY_AUTH`): the current version's value,

@@ -70,5 +70,7 @@
     "catalog_limit": "At most {{max, number}} catalogs can be added.",
     "catalog_not_found": "There is no such catalog.",
     "catalog_pinned": "That catalog is set by the operator (PLUGIN_CATALOGS); it can’t be removed here.",
-    "catalog_order_invalid": "Send { \"ids\": [...] } with every added catalog’s id once, in the new order."
+    "catalog_order_invalid": "Send { \"ids\": [...] } with every added catalog’s id once, in the new order.",
+    "catalog_secret_exists": "A Socio Secret named {{name}} exists already; choose another name, or leave the token out to use that secret.",
+    "catalog_token_invalid": "A catalog’s token is text of at most {{max, number}} bytes, sent with the name of the Socio Secret to keep it in."
 }
