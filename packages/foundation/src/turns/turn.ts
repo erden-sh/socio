@@ -49,6 +49,11 @@ export interface DotTurn {
     maxImages?: number;
     /** The tokens one reply of this turn's model has room for, when known (socio-133). */
     outputTokens?: number;
+    /**
+     * The context window, in tokens, of this turn's model as its prompt is
+     * fitted to (`contextBudget`); absent when the turn's builder doesn't say.
+     */
+    contextWindow?: number;
     /** Adds an entry to the turn's trace (CB-128); never throws. */
     trace?: (entry: TraceEntry) => void;
     /** The turn's run (`agent_runs.runId`), when it is one. */

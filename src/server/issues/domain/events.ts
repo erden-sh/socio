@@ -16,6 +16,8 @@ export interface BoardEvents extends Record<string, unknown> {
     removed: { issue: Issue; actorId: string | null };
     /** A person who asked for a Dot request is to be told it closed. */
     noticeRecorded: { notice: RecordedNotice };
+    /** A saved comment mentions someone new (CB-542): their notice is in the outbox. */
+    mentioned: { commentId: string };
 }
 
 /** What each event's failing subscriber is logged as. */
@@ -24,4 +26,5 @@ export const BOARD_EVENT_FAILURES: Record<keyof BoardEvents, string> = {
     statusChanged: 'Issue status listener failed:',
     removed: 'Issue removed listener failed:',
     noticeRecorded: 'Socio request notice listener failed:',
+    mentioned: 'Comment mention listener failed:',
 };

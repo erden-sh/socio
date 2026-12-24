@@ -624,6 +624,8 @@ it('gives a fresh database and a release-1 database the same schema, keeping its
         ['inference_timings', 0],
         // CB-90: connected agents' actions, beside the person's (issues 9).
         ['issue_agent_actions', 0],
+        // CB-542: comments' @mentions, and each one's notice (issues 19).
+        ['issue_comment_mentions', 0],
         // CB-442: the plugins and apps an issue is about, and their names for history (issues 16).
         ['issue_component_names', 0],
         ['issue_components', 0],
@@ -634,6 +636,7 @@ it('gives a fresh database and a release-1 database the same schema, keeping its
         ['issue_dot_actions', 0],
         // CB-29: blocked-by links (issues 10).
         ['issue_links', 0],
+        ['issue_mention_outbox', 0],
         // CB-274: related links (issues 15).
         ['issue_relations', 0],
         // CB-194: the turns items were filed from (issues 14).
@@ -1015,7 +1018,9 @@ it('records connected agents’ actions with both identities, refusing either mi
     cleanup.push(() => db.close());
     migrate(db, [{ ...issuesSchema, migrations: issuesSchema.migrations!.slice(0, 8) }]);
     expect(db.prepare("SELECT name FROM sqlite_master WHERE name='issue_agent_actions'").get()).toBeUndefined();
-    expect(migrate(db, [issuesSchema]).map((step) => step.version)).toEqual([9, 10, 11, 12, 13, 14, 15, 16, 17, 18]);
+    expect(migrate(db, [issuesSchema]).map((step) => step.version)).toEqual([
+        9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
+    ]);
     const insert = db.prepare(
         'INSERT INTO issue_agent_actions (id, issueId, action, targetId, grantId, clientId, clientName, label, userId, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     );
@@ -1988,7 +1993,7 @@ it('orders the issue history by an explicit seq, which rows from an older build 
     for (const id of ['b', 'a', 'c']) {
         insert.run(id);
     }
-    expect(migrate(db, [issuesSchema]).map((step) => step.version)).toEqual([11, 12, 13, 14, 15, 16, 17, 18]);
+    expect(migrate(db, [issuesSchema]).map((step) => step.version)).toEqual([11, 12, 13, 14, 15, 16, 17, 18, 19]);
     const seqs = () =>
         db
             .prepare('SELECT id, seq FROM issue_events ORDER BY seq')
@@ -2159,7 +2164,7 @@ it('preserves existing socio action provenance when admitting new history update
         "INSERT INTO issue_dot_actions(id,issueId,action,targetId,dotId,dotOwnerId,userId,trigger,causeId,threadId,createdAt) VALUES('existing','issue','comment','comment','dot',NULL,'alice','scheduled','task','private-thread',10)",
     ).run();
     const before = db.prepare('SELECT * FROM issue_dot_actions').all();
-    expect(migrate(db, [issuesSchema]).map((step) => step.version)).toEqual([12, 13, 14, 15, 16, 17, 18]);
+    expect(migrate(db, [issuesSchema]).map((step) => step.version)).toEqual([12, 13, 14, 15, 16, 17, 18, 19]);
     expect(db.prepare('SELECT * FROM issue_dot_actions').all()).toEqual(before);
     expect(db.prepare("SELECT COUNT(*) n FROM issue_dot_actions WHERE action='update'").get()?.n).toBe(0);
     expect(() =>
@@ -2197,13 +2202,13 @@ it('adds empty future-only issue subscription tables without touching prior hist
         "INSERT INTO issue_events(id,issueId,actorId,kind,fromValue,toValue,createdAt) VALUES('old','issue','actor','status','open','done',123)",
     ).run();
     const history = db.prepare('SELECT * FROM issue_events').all();
-    expect(migrate(db, [issuesSchema]).map((m) => m.version)).toEqual([13, 14, 15, 16, 17, 18]);
+    expect(migrate(db, [issuesSchema]).map((m) => m.version)).toEqual([13, 14, 15, 16, 17, 18, 19]);
     expect(db.prepare('SELECT * FROM issue_events').all()).toEqual(history);
     for (const table of ['issue_watches', 'issue_watch_members', 'issue_watch_outbox']) {
         expect(db.prepare('SELECT COUNT(*) n FROM ' + table).get()?.n).toBe(0);
     }
-    // Its newest: issues 14 (CB-194), 15 (CB-274), 16 (CB-442), 17 (filing keys) and 18 (notice words) came after.
-    expect(() => planMigrations(db, [previous])).toThrow(/issues migration 18/);
+    // Its newest: issues 14 (CB-194), 15 (CB-274), 16 (CB-442), 17 (filing keys), 18 (notice words) and 19 (mentions) came after.
+    expect(() => planMigrations(db, [previous])).toThrow(/issues migration 19/);
 });
 
 it('adds grounding refs, issue run links and the data audit’s chat, keeping every row (runs 5, issues 14, data 10)', () => {
@@ -2231,6 +2236,7 @@ it('adds grounding refs, issue run links and the data audit’s chat, keeping ev
         'issues 16 issue components',
         'issues 17 issue filing keys',
         'issues 18 issue watch notice words',
+        'issues 19 issue comment mentions',
         'data 10 audit chat',
         'data 11 dataset history retention',
         'data 12 dataset analytical bytes',

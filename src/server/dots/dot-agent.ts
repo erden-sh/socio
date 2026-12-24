@@ -888,6 +888,9 @@ export class DotAgentCore extends AbstractAgent {
                         toolNames: () => toolNames,
                         maxImages,
                         outputTokens,
+                        // The window the prompt is fitted to: the help docs and data
+                        // tools send a small one to the short data reference.
+                        contextWindow: contextBudget(model.capabilities).window,
                         trace: (entry) => tracer.note(entry),
                         runId: input.runId,
                         // What its tools read, for Operations' grounding (CB-194).

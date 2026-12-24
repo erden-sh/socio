@@ -191,6 +191,16 @@ export interface PluginBridgeSpec {
      */
     routes?: boolean;
     /**
+     * The paths on the plugin's own origin the workspace may frame
+     * (CB-543): at most `PLUGIN_FRAME_MAX`, each `pluginFrameRule`; one
+     * ending in `/` covers the paths below it, any other is exact. The
+     * proxy answers any other path with `frame-ancestors 'none'`, a launch
+     * outside it opens at `entry.path`, and the address never mirrors one.
+     * Absent: every path, as before. Needs `minSocio` (older builds refuse
+     * the field).
+     */
+    frame?: string[];
+    /**
      * Workspace data on its pages (CB-452, step 15): the embed may ask the
      * host to run read-only queries for the person, on the datasets its
      * installed manifest's bindings name and those the person shared with
@@ -754,6 +764,72 @@ export function bridgeOpenAllowed(url: URL, allow: readonly string[]) {
     });
 }
 
+/** The most entries a manifest's `bridge.frame` may list. */
+export const PLUGIN_FRAME_MAX = 32;
+
+/**
+ * An entry of a manifest's `bridge.frame` (CB-543): `/`, or segments of
+ * letters, digits, `_`, `.`, `~` and `-` (none `.` or `..`), with an
+ * optional trailing `/`; no `%`, query, fragment or `//`, and never under
+ * the proxy's own `/__cb/`.
+ */
+export function pluginFrameRule(value: unknown): value is string {
+    return (
+        typeof value === 'string' &&
+        value.length <= 300 &&
+        // Each repetition ends in its `/`, so a long bad entry fails at once (no backtracking).
+        /^\/(?:[A-Za-z0-9_.~-]+\/)*[A-Za-z0-9_.~-]*$/.test(value) &&
+        !value.includes('//') &&
+        !value.split('/').some((segment) => segment === '.' || segment === '..') &&
+        !/^\/__cb(?:\/|$)/i.test(value)
+    );
+}
+
+/** Percent-escapes a server or framework may decode into another route than the one matched. */
+const FRAME_ESCAPE = /%(?:2f|5c|2e|25|00)/i;
+
+/**
+ * Whether the workspace may frame `path` (a request pathname on the
+ * plugin's origin, as the URL parser writes it) for a plugin whose
+ * manifest's `bridge.frame` is `frame` (CB-543). Absent, every path may,
+ * exactly as before. Otherwise it fails closed: the pathname is parsed again (dot
+ * segments resolved, `%2e` included) and must be unchanged; an encoded
+ * `/`, `\`, `.`, `%` or NUL, a backslash, `//`, a `.` or `..` segment
+ * (also before a `;`), or `/__cb/` is never framed; then an entry ending
+ * in `/` matches itself and below, any other exactly, case-sensitively.
+ * A query or fragment is never part of `path`.
+ */
+export function pluginFramePath(path: string, frame: readonly string[] | undefined) {
+    if (frame === undefined) {
+        return true;
+    }
+    if (typeof path !== 'string' || !path.startsWith('/')) {
+        return false;
+    }
+    if (
+        path.includes('//') ||
+        path.includes('\\') ||
+        path.includes('?') ||
+        path.includes('#') ||
+        FRAME_ESCAPE.test(path) ||
+        [...path].some((ch) => ch <= ' ' || ch === '\u007f') ||
+        path.split('/').some((segment) => /^\.\.?$/.test(segment.split(';', 1)[0]!)) ||
+        /^\/__cb(?:\/|$)/i.test(path)
+    ) {
+        return false;
+    }
+    try {
+        if (new URL(path, ROUTE_BASE).pathname !== path) {
+            return false;
+        }
+    } catch {
+        return false;
+    }
+    return frame.some(
+        (entry) => pluginFrameRule(entry) && (entry.endsWith('/') ? path.startsWith(entry) : path === entry),
+    );
+}
+
 /**
  * Whether `url` is a link a plugin with `bridge.openAnyHttps` may ask the
  * host to open: `https:` only (never `http:`, `javascript:`, `data:`,
@@ -1048,6 +1124,11 @@ export interface PluginLauncherEntry {
      * and the address follows the app's `route` reports.
      */
     routes: boolean;
+    /**
+     * The embed's `bridge.frame` (CB-543): the only paths the workspace
+     * frames. Absent when the manifest has none (every path).
+     */
+    frame?: string[];
     /**
      * The embed may ask the host to read workspace data for the person
      * (`bridge.query`, CB-452 step 15c). Absent or false for a plugin without it.

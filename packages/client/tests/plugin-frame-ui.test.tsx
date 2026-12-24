@@ -898,3 +898,88 @@ it('ignores a settings page off the list, or a request from another origin or wi
     expect(address()).toBe('/plugins/events');
     expect(router.state.historyAction).toBe('POP');
 });
+
+// CB-543: `bridge.frame`, the only paths the workspace frames.
+it('starts the frame at the entry for a deep link outside bridge.frame, traversal and encoded tricks included', async () => {
+    const plugin = entry({ routes: true, entryPath: '/app/?tab=deals', frame: ['/app/', '/help'] });
+    for (const [at, next] of [
+        ['/plugins/events/app/deals/42?x=1', '/app/deals/42?x=1'],
+        ['/plugins/events/help', '/help'],
+        ['/plugins/events/admin', '/app/?tab=deals'],
+        ['/plugins/events/app', '/app/?tab=deals'],
+        ['/plugins/events/help/', '/app/?tab=deals'],
+        ['/plugins/events/APP/x', '/app/?tab=deals'],
+        ['/plugins/events/app/..%2fadmin', '/app/?tab=deals'],
+        ['/plugins/events/app/%2e%2e/admin', '/app/?tab=deals'],
+        ['/plugins/events/app/%5cadmin', '/app/?tab=deals'],
+        ['/plugins/events/app/%252e%252e/admin', '/app/?tab=deals'],
+        ['/plugins/events/app/..;/admin', '/app/?tab=deals'],
+    ] as const) {
+        nexts = [];
+        mount(plugin, at);
+        await settled();
+        expect(nexts, at).toEqual([next]);
+        act(() => root.unmount());
+        root = createRoot(host);
+    }
+});
+
+it('never mirrors a route outside bridge.frame into the address, and mirrors the listed ones', async () => {
+    mount(entry({ routes: true, entryPath: '/app/', frame: ['/app/', '/help'] }), '/plugins/events/app/');
+    await settled();
+    for (const data of [
+        report('/admin'),
+        report('/app'),
+        report('/app/..%2fadmin'),
+        report('/App/x'),
+        { v: 1, source: 'socio-plugin', type: 'navigate', path: '/admin?x=1', replace: false },
+        { v: 1, source: 'socio-plugin', type: 'navigate', path: '/app/%2e%2e/admin', replace: true },
+    ]) {
+        fromFrame(data);
+        await settled();
+        expect(address()).toBe('/plugins/events/app/');
+    }
+    fromFrame(report('/app/deals', '?x=1'));
+    await settled();
+    expect(address()).toBe('/plugins/events/app/deals?x=1');
+    fromFrame({ v: 1, source: 'socio-plugin', type: 'navigate', path: '/help', replace: false });
+    await settled();
+    expect(address()).toBe('/plugins/events/help');
+});
+
+it('frames every route of a plugin without bridge.frame, as before', async () => {
+    mount(entry({ routes: true, entryPath: '/app/' }), '/plugins/events/admin');
+    await settled();
+    expect(nexts).toEqual(['/admin']);
+    fromFrame(report('/anything/else'));
+    await settled();
+    expect(address()).toBe('/plugins/events/anything/else');
+});
+
+// Outside links a plugin opens: always a new tab with no opener and no referrer.
+it('opens a bridge.open link and the new-tab fallback with noopener and noreferrer', async () => {
+    mount(entry({ openAllow: ['https://x.com/intent/post'] }));
+    await settled();
+    fromFrame(openMsg('https://x.com/intent/post?text=hi'));
+    expect(vi.mocked(window.open).mock.calls).toEqual([
+        ['https://x.com/intent/post?text=hi', '_blank', 'noopener,noreferrer'],
+    ]);
+    fromFrame({ v: 1, source: 'socio-plugin', type: 'embed-refused' });
+    await settled();
+    const button = slot('plugin-fallback')!.querySelector('button')!;
+    act(() => button.click());
+    await settled();
+    expect(vi.mocked(window.open).mock.calls.at(-1)).toEqual([
+        'https://events.apps.example/launch?code=x',
+        '_blank',
+        'noopener,noreferrer',
+    ]);
+});
+
+it('opens a tab plugin with noopener and noreferrer', async () => {
+    mount(entry({ display: 'tab' }));
+    await settled();
+    expect(vi.mocked(window.open).mock.calls).toEqual([
+        ['https://events.apps.example/launch?code=x', '_blank', 'noopener,noreferrer'],
+    ]);
+});

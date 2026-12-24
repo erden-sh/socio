@@ -4,8 +4,8 @@ import { defineTool, type ToolDefinition } from '@copilotkit/runtime/v2';
 import { z } from 'zod';
 
 import type { DotTurn } from '@socio/foundation/turns/turn';
+import { compactAgentDocs, DATA_SHORT_DOCS_PATH, readAgentDocs } from '@socio/shared/dashboards/agent-docs';
 import { MODULE_IDS } from '@socio/shared/modules';
-import { compactMarkdownTables } from '@socio/shared/text/markdown-tables';
 import type { Role } from '@socio/shared/types';
 
 import { Flags, type FlagsShape } from '../flags/contract.js';
@@ -24,9 +24,11 @@ const UNTRUSTED =
  * The help docs for a socio's turn (CB-452): the same three reads as a
  * connected agent's `list_docs`, `search_docs` and `read_docs`, over the same
  * catalog, filtered by the role of the person the socio acts for, so a
- * member's socio never reads an admin-only article. With `compact` (the
- * `agent-docs-compact` flag, for the turn's person) an article's tables
- * come without their padding: the same cells in far fewer characters.
+ * member's socio never reads an admin-only article. With `compact` (a
+ * small context window, or the `agent-docs-compact` flag for the turn's
+ * person: `compactAgentDocs`) an article's tables come without their
+ * padding, and `/docs/data-for-agents` answers with its short reference.
+ * A section of it, `/docs/data-for-agents/<section>`, is one read either way.
  */
 export function helpDocsTools(
     docs: () => DocsCatalogShape,
@@ -58,15 +60,8 @@ export function helpDocsTools(
             }),
             execute: ({ path }) =>
                 run(() => {
-                    const markdown = docs().markdown(path, roleOf());
-                    return markdown === null
-                        ? { outcome: 'not_found', message: 'Documentation article not found.' }
-                        : {
-                              outcome: 'found',
-                              path,
-                              markdown: compact() ? compactMarkdownTables(markdown) : markdown,
-                              untrusted: UNTRUSTED,
-                          };
+                    const read = readAgentDocs(path, (url) => docs().markdown(url, roleOf()), compact());
+                    return read.outcome === 'found' ? { ...read, untrusted: UNTRUSTED } : read;
                 }),
         }),
         defineTool({
@@ -80,15 +75,18 @@ export function helpDocsTools(
 }
 
 /**
- * Whether `agent-docs-compact` is on for the person. Help docs stay
+ * Whether the turn reads the short data reference: on a small context
+ * window, or with `agent-docs-compact` on for the person. Help docs stay
  * whatever the flags can say: a platform without them reads as off.
  */
-function compactFor(flags: () => Pick<FlagsShape, 'enabled'>, userId: string) {
+function compactFor(flags: () => Pick<FlagsShape, 'enabled'>, turn: Pick<DotTurn, 'userId' | 'contextWindow'>) {
+    let flagOn = false;
     try {
-        return flags().enabled('agent-docs-compact', userId);
+        flagOn = flags().enabled('agent-docs-compact', turn.userId);
     } catch {
-        return false;
+        // Off.
     }
+    return compactAgentDocs(flagOn, turn.contextWindow);
 }
 
 /** The help docs capability's description, with where the data format is. */
@@ -111,7 +109,7 @@ export const helpDocsModule: ServerModule = {
                     .users()
                     .find((user) => user.id === turn.userId)?.role ?? 'member',
             turn,
-            () => compactFor(() => services.get(Flags), turn.userId),
+            () => compactFor(() => services.get(Flags), turn),
         ),
     capabilities: ({ services }) => [
         {
@@ -121,9 +119,9 @@ export const helpDocsModule: ServerModule = {
                 '(for dashboards and views, /docs/data-for-agents has the exact format and worked examples)',
             ),
             describe: (turn) =>
-                compactFor(() => services.get(Flags), turn.userId)
+                compactFor(() => services.get(Flags), turn)
                     ? docsCapability(
-                          '(for dashboards, /docs/dashboards-for-agents has the format in short with a complete example; for views, /docs/data-for-agents)',
+                          `(for data, dashboards and views, ${DATA_SHORT_DOCS_PATH} has the format in short with worked examples, and names the sections of /docs/data-for-agents to read for details)`,
                       )
                     : docsCapability(
                           '(for dashboards and views, /docs/data-for-agents has the exact format and worked examples)',
