@@ -64,6 +64,8 @@ export interface PluginsHostShape {
     catalogSecret?(name: string): string | undefined;
     /** Saves an admin catalog's token as a Socio Secret with the catalog (socio-7). */
     catalogSecretWriter?: CatalogSecretWriter;
+    /** Where the service's log lines go; the console when unset (a CLI's stderr, socio-185). */
+    log?(line: string): void;
 }
 
 export class PluginsHost extends Context.Service<PluginsHost, PluginsHostShape>()('socio/plugins/PluginsHost') {}
@@ -87,7 +89,7 @@ export function pluginService(db: DatabaseSync, config: PluginsConfigShape, host
         workspaceTimeZone: () => host.workspaceTimeZone(),
         personTimeZone: (userId) => host.personTimeZone(userId),
         sync: () => host.sync(),
-        log: (line) => console.log(line),
+        log: (line) => (host.log ? host.log(line) : console.log(line)),
         catalogSources: config.catalogSources,
         catalogHostRefusal: config.catalogHostRefusal,
         catalogCacheDir: config.catalogCacheDir,

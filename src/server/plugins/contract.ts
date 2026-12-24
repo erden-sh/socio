@@ -41,6 +41,7 @@ import type {
     PluginNeedPlan,
 } from '@socio/shared/plugins/bindings';
 import type { PluginBackupHistoryEntry, PluginBackupStatus } from '@socio/shared/plugins/plugin-backup';
+import type { PluginPageView, PluginPageViewAnswer } from '@socio/shared/plugins/plugin-pages';
 import type { PluginServiceSpec } from '@socio/shared/plugins/plugin-service';
 import type {
     PluginAudience,
@@ -142,6 +143,12 @@ export interface PluginDatasetsHost {
     revokeGrants?(pluginId: string, by: string): Promise<void>;
     /** Each need, its binding, the previous one and the datasets it could bind to. */
     plan?(pluginId: string, datasets: ReadonlyArray<PluginDataset>, installed: boolean): PluginBindingPlan;
+    /**
+     * The view a page of the plugin shows (factory-292), for `userId`: the
+     * dataset bound to its need, the real view its key became (or the
+     * table's default view, `fallback`), or why it can't be shown.
+     */
+    pageView?(pluginId: string, userId: string, ref: PluginPageView): PluginPageViewAnswer;
     /** Rebinds or unbinds one need of an installed plugin. */
     bind?(
         pluginId: string,
