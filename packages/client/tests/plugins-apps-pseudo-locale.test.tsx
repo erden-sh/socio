@@ -246,6 +246,62 @@ const LIST: PluginList = {
         },
     ],
 };
+// The Catalogs tab (socio-7): a pinned catalog, an admin's on its last
+// good copy with a duplicate and a setting problem, and one refused.
+const CATALOGS = {
+    catalogs: [
+        {
+            id: 'env-1',
+            kind: 'file',
+            pinned: true,
+            position: 1,
+            label: 'catalog.json',
+            state: 'ok',
+            authenticated: false,
+            entries: 3,
+            problems: [{ ...LIST.catalogProblems![0]!, catalogId: 'env-1' }],
+        },
+        {
+            id: 'cat_a',
+            kind: 'url',
+            pinned: false,
+            position: 2,
+            label: 'catalog.example.com',
+            state: 'stale',
+            code: 'http_status',
+            reason: 'Upsilon',
+            lastGoodAt: now - DAY,
+            fetchedAt: now,
+            authenticated: true,
+            secretName: 'CATALOG_EXAMPLE_COM_TOKEN',
+            entries: 2,
+            problems: [
+                {
+                    catalog: 'catalog.example.com',
+                    entry: 1,
+                    id: 'nu',
+                    kind: 'duplicate',
+                    offeredFrom: 'catalog.json',
+                    reason: 'Upsilon',
+                },
+            ],
+        },
+        {
+            id: 'cat_b',
+            kind: 'url',
+            pinned: false,
+            position: 3,
+            label: 'catalog.example.com',
+            state: 'refused',
+            code: 'source_refused',
+            reason: 'PLUGIN_CATALOG_SOURCES doesn’t list it',
+            authenticated: false,
+            entries: 0,
+            problems: [],
+        },
+    ],
+    adding: { allowed: true },
+};
 const BINDINGS: PluginBindingPlan = {
     pluginId: 'social-strategy',
     installed: false,
@@ -553,6 +609,9 @@ const FIXTURE_TEXT = [
     'Nu',
     'Xi',
     'Pi',
+    'catalog.example.com',
+    'catalog.json',
+    'CATALOG_EXAMPLE_COM_TOKEN',
     'edge.example.com',
     'social:read',
     'social:write',
@@ -642,6 +701,9 @@ const respond = (path: string, method: string): [number, unknown] => {
     }
     if (path === '/api/plugins') {
         return [200, LIST];
+    }
+    if (path === '/api/plugins/catalogs') {
+        return [200, CATALOGS];
     }
     if (/^\/api\/plugins\/[^/]+\/bindings$/.test(path)) {
         return [200, BINDINGS];
@@ -842,6 +904,28 @@ it('renders the Plugins catalog, a plugin’s details and the Installed tab in e
     await settle();
     await until(() => !!document.querySelector('[data-slot="plugin-installed"]'), 'the installed plugins');
     expect(untranslated(readable($('[data-slot="plugins-page"]')))).toEqual([]);
+});
+
+it('renders the Catalogs tab in en-XA: states, problems, tokens and the add form (socio-7)', async () => {
+    await open('/plugins?tab=catalogs');
+    await until(() => document.querySelectorAll('[data-slot="plugin-catalog-item"]').length === 3, 'the catalogs');
+    // Every entry's problems open, so their words are read too.
+    for (const details of document.querySelectorAll('details')) {
+        (details as HTMLDetailsElement).open = true;
+    }
+    await act(async () =>
+        (document.querySelector('[data-part="plugin-catalog-add-needs-token"]') as HTMLElement).click(),
+    );
+    await settle(4);
+    expect(untranslated(readable($('[data-slot="plugins-page"]')))).toEqual([]);
+    // The setting problem is the client's words (as Discover), not the server's reason.
+    const problems = [...document.querySelectorAll('[data-slot="plugin-catalog-item-problem"]')].map(
+        (node) => node.textContent ?? '',
+    );
+    expect(problems[0]).toContain('LIMIT');
+    expect(problems[0]).not.toContain('Entry 4');
+    // The refused one never shows the server's English, nor the setting's name.
+    expect($('[data-slot="plugins-page"]').textContent).not.toContain('PLUGIN_CATALOG_SOURCES');
 });
 
 it('opens the install dialog in en-XA, its words loaded on demand', async () => {

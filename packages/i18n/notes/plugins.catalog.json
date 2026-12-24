@@ -116,8 +116,8 @@
     "catalogs.add.adding": "The same button while it works.",
     "catalogs.add.added": "Toast after a catalog was added. {{label}} is its web host.",
     "catalogs.add.failed": "Shown when adding failed and the server gave no reason.",
-    "catalogs.add.secret-failed": "Shown when the catalog was added but its token could not be saved. {{error}} is the reason, a full sentence; {{name}} the secret’s name.",
     "catalogs.closed": "Shown in place of the add form when admins may not add catalogs on this instance; a link to the help follows it.",
     "catalogs.docs": "Link to the help’s section on catalogs, after a line saying catalogs can’t be added or an address isn’t allowed.",
-    "catalogs.add.source-refused": "Shown when the address typed isn’t one this instance allows catalogs from; a link to the help follows it."
+    "catalogs.add.source-refused": "Shown when the address typed isn’t one this instance allows catalogs from; a link to the help follows it.",
+    "catalogs.add.secret-description": "Description saved with the Socio Secret that holds a catalog’s token, shown in Settings → Secrets. {{host}} is the catalog’s web host, such as catalog.example.com; keep it as is."
 }

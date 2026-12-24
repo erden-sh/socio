@@ -10,6 +10,7 @@ import { useErrorText } from '../../i18n/error-text';
 import { api, ApiError } from '../../lib/api';
 
 import { useFailed, type CatalogProblemRow, type CatalogStateRow, type CatalogsList } from './plugin-rows';
+import { useCatalogSettingProblemText } from './setting-problems';
 
 import {
     AlertDialog,
@@ -68,19 +69,30 @@ function CatalogsDocsLink() {
 const isOneOf = <T extends string>(list: readonly T[], value: string | undefined): value is T =>
     !!value && (list as readonly string[]).includes(value);
 
-/** A Socio Secret's name for a catalog's token, from its host: `CATALOG_EXAMPLE_COM_TOKEN`. */
-export function catalogSecretName(url: string) {
+/**
+ * A Socio Secret's name for a catalog's token, from its host:
+ * `CATALOG_EXAMPLE_COM_TOKEN`; `CATALOG_EXAMPLE_COM_2_TOKEN` and on when
+ * another catalog's token has it (`taken`). The server still refuses a
+ * name any secret has (`plugins.catalog_secret_exists`).
+ */
+export function catalogSecretName(url: string, taken: ReadonlySet<string> = new Set()) {
     let host = '';
     try {
         host = new URL(url.trim()).hostname;
     } catch {
-        return 'CATALOG_TOKEN';
+        host = '';
     }
     const middle = host
         .toUpperCase()
         .replace(/[^A-Z0-9]+/g, '_')
         .replace(/^_+|_+$/g, '');
-    return `CATALOG_${middle}`.slice(0, 58).replace(/_+$/, '') + '_TOKEN';
+    const stem = (middle ? `CATALOG_${middle}` : 'CATALOG').slice(0, 52).replace(/_+$/, '');
+    for (let n = 1; ; n += 1) {
+        const name = `${stem}${n > 1 ? `_${n}` : ''}_TOKEN`;
+        if (!taken.has(name)) {
+            return name;
+        }
+    }
 }
 
 /**
@@ -200,7 +212,10 @@ export function CatalogsSection({ onChanged }: { onChanged: () => unknown }) {
             )}
             {data &&
                 (adding.allowed ? (
-                    <AddCatalog onAdded={took} />
+                    <AddCatalog
+                        onAdded={took}
+                        taken={new Set(data.catalogs.flatMap((item) => (item.secretName ? [item.secretName] : [])))}
+                    />
                 ) : (
                     <p
                         className="flex items-center gap-2 text-sm text-muted-foreground"
@@ -399,6 +414,7 @@ function useCatalogReason() {
 /** A catalog's skipped entries and its later copies of plugins an earlier catalog offers, behind a summary. */
 function CatalogItemProblems({ problems }: { problems: CatalogProblemRow[] }) {
     const { t } = useTranslation(['plugins.catalog']);
+    const settingProblemText = useCatalogSettingProblemText();
     return (
         <details className="ps-8 text-sm" data-part="plugin-catalog-problems">
             <summary className="cursor-pointer text-amber-700 dark:text-amber-400">
@@ -409,6 +425,8 @@ function CatalogItemProblems({ problems }: { problems: CatalogProblemRow[] }) {
                     const name =
                         problem.id ??
                         t('plugins.catalog:skipped.entry', { entry: problem.entry, catalog: problem.catalog });
+                    // A setting's problem this build has words for, else the server's reason (as Discover).
+                    const setting = problem.setting && settingProblemText(problem.setting);
                     return (
                         <li
                             key={`${problem.kind}:${problem.entry}:${problem.id ?? ''}`}
@@ -422,7 +440,13 @@ function CatalogItemProblems({ problems }: { problems: CatalogProblemRow[] }) {
                                   })
                                 : problem.kind === 'needs_socio' && problem.minSocio
                                   ? t('plugins.catalog:skipped.needs-socio', { name, version: problem.minSocio })
-                                  : t('plugins.catalog:skipped.invalid', { name, reason: problem.reason })}
+                                  : setting
+                                    ? t('plugins.catalog:skipped.invalid-setting', {
+                                          name,
+                                          key: problem.setting!.key,
+                                          problem: setting,
+                                      })
+                                    : t('plugins.catalog:skipped.invalid', { name, reason: problem.reason })}
                         </li>
                     );
                 })}
@@ -432,15 +456,16 @@ function CatalogItemProblems({ problems }: { problems: CatalogProblemRow[] }) {
 }
 
 /**
- * Adds a catalog by URL. With "Needs a token", the token is saved as a
- * workspace Socio Secret under the name shown, and the catalog keeps only
- * that name: the catalog is added first (so a refused URL never stores a
- * token), then the secret, then the catalogs are fetched again to use it.
- * The token field is cleared whatever happens, and never shown again.
+ * Adds a catalog by URL. With "Needs a token", the token goes in the same
+ * request, with the name of a new workspace Socio Secret to hold it: the
+ * server saves the secret only for a catalog it will add, refuses a name
+ * that is taken, and fetches only after both are saved. The catalog keeps
+ * only the name. The token stays in its masked field while the add is
+ * refused, so a new name is enough to try again, and is cleared once added.
  */
-function AddCatalog({ onAdded }: { onAdded: (answer: CatalogsList) => void }) {
+function AddCatalog({ onAdded, taken }: { onAdded: (answer: CatalogsList) => void; taken: ReadonlySet<string> }) {
     const { t } = useTranslation(['plugins.catalog']);
-    const errorText = useErrorText(['plugins', 'workspace-secrets']);
+    const errorText = useErrorText(['plugins']);
     const [url, setUrl] = useState('');
     const [needsToken, setNeedsToken] = useState(false);
     const [secretName, setSecretName] = useState('');
@@ -448,8 +473,8 @@ function AddCatalog({ onAdded }: { onAdded: (answer: CatalogsList) => void }) {
     const [nameTouched, setNameTouched] = useState(false);
     const [token, setToken] = useState('');
     const [busy, setBusy] = useState(false);
-    const [problem, setProblem] = useState<{ text: string; docs?: boolean }>();
-    const name = nameTouched ? secretName : catalogSecretName(url);
+    const [problem, setProblem] = useState<{ text: string; docs?: boolean; field?: 'name' }>();
+    const name = nameTouched ? secretName : catalogSecretName(url, taken);
     const submit = async (event: FormEvent) => {
         event.preventDefault();
         if (busy) {
@@ -457,59 +482,50 @@ function AddCatalog({ onAdded }: { onAdded: (answer: CatalogsList) => void }) {
         }
         setBusy(true);
         setProblem(undefined);
-        const value = token;
-        setToken('');
+        const address = url.trim();
+        let host = address;
         try {
-            let answer: CatalogsList & { catalog: CatalogStateRow };
-            try {
-                answer = await api<CatalogsList & { catalog: CatalogStateRow }>('/plugins/catalogs', 'POST', {
-                    url: url.trim(),
-                    ...(needsToken ? { secretName: name } : {}),
-                });
-            } catch (error) {
-                // The instance's own limits on where catalogs come from: plain
-                // words and the docs, never the server setting's name.
-                const code = error instanceof ApiError ? error.code : undefined;
-                if (isOneOf(CLOSED_ADD_CODES, code)) {
-                    setProblem({
-                        text: t(
-                            code === 'plugins.catalog_source_refused'
-                                ? 'plugins.catalog:catalogs.add.source-refused'
-                                : 'plugins.catalog:catalogs.closed',
-                        ),
-                        docs: true,
-                    });
-                } else {
-                    setProblem({ text: errorText(error, t('plugins.catalog:catalogs.add.failed')) });
-                }
-                return;
-            }
-            if (needsToken) {
-                try {
-                    await api('/workspace-secrets', 'POST', {
-                        name,
-                        scope: 'workspace',
-                        description: `Token for the plugin catalog ${answer.catalog.label}`,
-                        value,
-                    });
-                    answer = { ...answer, ...(await api<CatalogsList>('/plugins/catalogs/refresh', 'POST')) };
-                } catch (error) {
-                    onAdded(answer);
-                    setProblem({
-                        text: t('plugins.catalog:catalogs.add.secret-failed', {
-                            error: errorText(error, t('plugins.catalog:catalogs.add.failed')),
-                            name,
-                        }),
-                    });
-                    return;
-                }
-            }
+            host = new URL(address).host;
+        } catch {
+            // The server says what is wrong with it.
+        }
+        try {
+            const answer = await api<CatalogsList & { catalog: CatalogStateRow }>('/plugins/catalogs', 'POST', {
+                url: address,
+                ...(needsToken
+                    ? {
+                          secretName: name,
+                          token,
+                          secretDescription: t('plugins.catalog:catalogs.add.secret-description', { host }),
+                      }
+                    : {}),
+            });
             onAdded(answer);
             toast.success(t('plugins.catalog:catalogs.add.added', { label: answer.catalog.label }));
             setUrl('');
+            setToken('');
             setNeedsToken(false);
             setNameTouched(false);
             setSecretName('');
+        } catch (error) {
+            // The instance's own limits on where catalogs come from: plain
+            // words and the docs, never the server setting's name.
+            const code = error instanceof ApiError ? error.code : undefined;
+            if (isOneOf(CLOSED_ADD_CODES, code)) {
+                setProblem({
+                    text: t(
+                        code === 'plugins.catalog_source_refused'
+                            ? 'plugins.catalog:catalogs.add.source-refused'
+                            : 'plugins.catalog:catalogs.closed',
+                    ),
+                    docs: true,
+                });
+            } else {
+                setProblem({
+                    text: errorText(error, t('plugins.catalog:catalogs.add.failed')),
+                    ...(code === 'plugins.catalog_secret_exists' ? { field: 'name' as const } : {}),
+                });
+            }
         } finally {
             setBusy(false);
         }
@@ -558,7 +574,7 @@ function AddCatalog({ onAdded }: { onAdded: (answer: CatalogsList) => void }) {
                                 className="font-mono"
                                 spellCheck={false}
                                 value={name}
-                                aria-invalid={!!name && !validName}
+                                aria-invalid={(!!name && !validName) || problem?.field === 'name'}
                                 onChange={(event) => {
                                     setNameTouched(true);
                                     setSecretName(event.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, '_'));

@@ -81,11 +81,14 @@ let catalogs: CatalogsList;
 let requests: { path: string; method: string; body?: unknown }[];
 /** Set: what the next POST /api/plugins/catalogs answers instead of adding. */
 let refuseAdd: { status: number; body: unknown } | undefined;
+/** The workspace's Socio Secrets by name: an add with a token refuses a taken name, as the server does. */
+let secretNames: Set<string>;
 
 beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
     requests = [];
     refuseAdd = undefined;
+    secretNames = new Set(['CATALOG_SHARED_EXAMPLE_COM_TOKEN']);
     list = { catalog: [], installed: [] };
     catalogs = {
         catalogs: [
@@ -129,16 +132,26 @@ beforeEach(() => {
             if (refuseAdd) {
                 return reply(refuseAdd.body, refuseAdd.status);
             }
-            const { url: address, secretName } = body as { url: string; secretName?: string };
-            const made = added('cat_new', new URL(address).host, {
+            const { url: address, secretName, token } = body as { url: string; secretName?: string; token?: string };
+            if (token && secretName && secretNames.has(secretName)) {
+                return reply(
+                    {
+                        error: `A Socio Secret named ${secretName} exists already; choose another name, or leave the token out to use that secret.`,
+                        code: 'plugins.catalog_secret_exists',
+                        params: { name: secretName },
+                    },
+                    409,
+                );
+            }
+            if (token && secretName) {
+                secretNames.add(secretName);
+            }
+            const made = added(`cat_new_${catalogs.catalogs.length}`, new URL(address).host, {
                 position: catalogs.catalogs.length + 1,
-                ...(secretName ? { authenticated: true, secretName, state: 'failed', code: 'token_missing' } : {}),
+                ...(secretName ? { authenticated: true, secretName } : {}),
             });
             catalogs = { ...catalogs, catalogs: [...catalogs.catalogs, made] };
             return reply({ catalog: made, ...catalogs });
-        }
-        if (url.pathname === '/api/workspace-secrets' && method === 'POST') {
-            return reply({ id: 'sec-1', name: (body as { name: string }).name }, 201);
         }
         const removing = url.pathname.match(/^\/api\/plugins\/catalogs\/([^/]+)$/);
         if (removing && method === 'DELETE') {
@@ -359,7 +372,7 @@ it('removes an admin catalog only after confirming', async () => {
     expect(requests.find((r) => r.method === 'DELETE')?.path).toBe('/api/plugins/catalogs/cat_a');
 });
 
-it('adds a catalog with its token saved as a Socio Secret, then fetches it', async () => {
+it('adds a catalog and its token in one request, the token saved as a Socio Secret', async () => {
     open('/plugins?tab=catalogs');
     await until(() => !!slot('plugin-catalog-add'), 'the add form');
     type(part('plugin-catalog-add-url') as HTMLInputElement, 'https://private.example.com/catalog.json');
@@ -370,25 +383,60 @@ it('adds a catalog with its token saved as a Socio Secret, then fetches it', asy
     );
     type(part('plugin-catalog-add-token') as HTMLInputElement, 'fake-token-value');
     act(() => part('plugin-catalog-add-submit')!.click());
-    await until(() => requests.some((r) => r.path === '/api/plugins/catalogs/refresh'), 'the fetch with the token');
-    const writes = requests.filter((r) => r.method !== 'GET').map((r) => r.path);
-    expect(writes).toEqual(['/api/plugins/catalogs', '/api/workspace-secrets', '/api/plugins/catalogs/refresh']);
-    // The catalog gets only the secret's name; the value goes to Secrets alone.
-    const add = requests.find((r) => r.path === '/api/plugins/catalogs' && r.method === 'POST')!;
-    expect(add.body).toEqual({
+    await until(() => labels().includes('private.example.com'), 'the new catalog listed');
+    // One write: the page never creates the secret or refreshes on its own.
+    expect(requests.filter((r) => r.method !== 'GET').map((r) => r.path)).toEqual(['/api/plugins/catalogs']);
+    expect(requests.find((r) => r.method === 'POST')?.body).toEqual({
         url: 'https://private.example.com/catalog.json',
         secretName: 'CATALOG_PRIVATE_EXAMPLE_COM_TOKEN',
+        token: 'fake-token-value',
+        secretDescription: 'Token for the extension catalog private.example.com',
     });
-    expect(JSON.stringify(add.body)).not.toContain('fake-token-value');
-    expect(requests.find((r) => r.path === '/api/workspace-secrets')?.body).toMatchObject({
-        name: 'CATALOG_PRIVATE_EXAMPLE_COM_TOKEN',
-        scope: 'workspace',
-        value: 'fake-token-value',
-    });
-    await until(() => labels().includes('private.example.com'), 'the new catalog listed');
     // Never shown again: the form is cleared.
+    expect((part('plugin-catalog-add-url') as HTMLInputElement).value).toBe('');
+    expect(part('plugin-catalog-add-token')).toBeNull();
     expect(document.body.innerHTML).not.toContain('fake-token-value');
     expect(slot('plugin-catalog-add-problem')).toBeNull();
+});
+
+it('suggests another secret name for a second catalog on the same host', async () => {
+    catalogs.catalogs = [
+        pinned(),
+        added('cat_a', 'private.example.com', { authenticated: true, secretName: 'CATALOG_PRIVATE_EXAMPLE_COM_TOKEN' }),
+    ];
+    open('/plugins?tab=catalogs');
+    await until(() => !!slot('plugin-catalog-add'), 'the add form');
+    type(part('plugin-catalog-add-url') as HTMLInputElement, 'https://private.example.com/other.json');
+    act(() => part('plugin-catalog-add-needs-token')!.click());
+    await until(() => !!part('plugin-catalog-add-token'), 'the token field');
+    expect((part('plugin-catalog-add-secret-name') as HTMLInputElement).value).toBe(
+        'CATALOG_PRIVATE_EXAMPLE_COM_2_TOKEN',
+    );
+});
+
+it('says a taken secret name is taken, keeps the token, and adds once the name is changed', async () => {
+    open('/plugins?tab=catalogs');
+    await until(() => !!slot('plugin-catalog-add'), 'the add form');
+    type(part('plugin-catalog-add-url') as HTMLInputElement, 'https://shared.example.com/catalog.json');
+    act(() => part('plugin-catalog-add-needs-token')!.click());
+    await until(() => !!part('plugin-catalog-add-token'), 'the token field');
+    // A secret of that name exists for something else: the page can't know, the server says so.
+    type(part('plugin-catalog-add-token') as HTMLInputElement, 'fake-token-value');
+    act(() => part('plugin-catalog-add-submit')!.click());
+    await until(() => !!slot('plugin-catalog-add-problem'), 'the refusal');
+    expect(slot('plugin-catalog-add-problem')?.textContent).toBe(
+        'A Socio Secret named CATALOG_SHARED_EXAMPLE_COM_TOKEN exists already; choose another name, or leave the token out to use that secret.',
+    );
+    expect(part('plugin-catalog-add-secret-name')?.getAttribute('aria-invalid')).toBe('true');
+    expect(labels()).not.toContain('shared.example.com');
+    // The token stays in its masked field: a new name is enough.
+    expect((part('plugin-catalog-add-token') as HTMLInputElement).value).toBe('fake-token-value');
+    type(part('plugin-catalog-add-secret-name') as HTMLInputElement, 'CATALOG_SHARED_TEAM_TOKEN');
+    act(() => part('plugin-catalog-add-submit')!.click());
+    await until(() => labels().includes('shared.example.com'), 'the catalog added');
+    expect(
+        requests.filter((r) => r.method === 'POST').map((r) => (r.body as { secretName: string }).secretName),
+    ).toEqual(['CATALOG_SHARED_EXAMPLE_COM_TOKEN', 'CATALOG_SHARED_TEAM_TOKEN']);
 });
 
 it('shows an add refused by the allowed sources in plain words with the docs, and stores no token', async () => {
@@ -412,8 +460,7 @@ it('shows an add refused by the allowed sources in plain words with the docs, an
         'This address isn’t allowed for catalogs on this instance. About catalogs',
     );
     expect(part('plugin-catalogs-docs')?.getAttribute('href')).toBe('/docs/admin/plugins#catalogs');
-    expect(requests.some((r) => r.path === '/api/workspace-secrets')).toBe(false);
-    expect((part('plugin-catalog-add-token') as HTMLInputElement).value).toBe('');
+    expect(requests.filter((r) => r.method === 'POST')).toHaveLength(1);
 });
 
 it('says in one line why admins can’t add catalogs, instead of the form', async () => {
@@ -440,4 +487,6 @@ it('names a catalog’s secret from its host', () => {
     expect(catalogSecretName('https://catalog.example.com/c.json')).toBe('CATALOG_CATALOG_EXAMPLE_COM_TOKEN');
     expect(catalogSecretName('not a url')).toBe('CATALOG_TOKEN');
     expect(catalogSecretName(`https://${'a'.repeat(80)}.example.com/`).length).toBeLessThanOrEqual(64);
+    const taken = new Set(['CATALOG_CATALOG_EXAMPLE_COM_TOKEN', 'CATALOG_CATALOG_EXAMPLE_COM_2_TOKEN']);
+    expect(catalogSecretName('https://catalog.example.com/b.json', taken)).toBe('CATALOG_CATALOG_EXAMPLE_COM_3_TOKEN');
 });
