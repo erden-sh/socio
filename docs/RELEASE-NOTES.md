@@ -29,7 +29,20 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### Summary
+
+Plugins can now give a page to the workspace that shows one of their own dataset views, admins can add and remove plugin catalogs from Settings, an update the plugins installed on their own is rolled back when its service doesn't come up, and operators can rotate plugin identities from the server's shell.
+
+- Plugin pages that show the plugin's own dataset view (factory-292)
+- A Catalogs tab on the Extensions page for adding and removing plugin catalogs (socio-7)
+- Automatic rollback of an automatic plugin update that fails to start (socio-173)
+- `plugins-cli.js rotate-identity` for plugin identities from the shell (socio-185)
+
 ### New
+
+- **Plugin catalogs on Settings:** The Extensions page has a Catalogs tab where an admin adds a catalog by its address, with an optional access token that is saved as a Socio Secret in the same step, and removes one again. Catalogs the site sets in its environment are listed too, marked "Can't be removed here". (socio-7)
+
+- **Automatic rollback of an automatic update:** when the plugins check installs an update by itself (an update the site file approves, or a plugin set to update automatically) and the new version's service doesn't start, Socio puts the previous version back, doesn't try that update again on its own, and tells the workspace's admins. A second automatic rollback of the same plugin within 7 days turns Install updates automatically off until an admin turns it on again. Admins can also roll back an update by hand. This needs the apps runtime from this release: with an older runtime nothing is rolled back automatically and admins are told instead. The plugins module gains two tables (migration 9). (socio-173)
 
 - **Plugin identities from the shell:** `plugins-cli.js rotate-identity` rotates a service plugin's identity, or every installed, enabled one with `--all`, as a named workspace admin, the same way as Rotate identity on the plugin's page, audited as theirs with cli. Run it right after rotating the apps runtime's token, so each plugin's keys follow the new one. A plugin that fails is reported and the rest still rotate; `--dry-run` lists what it would rotate without writing. It prints identity versions only, never a token or key. Rotate identity on the plugin's page is now in the workspace audit too (socio-185, docs/SETUP.md "Plugin identities from the shell").
 
