@@ -31,17 +31,58 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ### New
 
-- **Plugin secrets from the shell:** `secrets-cli.js set-plugin-secret` sets a service plugin's own secret from stdin, as a named workspace admin, audited as theirs with cli; `list-plugin-secrets` shows what is set (socio-148, docs/SETUP.md "Plugin secrets from the shell").
-- **A short data reference for socios on small models:** a socio whose model has a context window of 64k tokens or less now reads Data and dashboards for agents in short (`/docs/data-for-agents-short`, under 6,000 characters: worked examples first for looking at data, making and changing a dashboard and making a view, then the rules and the codes), and reads any detail of the long article in one call by section name (`read_docs /docs/data-for-agents/query-spec`, `…/codes`, `…/examples/monthly-chart`). `agent-docs-compact` now gives the short reference on any window, for a small model that declares a big one (socio-135, docs/SETUP.md "Feature flags")
+- **@mentions in issue comments:** typing `@` in an issue comment lists the workspace's members; each person mentioned is told once per comment through their own notification channels, and a saved mention shows as a chip with their current name. Only active members can be mentioned, up to 20 per comment (CB-542, socio-6).
+
+- **Plugins choose which pages the workspace may frame:** a plugin's manifest can list the paths on its own origin that the workspace may frame, with the optional `bridge.frame` (for example `["/app/", "/help"]`); its other pages refuse to be framed. Plugins without it get exactly the same headers as before (CB-543, socio-5).
 
 ### Changed
 
-- **Socios fix small tool input slips themselves:** a list or object a model sends as JSON text (`"params": "[1, 2]"`) is now read for every socio, as numbers and true or false sent as text already were, without the `tool-call-recovery` flag. The tool's answer tells the model which fields were read and how (`coerced: ["params: JSON text read as an array"]`), so it sends them right next time, and the server log shows the shape each field was read as, with its text replaced by its length. Anything unclear, such as broken JSON, a word where a number belongs or a missing field, is still refused (socio-134, docs/SETUP.md "Tracing")
+- **Feature names in your language:** the names and descriptions of early-access features on the settings page can now be translated (socio-138).
+- **Socios fix small tool input slips themselves:** a list or object a model sends as JSON text (`"params": "[1, 2]"`) is now read for every socio, as numbers and true or false sent as text already were, without the `tool-call-recovery` flag. The tool's answer tells the model which fields were read and how (`coerced: ["params: JSON text read as an array"]`), so it sends them right next time, and the server log shows the shape each field was read as, with its text replaced by its length. Anything unclear, such as broken JSON, a word where a number belongs or a missing field, is still refused (socio-134, docs/SETUP.md "Tracing").
+
+### Fixed
+
+- A socio on a small model asked to fill a table with hundreds of rows now writes them in batches its replies can hold, and when a reply runs out of room before it does anything, the socio tries once more in smaller steps instead of stopping with "replies kept hitting its length limit" (socio-133).
+
+### Upgrading
+
+- Issues migration 19 adds two tables for comment mentions and their notices; older builds never read them.
+- **A plugin that declares `bridge.frame`:** on Socio 0.69.0 or later but older than this release, its catalog entry is skipped (as "needs Socio X or later" when `minSocio` is set), and an installed copy keeps its current manifest until the site upgrades; the rest of the catalog is unaffected. Before 0.69.0 the unknown field refuses the whole catalog and the instance doesn't boot, so never give such a catalog to an instance before 0.69.0. Set `minSocio` to this release in a manifest that uses it.
+
+## v0.74.0 (2026-12-23)
+
+Socios on small models now get a short version of the data and dashboards reference, so it fits their context window and leaves room for the work.
+
+- A short data reference for socios on small models (socio-135)
+
+### New
+
+- **A short data reference for socios on small models:** a socio whose model has a context window of 64k tokens or less now reads Data and dashboards for agents in short (`/docs/data-for-agents-short`, under 6,000 characters: worked examples first for looking at data, making and changing a dashboard and making a view, then the rules and the codes), and reads any detail of the long article in one call by section name (`read_docs /docs/data-for-agents/query-spec`, `…/codes`, `…/examples/monthly-chart`). `agent-docs-compact` now gives the short reference on any window, for a small model that declares a big one (socio-135, docs/SETUP.md "Feature flags")
+
+## v0.73.0 (2026-12-23)
+
+Ask a socio now sits beside the page you are working on, and keyboard users get a Skip to content link and their place back after Search. Admins can also set a plugin's own secrets from the server's shell.
+
+- Ask a socio docks beside the page, with one compact header (CB-584)
+- Skip to content jumps past the workspace navigation (CB-483)
+- Closing Search Socio puts keyboard focus back where it was (CB-484)
+- Set a plugin's own secrets from the server's shell (socio-148)
+
+### New
+
+- **Plugin secrets from the shell:** `secrets-cli.js set-plugin-secret` sets a service plugin's own secret from stdin, as a named workspace admin, audited as theirs with cli; `list-plugin-secrets` shows what is set (socio-148, docs/SETUP.md "Plugin secrets from the shell").
+- **Skip to content:** the first Tab on any workspace page offers a link that jumps past the navigation to the page's content (CB-483).
+
+### Changed
+
+- **Ask a socio docks beside the page:** the panel opens next to the page instead of over it, with one compact header and one content column, so you can read the page while you ask (CB-584, CB-591, CB-595).
+- **Getting-started guide offer:** it sits after Help as a labeled section rather than a popup, so it no longer takes the first Tab; Escape or clicking away dismisses it for good, like Not now (socio-151).
 
 ### Fixed
 
 - The dashboards list now shows a dashboard a socio makes or changes in the Ask panel right away.
-- A socio on a small model asked to fill a table with hundreds of rows now writes them in batches its replies can hold, and when a reply runs out of room before it does anything, the socio tries once more in smaller steps instead of stopping with "replies kept hitting its length limit" (socio-133).
+- New chat stays visible on Home while it offers the getting-started guide (CB-482).
+- Closing Search Socio returns keyboard focus to where it was, on desktop and in the phone-sized sheet (CB-484).
 
 ## v0.72.1 (2026-12-23)
 
