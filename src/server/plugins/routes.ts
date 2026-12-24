@@ -14,6 +14,7 @@ import {
     PLUGIN_JOB_EVERY_MIN_SECONDS,
     PLUGIN_JOB_ID,
 } from '@socio/shared/plugins/plugin-jobs';
+import { PLUGIN_PAGE_VIEW_CODES } from '@socio/shared/plugins/plugin-pages';
 import { PluginSpecError } from '@socio/shared/plugins/plugin-service';
 import {
     PLUGIN_UPDATE_ACK_MAX,
@@ -224,7 +225,7 @@ export function pluginRoutes(
     app.use('/plugins', requireAdmin);
     app.use('/plugins/*', async (c, next) => {
         const rest = c.req.path.split('/').slice(4);
-        if (rest[0] === 'launch' || rest[0] === 'data' || rest[0] === 'actor') {
+        if (rest[0] === 'launch' || rest[0] === 'data' || rest[0] === 'actor' || rest[0] === 'page-view') {
             return next();
         }
         // A plugin's own backup request (CB-458): its identity and proof, checked at the edge and below.
@@ -890,6 +891,24 @@ export function pluginRoutes(
             return { ok: true, dataKept: true };
         });
         return c.json(result.body, result.status as 200);
+    });
+
+    // factory-292: the dataset view a page of the plugin shows, for the
+    // person's own session only. Someone the plugin isn't open to, or a path
+    // with no such page, gets the same 404.
+    app.get('/plugins/:id/page-view', (c) => {
+        const user = c.get('user');
+        if (c.get('dataToken') || c.get('serviceKey') || c.get('pluginService') || !user) {
+            return c.json(
+                { error: 'Only a signed-in person’s page can ask this.', code: 'plugins.page_session_only' },
+                403,
+            );
+        }
+        const answer = plugins.pageView(c.req.param('id'), user, c.req.query('path') ?? '/');
+        if (!answer) {
+            return c.json({ error: 'That page isn’t here.', code: PLUGIN_PAGE_VIEW_CODES.notFound }, 404);
+        }
+        return c.json(answer);
     });
 
     app.post('/plugins/:id/launch', async (c) => {

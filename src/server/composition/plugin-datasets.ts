@@ -39,5 +39,6 @@ export function bindPluginDatasets(plugins: PluginService, data: DataSpaceShape)
         revokeGrants: (pluginId, by) => data.revokePluginGrants(pluginId, by),
         plan: (pluginId, datasets, installed) => data.pluginBindingPlan(pluginId, datasets, installed),
         bind: (pluginId, datasets, need, choice, by) => data.bindPluginNeed(pluginId, datasets, need, choice, by),
+        pageView: (pluginId, userId, ref) => data.pluginPageView(pluginId, userId, ref),
     });
 }

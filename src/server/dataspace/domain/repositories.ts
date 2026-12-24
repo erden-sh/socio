@@ -493,6 +493,8 @@ export interface ViewRepository {
     usedSoon(userId: string, datasetId: string, table: string, viewId: string, at: number): void;
     /** The keys of the views a plugin's manifest declared that were created on a table (CB-451 follow-up). */
     declaredKeys(pluginId: string, datasetId: string, table: string): Set<string>;
+    /** The view a plugin's declared key became on a table (factory-292), compared without regard to case. */
+    declaredViewId(pluginId: string, datasetId: string, table: string, key: string): string | undefined;
     /**
      * Records a declared view's key, in the transaction that stores its
      * view: whether this record is the first (another runtime's wins).

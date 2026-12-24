@@ -29,6 +29,10 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### New
+
+- **Plugin pages that show a dataset view (server side):** a plugin's manifest can now declare pages that show one of its own dataset views (`pages`). Socio checks them when it reads the manifest, marks a page that names a view the plugin doesn't declare as invalid without refusing the plugin, and answers what such a page shows each person, falling back to the table's default view when the declared one is gone (`GET /api/plugins/<id>/page-view`). The web page itself comes in a later change: until then, the plugin's own page still shows at that address. Plugins that use this need this release (`minSocio`) (factory-292).
+
 ## v0.76.2 (2026-12-24)
 
 The Operator page now tells an operator when a model backend's saved context window is smaller than the one the site sets, and plugins' job reports can no longer hold up the job they report on.

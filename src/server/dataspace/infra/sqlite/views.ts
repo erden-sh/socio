@@ -185,6 +185,15 @@ export class SqliteViews extends SqliteRepository implements ViewRepository {
         return new Set(rows.map((row) => row.viewKey.toLowerCase()));
     }
 
+    declaredViewId(pluginId: string, datasetId: string, table: string, key: string) {
+        const rows = this.db
+            .select({ viewKey: p.viewKey, viewId: p.viewId })
+            .from(p)
+            .where(and(eq(p.pluginId, pluginId), eq(p.datasetId, datasetId), eq(p.tableName, table)))
+            .all();
+        return rows.find((row) => row.viewKey.toLowerCase() === key.toLowerCase())?.viewId;
+    }
+
     claimDeclaredNow(record: DeclaredViewRecord) {
         const { changes } = this.db.insert(p).values(record).onConflictDoNothing().run();
         return Number(changes) > 0;
