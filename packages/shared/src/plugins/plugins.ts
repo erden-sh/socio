@@ -6,6 +6,7 @@ import { isThemeId, type ThemeId } from '../settings/appearance.js';
 import type { AppManifestSecret } from '../workspace-secrets.js';
 
 import type { PluginConfigField } from './plugin-config.js';
+import type { PluginLauncherPage, PluginPage } from './plugin-pages.js';
 import type { PluginReleaseNote } from './plugin-release-notes.js';
 import { PLUGIN_ID, type PluginServiceSpec } from './plugin-service.js';
 
@@ -160,6 +161,15 @@ export interface PluginManifest {
      * new or raised level is an update's addition. Service plugins only.
      */
     hostAccess?: PluginHostAccess;
+    /**
+     * Pages that show one of the plugin's own dataset views (factory-292):
+     * at `/plugins/<id><path>` the workspace draws its own view of the
+     * plugin's dataset, as the person, in place of the plugin's frame. An
+     * embed's only; a path other than `/` needs `bridge.routes`. A page whose
+     * view doesn't name a declared write need, table and view key is invalid
+     * (`pluginPageProblem`), never the whole plugin. Needs `minSocio`.
+     */
+    pages?: PluginPage[];
     /**
      * The oldest Socio release that may offer this plugin, `MAJOR.MINOR.PATCH`
      * (`"0.69.0"`). A build below it skips the catalog entry with a "needs
@@ -517,11 +527,20 @@ export const PLUGIN_DATASET_BRIDGE_CODES = {
  * look like the workspace's own words.
  */
 export function pluginDatasetNeedOk(need: unknown): need is string {
+    return plainLineOk(need, PLUGIN_DATASET_NEED_MAX);
+}
+
+/**
+ * Whether `value` is 1 to `max` characters of plain text with no control,
+ * line break or bidirectional formatting character: a plugin's words the
+ * workspace shows as they are, which can't look like its own.
+ */
+export function plainLineOk(value: unknown, max: number): value is string {
     return (
-        typeof need === 'string' &&
-        need.trim().length > 0 &&
-        [...need].length <= PLUGIN_DATASET_NEED_MAX &&
-        ![...need].some(notShownAsIs)
+        typeof value === 'string' &&
+        value.trim().length > 0 &&
+        [...value].length <= max &&
+        ![...value].some(notShownAsIs)
     );
 }
 
@@ -1134,6 +1153,12 @@ export interface PluginLauncherEntry {
      * (`bridge.query`, CB-452 step 15c). Absent or false for a plugin without it.
      */
     query?: boolean;
+    /**
+     * The embed's pages that show one of its dataset views (`pages`,
+     * factory-292): at such a path the workspace draws the view, not the
+     * frame. Absent when the manifest declares none.
+     */
+    pages?: PluginLauncherPage[];
 }
 
 export const PLUGIN_TOOL_NAME = /^[a-z][a-z0-9_]{0,40}$/;

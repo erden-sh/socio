@@ -35,6 +35,13 @@ import {
     type PluginOrigins,
 } from '@socio/shared/plugins/plugin-config';
 import {
+    PLUGIN_PAGE_VIEW_CODES,
+    pluginPageAt,
+    pluginPageProblem,
+    type PluginLauncherPage,
+    type PluginPageViewAnswer,
+} from '@socio/shared/plugins/plugin-pages';
+import {
     checkServiceSpec,
     PLUGIN_ID,
     PluginSpecError,
@@ -263,6 +270,14 @@ export const frameNext = (row: Pick<InstalledPlugin, 'display' | 'manifest'>, ne
 };
 
 /** JSON with every object's keys sorted, so equal values give equal text. */
+/** A manifest's pages as the shell lists them (factory-292): path, title, and a bad reference's code. */
+function launcherPages(manifest: PluginManifest): PluginLauncherPage[] {
+    return (manifest.pages ?? []).map((page) => {
+        const problem = pluginPageProblem(manifest.datasets, page);
+        return { path: page.path, title: page.title, ...(problem ? { problem: problem.code } : {}) };
+    });
+}
+
 function stableJson(value: unknown): string {
     if (Array.isArray(value)) {
         return `[${value.map(stableJson).join(',')}]`;
@@ -1204,9 +1219,41 @@ export class PluginService implements PluginsShape, PluginHostShape {
                         ...(row.mode === 'service' && row.display === 'embed' && row.manifest.bridge?.frame
                             ? { frame: [...row.manifest.bridge.frame] }
                             : {}),
+                        ...(row.mode === 'service' && row.display === 'embed' && row.manifest.pages?.length
+                            ? { pages: launcherPages(row.manifest) }
+                            : {}),
                     },
                 ];
             });
+    }
+
+    /**
+     * The dataset view a page of an installed embed shows for `person`
+     * (factory-292), from its installed manifest: undefined when the plugin
+     * isn't open to them or has no page at `path`. The data space resolves
+     * the view as the person; a bad reference answers its code.
+     */
+    pageView(id: string, person: User, path: string): PluginPageViewAnswer | undefined {
+        const row = this.get(id);
+        if (!row || row.mode !== 'service' || row.display !== 'embed' || !this.mayUse(row, person)) {
+            return undefined;
+        }
+        const page = pluginPageAt(row.manifest.pages, path);
+        if (!page) {
+            return undefined;
+        }
+        const problem = pluginPageProblem(row.manifest.datasets, page);
+        if (problem) {
+            return { state: 'unavailable', code: problem.code };
+        }
+        const found = this.datasets?.pageView?.(row.id, person.id, page.view);
+        if (!found) {
+            return { state: 'unavailable', code: PLUGIN_PAGE_VIEW_CODES.unbound };
+        }
+        if (found.state !== 'view') {
+            return found;
+        }
+        return { ...found, ...(page.view.empty ? { empty: { ...page.view.empty } } : {}) };
     }
 
     /**
