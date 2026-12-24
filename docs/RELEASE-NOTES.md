@@ -29,6 +29,17 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### Summary
+
+Socio's server log no longer keeps row contents when a socio fixes a tool call a model got slightly wrong, and a plugin whose jobs are failing or have gone quiet now says so on its page.
+
+- Repaired tool calls log only their shape, never row contents (socio-178)
+- Failing and Stale badges for plugin jobs, and a Jobs section on the plugin's page (socio-157)
+
+### Changed
+
+- **Plugin job health on the page:** the Installed list and a plugin's page show a Failing or Stale badge when one of its jobs is failing or has stopped reporting (the same rules as the admin notice), and the plugin's page has a Jobs section with each job's state, last success and error code. A failing job that also goes quiet keeps its Failing badge (socio-157).
+
 ### Fixed
 
 - When Socio fixes a tool call whose values a model sent as text, its server log now shows only the shape of what it read: numbers and true/false show as their type, and only the field names the tool itself defines are kept, so row contents such as phone numbers or email addresses used as keys no longer reach the log (socio-178).
