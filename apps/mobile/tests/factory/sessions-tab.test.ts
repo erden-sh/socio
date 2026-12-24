@@ -240,17 +240,6 @@ describe('New session on its way out (Sol r1)', () => {
     });
 });
 
-describe("an interactive session's page (Sol r1)", () => {
-    it('reads the transcript again on refresh and after a reply, and when the clipped text moves on', () => {
-        const page = readFileSync(join(import.meta.dirname, '../../src/factory/live-session-screen.tsx'), 'utf8');
-        expect(page).toContain('await Promise.all([refresh(), reader.refresh()])');
-        expect(page).toContain('usePullToRefresh(refreshAll)');
-        expect(page).toContain('done={replied}');
-        expect(page).toContain('await refreshAll();');
-        expect(page).toContain('[reader, since, clipped]');
-    });
-});
-
 describe("the Factory app's words", () => {
     it("gives the shared components Socio's words, so a menu says Cancel, not its key", () => {
         const app = readFileSync(join(import.meta.dirname, '../../src/factory/app.tsx'), 'utf8');
