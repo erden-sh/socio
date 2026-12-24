@@ -69,6 +69,20 @@ describe('a manifest’s pages', () => {
         expect(parse(example([plain], { bridge: {} })).pages).toEqual([plain]);
     });
 
+    it('read each name by its own declaration’s rule: a table may start with _', () => {
+        const warned: string[] = [];
+        const tasks = { name: 'items', tables: [{ table: '_tasks', columns: COLUMNS, views: [BOARD] }] };
+        const page = { ...PAGE, view: { ...PAGE.view, table: '_tasks' } };
+        const parsed = parse({ ...example([page]), datasets: [tasks] }, (line) => warned.push(line));
+        expect(parsed.pages).toEqual([page]);
+        expect(warned).toEqual([]);
+        expect(pluginPageProblem(parsed.datasets, parsed.pages![0]!)).toBeUndefined();
+        // A table's name has no . or -, though a dataset's and a view key's may.
+        expect(() => parse(example([{ ...PAGE, view: { ...PAGE.view, table: 'items.v2' } }]))).toThrow(
+            /view.table must name/,
+        );
+    });
+
     it('refuse the manifest when their shape is wrong', () => {
         const refuses = (pages: unknown, extra: Record<string, unknown> = {}) =>
             expect(() => parse(example(pages as unknown[], extra)));
