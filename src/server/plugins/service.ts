@@ -103,6 +103,7 @@ import {
 import { signPluginPerson } from './person.js';
 import { migrateBundledPlugin } from './plugin-schemas.js';
 import { PluginReleaseNotes } from './release-notes.js';
+import { approvalDecision, type FileUpdateApproval, type PluginAdminNotice } from './update-approvals.js';
 
 /**
  * Refuses (409) unless `acknowledged` names `bridge.openAnyHttps`: the
@@ -289,6 +290,10 @@ export class PluginService implements PluginsShape, PluginHostShape {
     private problems: CatalogProblem[] = [];
     /** Each offer's catalog (socio-7), for Discover's label. */
     private sources = new Map<string, CatalogSource>();
+    /** The updates the offering catalog file approves, by plugin id (socio-146). */
+    private approvals = new Map<string, FileUpdateApproval[]>();
+    /** The admins' notices, once the composition wires them (socio-146: approved updates). */
+    private notifyAdmins?: (notice: PluginAdminNotice) => Promise<unknown>;
     /** Every catalog: the pinned `PLUGIN_CATALOGS`, then admins' (socio-7). */
     readonly catalogs: PluginCatalogs;
     private installed: InstalledPlugin[] = [];
@@ -408,10 +413,11 @@ export class PluginService implements PluginsShape, PluginHostShape {
             ...(options.catalogEnv ? { env: options.catalogEnv } : {}),
             ...(options.catalogTimeoutMs ? { timeoutMs: options.catalogTimeoutMs } : {}),
             log: (line) => (options.log ?? ((text: string) => console.warn(text)))(line),
-            onChange: ({ offers, problems, sources }) => {
+            onChange: ({ offers, problems, sources, approvals }) => {
                 this.catalog = offers;
                 this.problems = problems;
                 this.sources = sources;
+                this.approvals = approvals;
             },
         });
         this.refresh();
@@ -501,6 +507,16 @@ export class PluginService implements PluginsShape, PluginHostShape {
     /** The app wires the auth provider's current accounts, never workspace history. */
     useActiveUsers(users: () => User[]) {
         this.options.users = users;
+    }
+
+    /** The admins' notices (socio-146): an approved update installed, or held for a tap. */
+    useAdminNotices(notify: (notice: PluginAdminNotice) => Promise<unknown>) {
+        this.notifyAdmins = notify;
+    }
+
+    /** Tells every admin, when the composition wired the notices; never throws. */
+    async tellAdmins(notice: PluginAdminNotice) {
+        await this.notifyAdmins?.(notice).catch(() => undefined);
     }
 
     /**
@@ -869,6 +885,32 @@ export class PluginService implements PluginsShape, PluginHostShape {
             removedSettings,
             openAnyHttps,
             addsOpenAnyHttps: additions.some((addition) => addition.kind === 'bridge-open-any-https'),
+        };
+    }
+
+    /**
+     * The update the offering catalog file approves for an installed plugin
+     * (socio-146), when the catalog has an update for it and an approval for
+     * that version: the approval, the review, and whether the plugins tick
+     * may install it on its own (`approvalDecision`). Undefined otherwise.
+     */
+    approvedUpdate(id: string) {
+        const row = this.current(id);
+        const next = row && this.catalogUpdate(id);
+        if (!row || !next) {
+            return undefined;
+        }
+        const approval = this.approvals.get(id)?.find((item) => item.id === id && item.version === next.version);
+        if (!approval) {
+            return undefined;
+        }
+        const review = this.reviewOf(row, next);
+        return {
+            approval,
+            review,
+            from: row.version,
+            name: next.name,
+            decision: approvalDecision(approval, row.manifest, next, review),
         };
     }
 

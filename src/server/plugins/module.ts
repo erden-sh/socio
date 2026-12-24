@@ -4,6 +4,7 @@ import { ActorActions, Actors } from '../actors/contract.js';
 import type { ServerModule } from '../modules/contract.js';
 import { Audit } from '../workspace/contract.js';
 
+import { runApprovedUpdates } from './approved-updates.js';
 import { PluginsInApps } from './contract.js';
 import { pluginsSchema } from './migrations.js';
 import { pluginRoutes } from './routes.js';
@@ -46,12 +47,14 @@ export const pluginsModule: ServerModule = {
             .catch(() => undefined);
     },
     // Every minute: plugin networks re-attached to the infra services, which
-    // a stack update (an upgrade) detaches. Every ten minutes the full
-    // check, which re-attaches them too.
+    // a stack update (an upgrade) detaches, and the updates the site file
+    // approves installed or held for a tap (socio-146). Every ten minutes
+    // the full check, which re-attaches them too.
     tick: {
         everyMs: 60_000,
         run: async ({ services }) => {
             const plugins = services.get(PluginServiceTag);
+            await runApprovedUpdates(plugins, services.get(Audit), (line) => console.log(line)).catch(() => undefined);
             // socio-7: URL catalogs every 15 minutes, or when another runtime changed the admin catalogs.
             if (plugins.catalogs.refreshDue()) {
                 void plugins.refreshCatalogs().catch(() => undefined);

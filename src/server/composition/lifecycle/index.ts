@@ -49,6 +49,7 @@ import { backupLifecycle } from './backup.js';
 import { docsLifecycle } from './docs.js';
 import { gatewayLifecycle } from './gateway.js';
 import { inferenceLifecycle } from './inference.js';
+import { pluginsLifecycle } from './plugins.js';
 import { runtimeLifecycle } from './runtime.js';
 import { telegramLifecycle } from './telegram.js';
 import { turnsLifecycle } from './turns.js';
@@ -128,6 +129,7 @@ export function startFeatures(edge: AppEdge, env: Env) {
     actorsLifecycle.watch(edge);
     const gateway = gatewayLifecycle.start(edge, env);
     const appsInternal = appsLifecycle.startInternal(edge, env);
+    pluginsLifecycle.wireNotices(edge);
     Context.get(edge.services, LeaderWork).awaitListening();
     return { gateway, appsInternal };
 }

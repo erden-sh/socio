@@ -91,5 +91,18 @@
         "uninstall": "Uninstall…",
         "failed": "Could not uninstall the extension.",
         "done": "{{name}} uninstalled. Its saved rows stay."
+    },
+    "approval": {
+        "pending": "Update to {{version}} is approved in the site file ({{approvedBy}}). It installs on its own at the next check.",
+        "held": "Update to {{version}} is approved in the site file ({{approvedBy}}), but it waits for Update: {{reason}}",
+        "reason": {
+            "image_mismatch": "the catalog’s image isn’t the one the approval names.",
+            "not_newer": "it isn’t newer than the installed version.",
+            "removes_settings": "it deletes stored settings, which only an admin may confirm.",
+            "open_any_https": "it lets the extension open any https address, which only an admin may confirm.",
+            "third_party_additions": "it adds access, and only an admin may approve that for an extension from another publisher.",
+            "not_acknowledged": "it adds what the approval doesn’t list: {{missing}}.",
+            "refused": "installing it failed. The audit and the server log have the details."
+        }
     }
 }
