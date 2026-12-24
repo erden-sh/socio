@@ -48,9 +48,10 @@ import type {
  * A repaired call's result tells the model what was read (`coerced`, by
  * field name only: `params: JSON text read as an array`), so it learns the
  * shape. The server log names each field, how it was read and what it
- * was read as (`originalText`): from the parsed value, never the model's
- * text, with every credential-named key's value redacted, then the line
- * redactor's patterns, then cut.
+ * was read as: a number or boolean's text (only a bounded number literal,
+ * `true` or `false` is ever read, so nothing else is logged), and a JSON
+ * array or object's shape (`originalText`): keys, numbers, booleans and
+ * `null`, each string as its length, never the model's text.
  *
  * Every schema failure is traced (`tool_input`): the tool, each issue's path,
  * code and expected and received types, and the repair, if it fixed the
@@ -643,25 +644,26 @@ export function withCoercedNote(result: unknown, notes: readonly string[]): unkn
 
 /** Characters of a logged value the log keeps. */
 const MAX_ORIGINAL = 120;
-/** How deep, how many items and keys, and how much of a string a logged value keeps. */
+/** How deep, and how many items and keys, a logged value keeps. */
 const MAX_LOG_DEPTH = 6;
 const MAX_LOG_ITEMS = 20;
-const MAX_LOG_STRING = 200;
 const REDACTED = '[redacted]';
 const redactor = new LogRedactor();
 
 /**
- * A parsed value as the log may show it: the value of every key named
- * like a credential (`isCredentialKey`, at any depth, in objects inside
- * arrays too) redacted whole, so everything under a `credentials` or
- * `headers.Cookie` key goes; depth, items, keys and strings cut.
+ * A parsed value as the log may show it: its shape only. Every string is
+ * `<text N>`, its length, since text may hold anything (a request body,
+ * embedded JSON, a credential) no pattern finds every form of; keys,
+ * numbers, booleans and `null` stay. The value of every key named like a
+ * credential (`isCredentialKey`, at any depth) is `[redacted]` whatever
+ * it is; depth, items and keys are cut.
  */
 function loggable(value: unknown, depth = 0): unknown {
     if (value === null || typeof value === 'number' || typeof value === 'boolean') {
         return value;
     }
     if (typeof value === 'string') {
-        return value.length > MAX_LOG_STRING ? `${value.slice(0, MAX_LOG_STRING)}…` : value;
+        return `<text ${value.length}>`;
     }
     if (depth >= MAX_LOG_DEPTH) {
         return '[…]';
@@ -687,11 +689,11 @@ function loggable(value: unknown, depth = 0): unknown {
 
 /**
  * What a field's JSON text was read as, for the log: from the parsed
- * value, never the model's text. Every credential-named key's value is
- * redacted at any depth (`loggable`), the compact JSON then goes through
- * the line redactor (`LogRedactor`: tokens, keys of a known shape,
- * `key=value` secrets, URL credentials) and is cut to `MAX_ORIGINAL`
- * characters. All of it is redacted when a field on its path is named
+ * value, never the model's text: its shape, with each string replaced
+ * by its length and every credential-named key's value redacted
+ * (`loggable`). The compact JSON then goes through the line redactor
+ * (`LogRedactor`, for a key that looks like a token) and is cut to
+ * `MAX_ORIGINAL` characters. All of it is redacted when a field on its path is named
  * like a credential; anything but a parsed array or object shows only its
  * kind and length.
  */

@@ -563,7 +563,7 @@ it('repairs the near-misses of a seeding run without tool-call-recovery, and say
     // The log has the tool, the field, the reading and what the model sent.
     const logged = errors.mock.calls.flat().map(String).join('\n');
     expect(logged).toContain(
-        'Model tool call data_query (q1): repaired input (values sent as text); maxRows: "50" to 50; params: JSON text read as an array, now ["a-1",2]',
+        'Model tool call data_query (q1): repaired input (values sent as text); maxRows: "50" to 50; params: JSON text read as an array, now ["<text 3>",2]',
     );
     expect(logged).toContain(
         'Model tool call data_create_table (t1): repaired input (number or boolean sent as text); columns.0.required: "true" to true, ifNotExists: "false" to false',
@@ -593,10 +593,11 @@ it('adds the note only where a result has room for it', () => {
     expect(withCoercedNote({ a: 1 }, [])).toEqual({ a: 1 });
 });
 
-it('logs what JSON text was read as, credentials redacted at any depth, and cut', async () => {
+it('logs the shape JSON text was read as: text as its length, credentials redacted, cut', async () => {
     const key = `sk-${'a'.repeat(40)}`;
-    expect(originalText(['params'], [key])).not.toContain(key);
-    expect(originalText(['filter'], { password: SECRET })).toBe('{"password":"[redacted]"}');
+    expect(originalText(['params'], [key, 3, true, null])).toBe('["<text 43>",3,true,null]');
+    expect(originalText(['filter'], { password: SECRET, n: 1 })).toBe('{"password":"[redacted]","n":1}');
+    expect(originalText(['filter'], { a: { b: [{ c: SECRET }] } })).toBe('{"a":{"b":[{"c":"<text 15>"}]}}');
     // A field named like a credential is never logged.
     expect(originalText(['auth', 'apiToken'], { a: 1 })).toBe('[redacted]');
     // Anything but a parsed array or object: its kind and length only.
@@ -640,15 +641,51 @@ it('never logs a credential sent inside JSON text (review cases)', async () => {
     const logged = errors.mock.calls.flat().map(String).join('\n');
     expect(logged).toContain('arguments: JSON text read as an object, now {"headers":{"Cookie":"[redacted]"}}');
     expect(logged).toContain('arguments: JSON text read as an object, now {"credentials":"[redacted]"}');
-    expect(logged).toContain('arguments: JSON text read as an object, now {"user":"ada","password":"[redacted]"}');
+    expect(logged).toContain('arguments: JSON text read as an object, now {"user":"<text 3>","password":"[redacted]"}');
     expect(logged).toContain(
         'items: JSON text read as an array, now [{"id":1},{"id":2,"auth":{"refresh_token":"[redacted]"}}]',
     );
     for (const value of [cookie, credential, password, nested]) {
         expect(logged).not.toContain(value);
     }
-    // A known key shape under an ordinary name goes too (the line redactor).
+    // A key shape under an ordinary name: only its length.
     const key = `sk-${'b'.repeat(40)}`;
     await call(callTool, { name: 'x', arguments: JSON.stringify({ note: key }) }, 'c9');
     expect(errors.mock.calls.flat().map(String).join('\n')).not.toContain(key);
+});
+
+it('never logs the text of a request body embedded as JSON in a string (review round 2)', async () => {
+    const password = 'fixture-password-value';
+    const token = 'fixture-body-token-value';
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const request = z.object({ name: z.string(), arguments: z.record(z.string(), z.unknown()) });
+    const batch = z.object({ name: z.string(), requests: z.array(z.record(z.string(), z.unknown())) });
+    const middleware = toolInputRepair(vi.fn());
+    const call = (schema: z.ZodType, args: unknown, id: string) =>
+        middleware.onBeforeToolCall!({} as never, {
+            toolName: 'call_mcp_tool',
+            toolCallId: id,
+            toolCall: {} as never,
+            tool: { name: 'call_mcp_tool', description: 'x', inputSchema: schema, execute: () => 'ok' } as never,
+            args,
+        });
+    const body = JSON.stringify({ password });
+    const arrayBody = JSON.stringify({ grant: 'refresh', token });
+    await call(request, { name: 'post', arguments: JSON.stringify({ method: 'POST', body, retries: 2 }) }, 'b1');
+    await call(
+        batch,
+        { name: 'send', requests: JSON.stringify([{ body: arrayBody, ok: true }, { body: null }]) },
+        'b2',
+    );
+    const logged = errors.mock.calls.flat().map(String).join('\n');
+    // The shape shows: keys, numbers, booleans, null and each text's length.
+    expect(logged).toContain(
+        `arguments: JSON text read as an object, now {"method":"<text 4>","body":"<text ${body.length}>","retries":2}`,
+    );
+    expect(logged).toContain(
+        `requests: JSON text read as an array, now [{"body":"<text ${arrayBody.length}>","ok":true},{"body":null}]`,
+    );
+    for (const value of [password, token]) {
+        expect(logged).not.toContain(value);
+    }
 });

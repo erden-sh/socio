@@ -36,7 +36,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ### Changed
 
-- **Socios fix small tool input slips themselves:** a list or object a model sends as JSON text (`"params": "[1, 2]"`) is now read for every socio, as numbers and true or false sent as text already were, without the `tool-call-recovery` flag. The tool's answer tells the model which fields were read and how (`coerced: ["params: JSON text read as an array"]`), so it sends them right next time, and the server log shows what each field was read as, with credentials redacted at any depth. Anything unclear, such as broken JSON, a word where a number belongs or a missing field, is still refused (socio-134, docs/SETUP.md "Tracing")
+- **Socios fix small tool input slips themselves:** a list or object a model sends as JSON text (`"params": "[1, 2]"`) is now read for every socio, as numbers and true or false sent as text already were, without the `tool-call-recovery` flag. The tool's answer tells the model which fields were read and how (`coerced: ["params: JSON text read as an array"]`), so it sends them right next time, and the server log shows the shape each field was read as, with its text replaced by its length. Anything unclear, such as broken JSON, a word where a number belongs or a missing field, is still refused (socio-134, docs/SETUP.md "Tracing")
 
 ### Fixed
 
