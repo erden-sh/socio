@@ -433,7 +433,7 @@ node dist/server/server/dataspace/intake-cli.js setup-intake --as admin@example.
 
 ### Plugin identities from the shell
 
-Each service plugin's keys (`CB_PLUGIN_PROOF`, `CB_ACTOR_KEY`) are derived from the apps runtime's token when its service is provisioned. After you rotate `APPS_RUNTIME_TOKEN`, every running service plugin keeps keys from the old token until its identity is rotated, so run the plugins command in the Socio app container with the stack's environment right after the new token is in place (socio-185). It acts as a named, active workspace admin, and each rotation is the one **Rotate identity** on the plugin's page makes, with the same audit line, marked `with cli`:
+Each service plugin's keys (`CB_PLUGIN_PROOF`, `CB_ACTOR_KEY`) are derived from the apps runtime's token when its service is provisioned. After you rotate `APPS_RUNTIME_TOKEN`, every running service plugin keeps keys from the old token until its identity is rotated, so run the plugins command in the Socio app container with the stack's environment right after the new token is in place (socio-185). Rotating `APPS_RUNTIME_TOKEN` itself, not this command, is what changes each plugin's `CB_PLUGIN_PROOF`: rotating an identity under the same token leaves the proof as it is. So a plugin that seals data under its proof can't open that data after a token rotation; for Factory that is its master key, which a member then resets on Factory's page, and every machine pairs again. It acts as a named, active workspace admin, and each rotation is the one **Rotate identity** on the plugin's page makes, with the same audit line, marked `with cli`:
 
 ```sh
 node dist/server/server/plugins/plugins-cli.js rotate-identity --as admin@example.com --all --dry-run
