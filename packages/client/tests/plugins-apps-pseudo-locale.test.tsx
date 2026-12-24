@@ -316,6 +316,20 @@ const JOBS: PluginJobs = {
             state: 'pending',
         }),
         job({ job: 'kappa', lastReportAt: now - DAY, lastSuccessAt: now - DAY, state: 'stale', stale: true }),
+        // Failing, then silent: shown as not running, counted as failing.
+        job({
+            job: 'sigma',
+            lastReportAt: now - DAY,
+            lastSuccessAt: null,
+            lastFailureAt: now - DAY,
+            streak: 3,
+            failingSince: now - 2 * DAY,
+            code: 'tau',
+            reason: 'Sigma',
+            state: 'stale',
+            failing: true,
+            stale: true,
+        }),
     ],
 };
 const BACKUPS: PluginBackups = {
@@ -601,6 +615,7 @@ const FIXTURE_TEXT = [
     'omicron',
     'lambda',
     'kappa',
+    'sigma',
     'tau',
     'edge.example.com',
     'social:read',
@@ -920,6 +935,7 @@ it('renders a plugin’s admin page in en-XA: overview, access, settings, networ
         'ok',
         'failing',
         'pending',
+        'stale',
         'stale',
     ]);
     await until(() => !!document.querySelector('[data-slot="plugin-data-budget"]'), 'the data budget');

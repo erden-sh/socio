@@ -1554,6 +1554,27 @@ it('counts several failing jobs in one badge, and leaves a plugin whose jobs don
     expect(part('plugin-job-stale')).toBeNull();
 });
 
+it('counts a failing job that also went silent as failing, on the list and the plugin’s page', async () => {
+    // Failing, then no report for over two intervals: state stale, still failing.
+    const silent = { ...FAILING, lastReportAt: Date.UTC(2026, 10, 22, 8), state: 'stale' as const, stale: true };
+    jobsBy = { events: { jobs: [silent, STALE] } };
+    open('/plugins?tab=installed');
+    await until(() => !!part('plugin-job-failing'), 'the job badges');
+    expect(part('plugin-job-failing')!.textContent).toBe('Job failing');
+    expect(part('plugin-job-stale')!.textContent).toBe('Job not running');
+    act(() => root.unmount());
+    root = createRoot(host);
+    open('/settings/plugins/events');
+    await until(() => !!slot('plugin-job-list'), 'the jobs');
+    const overview = slot('plugin-overview')!;
+    expect(part('plugin-job-failing', overview)!.textContent).toBe('Job failing');
+    expect(part('plugin-job-stale', overview)!.textContent).toBe('Job not running');
+    const row = slot('plugin-job-list')!.querySelector<HTMLElement>('[data-job="notion-sync"]')!;
+    expect(part('plugin-job-state', row)!.textContent).toBe('Not running');
+    expect(part('plugin-job-since', row)!.textContent).toMatch(/^Failing since /);
+    expect(part('plugin-job-reason', row)!.className).toContain('text-destructive');
+});
+
 it('asks for no jobs on the Discover tab', async () => {
     open('/plugins');
     await until(() => requests.some((r) => r.path === '/api/plugins'), 'the list');

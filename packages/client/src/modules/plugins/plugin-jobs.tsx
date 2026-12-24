@@ -23,9 +23,14 @@ export interface JobTrouble {
     stale: number;
 }
 
+/**
+ * Counted by the health flags, not the state shown: a failing job that also
+ * went silent (state `stale`) still counts as failing. Each job counts once,
+ * failing first, as the admins' notices count them.
+ */
 export const jobTrouble = (jobs: readonly PluginJobView[]): JobTrouble => ({
-    failing: jobs.filter((job) => job.state === 'failing').length,
-    stale: jobs.filter((job) => job.state === 'stale').length,
+    failing: jobs.filter((job) => job.failing).length,
+    stale: jobs.filter((job) => job.stale && !job.failing).length,
 });
 
 /** The jobs in an answer, or none for an answer that has no list. */
