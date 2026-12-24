@@ -29,7 +29,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
-### Summary
+## v0.75.0 (2026-12-24)
 
 Plugins can now tell Socio when their scheduled jobs keep failing, and admins hear about it. A site can list more than one plugin catalog, and its site file can approve plugin updates so they install on their own. Issue comments take @mentions, and an operator can set up an intake token from the server's shell.
 
