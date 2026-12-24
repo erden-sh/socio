@@ -29,13 +29,57 @@ name: factory-screens
 - extendedWaitUntil:
     visible: 'Needs you'
     timeout: 120000
-- assertVisible: 'Keep the v1 tags on the old registry for 30 days?'
+# The newest are interactive sessions' requests (the factory-agent ask hook): a question with one
+# answer shows its choices as chips (I1).
+- assertVisible: 'Delete the 2019 tags too?'
+- assertVisible: 'Keep them'
 - waitForAnimationToEnd
 - takeScreenshot: 01-inbox
-# The answer sheet (I2), from the newest question's Reply.
+# A session's permission (I3 for a session): its folder and command, then Deny and Approve.
+- tapOn:
+    text: 'Approve…'
+    below: '.*git push origin main.*'
+- extendedWaitUntil:
+    visible: 'Deny'
+    timeout: 30000
+- assertVisible: 'Folder'
+- waitForAnimationToEnd
+- takeScreenshot: 03b-session-permission
+- swipe:
+    start: 50%, 45%
+    end: 50%, 98%
+- waitForAnimationToEnd
+# A session's question (I2 for a session): each choice a button, with its description.
+- tapOn: 'Delete the 2019 tags too?'
+- extendedWaitUntil:
+    visible: 'Nothing has pulled them since March.'
+    timeout: 15000
+- assertVisible: 'Open session'
+- waitForAnimationToEnd
+- takeScreenshot: 03c-session-question
+- swipe:
+    start: 50%, 45%
+    end: 50%, 98%
+- waitForAnimationToEnd
+# A session's MCP form.
+- tapOn: 'Where should the index go?'
+- extendedWaitUntil:
+    visible: 'Decline'
+    timeout: 15000
+- waitForAnimationToEnd
+- takeScreenshot: 03d-session-form
+- swipe:
+    start: 50%, 45%
+    end: 50%, 98%
+- waitForAnimationToEnd
+# The answer sheet (I2), from a task question's Reply, further down.
+- scrollUntilVisible:
+    element: 'Build from the stack, or wait for main.*'
+    direction: DOWN
+    centerElement: true
 - tapOn:
     text: 'Reply'
-    index: 0
+    below: 'Build from the stack, or wait for main.*'
 # (A field's label is hidden from accessibility, which names the input by it: wait for the button.)
 - extendedWaitUntil:
     visible: 'Send answer'
@@ -56,7 +100,13 @@ name: factory-screens
     timeout: 15000
 - assertVisible: 'Needs you'
 # The approval sheet (I3): its command shows once the request's detail has loaded.
-- tapOn: 'Approve…'
+- scrollUntilVisible:
+    element: 'Push 3 commits to example/plugins#31'
+    direction: DOWN
+    centerElement: true
+- tapOn:
+    text: 'Approve…'
+    below: 'Push 3 commits to example/plugins#31'
 - extendedWaitUntil:
     visible: 'git push origin gates/arm64-images'
     timeout: 30000
