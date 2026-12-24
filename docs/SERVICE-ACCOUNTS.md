@@ -52,6 +52,8 @@ Anything not listed here is refused. That includes `/api/auth/*`, the chat runti
 
 Lists carry summaries, not bodies: `GET /api/issues` gives each issue an `excerpt` instead of its description, and `GET /api/spaces/:spaceId/pages` each page an `excerpt` instead of its content. Read one issue or page for the full text.
 
+A comment can @mention workspace members (CB-542). Its body keeps `@Name` as plain text, and the request adds `mentions`, the people picked, each as `{ "userId", "label" }`, where `label` is the name after `@` in the body. Both `POST` and `PATCH` take it. The server keeps a mention only while that `@label` is in the body, the label is the person's name, and the person is an active member (not deactivated, not a service account, not the author). It drops any other pick without an error. The comment it returns, and each comment in `GET /api/issues/:number`, lists what it kept as `mentions`. Each person is told once per comment, so an edit tells only the people it adds. `GET /api/issues/people`, the picker's list, is for signed-in people only (`403 issues.people_sign_in` for a key).
+
 Within its scopes, a key can do what its account's role allows. For example, only an admin account can change an issue's status, and a private Space's pages are read only by an admin account or one added to that Space (CB-181); to anyone else it is a 404, as a Space that isn't there.
 
 ## Code

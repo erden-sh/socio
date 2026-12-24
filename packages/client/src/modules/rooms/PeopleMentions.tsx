@@ -51,6 +51,8 @@ export function usePeopleMentions({
     labels,
     socios,
     renderSocio,
+    words,
+    limit,
 }: {
     text: string;
     setText: (text: string) => void;
@@ -74,8 +76,31 @@ export function usePeopleMentions({
     socios?: readonly MentionCandidate[];
     /** A socio candidate's avatar (its mascot), for the list (CB-284). */
     renderSocio?: (socio: MentionCandidate) => ReactNode;
+    /**
+     * The list's name and the live region's count, in the caller's words,
+     * where the room's don't fit (an issue's comment, CB-542): people only.
+     * Without them, the room's (`rooms:mentions.*`).
+     */
+    words?: {
+        list: string;
+        status: (count: number) => string;
+    };
+    /**
+     * At most `max` people per message (the server refuses more, CB-542).
+     * `kept` says how many people a text names with these picks, and
+     * which picks to send, by the caller's rules (an edited comment's own
+     * mentions count too).
+     * At the limit the list stays closed and `text` says why, in words
+     * and to a screen reader.
+     */
+    limit?: {
+        max: number;
+        kept: (text: string, picked: readonly PersonMention[]) => { count: number; send: PersonMention[] };
+        text: string;
+    };
 }) {
-    const { t } = useTranslation(['rooms']);
+    // The room's words only where they are used: another page needn't load them.
+    const { t } = useTranslation(words ? [] : ['rooms']);
     const listId = useId();
     const [picked, setPicked] = useState<PersonMention[]>([]);
     const [caret, setCaret] = useState<number>();
@@ -86,7 +111,11 @@ export function usePeopleMentions({
     const all: MentionCandidate[] = socios?.length
         ? combineMentionables(people, socios)
         : people.map((person) => ({ ...person, kind: 'person' as const }));
-    const candidates = query && dismissed !== query.start ? matchingPeople(all, query.query) : [];
+    const full = !!limit && limit.kept(text, picked).count >= limit.max;
+    const asking = !!query && dismissed !== query.start;
+    const candidates = asking && !full ? matchingPeople(all, query!.query) : [];
+    // At the limit, an `@` being typed is told why nothing opens.
+    const limited = asking && full && !!limit;
     const open = candidates.length > 0;
     const current = Math.min(active, Math.max(candidates.length - 1, 0));
 
@@ -173,7 +202,7 @@ export function usePeopleMentions({
         <ul
             id={listId}
             role="listbox"
-            aria-label={t('rooms:mentions.list')}
+            aria-label={words?.list ?? t('rooms:mentions.list')}
             data-slot="people-mentions"
             // Shorter while a phone's keyboard leaves little room (CB-219).
             className="mb-1 max-h-48 overflow-y-auto rounded-lg border bg-popover p-1 text-sm text-popover-foreground shadow-md keyboard-short:max-h-28"
@@ -220,28 +249,43 @@ export function usePeopleMentions({
     // The text box is a textbox, not a combobox (a <textarea> takes no other
     // role), so its list opening is said in words, politely: how many fit,
     // once per change, never per key (CB-219). Socios are named too (CB-284).
-    const said = open
-        ? (() => {
-              const peopleCount = candidates.filter((c) => c.kind === 'person').length;
-              const socioCount = candidates.filter((c) => c.kind === 'socio').length;
-              const parts: string[] = [];
-              if (peopleCount) {
-                  parts.push(t('rooms:mentions.people', { count: peopleCount }));
-              }
-              if (socioCount) {
-                  parts.push(t('rooms:mentions.socios', { count: socioCount }));
-              }
-              return t('rooms:mentions.status', { parts });
-          })()
-        : '';
+    const said = limited
+        ? limit!.text
+        : !open
+          ? ''
+          : words
+            ? words.status(candidates.length)
+            : (() => {
+                  const peopleCount = candidates.filter((c) => c.kind === 'person').length;
+                  const socioCount = candidates.filter((c) => c.kind === 'socio').length;
+                  const parts: string[] = [];
+                  if (peopleCount) {
+                      parts.push(t('rooms:mentions.people', { count: peopleCount }));
+                  }
+                  if (socioCount) {
+                      parts.push(t('rooms:mentions.socios', { count: socioCount }));
+                  }
+                  return t('rooms:mentions.status', { parts });
+              })();
     const status = (
         <span role="status" className="sr-only" data-slot="people-mentions-status">
             {said}
         </span>
     );
 
+    const shown = limited ? (
+        <p
+            data-slot="people-mentions-limit"
+            className="mb-1 rounded-lg border bg-popover px-2 py-1.5 text-xs text-muted-foreground"
+        >
+            {limit!.text}
+        </p>
+    ) : (
+        list
+    );
+
     return {
-        list,
+        list: shown,
         status,
         onKeyDown,
         inputProps: {
@@ -254,7 +298,7 @@ export function usePeopleMentions({
         },
         /** What the message says of its mentions, if any. */
         payload: (sent: string) => {
-            const mentions = keptMentions(sent, picked);
+            const mentions = limit ? limit.kept(sent, picked).send : keptMentions(sent, picked);
             return mentions.length ? { mentions } : {};
         },
         reset: () => {
@@ -263,6 +307,13 @@ export function usePeopleMentions({
         },
     };
 }
+
+/**
+ * A person mention's words: the transcript's link teal in light (the brand
+ * is under 4.5:1 on its tint at this size, CB-219), the primary in dark.
+ * An issue comment's mention chip (CB-542) wears it too.
+ */
+export const MENTION_TEXT = 'text-[#357360] dark:text-primary';
 
 /**
  * Beside the name of a room message that mentions the reader (CB-216):
@@ -277,9 +328,10 @@ export function MentionedYou({ mentions }: { mentions?: readonly TranscriptMenti
     return (
         <span
             data-slot="mentioned-you"
-            // The transcript's link teal in light: the brand is under 4.5:1 on its
-            // tint at this size (CB-219).
-            className="inline-flex shrink-0 items-center gap-0.5 rounded-sm bg-primary/10 px-1 text-[10px] leading-4 font-medium text-[#357360] dark:text-primary"
+            className={cn(
+                'inline-flex shrink-0 items-center gap-0.5 rounded-sm bg-primary/10 px-1 text-[10px] leading-4 font-medium',
+                MENTION_TEXT,
+            )}
         >
             <AtSign className="size-3" aria-hidden />
             <span aria-hidden>{t('rooms:mentions.you')}</span>

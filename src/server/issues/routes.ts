@@ -25,9 +25,11 @@ import {
     type IssueCard,
     type IssueImportResult,
     type IssueList,
+    type IssueMentionPeople,
     type IssueSearch,
     type IssueTitle,
 } from '@socio/shared/issues/issue-types';
+import { compareText } from '@socio/shared/locale';
 import { isAdmin } from '@socio/shared/roles';
 
 import type { CountersShape } from '../live/contract.js';
@@ -361,6 +363,20 @@ export function issueRoutes(platform: IssueRoutesPlatform, runs: IssueRunTracesS
             deactivated: people.filter((person) => deactivated.has(person.id)),
         });
     });
+    // The @mention picker's choices (CB-542): the members who may be
+    // mentioned, apart from the person asking; a person's, never a key's.
+    app.get('/issues/people', (c) => {
+        if (c.get('serviceKey') || c.get('dataToken') || c.get('pluginService')) {
+            throw new IssueError('Sign in to see whom you can mention.', 403, 'issues.people_sign_in');
+        }
+        const userId = c.get('user').id;
+        const people = workspace
+            .users()
+            .filter((person) => person.id !== userId && board.mentions.mayMention(person.id))
+            .map(({ id, name }) => ({ userId: id, name }))
+            .sort((a, b) => compareText(a.name, b.name) || compareText(a.userId, b.userId));
+        return c.json<IssueMentionPeople>({ people });
+    });
     // The component picker's choices (CB-442): what this person may tag.
     app.get('/issues/components', (c) =>
         c.json<IssueComponentOptions>({ options: board.components.options(c.get('user').id) }),
@@ -496,7 +512,15 @@ export function issueRoutes(platform: IssueRoutesPlatform, runs: IssueRunTracesS
         if (!parsed.success) {
             return c.json(invalid(parsed.error), 400);
         }
-        return c.json(await issues.addComment(number, parsed.data.body, c.get('user').id), 201);
+        const userId = c.get('user').id;
+        // The comment and whom it mentions (CB-542), in one unit of work.
+        const saved = await issues.transaction(async () => {
+            const comment = await issues.addComment(number, parsed.data.body, userId);
+            const issue = await issues.require(number);
+            const mentions = await board.mentions.record(issue, comment, parsed.data.mentions);
+            return mentions.length ? { ...comment, mentions } : comment;
+        }, 'add comment with mentions');
+        return c.json(saved, 201);
     });
     app.patch('/issues/:number/comments/:id', async (c) => {
         const number = numberOf(c);
@@ -509,7 +533,14 @@ export function issueRoutes(platform: IssueRoutesPlatform, runs: IssueRunTracesS
         if (comment.authorKind !== 'user' || comment.authorId !== user.id) {
             return c.json({ error: 'You can edit only your own comments.', code: 'issues.comment_edit_own' }, 403);
         }
-        return c.json(await issues.editComment(number, comment.id, parsed.data.body, user.id));
+        const saved = await issues.transaction(async () => {
+            const edited = await issues.editComment(number, comment.id, parsed.data.body, user.id);
+            const issue = await issues.require(number);
+            // Only people the edit adds are told (CB-542): each once per comment.
+            const mentions = await board.mentions.record(issue, edited, parsed.data.mentions);
+            return mentions.length ? { ...edited, mentions } : edited;
+        }, 'edit comment with mentions');
+        return c.json(saved);
     });
     app.delete('/issues/:number/comments/:id', async (c) => {
         const number = numberOf(c);
