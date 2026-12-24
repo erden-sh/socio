@@ -28,6 +28,7 @@ import {
     PLUGIN_WEBHOOK_PER_MINUTE_DEFAULT,
     PLUGIN_WEBHOOK_PER_MINUTE_MAX,
     pluginEntryPathname,
+    pluginFramePath,
     pluginWebhookPath,
     type PluginManifest,
     type PluginWebhook,
@@ -208,6 +209,10 @@ export function responseHeaders(
             headers.set('referrer-policy', 'same-origin');
             headers.delete('x-frame-options');
         }
+    } else if (plugin) {
+        // Any document a plugin serves (a PDF, an SVG, JSON) is framed only
+        // where its path may be (CB-543); a subresource ignores this.
+        headers.append('content-security-policy', `frame-ancestors ${frameAncestors}`);
     }
     return headers;
 }
@@ -874,6 +879,15 @@ async function servePlugin(
     if (isReservedTarget(url.pathname)) {
         return appPage(404, 'Not found', ['There is nothing here.']);
     }
+    // An embed's pages the workspace may frame (`bridge.frame`, CB-543).
+    // The per-path `frame-ancestors` below is the control; a frame load of
+    // any other path isn't even forwarded: the host shows its new-tab
+    // fallback instead of the browser's blocked page.
+    const frameable = plugin.display === 'embed' && pluginFramePath(url.pathname, plugin.manifest.bridge?.frame);
+    const dest = c.req.header('sec-fetch-dest');
+    if (plugin.display === 'embed' && !frameable && (dest === 'iframe' || dest === 'frame')) {
+        return embedRefused(plugins.parentOrigin);
+    }
     const session = await plugins.session(id, cookie);
     if (!session) {
         if (c.req.header('sec-fetch-dest') === 'iframe') {
@@ -936,7 +950,7 @@ async function servePlugin(
         ]);
     }
     const status = response.statusCode ?? 502;
-    const ancestors = plugin.display === 'embed' ? plugins.parentOrigin : "'none'";
+    const ancestors = frameable ? plugins.parentOrigin : "'none'";
     const out = responseHeaders(response.headers, target, origin, ancestors, true);
     const empty = c.req.method === 'HEAD' || status === 204 || status === 304 || status < 200;
     if (empty) {
