@@ -5,6 +5,7 @@ import { z } from 'zod';
 
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import { toolError } from '@socio/foundation/http/tool-error';
+import { batchRows } from '@socio/foundation/turns/batch-rows';
 import type { DotTurn } from '@socio/foundation/turns/turn';
 import { COLUMN_TYPES } from '@socio/shared/data-types';
 
@@ -102,6 +103,10 @@ export function dataTools(space: DataSpace, turn: DotTurn): ToolDefinition[] {
         threadId: turn.threadId,
     };
     const limits = space.limits;
+    // Rows a call should write: what one reply of this turn's model can hold
+    // (socio-133), not the hard limit, which a small model reads as "all in one".
+    const perCall = batchRows(turn.outputTokens, limits.insertMaxRows);
+    const batches = `Write about ${perCall} rows per call: a reply has an output limit, so for hundreds of rows call this several times (at most ${limits.insertMaxRows} per call; never one call per row).`;
     return [
         defineTool({
             name: 'data_list',
@@ -179,15 +184,14 @@ export function dataTools(space: DataSpace, turn: DotTurn): ToolDefinition[] {
         }),
         defineTool({
             name: 'data_insert',
-            description: `Insert rows into a table (up to ${limits.insertMaxRows} per call; batch rather than calling once per row). Values are bound safely; unknown columns are refused, so add them first.`,
+            description: `Insert rows into a table. ${batches} Values are bound safely; unknown columns are refused, so add them first.`,
             parameters: z.object({ dataset, table, rows }),
             execute: ({ dataset, table, rows }) =>
                 attempt(turn, () => space.write(actor, dataset, { op: 'insert', table, rows })),
         }),
         defineTool({
             name: 'data_upsert',
-            description:
-                'Insert rows, or update the existing row with the same key: the key columns must be the table’s primary key or a unique set. Use it to keep one row per item current (latest price per product).',
+            description: `Insert rows, or update the existing row with the same key: the key columns must be the table’s primary key or a unique set. Use it to keep one row per item current (latest price per product). ${batches}`,
             parameters: z.object({
                 dataset,
                 table,

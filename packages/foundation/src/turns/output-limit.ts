@@ -9,8 +9,11 @@ import { TurnFailureError, reportFailure } from '../observability/failures.js';
  * Responses API (the ChatGPT plan) with `response.incomplete` for
  * `max_output_tokens`. Here the cut-off call never runs; the model is told
  * why and how to write in parts, and the turn goes on (the round counts
- * toward its cap). A second cut-off call, or a round cut off before it wrote
- * anything, ends the turn as `output_limit`, with a message that says so.
+ * toward its cap). A second cut-off call ends the turn as `output_limit`,
+ * with a message that says so. A round cut off before it wrote anything or
+ * called a tool (a small model writing hundreds of rows in one reply,
+ * socio-133) is sent again once, in the same round, with a note to take
+ * smaller steps; cut off again, it ends the turn the same way.
  */
 
 /** What the model gets instead of the result of a call that was cut off. */
@@ -74,14 +77,21 @@ export const incompleteAtLimit = (chunk: { code?: unknown; message?: unknown }) 
  * The adapter, for one turn, with rounds the output limit cut off handled
  * as above. `onStop` gets the `output_limit` failure before it is thrown
  * (the stream passes on only its message); `onCutOff` hears of a round that
- * ended at the limit with only text, which the turn ends with.
+ * ended at the limit with only text, which the turn ends with. `retry`
+ * sends an empty cut-off round again: `note()` is the system note it goes
+ * with, read then so it fits the model in use (after a fallback too), and
+ * `onRetry` hears of it just before, so a trace keeps the round's number
+ * (none: the turn ends at once).
  */
 export function limitedOutput(
     adapter: AnyTextAdapter,
     onStop: (error: TurnFailureError) => void,
     onCutOff?: () => void,
+    retry?: { note: () => string; onRetry?: () => void },
 ): AnyTextAdapter {
     let cutOff = 0;
+    // An empty cut-off round was sent again with the nudge (once a turn).
+    let nudged = false;
     const stop = (message: string): never => {
         const error = new TurnFailureError('output_limit', message);
         onStop(error);
@@ -89,6 +99,20 @@ export function limitedOutput(
     };
     const limited = Object.create(adapter) as AnyTextAdapter;
     limited.chatStream = async function* (options) {
+        let request = options;
+        let started = false;
+        for (;;) {
+            const again: boolean = yield* attempt(request, started);
+            if (!again || !retry) {
+                return;
+            }
+            started = true;
+            request = { ...options, systemPrompts: [...(options.systemPrompts ?? []), retry.note()] };
+            retry.onRetry?.();
+        }
+    };
+    /** One request of a round; true when it should be sent again with the nudge. */
+    async function* attempt(options: Parameters<AnyTextAdapter['chatStream']>[0], started: boolean) {
         // The round's calls by ID, in the order they started: name and arguments.
         const calls = new Map<string, { name: string; args: string }>();
         // Ended calls wait for the round's end, which says whether it was cut.
@@ -98,6 +122,10 @@ export function limitedOutput(
         for await (const chunk of adapter.chatStream(options)) {
             if (chunk.type === 'RUN_STARTED') {
                 run = chunk;
+                // A request sent again goes on with the round its first opened.
+                if (started) {
+                    continue;
+                }
             }
             if (chunk.type === 'TEXT_MESSAGE_CONTENT') {
                 wrote = true;
@@ -138,7 +166,18 @@ export function limitedOutput(
             };
             if (!calls.size) {
                 if (!wrote) {
-                    stop('The model’s output limit ended a round before it wrote anything.');
+                    if (retry && !nudged) {
+                        nudged = true;
+                        reportFailure('Model round', [
+                            'cut off by the output limit before it wrote anything; asked the model to take smaller steps',
+                        ]);
+                        return true;
+                    }
+                    stop(
+                        nudged
+                            ? 'The model’s output limit ended a round before it wrote anything, again after it was asked to take smaller steps.'
+                            : 'The model’s output limit ended a round before it wrote anything.',
+                    );
                 }
                 // Cut-off text is still the answer.
                 onCutOff?.();
@@ -179,6 +218,7 @@ export function limitedOutput(
             yield { ...finished, finishReason: 'tool_calls' } as never;
         }
         yield* ended.splice(0) as never[];
-    };
+        return false;
+    }
     return limited;
 }

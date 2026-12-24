@@ -65,8 +65,8 @@ export interface TraceRound {
     summary?: true;
     /**
      * Why the round's prompt went again, when not for its length (CB-140):
-     * the model was busy or out of reach, or the turn moved to the shared
-     * model. `retry` numbers it.
+     * the model was busy or out of reach, the turn moved to the shared
+     * model, or its reply was cut off empty (socio-133). `retry` numbers it.
      */
     cause?: RetryCause;
     /**
@@ -104,8 +104,12 @@ export interface TraceMessage {
     author: RunActor;
     at: number;
 }
-/** Why a round's request is sent again (CB-140). */
-export type RetryCause = 'rate_limited' | 'unavailable' | 'fallback';
+/**
+ * Why a round's request is sent again (CB-140): also `output_limit`, a reply
+ * the output limit cut off before it wrote anything or called a tool, sent
+ * again with a note to take smaller steps (socio-133).
+ */
+export type RetryCause = 'rate_limited' | 'unavailable' | 'fallback' | 'output_limit';
 /** Why a model can't serve now: busy, out of reach, or at its plan's limit. */
 export type BusyReason = 'rate_limited' | 'unavailable' | 'usage_limit';
 /**

@@ -32,6 +32,7 @@ import { turnAuthority } from '@socio/foundation/rooms/authority';
 import { searches } from '@socio/foundation/search/providers';
 import { assertSkillsFit, helpText, skillNote, type ChatSkill } from '@socio/foundation/skills/chat-skill';
 import { withoutSkillActions } from '@socio/foundation/skills/skill-actions';
+import { batchRows, smallerStepsNote } from '@socio/foundation/turns/batch-rows';
 import { DEFAULT_MAX_IMAGES, messageText, modelReadableMessages } from '@socio/foundation/turns/media-parts';
 import { limitedOutput } from '@socio/foundation/turns/output-limit';
 import { textToolCallsRecovered } from '@socio/foundation/turns/text-tool-calls';
@@ -155,6 +156,11 @@ const modelChoiceFor = (own: ModelChoice | null | undefined, dotDefault: ModelCh
 /** The most recent images a model takes in a prompt; 0 for one that sees none. */
 const maxImagesOf = ({ capabilities }: InferenceModel) =>
     capabilities.acceptsImages ? (capabilities.maxImages ?? DEFAULT_MAX_IMAGES) : 0;
+/**
+ * The tokens one reply of a model has (socio-133): the completion cap its
+ * requests send, default included, else its context budget's reserve.
+ */
+const replyTokens = (model: InferenceModel) => model.maxOutputTokens ?? contextBudget(model.capabilities).reserve;
 /** What an image counts as in a prompt's size: not its base64 length. */
 const IMAGE_PROMPT_CHARS = 1000;
 /** A prompt's size for response-time estimates, images at a fixed weight. */
@@ -808,6 +814,13 @@ export class DotAgentCore extends AbstractAgent {
                     // admin turned that off or they chose it for the conversation.
                     const mayFallBack =
                         model.source.type === 'byo' && initialSettings.modelFallback !== false && !choice.strict;
+                    // The room one reply has (socio-133): the rows a call should
+                    // write, in the data tools' descriptions (as the turn starts) and
+                    // the note an empty cut-off round is sent again with (the model
+                    // in use then, the shared one after a fallback).
+                    const outputTokens = replyTokens(model);
+                    let activeOutputTokens = outputTokens;
+                    let fallbackOutputTokens: number | undefined;
                     const adapter = checkedToolCalls(
                         textCallsWhen(
                             recovery,
@@ -823,6 +836,7 @@ export class DotAgentCore extends AbstractAgent {
                                                   if (!shared.ok || shared.model.source.type !== 'shared') {
                                                       return undefined;
                                                   }
+                                                  fallbackOutputTokens = replyTokens(shared.model);
                                                   return {
                                                       adapter: fitted(shared.model),
                                                       label: shared.model.label,
@@ -835,6 +849,7 @@ export class DotAgentCore extends AbstractAgent {
                                         : {}),
                                     onFallback: ({ from, to, reason }) => {
                                         fellBack = { from, to };
+                                        activeOutputTokens = fallbackOutputTokens ?? activeOutputTokens;
                                         tracer.fallback({ from, to, reason });
                                         sideEvent({
                                             type: EventType.CUSTOM,
@@ -846,6 +861,11 @@ export class DotAgentCore extends AbstractAgent {
                                 }),
                                 (error) => (toolCallError = error),
                                 () => (cutOff = true),
+                                {
+                                    note: () => smallerStepsNote(batchRows(activeOutputTokens)),
+                                    // The same round again, marked as its retry.
+                                    onRetry: () => tracer.retries.again({ retry: 1, cause: 'output_limit' }),
+                                },
                             ),
                         ),
                         (error) => (toolCallError = error),
@@ -868,6 +888,7 @@ export class DotAgentCore extends AbstractAgent {
                         signal: controller.signal,
                         toolNames: () => toolNames,
                         maxImages,
+                        outputTokens,
                         // The window the prompt is fitted to: the help docs and data
                         // tools send a small one to the short data reference.
                         contextWindow: contextBudget(model.capabilities).window,

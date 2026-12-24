@@ -17,6 +17,7 @@
         "retry_rate_limited": "Round {{round, number}}, retry {{retry, number}} (rate limited)",
         "retry_unavailable": "Round {{round, number}}, retry {{retry, number}} (out of reach)",
         "retry_fallback": "Round {{round, number}}, retry {{retry, number}} (on the shared model)",
+        "retry_output_limit": "Round {{round, number}}, retry {{retry, number}} (reply cut off)",
         "first-output": "first output {{duration}}"
     },
     "stop": {

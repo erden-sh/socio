@@ -6,6 +6,7 @@ import { EventType, type RunAgentInput } from '@ag-ui/core';
 import { lastValueFrom, toArray } from 'rxjs';
 import { afterEach, expect, it, vi } from 'vitest';
 
+import { batchRows, DEFAULT_BATCH_ROWS, smallerStepsNote } from '@socio/foundation/turns/batch-rows';
 import { pendingApproval } from '@socio/shared/approvals';
 
 import { completion } from './fixtures/model-stream.js';
@@ -315,4 +316,68 @@ it('lets a socio in a conversation read back its own file at a deep path', async
     await expect(f.platform.data.getFile(actor, 'a/b/c/d/e/f/g/h/i/j/k/m.txt')).rejects.toThrow(
         `No file dots/${f.dot.id}/a/b/c/d/e/f/g/h/i/j/k/m.txt.`,
     );
+});
+
+it('suggests a batch of rows one reply can hold, within the tool’s own limit (socio-133)', () => {
+    expect(batchRows()).toBe(DEFAULT_BATCH_ROWS);
+    expect(batchRows(0)).toBe(DEFAULT_BATCH_ROWS);
+    expect(batchRows(4096)).toBe(40);
+    expect(batchRows(2048)).toBe(20);
+    expect(batchRows(512)).toBe(10);
+    expect(batchRows(128_000)).toBe(50);
+    expect(batchRows(128_000, 30)).toBe(30);
+    expect(smallerStepsNote(25)).toContain('batches of about 25 per call');
+});
+
+it('sends a round the output limit cut off before any tool call again once, nudged to take smaller steps (socio-133)', async () => {
+    const f = await fixture();
+    const network = vi
+        .spyOn(globalThis, 'fetch')
+        // All 300 rows in one reply: cut off before a call or any text.
+        .mockResolvedValueOnce(completion({ role: 'assistant' }, 'length'))
+        .mockResolvedValueOnce(
+            call('data_create_table', {
+                table: 'scratch',
+                columns: [{ name: 'n', type: 'INTEGER', primaryKey: true }],
+            }),
+        )
+        .mockResolvedValueOnce(
+            call('data_insert', { table: 'scratch', rows: Array.from({ length: 40 }, (_, n) => ({ n })) }),
+        )
+        .mockResolvedValueOnce(completion({ role: 'assistant', content: 'Added the first 40 rows.' }));
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const events = await lastValueFrom(f.agent().run(f.input('Make a scratch table with 300 rows.')).pipe(toArray()));
+    expect(network).toHaveBeenCalledTimes(4);
+    const bodies = network.mock.calls.map(
+        (entry) =>
+            JSON.parse(String(entry[1]?.body)) as {
+                messages: Array<{ role: string; content?: unknown }>;
+                tools: Array<{ function: { name: string; description: string } }>;
+                max_completion_tokens?: number;
+            },
+    );
+    // The rows a call should write follow the completion cap the request
+    // sends (its default here, as none is set), not a guessed reserve.
+    const cap = bodies[0].max_completion_tokens!;
+    expect(cap).toBeGreaterThan(0);
+    expect(bodies[1].max_completion_tokens).toBe(cap);
+    const rows = batchRows(cap, 1000);
+    expect(rows).toBeLessThan(batchRows(4096, 1000));
+    // The tool says how many rows a call should write, not only its hard limit.
+    const insert = bodies[0].tools.find((tool) => tool.function.name === 'data_insert')!;
+    expect(insert.function.description).toContain(`about ${rows} rows per call`);
+    expect(insert.function.description).toContain('at most 1000 per call');
+    const system = (index: number) =>
+        bodies[index].messages
+            .filter((message) => message.role === 'system')
+            .map((message) => JSON.stringify(message.content))
+            .join('\n');
+    expect(system(0)).not.toContain('Take smaller steps');
+    expect(system(1)).toContain(JSON.stringify(smallerStepsNote(rows)).slice(1, -1));
+    // The retry is the same round: the next rounds go without the nudge.
+    expect(system(2)).not.toContain('Take smaller steps');
+    expect(events.filter((event) => event.type === EventType.RUN_STARTED)).toHaveLength(1);
+    expect(events.some((event) => event.type === EventType.RUN_ERROR)).toBe(false);
+    expect(results(events).data_insert).toMatchObject({ status: 'done' });
+    expect(errors.mock.calls.flat().join('\n')).toContain('asked the model to take smaller steps');
 });
