@@ -230,7 +230,7 @@ What is in force is the variable's value intersected with what admins saved, on 
 ### Secrets
 
 These stay in the environment or in a secret file (`<NAME>_FILE`):
-`OPENAI_API_KEY`, `VOICE_API_KEY`, `VOICE_TRANSCRIBE_API_KEY`, `VOICE_SPEECH_API_KEY`, `PARALLEL_API_KEY`, `TELEGRAM_BOT_TOKEN`, `SESSION_SECRET`, `DATA_ENCRYPTION_KEY`, `DATA_ENCRYPTION_KEY_PREVIOUS`, `OWNER_TOKEN`, `SMTP_PASSWORD`, `CLIENT_SECRET`, `COMPUTER_TOKEN`, `COMPUTER_SUPERVISOR_TOKEN`, `GITHUB_APP_PRIVATE_KEY` (only to use an App made outside Settings; Connect GitHub stores its own key sealed; `DISPATCH_GITHUB_APP_PRIVATE_KEY` before CB-325, read for one release), `APPS_RUNTIME_TOKEN`, `CB_DATA_TOKEN`, `PLUGIN_SERVICE_TOKEN` (deprecated by Socio Secrets phase 2, read for one release: see [Secrets for workspace apps and plugins](#secrets-for-workspace-apps-and-plugins)), `PLUGIN_REGISTRY_AUTH` (the registry login plugin images pull with, JSON; an admin's workspace secret of the same name wins: docs/PLUGINS.md), `CLOUDFLARE_DNS_TOKEN`, `NPM_CREDENTIALS`, `S3_CREDENTIALS`, `PORTAINER_API_TOKEN`, the backup credentials (`BACKUP_S3_CREDENTIALS`), the release feed's read token (`UPDATES_FEED_TOKEN`; an operator's, entered on the Platform page, is stored sealed instead), the updater's shared token (`UPDATER_TOKEN`), the cloud connection's enrollment token (`SOCIO_CLOUD_ENROLLMENT_TOKEN`), the coding gateway's and coding-git's shared secrets (`CODING_EGRESS_SECRET`, `CODING_GIT_SECRET`; CB-239), and the trace collector's headers (`OTEL_EXPORTER_OTLP_HEADERS`, which may carry its key; `OTEL_EXPORTER_OTLP_TRACES_HEADERS` takes its place when set, but has no `_FILE` form).
+`OPENAI_API_KEY`, `VOICE_API_KEY`, `VOICE_TRANSCRIBE_API_KEY`, `VOICE_SPEECH_API_KEY`, `PARALLEL_API_KEY`, `TELEGRAM_BOT_TOKEN`, `SESSION_SECRET`, `DATA_ENCRYPTION_KEY`, `DATA_ENCRYPTION_KEY_PREVIOUS`, `OWNER_TOKEN`, `SMTP_PASSWORD`, `CLIENT_SECRET`, `COMPUTER_TOKEN`, `COMPUTER_SUPERVISOR_TOKEN`, `GITHUB_APP_PRIVATE_KEY` (only to use an App made outside Settings; Connect GitHub stores its own key sealed; `DISPATCH_GITHUB_APP_PRIVATE_KEY` before CB-325, read for one release), `APPS_RUNTIME_TOKEN`, `CB_DATA_TOKEN`, `PLUGIN_SERVICE_TOKEN` (deprecated by Socio Secrets phase 2, read for one release: see [Secrets for workspace apps and plugins](#secrets-for-workspace-apps-and-plugins)), `PLUGIN_REGISTRY_AUTH` (the registry login plugin images pull with, JSON; an admin's workspace secret of the same name wins: docs/PLUGINS.md), `CLOUDFLARE_DNS_TOKEN`, `NPM_CREDENTIALS`, `S3_CREDENTIALS`, `PORTAINER_API_TOKEN`, the backup credentials (`BACKUP_S3_CREDENTIALS`), the release feed's read token (`UPDATES_FEED_TOKEN`; an operator's, entered on the Platform page, is stored sealed instead), the updater's shared token (`UPDATER_TOKEN`), the cloud connection's enrollment token (`SOCIO_CLOUD_ENROLLMENT_TOKEN`), the coding gateway's and coding-git's shared secrets (`CODING_EGRESS_SECRET`, `CODING_GIT_SECRET`; CB-239), the token Prometheus reads `/metrics` with (`METRICS_TOKEN`, [Metrics](#metrics-for-prometheus)), and the trace collector's headers (`OTEL_EXPORTER_OTLP_HEADERS`, which may carry its key; `OTEL_EXPORTER_OTLP_TRACES_HEADERS` takes its place when set, but has no `_FILE` form).
 
 ### Boot-time
 
@@ -821,6 +821,36 @@ pnpm preview prune                 # remove previews older than the TTL, and tho
 **Network.** Builds need the package registry, and a preview may need its model provider, so both containers can open connections wherever the machine can, the local network included; Docker doesn't limit that by itself. On a shared machine, block the previews' outbound traffic to private addresses in the firewall (Docker's `DOCKER-USER` chain) if the local network has services that trust it.
 
 **What a preview doesn't have.** Computers, mini app runtimes and the coding host need the Docker socket, which a preview never gets; email, sign-in providers, Socio Cloud and off-site backups aren't set up. A preview is for looking at a change, and for browser tests against its URL; `pnpm run check` and `pnpm test` stay the pass/fail checks.
+
+## Metrics for Prometheus
+
+`GET /metrics` (socio-157) shows Prometheus, in its text format, the health of service plugins' jobs ([PLUGINS.md, Job health](PLUGINS.md#job-health)) and the Socio version. It is off unless `METRICS_TOKEN` is set: then it answers 404, as any unknown path does. Set it to 24 or more random characters (`openssl rand -hex 32`), in a swarm as a secret through `METRICS_TOKEN_FILE`; a shorter value leaves it off, with a warning at start. With it set, only `Authorization: Bearer <METRICS_TOKEN>` reads it (compared in constant time), anything else gets 401 and nothing else, and the header is never logged.
+
+Scrape the app's own port over a network the app shares with Prometheus, not the public origin, where Cloudflare Access or the proxy would stand in the way:
+
+```yaml
+- job_name: socio
+  metrics_path: /metrics
+  authorization:
+      type: Bearer
+      credentials_file: /run/secrets/socio_metrics_token
+  static_configs:
+      - targets: ['company-brain_app:4310']
+        labels: { site: example-site }
+```
+
+Socio names no site itself: the scrape's `site` label does. Its labels are `plugin` (the plugin's id) and `plugin_job` (the job's id; Prometheus keeps `job` for the scrape), never a reason, an error code or a path. A plugin reports on at most 16 jobs.
+
+| Metric                                                                | Value                                                                                     |
+| --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `socio_plugin_job_failing{plugin,plugin_job}`                         | 1 while the job is failing (3 failed reports in a row, or failing for an hour), else 0    |
+| `socio_plugin_job_stale{plugin,plugin_job}`                           | 1 while it has sent no report for twice its interval (at least 10 minutes), else 0        |
+| `socio_plugin_job_failure_streak{plugin,plugin_job}`                  | Failed reports in a row; 0 after a success                                                |
+| `socio_plugin_job_last_success_timestamp_seconds{plugin,plugin_job}`  | When it last reported success, in Unix seconds; 0 if never                                |
+| `socio_plugin_job_failing_since_timestamp_seconds{plugin,plugin_job}` | When its current run of failures began, in Unix seconds, while it is failing; 0 otherwise |
+| `socio_build_info{version}`                                           | 1, with the running version                                                               |
+
+A job a plugin retires, or that sent nothing for 14 days after going stale, and the jobs of an uninstalled plugin, leave the output, so an alert on them resolves. A plugin's page is `<APP_ORIGIN>/settings/plugins/<plugin id>`.
 
 ## Production checklist
 

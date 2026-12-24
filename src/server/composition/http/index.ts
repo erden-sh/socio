@@ -39,6 +39,7 @@ import { inferenceRoutes } from './inference.js';
 import { liveRoutes } from './live.js';
 import { mcpRoutes } from './mcp.js';
 import { memoryRoutes } from './memory.js';
+import { metricsRoutes } from './metrics.js';
 import { modulesRoutes } from './modules.js';
 import { notificationsRoutes } from './notifications.js';
 import { operatorRoutes } from './operator.js';
@@ -157,11 +158,18 @@ export function mountApp(app: Hono<AppEnv>, options: AppOptions) {
 
 /**
  * What the process entry adds after the app's own routes, before the
- * pages: the security headers and the health check.
+ * pages: the security headers, the health check and `/metrics` (socio-157,
+ * off unless `METRICS_TOKEN` is set).
  */
-export function mountProcessRoutes(app: Hono<AppEnv>, edge: AppEdge, leader: LeaderLease) {
+export function mountProcessRoutes(
+    app: Hono<AppEnv>,
+    edge: AppEdge,
+    leader: LeaderLease,
+    env: Record<string, string | undefined> = process.env,
+) {
     edgeRoutes.securityHeaders(app);
     runtimeRoutes.health(app, edge, leader);
+    metricsRoutes.metrics(app, edge, env);
 }
 
 /** The pages, rendered by React Router (web.ts). */

@@ -365,6 +365,25 @@ test('keeps the backup protocol', async () => {
 
 `checkBackup` returns every result (`name`, `ok`, `detail`) instead of throwing. `newSnapshotId()` makes a snapshot id as the host does.
 
+## Job health: `socio.jobs` (service plugins)
+
+Report each run of a scheduled job, so the workspace's admins hear when one keeps failing or stops running, and Prometheus sees it on Socio's `/metrics`:
+
+```ts
+await socio.jobs.report('notion-sync', { ok: true }, { everySeconds: 900 });
+await socio.jobs.report(
+    'notion-sync',
+    { ok: false, code: 'unauthorized', reason: 'Notion answered 401' },
+    { everySeconds: 900 },
+);
+const count = await socio.jobs.run('digest', { everySeconds: 86_400 }, () => sendDigest());
+await socio.jobs.retire('old-sync');
+```
+
+`everySeconds` is how often the job runs (60 to 604800): with no report for twice that, Socio shows it as stopped. Three failures in a row, or an hour of them, and it is failing. The `code` (`[a-z0-9_.-]{1,40}`) goes in admins' notices; the `reason` (at most 200 characters, masked by Socio) shows only on the plugin's page, so keep paths and secrets out of it anyway. A plugin reports on at most 16 jobs, 60 reports a minute.
+
+Each call resolves to `{ recorded: true }`, or `{ recorded: false, status }` (with `retryAfterSeconds` on a 429), and never throws for the network or Socio's answer: a report can't break the job it reports on. A Socio without job reports (older than socio-157) answers `unsupported: true`, and the client sends nothing more for an hour. A bad job id, code or interval throws. `src/jobs.ts` imports nothing, so it can be vendored alone. See docs/PLUGINS.md, "Job health".
+
 ## Public paths
 
 Paths in `publicPaths` are served without an envelope: a path ending in `/` is a prefix, any other is exact. Every other path answers 401 without one, health checks included, unless you list them. A path with `.` or `..` segments, or with an encoded dot, slash or backslash (`%2e`, `%2f`, `%5c`), is never public, because a router that normalizes it could land on a path that isn't.

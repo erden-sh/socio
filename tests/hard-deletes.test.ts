@@ -69,6 +69,11 @@ const TABLES: Record<string, string> = {
     plugin_release_seen: 'read markers of people who can no longer open the plugin (CB-527)',
     // socio-7: a catalog an admin removed; installed plugins and their data stay. Audited.
     plugin_catalogs: 'a catalog an admin removed, by URL and token name only; its removal is audited (socio-7)',
+    // socio-157: a plugin's own reports on its jobs (ids, times, a code and a
+    // masked reason) when it retires a job, after 14 days stale, or on
+    // uninstall; and where its admins' notice stands. No one's content.
+    plugin_jobs: 'a plugin’s own job reports, retired, stale for 14 days or after uninstall (socio-157)',
+    plugin_job_notices: 'where a plugin’s job notice stands, after uninstall (socio-157)',
     telegram_link_codes: 'one-time secrets',
     telegram_room_codes: 'one-time secrets (CB-214)',
     // CB-216: a queued message's picked mentions go with its cancel or once

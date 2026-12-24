@@ -53,6 +53,8 @@ export const SECRET_SETTINGS = [
     // the coding egress proxy; and the key the app and coding-git share.
     'CODING_EGRESS_SECRET',
     'CODING_GIT_SECRET',
+    // socio-157: the bearer token Prometheus reads /metrics with; unset, /metrics is off.
+    'METRICS_TOKEN',
 ] as const;
 
 /**

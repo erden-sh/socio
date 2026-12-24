@@ -7,6 +7,12 @@ import { errorBody, errorParamsOf } from '@socio/foundation/http/error-body';
 import { requireAdmin } from '@socio/foundation/http/guards';
 import type { PluginBindingChoices } from '@socio/shared/plugins/bindings';
 import { pluginBackupStatuses, pluginStorageWarnings } from '@socio/shared/plugins/plugin-backup';
+import {
+    PLUGIN_JOB_CODE,
+    PLUGIN_JOB_EVERY_MAX_SECONDS,
+    PLUGIN_JOB_EVERY_MIN_SECONDS,
+    PLUGIN_JOB_ID,
+} from '@socio/shared/plugins/plugin-jobs';
 import { PluginSpecError } from '@socio/shared/plugins/plugin-service';
 import {
     PLUGIN_UPDATE_ACK_MAX,
@@ -20,6 +26,7 @@ import type { AuditShape } from '../workspace/contract.js';
 
 import { PluginCatalogError, type CatalogStateView } from './catalogs.js';
 import type { InstalledPlugin } from './contract.js';
+import { maskJobReason, type PluginJobOutcome } from './jobs.js';
 import { PluginError, type PluginService } from './service.js';
 
 /**
@@ -80,6 +87,19 @@ function requestReason(value: unknown) {
     // oxlint-disable-next-line no-control-regex -- control characters are what it strips
     const reason = value.replace(/[\u0000-\u001f\u007f]/g, ' ').trim();
     return reason && reason.length <= 200 ? reason : undefined;
+}
+
+/** A job report's body (socio-157): a JSON object of at most 2 KB, else null. */
+function jobReportBody(raw: string): { ok?: unknown; code?: unknown; reason?: unknown; everySeconds?: unknown } | null {
+    if (raw.length > 2048) {
+        return null;
+    }
+    try {
+        const value: unknown = JSON.parse(raw);
+        return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+    } catch {
+        return null;
+    }
 }
 
 /** The sensitive scopes a request says the admin reviewed (`acknowledged`), strings only. */
@@ -144,6 +164,14 @@ export function pluginRoutes(plugins: PluginService, actions: PluginRoutesAction
         }
         // A plugin's own backup request (CB-458): its identity and proof, checked at the edge and below.
         if (rest[0] === 'backup' && rest[1] === 'request' && rest.length === 2) {
+            return next();
+        }
+        // Its own job reports and retirements (socio-157), the same way.
+        if (
+            rest[0] === 'jobs' &&
+            ((rest.length === 3 && rest[2] === 'report' && c.req.method === 'POST') ||
+                (rest.length === 2 && c.req.method === 'DELETE'))
+        ) {
             return next();
         }
         return requireAdmin(c, next);
@@ -621,6 +649,94 @@ export function pluginRoutes(plugins: PluginService, actions: PluginRoutesAction
             return c.json({ error: asked.error, code: asked.code }, asked.status);
         }
         return c.json({ accepted: true, coalesced: asked.coalesced }, 202);
+    });
+
+    // ---- job health (socio-157) -------------------------------------------
+    // A plugin's own report on one of its jobs (`socio.jobs.report`), by
+    // its identity token and proof only (`mountPluginJobReports`): at most
+    // 16 jobs, 60 reports a minute. The reason is masked before it is kept.
+    const ownJob = (c: Context<AppEnv>) => {
+        const id = c.req.param('id') ?? '';
+        const caller = c.get('pluginService');
+        if (caller?.pluginId !== id || !caller.identity) {
+            return {
+                refusal: c.json(
+                    { error: 'Send the plugin’s own identity token and its proof.', code: 'plugins.identity_required' },
+                    401,
+                ),
+            };
+        }
+        const job = c.req.param('job') ?? '';
+        if (!PLUGIN_JOB_ID.test(job)) {
+            return {
+                refusal: c.json(
+                    {
+                        error: 'A job id is 1 to 40 lowercase letters, digits and dashes, starting with a letter or digit.',
+                        code: 'plugins.job_invalid',
+                    },
+                    400,
+                ),
+            };
+        }
+        if (!plugins.jobs.ready()) {
+            return {
+                refusal: c.json({ error: 'Job reports aren’t set up yet.', code: 'plugins.jobs_not_ready' }, 503),
+            };
+        }
+        return { id, job };
+    };
+    app.post('/plugins/:id/jobs/:job/report', async (c) => {
+        const own = ownJob(c);
+        if ('refusal' in own) {
+            return own.refusal;
+        }
+        const body = jobReportBody(await c.req.text().catch(() => ''));
+        const every = body?.everySeconds;
+        const everyOk =
+            typeof every === 'number' &&
+            Number.isInteger(every) &&
+            every >= PLUGIN_JOB_EVERY_MIN_SECONDS &&
+            every <= PLUGIN_JOB_EVERY_MAX_SECONDS;
+        const failed = body?.ok === false;
+        const codeOk = !failed || (typeof body?.code === 'string' && PLUGIN_JOB_CODE.test(body.code));
+        const reasonOk = body?.reason === undefined || (failed && typeof body.reason === 'string');
+        if (!body || (body.ok !== true && !failed) || !everyOk || !codeOk || !reasonOk) {
+            return c.json(
+                {
+                    error: 'Send { "ok": true, "everySeconds": n } or { "ok": false, "code": "…", "reason"?: "…", "everySeconds": n }, at most 2 KB: everySeconds 60 to 604800, code 1 to 40 of a-z 0-9 _ . -.',
+                    code: 'plugins.job_report_invalid',
+                },
+                400,
+            );
+        }
+        const reason = failed ? maskJobReason(body.reason) : undefined;
+        const outcome: PluginJobOutcome = failed
+            ? { ok: false, code: body.code as string, ...(reason ? { reason } : {}) }
+            : { ok: true };
+        const result = await plugins.jobs.report(own.id, own.job, outcome, every);
+        if (!result.ok) {
+            if (result.status === 429) {
+                c.header('Retry-After', String(result.retryAfterSeconds));
+            }
+            return c.json(errorBody(result.error, result.code, result.params), result.status);
+        }
+        return c.json({ recorded: true }, 202);
+    });
+    // The plugin no longer runs this job: it is forgotten (and leaves /metrics).
+    app.delete('/plugins/:id/jobs/:job', async (c) => {
+        const own = ownJob(c);
+        if ('refusal' in own) {
+            return own.refusal;
+        }
+        return c.json({ retired: await plugins.jobs.retire(own.id, own.job) });
+    });
+    // A plugin's jobs, for its page (admins): the masked reason shows only here.
+    app.get('/plugins/:id/jobs', (c) => {
+        const row = plugins.get(c.req.param('id'));
+        if (!row) {
+            return c.json({ error: 'That plugin isn’t installed.', code: 'plugins.not_installed' }, 404);
+        }
+        return c.json({ jobs: plugins.jobs.views(row.id) });
     });
 
     // A new identity token for the plugin's service now.

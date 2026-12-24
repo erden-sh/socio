@@ -12,6 +12,7 @@ import {
     openHostEnvelope,
 } from './envelope.js';
 import { canonicalJson } from './jcs.js';
+import { jobsClient } from './jobs.js';
 import { secretsClient } from './secrets.js';
 
 /**
@@ -88,6 +89,15 @@ export {
     type SecretsClient,
     type SecretValue,
 } from './secrets.js';
+export {
+    JOB_CODE,
+    JOB_ID,
+    JOB_REASON_MAX,
+    jobsClient,
+    type JobOutcome,
+    type JobReportResult,
+    type JobsClient,
+} from './jobs.js';
 
 export type ActionTier = 'read' | 'write' | 'consequential' | 'admin';
 
@@ -915,6 +925,12 @@ export function socioApp(options: SocioAppOptions = {}) {
      */
     const secrets = secretsClient({ apiUrl, credentials, fetch: http, now, pluginId });
 
+    /**
+     * Job health (socio-157, service plugins): `report`, `run` and
+     * `retire`. See the README, "Job health".
+     */
+    const jobs = jobsClient({ apiUrl, credentials, fetch: http, now, pluginId });
+
     return {
         appId,
         secrets,
@@ -924,6 +940,8 @@ export function socioApp(options: SocioAppOptions = {}) {
          * "Backups".
          */
         backup,
+        /** Job health (service plugins): `report(job, outcome, { everySeconds })`, `run` and `retire`. */
+        jobs,
         /** The plugin's id when `appId` is `plugin:<id>`. */
         pluginId,
         isPublic,

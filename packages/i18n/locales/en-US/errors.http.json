@@ -6,5 +6,6 @@
     "cross_origin": "Cross-origin requests are not allowed.",
     "cross_site": "Cross-site requests are not allowed.",
     "server_error": "The server could not complete this request. Check server logs and database access.",
-    "computer_refused": "Not available from a socio’s computer."
+    "computer_refused": "Not available from a socio’s computer.",
+    "metrics_token_refused": "Send the metrics token."
 }
