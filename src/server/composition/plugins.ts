@@ -104,7 +104,7 @@ export function pluginsHost(
     store: Pick<CoreStore, 'slices' | 'profiles'>,
     workspace: Pick<AppWorkspace, 'counters'>,
     config: Pick<PlatformConfig, 'appsRuntime' | 'operations' | 'plugins'>,
-    secrets?: Pick<WorkspaceSecretsShape, 'platformRead'>,
+    secrets?: Pick<WorkspaceSecretsShape, 'platformRead' | 'platformHas' | 'platformCreate' | 'platformRemove'>,
 ): PluginsHostShape {
     return {
         appsRuntime: config.appsRuntime ? new AppsRuntimeClient(config.appsRuntime) : undefined,
@@ -113,7 +113,18 @@ export function pluginsHost(
         sync: () => workspace.counters.sync(),
         registryCredential: pluginRegistryCredential(config.plugins?.registryAuth, secrets),
         // socio-7: an admin catalog's token, a Socio Secret by name, read at each fetch.
-        ...(secrets ? { catalogSecret: (name: string) => secrets.platformRead(name, CATALOG_SECRET_READER) } : {}),
+        ...(secrets
+            ? {
+                  catalogSecret: (name: string) => secrets.platformRead(name, CATALOG_SECRET_READER),
+                  // Its token saved with the catalog, as the admin's own secret.
+                  catalogSecretWriter: {
+                      has: (name: string) => secrets.platformHas(name),
+                      create: (actor: string, input: { name: string; description: string; value: string }) =>
+                          secrets.platformCreate(actor, input),
+                      remove: (actor: string, id: string) => secrets.platformRemove(actor, id),
+                  },
+              }
+            : {}),
     };
 }
 

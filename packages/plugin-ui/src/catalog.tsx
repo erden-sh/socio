@@ -35,6 +35,8 @@ export function AppCard({
     icon,
     onOpen,
     labels = APP_CARD_LABELS,
+    source,
+    sourceLabel,
 }: {
     name: string;
     author: string;
@@ -44,6 +46,10 @@ export function AppCard({
     icon: ReactNode;
     onOpen: () => void;
     labels?: AppCardLabels;
+    /** Where the entry comes from (a catalog's name), as a small quiet label; none: not shown. */
+    source?: string;
+    /** `source`'s tooltip, such as "Listed in catalog.example.com". */
+    sourceLabel?: string;
 }) {
     return (
         <article
@@ -57,6 +63,15 @@ export function AppCard({
                     <p className="text-xs text-muted-foreground">
                         {author} · {version}
                     </p>
+                    {source && (
+                        <p
+                            className="mt-0.5 truncate text-[11px] text-muted-foreground/80"
+                            data-slot="plugin-catalog-source"
+                            title={sourceLabel}
+                        >
+                            {source}
+                        </p>
+                    )}
                 </div>
             </div>
             <p className="line-clamp-3 flex-1 text-sm text-muted-foreground">{description}</p>

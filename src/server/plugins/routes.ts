@@ -413,19 +413,37 @@ export function pluginRoutes(
     // ---- catalogs (socio-7): pinned PLUGIN_CATALOGS, then admins' ------
     // Registered before the per-plugin routes. Every change is audited by
     // the catalog's host and path, never its query string or a token.
-    const catalogsBody = () => ({ catalogs: plugins.catalogs.list().map(catalogView) });
+    // `adding` says whether admins may add catalogs here, so the page shows
+    // the closed state instead of a form that can only be refused.
+    const catalogsBody = () => ({
+        catalogs: plugins.catalogs.list().map(catalogView),
+        adding: plugins.catalogs.adding(),
+    });
     app.get('/plugins/catalogs', (c) => c.json(catalogsBody()));
     app.post('/plugins/catalogs', async (c) => {
-        const body = (await c.req.json().catch(() => null)) as { url?: unknown; secretName?: unknown } | null;
+        const body = (await c.req.json().catch(() => null)) as {
+            url?: unknown;
+            secretName?: unknown;
+            token?: unknown;
+            secretDescription?: unknown;
+        } | null;
         const by = c.get('user').id;
         const result = await run(async () => {
-            const added = await plugins.catalogs.add({ url: body?.url, secretName: body?.secretName }, by);
+            const added = await plugins.catalogs.add(
+                {
+                    url: body?.url,
+                    secretName: body?.secretName,
+                    token: body?.token,
+                    secretDescription: body?.secretDescription,
+                },
+                by,
+            );
             audit?.audit({
                 actor: by,
                 action: 'create',
                 targetKind: 'plugin_catalog',
                 targetId: added.id,
-                detail: `catalog ${auditAddress(body?.url)}; ${added.secretName ? `token from the Socio Secret ${added.secretName}` : 'no token'}; at position ${added.position}`,
+                detail: `catalog ${auditAddress(body?.url)}; ${added.secretName ? `token from the Socio Secret ${added.secretName}${body?.token ? ', saved with it' : ''}` : 'no token'}; at position ${added.position}`,
             });
             return { catalog: catalogView(added), ...catalogsBody() };
         });
@@ -446,7 +464,7 @@ export function pluginRoutes(
                     .map((item) => `${item.id} (${item.label})`)
                     .join(', ')}`,
             });
-            return { catalogs: list.map(catalogView) };
+            return { catalogs: list.map(catalogView), adding: plugins.catalogs.adding() };
         });
         return c.json(result.body, result.status as 200);
     });

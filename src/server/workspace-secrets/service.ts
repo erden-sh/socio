@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import { z } from 'zod';
+import { z, ZodError } from 'zod';
 
 import { nextTurn } from '@socio/data/events';
 import { deletedWith, SYSTEM } from '@socio/data/soft-delete';
@@ -759,6 +759,31 @@ export class WorkspaceSecrets implements WorkspaceSecretsAdminShape {
                 expiresAt: stored.state === 'previous' ? Math.min(cacheUntil, stored.retireAt!) : cacheUntil,
             },
         };
+    }
+    /** Whether a workspace secret of this name exists (`WorkspaceSecretsShape.platformHas`). */
+    platformHas(name: string) {
+        return !!this.repository.byName(name, 'workspace');
+    }
+    /** A workspace secret saved for an admin by another feature: `create`, as theirs. */
+    async platformCreate(actor: string, input: { name: string; description: string; value: string }) {
+        try {
+            const created = await this.create(actor, { ...input, scope: 'workspace' });
+            return { id: created.id };
+        } catch (error) {
+            // Refused by its schema: under the code the routes give it, so every refusal is coded.
+            if (error instanceof ZodError) {
+                throw new SecretError(
+                    error.issues[0]?.message ?? 'Invalid request.',
+                    400,
+                    'workspace-secrets.invalid_request',
+                );
+            }
+            throw error;
+        }
+    }
+    /** Removes what `platformCreate` made, when what it was for failed. */
+    platformRemove(actor: string, id: string) {
+        return this.remove(actor, id);
     }
     /**
      * A workspace secret Socio itself uses, not a workload (the plugin
