@@ -30,7 +30,10 @@ export type FactoryStack = {
     Chat: { task: string };
     LiveSession: { id: string };
     NewSession: undefined;
-    SessionInfo: { task: string };
+    /** Board S3: a task's info, or an interactive session's. */
+    SessionInfo: { task: string } | { session: string };
+    /** Board S5: a run of an interactive session's tool calls, by its first call's item id. */
+    ToolDetails: { session: string; group: string };
 };
 
 const EDGES = ['right', 'bottom', 'left'] as const;

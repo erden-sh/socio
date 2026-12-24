@@ -2,7 +2,7 @@ import { createElement as h, type ReactNode } from 'react';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { sessionInfo } from '../../src/factory/session-info-view';
+import { liveSessionInfo, sessionInfo } from '../../src/factory/session-info-view';
 import type { AccountsList } from '../../src/net/factory/accounts';
 import type { WaitingList } from '../../src/net/factory/waiting';
 import type { WorkTask } from '../../src/net/factory/work';
@@ -126,6 +126,43 @@ describe('sessionInfo', () => {
 // The sheet itself, with Socio's components stood in for by plain elements.
 
 const cancel = { result: Promise.resolve() as Promise<void>, calls: 0 };
+describe("an interactive session's info", () => {
+    const session = {
+        id: 's-1',
+        name: 'factory-app',
+        label: 'Ada · Web',
+        account: 'Claude main',
+        state: 'needs-you' as const,
+        since: NOW - 6 * 60_000,
+        text: 'Merge now?',
+        more: false,
+        reply: true,
+    };
+
+    it('says its state, account, profile and whether the phone can reply, with no Stop', () => {
+        const info = liveSessionInfo(session, ACCOUNTS, NOW);
+        expect(info.title).toBe('factory-app');
+        expect(info.subtitle).toBe('Waiting on you · 6 min ago');
+        expect(info.rows).toEqual([
+            { label: 'State', value: 'Waiting on you' },
+            { label: 'Account', value: 'Claude main' },
+            { label: 'Profile', value: 'Ada · Web' },
+            { label: 'Replies from this phone', value: 'Yes' },
+        ]);
+        expect(info.usageTitle).toBe('Usage of Claude main');
+        expect(info.usage).toHaveLength(2);
+        expect(info.canStop).toBe(false);
+    });
+
+    it('has no usage for an account the list lacks, and says when the account is not known', () => {
+        const info = liveSessionInfo({ ...session, account: null, since: null, reply: false }, ACCOUNTS, NOW);
+        expect(info.subtitle).toBe('Waiting on you');
+        expect(info.rows[1]).toEqual({ label: 'Account', value: 'Not known' });
+        expect(info.rows[3]).toEqual({ label: 'Replies from this phone', value: 'No' });
+        expect(info.usageTitle).toBe(null);
+    });
+});
+
 vi.mock('../../src/net/factory/work', () => ({
     cancelTask: () => {
         cancel.calls += 1;

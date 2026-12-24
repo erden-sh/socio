@@ -1,6 +1,6 @@
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { Fragment, useState } from 'react';
+import { Fragment, type ReactNode, useState } from 'react';
 import { View } from 'react-native';
 
 import type { BrokerConnection } from '../net/factory/waiting';
@@ -12,9 +12,18 @@ import type { FactoryStack } from './chat-screen';
 import { useConnection } from './connection';
 import { submitThenClose } from './inbox-view';
 import { FactoryButton } from './phone-ui';
-import { SESSION_GONE, sessionInfo, STOP_SESSION, STOP_SESSION_QUESTION } from './session-info-view';
+import {
+    LIVE_SESSION_GONE,
+    liveSessionInfo,
+    SESSION_GONE,
+    type SessionInfo,
+    sessionInfo,
+    STOP_SESSION,
+    STOP_SESSION_QUESTION,
+} from './session-info-view';
 import { SheetBody, SheetHead } from './sheet-parts';
 import { useAccounts } from './use-accounts';
+import { useSessions } from './use-sessions';
 import { useWaiting } from './use-waiting';
 import { useWork } from './use-work';
 import { SIGN_IN_NEEDED } from './waiting-view';
@@ -34,7 +43,11 @@ export function SessionInfoSheet({ route }: Props) {
             </SheetBody>
         );
     }
-    return <ConnectedInfo connection={connection} task={route.params.task} />;
+    return 'session' in route.params ? (
+        <ConnectedLiveInfo connection={connection} session={route.params.session} />
+    ) : (
+        <ConnectedInfo connection={connection} task={route.params.task} />
+    );
 }
 
 function ConnectedInfo({ connection, task }: { readonly connection: BrokerConnection; readonly task: string }) {
@@ -74,6 +87,58 @@ function ConnectedInfo({ connection, task }: { readonly connection: BrokerConnec
         setProblem(failure);
     };
     return (
+        <InfoBody info={info}>
+            {problem === null ? null : <Banner tone="error">{problem}</Banner>}
+            {info.canStop ? (
+                <FactoryButton
+                    label="Stop"
+                    variant="destructive"
+                    disabled={busy}
+                    onPress={() =>
+                        ask.open({
+                            title: STOP_SESSION_QUESTION,
+                            actions: [STOP_SESSION],
+                            onAction: () => void stop(),
+                        })
+                    }
+                />
+            ) : null}
+            {ask.element}
+        </InfoBody>
+    );
+}
+
+/** An interactive session's info: read from the sessions list, so one that ended says so. */
+function ConnectedLiveInfo({
+    connection,
+    session,
+}: {
+    readonly connection: BrokerConnection;
+    readonly session: string;
+}) {
+    const sessions = useSessions(connection);
+    const accounts = useAccounts(connection);
+    const list = sessions.state.kind === 'loading' ? null : sessions.state.list;
+    const listed = list?.sessions.find((candidate) => candidate.id === session);
+    if (list === null || listed === undefined) {
+        return (
+            <SheetBody testID="session-info">
+                {sessions.state.kind === 'failed' ? <Banner tone="error">{sessions.state.message}</Banner> : null}
+                {list === null ? null : (
+                    <Text tone="muted" className="text-center">
+                        {LIVE_SESSION_GONE}
+                    </Text>
+                )}
+            </SheetBody>
+        );
+    }
+    const accountList = accounts.state.kind === 'loading' ? null : accounts.state.list;
+    return <InfoBody info={liveSessionInfo(listed, accountList, Date.now())} />;
+}
+
+/** The rows and the account's windows, as a task's and a session's info both show them. */
+function InfoBody({ info, children }: { readonly info: SessionInfo; readonly children?: ReactNode }) {
+    return (
         <SheetBody testID="session-info">
             <SheetHead title={info.title} subtitle={info.subtitle} />
             <GroupedCard testID="session-info-rows">
@@ -103,22 +168,7 @@ function ConnectedInfo({ connection, task }: { readonly connection: BrokerConnec
                     ))}
                 </View>
             )}
-            {problem === null ? null : <Banner tone="error">{problem}</Banner>}
-            {info.canStop ? (
-                <FactoryButton
-                    label="Stop"
-                    variant="destructive"
-                    disabled={busy}
-                    onPress={() =>
-                        ask.open({
-                            title: STOP_SESSION_QUESTION,
-                            actions: [STOP_SESSION],
-                            onAction: () => void stop(),
-                        })
-                    }
-                />
-            ) : null}
-            {ask.element}
+            {children}
         </SheetBody>
     );
 }

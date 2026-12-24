@@ -98,6 +98,7 @@ vi.mock('../../src/factory/sheet-parts', () => ({
 }));
 
 const { LiveSessionScreen } = await import('../../src/factory/live-session-screen');
+const { ToolDetailsSheet } = await import('../../src/factory/tool-details-sheet');
 
 async function render(element: ReturnType<typeof h>): Promise<ReactTestRenderer> {
     let tree!: ReactTestRenderer;
@@ -145,6 +146,16 @@ describe("an interactive session's screen", () => {
         expect(tree.root.findAll((node) => (node.type as unknown) === 'working')).toHaveLength(0);
     });
 
+    it('opens a tool row as its details, by the session and the row', async () => {
+        const tree = await render(h(LiveSessionScreen, { route: { params: { id: 's-1' } } } as never));
+        const edit = toolRows(tree)[2]!;
+        act(() => (edit.props.onPress as () => void)());
+        expect(navigate).toHaveBeenCalledWith('ToolDetails', {
+            session: 's-1',
+            group: (edit.props.testID as string).replace('transcript-tools:', ''),
+        });
+    });
+
     it('says a session that ended has ended, and keeps no reply box', async () => {
         sessionState.value = { kind: 'ready', list: { ...sessions, sessions: [] } };
         const tree = await render(h(LiveSessionScreen, { route: { params: { id: 's-1' } } } as never));
@@ -155,7 +166,7 @@ describe("an interactive session's screen", () => {
 });
 
 describe("the session's bar and working line", () => {
-    it('shows its name with its state and account', async () => {
+    it('shows its name with its state and account, and the title opens its info', async () => {
         sessionState.value = { kind: 'ready', list: sessions };
         await render(h(LiveSessionScreen, { route: { params: { id: 's-1' } } } as never));
         expect(bar.last?.title).toBe('factory-app');
@@ -163,7 +174,8 @@ describe("the session's bar and working line", () => {
         const title = await render(h(() => bar.last?.titleView?.element() ?? null));
         const tap = title.root.find((node) => (node.type as unknown) === 'title');
         expect(tap.props.label).toBe('factory-app, Waiting on you · Claude main');
-        expect(tap.props.onPress).toBe(null);
+        act(() => (tap.props.onPress as () => void)());
+        expect(navigate).toHaveBeenCalledWith('SessionInfo', { session: 's-1' });
     });
 
     it('says how long it has worked while the broker says it works', async () => {
@@ -173,5 +185,49 @@ describe("the session's bar and working line", () => {
         expect(line.props.text).toMatch(/^Working · \d+ (s|min|h)$/);
         // A working session takes no reply from the phone in the fixtures.
         expect(tree.root.findAll((node) => (node.type as unknown) === 'composer')).toHaveLength(0);
+    });
+});
+
+describe('a run of tool calls, in its sheet', () => {
+    it("shows each edit's diff with its counts, and a failed command's output in the failure's look", async () => {
+        const screen = await render(h(LiveSessionScreen, { route: { params: { id: 's-1' } } } as never));
+        const key = (row: number) => (toolRows(screen)[row]!.props.testID as string).replace('transcript-tools:', '');
+        const edits = await render(
+            h(ToolDetailsSheet, { route: { params: { session: 's-1', group: key(2) } } } as never),
+        );
+        expect(words(edits)).toContain('Edited 2 files');
+        expect(words(edits)).toMatch(/\+7 −1 · .+ ago/);
+        // Paths read from the folder the sheet's files share; the broker sends no session folder.
+        expect(words(edits)).toContain('app.config.ts');
+        expect(words(edits)).toContain('assets/README.md');
+        expect(words(edits)).not.toContain('/home/ada/code/web');
+        const button = (tree: ReactTestRenderer, testID: string) =>
+            tree.root.find((node) => (node.type as unknown) === 'button' && node.props.testID === testID);
+        act(() => (button(edits, 'tool-details-close').props.onPress as () => void)());
+        expect(goBack).toHaveBeenCalled();
+        act(() => (button(edits, 'tool-details-share').props.onPress as () => void)());
+        expect(share).toHaveBeenCalledWith({
+            message: expect.stringContaining(
+                'app.config.ts\n    slug: "example",\n-   icon: "./assets/placeholder.png",',
+            ),
+        });
+        expect(words(edits)).toContain('+   icon: "./assets/icon.png",');
+        expect(words(edits)).toContain('-   icon: "./assets/placeholder.png",');
+
+        const gate = await render(
+            h(ToolDetailsSheet, { route: { params: { session: 's-1', group: key(3) } } } as never),
+        );
+        expect(words(gate)).toContain('Failed');
+        expect(words(gate)).toContain('$ pnpm gate');
+        expect(words(gate)).toContain('1 failed, 412 passed');
+        const labels = gate.root.findAll((node) => (node.type as unknown) === 'button').map((node) => node.props.label);
+        expect(labels).toContain('Copy');
+    });
+
+    it('says when the run is no longer there', async () => {
+        const sheet = await render(
+            h(ToolDetailsSheet, { route: { params: { session: 's-1', group: 'gone' } } } as never),
+        );
+        expect(words(sheet)).toContain('no longer');
     });
 });
