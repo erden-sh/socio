@@ -91,5 +91,51 @@
         "person_remove": "{{actor}} cleared their own choice for {{flag}} (no longer used)",
         "server": "This server’s configuration changed {{flag}}",
         "server_remove": "This server’s configuration cleared {{flag}}"
+    },
+    "flags": {
+        "web-reads": {
+            "title": "Socios read web pages",
+            "description": "Socios may read a public URL or JSON API directly (http_get, http_json), under the research permission."
+        },
+        "socio-actor-access": {
+            "title": "Socios use apps for you",
+            "description": "Socios may ask to use mini apps and plugins for the person they act for, with that person’s approval, and only through the platform’s own delegated sessions."
+        },
+        "coding-sessions": {
+            "title": "Coding sessions",
+            "description": "Socios may run a coding agent on a listed repository for the person they act for, in a sandbox of its own, with models and Git reached only through Socio."
+        },
+        "repo-extraction": {
+            "title": "Repository extraction for apps",
+            "description": "Socios may ask to give a workspace app a read-only copy of part of a listed repository, once per approval."
+        },
+        "learning-analyze-now": {
+            "title": "Learning: Analyze now",
+            "description": "Admins may start a Learning analysis by hand with Analyze now. Not working yet: it stays off until it is fixed."
+        },
+        "tool-call-recovery": {
+            "title": "Tool call recovery",
+            "description": "Socios recover more of the tool calls a small model gets slightly wrong: inputs sent as text, tool calls written out as text, and clearer errors for the model to fix the rest."
+        },
+        "datasets-in-spaces": {
+            "title": "Datasets in Spaces",
+            "description": "Datasets show in their Space beside its pages, and your own datasets in no Space show under Private at the top of your Spaces."
+        },
+        "dataset-views": {
+            "title": "Dataset views",
+            "description": "Saved table views of a dataset’s rows, shared with everyone who reads it or kept for yourself, with filters, sorts and grouping."
+        },
+        "data-source-timings": {
+            "title": "Data source timings",
+            "description": "Operations → Health shows how long dataset queries take, how often they fail and which sources are slowest, per engine."
+        },
+        "dashboards": {
+            "title": "Dashboards",
+            "description": "Dashboards of tiles, charts, tables and checks over your datasets, kept for yourself or shared in a Space."
+        },
+        "agent-docs-compact": {
+            "title": "Short data reference for socios",
+            "description": "Socios and connected agents reading data and making dashboards read a short reference that fits a small model at once, whatever the model’s window, and help articles reach them without the padding of their tables."
+        }
     }
 }

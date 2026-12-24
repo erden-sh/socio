@@ -34,6 +34,7 @@ import {
     type IssueStatus,
     type IssueTitle,
 } from '@socio/shared/issues/issue-types';
+import { MENTION_LABEL_MAX, PERSON_MENTIONS_MAX } from '@socio/shared/rooms/room-people-mentions';
 
 import { checkAttachment } from './attachments.js';
 import { type IssueFilter, type StoredAttachment, IssueError } from './contract.js';
@@ -75,7 +76,27 @@ export const issueInput = z
     })
     .strict();
 export const issuePatch = issueInput.partial().strict();
-export const commentInput = z.object({ body: z.string().trim().min(1).max(10_000) }).strict();
+/**
+ * A comment, and the members its author picked to @mention (CB-542): each
+ * by id with the name the picker put in the text after `@`. The server
+ * keeps only those it confirms (`CommentMentions.record`).
+ */
+export const commentInput = z
+    .object({
+        body: z.string().trim().min(1).max(10_000),
+        mentions: z
+            .array(
+                z
+                    .object({
+                        userId: z.string().min(1).max(200),
+                        label: z.string().trim().min(1).max(MENTION_LABEL_MAX),
+                    })
+                    .strict(),
+            )
+            .max(PERSON_MENTIONS_MAX)
+            .optional(),
+    })
+    .strict();
 export type IssueInput = z.infer<typeof issueInput>;
 export type IssuePatch = z.infer<typeof issuePatch>;
 

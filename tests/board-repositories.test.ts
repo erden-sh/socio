@@ -77,7 +77,7 @@ it('mirrors the migrated Board tables exactly, and only those', () => {
         )
         .all()
         .map((row) => String(row.name));
-    expect(created).toHaveLength(21);
+    expect(created).toHaveLength(23);
     expect(boardTables.map((table) => getTableName(table)).sort()).toEqual(created);
     // Every module's migrations together leave the Board's tables as mirrored.
     const workspace = new WorkspaceStore(testDatabase());

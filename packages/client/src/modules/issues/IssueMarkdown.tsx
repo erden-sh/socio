@@ -1,8 +1,12 @@
+import { AtSign } from 'lucide-react';
+import { createContext, useContext, useMemo, type ReactNode } from 'react';
 import ReactMarkdown, { type Components, type Options } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
 import { remarkIssueKeys } from '../../lib/remark-issue-keys';
+import { remarkMentions, type MarkedMention } from '../../lib/remark-mentions';
 import { AppLink } from '../../shell/AppLink';
+import { MENTION_TEXT } from '../rooms/PeopleMentions';
 
 import { IssueRefChip } from './IssueRefChip';
 
@@ -59,6 +63,11 @@ const components: Components = {
     td: ({ children }) => <td className="border px-2 py-1">{children}</td>,
     img: ({ alt }) => <span className="text-muted-foreground">{alt}</span>,
     a: ({ href, children, node }) => {
+        // "@Name" for a member the comment mentions (CB-542): a chip.
+        const mention = node?.properties.dataMention;
+        if (typeof mention === 'string') {
+            return <MentionChip userId={mention}>{children}</MentionChip>;
+        }
         // "#12" or "CB-12" in an issue's text (CB-274): a chip, or the words.
         const ref = node?.properties.dataIssueRef;
         if (typeof ref === 'string' || typeof ref === 'number') {
@@ -71,6 +80,39 @@ const components: Components = {
         );
     },
 };
+
+/**
+ * A mentioned member (CB-542) in a comment: an inline chip with their name
+ * as the board knows it now (a rename since shows the new one), not a link:
+ * members have no page of their own to open.
+ */
+function MentionChip({ userId, children }: { userId: string; children?: ReactNode }) {
+    const names = useMentionNames();
+    const name = names?.[userId];
+    return (
+        <span
+            data-slot="issue-mention"
+            data-user={userId}
+            className={cn(
+                'mx-px inline-flex items-baseline gap-0.5 rounded-md bg-primary/10 px-1 font-medium [box-decoration-break:clone]',
+                MENTION_TEXT,
+            )}
+        >
+            <AtSign className="size-3 shrink-0 self-center" aria-hidden />
+            {name ? <span>{name}</span> : <span>{stripAt(children)}</span>}
+        </span>
+    );
+}
+
+const stripAt = (children: ReactNode) =>
+    typeof children === 'string'
+        ? children.replace(/^@/, '')
+        : Array.isArray(children) && typeof children[0] === 'string'
+          ? [children[0].replace(/^@/, ''), ...children.slice(1)]
+          : children;
+
+const MentionNames = createContext<Record<string, string> | undefined>(undefined);
+const useMentionNames = () => useContext(MentionNames);
 
 type Plugins = NonNullable<Options['remarkPlugins']>;
 const PLAIN: Plugins = [remarkGfm];
@@ -89,20 +131,35 @@ export function IssueMarkdown({
     className,
     upstreamIssueKeys,
     issueChips,
+    mentions,
+    names,
+    others,
 }: {
     text: string;
     className?: string;
     upstreamIssueKeys?: boolean;
     issueChips?: boolean;
+    /** The members a comment mentions, as the server checked them (CB-542): each `@Name` of theirs is a chip. */
+    mentions?: readonly MarkedMention[];
+    /** Members' names now, by id, for the chips. */
+    names?: Record<string, string>;
+    /** Other members' names, which compete for an `@` (`@Bob Reyes` is never Bob's). */
+    others?: readonly string[];
 }) {
+    const base = issueChips ? WITH_CHIPS : upstreamIssueKeys ? WITH_UPSTREAM_KEYS : PLAIN;
+    const plugins = useMemo(
+        // Mentions right after parsing: before issue keys split a name ("Ops CB-12").
+        () =>
+            mentions?.length ? ([base[0], [remarkMentions, { mentions, others }], ...base.slice(1)] as Plugins) : base,
+        [base, mentions, others],
+    );
     return (
         <div data-slot="issue-markdown" className={cn('text-sm leading-relaxed [overflow-wrap:anywhere]', className)}>
-            <ReactMarkdown
-                remarkPlugins={issueChips ? WITH_CHIPS : upstreamIssueKeys ? WITH_UPSTREAM_KEYS : PLAIN}
-                components={components}
-            >
-                {text}
-            </ReactMarkdown>
+            <MentionNames.Provider value={names}>
+                <ReactMarkdown remarkPlugins={plugins} components={components}>
+                    {text}
+                </ReactMarkdown>
+            </MentionNames.Provider>
         </div>
     );
 }

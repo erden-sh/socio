@@ -99,6 +99,8 @@ export const OWNERSHIP: Record<string, Ownership> = {
     'mcp_calls.userId': personal('calls through their MCP connections'),
     'issue_watches.userId': personal('what they follow on the board'),
     'issue_watch_outbox.userId': personal('notices to them'),
+    'issue_comment_mentions.userId': personal('mentions of them'),
+    'issue_mention_outbox.userId': personal('notices to them'),
     'issue_votes.userId': personal('their votes'),
     'dot_request_notices.userId': personal('notices to them'),
     'dot_request_requesters.userId': personal('their requests for a socio'),

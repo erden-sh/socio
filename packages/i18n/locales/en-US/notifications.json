@@ -146,6 +146,10 @@
                 "blocked": "blocked",
                 "done": "done",
                 "wont_fix": "won’t fix"
+            },
+            "mention": {
+                "title": "{{person}} mentioned you",
+                "message": "On {{issue}}: {{title}}"
             }
         },
         "computers": {

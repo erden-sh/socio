@@ -168,10 +168,14 @@ export async function issueDetailView(sources: IssueViewSources, found: Issue, u
     const dots = await filings.commentAttributions(issue.id);
     // Connected agents (CB-90): the record is the person's, the agent beside it.
     const agents = await agentActions.commentAttributions(issue.id);
+    // Whom each comment @mentions (CB-542), as the server checked them.
+    const mentioned = await board.mentions.forIssue(issue.id);
     const comments = (await issues.comments(issue.id)).map((comment) => {
         const dot = dots.get(comment.id);
         const agent = agents.get(comment.id);
-        return dot ? { ...comment, dot } : agent ? { ...comment, agent } : comment;
+        const mentions = mentioned.get(comment.id);
+        const shown = mentions ? { ...comment, mentions } : comment;
+        return dot ? { ...shown, dot } : agent ? { ...shown, agent } : shown;
     });
     const attachments = await issues.attachments(issue.id);
     // A `components` row keeps only the refs this reader may see (CB-442).
@@ -221,7 +225,11 @@ export async function issueDetailView(sources: IssueViewSources, found: Issue, u
             ...(requesters ?? []).flatMap((row) => [`dot:${row.dotId}`, row.userId]),
             issue.reporterId,
             issue.assigneeId,
-            ...comments.flatMap((comment) => [comment.authorId, comment.dot?.userId ?? null]),
+            ...comments.flatMap((comment) => [
+                comment.authorId,
+                comment.dot?.userId ?? null,
+                ...(comment.mentions ?? []).map((mention) => mention.userId),
+            ]),
             ...attachments.map((file) => file.uploaderId),
             ...events.flatMap((event) => [event.actorId, event.dot?.userId ?? null]),
             ...(proposal ? [proposal.decidedBy] : []),

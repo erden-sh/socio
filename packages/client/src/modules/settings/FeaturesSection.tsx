@@ -44,6 +44,25 @@ export const PAGE_ROLES: readonly Role[] = ROLES; // CB-390: `operator` is no lo
 /** Lists longer than this get a search box. */
 export const SEARCH_FROM = 6;
 
+/**
+ * A flag's name and description in the reader's language (socio-138):
+ * `settings.features:flags.<key>.title` and `.description`, which a
+ * locale that lacks one takes from en-US. A flag this build has no words
+ * for (a newer server's) says the server's English, as before.
+ */
+export function useFlagText() {
+    const { t, i18n } = useTranslation(['settings.features']);
+    const words = (flag: Pick<FlagAdminView, 'key'>, part: 'title' | 'description', english: string) => {
+        const key = `settings.features:flags.${flag.key}.${part}`;
+        // The key is the server's, so it is checked at run time, not by tsc.
+        return i18n.exists(key) ? (t as (key: string) => string)(key) : english;
+    };
+    return {
+        title: (flag: Pick<FlagAdminView, 'key' | 'title'>) => words(flag, 'title', flag.title),
+        description: (flag: Pick<FlagAdminView, 'key' | 'description'>) => words(flag, 'description', flag.description),
+    };
+}
+
 type Mode = 'inherit' | 'on' | 'off' | 'some';
 const modeOf = (rule: FlagRule | undefined): Mode =>
     !rule ? 'inherit' : rule.enabled ? 'on' : rule.roles.length || rule.people.length ? 'some' : 'off';
@@ -228,12 +247,14 @@ function FlagCard({
 }) {
     const { t } = useTranslation(['settings', 'settings.features']);
     const { valueLine, serverLine } = useFlagWords();
+    const text = useFlagText();
+    const title = text.title(flag);
     const failed = useFailed();
     const path = `/flags/${encodeURIComponent(flag.key)}/workspace`;
     const save = async (input: FlagRuleInput) => {
         try {
             await api(path, 'PUT', input);
-            toast.success(t('settings.features:flag.saved', { flag: flag.title }));
+            toast.success(t('settings.features:flag.saved', { flag: title }));
             await reload();
         } catch (e) {
             failed(e, t('settings.features:flag.saveFailed'));
@@ -242,7 +263,7 @@ function FlagCard({
     const clear = async () => {
         try {
             await api(path, 'DELETE');
-            toast.success(t('settings.features:flag.cleared', { flag: flag.title }));
+            toast.success(t('settings.features:flag.cleared', { flag: title }));
             await reload();
         } catch (e) {
             failed(e, t('settings.features:flag.saveFailed'));
@@ -252,7 +273,7 @@ function FlagCard({
     return (
         <li className="grid gap-2 rounded-lg border p-3" data-slot="flag" data-key={flag.key} data-stage={flag.stage}>
             <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <h4 className="font-medium break-words">{flag.title}</h4>
+                <h4 className="font-medium break-words">{title}</h4>
                 {flag.stage === 'early-access' && (
                     <>
                         <EarlyAccessBadge />
@@ -263,7 +284,7 @@ function FlagCard({
                 )}
                 {flag.stage === 'dev' && <Badge variant="secondary">{t('settings:sections.features-dev')}</Badge>}
             </div>
-            <p className="text-muted-foreground break-words">{flag.description}</p>
+            <p className="text-muted-foreground break-words">{text.description(flag)}</p>
             <p className="text-xs text-muted-foreground" data-slot="flag-values">
                 {valueLine(flag.everyone, 'everyone')} {valueLine(flag.you, 'you')}
             </p>
@@ -316,9 +337,10 @@ function FlagCard({
     );
 }
 
-const matches = (flag: FlagAdminView, query: string) => {
+/** Whether a flag's words, as the page shows them, have every word of the query. */
+const matches = (flag: FlagAdminView, query: string, said: ReturnType<typeof useFlagText>) => {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-    const text = `${flag.title} ${flag.description} ${flag.key}`.toLowerCase();
+    const text = `${said.title(flag)} ${said.description(flag)} ${flag.key}`.toLowerCase();
     return words.every((word) => text.includes(word));
 };
 
@@ -333,6 +355,7 @@ const matches = (flag: FlagAdminView, query: string) => {
 export function FeaturesSection({ page = 'features' }: { page?: FlagPage }) {
     const { t } = useTranslation(['settings', 'settings.features']);
     const auditLine = useAuditLine();
+    const flagText = useFlagText();
     const shell = useShell();
     const searchId = useId();
     const [state, setState] = useState<FlagsAdminState>();
@@ -360,7 +383,7 @@ export function FeaturesSection({ page = 'features' }: { page?: FlagPage }) {
         );
     }
     const title = t(`settings:sections.${page}`);
-    const shown = query.trim() ? listed.filter((flag) => matches(flag, query)) : listed;
+    const shown = query.trim() ? listed.filter((flag) => matches(flag, query, flagText)) : listed;
     const keys = new Set(listed.map((flag) => flag.key));
     const audit = state.audit.filter((line) => line.targetKind === 'feature_flag' && keys.has(line.targetId));
     return (

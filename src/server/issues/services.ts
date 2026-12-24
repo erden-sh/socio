@@ -10,6 +10,7 @@ import { IssueComponents } from './components.js';
 import { BOARD_EVENT_FAILURES, type BoardEvents } from './domain/events.js';
 import { DotFilings } from './filings.js';
 import { sqliteBoardRepositories } from './infra/sqlite/index.js';
+import { CommentMentions } from './mentions.js';
 import { DotRequests } from './requests.js';
 import { IssueStore } from './store.js';
 import { IssueSubscriptions } from './subscriptions.js';
@@ -50,8 +51,20 @@ export function sqliteBoard(db: DatabaseSync, deps: BoardDependencies) {
         record: (...args) => issues.record(...args),
         touch: (id, now) => repos.issues.touch(id, now),
     });
+    const mentions = new CommentMentions(
+        uow,
+        repos.mentions,
+        issues,
+        {
+            userExists: deps.userExists,
+            deactivated: deps.deactivated,
+            name: (id) => deps.user?.(id)?.name,
+        },
+        events,
+    );
     return {
         issues,
+        mentions,
         watches: new IssueSubscriptions(
             uow,
             repos.watches,

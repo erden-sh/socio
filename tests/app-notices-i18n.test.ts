@@ -32,6 +32,7 @@ import { startFailureNotice } from '../src/server/computers/start-failures.js';
 import { loadI18nCatalog } from '../src/server/i18n/catalog.js';
 import type { ServerKey, ServerT, ServerTextShape } from '../src/server/i18n/contract.js';
 import { createServerText } from '../src/server/i18n/server-text.js';
+import { mentionNotice } from '../src/server/issues/mentions.js';
 import { matchedNotice } from '../src/server/issues/subscriptions.js';
 import type { RenderedNotification } from '../src/server/notifications/contract.js';
 import { makeNotificationService } from '../src/server/notifications/layer.js';
@@ -173,6 +174,10 @@ function everyNotice(): { label: string; title: string; message: string; words: 
             const notice = matchedNotice(status, ['CB-12', 'CB-14']);
             return { label: `issues ${status}`, ...notice, words: JSON.parse(notice.words) as AppNoticeWords };
         }),
+        (() => {
+            const notice = mentionNotice(NAME, 12, NAME);
+            return { label: 'issue mention', ...notice, words: JSON.parse(notice.words) as AppNoticeWords };
+        })(),
     ];
     return list.map(({ label, title, message, words }) => ({ label, title, message, words: words! }));
 }
@@ -181,7 +186,7 @@ describe('every notice from the app', () => {
     const notices = everyNotice();
 
     it('covers each case its builders write', () => {
-        expect(notices.length).toBe(39);
+        expect(notices.length).toBe(40);
         expect(notices.every((notice) => notice.words)).toBe(true);
     });
 
@@ -476,6 +481,77 @@ describe('a notice from the app, delivered', () => {
         expect(await f.shown('alice')).toEqual([
             { title: 'Watched issues matched', body: 'All watched issues reached in progress: CB-12, CB-14.' },
         ]);
+    });
+
+    // CB-542: a comment's @mention, as the issues' outbox queues it.
+    const mention = (userId: string, id: string) => {
+        const notice = mentionNotice(NAME, 12, NAME);
+        return {
+            id,
+            userId,
+            trigger: 'issue_mention',
+            title: notice.title,
+            message: notice.message,
+            words: JSON.parse(notice.words) as AppNoticeWords,
+            path: '/issues/CB-12',
+        };
+    };
+    const MENTION_EN = { title: `${NAME} mentioned you`, body: `On CB-12: ${NAME}` };
+
+    it('sends a comment mention to two people each in their own language, en-US where es-419 lacks its keys', async () => {
+        const f = setup((preference) => createServerText({ catalog: fixtureCatalog(), preference }));
+        f.workspace.setPreferences('alice', { locale: 'en-XA' });
+        f.workspace.setPreferences('bob', { locale: 'es-419' });
+        await f.notifications.queueFromApp(mention('alice', 'mention-1'));
+        await f.notifications.queueFromApp(mention('bob', 'mention-2'));
+        await f.notifications.waitForAppDeliveries(5_000);
+        const byUser = Object.fromEntries(f.sent.map(({ userId, title, body }) => [userId, { title, body }]));
+        expect(byUser.alice!.title).toMatch(/^\[.*\]: \[.*\]$/);
+        expect(byUser.alice!.body).toMatch(PSEUDO);
+        expect(byUser.alice!.body).toContain(NAME);
+        // es-419 has no words for it: en-US's, never a key.
+        expect(byUser.bob).toEqual({ title: `Socio: ${MENTION_EN.title}`, body: MENTION_EN.body });
+        expect(JSON.stringify(f.sent)).not.toMatch(/notifications:|app\.issues/);
+    });
+
+    it('writes a comment mention as plain text on push, Telegram and in the app: a name arrives byte for byte', async () => {
+        const f = setup((preference) => serverText(preference));
+        f.only({ push: true, telegram: true }, 'alice');
+        const push = await fakePushService();
+        const browser = browserKeys();
+        await f.notifications.push.subscribe('alice', {
+            endpoint: `${push.base}/push/alice`,
+            ...browser.keys,
+            device: 'Firefox',
+        });
+        const telegram: { to: string; text: string }[] = [];
+        f.notifications.register(
+            telegramNotificationChannel({
+                telegram: {
+                    status: 'online',
+                    sendDirect: async (to: string, text: string) => {
+                        telegram.push({ to, text });
+                        return 1;
+                    },
+                    sendPhotoDirect: async () => undefined,
+                },
+                workspace: {
+                    telegram: {
+                        linkFor: async (userId: string) =>
+                            ({ telegramUserId: `tg-${userId}`, linkedAt: 1 }) as TelegramLink,
+                    },
+                },
+            }),
+        );
+        await f.notifications.queueFromApp(mention('alice', 'mention-3'));
+        await f.notifications.waitForAppDeliveries(5_000);
+        const payload = decrypt(push.bodies[0]!, browser.ecdh, browser.auth);
+        expect(payload.title).toBe(`Socio: ${MENTION_EN.title}`);
+        expect(payload.body).toBe(MENTION_EN.body);
+        expect(telegram).toEqual([
+            { to: 'tg-alice', text: `Socio: ${MENTION_EN.title}\n${MENTION_EN.body}\n\n${ORIGIN}/issues/CB-12` },
+        ]);
+        expect(await f.shown('alice')).toEqual([MENTION_EN]);
     });
 
     it('sends a queued notice an older build kept without words in its English', async () => {
