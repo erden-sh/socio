@@ -30,6 +30,7 @@ import type { AuditShape } from '../workspace/contract.js';
 import { approvalState, autoUpdateNotice, updateAuditDetail } from './approved-updates.js';
 import { PluginCatalogError, type CatalogStateView } from './catalogs.js';
 import type { InstalledPlugin } from './contract.js';
+import { identityRotationAudit } from './identity.js';
 import { maskJobReason, type PluginJobOutcome } from './jobs.js';
 import { rollbackAuditDetail, rolledBackNotice } from './rollbacks.js';
 import { PluginError, type PluginService } from './service.js';
@@ -879,9 +880,17 @@ export function pluginRoutes(
         return c.json({ jobs: plugins.jobs.views(row.id) });
     });
 
-    // A new identity token for the plugin's service now.
+    // A new identity token for the plugin's service now, in the workspace
+    // audit by its versions (socio-185: the plugins command writes the same line).
     app.post('/plugins/:id/identity', async (c) => {
-        const result = await run(() => plugins.rotateIdentity(c.req.param('id')));
+        const id = c.req.param('id');
+        const by = c.get('user').id;
+        const result = await run(async () => {
+            const from = plugins.identityIssue(id)?.version;
+            const rotated = await plugins.rotateIdentity(id);
+            audit?.audit(identityRotationAudit(by, id, from, rotated.version));
+            return rotated;
+        });
         return c.json(result.body, result.status as 200);
     });
 

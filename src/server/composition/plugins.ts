@@ -7,14 +7,20 @@
  * and profiles' time zones, the workspace's counters), fills the late-bound port
  * and adds the tag the other steps read it from.
  */
+import { dirname, join } from 'node:path';
+
 import { Context, Effect, Layer } from 'effect';
 
+import { appsSettingsFromEnv } from '@socio/foundation/apps/settings';
+import { resolveAppOrigins } from '@socio/foundation/http/app-origin';
 import { operationsSettingsView } from '@socio/foundation/operations/settings-view';
 import { parseRegistryCredential, PLUGIN_REGISTRY_SECRET } from '@socio/shared/plugins/registry-auth';
 
-import { AppsRuntimeClient } from '../apps/runtime-client.js';
+import { AppsRuntimeClient, appsRuntimeFromEnv } from '../apps/runtime-client.js';
+import { catalogHostRefusal, catalogsFromEnv, catalogSourcesFromEnv } from '../plugins/catalog.js';
 import { CATALOG_SECRET_READER } from '../plugins/catalogs.js';
 import { PluginsConfig, PluginsInApps, type PluginsConfigShape, type PluginsInAppsShape } from '../plugins/contract.js';
+import { pluginRegistryAuthFromEnv, pluginServiceTokenFromEnv } from '../plugins/identity.js';
 import { makePlugins, pluginsContext, PluginsHost, type PluginsHostShape } from '../plugins/layer.js';
 import type { PluginService } from '../plugins/service.js';
 import { PluginServiceTag } from '../plugins/tags.js';
@@ -30,6 +36,40 @@ import { bindPluginDatasets } from './plugin-datasets.js';
 import { Ports } from './ports.js';
 import { LegacyServiceAccounts } from './service-accounts.js';
 import type { AppWorkspace } from './workspace-parts.js';
+
+/**
+ * The app's origin, mini apps' settings, workspace plugins' and the apps
+ * runtime's, from the environment: what the server reads at boot
+ * (`index.ts`) and the plugins command (socio-185) reads the same way, so
+ * both build the same plugin service. Throws on an invalid apps runtime
+ * setting, as the boot does.
+ */
+export function pluginsPlatformFromEnv(
+    env: Record<string, string | undefined>,
+    database: string,
+    warn: (line: string) => void,
+): Pick<PlatformConfig, 'appOrigin' | 'apps' | 'appsRuntime'> & { plugins: NonNullable<PlatformConfig['plugins']> } {
+    const appOrigin = resolveAppOrigins(env.APP_ORIGIN, env.NODE_ENV)?.[0];
+    return {
+        appOrigin,
+        // Mini apps: `<APPS_LABEL_PREFIX><app>--<dot>.<APPS_HOST>`,
+        // apps.<APP_ORIGIN host> by default.
+        apps: appsSettingsFromEnv(env, appOrigin),
+        // Workspace plugins (docs/PLUGINS.md). Empty unless PLUGIN_CATALOGS is set.
+        // They run as services of the same apps runtime as promoted mini apps.
+        plugins: {
+            catalogs: catalogsFromEnv(env, warn),
+            // socio-7: where admins may add catalogs from, and whether this host may offer any.
+            catalogSources: catalogSourcesFromEnv(env),
+            catalogHostRefusal: catalogHostRefusal(env),
+            catalogCacheDir: join(dirname(database), 'plugin-catalogs'),
+            // Deprecated by Socio Secrets: read for one release, with a warning.
+            ...pluginServiceTokenFromEnv(env, warn),
+            ...pluginRegistryAuthFromEnv(env, warn),
+        },
+        appsRuntime: appsRuntimeFromEnv(env, env.DATA_API_URL?.trim() || undefined),
+    };
+}
 
 /**
  * What plugins read of the startup configuration: `PLUGIN_CATALOGS`,
@@ -61,9 +101,9 @@ export function pluginsConfigOf(
  * and the workspace's counters.
  */
 export function pluginsHost(
-    store: CoreStore,
-    workspace: AppWorkspace,
-    config: PlatformConfig,
+    store: Pick<CoreStore, 'slices' | 'profiles'>,
+    workspace: Pick<AppWorkspace, 'counters'>,
+    config: Pick<PlatformConfig, 'appsRuntime' | 'operations' | 'plugins'>,
     secrets?: Pick<WorkspaceSecretsShape, 'platformRead' | 'platformHas' | 'platformCreate' | 'platformRemove'>,
 ): PluginsHostShape {
     return {
