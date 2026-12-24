@@ -29,7 +29,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
-### Summary
+## v0.76.0 (2026-12-24)
 
 An admin can now let a plugin install its own updates: with **Install updates automatically** on, Socio installs a newer version of that plugin as soon as its catalog offers one, as long as the update asks for nothing new.
 
