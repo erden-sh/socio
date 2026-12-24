@@ -7,6 +7,7 @@ import { Audit } from '../workspace/contract.js';
 import { runApprovedUpdates } from './approved-updates.js';
 import { PluginsInApps } from './contract.js';
 import { pluginsSchema } from './migrations.js';
+import { runAutoRollbacks, sampleRollbackWindows } from './rollbacks.js';
 import { pluginRoutes } from './routes.js';
 import { PluginServiceTag } from './tags.js';
 
@@ -49,12 +50,15 @@ export const pluginsModule: ServerModule = {
     // Every minute: plugin networks re-attached to the infra services, which
     // a stack update (an upgrade) detaches, and the updates the site file
     // approves installed or held for a tap (socio-146). Every ten minutes
-    // the full check, which re-attaches them too.
+    // the full check, which re-attaches them too, then the automatic
+    // rollback of an update the setting installed that isn't running (socio-173).
     tick: {
         everyMs: 60_000,
         run: async ({ services }) => {
             const plugins = services.get(PluginServiceTag);
             await runApprovedUpdates(plugins, services.get(Audit), (line) => console.log(line)).catch(() => undefined);
+            // socio-173: whether updates installed on their own run, sampled each minute.
+            await sampleRollbackWindows(plugins).catch(() => undefined);
             // socio-7: URL catalogs every 15 minutes, or when another runtime changed the admin catalogs.
             if (plugins.catalogs.refreshDue()) {
                 void plugins.refreshCatalogs().catch(() => undefined);
@@ -70,6 +74,10 @@ export const pluginsModule: ServerModule = {
             await plugins.migrateIdentities();
             // CB-370: a service a race or a crash left off its installed revision.
             await plugins.reconcileAll();
+            // socio-173: an update the setting installed that still isn't running is rolled back.
+            await runAutoRollbacks(plugins, services.get(Audit), Date.now(), (line) => console.log(line)).catch(
+                () => undefined,
+            );
         },
     },
     capabilities: (_ctx, built) => {

@@ -282,6 +282,8 @@ export const REFERENCES: Reference[] = [
     history('plugin_catalogs', 'addedBy', 'users'),
     // socio-62: who turned on a plugin's Install updates automatically; the setting is the workspace's, kept.
     history('plugin_update_policies', 'setBy', 'users'),
+    // socio-173: who adopted each manifest of a plugin's history; the history is the workspace's, kept.
+    history('plugin_manifest_history', 'actor', 'users'),
     history('issue_relations', 'removedBy', 'users'),
     history('issue_triage', 'decidedBy', 'users'),
     history('issue_agent_actions', 'userId', 'users'),

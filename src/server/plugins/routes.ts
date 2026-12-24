@@ -15,7 +15,12 @@ import {
     PLUGIN_JOB_ID,
 } from '@socio/shared/plugins/plugin-jobs';
 import { PluginSpecError } from '@socio/shared/plugins/plugin-service';
-import { PLUGIN_UPDATE_ACK_MAX, type PluginUpdateAck } from '@socio/shared/plugins/plugin-update';
+import {
+    PLUGIN_UPDATE_ACK_MAX,
+    type PluginHistoryEntry,
+    type PluginRollbackAck,
+    type PluginUpdateAck,
+} from '@socio/shared/plugins/plugin-update';
 import { pluginAudience, pluginMode } from '@socio/shared/plugins/plugins';
 
 import type { ActorActionsShape, ActorCall } from '../actors/contract.js';
@@ -26,6 +31,7 @@ import { PluginCatalogError, type CatalogStateView } from './catalogs.js';
 import type { InstalledPlugin } from './contract.js';
 import { identityRotationAudit } from './identity.js';
 import { maskJobReason, type PluginJobOutcome } from './jobs.js';
+import { rollbackAuditDetail, rolledBackNotice } from './rollbacks.js';
 import { PluginError, type PluginService } from './service.js';
 
 /**
@@ -61,6 +67,48 @@ function updateAck(value: unknown): PluginUpdateAck | undefined {
         return undefined;
     }
     return { from, to, additions: additions as string[] };
+}
+
+/** socio-173: `POST /plugins/:id/rollback`'s `acknowledged`, or undefined when it isn't one. */
+function rollbackAck(value: unknown): PluginRollbackAck | undefined {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+        return undefined;
+    }
+    const { from, to, keys } = value as Record<string, unknown>;
+    if (
+        typeof from !== 'string' ||
+        typeof to !== 'string' ||
+        !Array.isArray(keys) ||
+        keys.length > PLUGIN_UPDATE_ACK_MAX ||
+        !keys.every((item) => typeof item === 'string')
+    ) {
+        return undefined;
+    }
+    return { from, to, keys: keys as string[] };
+}
+
+/**
+ * socio-173: a service plugin's **Roll back** (the version and its review,
+ * or why it isn't offered) and its last adopted manifests, by name.
+ */
+function rollbackOf(plugins: PluginService, row: Pick<InstalledPlugin, 'id' | 'mode' | 'installedAt'>) {
+    const plan = row.mode === 'service' ? plugins.rollbackPlan(row.id) : undefined;
+    if (!plan) {
+        return {};
+    }
+    const history: PluginHistoryEntry[] = plugins.history.recent(row.id, row.installedAt ?? 0).map((entry) => ({
+        version: entry.version,
+        how: entry.how,
+        by: entry.actor.startsWith('system') ? '' : plugins.personName(entry.actor),
+        at: entry.adoptedAt,
+    }));
+    return {
+        rollback:
+            'unavailable' in plan
+                ? { unavailable: plan.unavailable }
+                : { version: plan.review.version, review: plan.review },
+        history,
+    };
 }
 
 /**
@@ -158,10 +206,12 @@ function autoUpdateOf(plugins: PluginService, row: Pick<InstalledPlugin, 'id' | 
         return {};
     }
     const policy = plugins.autoUpdatePolicy(row.id);
+    // socio-173: turned off by the 7-day guard, with when and why.
+    const stop = policy ? undefined : plugins.autoUpdateStop(row.id);
     return {
         autoUpdate: policy
             ? { enabled: true, setBy: plugins.personName(policy.setBy), setAt: policy.setAt }
-            : { enabled: false },
+            : { enabled: false, ...(stop ? { stoppedAt: stop.stoppedAt } : {}) },
     };
 }
 
@@ -393,6 +443,8 @@ export function pluginRoutes(
                     // The catalog's newer manifest **Update** adopts (CB-370), and
                     // what it adds for the admin to review and acknowledge (CB-531).
                     ...(update ? { update } : {}),
+                    // socio-173: Roll back, and what it ran before.
+                    ...rollbackOf(plugins, row),
                 };
             }),
         );
@@ -628,6 +680,32 @@ export function pluginRoutes(
                 });
             }
             return { changed: updated.changed, from: updated.from, version: updated.to };
+        });
+        return c.json(result.body, result.status as 200);
+    });
+
+    // socio-173: back to the manifest the plugin ran before its last update,
+    // through the same step and review as Update. In the workspace audit and
+    // told to every admin.
+    app.post('/plugins/:id/rollback', async (c) => {
+        const id = c.req.param('id');
+        const user = c.get('user');
+        const body = (await c.req.json().catch(() => ({}))) as { acknowledged?: unknown };
+        const result = await run(async () => {
+            const acknowledged = rollbackAck(body.acknowledged);
+            const done = await plugins.rollback(id, user.id, acknowledged ? { acknowledged } : {});
+            if (done.changed) {
+                audit?.audit({
+                    actor: user.id,
+                    action: 'rollback',
+                    targetKind: 'plugin',
+                    targetId: id,
+                    detail: rollbackAuditDetail(done, 'an admin’s rollback'),
+                });
+                const name = plugins.get(id)?.manifest.name ?? id;
+                void plugins.tellAdmins(rolledBackNotice(id, name, done.from, done.to, user.name || user.id));
+            }
+            return { changed: done.changed, from: done.from, version: done.to };
         });
         return c.json(result.body, result.status as 200);
     });

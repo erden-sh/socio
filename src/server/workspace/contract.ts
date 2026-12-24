@@ -97,7 +97,9 @@ export interface WorkspaceAuditEntry {
         // A data API token's use since its last line: counts, never values.
         | 'use'
         // A plugin update the site file approved, held for an admin's tap (socio-146).
-        | 'hold';
+        | 'hold'
+        // A plugin rolled back to the manifest it ran before its last update (socio-173).
+        | 'rollback';
     targetKind:
         | 'operations_settings'
         /** Model prices and cost pools (CB-195, CB-196). */

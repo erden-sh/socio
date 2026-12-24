@@ -898,7 +898,11 @@ Socio names no site itself: the scrape's `site` label does. Its labels are `plug
 | `socio_plugin_job_failure_streak{plugin,plugin_job}`                  | Failed reports in a row; 0 after a success                                                |
 | `socio_plugin_job_last_success_timestamp_seconds{plugin,plugin_job}`  | When it last reported success, in Unix seconds; 0 if never                                |
 | `socio_plugin_job_failing_since_timestamp_seconds{plugin,plugin_job}` | When its current run of failures began, in Unix seconds, while it is failing; 0 otherwise |
+| `socio_plugin_auto_rollback_last_timestamp_seconds{plugin}`           | When the plugin was last rolled back automatically, in Unix seconds; absent if never      |
+| `socio_plugin_auto_update_disabled{plugin}`                           | 1 while two automatic rollbacks within 7 days keep Install updates automatically off      |
 | `socio_build_info{version}`                                           | 1, with the running version                                                               |
+
+The two rollback metrics (socio-173) are per installed service plugin, labeled `plugin` only, never a version or a reason. An admin turning the setting on again sets `socio_plugin_auto_update_disabled` back to 0.
 
 A job a plugin retires, or that sent nothing for 14 days after going stale, and the jobs of an uninstalled plugin, leave the output, so an alert on them resolves. A plugin's page is `<APP_ORIGIN>/settings/plugins/<plugin id>`.
 

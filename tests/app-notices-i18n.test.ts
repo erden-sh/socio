@@ -39,6 +39,7 @@ import type { RenderedNotification } from '../src/server/notifications/contract.
 import { makeNotificationService } from '../src/server/notifications/layer.js';
 import { writeWords } from '../src/server/notifications/words.js';
 import { pluginJobNotice } from '../src/server/plugins/jobs.js';
+import { autoUpdateStoppedNotice, notRunningNotice, rolledBackNotice } from '../src/server/plugins/rollbacks.js';
 import type { TelegramLink } from '../src/server/telegram/contract.js';
 import { telegramNotificationChannel } from '../src/server/telegram/telegram-notify.js';
 import { availableNotice, staleNotice } from '../src/server/updates/service.js';
@@ -213,6 +214,22 @@ function everyNotice(): { label: string; title: string; message: string; words: 
             const notice = matchedNotice(status, ['CB-12', 'CB-14']);
             return { label: `issues ${status}`, ...notice, words: JSON.parse(notice.words) as AppNoticeWords };
         }),
+        // socio-173: rollbacks, an update that isn't running, the 7-day guard.
+        { label: 'rolled back', ...rolledBackNotice('wiki', NAME, '1.1.0', '1.0.0', NAME) },
+        { label: 'rolled back automatically', ...rolledBackNotice('wiki', NAME, '1.1.0', '1.0.0') },
+        ...(
+            [
+                'site_file',
+                'prior_not_running',
+                'prior_unknown',
+                'unlabeled',
+                'changed',
+                'needs_admin',
+                'unavailable',
+            ] as const
+        ).map((reason) => ({ label: `not running ${reason}`, ...notRunningNotice('wiki', NAME, '1.1.0', reason) })),
+        { label: 'not running refused', ...notRunningNotice('wiki', NAME, '1.1.0', 'refused', NAME) },
+        { label: 'auto-update stopped', ...autoUpdateStoppedNotice('wiki', NAME) },
         (() => {
             const notice = mentionNotice(NAME, 12, NAME);
             return { label: 'issue mention', ...notice, words: JSON.parse(notice.words) as AppNoticeWords };
@@ -225,7 +242,7 @@ describe('every notice from the app', () => {
     const notices = everyNotice();
 
     it('covers each case its builders write', () => {
-        expect(notices.length).toBe(46);
+        expect(notices.length).toBe(57);
         expect(notices.every((notice) => notice.words)).toBe(true);
     });
 
@@ -274,6 +291,8 @@ const SPANISH = {
         plugins: {
             job: { item: '{{code}}: {{job}}', failing: { title: 'Tarea del complemento con fallas: {{plugin}}' } },
         },
+        // socio-173: the title of an update that isn't running; its message and reason fall back to en-US.
+        plugin: { notRunning: { title: '{{plugin}} {{version}} no está funcionando' } },
     },
 };
 
@@ -532,6 +551,71 @@ describe('a notice from the app, delivered', () => {
         f.inApp('bob');
         await f.notifications.notifyFromApp({ userId: 'bob', trigger: 'plugin_job', ...notice });
         expect(await f.shown('bob')).toEqual([{ title, body }]);
+    });
+
+    it('tells two admins that an update isn’t running each in their own language, en-US where es-419 lacks a key', async () => {
+        const f = setup((preference) => createServerText({ catalog: fixtureCatalog(), preference }));
+        f.workspace.setPreferences('alice', { locale: 'en-US' });
+        f.workspace.setPreferences('bob', { locale: 'es-419' });
+        const notice = notRunningNotice('wiki', NAME, '1.1.0', 'refused', NAME);
+        for (const userId of ['alice', 'bob']) {
+            await f.notifications.notifyFromApp({ userId, ...notice });
+        }
+        const body = `${NAME} 1.1.0 was installed automatically but isn’t running, and it wasn’t rolled back on its own: going back failed: ${NAME}. An admin can check it on its page.`;
+        expect(f.sent.map(({ userId, title, body }) => ({ userId, title, body }))).toEqual([
+            { userId: 'alice', title: `Socio: ${NAME} 1.1.0 isn’t running`, body },
+            { userId: 'bob', title: `Socio: ${NAME} 1.1.0 no está funcionando`, body },
+        ]);
+        expect(JSON.stringify(f.sent)).not.toMatch(/notifications:|app\.plugin/);
+    });
+
+    it('writes rollback notices as plain text on push, Telegram and in the app: the name byte for byte', async () => {
+        const f = setup((preference) => serverText(preference));
+        f.only({ push: true, telegram: true }, 'alice');
+        const push = await fakePushService();
+        const browser = browserKeys();
+        await f.notifications.push.subscribe('alice', {
+            endpoint: `${push.base}/push/alice`,
+            ...browser.keys,
+            device: 'Firefox',
+        });
+        const telegram: { to: string; text: string }[] = [];
+        f.notifications.register(
+            telegramNotificationChannel({
+                telegram: {
+                    status: 'online',
+                    sendDirect: async (to: string, text: string) => {
+                        telegram.push({ to, text });
+                        return 1;
+                    },
+                    sendPhotoDirect: async () => undefined,
+                },
+                workspace: {
+                    telegram: {
+                        linkFor: async (userId: string) =>
+                            ({ telegramUserId: `tg-${userId}`, linkedAt: 1 }) as TelegramLink,
+                    },
+                },
+            }),
+        );
+        const notice = rolledBackNotice('wiki', NAME, '1.1.0', '1.0.0');
+        const title = `${NAME} rolled back to 1.0.0`;
+        const body = `${NAME} 1.1.0 wasn’t running after it was installed automatically, so it was rolled back to 1.0.0. 1.1.0 won’t be installed on its own again; an admin can press Update on its page.`;
+        await f.notifications.notifyFromApp({ userId: 'alice', ...notice });
+        const payload = decrypt(push.bodies[0]!, browser.ecdh, browser.auth);
+        expect({ title: payload.title, body: payload.body }).toEqual({ title: `Socio: ${title}`, body });
+        expect(telegram).toEqual([
+            { to: 'tg-alice', text: `Socio: ${title}\n${body}\n\n${ORIGIN}/settings/plugins/wiki` },
+        ]);
+        f.inApp('bob');
+        const stopped = autoUpdateStoppedNotice('wiki', NAME);
+        await f.notifications.notifyFromApp({ userId: 'bob', ...stopped });
+        expect(await f.shown('bob')).toEqual([
+            {
+                title: `${NAME}: Install updates automatically is off`,
+                body: `${NAME} was rolled back automatically twice within 7 days, so Install updates automatically was turned off. An admin can turn it on again on its page.`,
+            },
+        ]);
     });
 
     it('writes a stored in-app notice in its reader’s language when shown, also after they change it', async () => {

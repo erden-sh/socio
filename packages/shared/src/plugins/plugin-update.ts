@@ -108,7 +108,56 @@ export type PluginUpdateHoldReason =
     | 'refused'
     // socio-62: an update the setting would install isn't digest-pinned, or it adds access.
     | 'not_digest'
-    | 'adds_access';
+    | 'adds_access'
+    // socio-173: this version (or its image) was rolled back from on this install.
+    | 'rolled_back';
+
+/**
+ * What **Roll back** would do (socio-173): adopt the manifest this install
+ * ran before its last update, reviewed against the running one. Everything
+ * in `keys` is acknowledged, bound to both revisions.
+ */
+export interface PluginRollbackReview {
+    /** The older version it goes back to. */
+    version: string;
+    /** The running manifest's revision. */
+    from: string;
+    /** The older manifest's revision. */
+    to: string;
+    /** What the older version has that the running one doesn't. */
+    additions: PluginUpdateAddition[];
+    /** What the running version has that the older one doesn't (shown only). */
+    removals: PluginUpdateAddition[];
+    /** Settings with a stored value the older version doesn't declare: their values are deleted. */
+    removedSettings: string[];
+    /** Settings whose stored value the older version's field rejects: kept, shown with their error. */
+    invalidSettings: string[];
+    /** Settings the update being undone deleted: they don't come back. */
+    lostSettings: string[];
+    /** The running version keeps state in volumes without a data schema: Socio can't tell whether it converted it. */
+    privateData: boolean;
+    /** Every key the acknowledgment names: the additions', then `setting-removed:`, `setting-invalid:`, `private-data`. */
+    keys: string[];
+}
+
+/** Why **Roll back** isn't offered (socio-173). */
+export type PluginRollbackUnavailable = 'none' | 'of_rollback' | 'not_digest' | 'unsupported' | 'data_schema';
+
+/** What `POST /api/plugins/:id/rollback` takes as `acknowledged`. */
+export interface PluginRollbackAck {
+    from: string;
+    to: string;
+    keys: string[];
+}
+
+/** An adopted manifest in an install's history, as its page lists it (socio-173). */
+export interface PluginHistoryEntry {
+    version: string;
+    how: 'baseline' | 'observed' | 'install' | 'update' | 'site' | 'auto' | 'rollback' | 'auto-rollback';
+    /** A person's name, or empty for Socio itself. */
+    by: string;
+    at: number;
+}
 
 /** An approved update's state on the plugin's page (socio-146). */
 export interface PluginUpdateApprovalState {

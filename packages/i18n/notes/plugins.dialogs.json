@@ -40,5 +40,19 @@
     "uninstall.uninstall": "Destructive button that uninstalls the extension.",
     "uninstall.uninstalling": "That button while it uninstalls.",
     "additions.host-issues": "One addition: the extension may now use this workspace's issues board under its own name (not as a person). read, write and triage are the technical names of its level, in parentheses; keep them as they are.",
-    "additions.host-issues-raised": "One addition: the extension's level on this workspace's issues board goes up. {{from}} is the level it had (read or write), a technical name; keep it and the new level (write, triage) as they are."
+    "additions.host-issues-raised": "One addition: the extension's level on this workspace's issues board goes up. {{from}} is the level it had (read or write), a technical name; keep it and the new level (write, triage) as they are.",
+    "rollback.title": "In the dialog an admin confirms before rolling an extension back to its earlier version. Dialog title, a question. {{name}} is the extension's name, {{version}} the earlier version.",
+    "rollback.intro": "In the dialog an admin confirms before rolling an extension back to its earlier version. Text under the title. {{name}} is the extension's name.",
+    "rollback.additions": "In the dialog an admin confirms before rolling an extension back to its earlier version. Heading over the list of access the earlier version has that the running one doesn't.",
+    "rollback.removals": "In the dialog an admin confirms before rolling an extension back to its earlier version. Heading over the list of access the earlier version doesn't have.",
+    "rollback.removed": "In the dialog an admin confirms before rolling an extension back to its earlier version. Heading over the settings whose values rolling back deletes.",
+    "rollback.removed-intro": "In the dialog an admin confirms before rolling an extension back to its earlier version. Text before that list; ends with a colon.",
+    "rollback.invalid": "In the dialog an admin confirms before rolling an extension back to its earlier version. Heading over settings whose saved values the earlier version may reject.",
+    "rollback.invalid-intro": "In the dialog an admin confirms before rolling an extension back to its earlier version. Text before that list; ends with a colon.",
+    "rollback.lost": "In the dialog an admin confirms before rolling an extension back to its earlier version. Heading over settings the update deleted, which rolling back can't bring back.",
+    "rollback.lost-intro": "In the dialog an admin confirms before rolling an extension back to its earlier version. Text before that list; ends with a colon.",
+    "rollback.private-data": "In the dialog an admin confirms before rolling an extension back to its earlier version. Warning: the extension stores data in its own volumes, and Socio can't check whether the newer version converted it.",
+    "rollback.cancel": "In the dialog an admin confirms before rolling an extension back to its earlier version. Button that closes the dialog without rolling back.",
+    "rollback.confirm": "In the dialog an admin confirms before rolling an extension back to its earlier version. Button that rolls back.",
+    "rollback.busy": "In the dialog an admin confirms before rolling an extension back to its earlier version. Button label while rolling back."
 }

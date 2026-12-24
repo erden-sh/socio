@@ -79,5 +79,12 @@
     "job_report_invalid": "Send { \"ok\": true, \"everySeconds\": n } or { \"ok\": false, \"code\": \"…\", \"reason\"?: \"…\", \"everySeconds\": n }, at most 2 KB: everySeconds 60 to 604800, code 1 to 40 of a-z 0-9 _ . -.",
     "jobs_limit": "A plugin reports on at most {{max, number}} jobs; retire one first.",
     "job_reports_limited": "Too many job reports: at most {{max, number}} a minute.",
+    "rollback_unacknowledged": "Rolling {{name}} back to {{version}} changed since it was reviewed. Review it and confirm again.",
+    "rollback_not_pinned": "The runtime no longer has {{name}} {{version}}’s image pinned, so it can’t go back to it. The operator can pin it again.",
+    "rollback_of_rollback": "This version is itself a rollback. Use Update to go forward again.",
+    "rollback_not_digest": "The earlier version’s image isn’t pinned by digest, so it can’t be run again exactly.",
+    "rollback_unsupported": "This build of Socio no longer accepts the earlier version’s manifest.",
+    "rollback_data_schema": "The running version may have converted the plugin’s own data to a newer format, which the earlier version can’t open.",
+    "rollback_none": "No earlier version of this plugin is recorded to go back to.",
     "catalog_secret_failed": "The catalog’s token couldn’t be saved as a Socio Secret, so the catalog wasn’t added."
 }

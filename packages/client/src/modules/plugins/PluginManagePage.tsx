@@ -9,10 +9,13 @@ import { MODULE_IDS } from '@socio/shared/modules';
 import type { PluginJobState, PluginJobView } from '@socio/shared/plugins/plugin-jobs';
 import {
     pluginUpdateAck,
+    type PluginHistoryEntry,
+    type PluginRollbackReview,
     type PluginUpdateApprovalState,
     type PluginUpdateReview,
 } from '@socio/shared/plugins/plugin-update';
 
+import { onDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 import { useShell } from '../../shell/shell-context';
 import { WorkspacePage } from '../../views/WorkspacePage';
@@ -39,7 +42,7 @@ import { PluginDataBudgetField } from './PluginDataBudget';
 import { PluginDatasetsSection } from './PluginDatasetBindings';
 import { PluginSettingsForm, pluginSavesSettled, type PluginSaveResult } from './PluginSettingsForm';
 import { UninstallPluginDialog } from './UninstallPluginDialog';
-import { UpdateReviewDialog } from './UpdateReviewDialog';
+import { RollbackReviewDialog, UpdateReviewDialog } from './UpdateReviewDialog';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -409,6 +412,8 @@ export function PluginManagePage({ id }: { id: string }) {
     const [removing, setRemoving] = useState(false);
     /** An update that adds a sensitive scope, under review. */
     const [reviewing, setReviewing] = useState(false);
+    /** socio-173: a rollback, under review. */
+    const [rollingBack, setRollingBack] = useState(false);
     // The outbound hosts on screen came from a save, not from the running service (CB-441).
     const [egressSaved, setEgressSaved] = useState(false);
     const egressSaves = useRef(0);
@@ -486,6 +491,16 @@ export function PluginManagePage({ id }: { id: string }) {
             'POST',
             review.additions.length ? { acknowledged: pluginUpdateAck(review) } : undefined,
         );
+        if (!done) {
+            await load();
+        }
+        return done;
+    };
+    /** socio-173: Roll back, acknowledging everything its review listed; a stale one reloads the page. */
+    const rollback = async (review: PluginRollbackReview) => {
+        const done = await act(`${base}/rollback`, 'POST', {
+            acknowledged: { from: review.from, to: review.to, keys: review.keys },
+        });
         if (!done) {
             await load();
         }
@@ -637,6 +652,9 @@ export function PluginManagePage({ id }: { id: string }) {
                                 <span className="text-muted-foreground">
                                     {t('plugins.manage:overview.autoUpdate.hint')}
                                 </span>
+                                {!plugin.autoUpdate.enabled && plugin.autoUpdate.stoppedAt && (
+                                    <AutoUpdateStopped at={plugin.autoUpdate.stoppedAt} />
+                                )}
                                 {plugin.autoUpdate.enabled && plugin.autoUpdate.setBy && plugin.autoUpdate.setAt && (
                                     <span className="text-muted-foreground" data-part="plugin-auto-update-set-by">
                                         {t('plugins.manage:overview.autoUpdate.setBy', {
@@ -660,6 +678,13 @@ export function PluginManagePage({ id }: { id: string }) {
                         </label>
                     )}
                 </Section>
+                {plugin.rollback && (
+                    <PluginVersions
+                        rollback={plugin.rollback}
+                        history={plugin.history ?? []}
+                        onRollBack={() => setRollingBack(true)}
+                    />
+                )}
                 <Section
                     title={t('plugins.manage:access.title')}
                     intro={t('plugins.manage:access.intro')}
@@ -790,6 +815,18 @@ export function PluginManagePage({ id }: { id: string }) {
                     }}
                 />
             )}
+            {rollingBack && plugin.rollback && 'review' in plugin.rollback && (
+                <RollbackReviewDialog
+                    name={plugin.name}
+                    review={plugin.rollback.review}
+                    onClose={() => setRollingBack(false)}
+                    onConfirm={async (review) => {
+                        if (await rollback(review)) {
+                            setRollingBack(false);
+                        }
+                    }}
+                />
+            )}
             {removing && (
                 <UninstallPluginDialog
                     plugin={plugin}
@@ -821,6 +858,9 @@ function UpdateApprovalLine({ version, approval }: { version: string; approval: 
     const { t } = useTranslation(['plugins.manage']);
     // socio-62: allowed by the plugin's own setting, not a site-file approval.
     const setting = approval.source === 'setting';
+    if (approval.reason === 'rolled_back') {
+        return <RolledBackLine version={version} />;
+    }
     if (approval.state === 'pending' || !approval.reason) {
         return (
             <p className="text-muted-foreground" data-slot="plugin-update-approval" data-state="pending">
@@ -841,3 +881,83 @@ function UpdateApprovalLine({ version, approval }: { version: string; approval: 
         </p>
     );
 }
+
+/**
+ * socio-173: a service plugin's versions: **Roll back** to the one it ran
+ * before its last update (or why it can't), and its recent versions.
+ */
+function Versions({
+    rollback,
+    history,
+    onRollBack,
+}: {
+    rollback: NonNullable<InstalledRow['rollback']>;
+    history: PluginHistoryEntry[];
+    onRollBack: () => void;
+}) {
+    const { t } = useTranslation(['plugins.versions']);
+    return (
+        <Section title={t('plugins.versions:title')} intro={t('plugins.versions:intro')} slot="plugin-versions">
+            {'review' in rollback ? (
+                <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="w-fit"
+                    data-part="plugin-rollback"
+                    onClick={onRollBack}
+                >
+                    {t('plugins.versions:rollback', { version: rollback.version })}
+                </Button>
+            ) : (
+                <p className="text-muted-foreground" data-part="plugin-rollback-unavailable">
+                    {t(`plugins.versions:unavailable.${rollback.unavailable}`)}
+                </p>
+            )}
+            {history.length > 0 && (
+                <div className="grid gap-1.5">
+                    <p className="font-medium">{t('plugins.versions:history')}</p>
+                    <ul className="grid gap-1 text-muted-foreground" data-slot="plugin-history">
+                        {history.map((entry) => {
+                            const values = {
+                                version: entry.version,
+                                how: t(`plugins.versions:how.${entry.how}`),
+                                date: when.format(entry.at),
+                            };
+                            return (
+                                <li key={`${entry.at}-${entry.version}-${entry.how}`} data-how={entry.how}>
+                                    {entry.by
+                                        ? t('plugins.versions:entryBy', { ...values, name: entry.by })
+                                        : t('plugins.versions:entry', values)}
+                                </li>
+                            );
+                        })}
+                    </ul>
+                </div>
+            )}
+        </Section>
+    );
+}
+
+/** The versions section (`Versions`), once its words are in (plugins.versions). */
+const PluginVersions = onDemand(['plugins.versions'], Versions);
+
+/** socio-173: an update held because the plugin was rolled back from it. */
+const RolledBackLine = onDemand(['plugins.versions'], function RolledBack({ version }: { version: string }) {
+    const { t } = useTranslation(['plugins.versions']);
+    return (
+        <p className="text-muted-foreground" data-slot="plugin-update-approval" data-state="held">
+            {t('plugins.versions:held', { version })}
+        </p>
+    );
+});
+
+/** socio-173: Install updates automatically, turned off by the 7-day guard. */
+const AutoUpdateStopped = onDemand(['plugins.versions'], function Stopped({ at }: { at: number }) {
+    const { t } = useTranslation(['plugins.versions']);
+    return (
+        <span className="text-destructive" data-part="plugin-auto-update-stopped">
+            {t('plugins.versions:autoUpdateStopped', { date: when.format(at) })}
+        </span>
+    );
+});
