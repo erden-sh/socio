@@ -532,10 +532,9 @@ it('replaces the offers on refresh, as a restart would: updates seen, removed en
 // ---- the migration ------------------------------------------------------
 
 it('adds only the plugin_catalogs table, leaving the other tables as they were', () => {
-    // Migration 6, over the ones before it (socio-62's 7 came after).
-    const all = pluginsSchema.migrations ?? [];
-    const migrations = all.slice(0, all.findIndex((migration) => migration.version === 6) + 1);
-    const last = migrations.at(-1)!;
+    const migrations = pluginsSchema.migrations ?? [];
+    const at = migrations.findIndex((migration) => migration.version === 6);
+    const last = migrations[at]!;
     expect(last).toMatchObject({ version: 6, phase: 'expand' });
     const db = new DatabaseSync(':memory:');
     cleanup.push(() => db.close());
@@ -548,7 +547,7 @@ it('adds only the plugin_catalogs table, leaving the other tables as they were',
                 sql: string;
             }>
         ).map((row) => `${row.name}: ${row.sql}`);
-    for (const migration of migrations.slice(0, -1)) {
+    for (const migration of migrations.slice(0, at)) {
         db.exec(migration.up as string);
     }
     const before = schema();

@@ -71,5 +71,10 @@
     "catalog_not_found": "Settings › Plugins › Catalogs: removing a catalog that is no longer there (another admin removed it, say).",
     "catalog_pinned": "Settings › Plugins › Catalogs: removing a catalog the operator set in PLUGIN_CATALOGS; keep that name as it is.",
     "catalog_order_invalid": "Settings › Plugins › Catalogs: a new order of catalogs that doesn't name every added catalog once. Seen by integrations and developers rather than people; keep the JSON as it is.",
-    "auto_update_invalid": "Settings › Plugins › a plugin's page › Install updates automatically: the request didn't say on or off. Seen mostly by developers; \"enabled\", \"true\" and \"false\" are the values sent."
+    "auto_update_invalid": "Settings › Plugins › a plugin's page › Install updates automatically: the request didn't say on or off. Seen mostly by developers; \"enabled\", \"true\" and \"false\" are the values sent.",
+    "job_invalid": "Seen by plugin developers rather than people: a plugin reported on a job whose id isn't valid. Keep the rule's wording precise.",
+    "jobs_not_ready": "Seen by plugin developers rather than people: the server can't record a plugin's job report yet (its database isn't upgraded).",
+    "job_report_invalid": "Seen by plugin developers rather than people: a plugin's job report isn't in the expected JSON shape. Keep the JSON, the field names (ok, code, reason, everySeconds) and the character list as they are.",
+    "jobs_limit": "Seen by plugin developers rather than people: a plugin reported on a new job when it already has the most it may report on. {{max}}: that number. \"Retire\" means telling the server the plugin no longer runs a job.",
+    "job_reports_limited": "Seen by plugin developers rather than people: a plugin sent job reports too often. {{max}}: how many it may send in a minute."
 }

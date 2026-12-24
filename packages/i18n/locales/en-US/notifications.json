@@ -191,6 +191,30 @@
                     "message": "{{person}} turned off Install updates automatically for {{plugin}}. Its updates wait for Update again, unless the site file approves them."
                 }
             }
+        },
+        "plugins": {
+            "job": {
+                "item": "{{job}} ({{code}})",
+                "failing": {
+                    "title": "Plugin job failing: {{plugin}}",
+                    "reminder": "Plugin job still failing: {{plugin}}",
+                    "message_one": "{{plugin}}’s job {{jobs, list(type: unit)}} keeps failing. Open the plugin’s page for the reason. The plugin keeps running.",
+                    "message_other": "{{count}} jobs of {{plugin}} keep failing: {{jobs, list(type: unit)}}. Open the plugin’s page for the reason. The plugin keeps running."
+                },
+                "stale": {
+                    "title": "Plugin job not running: {{plugin}}",
+                    "reminder": "Plugin job still not running: {{plugin}}",
+                    "message_one": "{{plugin}}’s job {{jobs, list(type: unit)}} hasn’t reported for more than two of its intervals: it may have stopped running.",
+                    "message_other": "{{count}} jobs of {{plugin}} haven’t reported for more than two of their intervals: {{jobs, list(type: unit)}}. They may have stopped running."
+                },
+                "both": {
+                    "message": "{{plugin}} has jobs that keep failing ({{failing, list(type: unit)}}) and jobs that stopped reporting ({{stale, list(type: unit)}}). Open the plugin’s page for the details."
+                },
+                "recovered": {
+                    "title": "Plugin jobs working again: {{plugin}}",
+                    "message": "Every job of {{plugin}} reports success again."
+                }
+            }
         }
     },
     "test": {

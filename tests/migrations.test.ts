@@ -714,6 +714,9 @@ it('gives a fresh database and a release-1 database the same schema, keeping its
         // Socio Secrets phase 2: each plugin's identity tokens, hashed (plugins 4).
         ['plugin_identities', 0],
         ['plugin_installs', 0],
+        // socio-157: plugins' job reports and their admins' notices (plugins 8).
+        ['plugin_job_notices', 0],
+        ['plugin_jobs', 0],
         // CB-527: plugins' release notes, the version read, who saw them (plugins 5).
         ['plugin_release_notes', 0],
         ['plugin_release_seen', 0],

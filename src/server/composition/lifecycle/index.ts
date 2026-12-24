@@ -7,7 +7,7 @@
  *
  * 1. `startAuth` and `seedCodeGroup` (CB-376), before the stores open;
  * 2. `syncAccounts`, once they are;
- * 3. `bootFeatures`, once the layers are built: backups, inference kinds,
+ * 3. `bootFeatures`, once the layers are built: backups, plugin job notices, inference kinds,
  *    Telegram, the task runner, the leader lease;
  * 4. `loadDocs`, before the app is made;
  * 5. `startFeatures`, once the pages are mounted: socio access, the
@@ -49,6 +49,7 @@ import { backupLifecycle } from './backup.js';
 import { docsLifecycle } from './docs.js';
 import { gatewayLifecycle } from './gateway.js';
 import { inferenceLifecycle } from './inference.js';
+import { pluginJobsLifecycle } from './plugin-jobs.js';
 import { pluginsLifecycle } from './plugins.js';
 import { runtimeLifecycle } from './runtime.js';
 import { telegramLifecycle } from './telegram.js';
@@ -101,6 +102,7 @@ export function bootFeatures({
     superseded: () => void;
 }) {
     backupLifecycle.start({ database, backupSettings, dataKeys, config, store, edge });
+    pluginJobsLifecycle.start(edge);
     inferenceLifecycle.registerKinds(edge, env);
     // A deactivated person is not a user here (accounts.ts); createApp ends
     // what acts for them when they are deactivated.

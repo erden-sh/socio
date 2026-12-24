@@ -87,5 +87,17 @@ CREATE UNIQUE INDEX plugin_catalogs_url ON plugin_catalogs(url);`,
             phase: 'expand',
             up: `CREATE TABLE plugin_update_policies(pluginId TEXT PRIMARY KEY, setBy TEXT NOT NULL, setAt INTEGER NOT NULL);`,
         },
+        {
+            // socio-157: what each plugin reports of its own jobs
+            // (`socio.jobs.report`), at most 16 per plugin, and where the
+            // admins' notice about its failing or stale jobs stands. Expand
+            // only: new tables, which an older build ignores.
+            // Version 8: 7 is plugin_update_policies (socio-62).
+            version: 8,
+            name: 'plugin job health',
+            phase: 'expand',
+            up: `CREATE TABLE plugin_jobs(pluginId TEXT NOT NULL, job TEXT NOT NULL, everySeconds INTEGER NOT NULL, lastReportAt INTEGER NOT NULL, lastSuccessAt INTEGER, lastFailureAt INTEGER, streak INTEGER NOT NULL DEFAULT 0, failingSince INTEGER, code TEXT, reason TEXT, PRIMARY KEY(pluginId, job));
+CREATE TABLE plugin_job_notices(pluginId TEXT PRIMARY KEY, open INTEGER NOT NULL DEFAULT 0, announced INTEGER NOT NULL DEFAULT 0, noticedAt INTEGER);`,
+        },
     ],
 };

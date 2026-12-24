@@ -562,6 +562,29 @@ A comment may carry `mentions` to @mention workspace members, in the same form a
 
 Each plugin may make 300 board calls a minute on one Socio process (`429 plugins.host_rate_limited`, with `Retry-After`). Every write that succeeds is a workspace audit line (`create` or `update` on `plugin`, by the actor, with the method, path and level), besides the issue's own history. The level is shown on the install page and the plugin's page, and a new or raised level is an update's addition the admin acknowledges (CB-531); a lower level adds nothing and applies at once.
 
+### Job health
+
+A service plugin that runs scheduled work (a sync, an import, a digest) reports each run with `socio.jobs.report` from `@socio/app-sdk` (socio-157), so the workspace's admins hear when one keeps failing or stops running, instead of finding it in logs:
+
+```ts
+await socio.jobs.report('notion-sync', { ok: true }, { everySeconds: 900 });
+await socio.jobs.report(
+    'notion-sync',
+    { ok: false, code: 'unauthorized', reason: 'Notion answered 401' },
+    { everySeconds: 900 },
+);
+await socio.jobs.run('digest', { everySeconds: 86_400 }, () => sendDigest()); // reports how it went, rethrows a failure
+await socio.jobs.retire('old-sync'); // the plugin no longer runs it
+```
+
+- **The call.** `POST /api/plugins/<id>/jobs/<job>/report` with `{ "ok": true, "everySeconds": n }` or `{ "ok": false, "code": "…", "reason"?: "…", "everySeconds": n }` (JSON, at most 2 KB), and `DELETE /api/plugins/<id>/jobs/<job>` to retire one. Only the plugin's own identity token (`cbpi_`) with its proof is accepted, for its own id only: the shared token, another plugin's identity, a person's session or a service key get `401 plugins.identity_refused` (or `plugins.identity_required`), so a plugin can only report on its own jobs. A job id is `[a-z0-9][a-z0-9-]{0,39}`, a code `[a-z0-9_.-]{1,40}` (such as `unauthorized`), `everySeconds` how often the job runs (60 to 604800), and the reason at most 200 characters.
+- **Limits.** A plugin reports on at most 16 jobs (`409 plugins.jobs_limit` for a new one past that; retire one first) and sends at most 60 reports a minute across them (`429 plugins.job_reports_limited`, with `Retry-After`).
+- **The reason** is for the plugin's page only. Socio masks it before keeping it: credentials (as in app logs: `Bearer …`, `key=…`, known token shapes), URLs down to their host, email addresses, absolute paths and long token-like strings. Notices and `/metrics` never carry it; notices carry the code.
+- **States.** A job is **failing** after 3 failed reports in a row, or once its first failure in a row is an hour old (a daily job that fails once is failing an hour later); one or two failures under an hour are only shown on its page. It is **stale** when it sent no report for twice its interval, at least 10 minutes: it may have stopped running. A job can be both. A stale job is forgotten 14 days later, and an uninstalled plugin's jobs go with it.
+- **Notices** (`plugin_job`), to the site's admins (operators included), on the same cadence as plugin backups: when a plugin first has a failing or stale job, a reminder at most once a day while that lasts, and one when every job works again. One notice per plugin, naming its jobs and their codes. A plugin whose job fails again within a day of the last notice (it flaps) gets no new notice; the reminder comes a day after the last one. A notice that reached no admin is sent again with the next check (every 5 minutes, on the leader). Admins read each job's state, last success, streak, code and reason with `GET /api/plugins/<id>/jobs`.
+- **The team** sees the same through Prometheus: `socio_plugin_job_failing` and `socio_plugin_job_stale`, by `plugin` and `plugin_job`, on `/metrics` ([SETUP.md, Metrics for Prometheus](SETUP.md#metrics-for-prometheus)).
+- **Older Socio.** A Socio before this release has no such route: it answers 404, or 401 from its session check. The SDK reads either as `{ recorded: false, unsupported: true }` and sends nothing more for an hour, so a plugin can ship the call before its sites upgrade. A report never throws for the network or for Socio's answer; it throws only for a call that could never be right (a bad id, code or interval). `jobs.ts` imports nothing, so a plugin can vendor it alone.
+
 ## Datasets
 
 Plugin datasets are workspace-allocated (CB-451). The data belongs to the workspace: a service plugin's manifest declares the datasets it **needs**, and an admin allocates them. For example, a sync that pulls a payment provider into raw tables and rebuilds marts on its own timers writes two datasets, and a dashboards plugin reads what an events plugin writes:

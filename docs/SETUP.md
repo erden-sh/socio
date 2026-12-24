@@ -230,7 +230,7 @@ What is in force is the variable's value intersected with what admins saved, on 
 ### Secrets
 
 These stay in the environment or in a secret file (`<NAME>_FILE`):
-`OPENAI_API_KEY`, `VOICE_API_KEY`, `VOICE_TRANSCRIBE_API_KEY`, `VOICE_SPEECH_API_KEY`, `PARALLEL_API_KEY`, `TELEGRAM_BOT_TOKEN`, `SESSION_SECRET`, `DATA_ENCRYPTION_KEY`, `DATA_ENCRYPTION_KEY_PREVIOUS`, `OWNER_TOKEN`, `SMTP_PASSWORD`, `CLIENT_SECRET`, `COMPUTER_TOKEN`, `COMPUTER_SUPERVISOR_TOKEN`, `GITHUB_APP_PRIVATE_KEY` (only to use an App made outside Settings; Connect GitHub stores its own key sealed; `DISPATCH_GITHUB_APP_PRIVATE_KEY` before CB-325, read for one release), `APPS_RUNTIME_TOKEN`, `CB_DATA_TOKEN`, `PLUGIN_SERVICE_TOKEN` (deprecated by Socio Secrets phase 2, read for one release: see [Secrets for workspace apps and plugins](#secrets-for-workspace-apps-and-plugins)), `PLUGIN_REGISTRY_AUTH` (the registry login plugin images pull with, JSON; an admin's workspace secret of the same name wins: docs/PLUGINS.md), `CLOUDFLARE_DNS_TOKEN`, `NPM_CREDENTIALS`, `S3_CREDENTIALS`, `PORTAINER_API_TOKEN`, the backup credentials (`BACKUP_S3_CREDENTIALS`), the release feed's read token (`UPDATES_FEED_TOKEN`; an operator's, entered on the Platform page, is stored sealed instead), the updater's shared token (`UPDATER_TOKEN`), the cloud connection's enrollment token (`SOCIO_CLOUD_ENROLLMENT_TOKEN`), the coding gateway's and coding-git's shared secrets (`CODING_EGRESS_SECRET`, `CODING_GIT_SECRET`; CB-239), and the trace collector's headers (`OTEL_EXPORTER_OTLP_HEADERS`, which may carry its key; `OTEL_EXPORTER_OTLP_TRACES_HEADERS` takes its place when set, but has no `_FILE` form).
+`OPENAI_API_KEY`, `VOICE_API_KEY`, `VOICE_TRANSCRIBE_API_KEY`, `VOICE_SPEECH_API_KEY`, `PARALLEL_API_KEY`, `TELEGRAM_BOT_TOKEN`, `SESSION_SECRET`, `DATA_ENCRYPTION_KEY`, `DATA_ENCRYPTION_KEY_PREVIOUS`, `OWNER_TOKEN`, `SMTP_PASSWORD`, `CLIENT_SECRET`, `COMPUTER_TOKEN`, `COMPUTER_SUPERVISOR_TOKEN`, `GITHUB_APP_PRIVATE_KEY` (only to use an App made outside Settings; Connect GitHub stores its own key sealed; `DISPATCH_GITHUB_APP_PRIVATE_KEY` before CB-325, read for one release), `APPS_RUNTIME_TOKEN`, `CB_DATA_TOKEN`, `PLUGIN_SERVICE_TOKEN` (deprecated by Socio Secrets phase 2, read for one release: see [Secrets for workspace apps and plugins](#secrets-for-workspace-apps-and-plugins)), `PLUGIN_REGISTRY_AUTH` (the registry login plugin images pull with, JSON; an admin's workspace secret of the same name wins: docs/PLUGINS.md), `CLOUDFLARE_DNS_TOKEN`, `NPM_CREDENTIALS`, `S3_CREDENTIALS`, `PORTAINER_API_TOKEN`, the backup credentials (`BACKUP_S3_CREDENTIALS`), the release feed's read token (`UPDATES_FEED_TOKEN`; an operator's, entered on the Platform page, is stored sealed instead), the updater's shared token (`UPDATER_TOKEN`), the cloud connection's enrollment token (`SOCIO_CLOUD_ENROLLMENT_TOKEN`), the coding gateway's and coding-git's shared secrets (`CODING_EGRESS_SECRET`, `CODING_GIT_SECRET`; CB-239), the token Prometheus reads `/metrics` with (`METRICS_TOKEN`, [Metrics](#metrics-for-prometheus)), and the trace collector's headers (`OTEL_EXPORTER_OTLP_HEADERS`, which may carry its key; `OTEL_EXPORTER_OTLP_TRACES_HEADERS` takes its place when set, but has no `_FILE` form).
 
 ### Boot-time
 
@@ -396,6 +396,39 @@ node dist/server/server/workspace-secrets/secrets-cli.js list-plugin-secrets --p
 - The plugin must be an installed service plugin and declare the name in its manifest's `secrets`. If the plugin has no secret of that name yet, one is created as its own. If it has one, the value becomes a new version, and the old version stays readable for the default overlap window. A name served by a shared workspace secret is refused: replace that secret on the page.
 - `--as` needs Better Auth (`AUTH_PROVIDER=betterauth`) and an active admin's account email.
 - `list-plugin-secrets` prints each declared name, `set` or `not set`, and `required` or `optional`.
+- Exit codes: 0 done, 1 refused, 2 usage, with a one-line reason on stderr.
+
+### Intake tokens from the shell
+
+To make a company dataset, one table in it and an [intake token](#intake-tokens) on that table without **Settings → Data API** (socio-172), run the intake command in the container with the stack's environment and a JSON spec on stdin (or `--spec FILE`). It acts as a named, active workspace admin: the dataset and table are made as that admin's own import script would make them with a data API token, the token as **Intake tokens** makes it, with the same checks and audit lines, each marked `with cli`. The token's maker is that admin, so it stops if they stop being an active admin.
+
+```sh
+node dist/server/server/dataspace/intake-cli.js setup-intake --as admin@example.com < intake.json | secret-store-write SOCIO_INTAKE_TOKEN
+node dist/server/server/dataspace/intake-cli.js setup-intake --as admin@example.com --spec intake.json --dry-run
+```
+
+```json
+{
+    "dataset": { "name": "Infrastructure alerts" },
+    "table": {
+        "name": "alerts",
+        "columns": [
+            { "name": "id", "type": "text", "primaryKey": true },
+            { "name": "alertname", "type": "text" },
+            { "name": "severity", "type": "text" }
+        ]
+    },
+    "token": { "name": "alerts relay", "fileCards": true, "titleTemplate": "[{severity}] {alertname}", "days": null }
+}
+```
+
+- **The token's value is the only thing on stdout**, one line, shown once: pipe it straight into a secret store. It is never written to stderr, the audit or the disk. The plan, what was made (with the dataset's id and the insert path) and any refusal go to stderr.
+- **The spec.** `dataset`: `name` and an optional `description`. `table`: `name` and `columns`, each with `name`, `type` (`TEXT`, `INTEGER`, `REAL`, `NUMERIC`, `BLOB`, `BOOLEAN`, `DATETIME` or `JSON`, in any case; `TEXT` when left out) and optional `primaryKey`, `notNull`, `unique` and `default`. `token`: `name`, and optionally `fileCards` with its `titleTemplate` (and `labels`), `days` until it stops (`null` or left out: no expiry) and `rowsPerMinute`. Unknown fields are refused.
+- **Reruns make nothing twice.** A company dataset with exactly the spec's name is kept (two of that name are refused), and so is its table when it has the spec's columns: the same names (exactly, case included, as intake rows and card titles use them), types, primary key and not-null. Other columns are refused; change the spec or the table. The title template's placeholders, too, must name columns exactly. A missing table is made in the kept dataset.
+- **One live token per name.** If a live intake token of the spec's name is already on that table, the command refuses unless `--rotate`, which makes a new one and then revokes the old one. A live token of that name on another table is always refused.
+- **The run's own data API token.** When it makes a dataset or a table, the command makes a data API token named `Intake setup (cli)` for the admin, with `data:admin` only and one day's life, uses it for those two steps, and revokes it before it ends. Its value never leaves the process. The workspace audit shows its making, its use and its revoke.
+- `--dry-run` checks the spec and the admin and prints the plan without writing anything, not even a migration or its backup: a database this build would still migrate is refused (start the server on this build first).
+- `--as` needs Better Auth (`AUTH_PROVIDER=betterauth`) and an active admin's account email. Run one setup at a time.
 - Exit codes: 0 done, 1 refused, 2 usage, with a one-line reason on stderr.
 
 ### Sessions and security
@@ -822,6 +855,36 @@ pnpm preview prune                 # remove previews older than the TTL, and tho
 
 **What a preview doesn't have.** Computers, mini app runtimes and the coding host need the Docker socket, which a preview never gets; email, sign-in providers, Socio Cloud and off-site backups aren't set up. A preview is for looking at a change, and for browser tests against its URL; `pnpm run check` and `pnpm test` stay the pass/fail checks.
 
+## Metrics for Prometheus
+
+`GET /metrics` (socio-157) shows Prometheus, in its text format, the health of service plugins' jobs ([PLUGINS.md, Job health](PLUGINS.md#job-health)) and the Socio version. It is off unless `METRICS_TOKEN` is set: then it answers 404, as any unknown path does. Set it to 24 or more random characters (`openssl rand -hex 32`), in a swarm as a secret through `METRICS_TOKEN_FILE`; a shorter value leaves it off, with a warning at start. With it set, only `Authorization: Bearer <METRICS_TOKEN>` reads it (compared in constant time), anything else gets 401 and nothing else, and the header is never logged.
+
+Scrape the app's own port over a network the app shares with Prometheus, not the public origin, where Cloudflare Access or the proxy would stand in the way:
+
+```yaml
+- job_name: socio
+  metrics_path: /metrics
+  authorization:
+      type: Bearer
+      credentials_file: /run/secrets/socio_metrics_token
+  static_configs:
+      - targets: ['company-brain_app:4310']
+        labels: { site: example-site }
+```
+
+Socio names no site itself: the scrape's `site` label does. Its labels are `plugin` (the plugin's id) and `plugin_job` (the job's id; Prometheus keeps `job` for the scrape), never a reason, an error code or a path. A plugin reports on at most 16 jobs.
+
+| Metric                                                                | Value                                                                                     |
+| --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `socio_plugin_job_failing{plugin,plugin_job}`                         | 1 while the job is failing (3 failed reports in a row, or failing for an hour), else 0    |
+| `socio_plugin_job_stale{plugin,plugin_job}`                           | 1 while it has sent no report for twice its interval (at least 10 minutes), else 0        |
+| `socio_plugin_job_failure_streak{plugin,plugin_job}`                  | Failed reports in a row; 0 after a success                                                |
+| `socio_plugin_job_last_success_timestamp_seconds{plugin,plugin_job}`  | When it last reported success, in Unix seconds; 0 if never                                |
+| `socio_plugin_job_failing_since_timestamp_seconds{plugin,plugin_job}` | When its current run of failures began, in Unix seconds, while it is failing; 0 otherwise |
+| `socio_build_info{version}`                                           | 1, with the running version                                                               |
+
+A job a plugin retires, or that sent nothing for 14 days after going stale, and the jobs of an uninstalled plugin, leave the output, so an alert on them resolves. A plugin's page is `<APP_ORIGIN>/settings/plugins/<plugin id>`.
+
 ## Production checklist
 
 Before the team uses a deployment:
@@ -1063,7 +1126,7 @@ curl -s -H "Authorization: Bearer $SOCIO_DATA_TOKEN" -H "Content-Type: applicati
 
 #### Intake tokens
 
-An outside form, such as a website's (a Cloudflare Worker), adds each submission as a row with an **intake token**, made by an admin in **Settings → Data API** under **Intake tokens** (`GET`, `POST` and `DELETE /api/data/intake-tokens/:id` with a session). It is shown once, as `cbdt_in_` and 43 characters, and the app keeps its SHA-256 only. It is narrower than a data API token and lives longer:
+An outside form, such as a website's (a Cloudflare Worker), adds each submission as a row with an **intake token**, made by an admin in **Settings → Data API** under **Intake tokens** (`GET`, `POST` and `DELETE /api/data/intake-tokens/:id` with a session), or from the server's shell with its dataset and table ([Intake tokens from the shell](#intake-tokens-from-the-shell)). It is shown once, as `cbdt_in_` and 43 characters, and the app keeps its SHA-256 only. It is narrower than a data API token and lives longer:
 
 - **One table, insert only.** It names one company dataset (owner `ws:workspace`, no plugin bound) and one of its tables, and its only routes are `POST /api/data/datasets/:id/tables/:table/rows` for that dataset's id and that table, with `{ "rows": [...], "key": ["id"] }`, and images for those rows' cards (below). Every other request is refused (`403`), and so are reads, updates, deletes and schema changes, other tables and other datasets. If the dataset is deleted or a plugin is bound to it, it adds rows nowhere (`404`).
 - **Insert or ignore.** With `key` (the table's primary key or a unique index), a row whose key is already there is left exactly as it is (`INSERT … ON CONFLICT DO NOTHING`), so a retry never duplicates or overwrites a row someone has triaged since. Without `key`, a duplicate is an error. The answer says which rows were new and which were already there: `{ "status": "done", "dataset", "table", "inserted": [0, 2], "existing": [1] }`, by index.

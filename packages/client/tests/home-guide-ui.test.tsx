@@ -225,12 +225,21 @@ for (const [name, layout] of Object.entries(layouts)) {
         expect(top).toBeGreaterThanOrEqual(layout.row.bottom);
         expect(top).toBeGreaterThan(layout.help.bottom);
         expect(wrapper.offsetHeight).toBe(layout.offer.height);
+        // A person's press comes at least a task after the offer shows up. Radix's
+        // layer starts listening for presses outside it on the next task after it
+        // mounts, and the offer can mount and be placed in the very render the
+        // waits above return on; a press in that same task goes unseen (the CI
+        // flake on main, 7a947e8). Let that one task pass, as a real press would.
+        await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
         // A press on New chat, as a pointer makes it: the offer puts itself away
         // for good ("not now", socio-151) and the press still starts the chat.
         act(() => {
             newChat!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 }));
             newChat!.click();
         });
+        // Put away by the press itself, before the new chat opens on another page.
+        expect(router.state.location.pathname).toBe('/');
+        expect(document.querySelector('[data-tour="onboarding-offer"]')).toBeNull();
         await until(() => router.state.location.pathname === '/chats/c-new', 'the new chat');
         expect(created).toEqual([{ dotId: 'd1', title: expect.any(String) }]);
         expect(document.querySelector('[data-tour="onboarding-offer"]')).toBeNull();

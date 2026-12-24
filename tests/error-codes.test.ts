@@ -69,6 +69,7 @@ const MOVED: Readonly<Record<string, readonly string[]>> = {
         'src/server/composition/http/edge.ts',
         'src/server/composition/http/dataspace.ts',
         'src/server/composition/http/plugins.ts',
+        'src/server/composition/http/metrics.ts',
     ],
     backup: ['src/server/composition/http/backup.ts'],
     settings: ['src/server/composition/http/settings.ts'],
