@@ -282,6 +282,14 @@ const rowsOf = (job: StampBackfill) =>
  * never analyzed. Either way the percent stays below 100 until the job ends.
  */
 function stampRowEstimate(db: DatabaseSync, table: string, order: string | undefined, cap: number): number | undefined {
+    // An estimate only steers the percent: whatever goes wrong reading it, progress goes by tables.
+    try {
+        return readRowEstimate(db, table, order, cap);
+    } catch {
+        return undefined;
+    }
+}
+function readRowEstimate(db: DatabaseSync, table: string, order: string | undefined, cap: number): number | undefined {
     const analyzed = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='sqlite_stat1'").get();
     if (analyzed) {
         // `stat` starts with the row count: of the table (its rowid tree, or a
@@ -298,11 +306,16 @@ function stampRowEstimate(db: DatabaseSync, table: string, order: string | undef
     }
     // One aggregate a subquery: SQLite answers a lone min() or max() of the rowid with a seek, both together with a scan.
     const name = `"${table.replaceAll('"', '""')}"`;
-    const span = db
-        .prepare(`SELECT (SELECT max(${order}) FROM ${name}) - (SELECT min(${order}) FROM ${name}) + 1 AS n`)
-        .get() as { n: unknown };
-    const rows = Number(span.n);
-    return Number.isSafeInteger(rows) && rows > 0 ? rows : undefined;
+    const statement = db.prepare(
+        `SELECT (SELECT max(${order}) FROM ${name}) - (SELECT min(${order}) FROM ${name}) + 1 AS n`,
+    );
+    // As a BigInt: a span past 2^53 would throw as a number. One past 2^63 is a REAL.
+    statement.setReadBigInts(true);
+    const span = (statement.get() as { n: unknown }).n;
+    if (typeof span !== 'bigint' || span <= 0n || span > BigInt(Number.MAX_SAFE_INTEGER)) {
+        return undefined;
+    }
+    return Number(span);
 }
 
 /** Rows one prune transaction deletes, so a writer never waits long. */
