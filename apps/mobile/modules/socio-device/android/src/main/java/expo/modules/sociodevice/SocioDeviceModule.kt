@@ -122,8 +122,9 @@ class SocioDeviceModule : Module() {
     }.runOnQueue(Queues.MAIN)
 
     // The app lock's cover: Android's own dialogs (Alert, the date picker) sit in windows above
-    // it, so they hide while it is closed and show again as it opens (socio-179, Dialogs.kt).
-    // Answers how many it hid or showed.
+    // it, so they hide while it is closed and show again as it opens (socio-179, Dialogs.kt); the
+    // native menus are dismissed as it closes (socio-181, Menus.kt). Answers how many dialogs it hid
+    // or showed.
     AsyncFunction("setDialogsCovered") { covered: Boolean ->
       Dialogs.setCovered(appContext.currentActivity, covered)
     }.runOnQueue(Queues.MAIN)

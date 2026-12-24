@@ -117,7 +117,8 @@ public final class SocioDeviceModule: Module {
     }
 
     // The app lock's cover: React Native's alerts sit in windows above it, so they hide while it
-    // is closed and show again as it opens (socio-179, DialogCover.swift).
+    // is closed and show again as it opens (socio-179, DialogCover.swift); the native menus are
+    // dismissed as it closes (socio-181).
     AsyncFunction("setDialogsCovered") { (covered: Bool) -> Int in
       MainActor.assumeIsolated {
         let cover = self.dialogCover ?? DialogCover()

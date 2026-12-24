@@ -1611,7 +1611,8 @@ sign-in): it signs nothing out. The rules are `src/shell/app-lock.ts` under Node
   `screens/cover-aware-modal.tsx`, `tests/shell/cover-dialogs.test.ts`) and every `DialogFragment`
   (Alert, the date picker), on iOS the windows above the app's (Alert, `Alert.prompt`), through
   socio-device's `setDialogsCovered` on every change of the cover (`platform/cover-dialogs.ts`). The
-  native menus' popups are not covered. So what the cover itself asks is drawn within it, never a
+  native menus (MenuView's Android popup menu, iOS's button and context menus) are dismissed as it
+  closes, never shown again (socio-181): a menu holds nothing typed, and a dismissed one runs no item. So what the cover itself asks is drawn within it, never a
   system dialog: the unmet screen's Remove from this device turns into the question (its title, what
   goes, Cancel and the destructive Remove), said through `announce`'s `cover`. Not verified on a device: whether React draws the cover before
   iOS takes the snapshot, and the dialogs' hiding on either platform (iOS's isn't compiled yet).
