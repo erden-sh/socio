@@ -22,6 +22,7 @@
     "backends.context": "Part of a backend's summary line: the model's context window, {{tokens}} tokens long (as in \"32,768-token context\").",
     "backends.context-environment": "Like backends.context, when the window comes from the server's MODEL_CONTEXT_WINDOW setting because none is set on the backend. Keep MODEL_CONTEXT_WINDOW as is: it is a setting's name.",
     "backends.context-default": "Like backends.context, when neither the backend nor the server sets a window, so the built-in default applies.",
+    "backends.context-saved-wins": "Shown under a backend when its saved context window ({{tokens}} tokens) is smaller than the server's MODEL_CONTEXT_WINDOW setting ({{environment}} tokens) for the same address and model: the saved window wins. Says how to use the setting instead: open Edit (the button below, translate as that button) and clear the context window field. Keep MODEL_CONTEXT_WINDOW as is: it is a setting's name.",
     "backends.key-stored": "End of a backend's summary line: an API key is stored for it.",
     "backends.no-key": "End of a backend's summary line: no API key is stored for it.",
     "backends.test-passed": "Result of the last connection test of a backend. {{detail}} is the server's reply, in English. <muted> wraps the time of the test in parentheses; <when/> is that time. Keep both tags.",
