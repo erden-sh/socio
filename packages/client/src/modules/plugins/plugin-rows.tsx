@@ -10,7 +10,12 @@ import type {
     PluginStorageWarning,
 } from '@socio/shared/plugins/plugin-backup';
 import type { PluginConfigField } from '@socio/shared/plugins/plugin-config';
-import type { PluginUpdateReview } from '@socio/shared/plugins/plugin-update';
+import type {
+    PluginHistoryEntry,
+    PluginRollbackReview,
+    PluginRollbackUnavailable,
+    PluginUpdateReview,
+} from '@socio/shared/plugins/plugin-update';
 import { OPEN_ANY_HTTPS_SCOPE, type PluginHostAccess } from '@socio/shared/plugins/plugins';
 
 import { useErrorText } from '../../i18n/error-text';
@@ -87,7 +92,13 @@ export interface InstalledRow {
      * socio-62: a service plugin's Install updates automatically: on, with
      * the name of who turned it on and when (ms), or off.
      */
-    autoUpdate?: { enabled: boolean; setBy?: string; setAt?: number };
+    autoUpdate?: { enabled: boolean; setBy?: string; setAt?: number; stoppedAt?: number };
+    /**
+     * socio-173: **Roll back** to the version it ran before its last update,
+     * with its review, or why it isn't offered; and its recent versions.
+     */
+    rollback?: { version: string; review: PluginRollbackReview } | { unavailable: PluginRollbackUnavailable };
+    history?: PluginHistoryEntry[];
     running: number;
     state: string;
     origin: string;

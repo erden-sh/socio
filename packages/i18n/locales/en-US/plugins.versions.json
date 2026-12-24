@@ -1,0 +1,27 @@
+{
+    "title": "Versions",
+    "intro": "Roll back goes back to the version this extension ran before its last update, with the same review as Update.",
+    "rollback": "Roll back to {{version}}",
+    "unavailable": {
+        "none": "No earlier version is recorded to go back to. Versions are recorded from this release of Socio on.",
+        "of_rollback": "This version is itself a rollback. Use Update to go forward again.",
+        "not_digest": "The earlier version’s image isn’t pinned by digest, so it can’t be run again exactly.",
+        "unsupported": "This release of Socio no longer accepts the earlier version’s manifest.",
+        "data_schema": "The running version may have converted the extension’s own data to a newer format, which the earlier version can’t open."
+    },
+    "history": "Recent versions",
+    "entry": "{{version}}: {{how}}, {{date}}",
+    "entryBy": "{{version}}: {{how}} by {{name}}, {{date}}",
+    "how": {
+        "baseline": "running when versions began to be recorded",
+        "observed": "changed outside this release of Socio",
+        "install": "installed",
+        "update": "updated",
+        "site": "updated as the site file approved",
+        "auto": "updated automatically",
+        "rollback": "rolled back",
+        "auto-rollback": "rolled back automatically"
+    },
+    "held": "Update to {{version}} waits for Update: this extension was rolled back from it, so it installs only when an admin presses Update.",
+    "autoUpdateStopped": "Turned off on {{date}}: the extension was rolled back automatically twice within 7 days. Turn it on again once it’s fixed."
+}

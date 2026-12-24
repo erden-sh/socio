@@ -154,6 +154,14 @@ export interface RuntimeServiceStatus {
     registry?: string;
     /** Its running tasks' ids, for `x-cb-runtime-task` (CB-458); absent from an older runtime. */
     tasks?: string[];
+    /**
+     * Its running tasks that run the service's current task template
+     * (socio-173): with `revision`, evidence that the provisioned revision
+     * itself runs, not an older task mid-rollout. Absent when the runtime
+     * can't tell (a task or the service without a container revision, or an
+     * older runtime).
+     */
+    runningCurrent?: number;
 }
 
 /** A registry login sent with a plugin service's provision, with its fingerprint. */

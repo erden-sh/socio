@@ -114,6 +114,14 @@ export interface PluginServiceStatus {
     registry?: string;
     /** Its running tasks' ids (CB-458), for `x-cb-runtime-task`. */
     tasks?: string[];
+    /**
+     * Its running tasks that run the service's current task template
+     * (socio-173): with `revision`, evidence that the provisioned revision
+     * itself runs, not an older task mid-rollout. Absent when the runtime
+     * can't tell (a task or the service without a container revision, or an
+     * older runtime).
+     */
+    runningCurrent?: number;
 }
 
 const LIST_TTL_MS = 2_000;
@@ -735,6 +743,12 @@ export class PluginServices {
         const tasks = await this.engine.tasks(existing.name);
         const running = tasks.filter((task) => task.state === 'running').length;
         const ids = [...new Set(tasks.flatMap((task) => (task.state === 'running' && task.task ? [task.task] : [])))];
+        const live = tasks.filter((task) => task.state === 'running');
+        // socio-173: only when every running task's revision and the service's are known.
+        const runningCurrent =
+            existing.revision && live.every((task) => task.revision)
+                ? live.filter((task) => task.revision === existing.revision).length
+                : undefined;
         return {
             id,
             service: existing.name,
@@ -746,6 +760,7 @@ export class PluginServices {
             ...(existing.labels['socio.identity'] ? { identity: Number(existing.labels['socio.identity']) } : {}),
             ...(existing.labels[REGISTRY_LABEL] ? { registry: existing.labels[REGISTRY_LABEL] } : {}),
             tasks: ids,
+            ...(runningCurrent !== undefined ? { runningCurrent } : {}),
         };
     }
 

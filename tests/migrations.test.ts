@@ -708,6 +708,8 @@ it('gives a fresh database and a release-1 database the same schema, keeping its
         // Empty until an admin installs one. Planner tables are not here; they
         // are created when that plugin is installed.
         ['plugin_access_generation', 0],
+        // socio-173: the 7-day guard's stops of automatic updates (plugins 9).
+        ['plugin_auto_update_stops', 0],
         // socio-7: the catalogs admins add (plugins 6), none yet.
         ['plugin_catalogs', 0],
         ['plugin_codes', 0],
@@ -717,6 +719,8 @@ it('gives a fresh database and a release-1 database the same schema, keeping its
         // socio-157: plugins' job reports and their admins' notices (plugins 8).
         ['plugin_job_notices', 0],
         ['plugin_jobs', 0],
+        // socio-173: each install's adopted manifests (plugins 9), none without installs.
+        ['plugin_manifest_history', 0],
         // CB-527: plugins' release notes, the version read, who saw them (plugins 5).
         ['plugin_release_notes', 0],
         ['plugin_release_seen', 0],

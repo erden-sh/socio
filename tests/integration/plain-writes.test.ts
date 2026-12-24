@@ -108,6 +108,8 @@ const KNOWN = new Map<string, number>([
     // The runs migration 3's event times backfill, in the migration's
     // transaction: moved with the runs schema from local-runner.ts.
     ['src/server/runs/migrations.ts', 1],
+    // socio-173: plugins migration 9's baseline history rows, in the migration's transaction.
+    ['src/server/plugins/migrations.ts', 1],
     // CB-194: a turn's references, one autocommit insert each on the runner's
     // own connection, as before: moved from runs' infra.
     ['packages/foundation/src/runs/run-refs.ts', 1],

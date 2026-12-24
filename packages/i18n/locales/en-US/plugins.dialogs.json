@@ -51,5 +51,21 @@
         "keep": "Keep it",
         "uninstall": "Uninstall",
         "uninstalling": "Uninstalling…"
+    },
+    "rollback": {
+        "title": "Roll {{name}} back to {{version}}?",
+        "intro": "{{name}} goes back to the version it ran before its last update. Its data, datasets and who can use it stay.",
+        "additions": "What the earlier version has that the running one doesn’t",
+        "removals": "What the earlier version doesn’t have",
+        "removed": "Settings it deletes",
+        "removed-intro": "The earlier version doesn’t have these settings, so their saved values are deleted:",
+        "invalid": "Settings the earlier version may not accept",
+        "invalid-intro": "Their values stay and show an error until you change them:",
+        "lost": "Settings that don’t come back",
+        "lost-intro": "The update deleted these values; set them again after rolling back:",
+        "private-data": "This extension keeps data in its own storage. Socio can’t tell whether the running version changed it in a way the earlier one can’t read.",
+        "cancel": "Cancel",
+        "confirm": "Roll back",
+        "busy": "Rolling back…"
     }
 }

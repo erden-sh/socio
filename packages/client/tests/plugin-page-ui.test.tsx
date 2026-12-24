@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { activeLocale, setActiveLocale } from '@socio/shared/locale';
 import type { PluginJobView } from '@socio/shared/plugins/plugin-jobs';
-import type { PluginUpdateReview } from '@socio/shared/plugins/plugin-update';
+import type { PluginRollbackReview, PluginUpdateReview } from '@socio/shared/plugins/plugin-update';
 import type { State, User, WorkspaceState } from '@socio/shared/types';
 
 import type { PluginJobs } from '../src/modules/plugins/plugin-jobs';
@@ -1708,5 +1708,94 @@ it('says when the setting installs an update at the next check, or why it waits 
     await until(() => slot('plugin-update-approval')?.dataset.state === 'held', 'the held line');
     expect(slot('plugin-update-approval')!.textContent).toBe(
         'Update to 1.3.0 waits for Update: it adds access, which only an admin may confirm.',
+    );
+});
+
+// socio-173: Roll back, its review, the recent versions, and the lines the guard and a rollback leave.
+const ROLLBACK = {
+    version: '1.1.0',
+    from: 'c'.repeat(64),
+    to: 'd'.repeat(64),
+    additions: [{ key: 'permission:person:read', kind: 'permission', permission: 'person:read' }],
+    removals: [{ key: 'egress:api.example.com', kind: 'egress', host: 'api.example.com' }],
+    removedSettings: ['NEW_REGION'],
+    invalidSettings: ['MODE'],
+    lostSettings: ['OLD_TOKEN'],
+    privateData: true,
+    keys: ['permission:person:read', 'setting-removed:NEW_REGION', 'setting-invalid:MODE', 'private-data'],
+} satisfies PluginRollbackReview;
+
+it('reviews a rollback like an update, and rolls back with an acknowledgment of everything it listed', async () => {
+    const at = Date.UTC(2026, 11, 24, 9, 30);
+    list = {
+        catalog: [],
+        installed: [
+            planner({
+                rollback: { version: '1.1.0', review: ROLLBACK },
+                history: [
+                    { version: '1.2.0', how: 'auto', by: '', at },
+                    { version: '1.1.0', how: 'install', by: 'Ada Admin', at },
+                ],
+            }),
+        ],
+    };
+    open('/settings/plugins/events');
+    await until(() => !!part('plugin-rollback'), 'the rollback button');
+    expect(part('plugin-rollback')!.textContent).toBe('Roll back to 1.1.0');
+    const history = slot('plugin-history')!;
+    expect([...history.querySelectorAll('li')].map((li) => li.textContent)).toEqual([
+        expect.stringMatching(/^1\.2\.0: updated automatically, /),
+        expect.stringMatching(/^1\.1\.0: installed by Ada Admin, /),
+    ]);
+    act(() => part('plugin-rollback')!.click());
+    await until(() => !!slot('plugin-rollback-review'), 'the review');
+    const review = slot('plugin-rollback-review')!;
+    expect(review.textContent).toContain('Roll Events back to 1.1.0?');
+    expect(slot('plugin-rollback-additions', review)?.querySelector('li')?.dataset.key).toBe('permission:person:read');
+    expect(slot('plugin-rollback-removals', review)?.textContent).toContain('api.example.com');
+    expect(slot('plugin-rollback-removed-settings', review)?.textContent).toContain('NEW_REGION');
+    expect(slot('plugin-rollback-invalid-settings', review)?.textContent).toContain('MODE');
+    expect(slot('plugin-rollback-lost-settings', review)?.textContent).toContain('OLD_TOKEN');
+    expect(slot('plugin-rollback-private-data', review)).not.toBeNull();
+    await act(async () => part('plugin-rollback-confirm')!.click());
+    await until(() => !slot('plugin-rollback-review'), 'the review to close');
+    expect(requests.filter((r) => r.path.endsWith('/rollback'))).toEqual([
+        {
+            path: '/api/plugins/events/rollback',
+            method: 'POST',
+            body: { acknowledged: { from: ROLLBACK.from, to: ROLLBACK.to, keys: ROLLBACK.keys } },
+        },
+    ]);
+});
+
+it('says why it can’t roll back, that an update waits because it was rolled back from, and that the guard turned automatic updates off', async () => {
+    list = {
+        catalog: [],
+        installed: [
+            planner({
+                rollback: { unavailable: 'data_schema' },
+                history: [],
+                update: {
+                    ...REVIEW,
+                    version: '1.2.0',
+                    additions: [],
+                    removedSettings: [],
+                    openAnyHttps: false,
+                    addsOpenAnyHttps: false,
+                    approval: { source: 'setting', approvedBy: 'Ada Admin', state: 'held', reason: 'rolled_back' },
+                },
+                autoUpdate: { enabled: false, stoppedAt: Date.UTC(2026, 11, 24, 9, 30) },
+            }),
+        ],
+    };
+    open('/settings/plugins/events');
+    await until(() => !!part('plugin-rollback-unavailable'), 'the reason');
+    expect(part('plugin-rollback')).toBeNull();
+    expect(part('plugin-rollback-unavailable')!.textContent).toContain('converted the extension’s own data');
+    expect(slot('plugin-history')).toBeNull();
+    await until(() => !!part('plugin-auto-update-stopped'), 'the stop line');
+    expect(part('plugin-auto-update-stopped')!.textContent).toMatch(/rolled back automatically twice within 7 days/);
+    expect(slot('plugin-update-approval')!.textContent).toBe(
+        'Update to 1.2.0 waits for Update: this extension was rolled back from it, so it installs only when an admin presses Update.',
     );
 });

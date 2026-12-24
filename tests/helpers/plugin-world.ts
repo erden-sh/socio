@@ -241,5 +241,5 @@ export async function world(
             ownerUserId: string;
             deletedAt: number | null;
         }>;
-    return { http, workspace, platform, delivered, proof, exchange, withToken, as, datasync, datasetRows };
+    return { http, workspace, platform, delivered, proof, exchange, withToken, as, datasync, datasetRows, engine };
 }
