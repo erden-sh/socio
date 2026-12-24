@@ -328,6 +328,8 @@ export const TableView = onDemand(
         table,
         fieldsSaved = 0,
         refreshed,
+        openViewId,
+        emptyState,
     }: {
         datasetId: string;
         table: string;
@@ -335,6 +337,17 @@ export const TableView = onDemand(
         fieldsSaved?: number;
         /** A new copy of the dataset (a revalidation, a change elsewhere): the rows are read again. */
         refreshed?: unknown;
+        /**
+         * The view to open first, when the person can see it (a plugin's page,
+         * factory-292); otherwise, and without it, the one they used last.
+         */
+        openViewId?: string;
+        /**
+         * Shown in place of the rows when the view has none and no filter is
+         * on: a plugin page's own first-run words, as written. With a filter
+         * on, the layout's usual "no rows" stays.
+         */
+        emptyState?: { title: string; body?: string };
     }) {
         const { t } = useTranslation(['dataspace.views']);
         const problemWords = useProblemText('dataspace.views');
@@ -346,6 +359,8 @@ export const TableView = onDemand(
         const [list, setList] = useState<ViewListResponse>();
         const [failed, setFailed] = useState(false);
         const [viewId, setViewId] = useState<string>();
+        // Read when the list first opens: a later change of the prop doesn't move the person.
+        const firstView = useRef(openViewId);
         const [definition, setDefinition] = useState<ViewDefinitionResponse>();
         // What the person sees: their draft as they are editing it.
         const [working, setWorking] = useState<ViewDefinition>();
@@ -804,7 +819,8 @@ export const TableView = onDemand(
             let live = true;
             void loadList().then((answer) => {
                 if (live && answer) {
-                    void open(answer.lastUsedViewId);
+                    const first = firstView.current;
+                    void open(first && answer.views.some((v) => v.id === first) ? first : answer.lastUsedViewId);
                 }
             });
             return () => {
@@ -1504,6 +1520,18 @@ export const TableView = onDemand(
         if (clashes[0]) {
             clashKey.current = clashes[0].conflict.row.key;
         }
+        // A page's own empty state (factory-292): no rows at all, nothing more to load, no filter on,
+        // and not an answer cut short (its first row too big to send: the usual note says so).
+        const showEmpty =
+            !!emptyState &&
+            !!rows &&
+            !loading &&
+            !rows.page.truncated &&
+            layout !== 'calendar' &&
+            filterCount === 0 &&
+            rows.rows.length === 0 &&
+            !rows.page.next &&
+            !Object.values(rows.columns ?? {}).some(Boolean);
         return (
             <section
                 ref={viewRoot}
@@ -1698,7 +1726,19 @@ export const TableView = onDemand(
                         </ul>
                     </div>
                 )}
+                {preparing === undefined && showEmpty && emptyState && (
+                    <div
+                        className="grid justify-items-center gap-1 rounded-lg border border-dashed px-6 py-12 text-center"
+                        data-slot="view-empty"
+                    >
+                        <p className="font-medium">{emptyState.title}</p>
+                        {emptyState.body && (
+                            <p className="max-w-prose text-sm text-muted-foreground">{emptyState.body}</p>
+                        )}
+                    </div>
+                )}
                 {preparing === undefined &&
+                    !showEmpty &&
                     (layout === 'list' ? (
                         <ListView label={rowsLabel} {...layoutRows} />
                     ) : layout === 'gallery' ? (

@@ -4,6 +4,7 @@ import { Navigate, useLocation, useNavigate, useNavigationType, useParams } from
 
 import { useTranslation } from '@socio/i18n/react';
 import { readApiErrorBody } from '@socio/shared/api-error';
+import { pluginPageAt } from '@socio/shared/plugins/plugin-pages';
 import { PLUGIN_QUERY_CODES, pluginQueryPath } from '@socio/shared/plugins/plugin-query';
 import {
     PLUGIN_DATASET_BRIDGE_CODES,
@@ -28,6 +29,7 @@ import {
 import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 import { bundledPluginPages } from '../../plugins/bundled';
+import { useFlag } from '../../shell/flags';
 import { useShell } from '../../shell/shell-context';
 import { WorkspacePage } from '../../views/WorkspacePage';
 
@@ -37,6 +39,7 @@ import { OpenLinkDialog } from './OpenLinkDialog';
 import { managePath, pluginPath } from './plugin-rows';
 import { usePluginFrameAction } from './plugin-title-crumb';
 import { PluginOpen } from './PluginOpen';
+import { PluginViewPage } from './PluginViewPage';
 
 import { Button } from '@/components/ui/button';
 import { useThemeChoice } from '@/shell/theme';
@@ -96,6 +99,7 @@ export function PluginFrame() {
     const { pluginId = '', '*': rest = '' } = useParams();
     const { workspace } = useShell();
     const plugin = workspace.plugins?.find((item) => item.id === pluginId);
+    const viewsOn = useFlag('dataset-views');
     if (rest && !plugin?.routes) {
         // `manage` before the lookup: a disabled plugin's settings are still an admin's.
         const to = /^manage\/?$/i.test(rest) ? managePath(pluginId) : pluginPath(pluginId);
@@ -110,8 +114,16 @@ export function PluginFrame() {
     if (plugin.display !== 'embed') {
         return <PluginOpen key={plugin.id} plugin={plugin} />;
     }
+    // A page that shows one of the plugin's dataset views (factory-292): the
+    // workspace's own view in place of the frame, with dataset views on.
+    const page = viewsOn ? pluginPageAt(plugin.pages, `/${rest}`) : undefined;
+    if (page) {
+        return (
+            <PluginViewPage key={`${plugin.id}${page.path}`} plugin={plugin} page={page} missing={<PluginMissing />} />
+        );
+    }
     // Keyed on the plugin only: its route moving never remounts the frame.
-    return <ServicePlugin key={plugin.id} plugin={plugin} />;
+    return <ServicePlugin key={plugin.id} plugin={plugin} viewsOn={viewsOn} />;
 }
 
 /** Not installed, disabled, or not for this person. */
@@ -160,7 +172,7 @@ const MIRROR_STATE = { pluginMirror: true } as const;
 const isMirror = (state: unknown) =>
     !!state && typeof state === 'object' && (state as { pluginMirror?: unknown }).pluginMirror === true;
 
-function ServicePlugin({ plugin }: { plugin: PluginLauncherEntry }) {
+function ServicePlugin({ plugin, viewsOn }: { plugin: PluginLauncherEntry; viewsOn: boolean }) {
     const { t } = useTranslation(['plugins.frame']);
     // The latest t, for the launch, which shouldn't run again when the language changes.
     const latestT = useRef(t);
@@ -183,6 +195,13 @@ function ServicePlugin({ plugin }: { plugin: PluginLauncherEntry }) {
         (route: PluginRoute | undefined) =>
             !!route && pluginFramePath(route.path, frameList ? frameList.split('\n') : undefined),
         [frameList],
+    );
+    // The app may lead to one of its view pages (factory-292), which the
+    // workspace draws itself: the address may name it, though it is never framed.
+    const pagePaths = viewsOn ? (plugin.pages?.map((page) => page.path).join('\n') ?? '') : '';
+    const mirrorable = useCallback(
+        (route: PluginRoute) => frameable(route) || (!!pagePaths && pagePaths.split('\n').includes(route.path)),
+        [frameable, pagePaths],
     );
     // This frame's queries in flight, by the plugin's id for each (step 15c):
     // never another frame's, and ended with the frame.
@@ -492,13 +511,13 @@ function ServicePlugin({ plugin }: { plugin: PluginLauncherEntry }) {
             // Never a path outside `bridge.frame`: the address only names pages the workspace frames.
             if (routes && data.type === 'route') {
                 const route = { path: data.path, query: data.query, hash: data.hash };
-                if (frameable(route)) {
+                if (mirrorable(route)) {
                     mirror(route, true);
                 }
             }
             if (routes && data.type === 'navigate') {
                 const route = pluginRouteFromString(data.path);
-                if (route && frameable(route)) {
+                if (route && mirrorable(route)) {
                     mirror(route, data.replace);
                 }
             }
@@ -515,7 +534,7 @@ function ServicePlugin({ plugin }: { plugin: PluginLauncherEntry }) {
         query,
         postAppearance,
         endQueries,
-        frameable,
+        mirrorable,
     ]);
 
     // The picker's answer, to the window that asked, at the frame's own origin, while it is still this frame's.

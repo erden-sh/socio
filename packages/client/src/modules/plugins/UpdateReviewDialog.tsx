@@ -265,6 +265,11 @@ function useAdditionLabel() {
                 return t('plugins.dialogs:additions.always-ask-dropped');
             case 'bridge-routes':
                 return t('plugins.dialogs:additions.bridge-routes');
+            case 'page-view':
+                return t('plugins.dialogs:additions.page-view', {
+                    title: addition.title,
+                    dataset: addition.dataset,
+                });
             case 'bridge-query':
                 return t('plugins.dialogs:additions.bridge-query');
             case 'secret':

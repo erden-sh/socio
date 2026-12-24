@@ -1,4 +1,5 @@
 import type { PluginOrigins } from './plugin-config.js';
+import type { PluginPage } from './plugin-pages.js';
 import {
     PLUGIN_DEFAULT_CPUS,
     PLUGIN_DEFAULT_MEMORY_MB,
@@ -41,6 +42,13 @@ export type PluginUpdateAddition =
     | { key: string; kind: 'always-ask-dropped' }
     /** Deep links (`bridge.routes`). */
     | { key: string; kind: 'bridge-routes' }
+    /**
+     * A page that shows one of its dataset views (`pages`, factory-292), at
+     * an address or on a view the installed version doesn't show. It grants
+     * no access: people see it only where the data is shared with them.
+     * `dataset` is the need's name, the plugin's own label for the dataset.
+     */
+    | { key: string; kind: 'page-view'; path: string; title: string; dataset: string }
     /** Reads workspace data as the viewer from its page (`bridge.query`, CB-452). */
     | { key: string; kind: 'bridge-query' }
     /** A Socio Secret it reads (`secrets`), required or optional. */
@@ -271,6 +279,23 @@ export function pluginUpdateDiff(
     if (next.bridge?.routes === true && installed.bridge?.routes !== true) {
         add({ key: 'bridge.routes', kind: 'bridge-routes' });
     }
+    // Pages that show a dataset view: one at a new address, or one that now
+    // shows another view. A new title alone adds nothing. The references
+    // resolve without regard to case, as the data space compares them; the
+    // path is a route, matched exactly.
+    const pageRef = (page: PluginPage) => `${page.view.dataset}/${page.view.table}/${page.view.view}`.toLowerCase();
+    const shownPages = new Set((installed.pages ?? []).map((page) => `${page.path} ${pageRef(page)}`));
+    for (const page of next.pages ?? []) {
+        if (!shownPages.has(`${page.path} ${pageRef(page)}`)) {
+            add({
+                key: `page-view:${page.path}:${pageRef(page)}`,
+                kind: 'page-view',
+                path: page.path,
+                title: page.title,
+                dataset: page.view.dataset,
+            });
+        }
+    }
     // A new way for its page to read data as the person viewing it, beyond
     // what the dataset needs' review covers (step 15c).
     if (next.bridge?.query === true && installed.bridge?.query !== true) {
@@ -413,7 +438,9 @@ export function pluginUpdateAdditionLabel(addition: PluginUpdateAddition): strin
         case 'always-ask-dropped':
             return 'No longer shows the person’s card on every socio access request';
         case 'bridge-routes':
-            return 'Gets deep links: its own pages get workspace addresses';
+            return 'Its pages get their own addresses, so people can link straight to a page like Backlog.';
+        case 'page-view':
+            return `Shows ${addition.title} as a Socio view of its ${addition.dataset} data. People see it only if that data is shared with them.`;
         case 'bridge-query':
             return 'Its page can read workspace data as the person viewing it';
         case 'secret':

@@ -25,5 +25,16 @@
     "no-page.description": "Text under \"No page for this extension\". Socio is the product's name; socios are its AI agents (lowercase); connected agents are outside AI tools linked to the workspace.",
     "opening": "Read by screen readers only, on the placeholder shown while an extension's page opens.",
     "fallback": "Shown above an extension's page when the extension didn't open inside Socio, followed by the \"Open in a new tab\" button.",
-    "opening-settings": "Shown in place of an extension's page for the moment the workspace takes to open one of its settings pages, after the extension asked for it."
+    "opening-settings": "Shown in place of an extension's page for the moment the workspace takes to open one of its settings pages, after the extension asked for it.",
+    "page.loading": "Accessible label while an extension's page that shows a table of data loads. {{page}} is the page's name, which the extension's maker wrote (like Backlog).",
+    "page.failed": "Error on an extension's data page when it couldn't be loaded.",
+    "page.not-shared": "Shown on an extension's page that shows a view of data (a table, a list, a calendar…) the person can't read. A Space is a team area people are members of. Keep it calm and practical: nothing is broken, an admin only has to share the data. The _board variant is used when the view is a board (cards in columns).",
+    "page.not-shared_board": "The same message when the page shows a board: cards in columns, like a kanban board. Use the word your language's apps use for such a board.",
+    "page.share": "Button for an admin that opens the data's page, where they choose which Space it is shared with.",
+    "page.unshared": "Note above an extension's data page, shown only to admins, when members can't see the data yet because it isn't shared with any Space. Used when the page shows a view that isn't a board (a table, a list, a calendar…).",
+    "page.unshared_board": "The same admin note when the page shows a board: cards in columns, like a kanban board.",
+    "page.fallback": "Quiet note above the data on an extension's page when the saved view it was made to open was deleted, so the table's standard view (all rows) shows instead. {{table}} is the table's name.",
+    "page.invalid": "Shown when an extension's page points at data its own description doesn't declare. {{plugin}} is the extension's name. Not the person's fault: the extension's maker must fix it.",
+    "page.unbound": "Shown when the dataset an extension's page shows isn't connected to the extension. {{plugin}} is the extension's name. An admin connects it on the extension's page under Settings.",
+    "page.table-missing": "Shown when the table an extension's page shows was removed from its dataset."
 }
