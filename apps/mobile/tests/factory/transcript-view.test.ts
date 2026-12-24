@@ -127,7 +127,7 @@ describe('the rows', () => {
             tool('Edit', { file_path: '/w/app.config.ts', old_string: 'a\nb\nc', new_string: 'a\nB\nc\nd' }, 'a'),
             result('a', 'updated'),
             tool('Write', { file_path: '/w/README.md', content: 'one\ntwo\n' }, 'b'),
-            result('b', 'created'),
+            result('b', 'File created successfully at: /w/README.md'),
         ]);
         expect(group).toMatchObject({
             title: 'Edited 2 files',
@@ -136,6 +136,89 @@ describe('the rows', () => {
             detail: 'app.config.ts, README.md',
         });
         expect(groupLabel(group!)).toBe('Edited 2 files, 4 lines added, 1 removed, app.config.ts, README.md');
+    });
+
+    it('counts only the edits that went through: not a failed one, nor one still running', () => {
+        const edit = (use: string) =>
+            tool('Edit', { file_path: `/w/${use}.ts`, old_string: 'a', new_string: 'b' }, use);
+        const [some] = groups([
+            edit('a'),
+            result('a', 'updated'),
+            edit('b'),
+            result('b', 'old_string not found', T, true),
+        ]);
+        expect(some).toMatchObject({ added: 1, removed: 1, failed: 1 });
+        const [none] = groups([edit('c'), result('c', 'old_string not found', T, true), edit('d')]);
+        expect(none).toMatchObject({ added: null, removed: null, failed: 1, running: 1 });
+    });
+
+    it("has no counts when an input can't say what changed", () => {
+        const counted = (name: string, input: unknown, said = 'updated') =>
+            groups([tool(name, input, 'a'), result('a', said)])[0];
+        expect(
+            counted('Edit', { file_path: '/w/a', old_string: 'a', new_string: 'b', replace_all: true }),
+        ).toMatchObject({
+            added: null,
+        });
+        expect(
+            counted('MultiEdit', {
+                file_path: '/w/a',
+                edits: [
+                    { old_string: 'a', new_string: 'b' },
+                    { old_string: 'c', new_string: 'd', replace_all: true },
+                ],
+            }),
+        ).toMatchObject({ added: null });
+        expect(
+            counted('MultiEdit', { file_path: '/w/a', edits: [{ old_string: 'a', new_string: 'b\nc' }] }),
+        ).toMatchObject({ added: 2, removed: 1 });
+        // A Write counts only when it created the file: over one that existed it replaced lines it never names.
+        expect(
+            counted('Write', { file_path: '/w/a', content: 'x\ny' }, 'The file /w/a has been updated.'),
+        ).toMatchObject({
+            added: null,
+        });
+        expect(
+            counted('Write', { file_path: '/w/a', content: 'x\ny' }, 'File created successfully at: /w/a'),
+        ).toMatchObject({
+            added: 2,
+            removed: 0,
+        });
+        // A notebook cell inserted is all new; one replaced or deleted had a source the input leaves out.
+        expect(counted('NotebookEdit', { notebook_path: '/w/n', new_source: 'x', edit_mode: 'insert' })).toMatchObject({
+            added: 1,
+            removed: 0,
+        });
+        expect(counted('NotebookEdit', { notebook_path: '/w/n', new_source: 'x', edit_mode: 'replace' })).toMatchObject(
+            {
+                added: null,
+            },
+        );
+        expect(counted('NotebookEdit', { notebook_path: '/w/n', new_source: '', edit_mode: 'delete' })).toMatchObject({
+            added: null,
+        });
+    });
+
+    it('says a call with no result is unfinished once its turn ended, and running before that', () => {
+        const end = (ok: boolean): TranscriptItem => ({ id: id(), at: T, kind: 'turn-end', ok });
+        for (const ok of [true, false]) {
+            const [stopped, going] = groups([
+                tool('Bash', { command: 'pnpm gate' }, 'a'),
+                end(ok),
+                tool('Bash', { command: 'ls' }, 'b'),
+            ]);
+            expect(stopped).toMatchObject({ running: 0, unfinished: 1 });
+            expect(groupLine(stopped!)).toBe('pnpm gate · unfinished');
+            expect(going).toMatchObject({ running: 1, unfinished: 0 });
+            expect(groupLine(going!)).toBe('ls · running');
+        }
+        const [two] = groups([
+            tool('Bash', { command: 'a' }, 'a'),
+            tool('Bash', { command: 'b' }, 'b'),
+            result('b', 'ok'),
+            end(false),
+        ]);
+        expect(groupLine(two!)).toBe('a · 1 unfinished');
     });
 
     it('has no counts for an edit whose input the broker cut', () => {
