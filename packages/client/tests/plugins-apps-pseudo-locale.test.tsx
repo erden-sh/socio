@@ -1110,6 +1110,7 @@ it('lists every update addition in en-XA', async () => {
             { key: '22', kind: 'memory', from: 256, to: 512 },
             { key: '23', kind: 'volume', name: 'data' },
             { key: '24', kind: 'bridge-query' },
+            { key: '25', kind: 'page-view', path: '/board', title: 'Board', dataset: 'items' },
         ],
         removedSettings: ['MODE'],
         openAnyHttps: true,
