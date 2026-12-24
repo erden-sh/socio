@@ -329,6 +329,49 @@ it('rereads the view’s rows on a revalidation, keeping the view it shows', asy
     expect(host.querySelector('[role="tab"][aria-selected="true"]')!.getAttribute('data-view-id')).toBe('v_board');
 });
 
+it('opens the default view when a refresh finds the declared one deleted, and stays there', async () => {
+    serve(shown(), VIEWS, [row(1, 'open')]);
+    const router = mount('member');
+    await until(() => !!slot('view-board'), 'the board');
+    const gone = { default: VIEWS.default };
+    serve(shown({ viewId: 'default', fallback: true }), gone, [row(1, 'open'), row(2, 'done')]);
+    await act(() => router.revalidate());
+    await until(() => !!host.querySelector('table'), 'the default table');
+    const selected = () => host.querySelector('[role="tab"][aria-selected="true"]')!.getAttribute('data-view-id');
+    expect(selected()).toBe('default');
+    expect(slot('plugin-view-fallback')).not.toBeNull();
+    expect(host.querySelectorAll('tbody tr')).toHaveLength(2);
+    expect(asked.some((call) => call.endsWith(`${BASE}/views/default/rows`))).toBe(true);
+    expect(asked.some((call) => call.includes('/views/v_board'))).toBe(false);
+    serve(shown({ viewId: 'default', fallback: true }), gone, [row(1, 'open'), row(2, 'done'), row(3, 'open')]);
+    await act(() => router.revalidate());
+    await until(() => host.querySelectorAll('tbody tr').length === 3, 'three rows');
+    expect(selected()).toBe('default');
+    expect(asked.some((call) => call.includes('/views/v_board'))).toBe(false);
+});
+
+it('shows the view a refresh points the page at, and keeps the same view mounted when it doesn’t change', async () => {
+    const both = { ...VIEWS, v_list: view('v_list', { layout: 'list', options: { titleField: 'title' } }) };
+    serve(shown(), both, [row(1, 'open')]);
+    const router = mount('member');
+    await until(() => !!slot('view-board'), 'the board');
+    // The same view: no remount (the very same element), only its rows read again.
+    const board = slot('table-view');
+    serve(shown(), both, [row(1, 'open'), row(2, 'done')]);
+    await act(() => router.revalidate());
+    await until(() => host.querySelectorAll('[data-slot="board-card"]').length === 2, 'two cards');
+    expect(slot('table-view')).toBe(board);
+    expect(asked).not.toContain(`GET ${BASE}/views`);
+    // Another view of the same table.
+    serve(shown({ viewId: 'v_list', layout: 'list' }), both, [row(1, 'open')]);
+    await act(() => router.revalidate());
+    await until(
+        () => host.querySelector('[role="tab"][aria-selected="true"]')?.getAttribute('data-view-id') === 'v_list',
+        'the list view',
+    );
+    expect(slot('view-board')).toBeNull();
+});
+
 it('opens the table’s default view with a quiet note when the declared view is gone', async () => {
     serve(shown({ viewId: 'default', fallback: true }), { default: VIEWS.default }, [row(1, 'open')]);
     mount('member');

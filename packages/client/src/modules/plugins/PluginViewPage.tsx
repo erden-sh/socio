@@ -25,7 +25,8 @@ const sharingPath = (datasetId: string) => `/data/datasets/${encodeURIComponent(
 /** The words' context: "board" for a board, the plain "view" words for any other layout. */
 const boardOr = (layout: string) => (layout === 'board' ? 'board' : undefined);
 
-type Loaded = { answer: PluginPageViewAnswer } | { missing: true } | { failed: true };
+/** `resolved`: the refresh the answer came from, so the view rereads its rows only once the page resolved again. */
+type Loaded = { answer: PluginPageViewAnswer; resolved: number } | { missing: true } | { failed: true };
 
 /**
  * A plugin's page that shows one of its own dataset views (factory-292):
@@ -65,7 +66,7 @@ export function PluginViewPage({
             undefined,
             controller.signal,
         )
-            .then((answer) => setLoaded({ answer }))
+            .then((answer) => setLoaded({ answer, resolved: generation }))
             .catch((error: unknown) => {
                 if (controller.signal.aborted) {
                     return;
@@ -155,11 +156,13 @@ export function PluginViewPage({
                     </p>
                 )}
                 <TableView
-                    key={`${answer.datasetId}/${answer.table}`}
+                    // A refresh that resolves to another view (the declared one deleted, or an
+                    // update pointing the page elsewhere) opens it afresh; the same view stays.
+                    key={`${answer.datasetId}/${answer.table}/${answer.viewId}`}
                     datasetId={answer.datasetId}
                     table={answer.table}
                     openViewId={answer.viewId}
-                    refreshed={generation}
+                    refreshed={loaded && 'resolved' in loaded ? loaded.resolved : 0}
                     {...(answer.empty ? { emptyState: answer.empty } : {})}
                 />
             </div>
