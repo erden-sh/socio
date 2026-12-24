@@ -31,6 +31,8 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ### New
 
+- **Intake tokens from the shell:** `intake-cli.js setup-intake` makes a company dataset, a table in it and an intake token on that table from a JSON spec, as a named workspace admin, audited as theirs with cli. The token's value is the only thing it prints on stdout, so it can go straight into a secret store. Running it again with the same spec makes no second dataset or table, and a token of the same name is replaced only with `--rotate`; `--dry-run` shows the plan without writing (socio-172, docs/SETUP.md "Intake tokens from the shell").
+
 - **@mentions in issue comments:** typing `@` in an issue comment lists the workspace's members; each person mentioned is told once per comment through their own notification channels, and a saved mention shows as a chip with their current name. Only active members can be mentioned, up to 20 per comment (CB-542, socio-6).
 
 - **Several plugin catalogs:** `PLUGIN_CATALOGS` now also takes `https://` catalog URLs, with an optional bearer token named by `|ENV_NAME`, and admins can add catalog URLs of their own, from the sources the operator allows with the new `PLUGIN_CATALOG_SOURCES` (`/api/plugins/catalogs`; the Plugins page's controls follow). The first catalog listed wins when two offer the same plugin, and the other copy is shown as a problem instead of silently replacing it. A URL catalog that can't be fetched keeps offering its last good copy, and never stops the server or the other catalogs (socio-7).
