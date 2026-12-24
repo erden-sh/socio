@@ -367,6 +367,49 @@ describe('the SDK on a Socio without job reports', () => {
             expect(vi.getTimerCount()).toBe(0);
         });
 
+        it('stays ready after a 401 whose body stalls past the deadline, or a refusal that comes late', async () => {
+            vi.useFakeTimers();
+            const calls: string[] = [];
+            /** 401 headers at once, then a body that ends only in an error once the call is aborted. */
+            const stalled401 = (signal: AbortSignal) =>
+                new Response(
+                    new ReadableStream({
+                        start(controller) {
+                            signal.addEventListener('abort', () => controller.error(signal.reason));
+                        },
+                    }),
+                    { status: 401, headers: { 'content-type': 'application/json' } },
+                );
+            /** An older Socio's refusal, sent after the deadline, by a fetch that ignores the abort. */
+            const late404 = () =>
+                new Promise<Response>((resolve) =>
+                    setTimeout(() => resolve(json(404, { code: 'api.not_found' })()), JOB_REPORT_TIMEOUT_MS + 1_000),
+                );
+            const answers: Array<(signal: AbortSignal) => Response | Promise<Response>> = [
+                stalled401,
+                late404,
+                () => json(202, { recorded: true })(),
+            ];
+            const jobs = jobsClient({
+                ...options,
+                fetch: (async (url: string, init?: RequestInit) => {
+                    calls.push(url);
+                    return answers.shift()!(init!.signal!);
+                }) as never,
+            });
+            const first = jobs.report('sync', { ok: true }, { everySeconds: 900 });
+            await vi.advanceTimersByTimeAsync(JOB_REPORT_TIMEOUT_MS);
+            expect(await first).toEqual({ recorded: false, status: 0 });
+            const second = jobs.report('sync', { ok: true }, { everySeconds: 900 });
+            await vi.advanceTimersByTimeAsync(JOB_REPORT_TIMEOUT_MS);
+            expect(await second).toEqual({ recorded: false, status: 0 });
+            // The late 404 lands now: too late to count.
+            await vi.advanceTimersByTimeAsync(2_000);
+            // Neither silenced the client: the next report reaches Socio.
+            expect(await jobs.report('sync', { ok: true }, { everySeconds: 900 })).toEqual({ recorded: true });
+            expect(calls).toHaveLength(3);
+        });
+
         it('clears its timer once Socio answers, and never holds the process open', async () => {
             vi.useFakeTimers();
             const jobs = jobsClient({ ...options, fetch: (async () => json(202, { recorded: true })()) as never });

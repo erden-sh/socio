@@ -63,7 +63,7 @@ export function jobsClient(options: JobsClientOptions) {
     let quietUntil = 0;
 
     /** What Socio's answer means for the report. */
-    const answered = async (answer: Response, now: number): Promise<JobReportResult> => {
+    const answered = async (answer: Response, now: number, signal: AbortSignal): Promise<JobReportResult> => {
         if (answer.ok) {
             await Promise.resolve()
                 .then(() => answer.body?.cancel())
@@ -73,6 +73,11 @@ export function jobsClient(options: JobsClientOptions) {
         const body: unknown = await Promise.resolve()
             .then(() => answer.json())
             .catch(() => undefined);
+        // Past the deadline (the body read was cut, or this answer came late),
+        // the call already gave up: read nothing into it, and stay ready.
+        if (signal.aborted) {
+            return { recorded: false, status: 0 };
+        }
         const named = body && typeof body === 'object' ? (body as { code?: unknown }).code : undefined;
         const code = typeof named === 'string' ? named : '';
         // An older Socio has no such route: its 404, or its session check's
@@ -134,8 +139,11 @@ export function jobsClient(options: JobsClientOptions) {
             }
             // Whatever the answer looks like (no body, not JSON, JSON null, an
             // array, a body that errors): never a throw.
+            if (abort.signal.aborted) {
+                return { recorded: false, status: 0 };
+            }
             try {
-                return await answered(answer, now);
+                return await answered(answer, now, abort.signal);
             } catch {
                 return { recorded: false, status: typeof answer.status === 'number' ? answer.status : 0 };
             }
@@ -179,10 +187,11 @@ export function jobsClient(options: JobsClientOptions) {
     /**
      * Runs `work` and reports it: a success when it resolves, a failure
      * (code `error`, the error's name as the reason) when it throws, then
-     * rethrows. Resolves to what `work` resolved to, once the report is
-     * sent or gave up (at most `JOB_REPORT_TIMEOUT_MS` later): waiting
-     * means a job run as a one-off process still reports before it exits,
-     * and one run's report lands before the next run's.
+     * rethrows. Resolves to what `work` resolved to once its report was
+     * answered or gave up (at most `JOB_REPORT_TIMEOUT_MS` later), so a job
+     * run as a one-off process still reports before it exits. A report that
+     * gave up may still reach Socio later: after a timeout, reports aren't
+     * guaranteed to land in the order they were sent.
      */
     const run = async <T>(job: string, { everySeconds }: { everySeconds: number }, work: () => Promise<T> | T) => {
         checkJob(job);
