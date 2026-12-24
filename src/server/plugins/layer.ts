@@ -26,7 +26,8 @@ import { Context, Effect, Layer } from 'effect';
 
 import type { RegistryCredential } from '@socio/shared/plugins/registry-auth';
 
-import { pluginOAuthScopes } from './catalog.js';
+import { cachedCatalogEntries } from './catalog-fetch.js';
+import { pluginOAuthScopes, type CatalogEntries } from './catalog.js';
 import {
     PluginCatalog,
     Plugins,
@@ -58,6 +59,8 @@ export interface PluginsHostShape {
      * isn't valid JSON of that shape.
      */
     registryCredential?(): RegistryCredential | undefined;
+    /** An admin catalog's token (socio-7): the Socio Secret of that name, or undefined. */
+    catalogSecret?(name: string): string | undefined;
 }
 
 export class PluginsHost extends Context.Service<PluginsHost, PluginsHostShape>()('socio/plugins/PluginsHost') {}
@@ -82,7 +85,13 @@ export function pluginService(db: DatabaseSync, config: PluginsConfigShape, host
         personTimeZone: (userId) => host.personTimeZone(userId),
         sync: () => host.sync(),
         log: (line) => console.log(line),
+        catalogSources: config.catalogSources,
+        catalogHostRefusal: config.catalogHostRefusal,
+        catalogCacheDir: config.catalogCacheDir,
     });
+    if (host.catalogSecret) {
+        service.catalogs.useSecrets((name) => host.catalogSecret!(name));
+    }
     if (host.registryCredential) {
         service.useRegistryCredential(() => host.registryCredential!());
     }
@@ -98,16 +107,34 @@ export const makePlugins = (db: DatabaseSync) =>
     });
 
 /** The catalog's connected-agent scopes, read from the catalog on first use. */
-export function pluginCatalog(config: Pick<PluginsConfigShape, 'catalogs' | 'socioVersion'>): PluginCatalogShape {
+export function pluginCatalog(
+    config: Pick<PluginsConfigShape, 'catalogs' | 'socioVersion' | 'catalogCacheDir'>,
+    /** The admin catalogs the policy offers, from their last good copies (socio-7). */
+    admin?: () => readonly CatalogEntries[],
+): PluginCatalogShape {
     let scopes: ReturnType<typeof pluginOAuthScopes> | undefined;
     return {
-        oauthScopes: () => (scopes ??= pluginOAuthScopes(config.catalogs, { socioVersion: config.socioVersion })),
+        oauthScopes: () =>
+            (scopes ??= pluginOAuthScopes(config.catalogs, {
+                socioVersion: config.socioVersion,
+                // A pinned URL catalog's last good copy, as at the previous run.
+                url: (ref) => cachedCatalogEntries(config.catalogCacheDir, ref.url, config.socioVersion),
+                ...(admin ? { after: admin() } : {}),
+            })),
     };
 }
 
 /** The service as `Plugins`, with the catalog's scopes (`PluginCatalog`). */
-export const pluginsContext = (plugins: PluginService, config: Pick<PluginsConfigShape, 'catalogs' | 'socioVersion'>) =>
-    Context.make(Plugins, plugins).pipe(Context.add(PluginCatalog, pluginCatalog(config)));
+export const pluginsContext = (
+    plugins: PluginService,
+    config: Pick<PluginsConfigShape, 'catalogs' | 'socioVersion' | 'catalogCacheDir'>,
+) =>
+    Context.make(Plugins, plugins).pipe(
+        Context.add(
+            PluginCatalog,
+            pluginCatalog(config, () => plugins.catalogs.adminEntries()),
+        ),
+    );
 
 /**
  * `Plugins` and `PluginCatalog`, built once over `db`; needs

@@ -71,7 +71,15 @@ export const PLUGIN_TIME_ZONE_HEADER = 'x-cb-time-zone';
 // ── Catalog and runtime ──────────────────────────────────────────────────
 
 /** One entry of `PLUGIN_CATALOGS`. */
-export type CatalogRef = { kind: 'bundled'; id: string } | { kind: 'file'; path: string };
+export type CatalogRef =
+    | { kind: 'bundled'; id: string }
+    | { kind: 'file'; path: string }
+    /**
+     * A catalog fetched over https (socio-7), with the name of the env
+     * variable holding its bearer token (`tokenEnv`, or its `_FILE` form),
+     * never the token itself.
+     */
+    | { kind: 'url'; url: string; tokenEnv?: string };
 
 /** What Socio asks the apps runtime to do with a plugin service. */
 export interface PluginRuntime {
@@ -406,6 +414,26 @@ export interface PluginsConfigShape {
     ingress?: { host: string; port: number };
     /** The workspace origin (`APP_ORIGIN`), or ''. */
     parentOrigin: string;
+    /**
+     * `PLUGIN_CATALOG_SOURCES` (`catalogSourcesFromEnv`): where admins may
+     * add catalogs from; none when unset, so admins can't add any.
+     */
+    catalogSources?: CatalogSources;
+    /**
+     * Why the instance-host policy refuses catalogs here
+     * (`catalogHostRefusal`): admins can't add any and saved ones aren't offered.
+     */
+    catalogHostRefusal?: string;
+    /** Where each URL catalog's last good copy is kept (the data directory); none in tests. */
+    catalogCacheDir?: string;
+}
+
+/** `PLUGIN_CATALOG_SOURCES`: the https origins and host suffixes admins may add catalogs from. */
+export interface CatalogSources {
+    /** Origins, such as `https://catalog.example.com`. */
+    origins: readonly string[];
+    /** Host suffixes with their leading dot, such as `.example.com` (https only). */
+    suffixes: readonly string[];
 }
 
 // ── Tags ─────────────────────────────────────────────────────────────────

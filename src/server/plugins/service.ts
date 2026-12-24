@@ -73,11 +73,13 @@ import type { ActorsShape } from '../actors/contract.js';
 
 import { PluginActors } from './actor.js';
 import { bundledPlugins, type PluginContext, type PluginToolCall, type PluginToolDefinition } from './bundled.js';
-import { catalogProblemLine, readCatalog, type CatalogProblem } from './catalog.js';
+import type { CatalogProblem } from './catalog.js';
+import { PluginCatalogs, type CatalogSource } from './catalogs.js';
 import {
     PLUGIN_PERSON_HEADER,
     PLUGIN_TIME_ZONE_HEADER,
     type CatalogRef,
+    type CatalogSources,
     type InstalledPlugin,
     type PluginBackupsHost,
     type PluginHostActorsHost,
@@ -282,9 +284,13 @@ export const PLUGIN_SETTINGS_APPLY_DELAY_MS = 10_000;
  */
 export class PluginService implements PluginsShape, PluginHostShape {
     private repo: SqlitePlugins;
-    private catalog: Map<string, PluginManifest>;
-    /** The file catalog entries skipped at boot (`readCatalog`), for the Plugins page. */
-    private problems: CatalogProblem[];
+    private catalog = new Map<string, PluginManifest>();
+    /** The catalog entries skipped (`parseCatalogDocument`), for the Plugins page. */
+    private problems: CatalogProblem[] = [];
+    /** Each offer's catalog (socio-7), for Discover's label. */
+    private sources = new Map<string, CatalogSource>();
+    /** Every catalog: the pinned `PLUGIN_CATALOGS`, then admins' (socio-7). */
+    readonly catalogs: PluginCatalogs;
     private installed: InstalledPlugin[] = [];
     /** The database's `data_version` when `installed` was read (see `installs`). */
     private installedStamp = '';
@@ -367,6 +373,16 @@ export class PluginService implements PluginsShape, PluginHostShape {
             log?: (line: string) => void;
             /** `PLUGIN_SETTINGS_APPLY_DELAY_MS` unless set (tests). */
             applyDelayMs?: number;
+            /** `PLUGIN_CATALOG_SOURCES`: where admins may add catalogs from; none: nowhere. */
+            catalogSources?: CatalogSources;
+            /** Why the instance-host policy refuses catalogs here (`catalogHostRefusal`). */
+            catalogHostRefusal?: string;
+            /** Where URL catalogs' last good copies are kept; none: not kept (tests). */
+            catalogCacheDir?: string;
+            /** Tests: URL catalogs' fetch, their tokens' env, and the fetch's time limit. */
+            catalogFetch?: typeof fetch;
+            catalogEnv?: Record<string, string | undefined>;
+            catalogTimeoutMs?: number;
         },
     ) {
         options.sync?.();
@@ -379,13 +395,25 @@ export class PluginService implements PluginsShape, PluginHostShape {
             log: (line) => this.options.log?.(line),
         });
         // One entry this build can't read is skipped, not the catalog: the
-        // others are offered and installs keep their own manifests.
-        const { offers, problems } = readCatalog(options.catalogs, { socioVersion: options.socioVersion });
-        this.catalog = offers;
-        this.problems = problems;
-        for (const problem of problems) {
-            (options.log ?? ((line: string) => console.warn(line)))(catalogProblemLine(problem));
-        }
+        // others are offered and installs keep their own manifests. A URL
+        // catalog offers its last good copy now and its fetch's later
+        // (`refreshCatalogs`); each change replaces the offers whole.
+        this.catalogs = new PluginCatalogs(db, {
+            pinned: options.catalogs,
+            socioVersion: options.socioVersion,
+            sources: options.catalogSources,
+            hostRefusal: options.catalogHostRefusal,
+            cacheDir: options.catalogCacheDir,
+            ...(options.catalogFetch ? { fetch: options.catalogFetch } : {}),
+            ...(options.catalogEnv ? { env: options.catalogEnv } : {}),
+            ...(options.catalogTimeoutMs ? { timeoutMs: options.catalogTimeoutMs } : {}),
+            log: (line) => (options.log ?? ((text: string) => console.warn(text)))(line),
+            onChange: ({ offers, problems, sources }) => {
+                this.catalog = offers;
+                this.problems = problems;
+                this.sources = sources;
+            },
+        });
         this.refresh();
         options.sync?.();
     }
@@ -773,9 +801,23 @@ export class PluginService implements PluginsShape, PluginHostShape {
         return [...this.catalog.values()];
     }
 
-    /** The file catalog entries this build skipped at boot, and why (`CatalogProblem`). */
+    /** The catalog entries this build skips, and why (`CatalogProblem`); duplicates are in `catalogs.list()`. */
     catalogProblems() {
         return this.problems.map((problem) => ({ ...problem }));
+    }
+
+    /** The catalog an offer comes from (socio-7): built in, a file, or a URL's host. */
+    catalogSource(id: string) {
+        return this.sources.get(id);
+    }
+
+    /**
+     * Fetches URL catalogs again and replaces the offers (socio-7): at
+     * start, every 15 minutes from the plugins tick, and on an admin's
+     * refresh. Installed plugins keep their own manifests.
+     */
+    refreshCatalogs(ids?: readonly string[]) {
+        return this.catalogs.refresh(ids);
     }
 
     /**

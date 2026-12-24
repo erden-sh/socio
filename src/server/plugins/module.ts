@@ -37,6 +37,8 @@ export const pluginsModule: ServerModule = {
     // settings saved but not yet applied when a process stopped apply now.
     start: ({ services }) => {
         const plugins = services.get(PluginServiceTag);
+        // socio-7: URL catalogs are fetched without holding up the start.
+        void plugins.refreshCatalogs().catch(() => undefined);
         void plugins
             .migrateIdentities()
             .catch(() => undefined)
@@ -50,6 +52,10 @@ export const pluginsModule: ServerModule = {
         everyMs: 60_000,
         run: async ({ services }) => {
             const plugins = services.get(PluginServiceTag);
+            // socio-7: URL catalogs every 15 minutes, or when another runtime changed the admin catalogs.
+            if (plugins.catalogs.refreshDue()) {
+                void plugins.refreshCatalogs().catch(() => undefined);
+            }
             if (!plugins.reconcileDue()) {
                 await plugins.repairNetworks();
                 return;

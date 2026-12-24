@@ -62,9 +62,9 @@ import {
 import { SECRET_NAME, SECRET_NAME_HINT, type AppManifestSecret } from '@socio/shared/workspace-secrets';
 
 import { bundledPlugins } from './bundled.js';
-import type { CatalogRef } from './contract.js';
+import type { CatalogRef, CatalogSources } from './contract.js';
 
-export type { CatalogRef };
+export type { CatalogRef, CatalogSources };
 
 /** Public host from the first `APP_ORIGIN`, otherwise `HOST`. */
 export function catalogPublicHost(env: Record<string, string | undefined>) {
@@ -111,6 +111,120 @@ export function catalogHostPolicy(env: Record<string, string | undefined>) {
 }
 
 /**
+ * Why the instance-host policy refuses catalogs on this host, or undefined
+ * when it doesn't: this host is in `PLUGIN_CATALOG_DENY_HOSTS`, or outside a
+ * set `PLUGIN_CATALOG_HOSTS`.
+ */
+export function catalogHostRefusal(env: Record<string, string | undefined>) {
+    const { host, allowed, denied } = catalogHostPolicy(env);
+    if (denied.has(host)) {
+        return `${host || 'This host'} is in PLUGIN_CATALOG_DENY_HOSTS.`;
+    }
+    if (allowed && !allowed.has(host)) {
+        return `${host || 'This host'} is not in PLUGIN_CATALOG_HOSTS.`;
+    }
+    return undefined;
+}
+
+/** Hosts a catalog may be fetched from over plain http: this machine only (tests, a local mirror). */
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', '[::1]', 'localhost']);
+
+/** The longest catalog URL accepted. */
+export const CATALOG_URL_MAX = 2048;
+
+/**
+ * A catalog URL Socio may fetch, or why not: https (http only on loopback),
+ * no user name or password in it, no fragment, at most `CATALOG_URL_MAX`
+ * characters. The reason never repeats the URL, which may carry a query
+ * string the admin wants kept private.
+ */
+export function checkCatalogUrl(raw: string): { url: URL } | { problem: string } {
+    if (raw.length > CATALOG_URL_MAX) {
+        return { problem: `A catalog URL is at most ${CATALOG_URL_MAX} characters.` };
+    }
+    let url: URL;
+    try {
+        url = new URL(raw);
+    } catch {
+        return { problem: 'A catalog URL must be an https:// address.' };
+    }
+    if (url.protocol !== 'https:' && !(url.protocol === 'http:' && LOOPBACK_HOSTS.has(url.hostname))) {
+        return { problem: 'A catalog URL must be an https:// address (http:// only on this machine’s loopback).' };
+    }
+    if (url.username || url.password) {
+        return { problem: 'A catalog URL can’t carry a user name or password; use a token instead.' };
+    }
+    if (url.hash) {
+        return { problem: 'A catalog URL can’t have a #fragment.' };
+    }
+    return { url };
+}
+
+/** What a catalog is called on the admin's pages and in the log: its host, or its file's name. Never a query string or a token. */
+export function catalogLabel(ref: CatalogRef) {
+    if (ref.kind === 'bundled') {
+        return ref.id;
+    }
+    if (ref.kind === 'file') {
+        return ref.path.split('/').pop() || ref.path;
+    }
+    try {
+        return new URL(ref.url).host;
+    } catch {
+        return 'catalog';
+    }
+}
+
+/** An env variable's name, as `|ENV_NAME` gives a catalog's token. */
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
+
+/**
+ * `PLUGIN_CATALOG_SOURCES`: a comma list of https origins
+ * (`https://catalog.example.com`, an explicit port included) and host
+ * suffixes (`.example.com`, which matches `a.example.com` over https but not
+ * `example.com` itself). Unset or empty: admins can't add any catalog. A
+ * malformed entry refuses to boot, naming it, so a typo can't widen it.
+ * `http://` is accepted only for a loopback origin (tests).
+ */
+export function catalogSourcesFromEnv(env: Record<string, string | undefined>): CatalogSources {
+    const origins = new Set<string>();
+    const suffixes = new Set<string>();
+    for (const item of (env.PLUGIN_CATALOG_SOURCES ?? '').split(',')) {
+        const value = item.trim().toLowerCase();
+        if (!value) {
+            continue;
+        }
+        if (value.startsWith('.')) {
+            if (!/^(\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/.test(value)) {
+                throw new Error(`PLUGIN_CATALOG_SOURCES entry "${value}" is not a host suffix such as .example.com.`);
+            }
+            suffixes.add(value);
+            continue;
+        }
+        const checked = checkCatalogUrl(value);
+        if ('problem' in checked || checked.url.origin !== value.replace(/\/$/, '')) {
+            throw new Error(
+                `PLUGIN_CATALOG_SOURCES entry "${value}" must be an https origin such as https://catalog.example.com, or a host suffix such as .example.com.`,
+            );
+        }
+        origins.add(checked.url.origin);
+    }
+    return { origins: [...origins], suffixes: [...suffixes] };
+}
+
+/** Whether `PLUGIN_CATALOG_SOURCES` lets admins add (and Socio fetch) this URL. */
+export function catalogSourceAllows(sources: CatalogSources | undefined, url: URL) {
+    if (!sources) {
+        return false;
+    }
+    if (sources.origins.includes(url.origin)) {
+        return true;
+    }
+    const host = url.hostname.toLowerCase();
+    return url.protocol === 'https:' && sources.suffixes.some((suffix) => host.endsWith(suffix));
+}
+
+/**
  * Bundled plugins that later builds removed: the calendar (CB-254), which
  * dataset views' calendar layout replaced. Instances may still name one in
  * `PLUGIN_CATALOGS`, as `bundled:<id>` or `-bundled:<id>`; either is
@@ -135,12 +249,17 @@ function skipRetired(id: string, value: string, warn: (line: string) => void) {
     return true;
 }
 
+/** Where an entry sits in `PLUGIN_CATALOGS`, for an error that mustn't repeat a URL (its query string may be private). */
+const listedAt = (index: number) => `#${index + 1} (a URL)`;
+
 /**
  * `PLUGIN_CATALOGS` is everything this instance offers (CB-371): no
  * plugin is offered just because this build ships it. Unset, or `off`,
  * offers nothing. `bundled:<id>` is a plugin shipped in this build.
  * `file:<path>` is a JSON document `{ plugins: PluginManifest[] }` on the
- * server. There is no fetch of an arbitrary URL. `-bundled:<id>` is still
+ * server. `https://<host>/<path>` is one fetched over https (socio-7), its
+ * bearer token in the env variable `|ENV_NAME` names, or in the file its
+ * `ENV_NAME_FILE` names; http only on loopback. `-bundled:<id>` is still
  * accepted, from when the calendar was offered by default (CB-254), and
  * now takes nothing away, since no plugin is offered unless listed. A
  * retired bundled id (`RETIRED_BUNDLED_PLUGINS`), listed or excluded, is
@@ -162,7 +281,7 @@ export function catalogsFromEnv(
     }
     const excluded = new Set<string>();
     const listed: CatalogRef[] = [];
-    for (const item of raw.split(',')) {
+    for (const [index, item] of raw.split(',').entries()) {
         const value = item.trim();
         if (value.startsWith('-bundled:')) {
             const id = value.slice('-bundled:'.length).trim();
@@ -188,6 +307,22 @@ export function catalogsFromEnv(
             listed.push({ kind: 'bundled', id });
             continue;
         }
+        if (value.startsWith('https://') || value.startsWith('http://')) {
+            const bar = value.lastIndexOf('|');
+            const address = (bar === -1 ? value : value.slice(0, bar)).trim();
+            const tokenEnv = bar === -1 ? undefined : value.slice(bar + 1).trim();
+            const checked = checkCatalogUrl(address);
+            if ('problem' in checked) {
+                throw new Error(`PLUGIN_CATALOGS entry ${listedAt(index)}: ${checked.problem}`);
+            }
+            if (tokenEnv !== undefined && !ENV_NAME.test(tokenEnv)) {
+                throw new Error(
+                    `PLUGIN_CATALOGS entry ${listedAt(index)}: after | comes the name of the env variable holding its token, such as CATALOG_TOKEN.`,
+                );
+            }
+            listed.push({ kind: 'url', url: checked.url.href, ...(tokenEnv ? { tokenEnv } : {}) });
+            continue;
+        }
         if (value.startsWith('file:')) {
             const path = value.slice('file:'.length).trim();
             if (!path) {
@@ -196,7 +331,9 @@ export function catalogsFromEnv(
             listed.push({ kind: 'file', path });
             continue;
         }
-        throw new Error(`PLUGIN_CATALOGS entry "${value}" must be bundled:<id>, -bundled:<id> or file:<path>.`);
+        throw new Error(
+            `PLUGIN_CATALOGS entry "${value}" must be bundled:<id>, -bundled:<id>, file:<path> or https://<host>/<path>[|ENV_NAME].`,
+        );
     }
     const named = new Set(listed.flatMap((ref) => (ref.kind === 'bundled' ? [ref.id] : [])));
     const both = [...excluded].filter((id) => named.has(id));
@@ -1118,21 +1255,31 @@ function manifestMinSocio(value: Record<string, unknown>, from: string) {
 }
 
 /**
- * Why a file catalog's entry is not offered (`readCatalog`): it needs a
- * newer Socio (`needs_socio`, from its `minSocio`), or it doesn't parse on
- * this build (`invalid`: an unknown or banned field, a bad value). Shown on
- * the Plugins page and logged once at boot; never a secret.
+ * Why a catalog's entry is not offered (`parseCatalogDocument`): it needs a
+ * newer Socio (`needs_socio`, from its `minSocio`), it doesn't parse on
+ * this build (`invalid`: an unknown or banned field, a bad value, or a URL
+ * catalog listing a plugin this build ships), or an earlier catalog offers
+ * the same plugin (`duplicate`, `mergeCatalogs`). Shown on the Plugins page
+ * and logged once; never a secret.
  */
 export interface CatalogProblem {
-    /** The catalog file. */
+    /** The catalog: a file's path, a URL catalog's host, or a bundled plugin's id. */
     catalog: string;
     /** The entry's place in the file's `plugins`, from 1. */
     entry: number;
     /** Its plugin id, when it has one Socio can route. */
     id?: string;
-    kind: 'needs_socio' | 'invalid';
+    /**
+     * `duplicate` (socio-7): a later catalog's copy of a plugin an earlier
+     * one offers; `offeredFrom` names that one.
+     */
+    kind: 'needs_socio' | 'invalid' | 'duplicate';
     /** `needs_socio`: the release it needs. */
     minSocio?: string;
+    /** `duplicate`: the catalog whose copy is offered. */
+    offeredFrom?: string;
+    /** The catalog's id in the catalogs' state (`PluginCatalogs`), when it has one. */
+    catalogId?: string;
     /** In English, for the log and the page. */
     reason: string;
     /**
@@ -1178,83 +1325,195 @@ export interface CatalogOptions {
     socioVersion?: string;
 }
 
+/** One catalog's entries as this build reads them: its manifests in order, and the entries it skips. */
+export interface CatalogEntries {
+    manifests: PluginManifest[];
+    /** Each manifest's place in the document's `plugins`, from 1 (skipped entries keep their numbers). */
+    positions: number[];
+    problems: CatalogProblem[];
+}
+
 /**
- * The manifests this instance may offer, and the file entries it skips.
- * Bundled ids always use the built-in manifest. A file that can't be read,
- * isn't JSON or has no `plugins` list still refuses to boot, as does an
- * entry for a plugin this build ships: those are the deployment's mistakes,
- * the same on every build. One entry a newer Socio wrote is not: it is
- * skipped with a problem, and the rest are offered. Its `minSocio` is read
- * first, before any other field is checked, so a build too old for an entry
- * says so instead of naming a field it doesn't know. A skipped entry is
- * never offered, so a banned field is never accepted that way.
+ * One catalog document's entries (`{ plugins: [...] }`), as `label` names
+ * the catalog. One entry a newer Socio wrote is skipped with a problem, and
+ * the rest are read. Its `minSocio` is read first, before any other field
+ * is checked, so a build too old for an entry says so instead of naming a
+ * field it doesn't know. A skipped entry is never offered, so a banned
+ * field is never accepted that way. An entry for a plugin this build ships
+ * throws (`shipped: 'refuse'`, a file: the deployment's mistake, the same on
+ * every build) or is skipped as a problem (`'skip'`, a URL catalog, which
+ * another party may publish). Throws when there is no `plugins` list.
  */
-export function readCatalog(refs: readonly CatalogRef[], options: CatalogOptions = {}) {
-    const offers = new Map<string, PluginManifest>();
-    const problems: CatalogProblem[] = [];
+export function parseCatalogDocument(
+    parsed: unknown,
+    label: string,
+    options: { socioVersion?: string; shipped: 'refuse' | 'skip' },
+): CatalogEntries {
+    const plugins = (parsed as { plugins?: unknown } | null)?.plugins;
+    if (!Array.isArray(plugins)) {
+        throw new Error(`${label} must be { plugins: [...] }.`);
+    }
     const build = options.socioVersion && SOCIO_RELEASE.test(options.socioVersion) ? options.socioVersion : undefined;
-    for (const ref of refs) {
-        if (ref.kind === 'bundled') {
-            const plugin = bundledPlugins[ref.id];
-            if (plugin) {
-                offers.set(ref.id, plugin.manifest);
+    const manifests: PluginManifest[] = [];
+    const positions: number[] = [];
+    const problems: CatalogProblem[] = [];
+    plugins.forEach((item: unknown, index) => {
+        const raw = isRecord(item) ? item : undefined;
+        const id = typeof raw?.id === 'string' && PLUGIN_ID.test(raw.id) ? raw.id : undefined;
+        const problem = { catalog: label, entry: index + 1, ...(id ? { id } : {}) };
+        // Checked before the entry's own: listing a plugin this build
+        // ships is a mistake whatever the entry says.
+        if (id && Object.hasOwn(bundledPlugins, id)) {
+            if (options.shipped === 'refuse') {
+                throw new Error(`${label} lists ${id}, which this build already ships. Use bundled:${id}.`);
             }
-            continue;
+            problems.push({
+                ...problem,
+                kind: 'invalid',
+                reason: problemReason(`Entry ${index + 1} (${id}): this build already ships ${id}.`),
+            });
+            return;
         }
-        let parsed: unknown;
+        let manifest: PluginManifest;
         try {
-            parsed = JSON.parse(readFileSync(ref.path, 'utf8')) as unknown;
-        } catch {
-            throw new Error(`Could not read the plugin catalog ${ref.path}.`);
-        }
-        const plugins = (parsed as { plugins?: unknown } | null)?.plugins;
-        if (!Array.isArray(plugins)) {
-            throw new Error(`${ref.path} must be { plugins: [...] }.`);
-        }
-        plugins.forEach((item: unknown, index) => {
-            const raw = isRecord(item) ? item : undefined;
-            const id = typeof raw?.id === 'string' && PLUGIN_ID.test(raw.id) ? raw.id : undefined;
-            // Checked before the entry's own: listing a plugin this build
-            // ships is the deployment's mistake whatever the entry says.
-            if (id && Object.hasOwn(bundledPlugins, id)) {
-                throw new Error(`${ref.path} lists ${id}, which this build already ships. Use bundled:${id}.`);
-            }
-            const problem = { catalog: ref.path, entry: index + 1, ...(id ? { id } : {}) };
-            let manifest: PluginManifest;
-            try {
-                const minSocio = raw && manifestMinSocio(raw, ref.path);
-                if (minSocio && (!build || compareReleases(build, minSocio) < 0)) {
-                    problems.push({
-                        ...problem,
-                        kind: 'needs_socio',
-                        minSocio,
-                        reason: problemReason(
-                            `Entry ${index + 1}${id ? ` (${id})` : ''} of ${ref.path} needs Socio ${minSocio} or later; this build is ${build ?? 'of an unknown version'}.`,
-                        ),
-                    });
-                    return;
-                }
-                manifest = parseManifest(item, ref.path);
-            } catch (error) {
-                const why = error instanceof Error ? error.message : 'it is not a plugin manifest.';
-                const text = `Entry ${index + 1}${id ? ` (${id})` : ''}: ${why}`;
-                const reason = problemReason(text);
+            const minSocio = raw && manifestMinSocio(raw, label);
+            if (minSocio && (!build || compareReleases(build, minSocio) < 0)) {
                 problems.push({
                     ...problem,
-                    kind: 'invalid',
-                    reason,
-                    ...(error instanceof ManifestSettingError && reason === text ? { setting: error.setting } : {}),
+                    kind: 'needs_socio',
+                    minSocio,
+                    reason: problemReason(
+                        `Entry ${index + 1}${id ? ` (${id})` : ''} of ${label} needs Socio ${minSocio} or later; this build is ${build ?? 'of an unknown version'}.`,
+                    ),
                 });
                 return;
             }
-            offers.set(manifest.id, manifest);
-        });
+            manifest = parseManifest(item, label);
+        } catch (error) {
+            const why = error instanceof Error ? error.message : 'it is not a plugin manifest.';
+            const text = `Entry ${index + 1}${id ? ` (${id})` : ''}: ${why}`;
+            const reason = problemReason(text);
+            problems.push({
+                ...problem,
+                kind: 'invalid',
+                reason,
+                ...(error instanceof ManifestSettingError && reason === text ? { setting: error.setting } : {}),
+            });
+            return;
+        }
+        manifests.push(manifest);
+        positions.push(index + 1);
+    });
+    return { manifests, positions, problems };
+}
+
+/**
+ * A file catalog's entries (`parseCatalogDocument`). A file that can't be
+ * read, isn't JSON or has no `plugins` list refuses to boot, as does an
+ * entry for a plugin this build ships.
+ */
+export function readCatalogFile(path: string, options: CatalogOptions = {}): CatalogEntries {
+    let parsed: unknown;
+    try {
+        parsed = JSON.parse(readFileSync(path, 'utf8')) as unknown;
+    } catch {
+        throw new Error(`Could not read the plugin catalog ${path}.`);
     }
-    return { offers, problems };
+    return parseCatalogDocument(parsed, path, { socioVersion: options.socioVersion, shipped: 'refuse' });
+}
+
+/** `readCatalog`'s options: the build's version, and what a URL catalog offers now (its last good copy, say). */
+export type ReadCatalogOptions = CatalogOptions & {
+    url?: (ref: Extract<CatalogRef, { kind: 'url' }>) => CatalogEntries | undefined;
+};
+
+/** One catalog's part in `mergeCatalogs`: its label, and its entries as read (none when it offers nothing now). */
+export interface CatalogPart {
+    /** The catalog's id in `PluginCatalogs` (pinned `env-<n>`, or an admin catalog's), when it has one. */
+    id?: string;
+    label: string;
+    manifests: readonly PluginManifest[];
+    /** Each manifest's entry number in its document (`CatalogEntries.positions`); its index from 1 when unset. */
+    positions?: readonly number[];
+}
+
+/**
+ * The offers of several catalogs, in precedence order (socio-7): on a
+ * duplicate plugin id the first catalog's copy is offered, and each later
+ * copy is a `duplicate` problem of its catalog ("also listed in X; the copy
+ * from Y is offered"). Answers each offer's catalog too.
+ */
+export function mergeCatalogs(parts: readonly CatalogPart[]) {
+    const offers = new Map<string, PluginManifest>();
+    const sources = new Map<string, number>();
+    const duplicates: CatalogProblem[] = [];
+    parts.forEach((part, partIndex) => {
+        part.manifests.forEach((manifest, index) => {
+            const entry = part.positions?.[index] ?? index + 1;
+            const first = sources.get(manifest.id);
+            if (first === undefined) {
+                offers.set(manifest.id, manifest);
+                sources.set(manifest.id, partIndex);
+                return;
+            }
+            // `bundled:<id>` listed twice: the same manifest, nothing to say.
+            if (offers.get(manifest.id) === manifest) {
+                return;
+            }
+            const winner = parts[first]!.label;
+            duplicates.push({
+                catalog: part.label,
+                ...(part.id ? { catalogId: part.id } : {}),
+                entry,
+                id: manifest.id,
+                kind: 'duplicate',
+                offeredFrom: winner,
+                reason: problemReason(
+                    `${manifest.id} is also listed in ${winner}; the copy from ${winner} is offered.`,
+                ),
+            });
+        });
+    });
+    return { offers, sources, duplicates };
+}
+
+/** One log line for a catalog's later copy of a plugin another catalog offers. */
+export const catalogDuplicateLine = (problem: CatalogProblem) =>
+    `Plugins: ${problem.catalog} also lists ${problem.id}. ${problem.reason}`;
+
+/**
+ * The manifests this instance may offer from bundled and file catalogs,
+ * the entries it skips, and the later copies of a plugin an earlier catalog
+ * already offers (`mergeCatalogs`: the first catalog listed wins). Bundled
+ * ids always use the built-in manifest. A file that can't be read, isn't
+ * JSON or has no `plugins` list still refuses to boot, as does an entry for
+ * a plugin this build ships (`readCatalogFile`). A URL catalog is fetched
+ * by `PluginCatalogs`, never here: its offers are `options.url`'s, its last
+ * good copy, when one is given, else none.
+ */
+export function readCatalog(refs: readonly CatalogRef[], options: ReadCatalogOptions = {}) {
+    const parts: CatalogPart[] = [];
+    const problems: CatalogProblem[] = [];
+    for (const ref of refs) {
+        if (ref.kind === 'bundled') {
+            const plugin = bundledPlugins[ref.id];
+            parts.push({ label: ref.id, manifests: plugin ? [plugin.manifest] : [] });
+            continue;
+        }
+        const read = ref.kind === 'file' ? readCatalogFile(ref.path, options) : options.url?.(ref);
+        parts.push({
+            label: ref.kind === 'file' ? ref.path : catalogLabel(ref),
+            manifests: read?.manifests ?? [],
+            ...(read ? { positions: read.positions } : {}),
+        });
+        problems.push(...(read?.problems ?? []));
+    }
+    const { offers, duplicates } = mergeCatalogs(parts);
+    return { offers, problems, duplicates };
 }
 
 /** `readCatalog`'s offers only: what this instance may install. */
-export function loadCatalog(refs: readonly CatalogRef[], options: CatalogOptions = {}) {
+export function loadCatalog(refs: readonly CatalogRef[], options: ReadCatalogOptions = {}) {
     return readCatalog(refs, options).offers;
 }
 
@@ -1267,10 +1526,24 @@ export const catalogProblemLine = (problem: CatalogProblem) =>
  * (`plugins:<id>:read|write`, one per kind of tool), with plain words for
  * the consent screen: its catalog's. Fixed at boot, like the catalog.
  */
-export function pluginOAuthScopes(refs: readonly CatalogRef[], options: CatalogOptions = {}) {
+export function pluginOAuthScopes(
+    refs: readonly CatalogRef[],
+    options: ReadCatalogOptions & {
+        /** Catalogs after `refs` (admins', from their last good copies, socio-7): the first copy of an id wins. */
+        after?: readonly CatalogEntries[];
+    } = {},
+) {
     const scopes: string[] = [];
     const labels: Record<string, string> = {};
-    for (const manifest of loadCatalog(refs, options).values()) {
+    const offers = loadCatalog(refs, options);
+    for (const entries of options.after ?? []) {
+        for (const manifest of entries.manifests) {
+            if (!offers.has(manifest.id)) {
+                offers.set(manifest.id, manifest);
+            }
+        }
+    }
+    for (const manifest of offers.values()) {
         for (const tool of manifest.mcp?.tools ?? []) {
             const scope = pluginScope(manifest.id, tool.scope);
             if (labels[scope]) {

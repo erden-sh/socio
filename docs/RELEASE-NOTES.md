@@ -33,6 +33,8 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 - **@mentions in issue comments:** typing `@` in an issue comment lists the workspace's members; each person mentioned is told once per comment through their own notification channels, and a saved mention shows as a chip with their current name. Only active members can be mentioned, up to 20 per comment (CB-542, socio-6).
 
+- **Several plugin catalogs:** `PLUGIN_CATALOGS` now also takes `https://` catalog URLs, with an optional bearer token named by `|ENV_NAME`, and admins can add catalog URLs of their own, from the sources the operator allows with the new `PLUGIN_CATALOG_SOURCES` (`/api/plugins/catalogs`; the Plugins page's controls follow). The first catalog listed wins when two offer the same plugin, and the other copy is shown as a problem instead of silently replacing it. A URL catalog that can't be fetched keeps offering its last good copy, and never stops the server or the other catalogs (socio-7).
+
 - **Plugins choose which pages the workspace may frame:** a plugin's manifest can list the paths on its own origin that the workspace may frame, with the optional `bridge.frame` (for example `["/app/", "/help"]`); its other pages refuse to be framed. Plugins without it get exactly the same headers as before (CB-543, socio-5).
 
 ### Changed
@@ -51,6 +53,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 - Issues migration 19 adds two tables for comment mentions and their notices; older builds never read them.
 - **A plugin that declares `bridge.frame`:** on Socio 0.69.0 or later but older than this release, its catalog entry is skipped (as "needs Socio X or later" when `minSocio` is set), and an installed copy keeps its current manifest until the site upgrades; the rest of the catalog is unaffected. Before 0.69.0 the unknown field refuses the whole catalog and the instance doesn't boot, so never give such a catalog to an instance before 0.69.0. Set `minSocio` to this release in a manifest that uses it.
+- **Plugin catalogs (socio-7):** nothing to change; existing `PLUGIN_CATALOGS` values work as before. One change in behavior: when two catalog files list the same plugin, the first file listed now wins (it was the last). To let admins add catalogs, set `PLUGIN_CATALOG_SOURCES` to the origins or host suffixes they may add from; unset, they can't add any. URL catalogs' last good copies are kept in `plugin-catalogs/` next to the database. Plugins migration 6 adds the `plugin_catalogs` table for admins' catalogs; older builds never read it.
 
 ## v0.74.0 (2026-12-23)
 

@@ -9,6 +9,7 @@
  * routes and boot steps (`composition/http/auth.ts`,
  * `composition/lifecycle/auth.ts`) call the same builders on that setup.
  */
+import { dirname, join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 
 import { Effect, Layer } from 'effect';
@@ -21,7 +22,9 @@ import type { AgentAuthorization } from '../auth/better-auth.js';
 import { authSetupFromEnv, type AuthOptions } from '../auth/config.js';
 import { AuthConfig, type AuthConfigShape, type AuthSetup } from '../auth/contract.js';
 import { AuthServicesLive, CodeAccessLive } from '../auth/layer.js';
-import { catalogsFromEnv, pluginOAuthScopes } from '../plugins/catalog.js';
+import { cachedCatalogEntries } from '../plugins/catalog-fetch.js';
+import { catalogHostRefusal, catalogsFromEnv, catalogSourcesFromEnv, pluginOAuthScopes } from '../plugins/catalog.js';
+import { storedAdminCatalogEntries } from '../plugins/catalogs.js';
 import { releaseData } from '../updates/releases.js';
 
 import { LegacyConfig } from './base.js';
@@ -59,7 +62,23 @@ export function authFromEnv(
     return authSetupFromEnv(env, host, {
         ...rest,
         agents: agentAuthorization(cimd),
-        pluginScopes: (vars) => pluginOAuthScopes(catalogsFromEnv(vars), { socioVersion: releaseData().version }),
+        // A pinned URL catalog's scopes come from its last good copy, and so
+        // do the admin catalogs' the policy offers (socio-7).
+        pluginScopes: (vars) => {
+            const database = vars.DATABASE_PATH ?? 'data/company-brain.sqlite';
+            const cacheDir = join(dirname(database), 'plugin-catalogs');
+            const socioVersion = releaseData().version;
+            return pluginOAuthScopes(catalogsFromEnv(vars), {
+                socioVersion,
+                url: (ref) => cachedCatalogEntries(cacheDir, ref.url, socioVersion),
+                after: storedAdminCatalogEntries(database, {
+                    sources: catalogSourcesFromEnv(vars),
+                    hostRefusal: catalogHostRefusal(vars),
+                    cacheDir,
+                    socioVersion,
+                }),
+            });
+        },
         // Account email before the workspace is open (`mountSignIn` adds the
         // people's saved languages): the request's language, else en-US.
         text: serverText(() => null),

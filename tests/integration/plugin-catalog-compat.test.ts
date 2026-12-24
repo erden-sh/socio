@@ -116,7 +116,7 @@ it('skips one entry with a field this build does not know, and offers the rest (
     cleanup.push(() => db.close());
     const plugins = service(db, new MemoryDocker(), path, lines);
     expect(plugins.catalogEntries().map((manifest) => manifest.id)).toEqual(['first', 'last']);
-    expect(plugins.catalogProblems()).toEqual(problems);
+    expect(plugins.catalogProblems()).toEqual(problems.map((problem) => ({ ...problem, catalogId: 'env-1' })));
     expect(lines.filter((line) => line.includes('skipped a catalog entry'))).toEqual([
         `Plugins: skipped a catalog entry. Entry 2 (newer): ${path} field futureField is not allowed. It may need a newer Socio; the plugin should set minSocio.`,
     ]);

@@ -60,5 +60,15 @@
     "host_access_undeclared": "A plugin called the issues board, but its manifest (hostAccess.issues, a technical name; keep it) doesn't ask for it. Seen by developers rather than people.",
     "host_access_level": "A plugin's call on the issues board needs a higher level than its manifest asks for. {{needed}} and {{level}} are levels' technical names (read, write, triage); keep them. Seen by developers rather than people.",
     "host_access_route": "A plugin asked for an issues board call no level allows (deleting, importing, voting…). Seen by developers rather than people.",
-    "host_rate_limited": "A plugin made too many issues board calls in one minute. Seen by developers rather than people."
+    "host_rate_limited": "A plugin made too many issues board calls in one minute. Seen by developers rather than people.",
+    "catalog_host_refused": "Settings › Plugins › Catalogs: adding a catalog on a server whose operator settings (PLUGIN_CATALOG_HOSTS, PLUGIN_CATALOG_DENY_HOSTS) don't let it offer plugins. The server's English names the setting.",
+    "catalog_url_invalid": "Settings › Plugins › Catalogs: the address typed for a new catalog isn't an https address, or carries a user name, password or #fragment.",
+    "catalog_sources_unset": "Settings › Plugins › Catalogs: adding a catalog before the operator allowed any source. {{setting}} is the setting's name, PLUGIN_CATALOG_SOURCES; keep it as it is.",
+    "catalog_source_refused": "Settings › Plugins › Catalogs: adding a catalog from a host the operator didn't allow. {{setting}} is the setting's name (keep it as it is); {{host}} is the catalog's host, such as catalog.example.com.",
+    "catalog_secret_invalid": "Settings › Plugins › Catalogs: the token's Socio Secret name typed for a new catalog isn't a valid secret name. Keep UPPER_CASE as it is.",
+    "catalog_exists": "Settings › Plugins › Catalogs: adding a catalog whose address is listed already.",
+    "catalog_limit": "Settings › Plugins › Catalogs: adding a catalog when the most allowed are added. {{max}} is that number.",
+    "catalog_not_found": "Settings › Plugins › Catalogs: removing a catalog that is no longer there (another admin removed it, say).",
+    "catalog_pinned": "Settings › Plugins › Catalogs: removing a catalog the operator set in PLUGIN_CATALOGS; keep that name as it is.",
+    "catalog_order_invalid": "Settings › Plugins › Catalogs: a new order of catalogs that doesn't name every added catalog once. Seen by integrations and developers rather than people; keep the JSON as it is."
 }

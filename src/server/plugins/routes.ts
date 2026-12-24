@@ -18,6 +18,7 @@ import { pluginAudience, pluginMode, type PluginManifest } from '@socio/shared/p
 import type { ActorActionsShape, ActorCall } from '../actors/contract.js';
 import type { AuditShape } from '../workspace/contract.js';
 
+import { PluginCatalogError, type CatalogStateView } from './catalogs.js';
 import type { InstalledPlugin } from './contract.js';
 import { PluginError, type PluginService } from './service.js';
 
@@ -113,6 +114,25 @@ function parseBindingChoices(value: unknown): PluginBindingChoices | null {
     return out;
 }
 
+/** An offer's catalog (socio-7), when the service knows it. */
+function sourceOf(plugins: Pick<PluginService, 'catalogSource'>, id: string) {
+    const source = plugins.catalogSource?.(id);
+    return source ? { source: { catalogId: source.catalogId, kind: source.kind, label: source.label } } : {};
+}
+
+/** One catalog as the API answers it: its state (`CatalogStateView`), as is. */
+const catalogView = (item: CatalogStateView) => item;
+
+/** A catalog's address for the audit: its host and path, without its query string. */
+function auditAddress(value: unknown) {
+    try {
+        const url = new URL(String(value));
+        return `${url.host}${url.pathname}`;
+    } catch {
+        return 'catalog';
+    }
+}
+
 export function pluginRoutes(plugins: PluginService, actions: PluginRoutesActions, audit?: Pick<AuditShape, 'audit'>) {
     const app = new Hono<AppEnv>();
     // Everything but launch, data and actor is the admin's.
@@ -201,6 +221,10 @@ export function pluginRoutes(plugins: PluginService, actions: PluginRoutesAction
                 ...error.detail,
             };
         }
+        // A catalog request refused (socio-7): its own status, code and params.
+        if (error instanceof PluginCatalogError) {
+            return { ...errorBody(error.message, error.code, error.params), status: error.status };
+        }
         // The data space's refusals of a binding (CB-451), with their own
         // status, code and params; one without a code, as a binding refused.
         if (error instanceof DataError) {
@@ -273,6 +297,8 @@ export function pluginRoutes(plugins: PluginService, actions: PluginRoutesAction
                 ...(manifest.hostAccess ? { hostAccess: manifest.hostAccess } : {}),
                 icon: manifest.icon ?? '',
                 installed: known.has(manifest.id),
+                // socio-7: the catalog it comes from, for its label (built in, a file, a host).
+                ...sourceOf(plugins, manifest.id),
                 // CB-458: state on the plugin's own volumes, shown before install.
                 ...(pluginMode(manifest) === 'service' && pluginStorageWarnings(manifest.service).length
                     ? { storageWarnings: pluginStorageWarnings(manifest.service) }
@@ -333,6 +359,69 @@ export function pluginRoutes(plugins: PluginService, actions: PluginRoutesAction
             ...(problem.setting ? { setting: problem.setting } : {}),
         }));
         return c.json({ catalog, installed: rows, ...(problems.length ? { catalogProblems: problems } : {}) });
+    });
+
+    // ---- catalogs (socio-7): pinned PLUGIN_CATALOGS, then admins' ------
+    // Registered before the per-plugin routes. Every change is audited by
+    // the catalog's host and path, never its query string or a token.
+    const catalogsBody = () => ({ catalogs: plugins.catalogs.list().map(catalogView) });
+    app.get('/plugins/catalogs', (c) => c.json(catalogsBody()));
+    app.post('/plugins/catalogs', async (c) => {
+        const body = (await c.req.json().catch(() => null)) as { url?: unknown; secretName?: unknown } | null;
+        const by = c.get('user').id;
+        const result = await run(async () => {
+            const added = await plugins.catalogs.add({ url: body?.url, secretName: body?.secretName }, by);
+            audit?.audit({
+                actor: by,
+                action: 'create',
+                targetKind: 'plugin_catalog',
+                targetId: added.id,
+                detail: `catalog ${auditAddress(body?.url)}; ${added.secretName ? `token from the Socio Secret ${added.secretName}` : 'no token'}; at position ${added.position}`,
+            });
+            return { catalog: catalogView(added), ...catalogsBody() };
+        });
+        return c.json(result.body, result.status as 200);
+    });
+    app.put('/plugins/catalogs/order', async (c) => {
+        const body = (await c.req.json().catch(() => null)) as { ids?: unknown } | null;
+        const by = c.get('user').id;
+        const result = await run(async () => {
+            const list = await plugins.catalogs.reorder(body?.ids);
+            audit?.audit({
+                actor: by,
+                action: 'move',
+                targetKind: 'plugin_catalog',
+                targetId: 'order',
+                detail: `admin catalogs now ${list
+                    .filter((item) => !item.pinned)
+                    .map((item) => `${item.id} (${item.label})`)
+                    .join(', ')}`,
+            });
+            return { catalogs: list.map(catalogView) };
+        });
+        return c.json(result.body, result.status as 200);
+    });
+    app.post('/plugins/catalogs/refresh', async (c) => {
+        const result = await run(async () => {
+            await plugins.refreshCatalogs();
+            return catalogsBody();
+        });
+        return c.json(result.body, result.status as 200);
+    });
+    app.delete('/plugins/catalogs/:catalog', async (c) => {
+        const by = c.get('user').id;
+        const result = await run(async () => {
+            const removed = await plugins.catalogs.remove(c.req.param('catalog'));
+            audit?.audit({
+                actor: by,
+                action: 'delete',
+                targetKind: 'plugin_catalog',
+                targetId: removed.id,
+                detail: `catalog ${auditAddress(removed.url)}; installed plugins stay installed`,
+            });
+            return catalogsBody();
+        });
+        return c.json(result.body, result.status as 200);
     });
 
     app.post('/plugins/:id/install', async (c) => {
