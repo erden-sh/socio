@@ -70,5 +70,6 @@
     "catalog_limit": "Settings › Plugins › Catalogs: adding a catalog when the most allowed are added. {{max}} is that number.",
     "catalog_not_found": "Settings › Plugins › Catalogs: removing a catalog that is no longer there (another admin removed it, say).",
     "catalog_pinned": "Settings › Plugins › Catalogs: removing a catalog the operator set in PLUGIN_CATALOGS; keep that name as it is.",
-    "catalog_order_invalid": "Settings › Plugins › Catalogs: a new order of catalogs that doesn't name every added catalog once. Seen by integrations and developers rather than people; keep the JSON as it is."
+    "catalog_order_invalid": "Settings › Plugins › Catalogs: a new order of catalogs that doesn't name every added catalog once. Seen by integrations and developers rather than people; keep the JSON as it is.",
+    "auto_update_invalid": "Settings › Plugins › a plugin's page › Install updates automatically: the request didn't say on or off. Seen mostly by developers; \"enabled\", \"true\" and \"false\" are the values sent."
 }

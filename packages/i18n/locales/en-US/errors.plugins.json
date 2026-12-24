@@ -70,5 +70,6 @@
     "catalog_limit": "At most {{max, number}} catalogs can be added.",
     "catalog_not_found": "There is no such catalog.",
     "catalog_pinned": "That catalog is set by the operator (PLUGIN_CATALOGS); it can’t be removed here.",
-    "catalog_order_invalid": "Send { \"ids\": [...] } with every added catalog’s id once, in the new order."
+    "catalog_order_invalid": "Send { \"ids\": [...] } with every added catalog’s id once, in the new order.",
+    "auto_update_invalid": "Send enabled: true or false."
 }

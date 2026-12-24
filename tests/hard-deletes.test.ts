@@ -69,6 +69,8 @@ const TABLES: Record<string, string> = {
     plugin_release_seen: 'read markers of people who can no longer open the plugin (CB-527)',
     // socio-7: a catalog an admin removed; installed plugins and their data stay. Audited.
     plugin_catalogs: 'a catalog an admin removed, by URL and token name only; its removal is audited (socio-7)',
+    plugin_update_policies:
+        'a plugin’s Install updates automatically turned off, or the plugin uninstalled; each change is audited (socio-62)',
     telegram_link_codes: 'one-time secrets',
     telegram_room_codes: 'one-time secrets (CB-214)',
     // CB-216: a queued message's picked mentions go with its cancel or once
