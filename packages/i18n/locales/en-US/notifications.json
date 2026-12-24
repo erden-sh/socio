@@ -203,6 +203,7 @@
                 "message": "{{plugin}} {{version}} was installed automatically but isn’t running, and it wasn’t rolled back on its own: {{reason}} An admin can check it on its page.",
                 "reason": {
                     "prior_not_running": "the version before it wasn’t running either.",
+                    "prior_unknown": "Socio couldn’t tell whether the version before it was running.",
                     "unlabeled": "the runtime can’t say which version it runs.",
                     "changed": "its settings or state changed since it was installed.",
                     "needs_admin": "going back needs an admin’s review.",

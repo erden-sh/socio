@@ -10,7 +10,6 @@
  */
 import type { DatabaseSync } from 'node:sqlite';
 
-import { transaction } from '@socio/data/open';
 import { PINNED_IMAGE } from '@socio/shared/plugins/plugin-service';
 import type { PluginHistoryEntry } from '@socio/shared/plugins/plugin-update';
 import type { PluginManifest } from '@socio/shared/plugins/plugins';
@@ -195,24 +194,32 @@ export class PluginHistory {
             | undefined;
     }
 
-    setStop(id: string, at: number, reason: string) {
-        return transaction(this.db, 'stop plugin auto-update', () =>
-            this.db
-                .prepare(
-                    'INSERT INTO plugin_auto_update_stops(pluginId, stoppedAt, reason) VALUES (?, ?, ?) ON CONFLICT(pluginId) DO UPDATE SET stoppedAt=excluded.stoppedAt, reason=excluded.reason',
-                )
-                .run(id, at, reason),
-        );
-    }
-
-    /** An admin turned it on again, or the plugin was uninstalled. */
-    clearStop(id: string) {
-        if (this.exists()) {
-            return transaction(this.db, 'clear plugin auto-update stop', () =>
-                this.db.prepare('DELETE FROM plugin_auto_update_stops WHERE pluginId=?').run(id),
-            );
+    /**
+     * The 7-day guard, inside the automatic rollback's own transaction:
+     * when this install's last two automatic rollbacks are at most 7 days
+     * apart (inclusive), Install updates automatically is turned off and the
+     * stop recorded, together, so neither a crash nor an admin's change can
+     * leave one without the other. Answers the reason when it turned the
+     * setting off; undefined when the guard didn't apply or it was off.
+     */
+    guardInTransaction(id: string, installedAt: number) {
+        const times = this.autoRollbacks(id, installedAt);
+        const last = times.at(-1);
+        const before = times.at(-2);
+        if (last === undefined || before === undefined || last - before > AUTO_ROLLBACK_STOP_WINDOW_MS) {
+            return undefined;
         }
-        return undefined;
+        const off = this.db.prepare('DELETE FROM plugin_update_policies WHERE pluginId=?').run(id);
+        if (!Number(off.changes)) {
+            return undefined;
+        }
+        const reason = `rolled back automatically twice within 7 days (${new Date(before).toISOString()}, ${new Date(last).toISOString()})`;
+        this.db
+            .prepare(
+                'INSERT INTO plugin_auto_update_stops(pluginId, stoppedAt, reason) VALUES (?, ?, ?) ON CONFLICT(pluginId) DO UPDATE SET stoppedAt=excluded.stoppedAt, reason=excluded.reason',
+            )
+            .run(id, last, reason);
+        return reason;
     }
 
     /**

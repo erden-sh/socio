@@ -50,8 +50,19 @@ const service = (f: World) =>
     f.platform.plugins as unknown as {
         catalog: Map<string, PluginManifest>;
         approvals: Map<string, FileUpdateApproval[]>;
-        options: { runtime: { serviceStatus: (id: string) => Promise<RuntimeServiceStatus | undefined> } };
+        options: {
+            socioVersion?: string;
+            runtime: { serviceStatus: (id: string) => Promise<RuntimeServiceStatus | undefined> };
+        };
     };
+const db = (f: World) => (f.platform.plugins as unknown as { db: DatabaseSync }).db;
+/** Rewrites the manifest stored for the version a Roll back goes to. */
+function rewriteTarget(f: World, patch: (stored: PluginManifest) => PluginManifest) {
+    const target = f.platform.plugins.history.row(latest(f).fromSeq!)!;
+    db(f)
+        .prepare('UPDATE plugin_manifest_history SET manifest=? WHERE seq=?')
+        .run(JSON.stringify(patch(target.manifest)), target.seq);
+}
 const offer = (f: World, entry: Record<string, unknown>) =>
     service(f).catalog.set('plain', parseManifest(entry, 'catalog'));
 const lines = (f: World) => f.workspace.auditOf('plugin', 'plain');
@@ -82,7 +93,7 @@ async function installed() {
     f.platform.plugins.useAdminNotices(async (notice) => void notices.push(notice));
     const runtime = service(f).options.runtime;
     const status = runtime.serviceStatus.bind(runtime);
-    const state = { down: false, unlabeled: false };
+    const state = { down: false, unlabeled: false, wrongRevision: false };
     runtime.serviceStatus = async (id) => {
         const answer = await status(id);
         if (!answer) {
@@ -92,10 +103,30 @@ async function installed() {
         return {
             ...(state.unlabeled ? rest : answer),
             ...(state.down ? { running: 0, state: 'starting' as const, tasks: [] } : {}),
-            ...(state.unlabeled || revision === undefined ? {} : { revision }),
+            ...(state.unlabeled || revision === undefined
+                ? {}
+                : { revision: state.wrongRevision ? 'f'.repeat(64) : revision }),
         };
     };
-    return { f, admin, notices, state };
+    return { f, admin, notices, state, beforeProvision: hookProvision(f) };
+}
+
+/** Lets a test act while a provision is on its way (another runtime's save meanwhile): set `.next`. */
+function hookProvision(f: World) {
+    const runtime = (
+        f.platform.plugins as unknown as {
+            options: { runtime: { provisionService: (...args: unknown[]) => Promise<unknown> } };
+        }
+    ).options.runtime;
+    const provision = runtime.provisionService.bind(runtime);
+    const hook: { next?: () => Promise<unknown> } = {};
+    runtime.provisionService = async (...args) => {
+        const step = hook.next;
+        hook.next = undefined;
+        await step?.();
+        return provision(...args);
+    };
+    return hook;
 }
 
 /** Updates through an admin's Update, acknowledging what the review lists. */
@@ -188,7 +219,7 @@ it('rolls back an admin’s update through the same review, audited and told, an
     const line = lines(f).findLast((entry) => entry.action === 'rollback')!;
     expect(line.actor).toBe('alice');
     expect(line.detail).toBe(
-        `rolled back from 1.1.0 (${IMAGE('c')}) to 1.0.0 (${base.service.image}); why: an admin’s rollback; acknowledged nothing (it adds nothing); settings deleted NEW; revision ${review.from} -> ${review.to}`,
+        `rolled back from 1.1.0 (${IMAGE('c')}) to 1.0.0 (${base.service.image}); why: an admin’s rollback; acknowledged nothing (it adds nothing); settings deleted NEW; settings kept with errors none; revision ${review.from} -> ${review.to}`,
     );
     expect(notices).toEqual([
         expect.objectContaining({
@@ -229,20 +260,13 @@ it('refuses a rollback the runtime no longer has pinned, a newer data schema, or
     runtime.provisionService = provision;
 
     // Stored history is read again: an image that isn't a digest is refused.
-    const db = (f.platform.plugins as unknown as { db: DatabaseSync }).db;
     const target = f.platform.plugins.history.row(latest(f).fromSeq!)!;
-    db.prepare('UPDATE plugin_manifest_history SET manifest=? WHERE seq=?').run(
-        JSON.stringify({
-            ...target.manifest,
-            service: { ...target.manifest.service, image: 'company-brain-plugin-plain:1.0.0' },
-        }),
-        target.seq,
-    );
+    rewriteTarget(f, (stored) => ({
+        ...stored,
+        service: { ...stored.service!, image: 'company-brain-plugin-plain:1.0.0' },
+    }));
     expect((await row(admin)).rollback).toEqual({ unavailable: 'not_digest' });
-    db.prepare('UPDATE plugin_manifest_history SET manifest=? WHERE seq=?').run(
-        JSON.stringify(target.manifest),
-        target.seq,
-    );
+    rewriteTarget(f, () => target.manifest);
 
     // A version that declares a newer schema for its own data.
     offer(
@@ -260,6 +284,63 @@ it('refuses a rollback the runtime no longer has pinned, a newer data schema, or
     expect((await row(admin)).rollback).toEqual({ unavailable: 'data_schema' });
     const answer = await admin('/plugins/plain/rollback', 'POST', {});
     expect(answer.body).toMatchObject({ code: 'plugins.rollback_data_schema' });
+});
+
+it('refuses a rollback to a version that needs a newer Socio than this build, or any minSocio when the build’s version is unknown', async () => {
+    const { f, admin } = await installed();
+    offer(f, version('1.1.0', 'c'));
+    await update(admin);
+    rewriteTarget(f, (stored) => ({ ...stored, minSocio: '999.0.0' }));
+    service(f).options.socioVersion = '1.0.0';
+    expect((await row(admin)).rollback).toEqual({ unavailable: 'unsupported' });
+    expect((await admin('/plugins/plain/rollback', 'POST', {})).body).toMatchObject({
+        code: 'plugins.rollback_unsupported',
+    });
+    rewriteTarget(f, (stored) => ({ ...stored, minSocio: '0.1.0' }));
+    expect((await row(admin)).rollback).toMatchObject({ version: '1.0.0' });
+    service(f).options.socioVersion = 'dev';
+    expect((await row(admin)).rollback).toEqual({ unavailable: 'unsupported' });
+});
+
+it('reviews a rollback again in its transaction: a setting saved while it provisions that the earlier version rejects refuses it', async () => {
+    const { f, admin, beforeProvision } = await installed();
+    offer(f, version('1.1.0', 'c'));
+    await update(admin);
+    expect((await admin('/plugins/plain/config', 'PUT', { config: { REGION: 'eu' } })).status).toBe(200);
+    rewriteTarget(f, (stored) => ({
+        ...stored,
+        config: { REGION: { description: 'Region', type: 'enum', options: ['eu'] } },
+    }));
+    const review = await reviewOf(admin);
+    expect(review.keys).toEqual([]);
+    beforeProvision.next = async () =>
+        expect((await admin('/plugins/plain/config', 'PUT', { config: { REGION: 'us' } })).status).toBe(200);
+    const refused = await admin('/plugins/plain/rollback', 'POST', { acknowledged: ackOf(review) });
+    expect(refused).toMatchObject({
+        status: 409,
+        body: { code: 'plugins.changed_while_updating', rollback: { keys: ['setting-invalid:REGION'] } },
+    });
+    expect(installedVersion(f)).toBe('1.1.0');
+    expect(f.platform.plugins.get('plain')?.config).toEqual({ REGION: 'us' });
+    // Acknowledged again, it goes through, and the audit names what was acknowledged.
+    const again = (refused.body as { rollback: PluginRollbackReview }).rollback;
+    expect((await admin('/plugins/plain/rollback', 'POST', { acknowledged: ackOf(again) })).status).toBe(200);
+    expect(installedVersion(f)).toBe('1.0.0');
+    expect(lines(f).findLast((entry) => entry.action === 'rollback')?.detail).toContain(
+        'settings kept with errors REGION;',
+    );
+});
+
+it('records the settings an update actually deleted, saved after its review, as what a rollback can’t bring back', async () => {
+    const { f, admin, beforeProvision } = await installed();
+    offer(f, version('1.1.0', 'c', { config: { NEW: { description: 'New' } } }));
+    expect((await row(admin)).update?.removedSettings).toEqual([]);
+    beforeProvision.next = async () =>
+        expect((await admin('/plugins/plain/config', 'PUT', { config: { REGION: 'eu' } })).status).toBe(200);
+    await update(admin);
+    expect(f.platform.plugins.get('plain')?.config).toEqual({});
+    expect(latest(f).removedSettings).toEqual(['REGION']);
+    expect((await reviewOf(admin)).lostSettings).toEqual(['REGION']);
 });
 
 /** An update the setting installs, then the runtime reports no task running from 5 minutes on. */
@@ -333,6 +414,19 @@ it('waits while a sample saw a task, while samples are missing, or while the ser
     state.down = true;
     expect(await check(f, 10, [6, 7])).toEqual([]);
     expect(installedVersion(f)).toBe('1.1.0');
+    // Enough samples that saw nothing running, but the service isn't on the installed revision yet: wait, untold.
+    f.platform.plugins.rollbackWatch.clear();
+    state.wrongRevision = true;
+    expect(await check(f, 20, [12, 13, 14])).toEqual([]);
+    expect(lines(f).some((line) => line.detail?.startsWith('not rolled back'))).toBe(false);
+    // On the installed revision at the next check: rolled back.
+    state.wrongRevision = false;
+    expect(await check(f, 30, [])).toEqual([{ id: 'plain', outcome: 'rolled_back' }]);
+});
+
+it('stops watching an update past its window', async () => {
+    const { f, state } = await autoInstalled();
+    state.down = true;
     // Past the window, it is no longer watched.
     f.platform.plugins.rollbackWatch.clear();
     expect(await check(f, 41, [36, 37, 38])).toEqual([]);
@@ -387,6 +481,28 @@ it('tells the admins once, without rolling back, for a site-file update, an unla
         expect(latest(f).priorRunning).toBe(0);
         expect(await check(f, 10)).toEqual([{ id: 'plain', outcome: 'told', reason: 'prior_not_running' }]);
     }
+    // The runtime ran another revision than the installed one when the update came: unknown.
+    {
+        const { f, admin, state } = await installed();
+        await admin('/plugins/plain/auto-update', 'PUT', { enabled: true });
+        state.wrongRevision = true;
+        offer(f, version('1.1.0', 'c'));
+        await runApprovedUpdates(f.platform.plugins, f.workspace);
+        expect(latest(f).priorRunning).toBeNull();
+        state.wrongRevision = false;
+        state.down = true;
+        expect(await check(f, 10)).toEqual([{ id: 'plain', outcome: 'told', reason: 'prior_unknown' }]);
+    }
+    // A setting saved while the rollback provisions: checked again in its transaction.
+    {
+        const { f, admin, state, beforeProvision } = await autoInstalled();
+        state.down = true;
+        beforeProvision.next = async () =>
+            expect((await admin('/plugins/plain/config', 'PUT', { config: { REGION: 'eu' } })).status).toBe(200);
+        expect(await check(f, 10)).toEqual([{ id: 'plain', outcome: 'told', reason: 'changed' }]);
+        expect(installedVersion(f)).toBe('1.1.0');
+        expect(f.platform.plugins.get('plain')?.manifest.service?.image).toBe(IMAGE('c'));
+    }
     // A setting saved since the update.
     {
         const { f, admin, notices, state } = await autoInstalled();
@@ -417,11 +533,9 @@ async function twoAutoRollbacks(gap: number) {
     state.down = true;
     const now = latest(f).adoptedAt + 10 * MINUTE;
     const first = f.platform.plugins.history.autoRollbacks('plain', f.platform.plugins.get('plain')!.installedAt ?? 0);
-    const db = (f.platform.plugins as unknown as { db: DatabaseSync }).db;
-    db.prepare("UPDATE plugin_manifest_history SET adoptedAt=? WHERE how='auto-rollback' AND adoptedAt=?").run(
-        now - gap,
-        first[0]!,
-    );
+    db(f)
+        .prepare("UPDATE plugin_manifest_history SET adoptedAt=? WHERE how='auto-rollback' AND adoptedAt=?")
+        .run(now - gap, first[0]!);
     vi.spyOn(Date, 'now').mockReturnValue(now);
     expect(await check(f, 10)).toEqual([{ id: 'plain', outcome: 'rolled_back' }]);
     vi.restoreAllMocks();
@@ -448,6 +562,19 @@ it('turns Install updates automatically off at a second automatic rollback exact
     expect(metrics).toContain('socio_plugin_auto_update_disabled{plugin="plain"} 1');
     // An admin turns it on again: the stop ends.
     expect((await admin('/plugins/plain/auto-update', 'PUT', { enabled: true })).status).toBe(200);
+    expect(renderMetrics({ metrics: () => [] }, '1.0.0', Date.now(), f.platform.plugins)).toContain(
+        'socio_plugin_auto_update_disabled{plugin="plain"} 0',
+    );
+});
+
+it('ends a stop of the 7-day guard when an admin turns the setting on, also when it was on already', async () => {
+    const { f, admin } = await installed();
+    expect((await admin('/plugins/plain/auto-update', 'PUT', { enabled: true })).status).toBe(200);
+    db(f)
+        .prepare("INSERT INTO plugin_auto_update_stops(pluginId, stoppedAt, reason) VALUES ('plain', 1, 'test')")
+        .run();
+    expect((await admin('/plugins/plain/auto-update', 'PUT', { enabled: true })).status).toBe(200);
+    expect(f.platform.plugins.history.stop('plain')).toBeUndefined();
     expect(renderMetrics({ metrics: () => [] }, '1.0.0', Date.now(), f.platform.plugins)).toContain(
         'socio_plugin_auto_update_disabled{plugin="plain"} 0',
     );

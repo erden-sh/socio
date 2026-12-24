@@ -5,7 +5,14 @@ import { eq, lt } from 'drizzle-orm';
 
 import { transaction, type SqliteData } from '@socio/data/open';
 
-import { pluginAccessGeneration, pluginCodes, pluginInstalls, pluginSessions, pluginUpdatePolicies } from './schema.js';
+import {
+    pluginAccessGeneration,
+    pluginAutoUpdateStops,
+    pluginCodes,
+    pluginInstalls,
+    pluginSessions,
+    pluginUpdatePolicies,
+} from './schema.js';
 
 export const pluginHash = (value: string) => createHash('sha256').update(value).digest('hex');
 
@@ -68,6 +75,8 @@ export class SqlitePlugins {
             await this.db.delete(pluginInstalls).where(eq(pluginInstalls.id, id));
             // socio-62: installed again, it starts with automatic updates off.
             await this.db.delete(pluginUpdatePolicies).where(eq(pluginUpdatePolicies.pluginId, id));
+            // socio-173: and with no stop of the 7-day guard.
+            await this.db.delete(pluginAutoUpdateStops).where(eq(pluginAutoUpdateStops.pluginId, id));
         });
     }
 
@@ -80,7 +89,9 @@ export class SqlitePlugins {
      * socio-62: turns automatic updates on (`by`, `at`) or off (`undefined`)
      * for an installed plugin, in one transaction with the checks: `missing`
      * when the plugin isn't installed (an uninstall landed first), `same`
-     * when it already was so, else `changed`.
+     * when it already was so, else `changed`. Turning it on ends the 7-day
+     * guard's stop in the same transaction (socio-173), also when it was on
+     * already.
      */
     setUpdatePolicy(id: string, on: { setBy: string; setAt: number } | undefined) {
         return this.write('plugin update policy', async (): Promise<'missing' | 'same' | 'changed'> => {
@@ -91,6 +102,9 @@ export class SqlitePlugins {
                 .get();
             if (!installed) {
                 return 'missing';
+            }
+            if (on) {
+                await this.db.delete(pluginAutoUpdateStops).where(eq(pluginAutoUpdateStops.pluginId, id));
             }
             const current = await this.db
                 .select({ pluginId: pluginUpdatePolicies.pluginId })
@@ -207,13 +221,16 @@ export function adoptPluginManifest(
      * Whether the stored manifest (as stored, JSON) may be replaced, given the
      * stored settings; otherwise `'changed'` and nothing is written.
      */
-    over: (stored: string, config: Record<string, string>) => boolean = () => true,
-    /** Written in the same transaction, after the manifest (socio-173: its history row). */
-    after: () => void = () => {},
+    over: (stored: string, config: Record<string, string>, updatedAt: number) => boolean = () => true,
+    /**
+     * Written in the same transaction, after the manifest (socio-173: its
+     * history row), with the settings stored before and those kept.
+     */
+    after: (before: Record<string, string>, kept: Record<string, string>) => void = () => {},
 ) {
     return transaction(db, 'update plugin from catalog', (): Record<string, string> | 'changed' | undefined => {
-        const row = db.prepare('SELECT config, manifest FROM plugin_installs WHERE id=?').get(id) as
-            | { config: string; manifest: string }
+        const row = db.prepare('SELECT config, manifest, updatedAt FROM plugin_installs WHERE id=?').get(id) as
+            | { config: string; manifest: string; updatedAt: number }
             | undefined;
         if (!row) {
             return undefined;
@@ -224,7 +241,7 @@ export function adoptPluginManifest(
         } catch {
             current = {};
         }
-        if (!over(row.manifest, current)) {
+        if (!over(row.manifest, current, row.updatedAt)) {
             return 'changed';
         }
         const config = keepConfig(current);
@@ -239,7 +256,7 @@ export function adoptPluginManifest(
             patch.updatedAt,
             id,
         );
-        after();
+        after(current, config);
         return config;
     });
 }

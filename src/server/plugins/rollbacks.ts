@@ -12,8 +12,8 @@ import { pluginUpdateAdditionLabel, type PluginRollbackReview } from '@socio/sha
 
 import type { AuditShape } from '../workspace/contract.js';
 
-import { AUTO_ROLLBACK_STOP_WINDOW_MS, type HistoryRow } from './infra/history.js';
-import { manifestRevision, type PluginService } from './service.js';
+import type { HistoryRow } from './infra/history.js';
+import { manifestRevision, PluginError, type PluginService } from './service.js';
 import type { PluginAdminNotice } from './update-approvals.js';
 
 type Audit = Pick<AuditShape, 'audit'> & Partial<Pick<AuditShape, 'auditOf'>>;
@@ -33,6 +33,7 @@ export const AUTO_ROLLBACK_WINDOW_MS = 40 * 60_000;
 export type AutoRollbackHold =
     | 'site_file'
     | 'prior_not_running'
+    | 'prior_unknown'
     | 'unlabeled'
     | 'changed'
     | 'needs_admin'
@@ -42,6 +43,7 @@ export type AutoRollbackHold =
 const HOLD_TEXT: Record<AutoRollbackHold, string> = {
     site_file: 'the site file approved it, so an admin decides.',
     prior_not_running: 'the version before it wasn’t running either.',
+    prior_unknown: 'Socio couldn’t tell whether the version before it was running.',
     unlabeled: 'the runtime can’t say which version it runs.',
     changed: 'its settings or state changed since it was installed.',
     needs_admin: 'going back needs an admin’s review.',
@@ -65,6 +67,10 @@ export function rollbackAuditDetail(
         : 'nothing (it adds nothing)';
     return `rolled back from ${done.from} (${done.fromImage}) to ${done.to} (${done.toImage}); why: ${why}; acknowledged ${acknowledged}; settings deleted ${
         review.removedSettings.join(', ') || 'none'
+    }; settings kept with errors ${review.invalidSettings.join(', ') || 'none'}${
+        review.privateData
+            ? '; acknowledged that Socio can’t tell whether the earlier version reads the plugin’s own data'
+            : ''
     }; revision ${review.from} -> ${review.to}`;
 }
 
@@ -260,7 +266,7 @@ export async function runAutoRollbacks(
             continue;
         }
         if (latest.priorRunning !== 1) {
-            tell('prior_not_running');
+            tell(latest.priorRunning === 0 ? 'prior_not_running' : 'prior_unknown');
             continue;
         }
         if (plugins.installChangedAt(id) !== latest.adoptedAt) {
@@ -287,9 +293,16 @@ export async function runAutoRollbacks(
             rolled = await plugins.rollback(id, AUTO_ROLLBACK_ACTOR, {
                 acknowledged: { from: review.from, to: review.to, keys: review.keys },
                 reason: why,
+                // Checked again in the rollback's transaction: a save while it provisions stops it.
+                untouchedSince: latest.adoptedAt,
             });
         } catch (error) {
-            tell('refused', failure(error));
+            // A save while it provisioned: no longer the install it decided on.
+            if (error instanceof PluginError && error.code === 'plugins.changed_while_updating') {
+                tell('changed');
+            } else {
+                tell('refused', failure(error));
+            }
             continue;
         }
         plugins.rollbackWatch.delete(id);
@@ -303,43 +316,18 @@ export async function runAutoRollbacks(
         log(`Plugins: rolled ${id} back from ${rolled.from} to ${rolled.to}: ${why}.`);
         void plugins.tellAdmins(rolledBackNotice(id, name, rolled.from, rolled.to));
         done.push({ id, outcome: 'rolled_back' });
-        await stopAfterRepeat(plugins, audit, id, name, row.installedAt ?? 0, log);
+        if (rolled.stopped) {
+            // The 7-day guard turned the setting off in the rollback's own transaction.
+            audit?.audit({
+                actor: AUTO_ROLLBACK_ACTOR,
+                action: 'update',
+                targetKind: 'plugin_update_policy',
+                targetId: id,
+                detail: `install updates automatically off: ${rolled.stopped}`,
+            });
+            log(`Plugins: ${id} no longer installs updates on its own: ${rolled.stopped}.`);
+            void plugins.tellAdmins(autoUpdateStoppedNotice(id, name));
+        }
     }
     return done;
-}
-
-/**
- * The 7-day guard: when this automatic rollback is the second within 7
- * days (inclusive) of the same install, Install updates automatically is
- * turned off until an admin turns it on again, audited and told.
- */
-async function stopAfterRepeat(
-    plugins: PluginService,
-    audit: Audit | undefined,
-    id: string,
-    name: string,
-    installedAt: number,
-    log: (line: string) => void,
-) {
-    const times = plugins.history.autoRollbacks(id, installedAt);
-    const last = times.at(-1);
-    const before = times.at(-2);
-    if (last === undefined || before === undefined || last - before > AUTO_ROLLBACK_STOP_WINDOW_MS) {
-        return;
-    }
-    const reason = `rolled back automatically twice within 7 days (${iso(before)}, ${iso(last)})`;
-    const changed = await plugins.setAutoUpdate(id, false, AUTO_ROLLBACK_ACTOR).catch(() => ({ changed: false }));
-    if (!changed.changed) {
-        return;
-    }
-    await plugins.history.setStop(id, last, reason);
-    audit?.audit({
-        actor: AUTO_ROLLBACK_ACTOR,
-        action: 'update',
-        targetKind: 'plugin_update_policy',
-        targetId: id,
-        detail: `install updates automatically off: ${reason}`,
-    });
-    log(`Plugins: ${id} no longer installs updates on its own: ${reason}.`);
-    void plugins.tellAdmins(autoUpdateStoppedNotice(id, name));
 }

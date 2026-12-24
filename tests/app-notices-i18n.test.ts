@@ -217,9 +217,17 @@ function everyNotice(): { label: string; title: string; message: string; words: 
         // socio-173: rollbacks, an update that isn't running, the 7-day guard.
         { label: 'rolled back', ...rolledBackNotice('wiki', NAME, '1.1.0', '1.0.0', NAME) },
         { label: 'rolled back automatically', ...rolledBackNotice('wiki', NAME, '1.1.0', '1.0.0') },
-        ...(['site_file', 'prior_not_running', 'unlabeled', 'changed', 'needs_admin', 'unavailable'] as const).map(
-            (reason) => ({ label: `not running ${reason}`, ...notRunningNotice('wiki', NAME, '1.1.0', reason) }),
-        ),
+        ...(
+            [
+                'site_file',
+                'prior_not_running',
+                'prior_unknown',
+                'unlabeled',
+                'changed',
+                'needs_admin',
+                'unavailable',
+            ] as const
+        ).map((reason) => ({ label: `not running ${reason}`, ...notRunningNotice('wiki', NAME, '1.1.0', reason) })),
         { label: 'not running refused', ...notRunningNotice('wiki', NAME, '1.1.0', 'refused', NAME) },
         { label: 'auto-update stopped', ...autoUpdateStoppedNotice('wiki', NAME) },
         (() => {
@@ -234,7 +242,7 @@ describe('every notice from the app', () => {
     const notices = everyNotice();
 
     it('covers each case its builders write', () => {
-        expect(notices.length).toBe(56);
+        expect(notices.length).toBe(57);
         expect(notices.every((notice) => notice.words)).toBe(true);
     });
 
