@@ -136,7 +136,7 @@ beforeEach(() => {
             if (token && secretName && secretNames.has(secretName)) {
                 return reply(
                     {
-                        error: `A Socio Secret named ${secretName} exists already; choose another name, or leave the token out to use that secret.`,
+                        error: `A Socio Secret named ${secretName} already exists; choose another name, or leave the token out to use that secret.`,
                         code: 'plugins.catalog_secret_exists',
                         params: { name: secretName },
                     },
@@ -425,7 +425,7 @@ it('says a taken secret name is taken, keeps the token, and adds once the name i
     act(() => part('plugin-catalog-add-submit')!.click());
     await until(() => !!slot('plugin-catalog-add-problem'), 'the refusal');
     expect(slot('plugin-catalog-add-problem')?.textContent).toBe(
-        'A Socio Secret named CATALOG_SHARED_EXAMPLE_COM_TOKEN exists already. Choose another name for this token.',
+        'A Socio Secret named CATALOG_SHARED_EXAMPLE_COM_TOKEN already exists. Choose another name for this token.',
     );
     expect(part('plugin-catalog-add-secret-name')?.getAttribute('aria-invalid')).toBe('true');
     expect(labels()).not.toContain('shared.example.com');

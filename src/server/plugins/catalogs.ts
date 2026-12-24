@@ -633,7 +633,7 @@ export class PluginCatalogs {
             );
         const secretTaken = (name: string) =>
             new PluginCatalogError(
-                `A Socio Secret named ${name} exists already; choose another name, or leave the token out to use that secret.`,
+                `A Socio Secret named ${name} already exists; choose another name, or leave the token out to use that secret.`,
                 409,
                 'plugins.catalog_secret_exists',
                 { name },
