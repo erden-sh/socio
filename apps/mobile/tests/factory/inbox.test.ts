@@ -300,7 +300,7 @@ describe("an interactive session's request in the Inbox", () => {
         expect(sessionAskText(byId(42))).toContain('git push origin main');
         const two = { ...byId(43), questions: [question, { ...question, question: 'And the 2020 ones?' }] };
         expect(sessionAskText(two)).toBe('Delete the 2019 tags too? (and 1 more question)');
-        expect(FORM_AT_TERMINAL).toContain('terminal');
+        expect(FORM_AT_TERMINAL).toContain('at the terminal');
     });
 
     it('offers chips only when one tap answers the whole request', () => {

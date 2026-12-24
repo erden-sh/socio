@@ -10,9 +10,9 @@ import {
 } from '../net/factory/waiting';
 import { Banner, Text } from '../ui';
 
-import { FORM_AT_TERMINAL, sessionAskKind } from './inbox-view';
+import { sessionAskKind } from './inbox-view';
 import { FactoryButton } from './phone-ui';
-import { DECLINED_ON_PHONE, PermissionBody, QuestionBody } from './session-ask-sheet';
+import { DECLINED_ON_PHONE, FormBody, PermissionBody, QuestionBody } from './session-ask-sheet';
 import { ago } from './waiting-view';
 
 // A request the session waits on, at the end of its transcript (board S2's "Needs your approval"
@@ -81,11 +81,12 @@ export function SessionAskPanel({
                     answer={(answers) => void decide('allow', ANSWERED_ON_PHONE, answers)}
                 />
             ) : null}
-            {kind === 'form' ? (
-                <>
-                    {item.form?.message ? <Text weight="semibold">{item.form.message}</Text> : null}
-                    <Text tone="muted">{FORM_AT_TERMINAL}</Text>
-                </>
+            {kind === 'form' && item.form !== null ? (
+                <FormBody
+                    form={item.form}
+                    busy={busy}
+                    send={(content) => void decide('allow', ANSWERED_ON_PHONE, content)}
+                />
             ) : null}
             {problem === null ? null : <Banner tone="error">{problem}</Banner>}
             {kind === 'permission' ? null : (

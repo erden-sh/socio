@@ -277,4 +277,5 @@ export const SESSION_ASK_GONE =
     'This is no longer waiting: it was answered, or the session stopped waiting and asked in its terminal.';
 
 /** A form this app can't fill in yet. */
-export const FORM_AT_TERMINAL = 'This form is filled in at the terminal for now. You can decline it here.';
+export const FORM_AT_TERMINAL =
+    "This form has fields the app can't fill in. Fill it in at the terminal, or decline it here.";

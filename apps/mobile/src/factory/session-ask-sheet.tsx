@@ -6,6 +6,7 @@ import { View } from 'react-native';
 import {
     ANSWERED_ON_PHONE,
     type ApprovalAnswers,
+    type AskedForm,
     type AskedQuestion,
     type BrokerConnection,
     decideApproval,
@@ -16,6 +17,7 @@ import { Banner, Text } from '../ui';
 import type { FactoryStack } from './chat-screen';
 import { useConnection } from './connection';
 import { DecideButtons } from './decide-buttons';
+import { fieldLabel, formAnswer, formFillable, type FormValues, typedText } from './form-view';
 import type { InboxStack } from './inbox-screen';
 import { useAction, useApprovalDetail } from './inbox-sheets';
 import {
@@ -95,15 +97,12 @@ function ConnectedSessionAsk({ connection, id }: { readonly connection: BrokerCo
                     answer={(answers) => decide('allow', ANSWERED_ON_PHONE, answers)}
                 />
             ) : null}
-            {kind === 'form' ? (
-                <>
-                    {item.form?.message ? (
-                        <Text variant="title3" weight="semibold">
-                            {item.form.message}
-                        </Text>
-                    ) : null}
-                    <Text tone="muted">{FORM_AT_TERMINAL}</Text>
-                </>
+            {kind === 'form' && item.form !== null ? (
+                <FormBody
+                    form={item.form}
+                    busy={busy}
+                    send={(content) => decide('allow', ANSWERED_ON_PHONE, content)}
+                />
             ) : null}
             {problem === null ? null : <Banner tone="error">{problem}</Banner>}
             {kind === 'permission' ? null : (
@@ -251,6 +250,86 @@ export function QuestionBody({
                     testID="session-question-answer"
                 />
             )}
+        </>
+    );
+}
+
+/**
+ * An MCP form: its message, then each field (text, a number, yes or no, a choice from a list) and
+ * Send. Send waits for the required fields; the broker checks the rest and says why it refuses. A
+ * form with a field the app can't fill in is filled in at the terminal.
+ */
+export function FormBody({
+    form,
+    busy,
+    send,
+}: {
+    readonly form: AskedForm;
+    readonly busy: boolean;
+    readonly send: (content: ApprovalAnswers) => void;
+}) {
+    const [values, setValues] = useState<FormValues>({});
+    const set = (name: string, value: string | boolean) => setValues({ ...values, [name]: value });
+    const answer = formAnswer(form.fields, values);
+    const fillable = formFillable(form);
+    return (
+        <>
+            {form.message === '' ? null : (
+                <Text variant="title3" weight="semibold">
+                    {form.message}
+                </Text>
+            )}
+            {fillable ? null : <Text tone="muted">{FORM_AT_TERMINAL}</Text>}
+            {fillable
+                ? form.fields.map((field) =>
+                      field.type === 'boolean' || field.type === 'enum' ? (
+                          <View key={field.name} className="gap-2" testID={`session-form-${field.name}`}>
+                              <Text variant="meta">{fieldLabel(field)}</Text>
+                              <View className="flex-row flex-wrap gap-2">
+                                  {(field.type === 'boolean' ? [true, false] : (field.options ?? [])).map((option) => {
+                                      const label = option === true ? 'Yes' : option === false ? 'No' : option;
+                                      return (
+                                          <FactoryButton
+                                              key={label}
+                                              label={label}
+                                              variant={values[field.name] === option ? 'primary' : 'secondary'}
+                                              disabled={busy}
+                                              onPress={() => set(field.name, option)}
+                                              testID={`session-form-${field.name}-${label}`}
+                                          />
+                                      );
+                                  })}
+                              </View>
+                          </View>
+                      ) : (
+                          <FactoryField
+                              key={field.name}
+                              label={fieldLabel(field)}
+                              value={typedText(values, field.name)}
+                              onChangeText={(text) => set(field.name, text)}
+                              keyboardType={
+                                  field.type === 'integer'
+                                      ? 'number-pad'
+                                      : field.type === 'number'
+                                        ? 'decimal-pad'
+                                        : 'default'
+                              }
+                              editable={!busy}
+                              testID={`session-form-${field.name}`}
+                          />
+                      ),
+                  )
+                : null}
+            {fillable && answer.kind === 'missing' ? <Text variant="footnote">{answer.line}</Text> : null}
+            {fillable ? (
+                <FactoryButton
+                    label="Send"
+                    busy={busy}
+                    disabled={answer.kind !== 'ready'}
+                    onPress={() => (answer.kind === 'ready' ? send(answer.content) : undefined)}
+                    testID="session-form-send"
+                />
+            ) : null}
         </>
     );
 }
