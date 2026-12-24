@@ -105,11 +105,19 @@ export type PluginUpdateHoldReason =
     | 'open_any_https'
     | 'third_party_additions'
     | 'not_acknowledged'
-    | 'refused';
+    | 'refused'
+    // socio-62: an update the setting would install isn't digest-pinned, or it adds access.
+    | 'not_digest'
+    | 'adds_access';
 
 /** An approved update's state on the plugin's page (socio-146). */
 export interface PluginUpdateApprovalState {
-    /** Who approved it, in the site file's words. */
+    /**
+     * `site`: a site-file approval; `setting` (socio-62): the plugin is set
+     * to install updates automatically. Unset: `site`.
+     */
+    source?: 'site' | 'setting';
+    /** Who approved it: in the site file's words, or the name of who turned the setting on. */
     approvedBy: string;
     state: 'pending' | 'held';
     reason?: PluginUpdateHoldReason;

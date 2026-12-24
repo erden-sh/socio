@@ -76,5 +76,16 @@ CREATE INDEX plugin_release_seen_plugin ON plugin_release_seen(pluginId);`,
             up: `CREATE TABLE plugin_catalogs(id TEXT PRIMARY KEY, position INTEGER NOT NULL, url TEXT NOT NULL, secretName TEXT, addedBy TEXT NOT NULL, addedAt INTEGER NOT NULL);
 CREATE UNIQUE INDEX plugin_catalogs_url ON plugin_catalogs(url);`,
         },
+        {
+            // socio-62: the plugins an admin set to install catalog updates
+            // that add nothing on their own, with who turned it on and when.
+            // A row is the setting on; uninstall deletes it. Expand only: a
+            // new table, which an older build ignores (its updates wait for
+            // an admin's tap).
+            version: 7,
+            name: 'plugin update policies',
+            phase: 'expand',
+            up: `CREATE TABLE plugin_update_policies(pluginId TEXT PRIMARY KEY, setBy TEXT NOT NULL, setAt INTEGER NOT NULL);`,
+        },
     ],
 };

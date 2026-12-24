@@ -102,6 +102,7 @@ function routes(role: 'admin' | 'member', backups?: PluginBackupsHost) {
         derivedConfig: () => ({}),
         catalogUpdate: () => undefined,
         updateReview: () => undefined,
+        autoUpdatePolicy: () => undefined,
         backups,
     } as unknown as PluginService;
     const app = new Hono<AppEnv>();

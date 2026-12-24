@@ -5,7 +5,7 @@ import { eq, lt } from 'drizzle-orm';
 
 import { transaction, type SqliteData } from '@socio/data/open';
 
-import { pluginAccessGeneration, pluginCodes, pluginInstalls, pluginSessions } from './schema.js';
+import { pluginAccessGeneration, pluginCodes, pluginInstalls, pluginSessions, pluginUpdatePolicies } from './schema.js';
 
 export const pluginHash = (value: string) => createHash('sha256').update(value).digest('hex');
 
@@ -66,6 +66,23 @@ export class SqlitePlugins {
             await this.db.delete(pluginCodes).where(eq(pluginCodes.pluginId, id));
             await this.db.delete(pluginSessions).where(eq(pluginSessions.pluginId, id));
             await this.db.delete(pluginInstalls).where(eq(pluginInstalls.id, id));
+            // socio-62: installed again, it starts with automatic updates off.
+            await this.db.delete(pluginUpdatePolicies).where(eq(pluginUpdatePolicies.pluginId, id));
+        });
+    }
+
+    /** socio-62: who set a plugin to install addition-free updates on its own, and when; undefined when off. */
+    updatePolicy(id: string) {
+        return this.db.select().from(pluginUpdatePolicies).where(eq(pluginUpdatePolicies.pluginId, id)).get();
+    }
+
+    /** socio-62: turns automatic updates on (`by`, `at`) or off (`undefined`) for an installed plugin. */
+    setUpdatePolicy(id: string, on: { setBy: string; setAt: number } | undefined) {
+        return this.write('plugin update policy', async () => {
+            await this.db.delete(pluginUpdatePolicies).where(eq(pluginUpdatePolicies.pluginId, id));
+            if (on) {
+                await this.db.insert(pluginUpdatePolicies).values({ pluginId: id, ...on });
+            }
         });
     }
 
