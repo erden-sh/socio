@@ -1103,15 +1103,14 @@ export class PluginService implements PluginsShape, PluginHostShape {
         const rollback = options.how === 'rollback' || options.how === 'auto-rollback';
         const allowRemoved = new Set(options.allowRemoved ?? []);
         // socio-173: whether the version it replaces runs, for an update the
-        // setting installs: only a service on the installed revision counts;
-        // another revision, none or no answer is unknown.
+        // setting installs: only a service labeled with the installed revision
+        // whose running tasks are on its current template counts (not an older
+        // task mid-rollout); another label, no task evidence or no answer is unknown.
         const priorRunning =
             options.how === 'auto' && row.enabled
                 ? await this.options.runtime
                       ?.serviceStatus(id)
-                      .then((status) =>
-                          status && status.revision === row.revision ? Number(status.running > 0) : null,
-                      )
+                      .then((status) => priorRunningOf(status, row.revision))
                       .catch(() => null)
                 : null;
         let seq: number | undefined;
@@ -3167,6 +3166,22 @@ export class PluginService implements PluginsShape, PluginHostShape {
 /** Why a plugin step failed, for the log: the error's own message (a runtime's refusal, say), redacted, then cut short. */
 function failure(error: unknown) {
     return error instanceof Error && error.message ? redactAppLog(error.message).slice(0, 300) : 'unknown error';
+}
+
+/**
+ * socio-173: 1 when the runtime shows the installed revision running (its
+ * label, and a running task on the service's current template), 0 when
+ * nothing runs, null when it can't tell: a mismatched or missing label, no
+ * task evidence (an older runtime), or only older tasks mid-rollout.
+ */
+export function priorRunningOf(status: RuntimeServiceStatus | undefined, installed: string | undefined) {
+    if (!status || !installed || status.revision !== installed) {
+        return null;
+    }
+    if (status.running === 0) {
+        return 0;
+    }
+    return status.runningCurrent !== undefined && status.runningCurrent > 0 ? 1 : null;
 }
 
 /**

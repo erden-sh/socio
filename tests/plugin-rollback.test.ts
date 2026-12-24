@@ -102,7 +102,7 @@ async function installed() {
         const { revision, ...rest } = answer;
         return {
             ...(state.unlabeled ? rest : answer),
-            ...(state.down ? { running: 0, state: 'starting' as const, tasks: [] } : {}),
+            ...(state.down ? { running: 0, state: 'starting' as const, tasks: [], runningCurrent: 0 } : {}),
             ...(state.unlabeled || revision === undefined
                 ? {}
                 : { revision: state.wrongRevision ? 'f'.repeat(64) : revision }),
@@ -492,6 +492,19 @@ it('tells the admins once, without rolling back, for a site-file update, an unla
         state.wrongRevision = false;
         state.down = true;
         expect(await check(f, 10)).toEqual([{ id: 'plain', outcome: 'told', reason: 'prior_unknown' }]);
+    }
+    // Mid-rollout: the service carries the installed revision's label, but only an older task runs.
+    {
+        const { f, admin, state } = await installed();
+        await admin('/plugins/plain/auto-update', 'PUT', { enabled: true });
+        f.engine.taskRevisions = ['0'.repeat(64)];
+        offer(f, version('1.1.0', 'c'));
+        await runApprovedUpdates(f.platform.plugins, f.workspace);
+        expect(latest(f).priorRunning).toBeNull();
+        f.engine.taskRevisions = undefined;
+        state.down = true;
+        expect(await check(f, 10)).toEqual([{ id: 'plain', outcome: 'told', reason: 'prior_unknown' }]);
+        expect(installedVersion(f)).toBe('1.1.0');
     }
     // A setting saved while the rollback provisions: checked again in its transaction.
     {
