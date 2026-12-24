@@ -162,6 +162,8 @@ const INFERENCE: OperatorInferenceState = {
             config: { baseUrl: 'http://model.example.test/v1', model: 'kappa-7' },
             hasApiKey: true,
             capabilities: { acceptsImages: true, maxImages: 4, maxCompletionTokens: 8192, contextWindow: 32_768 },
+            // A smaller saved window wins over MODEL_CONTEXT_WINDOW: the page says so (socio-182).
+            contextWindow: { tokens: 32_768, source: 'stored', environmentTokens: 262_144 },
             status: 'ready',
             isDefault: true,
             lastTest: { ok: true, detail: 'Upsilon', at: now - DAY },
@@ -822,6 +824,12 @@ it('renders the Platform page in en-XA, its cards’ words loaded on demand', as
     }
     expect(untranslated(readable($('[data-slot="app-header"]'), HEADER_SKIP))).toEqual([]);
     expect(untranslated(readable($('[data-slot="settings-page"]'), PAGE_SKIP))).toEqual([]);
+    // The saved-window hint (socio-182) is there, in en-XA.
+    const windowHint = $('[data-slot="backend-window-hint"]').textContent!;
+    expect(windowHint).toMatch(/^\[.*\]$/);
+    expect(windowHint).not.toContain('saved');
+    expect(windowHint).toContain('262,144');
+    expect(untranslated([windowHint])).toEqual([]);
     // A release's notes, opened: its first button is Update to, its second Read the notes.
     await click($('[data-slot="update-release"]').querySelectorAll('button')[1]!);
     expect(untranslated(readable($('[data-slot="updates"]')))).toEqual([]);

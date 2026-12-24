@@ -207,11 +207,27 @@ export class InferenceService implements InferenceShape {
         if (stored) {
             return { tokens: stored, source: 'stored' };
         }
-        const env = this.envWindow;
-        if (env && env.baseUrl === backend.config.baseUrl && env.model === backend.config.model) {
+        const env = this.envWindowFor(backend);
+        if (env) {
             return { tokens: env.tokens, source: 'environment' };
         }
         return { tokens: DEFAULT_CONTEXT_WINDOW, source: 'default' };
+    }
+    /** `MODEL_CONTEXT_WINDOW` when it describes this backend: its base URL and model are the environment's. */
+    private envWindowFor(backend: Pick<BackendRecord, 'config'>) {
+        const env = this.envWindow;
+        return env && env.baseUrl === backend.config.baseUrl && env.model === backend.config.model ? env : undefined;
+    }
+    /**
+     * The window for the Operator page: the effective one, plus
+     * `MODEL_CONTEXT_WINDOW` when it describes this backend but a smaller
+     * stored window wins (socio-182), so the page can say so. Other
+     * backends never get the environment's value.
+     */
+    private contextWindowView(backend: Pick<BackendRecord, 'config' | 'capabilities'>) {
+        const window = this.contextWindowOf(backend);
+        const env = window.source === 'stored' ? this.envWindowFor(backend) : undefined;
+        return env && env.tokens > window.tokens ? { ...window, environmentTokens: env.tokens } : window;
     }
     /** A backend's capabilities as turns use them: the stored ones, with the effective window. */
     private capabilitiesOf(backend: Pick<BackendRecord, 'config' | 'capabilities'>): InferenceCapabilities {
@@ -754,7 +770,7 @@ export class InferenceService implements InferenceShape {
             wireApi: this.wireApiOf(backend),
             hasApiKey: backend.hasApiKey,
             capabilities: backend.capabilities,
-            contextWindow: this.contextWindowOf(backend),
+            contextWindow: this.contextWindowView(backend),
             status: this.backendStatus(backend),
             isDefault: defaultId === backend.id,
             lastTest: backend.lastTest,

@@ -224,7 +224,8 @@ it('uses MODEL_CONTEXT_WINDOW for the seeded backend when it stores no window (s
         model: 'custom-model',
         contextWindow: 65_536,
     });
-    expect((await view()).contextWindow).toEqual({ tokens: 65_536, source: 'stored' });
+    // The view also names the larger MODEL_CONTEXT_WINDOW it overrides (socio-182).
+    expect((await view()).contextWindow).toEqual({ tokens: 65_536, source: 'stored', environmentTokens: 262_144 });
     expect((await inference.shared())?.capabilities.contextWindow).toBe(65_536);
 });
 
@@ -246,6 +247,51 @@ it('keeps MODEL_CONTEXT_WINDOW off a backend whose model or base URL differs (so
     // Same model, another base URL.
     const otherUrl = await inference.createBackend({ ...backend, model: 'custom-model' });
     expect(otherUrl.contextWindow).toEqual({ tokens: 32_768, source: 'default' });
+});
+
+it('tells the Operator page when a smaller saved window wins over MODEL_CONTEXT_WINDOW (socio-182)', async () => {
+    const { inference } = service();
+    const env = { baseUrl: 'https://model.invalid/v1', model: 'custom-model' };
+    await inference.seed({ ...MODEL_CONFIG, contextWindow: 262_144 });
+    const windowOf = async (id: string) =>
+        (await inference.operatorState()).backends.find((view) => view.id === id)!.contextWindow;
+    // Matches the environment, saved window smaller: the saved one wins, and the view says what the env sets.
+    const smaller = await inference.createBackend({ ...backend, ...env, contextWindow: 32_768 });
+    expect(smaller.contextWindow).toEqual({ tokens: 32_768, source: 'stored', environmentTokens: 262_144 });
+    expect(await windowOf(smaller.id)).toEqual({ tokens: 32_768, source: 'stored', environmentTokens: 262_144 });
+    // Nothing stored changed, and turns still use the saved window.
+    expect(smaller.capabilities.contextWindow).toBe(32_768);
+    // Saved window as large or larger: nothing to say.
+    const equal = await inference.createBackend({ ...backend, ...env, contextWindow: 262_144 });
+    expect(equal.contextWindow).toEqual({ tokens: 262_144, source: 'stored' });
+    const larger = await inference.createBackend({ ...backend, ...env, contextWindow: 524_288 });
+    expect(larger.contextWindow).toEqual({ tokens: 524_288, source: 'stored' });
+    // Another model or base URL never gets the environment's value.
+    const otherModel = await inference.createBackend({
+        ...backend,
+        ...env,
+        model: 'another-model',
+        contextWindow: 32_768,
+    });
+    expect(otherModel.contextWindow).toEqual({ tokens: 32_768, source: 'stored' });
+    const otherUrl = await inference.createBackend({ ...backend, model: env.model, contextWindow: 32_768 });
+    expect(otherUrl.contextWindow).toEqual({ tokens: 32_768, source: 'stored' });
+    // No saved window: the environment applies, as before (socio-136).
+    const blank = await inference.createBackend({ ...backend, ...env });
+    expect(blank.contextWindow).toEqual({ tokens: 262_144, source: 'environment' });
+});
+
+it('leaves the hint out without MODEL_CONTEXT_WINDOW (socio-182)', async () => {
+    const { inference } = service();
+    await inference.seed(MODEL_CONFIG);
+    const view = await inference.createBackend({
+        ...backend,
+        baseUrl: 'https://model.invalid/v1',
+        model: 'custom-model',
+        contextWindow: 32_768,
+    });
+    expect(view.contextWindow).toEqual({ tokens: 32_768, source: 'stored' });
+    expect((await inference.operatorState()).environmentContextWindow).toBeUndefined();
 });
 
 it('says MODEL_CONTEXT_WINDOW applies when an operator created the first backend (socio-136)', async () => {
