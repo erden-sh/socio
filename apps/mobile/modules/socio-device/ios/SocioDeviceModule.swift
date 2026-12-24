@@ -16,6 +16,8 @@ public final class SocioDeviceModule: Module {
 
   // Made as the module is created; its state is only touched on the main thread.
   private var backgroundGrace: BackgroundGrace?
+  // Made on the main queue at the first call (setDialogsCovered).
+  private var dialogCover: DialogCover?
 
   public func definition() -> ModuleDefinition {
     Name("SocioDevice")
@@ -114,10 +116,16 @@ public final class SocioDeviceModule: Module {
     AsyncFunction("setAppLocales") { (_: [String]) in
     }
 
-    // Android's dialogs above the app lock's cover (socio-179). iOS dismisses nothing: 0.
-    AsyncFunction("dismissDialogs") { () -> Int in
-      0
+    // The app lock's cover: React Native's alerts sit in windows above it, so they hide while it
+    // is closed and show again as it opens (socio-179, DialogCover.swift).
+    AsyncFunction("setDialogsCovered") { (covered: Bool) -> Int in
+      MainActor.assumeIsolated {
+        let cover = self.dialogCover ?? DialogCover()
+        self.dialogCover = cover
+        return cover.setCovered(covered)
+      }
     }
+    .runOnQueue(.main)
 
     Function("appBuild") { () -> [String: String] in
       let info = Bundle.main.infoDictionary ?? [:]

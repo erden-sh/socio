@@ -121,10 +121,11 @@ class SocioDeviceModule : Module() {
       true
     }.runOnQueue(Queues.MAIN)
 
-    // The app lock's cover closing: Android's own dialogs (Alert, the date picker) sit in windows
-    // above the cover, so they go, as a cancel (socio-179, Dialogs.kt). Answers how many went.
-    AsyncFunction("dismissDialogs") {
-      Dialogs.dismissAll(appContext.currentActivity)
+    // The app lock's cover: Android's own dialogs (Alert, the date picker) sit in windows above
+    // it, so they hide while it is closed and show again as it opens (socio-179, Dialogs.kt).
+    // Answers how many it hid or showed.
+    AsyncFunction("setDialogsCovered") { covered: Boolean ->
+      Dialogs.setCovered(appContext.currentActivity, covered)
     }.runOnQueue(Queues.MAIN)
 
     // The system sign-in sheet: Chrome's Auth Tab with an https

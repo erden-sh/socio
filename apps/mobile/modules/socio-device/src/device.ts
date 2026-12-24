@@ -213,12 +213,14 @@ export function setAppLocales(tags: string[]): Promise<void> {
 }
 
 /**
- * Android: dismisses every dialog fragment shown in the current activity, React Native's Alert and
- * the date picker among them, allowing state loss, and answers how many went. They draw in windows
- * of their own, above the app lock's cover (socio-179); both libraries answer a dismissal as a
- * cancel ("dismissed"), never as a button press. The biometric prompt's own fragments stay. iOS:
- * does nothing, 0. `src/platform/cover-dialogs.ts` is the only caller.
+ * The app lock's cover closed (true) or opened (false). Dialogs draw in windows above the cover
+ * (socio-179), so while it is closed they hide, never dismissed: no callback runs, and each shows
+ * again, as it was, when it opens. Android: every DialogFragment of the current activity, its
+ * child fragment managers' too (React Native's Alert, the date picker), and each that starts
+ * while covered; the biometric prompt's own stay. iOS: every visible window above the app's
+ * (React Native's Alert and Alert.prompt), and each that becomes visible while covered; never the
+ * keyboard's. Answers how many it hid or showed. `src/platform/cover-dialogs.ts` is the only caller.
  */
-export function dismissDialogs(): Promise<number> {
-    return native().dismissDialogs();
+export function setDialogsCovered(covered: boolean): Promise<number> {
+    return native().setDialogsCovered(covered);
 }

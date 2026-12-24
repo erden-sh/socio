@@ -9,17 +9,18 @@ import { FullWindowOverlay } from 'react-native-screens';
 //     own: its container is added as the app window's last subview as the cover
 //     closes, so it sits above what the navigator presented natively before
 //     (page sheets, form sheets, modals), which a plain view would sit under.
-//     It does not cover React Native's Alert and Alert.prompt (the text prompt
-//     on iOS), which RCTAlertController shows in a window of their own at
-//     UIWindowLevelAlert + 1, above the app's window (socio-179, not fixed yet);
+//     React Native's Alert and Alert.prompt (the text prompt on iOS) show in a
+//     window of their own at UIWindowLevelAlert + 1 (RCTAlertController), above
+//     the app's window: for the app lock (appCover) those windows are hidden
+//     while it covers and shown again as it opens (platform/cover-dialogs.ts,
+//     socio-device's setDialogsCovered);
 //   - Android: a view over the activity's root, which holds the navigator's
 //     sheets and modals too. Dialogs are windows of their own above the
-//     activity, so they are dealt with apart, for the app lock (appCover):
-//     the one React Native Modal (the text prompt) hides while covered and
-//     comes back as it was (cover-aware-modal.tsx), and the DialogFragments
-//     (Alert, the date picker) are dismissed as the cover closes, as a cancel
-//     (platform/cover-dialogs.ts, socio-device's dismissDialogs). The native
-//     menus' popups (@react-native-menu/menu, a PopupWindow) are not covered;
+//     activity, so for the app lock they hide while it covers and come back as
+//     they were: the one React Native Modal (the text prompt,
+//     cover-aware-modal.tsx), and every DialogFragment (Alert, the date picker;
+//     setDialogsCovered), never dismissed, so nothing is canceled.
+//   The native menus' popups (@react-native-menu/menu) are not covered;
 // - the cover is opaque edge to edge, in the screen color: the safe areas (the
 //   home indicator's strip, Android's edge-to-edge system bars) are painted by
 //   the cover itself, never left to its content, so nothing underneath shows

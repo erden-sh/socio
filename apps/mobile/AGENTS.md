@@ -1605,13 +1605,14 @@ sign-in): it signs nothing out. The rules are `src/shell/app-lock.ts` under Node
   no touch or screen reader focus, Android's back is the cover's, and on iOS it is a `FullWindowOverlay`.
   Update Socio's gate stays open under it, so the two overlays never stack. Going to the background with
   the lock on shows the cover at once (`covered`, the mascot alone), so the app switcher's picture is the
-  cover; a short trip takes it away without asking. Dialogs are windows of their own (socio-179): on
-  Android the one React Native `Modal` (the text prompt, `CoverAwareModal`) is hidden while covered and
-  comes back with its text, and every `DialogFragment` (Alert, the date picker) is dismissed as the cover
-  closes, as a cancel (`platform/cover-dialogs.ts`, socio-device's `dismissDialogs`); a new `Modal` goes
-  through `screens/cover-aware-modal.tsx` (`tests/shell/cover-dialogs.test.ts`). On iOS, Alert and
-  `Alert.prompt` show in a window above the cover's, not handled yet. Not verified on a device: whether
-  React draws it before iOS takes the snapshot, and the Android dialogs' handling.
+  cover; a short trip takes it away without asking. Dialogs are windows of their own above the cover
+  (socio-179), so while the lock covers they are hidden, never dismissed, and come back as they were: on
+  Android the one React Native `Modal` (the text prompt, `CoverAwareModal`; a new `Modal` goes through
+  `screens/cover-aware-modal.tsx`, `tests/shell/cover-dialogs.test.ts`) and every `DialogFragment`
+  (Alert, the date picker), on iOS the windows above the app's (Alert, `Alert.prompt`), through
+  socio-device's `setDialogsCovered` on every change of the cover (`platform/cover-dialogs.ts`). The
+  native menus' popups are not covered. Not verified on a device: whether React draws the cover before
+  iOS takes the snapshot, and the dialogs' hiding on either platform (iOS's isn't compiled yet).
 - **Nothing speaks behind it.** Hiding the screens from VoiceOver doesn't stop an announcement a
   screen behind the cover makes (announcements are global), so every one goes through
   `ui/announce.ts` (`announce`, which `useAnnouncement` calls too): nothing else in `src/` calls

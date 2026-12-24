@@ -9,12 +9,12 @@ import { appCover, createCoverState } from '../../src/shell/cover-state';
 
 // Dialogs and the app lock's cover (socio-179). On Android a dialog is a window above the
 // activity, and so above the cover: the text prompt's React Native Modal is hidden while the lock
-// covers and comes back with its text, without a cancel; every DialogFragment (Alert, the date
-// picker) is dismissed through socio-device each time the cover closes, on Android only. React
-// Native's views are host elements, its Modal rendering its children only while visible, as
-// Modal.js does; socio-device is a fake.
+// covers and comes back with its text, without a cancel; the system's dialogs (Android's
+// DialogFragments, iOS's alert windows) are hidden and shown again through socio-device on every
+// change of the cover, on both platforms. React Native's views are host elements, its Modal
+// rendering its children only while visible, as Modal.js does; socio-device is a fake.
 
-const native = vi.hoisted(() => ({ os: 'android' as 'ios' | 'android', dismissed: 0, fail: false }));
+const native = vi.hoisted(() => ({ os: 'android' as 'ios' | 'android', calls: [] as boolean[], fail: false }));
 
 vi.mock('react-native', () => {
     const host =
@@ -67,17 +67,17 @@ vi.mock('../../src/ui', () => {
 vi.mock('../../src/ui/announce', () => ({ announce: vi.fn() }));
 
 vi.mock('../../modules/socio-device', () => ({
-    dismissDialogs: async () => {
+    setDialogsCovered: async (covered: boolean) => {
+        native.calls.push(covered);
         if (native.fail) {
             throw new Error('not in this build');
         }
-        native.dismissed += 1;
-        return 2;
+        return 1;
     },
 }));
 
 const { TextPrompt } = await import('../../src/screens/action-menu');
-const { dismissDialogsWhenCovered } = await import('../../src/platform/cover-dialogs');
+const { coverDialogsWith } = await import('../../src/platform/cover-dialogs');
 
 const SRC = join(import.meta.dirname, '../../src');
 
@@ -158,34 +158,28 @@ describe('the text prompt under the app lock (Android)', () => {
     });
 });
 
-describe('the dialog fragments as the cover closes', () => {
+describe('the system’s dialogs on each change of the cover', () => {
     beforeEach(() => {
-        native.dismissed = 0;
+        native.calls.length = 0;
         native.fail = false;
     });
 
-    it('dismisses them on Android each time the cover closes, never as it opens', async () => {
-        native.os = 'android';
+    it.each(['android', 'ios'] as const)('hides them as it closes and shows them as it opens, on %s', (os) => {
+        native.os = os;
         const cover = createCoverState();
-        const unfollow = dismissDialogsWhenCovered(cover);
+        const unfollow = coverDialogsWith(cover);
         cover.set(true);
-        expect(native.dismissed).toBe(1);
+        expect(native.calls).toEqual([true]);
+        cover.set(true);
+        expect(native.calls).toEqual([true]);
         cover.set(false);
-        expect(native.dismissed).toBe(1);
+        expect(native.calls).toEqual([true, false]);
         cover.set(true);
-        expect(native.dismissed).toBe(2);
+        cover.set(false);
+        expect(native.calls).toEqual([true, false, true, false]);
         unfollow();
-        cover.set(false);
         cover.set(true);
-        expect(native.dismissed).toBe(2);
-    });
-
-    it('does nothing on iOS', () => {
-        native.os = 'ios';
-        const cover = createCoverState();
-        dismissDialogsWhenCovered(cover);
-        cover.set(true);
-        expect(native.dismissed).toBe(0);
+        expect(native.calls).toEqual([true, false, true, false]);
     });
 
     it('logs a build without the call and goes on', async () => {
@@ -193,16 +187,16 @@ describe('the dialog fragments as the cover closes', () => {
         native.fail = true;
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
         const cover = createCoverState();
-        dismissDialogsWhenCovered(cover);
+        coverDialogsWith(cover);
         cover.set(true);
         await vi.waitFor(() =>
-            expect(warn).toHaveBeenCalledWith('[app-lock] the dialogs were not dismissed', expect.any(Error)),
+            expect(warn).toHaveBeenCalledWith('[app-lock] the dialogs were not covered', expect.any(Error)),
         );
         warn.mockRestore();
     });
 
     it('follows the app’s cover from the platform’s app lock', () => {
         const source = readFileSync(join(SRC, 'platform/app-lock.ts'), 'utf8');
-        expect(source).toContain('dismissDialogsWhenCovered(appCover);');
+        expect(source).toContain('coverDialogsWith(appCover);');
     });
 });

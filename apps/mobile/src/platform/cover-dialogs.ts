@@ -1,34 +1,26 @@
-import { Platform } from 'react-native';
-
-import { dismissDialogs } from '../../modules/socio-device';
+import { setDialogsCovered } from '../../modules/socio-device';
 import type { CoverState } from '../shell/cover-state';
 
-// Android's own dialogs above the app lock's cover (socio-179). The cover is a view over the
-// activity's root (screens/cover-layer.tsx), and React Native's Alert and the date picker are
-// DialogFragments, drawn in windows of their own above the activity, so their text and buttons
-// would stay in reach over the lock. As the cover closes, socio-device dismisses them all, which
-// both libraries answer as a cancel (Alert's `onDismiss`, the picker's dismissed action), never as
-// a button press: no action runs, and the person opens it again after unlocking. The app's one
-// React Native Modal hides itself instead (screens/cover-aware-modal.tsx). iOS draws its alerts in
-// a window above the cover too, but nothing runs there yet (socio-device's README).
+// The dialogs above the app lock's cover (socio-179). Each platform shows them in windows above
+// the cover (screens/cover-layer.tsx): on Android React Native's Alert and the date picker are
+// DialogFragments, windows over the activity; on iOS Alert and Alert.prompt are a window above the
+// app's. On every change of the cover, socio-device hides them (closed) or shows them again
+// (open). Hidden, never dismissed: no callback runs, no ask's promise is left waiting, and a
+// confirmation open before a quick trip to another app is still there after it. The app's one
+// React Native Modal hides itself instead (screens/cover-aware-modal.tsx).
 
-/** Follows `cover`: each time it closes on Android, the shown dialogs go. Returns the unfollow. */
-export function dismissDialogsWhenCovered(cover: CoverState): () => void {
-    if (Platform.OS !== 'android') {
-        return () => {};
-    }
+/** Follows `cover`: on each change the dialogs hide or show again. Returns the unfollow. */
+export function coverDialogsWith(cover: CoverState): () => void {
     return cover.subscribe(() => {
-        if (!cover.covered()) {
-            return;
-        }
-        dismissDialogs().then(
+        const covered = cover.covered();
+        setDialogsCovered(covered).then(
             (count) => {
                 if (count > 0) {
-                    console.log(`[app-lock] dismissed ${count} dialog(s) under the cover`);
+                    console.log(`[app-lock] ${covered ? 'hid' : 'showed again'} ${count} dialog(s)`);
                 }
             },
             // A development client built before the call lands here too.
-            (error: unknown) => console.warn('[app-lock] the dialogs were not dismissed', error),
+            (error: unknown) => console.warn('[app-lock] the dialogs were not covered', error),
         );
     });
 }
