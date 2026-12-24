@@ -122,6 +122,7 @@ export const ENTRY_FILES = new Set([
     'purge/purge-cli.ts',
     'workspace-secrets/secrets-cli.ts',
     'dataspace/intake-cli.ts',
+    'plugins/plugins-cli.ts',
     'classify/eval-main.ts',
     'operations/analytics/analytics-main.ts',
     'dataspace/analytics/worker.ts',
