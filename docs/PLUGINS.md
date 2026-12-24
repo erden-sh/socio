@@ -38,6 +38,11 @@ interface PluginManifest {
     datasets?: { name: string; access?: 'read' | 'write'; description?: string; tables?: unknown[] }[]; // dataset needs, service plugins only (CB-451)
     releaseNotes?: { version: string; date: string; title?: string; notes: string }[]; // newest first, see Release notes below (CB-527)
     hostAccess?: { issues?: 'read' | 'write' | 'triage' }; // the host workspace's board as the plugin itself, service plugins only; see Using the host's issues board
+    pages?: {
+        path: string;
+        title: string;
+        view: { dataset: string; table: string; view: string; empty?: { title: string; body?: string } };
+    }[]; // pages that show one of the plugin's own dataset views, embeds only; see Pages that show a dataset view (factory-292)
     minSocio?: string; // the oldest Socio release that may offer it, MAJOR.MINOR.PATCH such as "0.69.0"; see Manifests for newer Socio below
     delegation?: {
         // socio access (CB-232), service plugins only
@@ -197,6 +202,8 @@ A build checks every field of a manifest and refuses one it doesn't know, so a m
 
 - **0.69.0 or later, before the release that knows it:** the entry is skipped. With `minSocio` set, it is skipped as "needs Socio X or later". Without it, it is skipped for the unknown `bridge.frame`. The catalog's other entries still load, and a copy already installed keeps running on the manifest it was installed with, which frames every path.
 - **Before 0.69.0:** the unknown field refuses the whole catalog, and the instance doesn't boot. Don't give a catalog with a `bridge.frame` entry to an instance before 0.69.0.
+
+`pages` (factory-292) is another such field, new in the next release. Set `minSocio` to the next release in any entry that declares it. A build from 0.69.0 up to the current release skips that entry as "needs Socio X or later", and a copy already installed keeps its frame on every page. Before 0.69.0, the whole catalog is refused, as above.
 
 ### Release notes
 
@@ -700,6 +707,34 @@ Install and enable make each one that is missing and add declared columns that a
 ```
 
 Views are always shared (`visibility` is `"dataset"` or left out); `query` and `options` may be left out, and without `fields` a view shows every field of the table. The manifest is refused when a view doesn't fit the view contract, names a column the table doesn't declare, or breaks a rule a save would check against the declared columns' kinds (a board grouped by a text column, a select board's column that isn't one of its options, a sum of a select, a filter operator the field's kind doesn't take), and when a `read` need declares views. Install and update also check each view against the table the manifest declares exactly as a save would (filter values, a select's options, buckets, binary fields, …) and refuse, changing nothing, a view that doesn't fit it. Install, enable and update create each view the plugin hasn't created on that dataset's table before, as the plugin (the audit records `view_create` with its key), whether or not dataset views are turned on for people yet. Each is created once: after that it is the workspace's, so an admin's edit stays, a view an admin deleted isn't made again, and a key a later version drops leaves its view as it is. A view that doesn't fit the real table (an admin changed the field a board groups by) is skipped and logged, never failing the install or update, and is tried again at the next one. Views grant no access, so an update's review doesn't list a new one as an addition.
+
+**Pages that show a dataset view (factory-292).** An embed can give one of its pages to the workspace: at that page's address, Socio draws its own view of the plugin's dataset in place of the plugin's frame. The view uses the same layout, filters, sorting, view switcher, row detail and edits as the dataset's own page, and it reads as the person. The plugin's code doesn't run there: Socio's view replaces it. The page names one of the plugin's own declared views:
+
+```json
+"bridge": { "routes": true },
+"pages": [
+    {
+        "path": "/backlog",
+        "title": "Backlog",
+        "view": {
+            "dataset": "items",
+            "table": "items",
+            "view": "by-status",
+            "empty": { "title": "No items yet", "body": "Add one from the Example plugin's Settings page." }
+        }
+    }
+],
+"minSocio": "<the next release>"
+```
+
+- **Status.** This build reads and checks `pages` and answers the route below, but its web pages don't draw the view yet: the page's address still shows the plugin's frame, as before. The web page comes in a later change.
+- **The page.** `path` is a route on the plugin's own origin, matched exactly. It is `/`, or 1 to 8 segments of letters, digits, `_`, `.`, `~` and `-`, with no `.` or `..` segment, no trailing `/`, and nothing under `/__cb/`. Its workspace address is `/plugins/<id><path>`. A path other than `/` needs `bridge.routes`, a page can't be a webhook path, and each path is listed once. A manifest declares at most 16 pages, and only an embed may declare any. `title` is the page's name, as people read it, in plain text up to 80 characters.
+- **The view.** `view.dataset` names one of the manifest's own `write` dataset needs, `view.table` a table that need declares, and `view.view` the `key` of a view declared on that table (see **Default views** above). Names compare without regard to case, as the data space compares them. Socio opens the real view that key became when the plugin was installed. A rename by an admin keeps it. If the view is gone (deleted, or never made because it didn't fit the table), the page opens the table's default view with a quiet note.
+- **Empty state.** `view.empty` is optional. When the view has no rows and no filter is on, Socio shows `title` (up to 80 characters) and `body` (up to 300) in place of the rows, for example the plugin's first-run hint. With a filter on, the view shows its usual empty layout. Like `name` and `description`, these are the plugin's own words: they are shown as written and aren't translated.
+- **Checks.** The page's shape is checked when the manifest is read, and a bad shape refuses the manifest like any other field. A page whose view doesn't name a declared `write` need, table and view key is invalid on its own (`plugins.page_dataset_undeclared`, `plugins.page_table_undeclared` or `plugins.page_view_undeclared`). The manifest loads, the problem is logged, the page's address says it can't be shown, and the rest of the plugin works.
+- **Who sees it.** The page is for the plugin's audience, and the data is the person's to read: a member reads a plugin's dataset only after an admin shares it with a Space they read. Someone who can't read it sees "This board isn't shared with you yet. Ask an admin to share it with a Space you're in." (`plugins.page_view_not_shared`). The words say "board" when the view the page opens is a board, and "view" for any other layout. An admin always reads it. While the dataset isn't shared with any Space, an admin sees "Members can't see this board yet. Share its data with a Space so they can." (or "view"), with a **Share with a Space** button to the dataset's page. A need that isn't bound answers `plugins.page_view_unbound`, and a table that is gone answers `plugins.page_view_table_missing`.
+- **The route.** `GET /api/plugins/<id>/page-view?path=<path>` answers what the page shows, for a person's session only: `{ "state": "view", "datasetId", "datasetName", "table", "viewId", "fallback", "layout", "empty"?, "unshared"? }`, `{ "state": "not_shared", "code", "dataset", "layout", "datasetId"? }` (the id only for an admin), or `{ "state": "unavailable", "code" }`. A plugin that isn't open to the person, or a path that isn't one of its pages, answers `404 plugins.page_not_found`. The shell's plugin list carries each page's `path`, `title` and, for an invalid page, its `problem` code.
+- **Moving in and out.** The plugin's own frame can lead to such a page with a link, `route` or `navigate`, even when `bridge.frame` doesn't list the path, because the page is never framed. The workspace then draws the view and the frame goes. Back, or a link to any other path of the plugin, opens the frame again there. While dataset views are turned off for a person (the `dataset-views` flag), the page is the plugin's frame, as before.
 
 **Analytical tables (CB-369).** The datasets a plugin writes may also hold append-only history as analytical tables: Parquet files queried with DuckDB, joined with the dataset's transactional tables in one query. Make one with `POST …/tables` and `"kind": "analytical"` plus `partitionBy`, append its daily batch in one call (`POST …/tables/:table/append`, NDJSON, with an `x-cb-append-id` so a retry adds nothing), move an existing SQLite table across with `append-from`, and read with `POST …/analytics/query`. See [SETUP.md, Analytical tables](SETUP.md#analytical-tables).
 

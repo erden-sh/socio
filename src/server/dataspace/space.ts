@@ -99,6 +99,11 @@ import type {
     PluginNeedPlan,
     PluginTokenNeed,
 } from '@socio/shared/plugins/bindings';
+import {
+    PLUGIN_PAGE_VIEW_CODES,
+    type PluginPageView,
+    type PluginPageViewAnswer,
+} from '@socio/shared/plugins/plugin-pages';
 import type { DatasetPluginSharing, PluginShareableDatasets } from '@socio/shared/plugins/plugin-query';
 import {
     pluginNeedAccess,
@@ -173,7 +178,15 @@ import { isJsonArray } from './query-spec/duckdb.js';
 import { sharedQueryBudget, SpecRunner } from './query-spec/run.js';
 import type { CellEditOutcome, RowCreateOutcome } from './row-edits.js';
 import { identifier } from './sql.js';
-import { newViewId, readAbort, TableViews, ViewRefusal, type TableViewSources, type ViewTable } from './table-views.js';
+import {
+    DEFAULT_VIEW_ID,
+    newViewId,
+    readAbort,
+    TableViews,
+    ViewRefusal,
+    type TableViewSources,
+    type ViewTable,
+} from './table-views.js';
 import { DataTokens } from './tokens.js';
 import { prepareDataTransfer } from './transfer.js';
 
@@ -2533,6 +2546,51 @@ export class DataSpace implements DataSpaceShape {
             .filter((need) => !bound.some((item) => item.name.toLowerCase() === need.name.toLowerCase()))
             .map((need) => ({ name: need.name, access: pluginNeedAccess(need) }));
         return { bound: bound.map(({ binding: _binding, ...need }) => need), unbound, bindings: bound };
+    }
+    /**
+     * The view a plugin's page shows a person (factory-292): the dataset
+     * bound to the page's `write` need, and the real view its declared key
+     * became on the table, or the table's default view when that view is gone
+     * (`fallback`). A person who can't read the dataset gets `not_shared`,
+     * with the dataset's id only for an admin, who may share it. An admin who
+     * manages a dataset no Space reads is told members can't see it yet.
+     */
+    pluginPageView(pluginId: string, userId: string, ref: PluginPageView): PluginPageViewAnswer {
+        const bound = this.pluginRows(pluginId).find(
+            (item) => item.access === 'write' && item.binding.need.toLowerCase() === ref.dataset.toLowerCase(),
+        );
+        if (!bound) {
+            return { state: 'unavailable', code: PLUGIN_PAGE_VIEW_CODES.unbound };
+        }
+        const { row } = bound;
+        const info = this.tablesOf(row).find((table) => table.name.toLowerCase() === ref.table.toLowerCase());
+        // The view the page opens: the one the key became while it is live and shared, else the default (a table).
+        const declared = info && this.repos.views.declaredViewId(pluginId, row.id, info.name, ref.view);
+        const live = info && declared ? this.repos.views.get(row.id, info.name, declared) : undefined;
+        const shown = live && live.visibility === 'dataset' ? live : undefined;
+        const layout = shown?.definition.layout ?? 'table';
+        if (!this.readsDataset(userId, row.id)) {
+            return {
+                state: 'not_shared',
+                code: PLUGIN_PAGE_VIEW_CODES.notShared,
+                dataset: ref.dataset,
+                layout,
+                ...(this.isAdminId(userId) ? { datasetId: row.id } : {}),
+            };
+        }
+        if (!info || info.kind === 'analytical') {
+            return { state: 'unavailable', code: PLUGIN_PAGE_VIEW_CODES.tableMissing };
+        }
+        return {
+            state: 'view',
+            datasetId: row.id,
+            datasetName: row.name,
+            table: info.name,
+            viewId: shown?.id ?? DEFAULT_VIEW_ID,
+            fallback: !shown,
+            layout,
+            ...(this.manages(userId, row) && !row.sharedSpaceId ? { unshared: true as const } : {}),
+        };
     }
     /**
      * A short-lived data token for a plugin's own work (`purpose: 'plugin'`),
