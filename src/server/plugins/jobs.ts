@@ -51,10 +51,11 @@ export interface PluginJobNotice {
     path: string;
 }
 
-/** How a notice went (`AdminNotices.deliverToAdmins`). */
+/** How a notice went (`AdminNotices.deliverToAdmins`): `reached`, the admins it actually reached (CB-644). */
 export interface PluginJobDelivery {
     sent: number;
     failed: number;
+    reached: number;
 }
 
 /** An installed plugin, as the checks name it. */
@@ -237,7 +238,9 @@ export function nextPluginJobNotice(
     const stale = views.filter((view) => view.stale && !view.failing);
     const bad = failing.length + stale.length > 0;
     if (!bad) {
-        if (!record.open) {
+        // Open until every job's last report succeeded: a job back from
+        // silence with a failure (pending) hasn't recovered.
+        if (!record.open || views.some((view) => view.streak > 0)) {
             return { record };
         }
         const after = { open: false, announced: false, noticedAt: record.noticedAt };
@@ -412,24 +415,26 @@ export class PluginJobs {
                 await transaction(this.db, 'forget plugin jobs', () => this.rows.forget(pluginId));
                 continue;
             }
-            const dropped: string[] = [];
+            const dropped: Array<{ job: string; lastReportAt: number }> = [];
             for (const view of this.views(pluginId, now)) {
                 if (
                     view.stale &&
                     now - view.lastReportAt > pluginJobStaleAfterMs(view.everySeconds) + PLUGIN_JOB_DROP_AFTER_MS
                 ) {
-                    dropped.push(view.job);
+                    dropped.push({ job: view.job, lastReportAt: view.lastReportAt });
                 }
             }
             if (dropped.length) {
-                await transaction(this.db, 'drop stale plugin jobs', () => {
-                    for (const job of dropped) {
-                        this.rows.remove(pluginId, job);
-                    }
-                });
-                this.hooks.log(
-                    `Plugins: ${pluginId}'s job(s) ${dropped.join(', ')} sent no report for over 14 days and were forgotten.`,
+                // Only as observed: a report that landed since keeps its job.
+                const kept = await transaction(this.db, 'drop stale plugin jobs', () =>
+                    dropped.filter(({ job, lastReportAt }) => this.rows.removeIfUnchanged(pluginId, job, lastReportAt)),
                 );
+                dropped.splice(0, dropped.length, ...kept);
+                if (dropped.length) {
+                    this.hooks.log(
+                        `Plugins: ${pluginId}'s job(s) ${dropped.map(({ job }) => job).join(', ')} sent no report for over 14 days and were forgotten.`,
+                    );
+                }
             }
             const record = this.rows.notice(pluginId);
             const next = nextPluginJobNotice(plugin, this.views(pluginId, now), record, now);
@@ -438,8 +443,10 @@ export class PluginJobs {
                     continue;
                 }
                 const notice = next.notice;
+                // Delivered only once it reached an admin (CB-644): handed to an
+                // away admin whose channels all failed, or to nobody, it goes again.
                 const delivered = await this.deliver(notice).then(
-                    ({ sent, failed }) => !(failed > 0 && sent === 0),
+                    ({ reached }) => reached > 0,
                     () => false,
                 );
                 if (!delivered) {

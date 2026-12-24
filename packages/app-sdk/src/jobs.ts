@@ -55,6 +55,33 @@ function checkEvery(everySeconds: number) {
 export function jobsClient(options: JobsClientOptions) {
     let quietUntil = 0;
 
+    /** What Socio's answer means for the report. */
+    const answered = async (answer: Response, now: number): Promise<JobReportResult> => {
+        if (answer.ok) {
+            await Promise.resolve()
+                .then(() => answer.body?.cancel())
+                .catch(() => undefined);
+            return { recorded: true };
+        }
+        const body: unknown = await Promise.resolve()
+            .then(() => answer.json())
+            .catch(() => undefined);
+        const named = body && typeof body === 'object' ? (body as { code?: unknown }).code : undefined;
+        const code = typeof named === 'string' ? named : '';
+        // An older Socio has no such route: its 404, or its session check's
+        // 401 (not one of the plugin identity's own codes). Quiet for an hour.
+        if (answer.status === 404 || answer.status === 405 || (answer.status === 401 && !code.startsWith('plugins.'))) {
+            quietUntil = now + JOB_UNSUPPORTED_QUIET_MS;
+            return { recorded: false, status: answer.status, unsupported: true };
+        }
+        const retry = Number(answer.headers?.get('retry-after'));
+        return {
+            recorded: false,
+            status: answer.status,
+            ...(answer.status === 429 && retry > 0 ? { retryAfterSeconds: retry } : {}),
+        };
+    };
+
     /** Sends one call; never throws for the network or Socio's answer. */
     const send = async (method: 'POST' | 'DELETE', path: string, body?: unknown): Promise<JobReportResult> => {
         if (options.pluginId === undefined) {
@@ -64,7 +91,12 @@ export function jobsClient(options: JobsClientOptions) {
         if (now < quietUntil) {
             return { recorded: false, status: 404, unsupported: true };
         }
-        const auth = options.credentials();
+        let auth: Record<string, string> | undefined;
+        try {
+            auth = options.credentials();
+        } catch {
+            auth = undefined;
+        }
         if (!options.apiUrl || !auth) {
             return { recorded: false, status: 0 };
         }
@@ -81,24 +113,13 @@ export function jobsClient(options: JobsClientOptions) {
         } catch {
             return { recorded: false, status: 0 };
         }
-        if (answer.ok) {
-            await answer.body?.cancel().catch(() => undefined);
-            return { recorded: true };
+        // Whatever the answer looks like (no body, not JSON, JSON null, an
+        // array, a body that errors): never a throw.
+        try {
+            return await answered(answer, now);
+        } catch {
+            return { recorded: false, status: typeof answer.status === 'number' ? answer.status : 0 };
         }
-        const answered = (await answer.json().catch(() => ({}))) as { code?: unknown };
-        const code = typeof answered.code === 'string' ? answered.code : '';
-        // An older Socio has no such route: its 404, or its session check's
-        // 401 (not one of the plugin identity's own codes). Quiet for an hour.
-        if (answer.status === 404 || answer.status === 405 || (answer.status === 401 && !code.startsWith('plugins.'))) {
-            quietUntil = now + JOB_UNSUPPORTED_QUIET_MS;
-            return { recorded: false, status: answer.status, unsupported: true };
-        }
-        const retry = Number(answer.headers.get('retry-after'));
-        return {
-            recorded: false,
-            status: answer.status,
-            ...(answer.status === 429 && retry > 0 ? { retryAfterSeconds: retry } : {}),
-        };
     };
 
     /**

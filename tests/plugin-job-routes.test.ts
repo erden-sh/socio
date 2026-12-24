@@ -133,6 +133,23 @@ describe('socio.jobs: the plugin’s own identity and proof only', () => {
         expect(await status([])).toBe(400);
         expect(await status('not json')).toBe(400);
         expect(await status({ ok: false, code: 'x', reason: 'r'.repeat(3000), everySeconds: 900 })).toBe(400);
+        // 2 KB counts bytes: 1,000 CJK characters are about 3,000 of them.
+        expect(await status({ ok: false, code: 'x', reason: '字'.repeat(1000), everySeconds: 900 })).toBe(400);
+        // A streamed body with no length is cut at 2 KB too.
+        const streamed = await w.http.request(`${API}/plugins/plain/jobs/nightly-sync/report`, {
+            method: 'POST',
+            headers: { ...w.own, 'content-type': 'application/json' },
+            body: new ReadableStream({
+                start(controller) {
+                    controller.enqueue(
+                        new TextEncoder().encode(`{"ok":true,"everySeconds":900,"pad":"${'x'.repeat(4096)}"}`),
+                    );
+                    controller.close();
+                },
+            }),
+            duplex: 'half',
+        } as RequestInit);
+        expect(streamed.status).toBe(400);
         const text = await w.http.request(`${API}/plugins/plain/jobs/nightly-sync/report`, {
             method: 'POST',
             headers: { ...w.own, 'content-type': 'text/plain' },
@@ -259,6 +276,34 @@ describe('the SDK on a Socio without job reports', () => {
             recorded: false,
             status: 503,
         });
+    });
+
+    it('never rejects for an odd body: JSON null, an array, or one that errors', async () => {
+        const broken = () =>
+            new Response(
+                new ReadableStream({
+                    start(controller) {
+                        controller.error(new Error('reset'));
+                    },
+                }),
+                { status: 503 },
+            );
+        const c = client([json(503, null), json(500, []), broken, json(202, null), json(503, null)]);
+        expect(await c.jobs.report('sync', { ok: true }, { everySeconds: 900 })).toEqual({
+            recorded: false,
+            status: 503,
+        });
+        expect(await c.jobs.report('sync', { ok: true }, { everySeconds: 900 })).toEqual({
+            recorded: false,
+            status: 500,
+        });
+        expect(await c.jobs.report('sync', { ok: true }, { everySeconds: 900 })).toEqual({
+            recorded: false,
+            status: 503,
+        });
+        // run() resolves with the work's value whatever Socio answered.
+        expect(await c.jobs.run('sync', { everySeconds: 900 }, () => 42)).toBe(42);
+        expect(await c.jobs.retire('sync')).toEqual({ recorded: false, status: 503 });
     });
 
     it('throws for a call that could never be right', async () => {

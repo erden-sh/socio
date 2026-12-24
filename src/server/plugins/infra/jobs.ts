@@ -89,6 +89,17 @@ export class SqlitePluginJobs {
             );
     }
 
+    /** Removes `job` only if its last report is still the one at `lastReportAt`. Whether it did. */
+    removeIfUnchanged(pluginId: string, job: string, lastReportAt: number) {
+        return (
+            Number(
+                this.db
+                    .prepare('DELETE FROM plugin_jobs WHERE pluginId=? AND job=? AND lastReportAt=?')
+                    .run(pluginId, job, lastReportAt).changes,
+            ) > 0
+        );
+    }
+
     remove(pluginId: string, job: string) {
         return Number(this.db.prepare('DELETE FROM plugin_jobs WHERE pluginId=? AND job=?').run(pluginId, job).changes);
     }

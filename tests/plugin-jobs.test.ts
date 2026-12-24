@@ -40,13 +40,13 @@ function setup(installed = [{ id: 'lab-events', name: 'Lab events' }]) {
     const clock = { now: T0 };
     const lines: string[] = [];
     const sent: PluginJobNotice[] = [];
-    const delivery = { sent: 2, failed: 0 };
+    const delivery = { sent: 2, failed: 0, reached: 2 };
     const jobs = new PluginJobs(db, { installed: () => installed, log: (line) => lines.push(line) }, () => clock.now);
     jobs.useNotices(async (notice) => {
-        if (delivery.sent > 0 || delivery.failed === 0) {
+        if (delivery.reached > 0) {
             sent.push(notice);
         }
-        return delivery;
+        return { ...delivery };
     });
     /** Moves the clock, then runs one check. */
     const checkAt = async (at: number) => {
@@ -306,15 +306,63 @@ describe('the admins’ notices', () => {
     it('sends a notice that reached no admin again with the next check', async () => {
         const f = setup();
         await failThrice(f, T0);
-        f.delivery.sent = 0;
-        f.delivery.failed = 2;
-        await f.checkAt(T0 + 31 * MINUTE);
-        expect(f.sent).toEqual([]);
-        expect(f.lines.at(-1)).toContain('reached no admin');
-        f.delivery.sent = 2;
-        f.delivery.failed = 0;
-        await f.checkAt(T0 + 36 * MINUTE);
+        // Failed outright; handed to an away admin whose channels all failed; no admin at all.
+        const misses = [
+            { sent: 0, failed: 2, reached: 0 },
+            { sent: 1, failed: 0, reached: 0 },
+            { sent: 0, failed: 0, reached: 0 },
+        ];
+        for (const [i, miss] of misses.entries()) {
+            Object.assign(f.delivery, miss);
+            await f.checkAt(T0 + (31 + i) * MINUTE);
+            expect(f.sent).toEqual([]);
+            expect(f.lines.at(-1)).toContain('reached no admin');
+        }
+        Object.assign(f.delivery, { sent: 2, failed: 0, reached: 1 });
+        await f.checkAt(T0 + 40 * MINUTE);
         expect(f.sent.map((notice) => notice.kind)).toEqual(['failing']);
+    });
+
+    it('tells of recovery only once every job’s last report succeeded', async () => {
+        const f = setup();
+        await f.report(T0, { ok: true });
+        await f.checkAt(T0 + 31 * MINUTE);
+        expect(f.sent.map((notice) => notice.kind)).toEqual(['stale']);
+        // Back from silence with a failure: pending, not recovered.
+        await f.report(T0 + HOUR, FAIL);
+        await f.checkAt(T0 + HOUR);
+        expect(f.state()).toBe('pending');
+        expect(f.sent.map((notice) => notice.kind)).toEqual(['stale']);
+        // Failing now, within the day: still open, no new notice.
+        await f.report(T0 + HOUR + 15 * MINUTE, FAIL);
+        await f.report(T0 + HOUR + 30 * MINUTE, FAIL);
+        await f.checkAt(T0 + HOUR + 30 * MINUTE);
+        expect(f.sent.map((notice) => notice.kind)).toEqual(['stale']);
+        // A day after the stale notice, still failing: the reminder says so.
+        await f.report(T0 + DAY + 31 * MINUTE, FAIL);
+        await f.checkAt(T0 + DAY + 31 * MINUTE);
+        expect(f.sent.map((notice) => [notice.kind, notice.reminder])).toEqual([
+            ['stale', false],
+            ['failing', true],
+        ]);
+        await f.report(T0 + DAY + HOUR, { ok: true });
+        await f.checkAt(T0 + DAY + HOUR);
+        expect(f.sent.map((notice) => notice.kind)).toEqual(['stale', 'failing', 'recovered']);
+    });
+
+    it('keeps a job whose report landed after the check saw it stale', async () => {
+        const f = setup();
+        await f.report(T0, { ok: true });
+        const late = T0 + 30 * MINUTE + PLUGIN_JOB_DROP_AFTER_MS + 1;
+        // What the check read, before a fresh report committed.
+        const seen = f.jobs.views('lab-events', late);
+        await f.report(late, { ok: true });
+        const views = f.jobs.views.bind(f.jobs);
+        let first = true;
+        f.jobs.views = (id: string, at?: number) => (first ? ((first = false), seen) : views(id, at));
+        await f.checkAt(late);
+        expect(f.jobs.views('lab-events')).toMatchObject([{ job: 'notion-sync', lastReportAt: late, state: 'ok' }]);
+        expect(f.lines.some((line) => line.includes('were forgotten'))).toBe(false);
     });
 
     it('checks every five minutes, and forgets jobs of plugins that are gone or silent for 14 days', async () => {

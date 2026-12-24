@@ -21,8 +21,9 @@ export function startPluginJobs(edge: AppEdge) {
             path: notice.path,
         };
         if (!notices.deliverToAdmins) {
+            // Without the delivery count (a platform that offers none), handed over counts as reached.
             await notices.notifyAdmins(platform);
-            return { sent: 1, failed: 0 };
+            return { sent: 1, failed: 0, reached: 1 };
         }
         return notices.deliverToAdmins(platform);
     });

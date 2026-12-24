@@ -1,4 +1,5 @@
 import { Hono, type Context } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 
 import { redactAppLog } from '@socio/foundation/apps/log-redact';
 import { DataError } from '@socio/foundation/dataspace/data-error';
@@ -86,11 +87,11 @@ function requestReason(value: unknown) {
     return reason && reason.length <= 200 ? reason : undefined;
 }
 
-/** A job report's body (socio-157): a JSON object of at most 2 KB, else null. */
+/** The largest job report body, in bytes (socio-157). */
+const JOB_REPORT_MAX_BYTES = 2048;
+
+/** A job report's body (socio-157): a JSON object, else null. Its size is held to 2 KB before it is read. */
 function jobReportBody(raw: string): { ok?: unknown; code?: unknown; reason?: unknown; everySeconds?: unknown } | null {
-    if (raw.length > 2048) {
-        return null;
-    }
     try {
         const value: unknown = JSON.parse(raw);
         return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
@@ -680,43 +681,47 @@ export function pluginRoutes(
         }
         return { id, job };
     };
-    app.post('/plugins/:id/jobs/:job/report', async (c) => {
-        const own = ownJob(c);
-        if ('refusal' in own) {
-            return own.refusal;
-        }
-        const body = jobReportBody(await c.req.text().catch(() => ''));
-        const every = body?.everySeconds;
-        const everyOk =
-            typeof every === 'number' &&
-            Number.isInteger(every) &&
-            every >= PLUGIN_JOB_EVERY_MIN_SECONDS &&
-            every <= PLUGIN_JOB_EVERY_MAX_SECONDS;
-        const failed = body?.ok === false;
-        const codeOk = !failed || (typeof body?.code === 'string' && PLUGIN_JOB_CODE.test(body.code));
-        const reasonOk = body?.reason === undefined || (failed && typeof body.reason === 'string');
-        if (!body || (body.ok !== true && !failed) || !everyOk || !codeOk || !reasonOk) {
-            return c.json(
-                {
-                    error: 'Send { "ok": true, "everySeconds": n } or { "ok": false, "code": "…", "reason"?: "…", "everySeconds": n }, at most 2 KB: everySeconds 60 to 604800, code 1 to 40 of a-z 0-9 _ . -.',
-                    code: 'plugins.job_report_invalid',
-                },
-                400,
-            );
-        }
-        const reason = failed ? maskJobReason(body.reason) : undefined;
-        const outcome: PluginJobOutcome = failed
-            ? { ok: false, code: body.code as string, ...(reason ? { reason } : {}) }
-            : { ok: true };
-        const result = await plugins.jobs.report(own.id, own.job, outcome, every);
-        if (!result.ok) {
-            if (result.status === 429) {
-                c.header('Retry-After', String(result.retryAfterSeconds));
+    const JOB_REPORT_SHAPE =
+        'Send { "ok": true, "everySeconds": n } or { "ok": false, "code": "…", "reason"?: "…", "everySeconds": n }, at most 2 KB: everySeconds 60 to 604800, code 1 to 40 of a-z 0-9 _ . -.';
+    app.post(
+        '/plugins/:id/jobs/:job/report',
+        // Bytes, counted as the body streams in: a bigger one is never buffered whole.
+        bodyLimit({
+            maxSize: JOB_REPORT_MAX_BYTES,
+            onError: (c) => c.json({ error: JOB_REPORT_SHAPE, code: 'plugins.job_report_invalid' }, 400),
+        }),
+        async (c) => {
+            const own = ownJob(c);
+            if ('refusal' in own) {
+                return own.refusal;
             }
-            return c.json(errorBody(result.error, result.code, result.params), result.status);
-        }
-        return c.json({ recorded: true }, 202);
-    });
+            const body = jobReportBody(await c.req.text().catch(() => ''));
+            const every = body?.everySeconds;
+            const everyOk =
+                typeof every === 'number' &&
+                Number.isInteger(every) &&
+                every >= PLUGIN_JOB_EVERY_MIN_SECONDS &&
+                every <= PLUGIN_JOB_EVERY_MAX_SECONDS;
+            const failed = body?.ok === false;
+            const codeOk = !failed || (typeof body?.code === 'string' && PLUGIN_JOB_CODE.test(body.code));
+            const reasonOk = body?.reason === undefined || (failed && typeof body.reason === 'string');
+            if (!body || (body.ok !== true && !failed) || !everyOk || !codeOk || !reasonOk) {
+                return c.json({ error: JOB_REPORT_SHAPE, code: 'plugins.job_report_invalid' }, 400);
+            }
+            const reason = failed ? maskJobReason(body.reason) : undefined;
+            const outcome: PluginJobOutcome = failed
+                ? { ok: false, code: body.code as string, ...(reason ? { reason } : {}) }
+                : { ok: true };
+            const result = await plugins.jobs.report(own.id, own.job, outcome, every);
+            if (!result.ok) {
+                if (result.status === 429) {
+                    c.header('Retry-After', String(result.retryAfterSeconds));
+                }
+                return c.json(errorBody(result.error, result.code, result.params), result.status);
+            }
+            return c.json({ recorded: true }, 202);
+        },
+    );
     // The plugin no longer runs this job: it is forgotten (and leaves /metrics).
     app.delete('/plugins/:id/jobs/:job', async (c) => {
         const own = ownJob(c);
