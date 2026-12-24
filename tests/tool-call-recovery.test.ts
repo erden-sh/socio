@@ -169,7 +169,7 @@ it('reads JSON text where the schema wants an array or object unless told not to
             input: { dataset: 'sales', sql: 'SELECT 1', params: [], maxRows: 10 },
             repairs: [{ path: ['maxRows'], from: '10', to: 10 }],
             parsed: [['params']],
-            structured: [{ path: ['params'], kind: 'array', from: '[]' }],
+            structured: [{ path: ['params'], kind: 'array', value: [] }],
         },
     });
     const nested = z.object({ filter: z.object({ field: z.string() }).nullable() });
@@ -277,7 +277,7 @@ it('runs a call whose optional fields came as text, logging field names only (to
     expect(results.c2).toContain('params: send a JSON array such as [], not a string');
     const logged = errors.mock.calls.flat().map(String).join('\n');
     expect(logged).toContain(
-        'Model tool call query_rows (c1): repaired input (values sent as text); maxRows: "10" to 10; params: JSON text read as an array, was "[]"',
+        'Model tool call query_rows (c1): repaired input (values sent as text); maxRows: "10" to 10; params: JSON text read as an array, now []',
     );
     expect(logged).not.toContain(SECRET);
     const trace = f.runner.runTrace('run')!.trace!;

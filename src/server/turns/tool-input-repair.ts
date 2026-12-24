@@ -2,7 +2,7 @@
 import '@socio/foundation/no-vendor-telemetry';
 import { convertSchemaToJsonSchema, isStandardSchema, type ChatMiddleware, type StandardSchemaV1 } from '@tanstack/ai';
 
-import { LogRedactor } from '@socio/foundation/apps/log-redact';
+import { isCredentialKey, LogRedactor } from '@socio/foundation/apps/log-redact';
 import { reportFailure } from '@socio/foundation/observability/failures';
 import { numberFromText, structuredFromText } from '@socio/foundation/turns/text-values';
 import type {
@@ -47,8 +47,10 @@ import type {
  *
  * A repaired call's result tells the model what was read (`coerced`, by
  * field name only: `params: JSON text read as an array`), so it learns the
- * shape. The server log names each field, how it was read and what the
- * model sent, redacted and cut (`originalText`).
+ * shape. The server log names each field, how it was read and what it
+ * was read as (`originalText`): from the parsed value, never the model's
+ * text, with every credential-named key's value redacted, then the line
+ * redactor's patterns, then cut.
  *
  * Every schema failure is traced (`tool_input`): the tool, each issue's path,
  * code and expected and received types, and the repair, if it fixed the
@@ -207,7 +209,8 @@ function reading(text: string, types: Set<string>): number | boolean | undefined
 interface ParsedText {
     path: Array<string | number>;
     kind: 'array' | 'object';
-    from: string;
+    /** What the text was read as; the text itself is never kept. */
+    value: unknown;
 }
 
 const pathKey = (path: ReadonlyArray<string | number>) => JSON.stringify(path.map(String));
@@ -232,7 +235,7 @@ function repairValue(
         const kind = parsed && wanted.has(pathKey(path)) ? structuredType(node) : undefined;
         const structured = kind && structuredFromText(value, kind);
         if (structured) {
-            parsed!.push({ path: [...path], kind: kind!, from: value });
+            parsed!.push({ path: [...path], kind: kind!, value: structuredClone(structured) });
             return structured;
         }
         const types = wanted.has(pathKey(path)) ? scalarTypes(node) : undefined;
@@ -390,14 +393,14 @@ export type ToolInputCheck =
           /**
            * The input with its number, boolean and JSON text read, when
            * that passes the schema. `parsed` lists the fields whose JSON
-           * text was read (for the trace); `structured` has their text too,
-           * for the log only.
+           * text was read (for the trace); `structured` has what each was
+           * read as too, for the log only (`originalText`), never the text.
            */
           repaired?: {
               input: unknown;
               repairs: TraceInputRepair[];
               parsed?: TraceInputPath[];
-              structured?: Array<{ path: TraceInputPath; kind: 'array' | 'object'; from: string }>;
+              structured?: Array<{ path: TraceInputPath; kind: 'array' | 'object'; value: unknown }>;
           };
           /** The model-facing error of the failure (`toolInputError`), when asked for. */
           error?: string;
@@ -465,7 +468,7 @@ export async function checkToolInput(
             ...(parsed?.length
                 ? {
                       parsed: parsed.map(({ path }) => tracePath(path, json)),
-                      structured: parsed.map(({ path, kind, from }) => ({ path: tracePath(path, json), kind, from })),
+                      structured: parsed.map(({ path, kind, value }) => ({ path: tracePath(path, json), kind, value })),
                   }
                 : {}),
         },
@@ -638,26 +641,75 @@ export function withCoercedNote(result: unknown, notes: readonly string[]): unkn
     return result;
 }
 
-/** Characters of a model's original text the log keeps. */
+/** Characters of a logged value the log keeps. */
 const MAX_ORIGINAL = 120;
-/** Field names a credential goes by: a value under one is never logged. */
-const CREDENTIAL_NAME = /secret|token|passw|api[-_]?key|authori[sz]ation|cookie|credential|private[-_]?key|bearer/i;
+/** How deep, how many items and keys, and how much of a string a logged value keeps. */
+const MAX_LOG_DEPTH = 6;
+const MAX_LOG_ITEMS = 20;
+const MAX_LOG_STRING = 200;
+const REDACTED = '[redacted]';
 const redactor = new LogRedactor();
 
 /**
- * A model's original text for the log: secret-looking parts redacted
- * (`LogRedactor`: tokens, keys of a known shape, `key=value` secrets, URL
- * credentials), then cut to `MAX_ORIGINAL` characters. The whole of it is
- * redacted when a field on its path is named like a credential.
+ * A parsed value as the log may show it: the value of every key named
+ * like a credential (`isCredentialKey`, at any depth, in objects inside
+ * arrays too) redacted whole, so everything under a `credentials` or
+ * `headers.Cookie` key goes; depth, items, keys and strings cut.
  */
-export function originalText(path: TraceInputPath, text: string): string {
-    if (path.some((segment) => typeof segment === 'string' && CREDENTIAL_NAME.test(segment))) {
-        return '[redacted]';
+function loggable(value: unknown, depth = 0): unknown {
+    if (value === null || typeof value === 'number' || typeof value === 'boolean') {
+        return value;
+    }
+    if (typeof value === 'string') {
+        return value.length > MAX_LOG_STRING ? `${value.slice(0, MAX_LOG_STRING)}…` : value;
+    }
+    if (depth >= MAX_LOG_DEPTH) {
+        return '[…]';
+    }
+    if (Array.isArray(value)) {
+        const items = value.slice(0, MAX_LOG_ITEMS).map((item) => loggable(item, depth + 1));
+        return value.length > MAX_LOG_ITEMS ? [...items, `(${value.length - MAX_LOG_ITEMS} more)`] : items;
+    }
+    if (isObject(value)) {
+        const entries = Object.entries(value);
+        // No prototype: a `__proto__` key the model sent stays a plain key.
+        const out = Object.create(null) as Record<string, unknown>;
+        for (const [key, item] of entries.slice(0, MAX_LOG_ITEMS)) {
+            out[key] = isCredentialKey(key) ? REDACTED : loggable(item, depth + 1);
+        }
+        if (entries.length > MAX_LOG_ITEMS) {
+            out['…'] = `(${entries.length - MAX_LOG_ITEMS} more)`;
+        }
+        return out;
+    }
+    return `(${typeof value})`;
+}
+
+/**
+ * What a field's JSON text was read as, for the log: from the parsed
+ * value, never the model's text. Every credential-named key's value is
+ * redacted at any depth (`loggable`), the compact JSON then goes through
+ * the line redactor (`LogRedactor`: tokens, keys of a known shape,
+ * `key=value` secrets, URL credentials) and is cut to `MAX_ORIGINAL`
+ * characters. All of it is redacted when a field on its path is named
+ * like a credential; anything but a parsed array or object shows only its
+ * kind and length.
+ */
+export function originalText(path: TraceInputPath, value: unknown): string {
+    if (path.some((segment) => typeof segment === 'string' && isCredentialKey(segment))) {
+        return REDACTED;
+    }
+    if (!Array.isArray(value) && !isObject(value)) {
+        return typeof value === 'string' ? `(text, ${value.length} characters)` : `(${typeof value})`;
+    }
+    let text: string;
+    try {
+        text = JSON.stringify(loggable(value)) ?? '';
+    } catch {
+        return `(${Array.isArray(value) ? 'array' : 'object'})`;
     }
     const points = [...redactor.redact(text)];
-    return JSON.stringify(
-        points.length > MAX_ORIGINAL ? `${points.slice(0, MAX_ORIGINAL).join('')}…` : points.join(''),
-    );
+    return points.length > MAX_ORIGINAL ? `${points.slice(0, MAX_ORIGINAL).join('')}…` : points.join('');
 }
 
 /**
@@ -729,8 +781,8 @@ export function toolInputRepair(
                           ]
                         : []),
                     ...structured.map(
-                        ({ path, kind, from }) =>
-                            `${shownPath(path)}: ${READ_AS[kind]}, was ${originalText(path, from)}`,
+                        ({ path, kind, value }) =>
+                            `${shownPath(path)}: ${READ_AS[kind]}, now ${originalText(path, value)}`,
                     ),
                 ]);
             } catch {

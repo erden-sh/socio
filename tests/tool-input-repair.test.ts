@@ -563,7 +563,7 @@ it('repairs the near-misses of a seeding run without tool-call-recovery, and say
     // The log has the tool, the field, the reading and what the model sent.
     const logged = errors.mock.calls.flat().map(String).join('\n');
     expect(logged).toContain(
-        'Model tool call data_query (q1): repaired input (values sent as text); maxRows: "50" to 50; params: JSON text read as an array, was "[\\"a-1\\", 2]"',
+        'Model tool call data_query (q1): repaired input (values sent as text); maxRows: "50" to 50; params: JSON text read as an array, now ["a-1",2]',
     );
     expect(logged).toContain(
         'Model tool call data_create_table (t1): repaired input (number or boolean sent as text); columns.0.required: "true" to true, ifNotExists: "false" to false',
@@ -593,26 +593,62 @@ it('adds the note only where a result has room for it', () => {
     expect(withCoercedNote({ a: 1 }, [])).toEqual({ a: 1 });
 });
 
-it('logs a model’s JSON text redacted and cut', async () => {
+it('logs what JSON text was read as, credentials redacted at any depth, and cut', async () => {
     const key = `sk-${'a'.repeat(40)}`;
-    expect(originalText(['params'], `["${key}"]`)).not.toContain(key);
-    expect(originalText(['filter'], `{"password": "${SECRET}"}`)).not.toContain(SECRET);
+    expect(originalText(['params'], [key])).not.toContain(key);
+    expect(originalText(['filter'], { password: SECRET })).toBe('{"password":"[redacted]"}');
     // A field named like a credential is never logged.
-    expect(originalText(['auth', 'apiToken'], '{"a": 1}')).toBe('[redacted]');
-    const long = originalText(['params'], `[${'1,'.repeat(200)}1]`);
-    expect(long.length).toBeLessThan(130);
-    expect(long.endsWith('…"')).toBe(true);
-    // Through the middleware: the log line holds the redacted text only.
+    expect(originalText(['auth', 'apiToken'], { a: 1 })).toBe('[redacted]');
+    // Anything but a parsed array or object: its kind and length only.
+    expect(originalText(['params'], `["${SECRET}"`)).toBe('(text, 18 characters)');
+    const long = originalText(
+        ['params'],
+        Array.from({ length: 19 }, () => 'x'.repeat(10)),
+    );
+    expect([...long].length).toBe(121);
+    expect(long.endsWith('…')).toBe(true);
+});
+
+it('never logs a credential sent inside JSON text (review cases)', async () => {
+    const cookie = 'fixture-session-value';
+    const credential = 'fixture-credential-value';
+    const password = 'fixture-password-value';
+    const nested = 'fixture-nested-token-value';
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const secrets = z.object({ headers: z.object({ name: z.string() }).optional(), params: z.array(z.string()) });
-    await toolInputRepair(vi.fn()).onBeforeToolCall!({} as never, {
-        toolName: 'http_json',
-        toolCallId: 'c1',
-        toolCall: {} as never,
-        tool: { name: 'http_json', description: 'x', inputSchema: secrets, execute: () => 'ok' } as never,
-        args: { params: `["Bearer ${key}"]` },
-    });
+    const callTool = z.object({ name: z.string(), arguments: z.record(z.string(), z.unknown()) });
+    const batch = z.object({ name: z.string(), items: z.array(z.record(z.string(), z.unknown())) });
+    const middleware = toolInputRepair(vi.fn());
+    const call = (schema: z.ZodType, args: unknown, id: string) =>
+        middleware.onBeforeToolCall!({} as never, {
+            toolName: 'call_mcp_tool',
+            toolCallId: id,
+            toolCall: {} as never,
+            tool: { name: 'call_mcp_tool', description: 'x', inputSchema: schema, execute: () => 'ok' } as never,
+            args,
+        });
+    const sent = [
+        [callTool, { name: 'fetch', arguments: JSON.stringify({ headers: { Cookie: `session=${cookie}` } }) }],
+        [callTool, { name: 'login', arguments: JSON.stringify({ credentials: { value: credential } }) }],
+        // A newline between the colon and the quoted value.
+        [callTool, { name: 'login', arguments: `{"user": "ada", "password":\n  "${password}"}` }],
+        // Inside objects in an array.
+        [batch, { name: 'send', items: JSON.stringify([{ id: 1 }, { id: 2, auth: { refresh_token: nested } }]) }],
+    ] as const;
+    for (const [index, [schema, args]] of sent.entries()) {
+        expect(await call(schema, args, `c${index}`)).toMatchObject({ type: 'transformArgs' });
+    }
     const logged = errors.mock.calls.flat().map(String).join('\n');
-    expect(logged).toContain('params: JSON text read as an array, was');
-    expect(logged).not.toContain(key);
+    expect(logged).toContain('arguments: JSON text read as an object, now {"headers":{"Cookie":"[redacted]"}}');
+    expect(logged).toContain('arguments: JSON text read as an object, now {"credentials":"[redacted]"}');
+    expect(logged).toContain('arguments: JSON text read as an object, now {"user":"ada","password":"[redacted]"}');
+    expect(logged).toContain(
+        'items: JSON text read as an array, now [{"id":1},{"id":2,"auth":{"refresh_token":"[redacted]"}}]',
+    );
+    for (const value of [cookie, credential, password, nested]) {
+        expect(logged).not.toContain(value);
+    }
+    // A known key shape under an ordinary name goes too (the line redactor).
+    const key = `sk-${'b'.repeat(40)}`;
+    await call(callTool, { name: 'x', arguments: JSON.stringify({ note: key }) }, 'c9');
+    expect(errors.mock.calls.flat().map(String).join('\n')).not.toContain(key);
 });
