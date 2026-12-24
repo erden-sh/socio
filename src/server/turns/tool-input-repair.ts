@@ -2,6 +2,7 @@
 import '@socio/foundation/no-vendor-telemetry';
 import { convertSchemaToJsonSchema, isStandardSchema, type ChatMiddleware, type StandardSchemaV1 } from '@tanstack/ai';
 
+import { isCredentialKey, LogRedactor } from '@socio/foundation/apps/log-redact';
 import { reportFailure } from '@socio/foundation/observability/failures';
 import { numberFromText, structuredFromText } from '@socio/foundation/turns/text-values';
 import type {
@@ -35,12 +36,22 @@ import type {
  * repaired input passes the schema, the tool runs with it; otherwise the
  * input stays as the model sent it and the model gets the schema error.
  *
- * With `tool-call-recovery` on for the turn's person, the pass also reads a
- * string where the schema wants an array or an object (and nothing else
- * but `null`), when the whole string is JSON of that kind (`"[]"`,
- * `"{\"a\": 1}"`); and an input that still fails goes back to the model as
- * an error that names each field, what it wanted and what it got, and how
- * to fix it (`toolInputError`), instead of the library's.
+ * - a string where the schema wants an array or an object (and nothing
+ *   else but `null`), when the whole string is JSON of that kind (`"[]"`,
+ *   `"{\"a\": 1}"`). Malformed JSON, or JSON of another kind, stays text.
+ *
+ * With `tool-call-recovery` on for the turn's person, an input that still
+ * fails goes back to the model as an error that names each field, what it
+ * wanted and what it got, and how to fix it (`toolInputError`), instead of
+ * the library's.
+ *
+ * A repaired call's result tells the model what was read (`coerced`, by
+ * field name only: `params: JSON text read as an array`), so it learns the
+ * shape. The server log names each field, how it was read and what it
+ * was read as: a number or boolean's text (only a bounded number literal,
+ * `true` or `false` is ever read, so nothing else is logged), and a JSON
+ * array or object's shape (`originalText`): keys, numbers, booleans and
+ * `null`, each string as its length, never the model's text.
  *
  * Every schema failure is traced (`tool_input`): the tool, each issue's path,
  * code and expected and received types, and the repair, if it fixed the
@@ -195,6 +206,14 @@ function reading(text: string, types: Set<string>): number | boolean | undefined
     return readings.length === 1 ? readings[0] : undefined;
 }
 
+/** A field whose JSON text was read as the array or object its schema wants. */
+interface ParsedText {
+    path: Array<string | number>;
+    kind: 'array' | 'object';
+    /** What the text was read as; the text itself is never kept. */
+    value: unknown;
+}
+
 const pathKey = (path: ReadonlyArray<string | number>) => JSON.stringify(path.map(String));
 
 /** A log line's (and a model-facing error's) form of a path. */
@@ -210,14 +229,14 @@ function repairValue(
     path: Array<string | number>,
     wanted: ReadonlySet<string>,
     repairs: Array<{ path: Array<string | number>; from: string; to: number | boolean }>,
-    /** Where JSON text was read as an array or object; undefined when that reading is off. */
-    parsed?: Array<Array<string | number>>,
+    /** Where JSON text was read as an array or object, and the text; undefined when that reading is off. */
+    parsed?: ParsedText[],
 ): unknown {
     if (typeof value === 'string') {
         const kind = parsed && wanted.has(pathKey(path)) ? structuredType(node) : undefined;
         const structured = kind && structuredFromText(value, kind);
         if (structured) {
-            parsed!.push([...path]);
+            parsed!.push({ path: [...path], kind: kind!, value: structuredClone(structured) });
             return structured;
         }
         const types = wanted.has(pathKey(path)) ? scalarTypes(node) : undefined;
@@ -373,17 +392,24 @@ export type ToolInputCheck =
           issues: TraceInputIssue[];
           more: number;
           /**
-           * The input with its number and boolean text read (and, with
-           * `structured`, its JSON text), when that passes the schema.
+           * The input with its number, boolean and JSON text read, when
+           * that passes the schema. `parsed` lists the fields whose JSON
+           * text was read (for the trace); `structured` has what each was
+           * read as too, for the log only (`originalText`), never the text.
            */
-          repaired?: { input: unknown; repairs: TraceInputRepair[]; parsed?: TraceInputPath[] };
+          repaired?: {
+              input: unknown;
+              repairs: TraceInputRepair[];
+              parsed?: TraceInputPath[];
+              structured?: Array<{ path: TraceInputPath; kind: 'array' | 'object'; value: unknown }>;
+          };
           /** The model-facing error of the failure (`toolInputError`), when asked for. */
           error?: string;
       };
 
 /** What `checkToolInput` does besides the number and boolean repair. */
 export interface ToolInputCheckOptions {
-    /** Reads JSON text where the schema wants an array or object (`tool-call-recovery`). */
+    /** Reads JSON text where the schema wants an array or object; on unless false. */
     structured?: boolean;
     /** Words a failure for the model (`toolInputError`), for `tool`. */
     explain?: string;
@@ -420,7 +446,7 @@ export async function checkToolInput(
     }
     const wanted = new Set(first.issues.map(issuePath).flatMap((path) => (path?.length ? [pathKey(path)] : [])));
     const repairs: Array<{ path: Array<string | number>; from: string; to: number | boolean }> = [];
-    const parsed: Array<Array<string | number>> | undefined = options.structured ? [] : undefined;
+    const parsed: ParsedText[] | undefined = options.structured === false ? undefined : [];
     const repaired = repairValue(input, json, [], wanted, repairs, parsed);
     let fixed = false;
     try {
@@ -440,7 +466,12 @@ export async function checkToolInput(
         repaired: {
             input: repaired,
             repairs: repairs.map(({ path, from, to }) => ({ path: tracePath(path, json), from, to })),
-            ...(parsed ? { parsed: parsed.map((path) => tracePath(path, json)) } : {}),
+            ...(parsed?.length
+                ? {
+                      parsed: parsed.map(({ path }) => tracePath(path, json)),
+                      structured: parsed.map(({ path, kind, value }) => ({ path: tracePath(path, json), kind, value })),
+                  }
+                : {}),
         },
     };
 }
@@ -566,17 +597,137 @@ export function toolInputError(
     ].join('\n');
 }
 
+/** What each kind of repair is called in a `coerced` note and the log. */
+const READ_AS = {
+    number: 'text read as a number',
+    boolean: 'text read as a boolean',
+    array: 'JSON text read as an array',
+    object: 'JSON text read as an object',
+} as const;
+
+/**
+ * The repair's note for the model, one line a field (`params: JSON text
+ * read as an array`, `maxRows: text read as a number`): the property
+ * names the schema declares (`tracePath`) and the kind of reading, never a
+ * value.
+ */
+export function coercedNotes(repaired: NonNullable<Extract<ToolInputCheck, { valid: false }>['repaired']>): string[] {
+    return [
+        ...repaired.repairs.map(
+            ({ path, to }) => `${shownPath(path)}: ${READ_AS[typeof to === 'boolean' ? 'boolean' : 'number']}`,
+        ),
+        ...(repaired.structured ?? []).map(({ path, kind }) => `${shownPath(path)}: ${READ_AS[kind]}`),
+    ];
+}
+
+/**
+ * A tool's result with the repair's notes for the model: a `coerced` list
+ * on a plain object result (unless it has one of its own), a last line on a
+ * text result. Any other result (an array, a number, `null`) is the tool's
+ * as it is: a field there would change its shape.
+ */
+export function withCoercedNote(result: unknown, notes: readonly string[]): unknown {
+    if (!notes.length) {
+        return result;
+    }
+    if (typeof result === 'string') {
+        return `${result}\n\n(Input coerced: ${notes.join('; ')}. Send these fields in that form next time.)`;
+    }
+    if (isObject(result) && !Object.hasOwn(result, 'coerced')) {
+        const proto = Object.getPrototypeOf(result) as unknown;
+        if (proto === Object.prototype || proto === null) {
+            return { ...result, coerced: [...notes] };
+        }
+    }
+    return result;
+}
+
+/** Characters of a logged value the log keeps. */
+const MAX_ORIGINAL = 120;
+/** How deep, and how many items and keys, a logged value keeps. */
+const MAX_LOG_DEPTH = 6;
+const MAX_LOG_ITEMS = 20;
+const REDACTED = '[redacted]';
+const redactor = new LogRedactor();
+
+/**
+ * A parsed value as the log may show it: its shape only. Every string is
+ * `<text N>`, its length, since text may hold anything (a request body,
+ * embedded JSON, a credential) no pattern finds every form of; keys,
+ * numbers, booleans and `null` stay. The value of every key named like a
+ * credential (`isCredentialKey`, at any depth) is `[redacted]` whatever
+ * it is; depth, items and keys are cut.
+ */
+function loggable(value: unknown, depth = 0): unknown {
+    if (value === null || typeof value === 'number' || typeof value === 'boolean') {
+        return value;
+    }
+    if (typeof value === 'string') {
+        return `<text ${value.length}>`;
+    }
+    if (depth >= MAX_LOG_DEPTH) {
+        return '[…]';
+    }
+    if (Array.isArray(value)) {
+        const items = value.slice(0, MAX_LOG_ITEMS).map((item) => loggable(item, depth + 1));
+        return value.length > MAX_LOG_ITEMS ? [...items, `(${value.length - MAX_LOG_ITEMS} more)`] : items;
+    }
+    if (isObject(value)) {
+        const entries = Object.entries(value);
+        // No prototype: a `__proto__` key the model sent stays a plain key.
+        const out = Object.create(null) as Record<string, unknown>;
+        for (const [key, item] of entries.slice(0, MAX_LOG_ITEMS)) {
+            out[key] = isCredentialKey(key) ? REDACTED : loggable(item, depth + 1);
+        }
+        if (entries.length > MAX_LOG_ITEMS) {
+            out['…'] = `(${entries.length - MAX_LOG_ITEMS} more)`;
+        }
+        return out;
+    }
+    return `(${typeof value})`;
+}
+
+/**
+ * What a field's JSON text was read as, for the log: from the parsed
+ * value, never the model's text: its shape, with each string replaced
+ * by its length and every credential-named key's value redacted
+ * (`loggable`). The compact JSON then goes through the line redactor
+ * (`LogRedactor`, for a key that looks like a token) and is cut to
+ * `MAX_ORIGINAL` characters. All of it is redacted when a field on its path is named
+ * like a credential; anything but a parsed array or object shows only its
+ * kind and length.
+ */
+export function originalText(path: TraceInputPath, value: unknown): string {
+    if (path.some((segment) => typeof segment === 'string' && isCredentialKey(segment))) {
+        return REDACTED;
+    }
+    if (!Array.isArray(value) && !isObject(value)) {
+        return typeof value === 'string' ? `(text, ${value.length} characters)` : `(${typeof value})`;
+    }
+    let text: string;
+    try {
+        text = JSON.stringify(loggable(value)) ?? '';
+    } catch {
+        return `(${Array.isArray(value) ? 'array' : 'object'})`;
+    }
+    const points = [...redactor.redact(text)];
+    return points.length > MAX_ORIGINAL ? `${points.slice(0, MAX_ORIGINAL).join('')}…` : points.join('');
+}
+
 /**
  * The repair as chat middleware: before each server tool runs, its input is
  * checked; a failed one is traced (`trace`, with the call's round set by the
- * tracer), and a repaired one replaces the input and is logged. Anything
+ * tracer), and a repaired one replaces the input and is logged, and its
+ * result tells the model what was read (`withCoercedNote`). Anything
  * unexpected leaves the call to the library, as without this check.
  */
 export function toolInputRepair(
     trace: (entry: Omit<TraceToolInput, 'kind' | 'round' | 'at'>) => void,
-    /** `recovery`: `tool-call-recovery` is on for the turn's person. */
+    /** `recovery`: `tool-call-recovery` is on for the turn's person (failures worded for the model). */
     options: { recovery?: boolean } = {},
 ): ChatMiddleware {
+    /** Each repaired call's notes, until its result comes back. */
+    const notes = new Map<string, string[]>();
     return {
         name: 'socio-tool-input',
         onBeforeToolCall: async (_ctx, { tool, args, toolName, toolCallId }) => {
@@ -590,7 +741,7 @@ export function toolInputRepair(
                 check = await checkToolInput(
                     tool.inputSchema as StandardSchemaV1,
                     args,
-                    options.recovery ? { structured: true, explain: name } : {},
+                    options.recovery ? { explain: name } : {},
                 );
             } catch {
                 return undefined;
@@ -615,25 +766,43 @@ export function toolInputRepair(
                 // The model gets what to fix, as the library's own error result.
                 return check.error !== undefined ? { type: 'skip', result: { error: check.error } } : undefined;
             }
-            const { repairs, parsed = [] } = check.repaired;
-            reportFailure(`Model tool call ${name} (${CALL_ID.test(toolCallId) ? toolCallId : 'unknown'})`, [
-                parsed.length
-                    ? 'repaired input (values sent as text)'
-                    : 'repaired input (number or boolean sent as text)',
-                ...(repairs.length
-                    ? [
-                          repairs
-                              .map(
-                                  ({ path, from, to }) =>
-                                      `${shownPath(path)}: ${JSON.stringify(from)} to ${String(to)}`,
-                              )
-                              .join(', '),
-                      ]
-                    : []),
-                // Field names only: JSON text is the model's.
-                ...(parsed.length ? [`JSON text read as an array or object: ${parsed.map(shownPath).join(', ')}`] : []),
-            ]);
+            const { repairs, structured = [] } = check.repaired;
+            try {
+                reportFailure(`Model tool call ${name} (${CALL_ID.test(toolCallId) ? toolCallId : 'unknown'})`, [
+                    structured.length
+                        ? 'repaired input (values sent as text)'
+                        : 'repaired input (number or boolean sent as text)',
+                    ...(repairs.length
+                        ? [
+                              repairs
+                                  .map(
+                                      ({ path, from, to }) =>
+                                          `${shownPath(path)}: ${JSON.stringify(from)} to ${String(to)}`,
+                                  )
+                                  .join(', '),
+                          ]
+                        : []),
+                    ...structured.map(
+                        ({ path, kind, value }) =>
+                            `${shownPath(path)}: ${READ_AS[kind]}, now ${originalText(path, value)}`,
+                    ),
+                ]);
+            } catch {
+                // Logging must never affect the turn.
+            }
+            if (toolCallId) {
+                notes.set(toolCallId, coercedNotes(check.repaired));
+            }
             return { type: 'transformArgs', args: check.repaired.input };
+        },
+        onAfterToolCall: (_ctx, info) => {
+            const coerced = info.toolCallId ? notes.get(info.toolCallId) : undefined;
+            if (!coerced) {
+                return undefined;
+            }
+            notes.delete(info.toolCallId);
+            const result = withCoercedNote(info.result, coerced);
+            return result === info.result ? undefined : { type: 'replaceResult', result };
         },
     };
 }

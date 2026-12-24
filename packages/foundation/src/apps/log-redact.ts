@@ -60,6 +60,18 @@ const ASSIGNED = new RegExp(
     'gi',
 );
 
+/**
+ * Whether a structured value's key (a JSON field, a header, a property
+ * name) names a credential, anywhere in it and in any case: `password`,
+ * `apiKey`, `x-api-key`, `Cookie`, `Set-Cookie`, `Authorization`,
+ * `credentials`, `sessionId`, `refresh_token`, `client_secret`. Broader
+ * than the line patterns above, since a key is never prose: a value
+ * under such a key is redacted whole, whatever it holds.
+ */
+export const isCredentialKey = (key: string) => CREDENTIAL_KEY_NAME.test(key);
+const CREDENTIAL_KEY_NAME =
+    /secret|token|passw|passphrase|api[-_]?key|authori[sz]ation|cookie|credential|private[-_]?key|session|bearer|signature/i;
+
 /** Values shorter than this are never redacted: they would blank words. */
 export const MIN_SECRET_LENGTH = 6;
 /**

@@ -157,18 +157,19 @@ it('sends optional fields as optional only with tool-call-recovery; the strict f
     }
 });
 
-it('reads JSON text where the schema wants an array or object only when asked', async () => {
+it('reads JSON text where the schema wants an array or object unless told not to', async () => {
     const sent = { dataset: 'sales', sql: 'SELECT 1', params: '[]', maxRows: '10' };
-    // Without it: the number is read, the array is not, so nothing is repaired.
-    const plain = await checkToolInput(query, sent);
+    // Turned off: the number is read, the array is not, so nothing is repaired.
+    const plain = await checkToolInput(query, sent, { structured: false });
     expect(plain.valid).toBe(false);
     expect(plain).not.toHaveProperty('repaired');
-    expect(await checkToolInput(query, sent, { structured: true })).toMatchObject({
+    expect(await checkToolInput(query, sent)).toMatchObject({
         valid: false,
         repaired: {
             input: { dataset: 'sales', sql: 'SELECT 1', params: [], maxRows: 10 },
             repairs: [{ path: ['maxRows'], from: '10', to: 10 }],
             parsed: [['params']],
+            structured: [{ path: ['params'], kind: 'array', value: [] }],
         },
     });
     const nested = z.object({ filter: z.object({ field: z.string() }).nullable() });
@@ -276,7 +277,7 @@ it('runs a call whose optional fields came as text, logging field names only (to
     expect(results.c2).toContain('params: send a JSON array such as [], not a string');
     const logged = errors.mock.calls.flat().map(String).join('\n');
     expect(logged).toContain(
-        'Model tool call query_rows (c1): repaired input (values sent as text); maxRows: "10" to 10; JSON text read as an array or object: params',
+        'Model tool call query_rows (c1): repaired input (values sent as text); maxRows: "10" to 10; params: JSON text read as an array, now []',
     );
     expect(logged).not.toContain(SECRET);
     const trace = f.runner.runTrace('run')!.trace!;
@@ -287,7 +288,7 @@ it('runs a call whose optional fields came as text, logging field names only (to
     expect(JSON.stringify(trace)).not.toContain(SECRET);
 });
 
-it('leaves inputs and errors as they were without tool-call-recovery', async () => {
+it('reads inputs sent as text without tool-call-recovery, and leaves the library’s error for the rest', async () => {
     const f = fixture(false);
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const fetch = vi
@@ -298,15 +299,23 @@ it('leaves inputs and errors as they were without tool-call-recovery', async () 
                     role: 'assistant',
                     tool_calls: [
                         call(0, 'c1', 'query_rows', { dataset: 'sales', sql: 'SELECT 1', params: '[]', maxRows: '10' }),
+                        call(1, 'c2', 'query_rows', { dataset: 'sales', sql: 'SELECT 1', params: '[1,' }),
                     ],
                 },
                 'tool_calls',
             ),
         )
-        .mockResolvedValueOnce(completion({ role: 'assistant', content: 'It failed.' }));
+        .mockResolvedValueOnce(completion({ role: 'assistant', content: 'One row.' }));
     await f.run();
-    expect(f.ran).toEqual([]);
-    expect(toolResults(body(fetch, 1)).c1).toContain('Input validation failed for tool query_rows');
+    expect(f.ran).toEqual([
+        { tool: 'query_rows', args: { dataset: 'sales', sql: 'SELECT 1', params: [], maxRows: 10 } },
+    ]);
+    const results = toolResults(body(fetch, 1));
+    expect(JSON.parse(results.c1!)).toMatchObject({
+        rows: [[1]],
+        coerced: ['maxRows: text read as a number', 'params: JSON text read as an array'],
+    });
+    expect(results.c2).toContain('Input validation failed for tool query_rows');
 });
 
 const xmlBlock = [
@@ -599,14 +608,21 @@ it('leaves the text alone when the round made a real call', async () => {
     expect(shownText(events as never)).toBe(`Both.\n${xmlBlock}Done.`);
 });
 
-it('keeps the middleware’s old behavior when called without options', async () => {
+it('reads JSON text without options, and leaves a failure to the library’s error', async () => {
     const middleware = toolInputRepair(() => {});
-    const result = await middleware.onBeforeToolCall!({} as never, {
-        toolName: 'query_rows',
-        toolCallId: 'c1',
-        toolCall: {} as never,
-        tool: { name: 'query_rows', description: '', inputSchema: query, execute: () => 'ok' } as never,
-        args: { dataset: 'sales', sql: 'SELECT 1', params: '[]' },
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const call = (args: unknown) =>
+        middleware.onBeforeToolCall!({} as never, {
+            toolName: 'query_rows',
+            toolCallId: 'c1',
+            toolCall: {} as never,
+            tool: { name: 'query_rows', description: '', inputSchema: query, execute: () => 'ok' } as never,
+            args,
+        });
+    expect(await call({ dataset: 'sales', sql: 'SELECT 1', params: '[]' })).toEqual({
+        type: 'transformArgs',
+        args: { dataset: 'sales', sql: 'SELECT 1', params: [] },
     });
-    expect(result).toBeUndefined();
+    // Not worded for the model without `recovery`: the library's error stands.
+    expect(await call({ dataset: 'sales', sql: 'SELECT 1', params: '[' })).toBeUndefined();
 });

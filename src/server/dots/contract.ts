@@ -303,9 +303,10 @@ export interface DotTurnEngine {
     /** `learnedSkillTools`. */
     learnedSkillTools(context: BuiltInAgentFactoryContext, check: () => void): AnyTool[];
     /**
-     * `toolInputRepair`: schema failures traced, numbers and booleans sent as
-     * text read; with `recovery` (`tool-call-recovery`), JSON text read as
-     * arrays and objects, and failures worded for the model.
+     * `toolInputRepair`: schema failures traced; numbers, booleans and JSON
+     * arrays or objects sent as text read, with a `coerced` note in the
+     * result; with `recovery` (`tool-call-recovery`), failures worded for
+     * the model.
      */
     toolInputRepair(
         trace: (entry: Omit<TraceToolInput, 'kind' | 'round' | 'at'>) => void,

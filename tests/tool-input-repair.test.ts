@@ -4,7 +4,13 @@ import { lastValueFrom, toArray } from 'rxjs';
 import { afterEach, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
-import { checkToolInput, numberFromText, toolInputRepair } from '../src/server/turns/tool-input-repair.js';
+import {
+    checkToolInput,
+    numberFromText,
+    originalText,
+    toolInputRepair,
+    withCoercedNote,
+} from '../src/server/turns/tool-input-repair.js';
 import { TraceRecorder, TurnTracer } from '../src/server/turns/turn-trace.js';
 
 import { completion, completionStream } from './fixtures/model-stream.js';
@@ -438,4 +444,248 @@ it('holds to the review’s edge cases: precision, -0, path keys, schema words a
     });
     expect(trace.mock.calls[0][0]).not.toHaveProperty('callId');
     expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain(SECRET);
+});
+
+/** Data tools shaped like the socios' own, for the near-misses small models send. */
+const dataQuery = z.object({
+    dataset: z.string().min(1),
+    sql: z.string().min(1),
+    params: z
+        .array(z.union([z.string(), z.number(), z.boolean(), z.null()]))
+        .max(100)
+        .optional(),
+    maxRows: z.number().int().min(1).max(500).optional(),
+});
+const dataCreateTable = z.object({
+    dataset: z.string().min(1),
+    name: z.string().min(1),
+    columns: z.array(z.object({ name: z.string().min(1), type: z.enum(['text', 'integer']), required: z.boolean() })),
+    ifNotExists: z.boolean().optional(),
+});
+const dataUpsert = z.object({
+    dataset: z.string().min(1),
+    table: z.string().min(1),
+    key: z.array(z.string()).min(1),
+    rows: z.array(z.record(z.string(), z.unknown())).min(1),
+});
+
+it('repairs the near-misses of a seeding run without tool-call-recovery, and says what it read', async () => {
+    const ran: Array<{ tool: string; args: unknown }> = [];
+    const tool = (name: string, parameters: z.ZodType, result: unknown) =>
+        defineTool({
+            name,
+            description: name,
+            parameters,
+            execute: async (args) => {
+                ran.push({ tool: name, args });
+                return result;
+            },
+        });
+    const f = dotFixture([
+        tool('data_query', dataQuery, { columns: ['n'], rows: [[1]] }),
+        tool('data_create_table', dataCreateTable, { created: true }),
+        tool('data_upsert', dataUpsert, { written: 1 }),
+    ]);
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const fetch = vi
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(
+            completionStream(
+                [
+                    {
+                        role: 'assistant',
+                        tool_calls: [
+                            // params as JSON text, a number as text.
+                            toolCall(0, 'q1', 'data_query', {
+                                dataset: 'shop',
+                                sql: 'SELECT * FROM orders WHERE id = ?',
+                                params: '["a-1", 2]',
+                                maxRows: '50',
+                            }),
+                            // A boolean as text, nested.
+                            toolCall(1, 't1', 'data_create_table', {
+                                dataset: 'shop',
+                                name: 'orders',
+                                columns: [{ name: 'id', type: 'text', required: 'true' }],
+                                ifNotExists: 'false',
+                            }),
+                            // Malformed JSON: refused.
+                            toolCall(2, 'q2', 'data_query', { dataset: 'shop', sql: 'SELECT 1', params: '["a-1", 2' }),
+                            // A missing required field: refused.
+                            toolCall(3, 'u1', 'data_upsert', { dataset: 'shop', table: 'orders', rows: [{ id: 'a' }] }),
+                            // A string that isn't clearly a number: refused.
+                            toolCall(4, 'q3', 'data_query', { dataset: 'shop', sql: 'SELECT 1', maxRows: 'fifty' }),
+                        ],
+                    },
+                ],
+                'tool_calls',
+            ),
+        )
+        .mockResolvedValueOnce(completion({ role: 'assistant', content: 'Done.' }, 'stop'));
+    const events = await f.run();
+    expect(events.at(-1)?.type).toBe('RUN_FINISHED');
+    expect(ran).toEqual([
+        {
+            tool: 'data_query',
+            args: { dataset: 'shop', sql: 'SELECT * FROM orders WHERE id = ?', params: ['a-1', 2], maxRows: 50 },
+        },
+        {
+            tool: 'data_create_table',
+            args: {
+                dataset: 'shop',
+                name: 'orders',
+                columns: [{ name: 'id', type: 'text', required: true }],
+                ifNotExists: false,
+            },
+        },
+    ]);
+    const second = JSON.parse(String(fetch.mock.calls[1][1]?.body)) as {
+        messages: Array<{ role: string; tool_call_id?: string; content?: string }>;
+    };
+    const results = Object.fromEntries(
+        second.messages.filter((m) => m.role === 'tool').map((m) => [m.tool_call_id, m.content ?? '']),
+    );
+    // The answer says what was read, by field name.
+    expect(JSON.parse(results.q1)).toEqual({
+        columns: ['n'],
+        rows: [[1]],
+        coerced: ['maxRows: text read as a number', 'params: JSON text read as an array'],
+    });
+    expect(JSON.parse(results.t1)).toEqual({
+        created: true,
+        coerced: ['columns.0.required: text read as a boolean', 'ifNotExists: text read as a boolean'],
+    });
+    // The ambiguous ones get the library's error, as before.
+    for (const id of ['q2', 'u1', 'q3']) {
+        expect(results[id]).toContain('Input validation failed');
+        expect(results[id]).not.toContain('coerced');
+    }
+    // The log has the tool, the field, the reading and what the model sent.
+    const logged = errors.mock.calls.flat().map(String).join('\n');
+    expect(logged).toContain(
+        'Model tool call data_query (q1): repaired input (values sent as text); maxRows: "50" to 50; params: JSON text read as an array, now ["<text 3>",2]',
+    );
+    expect(logged).toContain(
+        'Model tool call data_create_table (t1): repaired input (number or boolean sent as text); columns.0.required: "true" to true, ifNotExists: "false" to false',
+    );
+    const trace = f.runner.runTrace('run')!.trace!;
+    expect(trace.toolInputs).toEqual([
+        expect.objectContaining({ callId: 'q1', repaired: true, parsed: [['params']] }),
+        expect.objectContaining({ callId: 't1', repaired: true }),
+        expect.objectContaining({ callId: 'q2', repaired: false }),
+        expect.objectContaining({ callId: 'u1', repaired: false }),
+        expect.objectContaining({ callId: 'q3', repaired: false }),
+    ]);
+    // The trace keeps field names, never the JSON text.
+    expect(JSON.stringify(trace)).not.toContain('a-1');
+});
+
+it('adds the note only where a result has room for it', () => {
+    const notes = ['params: JSON text read as an array'];
+    expect(withCoercedNote({ rows: [] }, notes)).toEqual({ rows: [], coerced: notes });
+    expect(withCoercedNote('Saved.', notes)).toBe(
+        'Saved.\n\n(Input coerced: params: JSON text read as an array. Send these fields in that form next time.)',
+    );
+    // Its own `coerced`, an array, a number, null or a class instance stay as they are.
+    for (const result of [{ coerced: 1 }, [1, 2], 3, null, undefined, new Date(0)]) {
+        expect(withCoercedNote(result, notes)).toBe(result);
+    }
+    expect(withCoercedNote({ a: 1 }, [])).toEqual({ a: 1 });
+});
+
+it('logs the shape JSON text was read as: text as its length, credentials redacted, cut', async () => {
+    const key = `sk-${'a'.repeat(40)}`;
+    expect(originalText(['params'], [key, 3, true, null])).toBe('["<text 43>",3,true,null]');
+    expect(originalText(['filter'], { password: SECRET, n: 1 })).toBe('{"password":"[redacted]","n":1}');
+    expect(originalText(['filter'], { a: { b: [{ c: SECRET }] } })).toBe('{"a":{"b":[{"c":"<text 15>"}]}}');
+    // A field named like a credential is never logged.
+    expect(originalText(['auth', 'apiToken'], { a: 1 })).toBe('[redacted]');
+    // Anything but a parsed array or object: its kind and length only.
+    expect(originalText(['params'], `["${SECRET}"`)).toBe('(text, 18 characters)');
+    const long = originalText(
+        ['params'],
+        Array.from({ length: 19 }, () => 'x'.repeat(10)),
+    );
+    expect([...long].length).toBe(121);
+    expect(long.endsWith('…')).toBe(true);
+});
+
+it('never logs a credential sent inside JSON text (review cases)', async () => {
+    const cookie = 'fixture-session-value';
+    const credential = 'fixture-credential-value';
+    const password = 'fixture-password-value';
+    const nested = 'fixture-nested-token-value';
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const callTool = z.object({ name: z.string(), arguments: z.record(z.string(), z.unknown()) });
+    const batch = z.object({ name: z.string(), items: z.array(z.record(z.string(), z.unknown())) });
+    const middleware = toolInputRepair(vi.fn());
+    const call = (schema: z.ZodType, args: unknown, id: string) =>
+        middleware.onBeforeToolCall!({} as never, {
+            toolName: 'call_mcp_tool',
+            toolCallId: id,
+            toolCall: {} as never,
+            tool: { name: 'call_mcp_tool', description: 'x', inputSchema: schema, execute: () => 'ok' } as never,
+            args,
+        });
+    const sent = [
+        [callTool, { name: 'fetch', arguments: JSON.stringify({ headers: { Cookie: `session=${cookie}` } }) }],
+        [callTool, { name: 'login', arguments: JSON.stringify({ credentials: { value: credential } }) }],
+        // A newline between the colon and the quoted value.
+        [callTool, { name: 'login', arguments: `{"user": "ada", "password":\n  "${password}"}` }],
+        // Inside objects in an array.
+        [batch, { name: 'send', items: JSON.stringify([{ id: 1 }, { id: 2, auth: { refresh_token: nested } }]) }],
+    ] as const;
+    for (const [index, [schema, args]] of sent.entries()) {
+        expect(await call(schema, args, `c${index}`)).toMatchObject({ type: 'transformArgs' });
+    }
+    const logged = errors.mock.calls.flat().map(String).join('\n');
+    expect(logged).toContain('arguments: JSON text read as an object, now {"headers":{"Cookie":"[redacted]"}}');
+    expect(logged).toContain('arguments: JSON text read as an object, now {"credentials":"[redacted]"}');
+    expect(logged).toContain('arguments: JSON text read as an object, now {"user":"<text 3>","password":"[redacted]"}');
+    expect(logged).toContain(
+        'items: JSON text read as an array, now [{"id":1},{"id":2,"auth":{"refresh_token":"[redacted]"}}]',
+    );
+    for (const value of [cookie, credential, password, nested]) {
+        expect(logged).not.toContain(value);
+    }
+    // A key shape under an ordinary name: only its length.
+    const key = `sk-${'b'.repeat(40)}`;
+    await call(callTool, { name: 'x', arguments: JSON.stringify({ note: key }) }, 'c9');
+    expect(errors.mock.calls.flat().map(String).join('\n')).not.toContain(key);
+});
+
+it('never logs the text of a request body embedded as JSON in a string (review round 2)', async () => {
+    const password = 'fixture-password-value';
+    const token = 'fixture-body-token-value';
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const request = z.object({ name: z.string(), arguments: z.record(z.string(), z.unknown()) });
+    const batch = z.object({ name: z.string(), requests: z.array(z.record(z.string(), z.unknown())) });
+    const middleware = toolInputRepair(vi.fn());
+    const call = (schema: z.ZodType, args: unknown, id: string) =>
+        middleware.onBeforeToolCall!({} as never, {
+            toolName: 'call_mcp_tool',
+            toolCallId: id,
+            toolCall: {} as never,
+            tool: { name: 'call_mcp_tool', description: 'x', inputSchema: schema, execute: () => 'ok' } as never,
+            args,
+        });
+    const body = JSON.stringify({ password });
+    const arrayBody = JSON.stringify({ grant: 'refresh', token });
+    await call(request, { name: 'post', arguments: JSON.stringify({ method: 'POST', body, retries: 2 }) }, 'b1');
+    await call(
+        batch,
+        { name: 'send', requests: JSON.stringify([{ body: arrayBody, ok: true }, { body: null }]) },
+        'b2',
+    );
+    const logged = errors.mock.calls.flat().map(String).join('\n');
+    // The shape shows: keys, numbers, booleans, null and each text's length.
+    expect(logged).toContain(
+        `arguments: JSON text read as an object, now {"method":"<text 4>","body":"<text ${body.length}>","retries":2}`,
+    );
+    expect(logged).toContain(
+        `requests: JSON text read as an array, now [{"body":"<text ${arrayBody.length}>","ok":true},{"body":null}]`,
+    );
+    for (const value of [password, token]) {
+        expect(logged).not.toContain(value);
+    }
 });
