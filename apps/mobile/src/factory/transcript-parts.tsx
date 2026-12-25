@@ -57,7 +57,7 @@ function MessageMarkdown({ text, surface }: { readonly text: string; readonly su
     return (
         <MarkdownView
             markdown={transcriptMarkdown(text)}
-            origin=""
+            origin={null}
             onLink={openOutside}
             selectable
             {...(surface === undefined ? {} : { surface })}

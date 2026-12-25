@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
+import { formatInlineChart } from '@socio/shared/inline-chart';
+
+import { replyParts } from '../../src/chat/markdown';
 import { deliveryFailureText } from '../../src/factory/delivery-words';
 import { outsideLink, transcriptMarkdown } from '../../src/factory/transcript-markdown';
 
@@ -7,13 +10,26 @@ import { outsideLink, transcriptMarkdown } from '../../src/factory/transcript-ma
 // and a reply that wasn't delivered said in plain words.
 
 describe("a session's message as Markdown", () => {
-    it('keeps Markdown as it is, and fences as code', () => {
+    it('keeps Markdown as it is, and every fence as code, a valid Socio chart included', () => {
         expect(transcriptMarkdown('**Done.** Opened [#245](https://github.com/x/y/pull/245).')).toBe(
             '**Done.** Opened [#245](https://github.com/x/y/pull/245).',
         );
-        const fenced = transcriptMarkdown('Run:\n```socio-chart\n{"a":1}\n```\nthen');
-        expect(fenced).toContain('socio-chart');
-        expect(fenced).toContain('then');
+        const chart = formatInlineChart({
+            version: 1,
+            kind: 'bar',
+            title: 'Sales',
+            description: 'Monthly totals',
+            xLabel: 'Month',
+            yLabel: 'Total',
+            points: [
+                { label: 'Jan', value: 120 },
+                { label: 'Mar', value: 340 },
+            ],
+        });
+        const source = `Run:\n\n\`\`\`sh\npnpm gate\n\`\`\`\n\nThe chart:\n\n${chart}\n\nthen`;
+        // The Socio chat would draw it: the transcript keeps it as the code it is, every line of it.
+        expect(replyParts(source).some((part) => part.kind === 'chart')).toBe(true);
+        expect(transcriptMarkdown(source)).toBe(source);
     });
 
     it('never hands the renderer an image to fetch: it becomes a link', () => {

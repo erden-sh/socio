@@ -7,6 +7,11 @@ import { describe, expect, it, vi } from 'vitest';
 // workspace's origin and its own link handling, so the Socio chat renders and opens links as before.
 
 const opened: { href: string; how: unknown }[] = [];
+/** Off: no workspace, as in the Factory app; its hooks throw, as they do outside a workspace's providers. */
+const scope = { workspace: true };
+const noWorkspace = () => {
+    throw new Error('no workspace here');
+};
 const ORIGIN = 'https://acme.socio.example';
 
 vi.mock('react-native', () => ({
@@ -26,13 +31,13 @@ vi.mock('react-native-svg', () => ({
     Text: () => null,
 }));
 vi.mock('../../src/live', () => ({
-    useWorkspaceScope: () => ({ workspace: { origin: ORIGIN } }),
-    useCollections: () => ({}),
-    useLiveQuery: () => ({ data: [] }),
+    useWorkspaceScope: () => (scope.workspace ? { workspace: { origin: ORIGIN } } : noWorkspace()),
+    useCollections: () => (scope.workspace ? {} : noWorkspace()),
+    useLiveQuery: () => (scope.workspace ? { data: [] } : noWorkspace()),
     useSyncOnFocus: () => undefined,
 }));
 vi.mock('../../src/screens/open-link', () => ({
-    useOpenLink: () => (href: string, how?: unknown) => opened.push({ href, how }),
+    useOpenLink: () => (scope.workspace ? (href: string, how?: unknown) => opened.push({ href, how }) : noWorkspace()),
 }));
 vi.mock('../../src/theme/scheme', () => ({ useScheme: () => 'light' }));
 vi.mock('../../src/i18n/use-t', () => ({ useSay: () => (line: unknown) => String(line) }));
@@ -99,17 +104,32 @@ describe('MarkdownBlock in the Socio chat (unchanged)', () => {
 });
 
 describe('MarkdownView: no workspace (the Factory app)', () => {
-    it('needs no workspace, takes its origin and link handling from the caller', () => {
+    it('renders where no workspace exists, with the link handling the caller gives', () => {
         opened.length = 0;
-        const onLink = vi.fn();
+        scope.workspace = false;
+        try {
+            // A workspace hook here would throw, as it does outside a workspace's providers.
+            expect(() => noWorkspace()).toThrow('no workspace here');
+            const onLink = vi.fn();
+            const props = enrichedOf(
+                h(MarkdownView, { markdown: '**Done.** [PR](https://github.com/x/y/pull/1)', origin: null, onLink }),
+            );
+            expect(props.markdown).toBe('**Done.** [PR](https://github.com/x/y/pull/1)');
+            props.onLinkPress({ url: 'https://github.com/x/y/pull/1' });
+            expect(onLink).toHaveBeenCalledWith('https://github.com/x/y/pull/1');
+            expect(opened).toEqual([]);
+        } finally {
+            scope.workspace = true;
+        }
+    });
+
+    it('chips nothing with no origin: no issue chip, no status chip (Sol r1 on #480)', () => {
         const props = enrichedOf(
-            h(MarkdownView, { markdown: '**Done.** [PR](https://github.com/x/y/pull/1)', origin: '', onLink }),
+            h(MarkdownView, { markdown: '[CB-3](/issues/CB-3)', origin: null, onLink: () => undefined }),
         );
-        expect(props.markdown).toBe('**Done.** [PR](https://github.com/x/y/pull/1)');
-        expect(Object.keys(props.markdownStyle.linkVariants)).toContain(issuePattern(''));
-        expect(Object.keys(props.markdownStyle.linkVariants)).not.toContain(issuePattern(ORIGIN));
-        props.onLinkPress({ url: 'https://github.com/x/y/pull/1' });
-        expect(onLink).toHaveBeenCalledWith('https://github.com/x/y/pull/1');
-        expect(opened).toEqual([]);
+        expect(props.markdownStyle.linkVariants).toEqual({});
+        // The Socio chat keeps its chips.
+        const chat = enrichedOf(h(MarkdownBlock, { markdown: '[CB-3](/issues/CB-3)' }));
+        expect(Object.keys(chat.markdownStyle.linkVariants).length).toBeGreaterThan(1);
     });
 });

@@ -201,7 +201,7 @@ export function MarkdownBlock({
 
 /**
  * MarkdownBlock without a workspace: the same renderer and style, with the origin whose issue links
- * are chips (`''`: none) and what a tapped link does given by the caller. The Factory app's
+ * are chips (null: none, and no status chips either) and what a tapped link does given by the caller. The Factory app's
  * transcripts use it (it has no Socio workspace); MarkdownBlock is it with the workspace's.
  */
 export function MarkdownView({
@@ -215,8 +215,8 @@ export function MarkdownView({
     selectable = false,
 }: {
     markdown: string;
-    /** The workspace's origin, for its issue links' chips; `''` where there is none. */
-    origin: string;
+    /** The workspace's origin, for its issue links' chips; null where there is none (no chips at all). */
+    origin: string | null;
     /** A tapped link, once a status chip's has been turned into its issue's (tappedLink). */
     onLink: (href: string) => void;
 } & MarkdownLook) {
@@ -298,7 +298,8 @@ function replyStyle(
     tones: Tones,
     dark: boolean,
     fontScale: number,
-    origin: string,
+    /** The workspace's origin; null with no workspace (the Factory app): no issue or status chips. */
+    origin: string | null,
     kind: ProseKind,
 ): MarkdownStyle {
     const monospace = monoFamily(Platform.OS);
@@ -336,35 +337,39 @@ function replyStyle(
         h6: minor,
         strong: { color: colors.foreground },
         link: { color: colors['chat-link'], underline: true },
-        linkVariants: {
-            [issueLinkPattern(origin)]: {
-                color: colors['secondary-foreground'],
-                backgroundColor: colors.secondary,
-                underline: false,
-                pill: { borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2, borderWidth: 0 },
-            },
-            // The web's StatusBadge beside an inline issue link: its status's tone, a hairline of it around.
-            ...Object.fromEntries(
-                ISSUE_STATUSES.map((status) => {
-                    const tone = status === 'wont_fix' ? null : tones[STATUS_TONE[status]];
-                    return [
-                        statusLinkPattern(status),
-                        {
-                            color: tone?.foreground ?? colors['muted-foreground'],
-                            backgroundColor: tone?.tint ?? colors.muted,
-                            underline: false,
-                            pill: {
-                                borderRadius: 6,
-                                paddingHorizontal: 6,
-                                paddingVertical: 1,
-                                borderWidth: 1,
-                                borderColor: tone === null ? colors.border : `${tone.foreground}4d`,
-                            },
-                        },
-                    ];
-                }),
-            ),
-        },
+        // With no workspace there are no issues to chip: every link is a plain link.
+        linkVariants:
+            origin === null
+                ? {}
+                : {
+                      [issueLinkPattern(origin)]: {
+                          color: colors['secondary-foreground'],
+                          backgroundColor: colors.secondary,
+                          underline: false,
+                          pill: { borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2, borderWidth: 0 },
+                      },
+                      // The web's StatusBadge beside an inline issue link: its status's tone, a hairline of it around.
+                      ...Object.fromEntries(
+                          ISSUE_STATUSES.map((status) => {
+                              const tone = status === 'wont_fix' ? null : tones[STATUS_TONE[status]];
+                              return [
+                                  statusLinkPattern(status),
+                                  {
+                                      color: tone?.foreground ?? colors['muted-foreground'],
+                                      backgroundColor: tone?.tint ?? colors.muted,
+                                      underline: false,
+                                      pill: {
+                                          borderRadius: 6,
+                                          paddingHorizontal: 6,
+                                          paddingVertical: 1,
+                                          borderWidth: 1,
+                                          borderColor: tone === null ? colors.border : `${tone.foreground}4d`,
+                                      },
+                                  },
+                              ];
+                          }),
+                      ),
+                  },
         code: {
             fontFamily: monospace,
             color: colors.foreground,

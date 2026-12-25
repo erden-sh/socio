@@ -452,7 +452,7 @@ describe('what the screen does when the person acts, or the broker signals', () 
         const rows = tree.root.findAll((node) => node.props.md === true);
         expect(rows.length).toBeGreaterThan(1);
         for (const row of rows) {
-            expect(row.props.origin).toBe('');
+            expect(row.props.origin).toBe(null);
             expect(row.props.selectable).toBe(true);
         }
         const mine = rows.find((row) => row.props.markdown === 'Is #245 ready?');
