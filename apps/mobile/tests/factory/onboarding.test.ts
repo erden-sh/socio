@@ -59,7 +59,8 @@ describe('the Factory app’s root', () => {
         const gate = read('app.tsx').slice(read('app.tsx').indexOf('function Gate'));
         expect(gate).toContain("gate === 'add-workspace'");
         expect(gate).toContain("gate === 'locked'");
-        expect(gate).toContain('<FactoryGate>');
+        expect(gate).toContain('<PluginConnectionProvider>');
+        expect(gate).not.toContain('<FactoryGate>');
     });
 
     it('takes the probe web view’s navigation and storage settings from probeWebViewSettings', () => {

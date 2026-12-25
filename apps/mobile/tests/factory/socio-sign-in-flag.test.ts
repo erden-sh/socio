@@ -91,6 +91,7 @@ function mockNeighbors(socioSignIn: boolean) {
         FactoryLocked: { name: 'socio-locked' },
     }));
     vi.doMock('../../src/factory/phone-ui', () => ({ FactoryButton: stub('button') }));
+    vi.doMock('../../src/factory/plugin-connection', () => ({ PluginConnectionProvider: stub('plugin-connection') }));
     vi.doMock('../../src/factory/plugin-gate', () => ({
         pluginGuard: () => 'plugin-guard',
         pluginState: { subscribe: () => () => undefined, get: () => PLUGIN_IDLE },
@@ -186,9 +187,10 @@ describe('SOCIO_SIGN_IN on (#470, for socio-78 PR 6)', () => {
         expect(names).not.toContain('access-gate');
     });
 
-    it('shows the Factory’s screens behind Access once a workspace is on the phone', async () => {
+    it('shows the Factory’s screens through the workspace’s plugin, never Access, once a workspace is on the phone', async () => {
         const names = await launched(true);
-        expect(names.indexOf('plugin-cover')).toBeLessThan(names.indexOf('access-gate'));
-        expect(names.indexOf('access-gate')).toBeLessThan(names.indexOf('factory-screens'));
+        expect(names.indexOf('plugin-cover')).toBeLessThan(names.indexOf('plugin-connection'));
+        expect(names.indexOf('plugin-connection')).toBeLessThan(names.indexOf('factory-screens'));
+        expect(names).not.toContain('access-gate');
     });
 });
