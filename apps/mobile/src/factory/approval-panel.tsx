@@ -4,7 +4,9 @@ import { type ApprovalDetail, type BrokerConnection, decideApproval, loadApprova
 import { Banner, Text } from '../ui';
 
 import { DecideButtons } from './decide-buttons';
-import { FactoryCard, WideBox } from './phone-ui';
+import { FactoryCard } from './phone-ui';
+import { RequestDetail } from './request-summary';
+import { taskRequest } from './request-view';
 
 // One pending approval with its whole request and folder, for the chat (the Waiting list has its own
 // card). Approve stays off until the full request has loaded, so nothing is approved half seen; if it
@@ -54,16 +56,11 @@ export function ApprovalPanel({
         <FactoryCard className="gap-2 rounded-2xl p-4" testID={`approval-${id}`}>
             <Text variant="row-title">Approval needed</Text>
             {state.kind === 'ready' ? (
-                <>
-                    <Text variant="meta">Folder</Text>
-                    <WideBox>
-                        <Text mono>{state.detail.cwd}</Text>
-                    </WideBox>
-                    <Text variant="meta">{state.detail.tool}</Text>
-                    <WideBox>
-                        <Text mono>{state.detail.input}</Text>
-                    </WideBox>
-                </>
+                <RequestDetail
+                    view={taskRequest('', state.detail)}
+                    cwd={state.detail.cwd}
+                    testID={`approval-${id}-request`}
+                />
             ) : null}
             {state.kind === 'failed' ? (
                 <Text tone="destructive" variant="meta">

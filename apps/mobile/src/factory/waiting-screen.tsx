@@ -14,7 +14,9 @@ import { Banner, Screen, Text, usePullToRefresh } from '../ui';
 
 import { useConnection } from './connection';
 import { DecideButtons } from './decide-buttons';
-import { FactoryButton, FactoryCard, FactoryField, WideBox } from './phone-ui';
+import { FactoryButton, FactoryCard, FactoryField } from './phone-ui';
+import { RequestDetail, RequestSummary } from './request-summary';
+import { taskRequest } from './request-view';
 import { useWaiting } from './use-waiting';
 import { groupWaiting, metaLine, NOTHING_WAITING, SIGN_IN_NEEDED } from './waiting-view';
 
@@ -115,16 +117,9 @@ function WaitingCard({
                 </Text>
             ) : null}
             {detail.kind === 'ready' ? (
-                <>
-                    <Text variant="meta">Folder</Text>
-                    <WideBox>
-                        <Text mono>{detail.detail.cwd}</Text>
-                    </WideBox>
-                    <Text variant="meta">{detail.detail.tool}</Text>
-                    <WideBox>
-                        <Text mono>{detail.detail.input}</Text>
-                    </WideBox>
-                </>
+                <RequestDetail view={taskRequest(item.text, detail.detail)} cwd={detail.detail.cwd} />
+            ) : item.type === 'approval' ? (
+                <RequestSummary view={taskRequest(item.text, null)} />
             ) : (
                 <Text>{item.text}</Text>
             )}

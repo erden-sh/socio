@@ -144,6 +144,9 @@ export function wholeFields(json: string): Input {
 
 const TOOL_TEXT = /^([A-Za-z][\w.:-]*)\s+(\{[\s\S]*)$/;
 
+/** Whether text is the broker's `<tool> <input as JSON>`, not a sentence of its own. */
+export const isToolText = (raw: string): boolean => TOOL_TEXT.test(raw.trim());
+
 /**
  * A request from the waiting list's text, `<tool> <input as JSON>`. Input cut off at the list's limit
  * still gives the fields it holds whole; text that isn't a tool and JSON reads as itself, the title.
@@ -164,11 +167,48 @@ export function requestFromDetail(tool: string, input: string): RequestView {
     if (object !== null) {
         return requestView(tool, object, input);
     }
-    // Not a JSON object: the input exactly as it came, under the tool's name.
+    // Not a JSON object: a Bash input is its command; any other, the input exactly as it came.
+    if (tool === 'Bash' && input.trim() !== '') {
+        return { title: shortCommand(input), command: input, lines: [], full: input };
+    }
     return {
         title: `${tool} request`,
         command: null,
         lines: input.trim() === '' ? [] : [{ key: 'input', value: input }],
         full: input,
     };
+}
+
+/**
+ * A task's approval (factory-332): its request in words from the detail once loaded, else from the
+ * list's text. When the broker wrote a sentence of its own ("Push 3 commits to …"), that stays the
+ * title; the tool's JSON never is.
+ */
+export function taskRequest(
+    text: string,
+    detail: { readonly tool: string; readonly input: string } | null,
+): RequestView {
+    const sentence = text.trim() !== '' && !isToolText(text);
+    if (detail === null) {
+        return requestFromText(text);
+    }
+    const view = requestFromDetail(detail.tool, detail.input);
+    if (!sentence) {
+        return view;
+    }
+    // The sentence takes the title's place, so what the title said (a path, a URL, a description)
+    // comes back as a line: only the command, shown as itself, isn't repeated (Sol r1 on #467).
+    const object = readObject(detail.input.trim());
+    const lines =
+        object === null
+            ? view.lines
+            : linesOf(object, new Set(detail.tool === 'Bash' && view.command !== null ? ['command'] : []));
+    return { ...view, title: text, lines };
+}
+
+/** A request said in one go, for a screen reader or a hint: its title, command and fields. */
+export function requestWords(view: RequestView): string {
+    return [view.title, view.command, ...view.lines.map((line) => `${line.key}: ${line.value}`)]
+        .filter((part): part is string => part !== null && part !== '')
+        .join('. ');
 }

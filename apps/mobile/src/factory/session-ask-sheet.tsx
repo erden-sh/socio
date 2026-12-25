@@ -39,7 +39,7 @@ import {
     togglePick,
 } from './inbox-view';
 import { FactoryButton, FactoryCard, FactoryField } from './phone-ui';
-import { RequestSummary } from './request-summary';
+import { RequestDetail, RequestSummary } from './request-summary';
 import { requestFromDetail, requestFromText } from './request-view';
 import { SheetBody, SheetHead } from './sheet-parts';
 import { useWaiting } from './use-waiting';
@@ -168,16 +168,11 @@ export function PermissionBody({
         <>
             {detail.kind === 'ready' ? (
                 <FactoryCard className="gap-2 rounded-3xl p-4">
-                    <RequestSummary
+                    <RequestDetail
                         view={requestFromDetail(detail.detail.tool, detail.detail.input)}
+                        cwd={detail.detail.cwd}
                         testID="session-ask-request"
                     />
-                    <Text variant="footnote" tone="muted" selectable>
-                        <Text variant="footnote" weight="semibold" tone="muted">
-                            {'Folder: '}
-                        </Text>
-                        {detail.detail.cwd}
-                    </Text>
                 </FactoryCard>
             ) : (
                 <RequestSummary view={requestFromText(item.text)} testID="session-ask-request" />

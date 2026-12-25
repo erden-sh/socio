@@ -101,8 +101,7 @@ vi.mock('../../src/factory/sheet-parts', () => ({
     SheetHead: ({ title }: { title: string }) => h('head', { title }),
 }));
 vi.mock('../../src/factory/phone-ui', () => ({
-    FactoryCard: ({ children, testID }: { children: ReactNode; testID?: string }) =>
-        h('factory-card', { testID }, children),
+    FactoryCard: ({ children, ...props }: { children: ReactNode }) => h('factory-card', props, children),
     FactoryButton: (props: Record<string, unknown>) => h('button', props),
     FactoryField: (props: Record<string, unknown>) => h('field', props),
     WideBox: ({ children }: { children: ReactNode }) => h('wide', null, children),
@@ -111,8 +110,10 @@ vi.mock('../../src/factory/phone-ui', () => ({
         h('card', { onPress, testID }, children),
 }));
 
-const { SessionAskCard } = await import('../../src/factory/inbox-screen');
+const { SessionAskCard, UnansweredCard } = await import('../../src/factory/inbox-screen');
 const { SessionAskSheet } = await import('../../src/factory/session-ask-sheet');
+const { ApprovalSheet } = await import('../../src/factory/inbox-sheets');
+const { ApprovalPanel } = await import('../../src/factory/approval-panel');
 
 /** Lets the fixture's reads and the decision's request settle. */
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
@@ -315,5 +316,51 @@ describe("a session request's sheet", () => {
         await act(() => view.tree.root.findByProps({ label: 'Open session' }).props.onPress());
         expect(goBack).toHaveBeenCalled();
         expect(navigate).toHaveBeenCalledWith('LiveSession', { id: 's-3' });
+    });
+});
+
+describe("a task's approval (factory-332)", () => {
+    const words = (tree: ReactTestRenderer) =>
+        tree.root
+            .findAllByType('text' as never)
+            .flatMap((node) => [node.props.children].flat())
+            .filter((child): child is string => typeof child === 'string');
+    const noJson = (shown: readonly string[]) =>
+        shown.some((line) => line.includes('"command"') || line.startsWith('{'));
+
+    it('says what it asks in words in the Inbox sheet and the chat, never its JSON', async () => {
+        const views = [
+            await mount(h(ApprovalSheet, { route: { params: { id: 41 } } } as never)),
+            await mount(h(ApprovalPanel, { connection: broker, id: 41, done: vi.fn(() => Promise.resolve()) })),
+        ];
+        for (const view of views) {
+            const shown = words(view.tree);
+            expect(shown).toContain('Push 3 commits to example/plugins#31');
+            expect(shown).toContain('git push origin gates/arm64-images');
+            expect(shown).toContain('/home/bob/code/gates');
+            expect(noJson(shown)).toBe(false);
+        }
+    });
+
+    it("says an ended task's approval whole: its request on the card and in its label (Sol r1 on #467)", async () => {
+        const item = list.items.find((entry) => entry.type === 'approval' && entry.id === 41)!;
+        for (const query of ['alpha', 'beta']) {
+            const ended = { ...item, text: `mcp__docs__search {"query":"${query}"}` } as typeof item;
+            const view = await mount(h(UnansweredCard, { item: ended as never, now: NOW }));
+            expect(words(view.tree)).toContain(query);
+            const card = view.tree.root.findByProps({ testID: 'inbox-unanswered-approval-t-bob-2' });
+            expect(card.props.accessibilityLabel).toContain(`query: ${query}`);
+            expect(card.props.accessibilityLabel).not.toContain('{');
+        }
+    });
+
+    it('still decides it by its id', async () => {
+        const view = await mount(
+            h(ApprovalPanel, { connection: broker, id: 41, done: vi.fn(() => Promise.resolve()) }),
+        );
+        await view.press('approval-41-decide-approve');
+        view.type('approval-41-decide-reason', 'Checked');
+        await view.press('approval-41-decide-confirm');
+        expect(posts().map((call) => call.body)).toEqual([{ id: 41, decision: 'allow', reason: 'Checked' }]);
     });
 });

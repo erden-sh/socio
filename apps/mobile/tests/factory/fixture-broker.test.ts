@@ -149,7 +149,9 @@ describe('the fixture broker', () => {
         }
         const texts = await Promise.all(['s-1', 's-2', 's-3', 's-4'].map((id) => loadSessionText(broker, { id })));
         expect(new Set(texts).size).toBe(4);
-        expect((await loadApprovalDetail(broker, 41)).input).toBe('git push origin gates/arm64-images');
+        expect((await loadApprovalDetail(broker, 41)).input).toContain(
+            '"command": "git push origin gates/arm64-images"',
+        );
         await expect(loadApprovalDetail(broker, 99)).rejects.toBeInstanceOf(BrokerError);
         await expect(loadSessionText(broker, { id: 's-9' })).rejects.toBeInstanceOf(BrokerError);
         await expect(loadChat(broker, 't-none')).rejects.toBeInstanceOf(BrokerError);

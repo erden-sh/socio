@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+    isToolText,
     requestFromDetail,
     requestFromText,
     requestView,
+    requestWords,
     SHORT_COMMAND,
     shortCommand,
+    taskRequest,
     wholeFields,
 } from '../../src/factory/request-view';
 
@@ -170,5 +173,64 @@ describe('requestFromDetail (the approval detail)', () => {
 describe('shortCommand', () => {
     it('keeps a short one-line command as it is', () => {
         expect(shortCommand('  ls -la  ')).toBe('ls -la');
+    });
+});
+
+describe('taskRequest (a task approval, factory-332)', () => {
+    const DETAIL = { tool: 'Bash', input: JSON.stringify(PUSH, null, 2) };
+
+    it('reads the list text before the detail loads, the detail once it has', () => {
+        const text = `Bash ${JSON.stringify(PUSH)}`;
+        expect(taskRequest(text, null)).toEqual(requestFromText(text));
+        expect(taskRequest(text, DETAIL)).toEqual(requestFromDetail('Bash', DETAIL.input));
+        expect(taskRequest('', DETAIL).title).toBe('Push 2 commits to main');
+    });
+
+    it("keeps the broker's own sentence as the title, never the tool's JSON", () => {
+        expect(taskRequest('Push to main', null).title).toBe('Push to main');
+        const view = taskRequest('Push to main', DETAIL);
+        expect(view.title).toBe('Push to main');
+        expect(view.command).toBe('git push origin main');
+    });
+
+    it("keeps what a sentence's title would have said as a line: path, URL, description (Sol r1 on #467)", () => {
+        const edit = taskRequest('Update the project', {
+            tool: 'Edit',
+            input: '{"file_path":"/work/app/config.ts","old_string":"false","new_string":"true"}',
+        });
+        expect(edit.title).toBe('Update the project');
+        expect(edit.lines).toEqual([
+            { key: 'file_path', value: '/work/app/config.ts' },
+            { key: 'old_string', value: 'false' },
+            { key: 'new_string', value: 'true' },
+        ]);
+        const fetch = taskRequest('Read the docs', { tool: 'WebFetch', input: '{"url":"https://example.com/a"}' });
+        expect(fetch.lines).toEqual([{ key: 'url', value: 'https://example.com/a' }]);
+        const bash = taskRequest('Push to main', DETAIL);
+        expect(bash.command).toBe('git push origin main');
+        expect(bash.lines).toEqual([{ key: 'description', value: 'Push 2 commits to main' }]);
+        const plain = taskRequest('Push it', { tool: 'Bash', input: 'git push' });
+        expect(plain).toMatchObject({ title: 'Push it', command: 'git push', lines: [] });
+    });
+
+    it('says a whole request in one go for a screen reader', () => {
+        expect(requestWords(taskRequest('mcp__docs__search {"query":"alpha","limit":5}', null))).toBe(
+            'mcp__docs__search request. query: alpha. limit: 5',
+        );
+        expect(requestWords(requestView('Bash', PUSH))).toBe('Push 2 commits to main. git push origin main');
+    });
+
+    it('takes a Bash input that is not JSON as its command', () => {
+        expect(requestFromDetail('Bash', 'git push origin gates/arm64-images')).toEqual({
+            title: 'git push origin gates/arm64-images',
+            command: 'git push origin gates/arm64-images',
+            lines: [],
+            full: 'git push origin gates/arm64-images',
+        });
+    });
+
+    it('tells the broker text from a sentence', () => {
+        expect(isToolText('Bash {"command":"ls"}')).toBe(true);
+        expect(isToolText('Push 3 commits to example/plugins#31')).toBe(false);
     });
 });

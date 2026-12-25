@@ -76,3 +76,26 @@ function FieldLine({ line, preview }: { readonly line: RequestLine; readonly pre
         </Text>
     );
 }
+
+/** A loaded request with the folder it acts in (board I3, S2): the sheet's, the S2 card's and the chat's. */
+export function RequestDetail({
+    view,
+    cwd,
+    testID,
+}: {
+    readonly view: RequestView;
+    readonly cwd: string;
+    readonly testID?: string;
+}) {
+    return (
+        <>
+            <RequestSummary view={view} {...(testID === undefined ? {} : { testID })} />
+            <Text variant="footnote" tone="muted" selectable>
+                <Text variant="footnote" weight="semibold" tone="muted">
+                    {'Folder: '}
+                </Text>
+                {cwd}
+            </Text>
+        </>
+    );
+}
