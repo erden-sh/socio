@@ -36,7 +36,8 @@ export function fixtureAnswers(now: number) {
                 account: 'Claude team',
                 label: 'Bob · Gates',
                 chat: true,
-                text: 'Push 3 commits to example/plugins#31',
+                // The broker's text for a task's approval: the tool and its input (factory-332).
+                text: 'Bash {"command":"git push origin gates/arm64-images","description":"Push 3 commits to example/plugins#31"}',
                 more: false,
                 at: now - 12 * MIN,
                 // An approval never runs out (broker.ts waiting()): how long it has waited, in seconds, and
@@ -316,7 +317,7 @@ export function fixtureAnswers(now: number) {
             task: 't-bob-2',
             tool: 'Bash',
             cwd: '/home/bob/code/gates',
-            input: 'git push origin gates/arm64-images',
+            input: '{\n  "command": "git push origin gates/arm64-images",\n  "description": "Push 3 commits to example/plugins#31"\n}',
         },
         // An interactive session's request: no task, the session that asked (broker.ts approvalDetail()).
         42: {
@@ -378,7 +379,7 @@ export function fixtureAnswers(now: number) {
             [
                 {
                     id: 41,
-                    text: 'Push 3 commits to example/plugins#31',
+                    text: 'Bash {"command":"git push origin gates/arm64-images","description":"Push 3 commits to example/plugins#31"}',
                     more: false,
                     waited: 12 * 60,
                     notices: 2,

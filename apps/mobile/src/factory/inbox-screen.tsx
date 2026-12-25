@@ -40,6 +40,7 @@ import {
 } from './inbox-view';
 import { FactoryButton, FactoryCard, TapCard } from './phone-ui';
 import { RequestSummary } from './request-summary';
+import { taskRequest } from './request-view';
 import { ENDED_NOT_ANSWERED, ENDED_NOT_DECIDED, taskEnded } from './sessions-view';
 import { useWaiting } from './use-waiting';
 import { useWork } from './use-work';
@@ -191,6 +192,7 @@ function NeedsYouCard({
             ? navigation.navigate('InboxApproval', { id: item.id })
             : navigation.navigate('InboxAnswer', { task: item.task, question: item.question });
     const word = KIND_WORD[item.type];
+    const text = needsYouText(item);
     return (
         <TapCard onPress={open} testID={`inbox-${item.type}-${item.task}`}>
             <View className="flex-row items-center gap-2">
@@ -204,21 +206,32 @@ function NeedsYouCard({
                     {shortAge(item.at, now)}
                 </Text>
             </View>
-            <Text variant="body" numberOfLines={3}>
-                {item.text}
-            </Text>
+            {item.type === 'approval' ? (
+                <RequestSummary
+                    view={taskRequest(item.text, null)}
+                    preview
+                    testID={`inbox-approval-${item.id}-request`}
+                />
+            ) : (
+                <Text variant="body" numberOfLines={3}>
+                    {item.text}
+                </Text>
+            )}
             <View className="flex-row justify-end">
                 <FactoryButton
                     label={item.type === 'approval' ? 'Approve…' : 'Reply'}
                     variant={item.type === 'approval' ? 'tinted' : 'ghost'}
                     // Several cards have a Reply: the hint says which one this is.
-                    accessibilityHint={`${word} from ${item.label}: ${item.text}`}
+                    accessibilityHint={`${word} from ${item.label}: ${text}`}
                     onPress={open}
                 />
             </View>
         </TapCard>
     );
 }
+
+/** A card's words: an approval's request in words (factory-332), a question as it is. */
+const needsYouText = (item: NeedsYou) => (item.type === 'approval' ? taskRequest(item.text, null).title : item.text);
 
 /** Text as a sentence: a period unless it already ends with one, or with ? or !. */
 const sentence = (text: string) => (/[.?!]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`);
@@ -227,10 +240,11 @@ const sentence = (text: string) => (/[.?!]$/.test(text.trim()) ? text.trim() : `
 function UnansweredCard({ item, now }: { readonly item: NeedsYou; readonly now: number }) {
     const word = KIND_WORD[item.type];
     const line = item.type === 'approval' ? ENDED_NOT_DECIDED : ENDED_NOT_ANSWERED;
+    const text = needsYouText(item);
     return (
         <FactoryCard
             accessible
-            accessibilityLabel={`${word} from ${item.label}, ${ago(item.at, now)}. ${sentence(item.text)} ${line}.`}
+            accessibilityLabel={`${word} from ${item.label}, ${ago(item.at, now)}. ${sentence(text)} ${line}.`}
             className="gap-1 rounded-3xl p-4"
             testID={`inbox-unanswered-${item.type}-${item.task}`}
         >
@@ -246,7 +260,7 @@ function UnansweredCard({ item, now }: { readonly item: NeedsYou; readonly now: 
                 </Text>
             </View>
             <Text variant="body" tone="muted" numberOfLines={3}>
-                {item.text}
+                {text}
             </Text>
             <Text variant="footnote" tone="muted">
                 {line}

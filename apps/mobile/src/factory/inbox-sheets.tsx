@@ -17,7 +17,9 @@ import { useConnection } from './connection';
 import { DecideButtons } from './decide-buttons';
 import type { InboxStack } from './inbox-screen';
 import { ANSWERED, type Closable, findApproval, findQuestion, sheetSubtitle, submitThenClose } from './inbox-view';
-import { FactoryButton, FactoryCard, FactoryField, WideBox } from './phone-ui';
+import { FactoryButton, FactoryCard, FactoryField } from './phone-ui';
+import { RequestDetail, RequestSummary } from './request-summary';
+import { taskRequest } from './request-view';
 import { SheetBody, SheetHead } from './sheet-parts';
 import { useWaiting } from './use-waiting';
 import { SIGN_IN_NEEDED } from './waiting-view';
@@ -198,19 +200,17 @@ function ConnectedApproval({
                 title={detail.kind === 'ready' ? `Approve ${detail.detail.tool}?` : 'Approve?'}
                 subtitle={[item.label, sheetSubtitle(item, now)].join(' · ')}
             />
-            <Text variant="body">{item.text}</Text>
             {detail.kind === 'ready' ? (
                 <FactoryCard className="gap-2 rounded-3xl p-4">
-                    <Text variant="meta">Folder</Text>
-                    <WideBox>
-                        <Text mono>{detail.detail.cwd}</Text>
-                    </WideBox>
-                    <Text variant="meta">{detail.detail.tool}</Text>
-                    <WideBox>
-                        <Text mono>{detail.detail.input}</Text>
-                    </WideBox>
+                    <RequestDetail
+                        view={taskRequest(item.text, detail.detail)}
+                        cwd={detail.detail.cwd}
+                        testID="inbox-approval-request"
+                    />
                 </FactoryCard>
-            ) : null}
+            ) : (
+                <RequestSummary view={taskRequest(item.text, null)} testID="inbox-approval-request" />
+            )}
             {detail.kind === 'failed' ? (
                 <Banner tone="error">{`The full request could not be loaded, so it can only be denied. ${detail.message}`}</Banner>
             ) : null}

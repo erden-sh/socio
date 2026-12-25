@@ -113,6 +113,8 @@ vi.mock('../../src/factory/phone-ui', () => ({
 
 const { SessionAskCard } = await import('../../src/factory/inbox-screen');
 const { SessionAskSheet } = await import('../../src/factory/session-ask-sheet');
+const { ApprovalSheet } = await import('../../src/factory/inbox-sheets');
+const { ApprovalPanel } = await import('../../src/factory/approval-panel');
 
 /** Lets the fixture's reads and the decision's request settle. */
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
@@ -315,5 +317,39 @@ describe("a session request's sheet", () => {
         await act(() => view.tree.root.findByProps({ label: 'Open session' }).props.onPress());
         expect(goBack).toHaveBeenCalled();
         expect(navigate).toHaveBeenCalledWith('LiveSession', { id: 's-3' });
+    });
+});
+
+describe("a task's approval (factory-332)", () => {
+    const words = (tree: ReactTestRenderer) =>
+        tree.root
+            .findAllByType('text' as never)
+            .flatMap((node) => [node.props.children].flat())
+            .filter((child): child is string => typeof child === 'string');
+    const noJson = (shown: readonly string[]) =>
+        shown.some((line) => line.includes('"command"') || line.startsWith('{'));
+
+    it('says what it asks in words in the Inbox sheet and the chat, never its JSON', async () => {
+        const views = [
+            await mount(h(ApprovalSheet, { route: { params: { id: 41 } } } as never)),
+            await mount(h(ApprovalPanel, { connection: broker, id: 41, done: vi.fn(() => Promise.resolve()) })),
+        ];
+        for (const view of views) {
+            const shown = words(view.tree);
+            expect(shown).toContain('Push 3 commits to example/plugins#31');
+            expect(shown).toContain('git push origin gates/arm64-images');
+            expect(shown).toContain('/home/bob/code/gates');
+            expect(noJson(shown)).toBe(false);
+        }
+    });
+
+    it('still decides it by its id', async () => {
+        const view = await mount(
+            h(ApprovalPanel, { connection: broker, id: 41, done: vi.fn(() => Promise.resolve()) }),
+        );
+        await view.press('approval-41-decide-approve');
+        view.type('approval-41-decide-reason', 'Checked');
+        await view.press('approval-41-decide-confirm');
+        expect(posts().map((call) => call.body)).toEqual([{ id: 41, decision: 'allow', reason: 'Checked' }]);
     });
 });

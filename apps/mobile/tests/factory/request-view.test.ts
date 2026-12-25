@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+    isToolText,
     requestFromDetail,
     requestFromText,
     requestView,
     SHORT_COMMAND,
     shortCommand,
+    taskRequest,
     wholeFields,
 } from '../../src/factory/request-view';
 
@@ -170,5 +172,37 @@ describe('requestFromDetail (the approval detail)', () => {
 describe('shortCommand', () => {
     it('keeps a short one-line command as it is', () => {
         expect(shortCommand('  ls -la  ')).toBe('ls -la');
+    });
+});
+
+describe('taskRequest (a task approval, factory-332)', () => {
+    const DETAIL = { tool: 'Bash', input: JSON.stringify(PUSH, null, 2) };
+
+    it('reads the list text before the detail loads, the detail once it has', () => {
+        const text = `Bash ${JSON.stringify(PUSH)}`;
+        expect(taskRequest(text, null)).toEqual(requestFromText(text));
+        expect(taskRequest(text, DETAIL)).toEqual(requestFromDetail('Bash', DETAIL.input));
+        expect(taskRequest('', DETAIL).title).toBe('Push 2 commits to main');
+    });
+
+    it("keeps the broker's own sentence as the title, never the tool's JSON", () => {
+        expect(taskRequest('Push to main', null).title).toBe('Push to main');
+        const view = taskRequest('Push to main', DETAIL);
+        expect(view.title).toBe('Push to main');
+        expect(view.command).toBe('git push origin main');
+    });
+
+    it('takes a Bash input that is not JSON as its command', () => {
+        expect(requestFromDetail('Bash', 'git push origin gates/arm64-images')).toEqual({
+            title: 'git push origin gates/arm64-images',
+            command: 'git push origin gates/arm64-images',
+            lines: [],
+            full: 'git push origin gates/arm64-images',
+        });
+    });
+
+    it('tells the broker text from a sentence', () => {
+        expect(isToolText('Bash {"command":"ls"}')).toBe(true);
+        expect(isToolText('Push 3 commits to example/plugins#31')).toBe(false);
     });
 });
