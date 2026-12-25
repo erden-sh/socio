@@ -31,7 +31,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ### New
 
-- **Notices from plugins:** a service plugin whose manifest asks for the new `notify` permission (the admin sees it on install and on the update that adds it) can send one person who may use it a notification about its own work, through Socio's own notifications: a toast while they use Socio, else their push devices. Only people the plugin was given an id for are found, the text is one-line labels without email addresses, the page it opens is the plugin's own, a notice with the same tag replaces the one before (and clears it once settled), and each plugin is limited to 60 a minute, 10 to one person (`POST /api/plugins/<id>/notify`, docs/PLUGINS.md "Notices"). (socio-78)
+- **Notices from plugins:** a service plugin whose manifest asks for the new `notify` permission (the admin sees it on install and on the update that adds it) can send one person who may use it a notification about its own work, through Socio's own notifications: a toast while they use Socio, else their push devices. Only people the plugin was given an id for are found, the text is one-line labels without email addresses, the page it opens is the plugin's own, a notice with the same tag replaces the one before in browsers (and in a plugin's own app), and each plugin is limited to 60 a minute, 10 to one person (`POST /api/plugins/<id>/notify`, docs/PLUGINS.md "Notices"). (socio-78)
 
 ## v0.77.0 (2026-12-24)
 
