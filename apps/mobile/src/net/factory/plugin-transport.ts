@@ -32,6 +32,8 @@ import type { BrokerConnection } from './waiting';
 //   from the freshest view read that lists the session; with only one machine, that one. The plugin answers 202
 //   `{ pending }` when the broker takes longer than its wait, and `GET /api/app/call?id=` asks again; a call it let
 //   go (404 `no_call`) is a timeout.
+// - **Machines** (`/api/live`) read the plugin's own `GET /api/live`: its board of every linked machine's latest
+//   reading, which machines.ts reads as it reads a broker's Live snapshot.
 // - **Changes** are the plugin's held poll, `GET /api/app/changes?since=&epoch=&wait=`: an answer newer than the
 //   views read, or of a new epoch (the plugin restarted), is heard as `reconnected`, which reads every view.
 // - **Actions** (socio-78 6b-1: answer, approve, send, ack, start, cancel, session-send, session-ack) go the same way,
@@ -770,7 +772,11 @@ export function createPluginConnection({
         if (item !== undefined) {
             return readItem(item.op, searchParams, item.key, signal);
         }
-        // Live's machines aren't served to the phone by the plugin yet: as a broker with Live off answers.
+        if (pathname === '/api/live') {
+            // Capacity's live status: the plugin's own board, every linked machine's latest reading, as the plugin
+            // answers it (machines.ts `readMachines` reads either that or a broker's Live snapshot).
+            return session.fetch('/api/live', { headers: { accept: 'application/json' }, signal });
+        }
         return json(404, { error: 'not found' });
     };
 
