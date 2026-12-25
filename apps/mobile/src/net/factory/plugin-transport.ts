@@ -84,6 +84,8 @@ export const CHANGES_MIN_HOLD_MS = 1_000;
 export const CHANGES_RETRY_MS = [5_000, 60_000] as const;
 /** How many reads of what a push leaves out go at once. */
 export const DETAIL_READS_AT_ONCE = 4;
+/** How long a view waits for what its push left out: past it, the view shows without it and reads again once it's in. */
+export const DETAIL_WAIT_MS = 4_000;
 
 /** A machine as the views list it: when it last pushed (the plugin's clock), and whether that is stale. */
 export interface PluginMachine {
@@ -103,6 +105,8 @@ export interface PluginTransportOptions {
     readonly signal: AbortSignal;
     /** Waits between change polls (tests pass less). */
     readonly sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
+    /** How long a view waits for its details (tests pass less). */
+    readonly detailWaitMs?: number;
 }
 
 type Json = Record<string, unknown>;
@@ -118,6 +122,7 @@ export function createPluginConnection({
     session,
     signal: scope,
     sleep = wait,
+    detailWaitMs = DETAIL_WAIT_MS,
 }: PluginTransportOptions): PluginConnection {
     /**
      * The owner map: the machines that hold each task and session, for one plugin run (epoch). Each view keeps its
@@ -392,15 +397,36 @@ export function createPluginConnection({
         return isRecord(body) ? body : null;
     };
 
+    /** Every detail read on the connection, at most DETAIL_READS_AT_ONCE exchanges at once, whichever view asked. */
+    let reading = 0;
+    const queued: (() => void)[] = [];
+    const limited = async <T>(run: () => Promise<T>): Promise<T> => {
+        if (reading >= DETAIL_READS_AT_ONCE) {
+            await new Promise<void>((resolve) => queued.push(resolve));
+        }
+        reading += 1;
+        try {
+            return await run();
+        } finally {
+            reading -= 1;
+            queued.shift()?.();
+        }
+    };
+
     /** An approval's whole request from its machine, read once while it waits; null when it can't be read. */
     const requestOf = (machine: string, id: number, signal?: AbortSignal) => {
         const key = `${machine}\n${id}`;
         let read = requests.get(key);
         if (read === undefined) {
             // Shared by every view that shows it: read on the scope's signal, each caller waiting on its own.
-            read = callOn(machine, 'approval', new URLSearchParams({ id: String(id) }), scope)
-                .then((answer) => objectOf(answer, scope))
-                .then(readRequest);
+            read = limited(async () =>
+                readRequest(
+                    await objectOf(
+                        await callOn(machine, 'approval', new URLSearchParams({ id: String(id) }), scope),
+                        scope,
+                    ),
+                ),
+            );
             requests.set(key, read);
             // A failed read is asked again on the next view.
             read.then(
@@ -416,9 +442,13 @@ export function createPluginConnection({
         const key = `${machine}\n${id}`;
         let entry = replies.get(key);
         if (entry?.state !== state) {
-            const read = callOn(machine, 'session', new URLSearchParams({ id }), scope)
-                .then((answer) => objectOf(answer, scope))
-                .then((body) => (typeof body?.text === 'string' ? clip(body.text, 300) : null));
+            const read = limited(async () => {
+                const body = await objectOf(
+                    await callOn(machine, 'session', new URLSearchParams({ id }), scope),
+                    scope,
+                );
+                return typeof body?.text === 'string' ? clip(body.text, 300) : null;
+            });
             const made = { state, read, settled: false };
             entry = made;
             replies.set(key, made);
@@ -438,14 +468,43 @@ export function createPluginConnection({
     };
 
     /**
-     * Keeps the replies of the sessions some view lists, `view`'s now being `listed` (said before it reads them),
-     * and every read still out.
+     * Keeps the replies of the sessions some view lists, `view`'s now being `listed` (said before it reads them).
+     * A reply whose session no view lists goes, a read still out included: whoever waits on it still gets it, and a
+     * view that lists the session again reads anew.
      */
     const keepReplies = (view: View, listed: Set<string>) => {
         replyUsers.set(view, listed);
-        for (const [key, entry] of replies) {
-            if (entry.settled && ![...replyUsers.values()].some((users) => users.has(key))) {
+        for (const key of replies.keys()) {
+            if (![...replyUsers.values()].some((users) => users.has(key))) {
                 replies.delete(key);
+            }
+        }
+    };
+
+    /**
+     * A view's details within its deadline: `fill` waits on each through `inTime`, which gives null for one still out
+     * past it. Those are kept reading, and once they are in, every view is read again, so one slow machine never holds
+     * the others' items back.
+     */
+    const withDeadline = async <T>(fill: (inTime: <V>(read: Promise<V | null>) => Promise<V | null>) => Promise<T>) => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const due = new Promise<'late'>((resolve) => {
+            timer = setTimeout(() => resolve('late'), detailWaitMs);
+        });
+        const late: Promise<unknown>[] = [];
+        try {
+            return await fill(async <V>(read: Promise<V | null>) => {
+                const first = await Promise.race([read, due]);
+                if (first === 'late') {
+                    late.push(read);
+                    return null;
+                }
+                return first;
+            });
+        } finally {
+            clearTimeout(timer);
+            if (late.length > 0) {
+                void Promise.allSettled(late).then(() => scope.aborted || readAllAgain());
             }
         }
     };
@@ -454,29 +513,36 @@ export function createPluginConnection({
     const fillWaiting = async (body: Json, signal?: AbortSignal) => {
         const items = Array.isArray(body.items) ? body.items : [];
         keepReplies('waiting', listedSessions(items, 'session'));
-        const filled = await eachAtMost(DETAIL_READS_AT_ONCE, items, async (item: unknown) => {
-            if (!isRecord(item) || typeof item.machine !== 'string') {
-                return item;
-            }
-            if (item.type === 'approval' && typeof item.id === 'number') {
-                const request = item.more === true ? await requestOf(item.machine, item.id, signal) : null;
-                const id = approvalId(item.machine, item.id);
-                if (request === null) {
-                    // Its tool is its text: a question or a form that can't be read stays out of the list, counted.
-                    const asks = item.text === 'AskUserQuestion' || item.text === 'Elicitation';
-                    return asks ? { type: 'approval', interactive: item.interactive, id } : { ...item, id };
-                }
-                const { text, more } = requestText(request);
-                return item.interactive === true
-                    ? { ...item, id, text, more, questions: askedQuestions(request), form: askedForm(request) }
-                    : { ...item, id, text, more };
-            }
-            if (item.type === 'session' && typeof item.session === 'string' && item.more === true) {
-                const reply = await replyOf(item.machine, item.session, `${item.state}\n${item.rev}`, signal);
-                return reply === null ? item : { ...item, ...reply };
-            }
-            return item;
-        });
+        const filled = await withDeadline((inTime) =>
+            Promise.all(
+                items.map(async (item: unknown) => {
+                    if (!isRecord(item) || typeof item.machine !== 'string') {
+                        return item;
+                    }
+                    if (item.type === 'approval' && typeof item.id === 'number') {
+                        const request =
+                            item.more === true ? await inTime(requestOf(item.machine, item.id, signal)) : null;
+                        const id = approvalId(item.machine, item.id);
+                        if (request === null) {
+                            // Its tool is its text: a question or a form that can't be read stays out of the list, counted.
+                            const asks = item.text === 'AskUserQuestion' || item.text === 'Elicitation';
+                            return asks ? { type: 'approval', interactive: item.interactive, id } : { ...item, id };
+                        }
+                        const { text, more } = requestText(request);
+                        return item.interactive === true
+                            ? { ...item, id, text, more, questions: askedQuestions(request), form: askedForm(request) }
+                            : { ...item, id, text, more };
+                    }
+                    if (item.type === 'session' && typeof item.session === 'string' && item.more === true) {
+                        const reply = await inTime(
+                            replyOf(item.machine, item.session, `${item.state}\n${item.rev}`, signal),
+                        );
+                        return reply === null ? item : { ...item, ...reply };
+                    }
+                    return item;
+                }),
+            ),
+        );
         sweep(requests, filled, (item) => (item.type === 'approval' ? approvalOf.get(Number(item.id)) : undefined));
         return { ...body, items: filled };
     };
@@ -485,17 +551,21 @@ export function createPluginConnection({
     const fillSessions = async (body: Json, signal?: AbortSignal) => {
         const sessions = Array.isArray(body.sessions) ? body.sessions : [];
         keepReplies('sessions', listedSessions(sessions, 'id'));
-        const filled = await eachAtMost(DETAIL_READS_AT_ONCE, sessions, async (item: unknown) => {
-            if (!isRecord(item) || typeof item.machine !== 'string' || typeof item.id !== 'string') {
-                return item;
-            }
-            if (item.more !== true) {
-                return item;
-            }
-            // The state's time, as the waiting list's `rev` names it.
-            const reply = await replyOf(item.machine, item.id, `${item.state}\n${item.since}`, signal);
-            return reply === null ? item : { ...item, ...reply };
-        });
+        const filled = await withDeadline((inTime) =>
+            Promise.all(
+                sessions.map(async (item: unknown) => {
+                    if (!isRecord(item) || typeof item.machine !== 'string' || typeof item.id !== 'string') {
+                        return item;
+                    }
+                    if (item.more !== true) {
+                        return item;
+                    }
+                    // The state's time, as the waiting list's `rev` names it.
+                    const reply = await inTime(replyOf(item.machine, item.id, `${item.state}\n${item.since}`, signal));
+                    return reply === null ? item : { ...item, ...reply };
+                }),
+            ),
+        );
         return { ...body, sessions: filled };
     };
 
@@ -784,20 +854,6 @@ function sweep(
             requests.delete(key);
         }
     }
-}
-
-/** `run` over `items`, at most `limit` at a time, in order. */
-async function eachAtMost<T, R>(limit: number, items: readonly T[], run: (item: T) => Promise<R>): Promise<R[]> {
-    const out: R[] = Array.from({ length: items.length });
-    let next = 0;
-    const worker = async () => {
-        while (next < items.length) {
-            const at = next++;
-            out[at] = await run(items[at]!);
-        }
-    };
-    await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-    return out;
 }
 
 const rethrowAbortElse =

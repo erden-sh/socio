@@ -194,7 +194,11 @@ interface FakeOptions {
 }
 
 /** A workspace and its Factory plugin: the launch, the handoff, the views and the calls, every request kept. */
-function fakePlugin(start: Readonly<Record<string, Answers>> = { beastie: machine() }, timeoutMs?: number) {
+function fakePlugin(
+    start: Readonly<Record<string, Answers>> = { beastie: machine() },
+    timeoutMs?: number,
+    detailWaitMs?: number,
+) {
     const requests: { url: URL; cookie: string | undefined }[] = [];
     let code = 0;
     let session = 0;
@@ -331,6 +335,7 @@ function fakePlugin(start: Readonly<Record<string, Answers>> = { beastie: machin
         session: plugin,
         signal: scope.signal,
         sleep: () => new Promise((resolve) => setTimeout(resolve, 1)),
+        ...(detailWaitMs === undefined ? {} : { detailWaitMs }),
     });
     const calls = (op: string) => requests.filter((r) => r.url.pathname === `/api/app/${op}`).map((r) => r.url);
     return { plugin, requests, state, live, scope, connection, calls, posts };
@@ -405,6 +410,83 @@ describe('every view through the plugin, as the broker’s', () => {
         state.machines = { beastie: machine() };
         await loadSessions(connection);
         expect(calls('session').length).toBe(read * 2);
+    });
+
+    it('reads a reply again, once for both views, when its session’s state moves on while listed', async () => {
+        const { connection, state, calls } = fakePlugin();
+        await loadWaiting(connection);
+        await loadSessions(connection);
+        const read = calls('session').filter((url) => url.searchParams.get('id') === 's-3').length;
+        const moved = machine();
+        const later = NOW + 60_000;
+        (moved.sessions.sessions.find((each) => each.id === 's-3') as Obj).since = later;
+        ((moved.waiting as Obj).items as Obj[]).find((item) => item.session === 's-3' && item.type === 'session')!.rev =
+            later;
+        moved.sessionTexts['s-3'] = 'Tagged and deleted the 2019 images.';
+        state.machines = { beastie: moved };
+        const waiting = await loadWaiting(connection);
+        const sessions = await loadSessions(connection);
+        expect(waiting.sessions.find((each) => each.session === 's-3')!.text).toBe(
+            'Tagged and deleted the 2019 images.',
+        );
+        expect(sessions.sessions.find((each) => each.id === 's-3')!.text).toBe('Tagged and deleted the 2019 images.');
+        expect(calls('session').filter((url) => url.searchParams.get('id') === 's-3').length).toBe(read + 1);
+    });
+
+    it('reads anew a session that left every view and came back while its old read was still out', async () => {
+        const { connection, state, calls } = fakePlugin(undefined, undefined, 1_000);
+        const gate = barrier();
+        state.holdOps.session = gate.wait;
+        const leaving = new AbortController();
+        const first = loadSessions(connection, leaving.signal);
+        await vi.waitFor(() => expect(calls('session').length).toBeGreaterThan(0));
+        leaving.abort();
+        await expect(first).rejects.toBeInstanceOf(AbortedError);
+        const before = calls('session').length;
+        // Gone from every view, then back in the same state before the old read settles.
+        delete state.holdOps.session;
+        state.machines = { beastie: bare() };
+        await loadSessions(connection);
+        await loadWaiting(connection);
+        state.machines = { beastie: machine() };
+        // Its new read waits for a free slot (the old reads hold them), then goes: never the old read shared.
+        const back = loadSessions(connection);
+        gate.open();
+        await back;
+        expect(calls('session').length).toBe(before * 2);
+    });
+
+    it('shows a view without the details a slow machine holds back, and reads again once they are in', async () => {
+        const { connection, state, calls } = fakePlugin(undefined, undefined, 20);
+        const heard = vi.fn();
+        const stop = connection.changes!(heard);
+        await vi.waitFor(() => expect(calls('changes').length).toBeGreaterThan(0));
+        const gate = barrier();
+        state.holdOps.session = gate.wait;
+        const list = await loadSessions(connection);
+        expect(list.sessions.map((each) => each.text)).toEqual(list.sessions.map(() => ''));
+        const read = calls('session').length;
+        expect(heard).not.toHaveBeenCalled();
+        gate.open();
+        await vi.waitFor(() => expect(heard).toHaveBeenCalledWith({ type: 'reconnected', task: null }));
+        stop();
+        const again = await loadSessions(connection);
+        expect(again.sessions[0]!.text).toBe(clip(fixtureAnswers(NOW).sessionTexts['s-1']!, 300).text);
+        expect(calls('session').length).toBe(read);
+    });
+
+    it('reads at most four details at once on the connection, whichever views ask', async () => {
+        const { connection, state, calls } = fakePlugin({ a: machine(), b: machine() });
+        const gate = barrier();
+        state.holdOps.session = gate.wait;
+        state.holdOps.approval = gate.wait;
+        const both = Promise.all([loadWaiting(connection), loadSessions(connection)]);
+        await vi.waitFor(() => expect(calls('session').length + calls('approval').length).toBe(4));
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(calls('session').length + calls('approval').length).toBe(4);
+        gate.open();
+        await both;
+        expect(calls('session').length + calls('approval').length).toBeGreaterThan(4);
     });
 
     it('shares a reply between Waiting and Sessions, each stopping only its own wait', async () => {
