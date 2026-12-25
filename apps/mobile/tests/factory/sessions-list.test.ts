@@ -28,9 +28,11 @@ vi.mock('../../src/factory/failure-banners', () => ({ FailureBanners: () => null
 vi.mock('@react-navigation/native', () => ({ useNavigation: () => ({ navigate: vi.fn() }) }));
 vi.mock('../../src/navigation/native-bar', () => ({ useNativeBar: () => {} }));
 vi.mock('react-native', () => ({ View: (props: Record<string, unknown>) => h('view', props) }));
+vi.mock('../../src/theme/native-colors', () => ({ useToneColor: (tone: string) => `tone:${tone}` }));
 vi.mock('../../src/ui', () => ({
     Banner: ({ children }: { children: ReactNode }) => h('banner', null, children),
-    Text: ({ children }: { children: ReactNode }) => h('text', null, children),
+    Text: ({ children, tone, style }: { children: ReactNode; tone?: string; style?: unknown }) =>
+        h('text', { tone, style }, children),
     Screen: ({ children }: { children: ReactNode }) => h('screen', null, children),
     RowSeparator: (props: Record<string, unknown>) => h('separator', props),
     usePullToRefresh: () => undefined,
@@ -76,5 +78,33 @@ describe('the Sessions list (factory-328)', () => {
         }
         // The task the phone may not open has its Stop row in the same list.
         expect(rows.some((row) => row.kind === 'stop')).toBe(true);
+    });
+
+    it("draws each row's state in its color after a dot of it (board S1)", () => {
+        let tree!: ReactTestRenderer;
+        act(() => {
+            tree = create(h(SessionsScreen));
+        });
+        const stateOf = (key: string) => {
+            const node = tree.root.find((candidate) => candidate.props.testID === `sessions-${key}-state`);
+            const dot = node.find((candidate) => candidate.props.testID === `sessions-${key}-dot`);
+            const text = node.find((candidate) => (candidate.type as unknown) === 'text');
+            return { words: text.props.children, tone: text.props.tone, style: text.props.style, dot };
+        };
+        // Waiting on you: amber, the words and the dot.
+        const waiting = stateOf('session:s-1');
+        expect(waiting.words).toBe('Waiting on you');
+        expect(waiting.style).toEqual({ color: 'tone:amber' });
+        expect(waiting.dot.props.style).toEqual({ backgroundColor: 'tone:amber' });
+        // Working: teal (the primary color).
+        const working = stateOf('session:s-2');
+        expect(working).toMatchObject({ words: 'Working', tone: 'primary', style: undefined });
+        expect(working.dot.props.className).toContain('bg-primary');
+        // At rest: gray.
+        const idle = stateOf('session:s-4');
+        expect(idle).toMatchObject({ words: 'Idle', tone: 'muted' });
+        expect(idle.dot.props.className).toContain('bg-muted-foreground');
+        // The dot is decoration: a screen reader reads the words.
+        expect(idle.dot.props.accessibilityElementsHidden).toBe(true);
     });
 });
