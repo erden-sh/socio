@@ -9,8 +9,8 @@ export const PLUGIN_NOTIFY_PERMISSION = 'notify';
 
 /**
  * A notice's tag, its own within the plugin: the push's tag, so a browser
- * shows the newer notice of one tag in place of the older (a phone app,
- * where the app does so).
+ * shows the newer notice of one tag in place of the older (the Socio phone
+ * app shows each).
  */
 export const PLUGIN_NOTICE_TAG = /^[A-Za-z0-9][A-Za-z0-9:._-]{0,79}$/;
 /** A notice's title and message, at most this many characters. */
