@@ -14,13 +14,20 @@ import {
     type WaitingResult,
     type WaitingSession,
 } from '../net/factory/waiting';
-import { Banner, Screen, Text, usePullToRefresh } from '../ui';
+import { AppSymbol, Banner, Screen, Text, usePullToRefresh } from '../ui';
 
 import { useConnection } from './connection';
 import { FailureBanners } from './failure-banners';
 import { KindHead, ResultTile } from './inbox-kind';
 import {
+    DISMISS_ALL,
+    DISMISS_ALL_HINT,
+    dismissAllProblem,
+    FINISHED_EARLIER_HIDE,
+    FINISHED_EARLIER_SHOW,
+    finishedEarlierLine,
     finishedLine,
+    finishedSplit,
     INBOX_EMPTY,
     INBOX_EMPTY_NEXT,
     inboxBadge,
@@ -42,7 +49,7 @@ import {
     unreadableLine,
     endedCheckNote,
 } from './inbox-view';
-import { FactoryButton, FactoryCard, TapCard } from './phone-ui';
+import { FactoryButton, FactoryCard, TapCard, TapRow } from './phone-ui';
 import { RequestSummary } from './request-summary';
 import { requestWords, taskRequest } from './request-view';
 import { ENDED_NOT_ANSWERED, ENDED_NOT_DECIDED, taskEnded } from './sessions-view';
@@ -172,20 +179,7 @@ function ConnectedInbox({ connection }: { readonly connection: BrokerConnection 
                 </View>
             ) : null}
             {sections !== null && sections.finished.length > 0 ? (
-                <View className="gap-3">
-                    <Text variant="title3" weight="bold">
-                        Finished
-                    </Text>
-                    {sections.finished.map((item) => (
-                        <FinishedRow
-                            key={`${item.task}:${item.rev}`}
-                            item={item}
-                            now={now}
-                            connection={connection}
-                            done={refresh}
-                        />
-                    ))}
-                </View>
+                <FinishedSection finished={sections.finished} now={now} connection={connection} done={refresh} />
             ) : null}
         </Screen>
     );
@@ -370,6 +364,91 @@ export function UnansweredCard({ item, now }: { readonly item: NeedsYou; readonl
                 {line}
             </Text>
         </FactoryCard>
+    );
+}
+
+/**
+ * Finished (I1): the last day's items, then the older ones folded into one line ("12 finished earlier")
+ * that opens them on a tap, with Dismiss all, which dismisses each older one the way its own Dismiss does.
+ */
+export function FinishedSection({
+    finished,
+    now,
+    connection,
+    done,
+}: {
+    readonly finished: readonly WaitingResult[];
+    readonly now: number;
+    readonly connection: BrokerConnection;
+    readonly done: () => Promise<void>;
+}) {
+    const { recent, earlier } = finishedSplit(finished, now);
+    const [open, setOpen] = useState(false);
+    const [busy, setBusy] = useState(false);
+    const [problem, setProblem] = useState<string | null>(null);
+    const dismissAll = async () => {
+        setBusy(true);
+        setProblem(null);
+        const reasons: string[] = [];
+        // One at a time, each with its own rev, as each card's Dismiss sends it: a result that changed since stays.
+        for (const item of earlier) {
+            await acknowledgeResult(connection, item).catch((error: unknown) => {
+                reasons.push(error instanceof Error ? error.message : 'That did not go through.');
+            });
+        }
+        if (reasons.length > 0) {
+            setProblem(dismissAllProblem(reasons.length, earlier.length, reasons[0] ?? ''));
+        }
+        setBusy(false);
+        await done();
+    };
+    const row = (item: WaitingResult) => (
+        <FinishedRow key={`${item.task}:${item.rev}`} item={item} now={now} connection={connection} done={done} />
+    );
+    return (
+        <View className="gap-3" testID="inbox-finished">
+            <Text variant="title3" weight="bold">
+                Finished
+            </Text>
+            {recent.map(row)}
+            {earlier.length === 0 ? null : (
+                <View className="gap-3">
+                    <FactoryCard className="gap-1 rounded-3xl p-4" testID="inbox-finished-earlier">
+                        <View className="flex-row items-center gap-3">
+                            <View className="flex-1">
+                                <TapRow
+                                    bare
+                                    inset={0}
+                                    label={finishedEarlierLine(earlier.length)}
+                                    hint={open ? FINISHED_EARLIER_HIDE : FINISHED_EARLIER_SHOW}
+                                    onPress={() => setOpen(!open)}
+                                    testID="inbox-finished-earlier-toggle"
+                                >
+                                    <View className="flex-row items-center gap-2">
+                                        <AppSymbol
+                                            name={open ? 'chevron-down' : 'chevron-right'}
+                                            size={16}
+                                            color="muted-foreground"
+                                        />
+                                        <Text variant="row-title">{finishedEarlierLine(earlier.length)}</Text>
+                                    </View>
+                                </TapRow>
+                            </View>
+                            <FactoryButton
+                                label={DISMISS_ALL}
+                                variant="ghost"
+                                busy={busy}
+                                accessibilityHint={DISMISS_ALL_HINT}
+                                onPress={() => void dismissAll()}
+                                testID="inbox-finished-dismiss-all"
+                            />
+                        </View>
+                        {problem === null ? null : <Banner tone="error">{problem}</Banner>}
+                    </FactoryCard>
+                    {open ? earlier.map(row) : null}
+                </View>
+            )}
+        </View>
     );
 }
 

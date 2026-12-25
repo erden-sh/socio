@@ -178,6 +178,35 @@ export function finishedLine(item: WaitingResult): string {
     return `${item.state === 'failed' ? 'Failed' : 'Done'} · ${item.label}`;
 }
 
+/**
+ * Finished items older than this fold into one line under the recent ones (I1 shows a short Finished list
+ * and names no aging rule; the lead's rule, 2026-12-25: a day).
+ */
+export const FINISHED_RECENT_MS = 24 * 60 * 60 * 1000;
+
+/** The finished items of the last day, and the older ones that fold into one line, each newest first. */
+export function finishedSplit(
+    finished: readonly WaitingResult[],
+    now: number,
+): { readonly recent: readonly WaitingResult[]; readonly earlier: readonly WaitingResult[] } {
+    return {
+        recent: finished.filter((item) => now - item.at < FINISHED_RECENT_MS),
+        earlier: finished.filter((item) => now - item.at >= FINISHED_RECENT_MS),
+    };
+}
+
+/** The folded line: "12 finished earlier". */
+export const finishedEarlierLine = (count: number) => `${count} finished earlier`;
+export const FINISHED_EARLIER_SHOW = 'Shows each one.';
+export const FINISHED_EARLIER_HIDE = 'Folds them back into one line.';
+export const DISMISS_ALL = 'Dismiss all';
+export const DISMISS_ALL_HINT = 'Dismisses every item finished more than a day ago.';
+
+/** After Dismiss all, when some weren't dismissed: how many, and the first reason. */
+export function dismissAllProblem(failed: number, total: number, reason: string): string {
+    return `${failed} of ${total} ${total === 1 ? 'item was' : 'items were'} not dismissed: ${reason}`;
+}
+
 /** A question's key in the list: the same question answered twice is one card. */
 export const questionKey = (item: Pick<WaitingQuestion, 'task' | 'question'>) => `${item.task}:${item.question}`;
 

@@ -57,7 +57,11 @@ describe('the Inbox', () => {
             ['approval', '12 min'],
             ['question', '18 min'],
         ]);
-        expect(sections.finished.map((item) => finishedLine(item))).toEqual(['Done · Ada · Web']);
+        expect(sections.finished.map((item) => finishedLine(item))).toEqual([
+            'Done · Ada · Web',
+            'Failed · Ada · Web',
+            'Done · Ada · Web',
+        ]);
     });
 
     it('sets apart what a task left open when it ended: not answered, not counted, with its age', () => {

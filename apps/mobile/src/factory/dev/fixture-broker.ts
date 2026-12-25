@@ -181,6 +181,33 @@ export function fixtureAnswers(now: number) {
                 more: false,
                 at: now - 12 * MIN,
             },
+            // Two that finished days ago: they fold into "2 finished earlier" under the recent ones (I1).
+            {
+                type: 'result',
+                task: 't-ada-6',
+                goal: 'Session list rows',
+                account: 'Claude main',
+                label: 'Ada · Web',
+                chat: true,
+                state: 'done',
+                rev: 2,
+                text: 'PR #219 merged into main.',
+                more: false,
+                at: now - 3 * 24 * 60 * MIN,
+            },
+            {
+                type: 'result',
+                task: 't-ada-7',
+                goal: 'Approval cards',
+                account: 'Claude main',
+                label: 'Ada · Web',
+                chat: true,
+                state: 'failed',
+                rev: 1,
+                text: 'The gate failed on a lint error.',
+                more: false,
+                at: now - 2 * 24 * 60 * MIN - 90 * MIN,
+            },
             // An interactive session waiting on the owner, as broker.mjs builds it: no task, its
             // name in `goal`, its state's time as `rev` and `at`.
             {
@@ -229,6 +256,20 @@ export function fixtureAnswers(now: number) {
                 parkReason: 'the 5-hour limit',
             }),
             task('t-ada-4', 'done', 'Sign-in screen', 'Ada · Web', 'Claude main', now - 12 * MIN, { open: false }),
+            task('t-ada-6', 'done', 'Session list rows', 'Ada · Web', 'Claude main', now - 3 * 24 * 60 * MIN, {
+                open: false,
+            }),
+            task(
+                't-ada-7',
+                'failed',
+                'Approval cards',
+                'Ada · Web',
+                'Claude main',
+                now - 2 * 24 * 60 * MIN - 90 * MIN,
+                {
+                    open: false,
+                },
+            ),
         ],
     };
     const accounts = {
@@ -461,6 +502,12 @@ export function fixtureAnswers(now: number) {
             ['note', 'Parked: the account reached its 5-hour limit.', 40],
         ]),
         // What a start answers (fixtureWrite): the task New session hands over to.
+        't-ada-6': chatOf('t-ada-6', 'done', 'Session list rows', now, [
+            ['assistant', 'PR #219 merged into main.', 3 * 24 * 60],
+        ]),
+        't-ada-7': chatOf('t-ada-7', 'failed', 'Approval cards', now, [
+            ['assistant', 'The gate failed on a lint error.', 2 * 24 * 60 + 90],
+        ]),
         't-new-1': chatOf('t-new-1', 'queued', 'Rebuild the docs index', now, [['user', 'Rebuild the docs index', 0]]),
         't-ada-4': chatOf(
             't-ada-4',
