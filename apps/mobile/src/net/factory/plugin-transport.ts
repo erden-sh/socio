@@ -1,0 +1,453 @@
+import { AbortedError, NetworkError } from '../errors';
+import { readJson } from '../read-body';
+
+import { type PluginSession, waitOn } from './plugin-session';
+import type { BrokerConnection } from './waiting';
+
+// The Factory app's reads through the Factory plugin on the workspace (socio-78 PR 6), in place of the broker's own
+// phone API behind Cloudflare Access. Every screen's client (waiting.ts, work.ts, …) still asks for the broker's
+// paths through `call`; this transport answers them from the plugin (socio-plugins factory/plugin/src/server/phone.ts
+// and app-call.ts), so the clients and their tests stay as they are:
+//
+// - **Views** (`/api/waiting`, `/api/work`, `/api/sessions`, `/api/accounts`, `/api/projects`) read
+//   `GET /api/app/<view>`: what every machine this person keeps last pushed, joined. Each list's items come with
+//   their `machine`; anything else a machine sent is under `byMachine`, and is put back at the top here (the first
+//   machine's, and a list of plain values joined), so a view reads as the broker's would. With no machine, each
+//   view's lists are empty. The `machines` it lists (when each last pushed, and whether that is stale) are kept
+//   for the screens (`machines()`).
+// - **What a push leaves out** (an approval's whole request, a session's last reply) is read back in the next
+//   change (6a-3): until then a question or a form, which can't be shown without its request, is left unreadable
+//   (the Inbox counts it) rather than shown as a permission.
+// - **Approval ids** are each broker's own count, so two machines can both have approval 1: the views name each
+//   approval by an id of this connection's (`approvalId`), and a request about one goes to its machine by its own.
+// - **One item's reads** (a task's chat, an approval's whole request, a session, its transcript and one picture of
+//   it) go to the one machine that holds it, `GET /api/app/<op>?machine=<m>&…`, run there by its broker and answered
+//   through the plugin. The machine is the owner map's: one map for the plugin's run, from the freshest view read
+//   that lists the item (by its task or session); with only one machine, that one. The plugin answers 202
+//   `{ pending }` when the broker takes longer than its wait, and `GET /api/app/call?id=` asks again; a call it let
+//   go (404 `no_call`) is a timeout.
+// - **Changes** (the plugin's held poll) come in 6a-3 too: until then the screens read when they show.
+// - **Actions** come in the next change (6b): until then a write is refused here, before anything is sent.
+//
+// Everything stops with the workspace scope's signal. Node-only, like the rest of src/net.
+
+/** The views the plugin serves, and the lists each has even when no machine sent one. */
+export const PLUGIN_VIEWS = {
+    waiting: ['items'],
+    work: ['tasks', 'profiles', 'kinds'],
+    sessions: ['sessions'],
+    accounts: ['accounts'],
+    projects: ['projects'],
+} as const satisfies Record<string, readonly string[]>;
+type View = keyof typeof PLUGIN_VIEWS;
+
+/** One item's reads, by the broker path the clients ask and the field that names the item. */
+const ITEM_READS: Readonly<Record<string, { op: string; key: 'task' | 'id' }>> = {
+    '/api/chat': { op: 'chat', key: 'task' },
+    '/api/session': { op: 'session', key: 'id' },
+    '/api/session/transcript': { op: 'session/transcript', key: 'id' },
+    '/api/session/image': { op: 'session/image', key: 'id' },
+};
+
+/** Where the clients' requests are addressed: a name for the route, never a host the app reaches. */
+export const PLUGIN_ROUTE_ORIGIN = 'https://factory-plugin.invalid';
+
+/** How many times a pending call is asked again, each held by the plugin up to its wait. */
+export const PENDING_TRIES = 3;
+/** A machine as the views list it: when it last pushed (the plugin's clock), and whether that is stale. */
+export interface PluginMachine {
+    readonly machine: string;
+    readonly ageMs: number;
+    readonly stale: boolean;
+}
+
+export interface PluginConnection extends BrokerConnection {
+    /** The machines the last view listed, or null before any view was read. */
+    machines(): readonly PluginMachine[] | null;
+}
+
+export interface PluginTransportOptions {
+    readonly session: PluginSession;
+    /** The workspace scope's signal (the change poll, 6a-3, stops with it). */
+    readonly signal: AbortSignal;
+}
+
+type Json = Record<string, unknown>;
+const isRecord = (value: unknown): value is Json =>
+    typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const json = (status: number, body: unknown) =>
+    new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+
+const NOT_PLACED = 'That isn’t on a machine you keep in Factory. Pull to refresh.';
+
+export function createPluginConnection({ session }: PluginTransportOptions): PluginConnection {
+    /**
+     * The owner map: the machines that hold each task and session, for one plugin run (epoch). Each view keeps its
+     * latest read's placements (which machines it lists each item on), taken only from a read fresher than the one
+     * it holds: a higher revision, or the same revision asked later, a total order. An item's owner is the freshest
+     * placement among the views' latest reads, worked out again for the items a view's new read adds or drops, so a
+     * view that no longer lists an item leaves the placements the other views still hold, and the answers' arrival
+     * order never changes the outcome. A new run clears it all at once.
+     */
+    const owners = new Map<string, Fresh & { machines: ReadonlySet<string> }>();
+    const placed = new Map<View, Fresh & { items: ReadonlyMap<string, ReadonlySet<string>> }>();
+    /** Counts the view reads asked, so an answer can be told from one asked later. */
+    let asked = 0;
+    let machines: PluginMachine[] | null = null;
+    /** The read the machines came from, in this run. */
+    let machinesFrom: Fresh | null = null;
+    /** An approval's id here, by its machine and its broker's id, and back. */
+    const approvalIds = new Map<string, number>();
+    const approvalOf = new Map<number, { machine: string; id: number }>();
+    const approvalId = (machine: string, id: number) => {
+        const key = `${machine}\n${id}`;
+        let mine = approvalIds.get(key);
+        if (mine === undefined) {
+            mine = approvalIds.size + 1;
+            approvalIds.set(key, mine);
+            approvalOf.set(mine, { machine, id });
+        }
+        return mine;
+    };
+
+    /**
+     * The plugin run (epoch) the owner map is of. Epochs are opaque and answers come back in any order, so an answer
+     * of an epoch the map isn't of asks the plugin which run is current (`/api/app/changes` with no wait) before it
+     * counts, with an ask sent after that answer came: the current run's replaces the map at once, and an answer of
+     * any other run counts for nothing. An ask's answer never undoes one asked later. Runs an ask found not current
+     * (`stale`) are ignored with no ask; the change poll (6a-3) takes its epoch as current too. A view that didn't
+     * count is read again once, and an ask that fails fails the read: no view is shown that the map doesn't follow.
+     */
+    let tick = 0;
+    let run: string | null = null;
+    /** When the ask that set `run` was sent: an ask sent before it can't undo it. */
+    let runAt = 0;
+    const stale = new Set<string>();
+    let confirming: { readonly at: number; readonly done: Promise<string> } | null = null;
+    const adopt = (epoch: string, at: number) => {
+        if (at < runAt) {
+            return;
+        }
+        runAt = at;
+        if (epoch === run) {
+            return;
+        }
+        if (run !== null) {
+            stale.add(run);
+        }
+        stale.delete(epoch);
+        run = epoch;
+        owners.clear();
+        placed.clear();
+        machinesFrom = null;
+        machines = null;
+    };
+    /** The plugin's current run, from an ask sent after `arrived`: one still out is shared only if sent after it. */
+    const confirm = (arrived: number) => {
+        if (confirming === null || confirming.at < arrived) {
+            const at = ++tick;
+            const done = session
+                .fetch('/api/app/changes?since=0&wait=0', { headers: { accept: 'application/json' } })
+                .then(async (answer) => {
+                    const body = answer.ok ? await readJson(answer).catch(rethrowAbortElse(null)) : null;
+                    if (!isRecord(body) || typeof body.epoch !== 'string') {
+                        throw new Error(`Factory answered ${answer.status} to which run is current.`);
+                    }
+                    adopt(body.epoch, at);
+                    return body.epoch;
+                });
+            const mine = { at, done };
+            confirming = mine;
+            done.catch(() => {}).finally(() => confirming === mine && (confirming = null));
+        }
+        return confirming.done;
+    };
+    /** Whether an answer of `epoch` counts, the current run asked for first when it may have changed. */
+    const current = async (epoch: string | null, signal?: AbortSignal) => {
+        if (epoch === null || epoch === run) {
+            return true;
+        }
+        if (run === null) {
+            adopt(epoch, 0);
+            return true;
+        }
+        if (stale.has(epoch)) {
+            return false;
+        }
+        const now = await waitOn(confirm(++tick), signal);
+        if (epoch !== now) {
+            stale.add(epoch);
+        }
+        return epoch === run;
+    };
+
+    /** The freshest placement of `name` among the views' latest reads, kept in the owner map, or none. */
+    const settle = (name: string) => {
+        let best: (Fresh & { machines: ReadonlySet<string> }) | null = null;
+        for (const at of placed.values()) {
+            const held = at.items.get(name);
+            if (held !== undefined && (best === null || fresher(at, best))) {
+                best = { rev: at.rev, order: at.order, machines: held };
+            }
+        }
+        if (best === null) {
+            owners.delete(name);
+        } else {
+            owners.set(name, best);
+        }
+    };
+
+    /** Takes what a view read says of the machines and the items' places, unless a fresher read of it already did. */
+    const learn = async (view: View, body: Json, order: number, signal?: AbortSignal) => {
+        const epoch = typeof body.epoch === 'string' ? body.epoch : null;
+        const fresh: Fresh = { rev: typeof body.rev === 'number' ? body.rev : 0, order };
+        // An answer from a plugin run another answer already replaced counts for nothing, whatever order it came in.
+        // The run is checked again after the wait, with nothing asynchronous between that and the writes below: an ask
+        // may have changed the run meanwhile.
+        if (!(await current(epoch, signal)) || (epoch !== null && epoch !== run)) {
+            return false;
+        }
+        const before = placed.get(view);
+        if (before !== undefined && fresher(before, fresh)) {
+            return true;
+        }
+        if (Array.isArray(body.machines) && (machinesFrom === null || !fresher(machinesFrom, fresh))) {
+            machinesFrom = fresh;
+            machines = body.machines.filter(isRecord).map((row) => ({
+                machine: String(row.machine),
+                ageMs: typeof row.ageMs === 'number' ? row.ageMs : 0,
+                stale: row.stale === true,
+            }));
+        }
+        const listed = new Map<string, Set<string>>();
+        for (const value of Object.values(body)) {
+            if (!Array.isArray(value)) {
+                continue;
+            }
+            for (const item of value) {
+                if (!isRecord(item) || typeof item.machine !== 'string') {
+                    continue;
+                }
+                // A task list's and a session list's items name themselves by `id`; an approval's `id` is its broker's.
+                const named = [item.task, item.session, ...(view === 'work' || view === 'sessions' ? [item.id] : [])];
+                for (const name of named) {
+                    if (typeof name === 'string') {
+                        const set = listed.get(name) ?? new Set<string>();
+                        set.add(item.machine);
+                        listed.set(name, set);
+                    }
+                }
+            }
+        }
+        placed.set(view, { ...fresh, items: listed });
+        for (const name of new Set([...listed.keys(), ...(before?.items.keys() ?? [])])) {
+            settle(name);
+        }
+        return true;
+    };
+
+    /** The machine that holds `item`, or why there is none to ask: one lookup in the owner map. */
+    const machineOf = (item: string): string | Response => {
+        const kept = new Set((machines ?? []).map((each) => each.machine));
+        const found = [...(owners.get(item)?.machines ?? [])].filter(
+            (machine) => machines === null || kept.has(machine),
+        );
+        if (found.length === 1) {
+            return found[0]!;
+        }
+        if (found.length === 0 && machines?.length === 1) {
+            return machines[0]!.machine;
+        }
+        return json(404, {
+            error: found.length === 0 ? NOT_PLACED : 'More than one of your machines has that. Pull to refresh.',
+        });
+    };
+
+    /** One call to a machine, its pending answer followed. */
+    const callOn = async (machine: string, op: string, query: URLSearchParams, signal?: AbortSignal) => {
+        const ask = new URLSearchParams({ machine });
+        for (const [name, value] of query) {
+            ask.append(name, value);
+        }
+        const accept = { accept: 'application/json' };
+        let answer = await session.fetch(`/api/app/${op}?${ask}`, { headers: accept, signal });
+        for (let tries = 0; answer.status === 202 && tries < PENDING_TRIES; tries++) {
+            const pending = await readJson(answer, signal).catch(rethrowAbortElse(null));
+            const id = isRecord(pending) && typeof pending.pending === 'string' ? pending.pending : null;
+            if (id === null) {
+                return json(502, { error: 'Factory’s answer wasn’t one the app reads.' });
+            }
+            answer = await session.fetch(`/api/app/call?id=${encodeURIComponent(id)}`, { headers: accept, signal });
+            if (answer.status === 404) {
+                // The plugin let the call go unanswered (CALL_TTL_MS): the machine never answered it.
+                const gone = await readJson(answer, signal).catch(rethrowAbortElse(null));
+                if (isRecord(gone) && gone.error === 'no_call') {
+                    return timedOut(machine);
+                }
+                return json(404, gone);
+            }
+        }
+        return answer.status === 202 ? timedOut(machine) : answer;
+    };
+
+    /** An answer's JSON object, or null for a refusal or anything else. */
+    const objectOf = async (answer: Response, signal?: AbortSignal) => {
+        if (!answer.ok) {
+            return null;
+        }
+        const body = await readJson(answer, signal).catch(rethrowAbortElse(null));
+        return isRecord(body) ? body : null;
+    };
+
+    /** The waiting list as the broker's own: each approval by this connection's id. */
+    const fillWaiting = (body: Json) => {
+        const items = Array.isArray(body.items) ? body.items : [];
+        const filled = items.map((item: unknown) => {
+            if (!isRecord(item) || typeof item.machine !== 'string' || item.type !== 'approval') {
+                return item;
+            }
+            if (typeof item.id !== 'number') {
+                return item;
+            }
+            const id = approvalId(item.machine, item.id);
+            // Its tool is its text: a question or a form can't be shown without its request, so it is counted.
+            const asks = item.text === 'AskUserQuestion' || item.text === 'Elicitation';
+            return asks ? { type: 'approval', interactive: item.interactive, id } : { ...item, id };
+        });
+        return { ...body, items: filled };
+    };
+
+    const readView = async (view: View, signal?: AbortSignal, again = true): Promise<Response> => {
+        const order = ++asked;
+        const answer = await session.fetch(`/api/app/${view}`, { headers: { accept: 'application/json' }, signal });
+        if (!answer.ok) {
+            return answer;
+        }
+        const body = await readJson(answer, signal).catch(rethrowAbortElse(null));
+        if (!isRecord(body)) {
+            return json(502, { error: 'Factory’s answer wasn’t a view.' });
+        }
+        let counted: boolean;
+        try {
+            counted = await learn(view, body, order, signal);
+        } catch (error) {
+            if (error instanceof AbortedError || error instanceof NetworkError) {
+                throw error;
+            }
+            return json(502, { error: 'Factory couldn’t say which of its runs is current. Pull to refresh.' });
+        }
+        if (!counted) {
+            // An answer of a run that isn't current: the view is read again, never shown out of step with the map.
+            return again ? readView(view, signal, false) : json(503, { error: 'Factory restarted. Pull to refresh.' });
+        }
+        const flat = flatten(view, body);
+        return json(200, view === 'waiting' ? fillWaiting(flat) : flat);
+    };
+
+    /** An approval's whole request, by this connection's id, with that id. */
+    const readApproval = async (query: URLSearchParams, signal?: AbortSignal) => {
+        const mine = Number(query.get('id'));
+        const held = approvalOf.get(mine);
+        if (held === undefined) {
+            return json(404, { error: NOT_PLACED });
+        }
+        const answer = await callOn(held.machine, 'approval', new URLSearchParams({ id: String(held.id) }), signal);
+        const body = await objectOf(answer.clone(), signal);
+        return body === null ? answer : json(answer.status, { ...body, id: mine });
+    };
+
+    /** One item's read on its machine; a chat's approvals with this connection's ids. */
+    const readItem = async (op: string, query: URLSearchParams, key: string, signal?: AbortSignal) => {
+        const machine = machineOf(query.get(key) ?? '');
+        if (machine instanceof Response) {
+            return machine;
+        }
+        const answer = await callOn(machine, op, query, signal);
+        if (op !== 'chat') {
+            return answer;
+        }
+        const body = await objectOf(answer.clone(), signal);
+        if (body === null || !Array.isArray(body.approvals)) {
+            return answer;
+        }
+        const approvals = body.approvals.map((each: unknown) =>
+            isRecord(each) && typeof each.id === 'number' ? { ...each, id: approvalId(machine, each.id) } : each,
+        );
+        return json(answer.status, { ...body, approvals });
+    };
+
+    const route = async (url: string, init: { method?: string; signal?: AbortSignal | null }) => {
+        const signal = init.signal ?? undefined;
+        const { pathname, searchParams } = new URL(url);
+        if ((init.method ?? 'GET') !== 'GET') {
+            return json(501, { error: 'Factory takes actions from the phone in the next update.' });
+        }
+        const view = pathname.startsWith('/api/') ? pathname.slice('/api/'.length) : '';
+        if (Object.hasOwn(PLUGIN_VIEWS, view)) {
+            return readView(view as View, signal);
+        }
+        if (pathname === '/api/approval') {
+            return readApproval(searchParams, signal);
+        }
+        const item = ITEM_READS[pathname];
+        if (item !== undefined) {
+            return readItem(item.op, searchParams, item.key, signal);
+        }
+        // Live's machines aren't served to the phone by the plugin yet: as a broker with Live off answers.
+        return json(404, { error: 'not found' });
+    };
+
+    return {
+        origin: PLUGIN_ROUTE_ORIGIN,
+        headers: () => ({}),
+        fetch: (url, init) => route(url, init),
+        machines: () => machines,
+    };
+}
+
+/** How fresh a view read is within one plugin run: its revision, and the order it was asked in. */
+interface Fresh {
+    readonly rev: number;
+    readonly order: number;
+}
+
+/** Whether `a` is fresher than `b`, both of one plugin run: by revision, then by when it was asked (a total order). */
+function fresher(a: Fresh, b: Fresh): boolean {
+    return a.rev !== b.rev ? a.rev > b.rev : a.order > b.order;
+}
+
+/** A joined view as the broker's own: each machine's other fields at the top (the first's; plain lists joined). */
+export function flatten(view: View, body: Json): Json {
+    const out: Json = { ...body };
+    for (const list of PLUGIN_VIEWS[view]) {
+        out[list] ??= [];
+    }
+    const byMachine = isRecord(body.byMachine) ? body.byMachine : {};
+    for (const host of Object.keys(byMachine).sort()) {
+        const fields = byMachine[host];
+        if (!isRecord(fields)) {
+            continue;
+        }
+        for (const [field, value] of Object.entries(fields)) {
+            const held = out[field];
+            if (Array.isArray(value) && Array.isArray(held)) {
+                out[field] = [...new Set([...held, ...value])];
+            } else if (!(field in out)) {
+                out[field] = value;
+            }
+        }
+    }
+    return out;
+}
+
+const timedOut = (machine: string) => json(504, { error: `${machine} didn’t answer in time. Try again.` });
+
+const rethrowAbortElse =
+    <T>(fallback: T) =>
+    (error: unknown): T => {
+        if (error instanceof AbortedError) {
+            throw error;
+        }
+        return fallback;
+    };
