@@ -16,6 +16,18 @@ export function fixtureAnswers(now: number) {
     const waiting = {
         now,
         items: [
+            // An account that needs a Claude sign-in (factory-316, broker.ts waiting()): older than the rest,
+            // so it sits at the end of Needs you. The page's address is a made-up one of claude.ai's shape.
+            {
+                type: 'signin',
+                id: 'signin:Claude main',
+                account: 'Claude main',
+                goal: 'Sign in to Claude for this account',
+                text: "Open the sign-in page, sign in, and paste the code it shows here. The login stays in the account's sandbox on the machine.",
+                url: 'https://claude.ai/oauth/authorize?code=true&state=fixture',
+                at: now - 25 * MIN,
+                expires_in: 9 * 60,
+            },
             {
                 type: 'question',
                 task: 't-ada-1',

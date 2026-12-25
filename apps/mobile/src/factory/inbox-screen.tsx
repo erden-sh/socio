@@ -43,6 +43,7 @@ import { FactoryButton, FactoryCard, TapCard } from './phone-ui';
 import { RequestSummary } from './request-summary';
 import { requestWords, taskRequest } from './request-view';
 import { ENDED_NOT_ANSWERED, ENDED_NOT_DECIDED, taskEnded } from './sessions-view';
+import { SigninCard } from './signin-card';
 import { useWaiting } from './use-waiting';
 import { useWork } from './use-work';
 import { SIGN_IN_NEEDED, ago } from './waiting-view';
@@ -124,7 +125,9 @@ function ConnectedInbox({ connection }: { readonly connection: BrokerConnection 
                         <Text tone="muted">{String(cards.length)}</Text>
                     </View>
                     {cards.map((item) =>
-                        item.type === 'session' ? (
+                        item.type === 'signin' ? (
+                            <SigninCard key={item.id} item={item} now={now} connection={connection} done={refresh} />
+                        ) : item.type === 'session' ? (
                             <SessionCard
                                 key={`s:${item.session}:${item.rev}`}
                                 item={item}

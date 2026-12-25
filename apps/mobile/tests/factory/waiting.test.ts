@@ -106,6 +106,7 @@ describe('the waiting list', () => {
             items: [],
             sessions: [],
             sessionApprovals: [],
+            signins: [],
             unreadable: 0,
             now: 1,
         });

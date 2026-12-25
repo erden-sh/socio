@@ -80,6 +80,25 @@ export interface WaitingResult extends WaitingBase {
 export type WaitingItem = WaitingApproval | WaitingQuestion | WaitingResult;
 
 /**
+ * An account that needs a Claude sign-in (factory-316, broker.ts waiting()): the sign-in page to open,
+ * and the code it shows, which goes back through `sendSigninCode`. No task: it's the account's.
+ */
+export interface WaitingSignin {
+    readonly type: 'signin';
+    /** `signin:<account>`. */
+    readonly id: string;
+    /** The account's label, which the code is sent for. */
+    readonly account: string;
+    readonly goal: string;
+    readonly text: string;
+    /** The sign-in page: an https address only, else null (nothing to open). */
+    readonly url: string | null;
+    readonly at: number;
+    /** When the sign-in runs out, by the broker's clock; null when the broker didn't say. */
+    readonly expiresAt: number | null;
+}
+
+/**
  * One of the owner's interactive Claude Code sessions waiting on them (a profile that shows both
  * `sessions` and `waiting`): needs-you at once, idle after a while. It has no task; "Got it"
  * acknowledges it at its state (`rev`) until that state changes.
@@ -160,6 +179,8 @@ export interface WaitingList {
     readonly sessions: readonly WaitingSession[];
     /** Interactive sessions' permission requests and questions, waiting on the owner. */
     readonly sessionApprovals: readonly SessionApproval[];
+    /** Accounts that need a Claude sign-in. */
+    readonly signins: readonly WaitingSignin[];
     /** Items this app could not read (a kind it doesn't know yet, or a malformed one): left out, counted. */
     readonly unreadable: number;
     /** The broker's clock, in milliseconds since the epoch. */
@@ -365,6 +386,8 @@ export function readWaiting(raw: unknown): WaitingList {
     const items: WaitingItem[] = [];
     const sessions: WaitingSession[] = [];
     const sessionApprovals: SessionApproval[] = [];
+    const signins: WaitingSignin[] = [];
+    const now = num(raw.now, 'clock');
     let unreadable = 0;
     for (const entry of raw.items) {
         try {
@@ -372,6 +395,8 @@ export function readWaiting(raw: unknown): WaitingList {
                 sessions.push(readSessionItem(entry));
             } else if (isRecord(entry) && entry.type === 'approval' && entry.interactive === true) {
                 sessionApprovals.push(readSessionApproval(entry));
+            } else if (isRecord(entry) && entry.type === 'signin') {
+                signins.push(readSignin(entry, now));
             } else {
                 items.push(readItem(entry));
             }
@@ -379,7 +404,47 @@ export function readWaiting(raw: unknown): WaitingList {
             unreadable += 1;
         }
     }
-    return { items, sessions, sessionApprovals, unreadable, now: num(raw.now, 'clock') };
+    return { items, sessions, sessionApprovals, signins, unreadable, now };
+}
+
+/** Only an https page opens from a sign-in, as the broker's own page allows (http-views.test.ts). */
+function signinUrl(value: unknown): string | null {
+    if (typeof value !== 'string') {
+        return null;
+    }
+    try {
+        return new URL(value).protocol === 'https:' ? value : null;
+    } catch {
+        return null;
+    }
+}
+
+function readSignin(raw: Json, now: number): WaitingSignin {
+    const expiresIn = raw.expires_in;
+    return {
+        type: 'signin',
+        id: str(raw.id, 'sign-in id'),
+        account: str(raw.account, 'account'),
+        goal: typeof raw.goal === 'string' ? raw.goal : '',
+        text: typeof raw.text === 'string' ? raw.text : '',
+        url: signinUrl(raw.url),
+        at: num(raw.at, 'time'),
+        expiresAt:
+            typeof expiresIn === 'number' && Number.isFinite(expiresIn) ? now + Math.max(0, expiresIn) * 1000 : null,
+    };
+}
+
+/** Sends the code the sign-in page showed (`POST /api/signin-code`); the broker words a refusal. */
+export async function sendSigninCode(
+    connection: BrokerConnection,
+    item: Pick<WaitingSignin, 'account'>,
+    code: string,
+): Promise<void> {
+    const text = code.trim();
+    if (text === '') {
+        throw new Error('Paste the code the sign-in page shows.');
+    }
+    await call(connection, 'POST', '/api/signin-code', { account: item.account, code: text });
 }
 
 /** "Got it" on a waiting session (`POST /api/session-ack`), at the state it was shown in. */
