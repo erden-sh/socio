@@ -36,6 +36,18 @@ function machine(): Answers {
     return fixtureAnswers(NOW);
 }
 
+/** A machine with only some of its lists: no sessions listed, or nothing waiting. */
+function without(...lists: ('sessions' | 'waiting')[]): Answers {
+    const answers = machine();
+    if (lists.includes('sessions')) {
+        (answers.sessions as Obj).sessions = [];
+    }
+    if (lists.includes('waiting')) {
+        (answers.waiting as Obj).items = [];
+    }
+    return answers;
+}
+
 /** A machine that lists no session and has nothing waiting. */
 function bare(): Answers {
     const answers = machine();
@@ -173,6 +185,9 @@ function fakePlugin(start: Readonly<Record<string, Answers>> = { beastie: machin
             await state.holdViews;
             await state.after[view];
             return json(body);
+        }
+        if (at.pathname === '/api/app/changes') {
+            return json({ rev: state.rev, changed: false, epoch: state.epoch });
         }
         if (at.pathname === '/api/app/call') {
             const id = at.searchParams.get('id') ?? '';
@@ -452,6 +467,71 @@ describe('one item’s reads, from the machine that holds it', () => {
         await late;
         await loadSessionText(connection, { id: 's-3' });
         expect(calls('session').at(-1)!.searchParams.get('machine')).toBe('b');
+    });
+
+    it('asks the plugin which run is current before a late answer of another run counts, with no run seen before', async () => {
+        const { connection, state, calls } = fakePlugin({ a: machine() });
+        // Waiting reaches the old run and answers last; Sessions reaches the new run (the plugin restarted) first.
+        const late = barrier();
+        state.after.waiting = late.wait;
+        const waiting = loadWaiting(connection);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        state.epoch = 'e-2';
+        state.machines = { b: machine() };
+        await loadSessions(connection);
+        late.open();
+        await waiting;
+        expect(calls('changes')).toHaveLength(1);
+        expect(connection.machines()).toEqual([{ machine: 'b', ageMs: 1000, stale: false }]);
+        // The current run's next reads still count.
+        state.rev = 13;
+        state.machines = { b: machine(), c: without('sessions', 'waiting') };
+        await loadSessions(connection);
+        await loadSessionText(connection, { id: 's-3' });
+        expect(calls('session').at(-1)!.searchParams.get('machine')).toBe('b');
+        expect(connection.machines()?.map((each) => each.machine)).toEqual(['b', 'c']);
+    });
+
+    it('keeps the placement the other views still hold when one view drops an item', async () => {
+        const { connection, state, calls } = fakePlugin({ a: machine(), b: without('sessions') });
+        await loadSessions(connection);
+        state.rev = 13;
+        await loadWaiting(connection);
+        // Sessions lists s-3 on a only; Waiting, fresher, on both: ambiguous.
+        await expect(loadSessionText(connection, { id: 's-3' })).rejects.toMatchObject({ status: 404 });
+        state.rev = 14;
+        state.machines = { a: without('waiting'), b: bare() };
+        await loadWaiting(connection);
+        // Waiting dropped it: Sessions' placement, a alone, is what holds.
+        await loadSessionText(connection, { id: 's-3' });
+        expect(calls('session').at(-1)!.searchParams.get('machine')).toBe('a');
+    });
+
+    it('places an item the same way whichever order the answers come back in', async () => {
+        // Sessions at revision 12 lists s-3 on b; Waiting lists it on a at 13 and drops it at 14.
+        const owner = async (sessionsLast: boolean) => {
+            const { connection, state, calls } = fakePlugin({ a: without('sessions'), b: without('waiting') });
+            const held = barrier();
+            if (sessionsLast) {
+                state.after.sessions = held.wait;
+            } else {
+                held.open();
+            }
+            const sessions = loadSessions(connection);
+            await new Promise((resolve) => setTimeout(resolve, 5));
+            state.rev = 13;
+            state.machines = { a: without('sessions'), b: bare() };
+            await loadWaiting(connection);
+            state.rev = 14;
+            state.machines = { a: bare(), b: bare() };
+            await loadWaiting(connection);
+            held.open();
+            await sessions;
+            await loadSessionText(connection, { id: 's-3' });
+            return calls('session').at(-1)!.searchParams.get('machine');
+        };
+        expect(await owner(true)).toBe('b');
+        expect(await owner(false)).toBe('b');
     });
 
     it('refuses actions before anything is sent, until they come through the plugin', async () => {

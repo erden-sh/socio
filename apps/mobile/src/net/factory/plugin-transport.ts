@@ -1,7 +1,7 @@
 import { AbortedError } from '../errors';
 import { readJson } from '../read-body';
 
-import type { PluginSession } from './plugin-session';
+import { type PluginSession, waitOn } from './plugin-session';
 import type { BrokerConnection } from './waiting';
 
 // The Factory app's reads through the Factory plugin on the workspace (socio-78 PR 6), in place of the broker's own
@@ -83,14 +83,15 @@ const NOT_PLACED = 'That isn’t on a machine you keep in Factory. Pull to refre
 
 export function createPluginConnection({ session }: PluginTransportOptions): PluginConnection {
     /**
-     * The owner map: the machines that hold each task and session, for one plugin run (epoch), as the freshest view
-     * read that placed it says. A new run clears it at once; within a run an entry is replaced only by a fresher
-     * read (a higher revision, or the same revision asked later). Each view remembers what it placed, so a fresher
-     * read of it that no longer lists an item takes the item out.
+     * The owner map: the machines that hold each task and session, for one plugin run (epoch). Each view keeps its
+     * latest read's placements (which machines it lists each item on), taken only from a read fresher than the one
+     * it holds: a higher revision, or the same revision asked later, a total order. An item's owner is the freshest
+     * placement among the views' latest reads, worked out again for the items a view's new read adds or drops, so a
+     * view that no longer lists an item leaves the placements the other views still hold, and the answers' arrival
+     * order never changes the outcome. A new run clears it all at once.
      */
     const owners = new Map<string, Fresh & { machines: ReadonlySet<string> }>();
-    /** What each view placed in the owner map, and how fresh its read was. */
-    const placed = new Map<View, Fresh & { items: ReadonlySet<string> }>();
+    const placed = new Map<View, Fresh & { items: ReadonlyMap<string, ReadonlySet<string>> }>();
     /** Counts the view reads asked, so an answer can be told from one asked later. */
     let asked = 0;
     let machines: PluginMachine[] | null = null;
@@ -110,34 +111,88 @@ export function createPluginConnection({ session }: PluginTransportOptions): Plu
         return mine;
     };
 
-    /** The plugin run (epoch) the owner map is of, and the runs it replaced, whose late answers count for nothing. */
+    /**
+     * The plugin run (epoch) the owner map is of. Epochs are opaque and answers come back in any order, so an answer
+     * of an epoch the map isn't of asks the plugin which run is current (`/api/app/changes` with no wait) before it
+     * counts: the current run's replaces the map at once, and an answer of any other run counts for nothing. Runs
+     * found not current (`stale`) are ignored with no ask; the change poll (6a-3) takes its epoch as current too.
+     */
     let run: string | null = null;
-    const retired = new Set<string>();
-    /** Whether an answer of `epoch` counts: a new run's clears the map and retires the one before; a retired run's never counts. */
-    const current = (epoch: string | null) => {
-        if (epoch === null || epoch === run) {
-            return true;
-        }
-        if (retired.has(epoch)) {
-            return false;
+    const stale = new Set<string>();
+    let confirming: Promise<string | null> | null = null;
+    const adopt = (epoch: string) => {
+        if (epoch === run) {
+            return;
         }
         if (run !== null) {
-            retired.add(run);
+            stale.add(run);
         }
+        stale.delete(epoch);
         run = epoch;
         owners.clear();
         placed.clear();
         machinesFrom = null;
         machines = null;
-        return true;
+    };
+    /** The plugin's current run, asked once for every answer waiting on it; null when it can't be told. */
+    const confirm = () => {
+        confirming ??= session
+            .fetch('/api/app/changes?since=0&wait=0', { headers: { accept: 'application/json' } })
+            .then(async (answer) => {
+                const body = await readJson(answer).catch(() => null);
+                return answer.ok && isRecord(body) && typeof body.epoch === 'string' ? body.epoch : null;
+            })
+            .catch(() => null)
+            .finally(() => {
+                confirming = null;
+            });
+        return confirming;
+    };
+    /** Whether an answer of `epoch` counts, the current run asked for first when it may have changed. */
+    const current = async (epoch: string | null, signal?: AbortSignal) => {
+        if (epoch === null || epoch === run) {
+            return true;
+        }
+        if (run === null) {
+            adopt(epoch);
+            return true;
+        }
+        if (stale.has(epoch)) {
+            return false;
+        }
+        const now = await waitOn(confirm(), signal);
+        if (now === null) {
+            return false;
+        }
+        adopt(now);
+        if (epoch !== now) {
+            stale.add(epoch);
+        }
+        return epoch === now;
+    };
+
+    /** The freshest placement of `name` among the views' latest reads, kept in the owner map, or none. */
+    const settle = (name: string) => {
+        let best: (Fresh & { machines: ReadonlySet<string> }) | null = null;
+        for (const at of placed.values()) {
+            const held = at.items.get(name);
+            if (held !== undefined && (best === null || fresher(at, best))) {
+                best = { rev: at.rev, order: at.order, machines: held };
+            }
+        }
+        if (best === null) {
+            owners.delete(name);
+        } else {
+            owners.set(name, best);
+        }
     };
 
     /** Takes what a view read says of the machines and the items' places, unless a fresher read of it already did. */
-    const learn = (view: View, body: Json, order: number) => {
+    const learn = async (view: View, body: Json, order: number, signal?: AbortSignal) => {
         const epoch = typeof body.epoch === 'string' ? body.epoch : null;
         const fresh: Fresh = { rev: typeof body.rev === 'number' ? body.rev : 0, order };
         // An answer from a plugin run another answer already replaced counts for nothing, whatever order it came in.
-        if (!current(epoch)) {
+        if (!(await current(epoch, signal))) {
             return;
         }
         const before = placed.get(view);
@@ -172,25 +227,10 @@ export function createPluginConnection({ session }: PluginTransportOptions): Plu
                 }
             }
         }
-        for (const [name, held] of listed) {
-            const entry = owners.get(name);
-            if (entry === undefined || !fresher(entry, fresh)) {
-                owners.set(name, { ...fresh, machines: held });
-            }
+        placed.set(view, { ...fresh, items: listed });
+        for (const name of new Set([...listed.keys(), ...(before?.items.keys() ?? [])])) {
+            settle(name);
         }
-        // What this view placed and no longer lists leaves, unless a fresher read placed it since or another view
-        // still lists it.
-        for (const name of before?.items ?? []) {
-            if (listed.has(name)) {
-                continue;
-            }
-            const entry = owners.get(name);
-            const elsewhere = [...placed].some(([other, at]) => other !== view && at.items.has(name));
-            if (entry !== undefined && !fresher(entry, fresh) && !elsewhere) {
-                owners.delete(name);
-            }
-        }
-        placed.set(view, { ...fresh, items: new Set(listed.keys()) });
     };
 
     /** The machine that holds `item`, or why there is none to ask: one lookup in the owner map. */
@@ -274,7 +314,7 @@ export function createPluginConnection({ session }: PluginTransportOptions): Plu
         if (!isRecord(body)) {
             return json(502, { error: 'Factory’s answer wasn’t a view.' });
         }
-        learn(view, body, order);
+        await learn(view, body, order, signal);
         const flat = flatten(view, body);
         return json(200, view === 'waiting' ? fillWaiting(flat) : flat);
     };
