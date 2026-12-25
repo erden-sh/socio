@@ -1,7 +1,8 @@
 import { AbortedError } from '../errors';
-import { readJson, readText } from '../read-body';
+import { readJson } from '../read-body';
 
-import type { PluginSession } from './plugin-session';
+import { askedForm, askedQuestions, clip, readRequest, requestText } from './plugin-details';
+import { bind, type PluginSession } from './plugin-session';
 import type { BrokerConnection } from './waiting';
 
 // The Factory app's reads through the Factory plugin on the workspace (socio-78 PR 6), in place of the broker's own
@@ -15,16 +16,22 @@ import type { BrokerConnection } from './waiting';
 //   machine's, and a list of plain values joined), so a view reads as the broker's would. With no machine, each
 //   view's lists are empty. The `machines` it lists (when each last pushed, and whether that is stale) are kept
 //   for the screens (`machines()`).
+// - **What a push leaves out** is read back from its machine (plugin-details.ts): an approval's whole request
+//   (its text, an AskUserQuestion's questions, an elicitation's form), kept while it waits, and a session's last
+//   reply, kept while its state does. A question or form whose request can't be read is left unreadable (the Inbox
+//   counts it) rather than shown as a permission.
+// - **Approval ids** are each broker's own count, so two machines can both have approval 1: the views name each
+//   approval by an id of this connection's (`approvalId`), and a request about one goes to its machine by its own.
 // - **One item's reads** (a task's chat, an approval's whole request, a session, its transcript and one picture of
-//   it) go to the one machine that holds the item, `GET /api/app/<op>?machine=<m>&…`, run there by its broker and
-//   answered through the plugin. The machine is the one whose view listed the item (by its task, session or id);
-//   with only one machine, that one. The plugin answers 202 `{ pending }` when the broker takes longer than its
-//   wait, and `GET /api/app/call?id=` reads it later.
-// - **Changes** are the plugin's held poll, `GET /api/app/changes?since=&epoch=&wait=`: each answer that says
-//   something changed, or a new epoch (the plugin restarted), is heard as `reconnected`, which reads every view.
+//   it) go to the one machine that holds it, `GET /api/app/<op>?machine=<m>&…`, run there by its broker and answered
+//   through the plugin. The machine is the one whose latest view lists the item (by its task or session); with only
+//   one machine, that one. The plugin answers 202 `{ pending }` when the broker takes longer than its wait, and
+//   `GET /api/app/call?id=` asks again; a call it let go (404 `no_call`) is a timeout.
+// - **Changes** are the plugin's held poll, `GET /api/app/changes?since=&epoch=&wait=`: an answer newer than the
+//   views read, or of a new epoch (the plugin restarted), is heard as `reconnected`, which reads every view.
 // - **Actions** come in the next change (6b): until then a write is refused here, before anything is sent.
 //
-// Node-only, like the rest of src/net.
+// Everything stops with the workspace scope's signal. Node-only, like the rest of src/net.
 
 /** The views the plugin serves, and the lists each has even when no machine sent one. */
 export const PLUGIN_VIEWS = {
@@ -37,9 +44,8 @@ export const PLUGIN_VIEWS = {
 type View = keyof typeof PLUGIN_VIEWS;
 
 /** One item's reads, by the broker path the clients ask and the field that names the item. */
-const ITEM_READS: Readonly<Record<string, { op: string; key: string }>> = {
+const ITEM_READS: Readonly<Record<string, { op: string; key: 'task' | 'id' }>> = {
     '/api/chat': { op: 'chat', key: 'task' },
-    '/api/approval': { op: 'approval', key: 'id' },
     '/api/session': { op: 'session', key: 'id' },
     '/api/session/transcript': { op: 'session/transcript', key: 'id' },
     '/api/session/image': { op: 'session/image', key: 'id' },
@@ -56,6 +62,8 @@ export const CHANGES_WAIT_S = 20;
 export const CHANGES_MIN_HOLD_MS = 1_000;
 /** The change poll's wait after a failed poll: doubling from the first to the last. */
 export const CHANGES_RETRY_MS = [5_000, 60_000] as const;
+/** How many reads of what a push leaves out go at once. */
+export const DETAIL_READS_AT_ONCE = 4;
 
 /** A machine as the views list it: when it last pushed (the plugin's clock), and whether that is stale. */
 export interface PluginMachine {
@@ -71,7 +79,9 @@ export interface PluginConnection extends BrokerConnection {
 
 export interface PluginTransportOptions {
     readonly session: PluginSession;
-    /** Waits between failed change polls (tests pass 0). */
+    /** The workspace scope's signal: the change poll stops with it. */
+    readonly signal: AbortSignal;
+    /** Waits between change polls (tests pass less). */
     readonly sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
 }
 
@@ -82,12 +92,37 @@ const isRecord = (value: unknown): value is Json =>
 const json = (status: number, body: unknown) =>
     new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
-export function createPluginConnection({ session, sleep = wait }: PluginTransportOptions): PluginConnection {
-    /** Which machines listed each item, by the values of its `task`, `session` and `id`. */
-    const holders = new Map<string, Set<string>>();
-    let machines: PluginMachine[] | null = null;
+const NOT_PLACED = 'That isn’t on a machine you keep in Factory. Pull to refresh.';
 
-    const learn = (body: Json) => {
+export function createPluginConnection({
+    session,
+    signal: scope,
+    sleep = wait,
+}: PluginTransportOptions): PluginConnection {
+    /** Each view's latest read: which machines list each task and session. */
+    const holders = new Map<View, Map<string, Set<string>>>();
+    /** Each view's latest read's revision and epoch, the change poll's baseline. */
+    const marks = new Map<View, { rev: number; epoch: string }>();
+    let machines: PluginMachine[] | null = null;
+    /** An approval's id here, by its machine and its broker's id, and back. */
+    const approvalIds = new Map<string, number>();
+    const approvalOf = new Map<number, { machine: string; id: number }>();
+    /** What the pushes leave out, as read from the machines, by what keeps it current. */
+    const requests = new Map<string, Promise<{ tool: string; input: unknown } | null>>();
+    const replies = new Map<string, Promise<string | null>>();
+
+    const approvalId = (machine: string, id: number) => {
+        const key = `${machine}\n${id}`;
+        let mine = approvalIds.get(key);
+        if (mine === undefined) {
+            mine = approvalIds.size + 1;
+            approvalIds.set(key, mine);
+            approvalOf.set(mine, { machine, id });
+        }
+        return mine;
+    };
+
+    const learn = (view: View, body: Json) => {
         if (Array.isArray(body.machines)) {
             machines = body.machines.filter(isRecord).map((row) => ({
                 machine: String(row.machine),
@@ -95,6 +130,10 @@ export function createPluginConnection({ session, sleep = wait }: PluginTranspor
                 stale: row.stale === true,
             }));
         }
+        if (typeof body.rev === 'number' && typeof body.epoch === 'string') {
+            marks.set(view, { rev: body.rev, epoch: body.epoch });
+        }
+        const held = new Map<string, Set<string>>();
         for (const value of Object.values(body)) {
             if (!Array.isArray(value)) {
                 continue;
@@ -103,33 +142,154 @@ export function createPluginConnection({ session, sleep = wait }: PluginTranspor
                 if (!isRecord(item) || typeof item.machine !== 'string') {
                     continue;
                 }
-                for (const field of ['task', 'session', 'id']) {
-                    const named = item[field];
-                    if (typeof named === 'string' || typeof named === 'number') {
-                        const set = holders.get(String(named)) ?? new Set<string>();
+                // A task list's and a session list's items name themselves by `id`; an approval's `id` is its broker's.
+                const named = [item.task, item.session, ...(view === 'work' || view === 'sessions' ? [item.id] : [])];
+                for (const name of named) {
+                    if (typeof name === 'string') {
+                        const set = held.get(name) ?? new Set<string>();
                         set.add(item.machine);
-                        holders.set(String(named), set);
+                        held.set(name, set);
                     }
                 }
             }
         }
+        holders.set(view, held);
     };
 
-    /** The machine that holds `item`, or why there is none to ask. */
+    /** The machine that holds `item` by the latest views, or why there is none to ask. */
     const machineOf = (item: string): string | Response => {
-        const found = holders.get(item);
-        if (found?.size === 1) {
+        const found = new Set<string>();
+        for (const held of holders.values()) {
+            for (const machine of held.get(item) ?? []) {
+                found.add(machine);
+            }
+        }
+        if (found.size === 1) {
             return [...found][0]!;
         }
-        if (found === undefined && machines?.length === 1) {
+        if (found.size === 0 && machines?.length === 1) {
             return machines[0]!.machine;
         }
         return json(404, {
-            error:
-                found === undefined
-                    ? 'That isn’t on a machine you keep in Factory. Pull to refresh.'
-                    : 'More than one of your machines has that. Pull to refresh.',
+            error: found.size === 0 ? NOT_PLACED : 'More than one of your machines has that. Pull to refresh.',
         });
+    };
+
+    /** One call to a machine, its pending answer followed. */
+    const callOn = async (machine: string, op: string, query: URLSearchParams, signal?: AbortSignal) => {
+        const ask = new URLSearchParams({ machine });
+        for (const [name, value] of query) {
+            ask.append(name, value);
+        }
+        const accept = { accept: 'application/json' };
+        let answer = await session.fetch(`/api/app/${op}?${ask}`, { headers: accept, signal });
+        for (let tries = 0; answer.status === 202 && tries < PENDING_TRIES; tries++) {
+            const pending = await readJson(answer, signal).catch(rethrowAbortElse(null));
+            const id = isRecord(pending) && typeof pending.pending === 'string' ? pending.pending : null;
+            if (id === null) {
+                return json(502, { error: 'Factory’s answer wasn’t one the app reads.' });
+            }
+            answer = await session.fetch(`/api/app/call?id=${encodeURIComponent(id)}`, { headers: accept, signal });
+            if (answer.status === 404) {
+                // The plugin let the call go unanswered (CALL_TTL_MS): the machine never answered it.
+                const gone = await readJson(answer, signal).catch(rethrowAbortElse(null));
+                if (isRecord(gone) && gone.error === 'no_call') {
+                    return timedOut(machine);
+                }
+                return json(404, gone);
+            }
+        }
+        return answer.status === 202 ? timedOut(machine) : answer;
+    };
+
+    /** An answer's JSON object, or null for a refusal or anything else. */
+    const objectOf = async (answer: Response, signal?: AbortSignal) => {
+        if (!answer.ok) {
+            return null;
+        }
+        const body = await readJson(answer, signal).catch(rethrowAbortElse(null));
+        return isRecord(body) ? body : null;
+    };
+
+    /** An approval's whole request from its machine, read once while it waits; null when it can't be read. */
+    const requestOf = (machine: string, id: number, signal?: AbortSignal) => {
+        const key = `${machine}\n${id}`;
+        let read = requests.get(key);
+        if (read === undefined) {
+            read = callOn(machine, 'approval', new URLSearchParams({ id: String(id) }), signal)
+                .then((answer) => objectOf(answer, signal))
+                .then(readRequest);
+            requests.set(key, read);
+            // A failed read is asked again on the next view.
+            read.then(
+                (value) => value === null && requests.delete(key),
+                () => requests.delete(key),
+            );
+        }
+        return read.catch(rethrowAbortElse(null));
+    };
+
+    /** A session's last reply from its machine, read once per state it is in; null when it can't be read. */
+    const replyOf = (machine: string, id: string, state: string, signal?: AbortSignal) => {
+        const key = `${machine}\n${id}\n${state}`;
+        let read = replies.get(key);
+        if (read === undefined) {
+            read = callOn(machine, 'session', new URLSearchParams({ id }), signal)
+                .then((answer) => objectOf(answer, signal))
+                .then((body) => (typeof body?.text === 'string' ? body.text : null));
+            replies.set(key, read);
+            read.then(
+                (value) => value === null && replies.delete(key),
+                () => replies.delete(key),
+            );
+        }
+        return read.catch(rethrowAbortElse(null));
+    };
+
+    /** The waiting list as the broker's own: each approval's request, id and kind, each session's reply. */
+    const fillWaiting = async (body: Json, signal?: AbortSignal) => {
+        const items = Array.isArray(body.items) ? body.items : [];
+        const filled = await eachAtMost(DETAIL_READS_AT_ONCE, items, async (item: unknown) => {
+            if (!isRecord(item) || typeof item.machine !== 'string') {
+                return item;
+            }
+            if (item.type === 'approval' && typeof item.id === 'number') {
+                const request = item.more === true ? await requestOf(item.machine, item.id, signal) : null;
+                const id = approvalId(item.machine, item.id);
+                if (request === null) {
+                    // Its tool is its text: a question or a form that can't be read stays out of the list, counted.
+                    const asks = item.text === 'AskUserQuestion' || item.text === 'Elicitation';
+                    return asks ? { type: 'approval', interactive: item.interactive, id } : { ...item, id };
+                }
+                const { text, more } = requestText(request);
+                return item.interactive === true
+                    ? { ...item, id, text, more, questions: askedQuestions(request), form: askedForm(request) }
+                    : { ...item, id, text, more };
+            }
+            if (item.type === 'session' && typeof item.session === 'string' && item.more === true) {
+                const reply = await replyOf(item.machine, item.session, `${item.state}\n${item.rev}`, signal);
+                return reply === null ? item : { ...item, ...clip(reply, 300) };
+            }
+            return item;
+        });
+        sweep(requests, filled, (item) => (item.type === 'approval' ? approvalOf.get(Number(item.id)) : undefined));
+        return { ...body, items: filled };
+    };
+
+    /** The sessions list as the broker's own: each session's last reply. */
+    const fillSessions = async (body: Json, signal?: AbortSignal) => {
+        const sessions = Array.isArray(body.sessions) ? body.sessions : [];
+        const filled = await eachAtMost(DETAIL_READS_AT_ONCE, sessions, async (item: unknown) => {
+            if (!isRecord(item) || typeof item.machine !== 'string' || typeof item.id !== 'string') {
+                return item;
+            }
+            if (item.more !== true) {
+                return item;
+            }
+            const reply = await replyOf(item.machine, item.id, `${item.state}\n${item.since}`, signal);
+            return reply === null ? item : { ...item, ...clip(reply, 300) };
+        });
+        return { ...body, sessions: filled };
     };
 
     const readView = async (view: View, signal?: AbortSignal) => {
@@ -141,36 +301,47 @@ export function createPluginConnection({ session, sleep = wait }: PluginTranspor
         if (!isRecord(body)) {
             return json(502, { error: 'Factory’s answer wasn’t a view.' });
         }
-        learn(body);
-        return json(200, flatten(view, body));
+        learn(view, body);
+        const flat = flatten(view, body);
+        const filled =
+            view === 'waiting'
+                ? await fillWaiting(flat, signal)
+                : view === 'sessions'
+                  ? await fillSessions(flat, signal)
+                  : flat;
+        return json(200, filled);
     };
 
+    /** An approval's whole request, by this connection's id, with that id. */
+    const readApproval = async (query: URLSearchParams, signal?: AbortSignal) => {
+        const mine = Number(query.get('id'));
+        const held = approvalOf.get(mine);
+        if (held === undefined) {
+            return json(404, { error: NOT_PLACED });
+        }
+        const answer = await callOn(held.machine, 'approval', new URLSearchParams({ id: String(held.id) }), signal);
+        const body = await objectOf(answer.clone(), signal);
+        return body === null ? answer : json(answer.status, { ...body, id: mine });
+    };
+
+    /** One item's read on its machine; a chat's approvals with this connection's ids. */
     const readItem = async (op: string, query: URLSearchParams, key: string, signal?: AbortSignal) => {
         const machine = machineOf(query.get(key) ?? '');
         if (machine instanceof Response) {
             return machine;
         }
-        const ask = new URLSearchParams({ machine });
-        for (const [name, value] of query) {
-            ask.append(name, value);
+        const answer = await callOn(machine, op, query, signal);
+        if (op !== 'chat') {
+            return answer;
         }
-        let answer = await session.fetch(`/api/app/${op}?${ask}`, { headers: { accept: 'application/json' }, signal });
-        for (let tries = 0; answer.status === 202 && tries < PENDING_TRIES; tries++) {
-            const pending = await readJson(answer, signal).catch(rethrowAbortElse(null));
-            const id = isRecord(pending) && typeof pending.pending === 'string' ? pending.pending : null;
-            if (id === null) {
-                return json(502, { error: 'Factory’s answer wasn’t one the app reads.' });
-            }
-            answer = await session.fetch(`/api/app/call?id=${encodeURIComponent(id)}`, {
-                headers: { accept: 'application/json' },
-                signal,
-            });
+        const body = await objectOf(answer.clone(), signal);
+        if (body === null || !Array.isArray(body.approvals)) {
+            return answer;
         }
-        if (answer.status === 202) {
-            await readText(answer, signal).catch(rethrowAbortElse(''));
-            return json(504, { error: `${machine} didn’t answer in time. Try again.` });
-        }
-        return answer;
+        const approvals = body.approvals.map((each: unknown) =>
+            isRecord(each) && typeof each.id === 'number' ? { ...each, id: approvalId(machine, each.id) } : each,
+        );
+        return json(answer.status, { ...body, approvals });
     };
 
     const route = async (url: string, init: { method?: string; signal?: AbortSignal | null }) => {
@@ -183,6 +354,9 @@ export function createPluginConnection({ session, sleep = wait }: PluginTranspor
         if (Object.hasOwn(PLUGIN_VIEWS, view)) {
             return readView(view as View, signal);
         }
+        if (pathname === '/api/approval') {
+            return readApproval(searchParams, signal);
+        }
         const item = ITEM_READS[pathname];
         if (item !== undefined) {
             return readItem(item.op, searchParams, item.key, signal);
@@ -194,6 +368,12 @@ export function createPluginConnection({ session, sleep = wait }: PluginTranspor
     const listeners = new Set<(change: { type: string; task: string | null }) => void>();
     let polling: AbortController | null = null;
 
+    /** Whether an answer of `rev` and `epoch` is newer than some view read: the oldest view read is the baseline. */
+    const newerThanViews = (rev: number, epoch: string) => {
+        const read = [...marks.values()];
+        return read.some((mark) => mark.epoch !== epoch || mark.rev < rev);
+    };
+
     const poll = async (signal: AbortSignal) => {
         let since: number | null = null;
         let epoch: string | null = null;
@@ -204,16 +384,22 @@ export function createPluginConnection({ session, sleep = wait }: PluginTranspor
             try {
                 const query = new URLSearchParams({
                     since: String(since ?? 0),
-                    wait: since === null ? '0' : String(CHANGES_WAIT_S),
+                    wait: first ? '0' : String(CHANGES_WAIT_S),
                     ...(epoch === null ? {} : { epoch }),
                 });
-                const answer = await session.fetch(`/api/app/changes?${query}`, { signal });
+                const answer = await session.fetch(`/api/app/changes?${query}`, {
+                    signal,
+                    timeoutMs: (CHANGES_WAIT_S + 15) * 1000,
+                });
                 const body = await readJson(answer, signal);
                 if (!answer.ok || !isRecord(body) || typeof body.rev !== 'number' || typeof body.epoch !== 'string') {
                     throw new Error('changes');
                 }
-                // The first answer only sets where to wait from; after it, a change or a new epoch reads all.
-                const heard = since !== null && (body.changed === true || body.epoch !== epoch || failures > 0);
+                // The first answer is held against the views read (a push between a view and it is a change); then
+                // a change, a new epoch, or a gap after failed polls reads all.
+                const heard = first
+                    ? newerThanViews(body.rev, body.epoch)
+                    : body.changed === true || body.epoch !== epoch || failures > 0;
                 since = body.rev;
                 epoch = body.epoch;
                 failures = 0;
@@ -230,8 +416,8 @@ export function createPluginConnection({ session, sleep = wait }: PluginTranspor
                     return;
                 }
                 failures += 1;
-                const [first, most] = CHANGES_RETRY_MS;
-                await sleep(Math.min(most, first * 2 ** (failures - 1)), signal).catch(() => {});
+                const [least, most] = CHANGES_RETRY_MS;
+                await sleep(Math.min(most, least * 2 ** (failures - 1)), signal).catch(() => {});
             }
         }
     };
@@ -243,9 +429,11 @@ export function createPluginConnection({ session, sleep = wait }: PluginTranspor
         machines: () => machines,
         changes(listener) {
             listeners.add(listener);
-            if (polling === null) {
-                polling = new AbortController();
-                void poll(polling.signal);
+            if (polling === null && !scope.aborted) {
+                const stop = new AbortController();
+                const bound = bind([scope, stop.signal], null);
+                polling = stop;
+                void poll(bound.signal).finally(bound.release);
             }
             return () => {
                 listeners.delete(listener);
@@ -282,6 +470,42 @@ export function flatten(view: View, body: Json): Json {
     return out;
 }
 
+const timedOut = (machine: string) => json(504, { error: `${machine} didn’t answer in time. Try again.` });
+
+/** Keeps only the requests of the approvals still waiting. */
+function sweep(
+    requests: Map<string, unknown>,
+    items: readonly unknown[],
+    placed: (item: Json) => { machine: string; id: number } | undefined,
+) {
+    const waiting = new Set<string>();
+    for (const item of items) {
+        const at = isRecord(item) ? placed(item) : undefined;
+        if (at !== undefined) {
+            waiting.add(`${at.machine}\n${at.id}`);
+        }
+    }
+    for (const key of requests.keys()) {
+        if (!waiting.has(key)) {
+            requests.delete(key);
+        }
+    }
+}
+
+/** `run` over `items`, at most `limit` at a time, in order. */
+async function eachAtMost<T, R>(limit: number, items: readonly T[], run: (item: T) => Promise<R>): Promise<R[]> {
+    const out: R[] = Array.from({ length: items.length });
+    let next = 0;
+    const worker = async () => {
+        while (next < items.length) {
+            const at = next++;
+            out[at] = await run(items[at]!);
+        }
+    };
+    await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+    return out;
+}
+
 const rethrowAbortElse =
     <T>(fallback: T) =>
     (error: unknown): T => {
@@ -293,14 +517,18 @@ const rethrowAbortElse =
 
 function wait(ms: number, signal: AbortSignal): Promise<void> {
     return new Promise((resolve, reject) => {
-        const timer = setTimeout(resolve, ms);
-        signal.addEventListener(
-            'abort',
-            () => {
-                clearTimeout(timer);
-                reject(new AbortedError('changes', signal.reason));
-            },
-            { once: true },
-        );
+        if (signal.aborted) {
+            reject(new AbortedError('changes', signal.reason));
+            return;
+        }
+        const stop = () => {
+            clearTimeout(timer);
+            reject(new AbortedError('changes', signal.reason));
+        };
+        const timer = setTimeout(() => {
+            signal.removeEventListener('abort', stop);
+            resolve();
+        }, ms);
+        signal.addEventListener('abort', stop, { once: true });
     });
 }
