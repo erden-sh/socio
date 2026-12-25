@@ -626,6 +626,18 @@ describe('a request the session waits on, at the end of its transcript (board S2
         expect(posts()).toHaveLength(1);
     });
 
+    it('keeps a sent form shut when the list then fails to read (Sol r2 on #462)', async () => {
+        const tree = await render(h(LiveSessionScreen, { route: { params: { id: 's-4' } } } as never));
+        act(() => (button(tree, 'session-form-folder').props.onChangeText as (text: string) => void)('docs/index'));
+        waitingDown.value = true;
+        await press(tree, 'session-form-send');
+        expect(cards(tree)).toEqual(['live-session-ask-44']);
+        expect(button(tree, 'session-form-send').props.disabled).toBe(true);
+        expect(button(tree, 'session-form-rebuild-Yes').props.disabled).toBe(true);
+        expect(button(tree, 'session-form-folder').props.editable).toBe(false);
+        expect(posts()).toHaveLength(1);
+    });
+
     it("says so when the waiting list can't be read, rather than showing no request", async () => {
         waitingDown.value = true;
         const tree = await render(h(LiveSessionScreen, { route: { params: { id: 's-1' } } } as never));

@@ -53,8 +53,16 @@ import { ago, SIGN_IN_NEEDED } from './waiting-view';
 type Props = NativeStackScreenProps<InboxStack, 'InboxSessionAsk'>;
 type SheetNavigation = NativeStackNavigationProp<InboxStack & FactoryStack>;
 
-/** How a form's empty choice reads (a list may offer "" as an option). */
-export const EMPTY_OPTION = '(empty)';
+/** How a form's empty choice reads (a list may offer "" as an option): two quotes, as the value it sends. */
+export const EMPTY_OPTION = '""';
+
+/** An option's caption: the empty one as two quotes, marked further if a real option already reads so. */
+export function optionCaption(option: string, options: readonly string[]): string {
+    if (option !== '') {
+        return option;
+    }
+    return options.includes(EMPTY_OPTION) ? `${EMPTY_OPTION} (empty)` : EMPTY_OPTION;
+}
 
 /** The reason the app records for a question or form the person declined. */
 export const DECLINED_ON_PHONE = 'declined on the phone';
@@ -299,33 +307,38 @@ export function FormBody({
                           <View key={field.name} className="gap-2" testID={`session-form-${field.name}`}>
                               <Text variant="meta">{fieldLabel(field)}</Text>
                               <View className="flex-row flex-wrap gap-2">
-                                  {(field.type === 'boolean' ? [true, false] : (field.options ?? [])).map((option) => {
-                                      const label =
-                                          option === true
-                                              ? 'Yes'
-                                              : option === false
-                                                ? 'No'
-                                                : option === ''
-                                                  ? EMPTY_OPTION
-                                                  : option;
-                                      const on = fieldValue(values, field.name) === option;
-                                      return (
-                                          <FactoryButton
-                                              key={label}
-                                              label={label}
-                                              variant={on ? 'primary' : 'secondary'}
-                                              selected={on}
-                                              disabled={busy}
-                                              // An optional field's pick, tapped again, is taken back.
-                                              onPress={() =>
-                                                  on && !field.required
-                                                      ? setValues(withoutValue(values, field.name))
-                                                      : set(field.name, option)
-                                              }
-                                              testID={`session-form-${field.name}-${label}`}
-                                          />
-                                      );
-                                  })}
+                                  {(field.type === 'boolean' ? [true, false] : (field.options ?? [])).map(
+                                      (option, index) => {
+                                          const label =
+                                              option === true
+                                                  ? 'Yes'
+                                                  : option === false
+                                                    ? 'No'
+                                                    : optionCaption(option, field.options ?? []);
+                                          const on = fieldValue(values, field.name) === option;
+                                          return (
+                                              <FactoryButton
+                                                  // A choice is told apart by its place, never its caption.
+                                                  key={typeof option === 'boolean' ? label : `option-${index}`}
+                                                  label={label}
+                                                  variant={on ? 'primary' : 'secondary'}
+                                                  selected={on}
+                                                  disabled={busy}
+                                                  // An optional field's pick, tapped again, is taken back.
+                                                  onPress={() =>
+                                                      on && !field.required
+                                                          ? setValues(withoutValue(values, field.name))
+                                                          : set(field.name, option)
+                                                  }
+                                                  testID={
+                                                      typeof option === 'boolean'
+                                                          ? `session-form-${field.name}-${label}`
+                                                          : `session-form-${field.name}-option-${index}`
+                                                  }
+                                              />
+                                          );
+                                      },
+                                  )}
                               </View>
                           </View>
                       ) : (
@@ -354,7 +367,7 @@ export function FormBody({
                 <FactoryButton
                     label="Send"
                     busy={busy}
-                    disabled={answer.kind !== 'ready'}
+                    disabled={busy || answer.kind !== 'ready'}
                     onPress={() => (answer.kind === 'ready' ? send(answer.content) : undefined)}
                     testID="session-form-send"
                 />

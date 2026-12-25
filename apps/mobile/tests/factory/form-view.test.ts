@@ -49,7 +49,9 @@ describe('an MCP form on the phone', () => {
             field('mode', 'enum', false, ['fast', 'full']),
         ];
         expect(formAnswer(fields, {})).toEqual({ kind: 'missing', line: 'Fill in Folder.' });
-        expect(formAnswer(fields, { folder: '   ' })).toEqual({ kind: 'missing', line: 'Fill in Folder.' });
+        // Touched and left empty (or spaces), a required text box answers as typed: the broker checks it.
+        expect(formAnswer([fields[0]!], { folder: '' })).toEqual({ kind: 'ready', content: { folder: '' } });
+        expect(formAnswer([fields[0]!], { folder: '  ' })).toEqual({ kind: 'ready', content: { folder: '  ' } });
         expect(
             formAnswer(fields, { folder: 'docs', note: '', count: ' 3 ', ratio: '0.5', rebuild: false, mode: 'full' }),
         ).toEqual({ kind: 'ready', content: { folder: 'docs', count: 3, ratio: 0.5, rebuild: false, mode: 'full' } });
@@ -87,6 +89,11 @@ describe('an MCP form on the phone', () => {
     it("sends a choice of '' as picked, required or not", () => {
         const fields = [field('mode', 'enum', true, ['', 'full']), field('tier', 'enum', false, ['', 'gold'])];
         expect(formAnswer(fields, { mode: '', tier: '' })).toEqual({ kind: 'ready', content: { mode: '', tier: '' } });
+        // A number box left empty is still missing.
+        expect(formAnswer([field('count', 'integer', true)], { count: ' ' })).toEqual({
+            kind: 'missing',
+            line: 'Fill in Count.',
+        });
         expect(formAnswer(fields, {})).toEqual({ kind: 'missing', line: 'Fill in Mode.' });
     });
 

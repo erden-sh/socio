@@ -67,9 +67,10 @@ export type FormAnswer =
 
 /**
  * The form's content as the broker takes it (each field's name to its value), or what is missing.
- * A choice picked is sent as it is, an empty option included. A text box left blank is left out: a
- * text box can't tell an empty answer from none, so a required one waits for text, and an optional
- * one isn't filled in.
+ * A choice picked is sent as it is, an empty option included. Text is sent as typed, spaces kept: the
+ * broker checks lengths and formats. A required text box the person hasn't touched waits for them; one
+ * they touched and left empty is an empty answer, sent as "". An optional text box left empty is left
+ * out. A number field needs a number.
  */
 export function formAnswer(fields: readonly AskedField[], values: FormValues): FormAnswer {
     const content: Record<string, string | number | boolean> = Object.create(null) as Record<
@@ -78,8 +79,13 @@ export function formAnswer(fields: readonly AskedField[], values: FormValues): F
     >;
     for (const field of fields) {
         const value = fieldValue(values, field.name);
-        const typed = field.type === 'string' || field.type === 'number' || field.type === 'integer';
-        const blank = value === undefined || (typed && typeof value === 'string' && value.trim() === '');
+        const numeric = field.type === 'number' || field.type === 'integer';
+        // A number box needs digits; an optional text box left empty isn't filled in; a required one
+        // touched and left empty answers "" (the broker decides if that's allowed). Choices are as picked.
+        const blank =
+            value === undefined ||
+            (numeric && String(value).trim() === '') ||
+            (field.type === 'string' && !field.required && value === '');
         if (blank) {
             if (field.required) {
                 return { kind: 'missing', line: `Fill in ${field.title}.` };

@@ -269,6 +269,13 @@ describe("a session request's sheet", () => {
         ]);
     });
 
+    it('tells an empty choice from a real option that reads alike (Sol r2 on #462)', async () => {
+        const { optionCaption } = await import('../../src/factory/session-ask-sheet');
+        expect(optionCaption('', ['', 'full'])).toBe('""');
+        expect(optionCaption('', ['', '""'])).toBe('"" (empty)');
+        expect(optionCaption('""', ['', '""'])).toBe('""');
+    });
+
     it("opens the session's live page in the sheet's place", async () => {
         const view = await sheet(43);
         await act(() => view.tree.root.findByProps({ label: 'Open session' }).props.onPress());

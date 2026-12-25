@@ -95,7 +95,7 @@ export function SessionAskPanel({
             {kind === 'form' && item.form !== null ? (
                 <FormBody
                     form={item.form}
-                    busy={busy}
+                    busy={off}
                     send={(content) => void decide('allow', ANSWERED_ON_PHONE, content)}
                 />
             ) : null}
