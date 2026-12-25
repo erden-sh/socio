@@ -69,7 +69,7 @@ describe('the factory variant', () => {
         expect(socioVariant('preview')).toBe('preview');
     });
 
-    it('claims none of the Socio app’s links, sign-in sheet, push relay or Apple sign-in yet', () => {
+    it('claims none of the Socio app’s links, sign-in sheet or Apple sign-in yet', () => {
         const built = config('factory');
         expect(built.name).toBe('Factory');
         expect(built.ios?.bundleIdentifier).toBe('com.ingenioventures.socio.factory');
@@ -78,7 +78,27 @@ describe('the factory variant', () => {
         expect(built.android?.intentFilters).toEqual([]);
         expect(built.extra).toMatchObject({ variant: 'factory', appleSignIn: false });
         expect(built.extra).not.toHaveProperty('authCallback');
+        // No relay unless the build is given one.
         expect(built.extra).not.toHaveProperty('relayOrigin');
+    });
+
+    it('takes the push relay the build is given, and declares the device token for it', () => {
+        const before = process.env.SOCIO_RELAY_ORIGIN;
+        process.env.SOCIO_RELAY_ORIGIN = 'https://relay.example.test';
+        try {
+            const built = config('factory');
+            expect(built.extra).toMatchObject({ relayOrigin: 'https://relay.example.test' });
+            expect(JSON.stringify(built.ios?.privacyManifests)).toContain('NSPrivacyCollectedDataTypeDeviceID');
+            // Production's rules: never plain http.
+            process.env.SOCIO_RELAY_ORIGIN = 'http://localhost:8787';
+            expect(() => config('factory')).toThrow(/is not https/);
+        } finally {
+            if (before === undefined) {
+                delete process.env.SOCIO_RELAY_ORIGIN;
+            } else {
+                process.env.SOCIO_RELAY_ORIGIN = before;
+            }
+        }
     });
 });
 

@@ -19,7 +19,7 @@ import { retryPushRevocation } from './revocation';
 //   registration with an id and secret chosen and kept first
 //   (`socio.<id>.relay`, a workspace key: a retry after a kill makes the same
 //   one), then `POST /api/notifications/push/subscriptions` with
-//   `installed: true` (idempotent by endpoint). Each answer is kept as it comes
+//   `installed: true`, and the Factory app's `app: "factory"` (idempotent by endpoint). Each answer is kept as it comes
 //   (the relay's, then the subscription's id), so a kill after any step ends
 //   with one registration and one subscription. A 400 from the server means its
 //   host list doesn't take the relay (Technical details). A changed `pushKey`,
@@ -154,6 +154,13 @@ export interface PushManagerDeps {
      */
     readonly relayAt?: (origin: string) => RelayClient | null;
     readonly app: PushApp;
+    /**
+     * The plugin whose app this is, sent to the workspace (never the relay) as the subscription's
+     * `app` with every subscription (the Factory app: `factory`): the server then sends it that
+     * plugin's notices only, and the plugin's notices to it instead of the Socio app
+     * (src/server/notifications/service.ts `targetsFor`). None: the Socio app, which gets Socio's own.
+     */
+    readonly serverApp?: string;
     readonly randomBytes: (length: number) => Uint8Array;
     /** The device clock. */
     readonly now: () => number;
@@ -551,6 +558,7 @@ export function createPushManager(deps: PushManagerDeps): PushManager {
                     endpoint: `${origin}/v1/push/${registrationId}`,
                     keys: { p256dh: keys.p256dh, auth: keys.auth },
                     installed: true,
+                    ...(deps.serverApp === undefined ? {} : { app: deps.serverApp }),
                 },
             });
         } catch {

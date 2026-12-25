@@ -239,6 +239,7 @@ interface Bench {
         relay?: boolean;
         canRegister?: boolean;
         forgetWaitMs?: number;
+        serverApp?: string;
     }): PushManager;
 }
 
@@ -260,6 +261,7 @@ async function bench({ relayTimeoutMs }: { relayTimeoutMs?: number } = {}): Prom
             relay: withRelay = true,
             canRegister = true,
             forgetWaitMs,
+            serverApp,
         }: Parameters<Bench['manager']>[0] = {}) =>
             createPushManager({
                 store: { ...store, registry },
@@ -271,6 +273,7 @@ async function bench({ relayTimeoutMs }: { relayTimeoutMs?: number } = {}): Prom
                 relay: withRelay ? relay.client : null,
                 relayOrigin: withRelay ? RELAY : null,
                 app: APP,
+                ...(serverApp === undefined ? {} : { serverApp }),
                 randomBytes: nodeRandomBytes,
                 now: () => clock.now,
                 forgetWaitMs,
@@ -324,6 +327,31 @@ describe('registering', () => {
         expect(b.native.index.get(id)).toBe(ada.id);
         // The extension can tell a lock from the lease from the first push on.
         expect(b.native.flags.get(ada.id)).toEqual({ locked: false, leaseLockAt: expect.any(Number) });
+    });
+
+    it('subscribes the Factory app as the Factory plugin’s, and never tells the relay', async () => {
+        const b = await bench();
+        const ada = await addWorkspace(b.store, 'https://brain.example.test', 'u-ada');
+        const server = fakeServer();
+        expect(await b.manager({ serverApp: 'factory' }).ensure(scopeOf(ada, server))).toEqual({
+            kind: 'subscribed',
+            subscriptionId: 'sub-1',
+        });
+        const [id] = [...b.relay.registrations.keys()];
+        expect(server.requests[1]!.init.json).toEqual({
+            endpoint: `${RELAY}/v1/push/${id}`,
+            keys: b.native.keys.get(ada.id),
+            installed: true,
+            app: 'factory',
+        });
+        expect(JSON.parse(b.relay.requests[0]!.body)).not.toHaveProperty('app');
+        expect(b.relay.requests[0]!.body).not.toContain('factory');
+        // Every subscription says so again, the daily check's included: a new endpoint without it would be Socio's.
+        b.clock.now += 2 * 24 * 60 * 60 * 1000;
+        await b.manager({ serverApp: 'factory' }).ensure(scopeOf(ada, server), { force: true });
+        const posts = server.requests.filter(({ path, init }) => path === SUBSCRIPTIONS_PATH && init.method === 'POST');
+        expect(posts.length).toBeGreaterThan(1);
+        expect(posts.every(({ init }) => (init.json as { app?: string }).app === 'factory')).toBe(true);
     });
 
     it('sends nothing personal to the relay: no cookie, Origin, workspace origin, email, name or user id', async () => {

@@ -3,6 +3,7 @@ import { useEffect, useRef } from 'react';
 import { View } from 'react-native';
 
 import { useSay } from '../i18n/use-t';
+import type { Line } from '../i18n/words';
 import { notificationAsk, useNotificationAsk } from '../platform/notification-ask';
 import { ASK_COPY } from '../push';
 import { Button, AppSymbol, Text } from '../ui';
@@ -12,7 +13,19 @@ import { Button, AppSymbol, Text } from '../ui';
 // Closing it any other way (a swipe, back) is Not now. `NotificationAskWatcher`,
 // in the shell's tabs, opens it when a trigger asks.
 
+/** What the explanation says: Socio's (`ASK_COPY`), or another app's of this codebase (the Factory app's). */
+export interface AskCopy {
+    readonly title: Line;
+    readonly body: Line;
+    readonly allow: Line;
+    readonly notNow: Line;
+}
+
 export function NotificationAskScreen() {
+    return <NotificationAskSheet copy={ASK_COPY} />;
+}
+
+export function NotificationAskSheet({ copy }: { readonly copy: AskCopy }) {
     const say = useSay();
     const navigation = useNavigation();
     const chose = useRef(false);
@@ -38,17 +51,17 @@ export function NotificationAskScreen() {
             <View className="items-center gap-3">
                 <AppSymbol name="bell" size={32} color="primary" />
                 <Text accessibilityRole="header" variant="headline" className="text-center">
-                    {say(ASK_COPY.title)}
+                    {say(copy.title)}
                 </Text>
                 <Text variant="subheadline" tone="muted" className="text-center">
-                    {say(ASK_COPY.body)}
+                    {say(copy.body)}
                 </Text>
             </View>
             <View className="gap-2">
-                <Button label={say(ASK_COPY.allow)} onPress={() => answer(true)} testID="notification-ask-allow" />
+                <Button label={say(copy.allow)} onPress={() => answer(true)} testID="notification-ask-allow" />
                 <Button
                     variant="ghost"
-                    label={say(ASK_COPY.notNow)}
+                    label={say(copy.notNow)}
                     onPress={() => answer(false)}
                     testID="notification-ask-not-now"
                 />

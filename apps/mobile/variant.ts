@@ -10,7 +10,8 @@ export const VARIANTS = {
     // The Factory app (memos/FACTORY-MOBILE-APP.md): a Socio-family app for agent sessions, separate from
     // the company-brain app, on the same Socio server and accounts. Its screens are compiled into this
     // variant alone. Until it has its own link path and sign-in (it signs in with Socio accounts, as the
-    // Socio app does), app.config.ts gives it none of Socio's links, sign-in sheet, social sign-in or relay.
+    // Socio app does), app.config.ts gives it none of Socio's links, sign-in sheet or social sign-in; it
+    // does take the push relay (socio-78).
     factory: { name: 'Factory', id: 'com.ingenioventures.socio.factory', scheme: 'factory' },
 } as const;
 
