@@ -257,7 +257,9 @@ export function createPluginConnection({
             readAllAgain();
         }
         // An answer from a plugin run another answer already replaced counts for nothing, whatever order it came in.
-        if (!(await current(epoch, signal))) {
+        // The run is checked again after the wait, with nothing asynchronous between that and the writes below: an ask
+        // may have changed the run meanwhile.
+        if (!(await current(epoch, signal)) || (epoch !== null && epoch !== run)) {
             return false;
         }
         const before = placed.get(view);
