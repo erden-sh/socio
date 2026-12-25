@@ -24,13 +24,14 @@ export const THIS_MACHINE = 'this machine';
 /** Text that is no name: empty, the broker's own placeholder for an unnamed session, or a stray null. */
 const NOT_A_NAME = new Set(['', 'null', 'undefined', '(unnamed)']);
 
-const ID_SHAPES = String.raw`t-\d+|[mq]-[0-9a-z]{4,}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{16,}`;
+// A task's id may carry its machine (task-ids.ts: `t-2@beastie`), as the plugin transport hands it.
+const ID_SHAPES = String.raw`t-\d+(?:@[\w.-]+)?|[mq]-[0-9a-z]{4,}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{16,}`;
 
 /** Text that is wholly an id (no name, even if the broker sent it as one). */
 const WHOLE_ID = new RegExp(`^(?:${ID_SHAPES})$`, 'i');
 
 /**
- * Ids as the factory writes them: task `t-12`, machine `m-…`, partition `q-…`, and UUIDs and long hex
+ * Ids as the factory writes them: task `t-12` (or `t-12@beastie`), machine `m-…`, partition `q-…`, and UUIDs and long hex
  * (session ids, hashes). A view's text that matches leaks an id; the tests scan views' output with it.
  */
 export const RAW_ID = new RegExp(String.raw`\b(?:${ID_SHAPES})\b|\bnull\b|\bundefined\b`, 'i');

@@ -61,6 +61,11 @@ describe('the name book', () => {
         expect(cleanName('  Socio   Factory ')).toBe('Socio Factory');
     });
 
+    it('knows a task id with its machine (the plugin transport’s) for an id, never a name', () => {
+        expect(cleanName('t-2@beastie')).toBeNull();
+        expect(showsRawId('Waiting on t-12@rog')).toBe(true);
+    });
+
     it('tells its listeners once per change, and a view per version is a new object', () => {
         const book = createNameBook();
         const heard = vi.fn();
