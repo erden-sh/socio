@@ -6,6 +6,7 @@ export {
     appBuild,
     appLocales,
     clearWebViewData,
+    forgetOriginCookies,
     deleteAppSnapshots,
     excludeFromBackup,
     getFileProtection,

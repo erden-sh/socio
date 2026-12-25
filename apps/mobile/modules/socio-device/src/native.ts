@@ -37,6 +37,8 @@ export interface SocioDeviceNative extends EventEmitter<SocioDeviceEvents> {
     wasPrewarmed(): boolean;
     reportFullyDrawn(): Promise<boolean>;
     clearWebViewData(): Promise<boolean>;
+    /** Android: expires the web views' cookies on `origin` alone, answering the names left. iOS: does nothing, []. */
+    forgetOriginCookies(origin: string): Promise<string[]>;
     /** iOS only: Android's is a no-op that answers 0. */
     deleteAppSnapshots(): Promise<number>;
     appBuild(): AppBuild;
