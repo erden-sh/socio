@@ -814,6 +814,14 @@ export function fixtureRead(answers: ReturnType<typeof fixtureAnswers>, url: URL
             const found = answers.chats[query.get('task') ?? ''];
             return found === undefined ? json(NOT_FOUND, 404) : json(chatPage(found, Number(query.get('after') ?? 0)));
         }
+        case '/api/signin': {
+            // An open sign-in's page, as the broker's `signinDetail` reads it (socio-plugins#287).
+            const items = (answers.waiting as { items: readonly Record<string, unknown>[] }).items;
+            const found = items.find((item) => item.type === 'signin' && item.account === query.get('account'));
+            return found === undefined
+                ? json({ error: 'no sign-in is open for this account' }, 400)
+                : json({ account: found.account, url: found.url, expires_in: found.expires_in });
+        }
         case '/api/session': {
             const found = answers.sessionTexts[query.get('id') ?? ''];
             return found === undefined ? json(NOT_FOUND, 404) : json({ text: found });

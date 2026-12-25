@@ -22,6 +22,7 @@ import {
     loadApprovalDetail,
     loadWaiting,
     readWaiting,
+    sendSigninCode,
 } from '../../src/net/factory/waiting';
 import { cancelTask, loadWork, startTask } from '../../src/net/factory/work';
 import type { FetchFunction } from '../../src/net/fetch-function';
@@ -87,6 +88,7 @@ const ACTION_FIELDS: Readonly<Record<string, readonly string[]>> = {
     cancel: ['task'],
     'session-send': ['session', 'text'],
     'session-ack': ['session', 'rev'],
+    'signin-code': ['account', 'code'],
 };
 
 /** A machine with only some of its lists: no sessions listed, or nothing waiting. */
@@ -117,33 +119,35 @@ function bare(): Answers {
 function pushed(view: (typeof VIEWS)[number], answers: Answers): Obj {
     const raw = answers[view] as Obj;
     if (view === 'waiting') {
-        const items = (raw.items as Obj[])
-            .filter((item) => item.type !== 'signin')
-            .map((item) => {
-                if (item.type === 'approval') {
-                    const fields = [
-                        'type',
-                        'interactive',
-                        'id',
-                        'task',
-                        'session',
-                        'goal',
-                        'account',
-                        'label',
-                        'chat',
-                        'at',
-                        'waited',
-                        'notices',
-                        'escalated',
-                    ];
-                    return { ...pick(item, fields), text: String(item.text).split(' ', 1)[0], more: true };
-                }
-                if (item.type === 'session') {
-                    const fields = ['type', 'session', 'state', 'rev', 'at', 'goal', 'account', 'label', 'chat'];
-                    return { ...pick(item, fields), text: '', more: true };
-                }
-                return item;
-            });
+        const items = (raw.items as Obj[]).map((item) => {
+            // An open sign-in goes as a flag and its account only: never its page (socio-plugins#287).
+            if (item.type === 'signin') {
+                return pick(item, ['type', 'id', 'account', 'goal', 'at', 'expires_in']);
+            }
+            if (item.type === 'approval') {
+                const fields = [
+                    'type',
+                    'interactive',
+                    'id',
+                    'task',
+                    'session',
+                    'goal',
+                    'account',
+                    'label',
+                    'chat',
+                    'at',
+                    'waited',
+                    'notices',
+                    'escalated',
+                ];
+                return { ...pick(item, fields), text: String(item.text).split(' ', 1)[0], more: true };
+            }
+            if (item.type === 'session') {
+                const fields = ['type', 'session', 'state', 'rev', 'at', 'goal', 'account', 'label', 'chat'];
+                return { ...pick(item, fields), text: '', more: true };
+            }
+            return item;
+        });
         return { ...raw, items };
     }
     if (view === 'sessions') {
@@ -347,7 +351,7 @@ function fakePlugin(
             }
             return done;
         }
-        if (view === 'approval' && state.failingDetails.has(host)) {
+        if ((view === 'approval' || view === 'signin') && state.failingDetails.has(host)) {
             return json({ error: 'The broker answered 500.' }, 502);
         }
         const query = new URLSearchParams(at.search);
@@ -413,8 +417,11 @@ describe('every view through the plugin, as the broker’s', () => {
         expect(list.sessions.map((each) => each.text)).toEqual(
             list.sessions.map((each) => clip(texts[each.session] ?? '', 300).text),
         );
-        // Sign-ins aren't pushed (their page is opened on the phone itself), so none shows through the plugin.
-        expect(list.signins).toEqual([]);
+        // A sign-in's page isn't pushed: it is read back from its machine.
+        const signin = readWaiting(machine().waiting).signins[0]!;
+        expect(list.signins.map(({ id, account, url }) => ({ id, account, url }))).toEqual([
+            { id: signin.id, account: signin.account, url: signin.url },
+        ]);
         expect(connection.machines()).toEqual([{ machine: 'beastie', ageMs: 1000, stale: false }]);
     });
 
@@ -633,6 +640,18 @@ describe('every view through the plugin, as the broker’s', () => {
         state.machines = { beastie: machine() };
         await loadSessions(connection);
         expect(calls('session').length).toBe(4);
+    });
+
+    it('takes a question’s choices and a form’s fields from the broker’s read when it sends them', async () => {
+        const answers = machine();
+        const approvals = answers.approvals as Record<number, Obj>;
+        const own = [{ question: 'Keep the 2019 tags?', header: 'Broker', multi: false, options: [] }];
+        approvals[43]!.questions = own;
+        approvals[44]!.form = { message: 'From the broker', fields: [], more: false };
+        const { connection } = fakePlugin({ beastie: answers });
+        const list = await loadWaiting(connection);
+        expect(list.sessionApprovals.map((item) => item.questions?.[0]?.header ?? null)).toContain('Broker');
+        expect(list.sessionApprovals.map((item) => item.form?.message ?? null)).toContain('From the broker');
     });
 
     it('leaves a question whose request can’t be read out, counted, never shown as a permission', async () => {
@@ -1177,18 +1196,40 @@ describe('actions, through the plugin to the machine that holds what they act on
         expect(posts).toEqual([]);
     });
 
-    it('sends nothing it can’t place, and no Claude sign-in code until the plugin relays one', async () => {
-        const { connection, posts, requests } = await twoMachines();
+    it('sends nothing it can’t place', async () => {
+        const { connection, posts } = await twoMachines();
         await expect(sendMessage(connection, 'no-such-task', 'Hi')).rejects.toMatchObject({ status: 404 });
         await expect(decideApproval(connection, { id: 999 }, 'deny', 'No')).rejects.toMatchObject({ status: 404 });
-        const asked = requests.length;
-        const answer = await connection.fetch(`${PLUGIN_ROUTE_ORIGIN}/api/signin-code`, {
-            method: 'POST',
-            body: JSON.stringify({ account: 'Claude main', code: 'abc' }),
-        });
-        expect(answer.status).toBe(501);
-        expect(requests).toHaveLength(asked);
+        await expect(sendSigninCode(connection, { account: 'Nobody' }, 'abc')).rejects.toMatchObject({ status: 404 });
         expect(posts).toEqual([]);
+    });
+
+    it('sends a Claude sign-in’s code to the machine whose list shows it open', async () => {
+        const { connection, posts, calls } = fakePlugin({ beastie: without('waiting'), rog: machine() });
+        const list = await loadWaiting(connection);
+        const signin = list.signins[0]!;
+        // Its page came from rog, the one machine that has it open.
+        expect(signin.url).toBe(readWaiting(machine().waiting).signins[0]!.url);
+        expect(
+            calls('signin').map((url) => [url.searchParams.get('machine'), url.searchParams.get('account')]),
+        ).toEqual([['rog', signin.account]]);
+        await sendSigninCode(connection, signin, '  code-1234 ');
+        expect(posts).toEqual([
+            { host: 'rog', op: 'signin-code', body: { account: signin.account, code: 'code-1234' } },
+        ]);
+        // The page is read once while it stays listed.
+        await loadWaiting(connection);
+        expect(calls('signin')).toHaveLength(1);
+    });
+
+    it('shows a sign-in with nothing to open when its page can’t be read, and asks again next time', async () => {
+        const { connection, state, calls } = fakePlugin({ beastie: machine() });
+        state.failingDetails.add('beastie');
+        expect((await loadWaiting(connection)).signins.map((each) => each.url)).toEqual([null]);
+        state.failingDetails.clear();
+        const again = await loadWaiting(connection);
+        expect(again.signins[0]!.url).toMatch(/^https:/);
+        expect(calls('signin')).toHaveLength(2);
     });
 });
 

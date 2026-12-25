@@ -14,16 +14,39 @@ export function clip(text: string, n: number): { readonly text: string; readonly
     return text.length > n ? { text: `${text.slice(0, n - 1)}…`, more: true } : { text, more: false };
 }
 
-/** An approval's tool and input, from its whole request (`/api/approval?id=`), or null when it can't be read. */
-export function readRequest(detail: unknown): { readonly tool: string; readonly input: unknown } | null {
+/** An approval's whole request: its tool and input, and the questions and form when the broker's read sent them. */
+export interface ApprovalRequest {
+    readonly tool: string;
+    readonly input: unknown;
+    /** The broker's own questions (null for another tool), from a broker with socio-plugins#288; else absent. */
+    readonly questions?: unknown[] | null;
+    /** The broker's own form (null for another tool), likewise. */
+    readonly form?: Json | null;
+}
+
+/** An approval's whole request (`/api/approval?id=`), or null when it can't be read. */
+export function readRequest(detail: unknown): ApprovalRequest | null {
     if (!isRecord(detail) || typeof detail.tool !== 'string' || typeof detail.input !== 'string') {
         return null;
     }
+    let input: unknown;
     try {
-        return { tool: detail.tool, input: JSON.parse(detail.input) as unknown };
+        input = JSON.parse(detail.input) as unknown;
     } catch {
         return null;
     }
+    // A broker that reads its questions and form sends them for every approval, absent for another tool.
+    const sent = 'questions' in detail || 'form' in detail;
+    return {
+        tool: detail.tool,
+        input,
+        ...(sent
+            ? {
+                  questions: Array.isArray(detail.questions) ? detail.questions : null,
+                  form: isRecord(detail.form) ? detail.form : null,
+              }
+            : {}),
+    };
 }
 
 /** The waiting list's text for a request, as the broker writes it: the tool, then its input as JSON. */
