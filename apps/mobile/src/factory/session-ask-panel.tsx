@@ -22,6 +22,8 @@ import { ago } from './waiting-view';
 
 export const NEEDS_APPROVAL = 'Needs your approval';
 export const NEEDS_ANSWER = 'Needs your answer';
+/** Under a request the broker took, until the waiting list drops it. */
+export const ASK_SENT = 'Sent. The session takes it from here.';
 
 /** The requests the waiting list holds for one session, oldest first, as the session asked them. */
 export function asksFor(asks: readonly SessionApproval[] | null, session: string): readonly SessionApproval[] {
@@ -40,9 +42,14 @@ export function SessionAskPanel({
     readonly done: () => Promise<void>;
 }) {
     const [busy, setBusy] = useState(false);
+    // Once the broker took an answer the card takes no other, even while (or if) the list's read fails.
+    const [sent, setSent] = useState(false);
     const [problem, setProblem] = useState<string | null>(null);
     const kind = sessionAskKind(item);
     const decide = async (decision: 'allow' | 'deny', reason: string, answers?: ApprovalAnswers) => {
+        if (busy || sent) {
+            return;
+        }
         setBusy(true);
         setProblem(null);
         const failure = await decideApproval(connection, item, decision, reason, answers).then(
@@ -50,9 +57,12 @@ export function SessionAskPanel({
             (error: unknown) => (error instanceof Error ? error.message : 'That did not go through.'),
         );
         setProblem(failure);
-        setBusy(false);
+        setSent(failure === null);
+        // The controls stay off until the transcript and the list are read again.
         await done();
+        setBusy(false);
     };
+    const off = busy || sent;
     return (
         <View
             className="gap-3 rounded-3xl border border-paused-banner-border bg-paused-banner p-4"
@@ -70,14 +80,14 @@ export function SessionAskPanel({
                 <PermissionBody
                     connection={connection}
                     item={item}
-                    busy={busy}
+                    busy={off}
                     decide={(decision, reason) => void decide(decision, reason)}
                 />
             ) : null}
             {kind === 'question' ? (
                 <QuestionBody
                     questions={item.questions ?? []}
-                    busy={busy}
+                    busy={off}
                     answer={(answers) => void decide('allow', ANSWERED_ON_PHONE, answers)}
                 />
             ) : null}
@@ -89,11 +99,12 @@ export function SessionAskPanel({
                 />
             ) : null}
             {problem === null ? null : <Banner tone="error">{problem}</Banner>}
+            {sent ? <Text tone="muted">{ASK_SENT}</Text> : null}
             {kind === 'permission' ? null : (
                 <FactoryButton
                     label="Decline"
                     variant="ghost"
-                    disabled={busy}
+                    disabled={off}
                     onPress={() => void decide('deny', DECLINED_ON_PHONE)}
                     testID={`live-session-ask-${item.id}-decline`}
                 />

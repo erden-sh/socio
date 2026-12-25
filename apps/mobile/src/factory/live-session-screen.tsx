@@ -53,6 +53,8 @@ export const SESSION_GONE = 'This session has ended.';
 
 /** How often what came since is read while the session works, and otherwise. */
 export const WORKING_REFRESH_MS = 5000;
+/** When the waiting list can't be read: whether the session waits on the person is unknown. */
+export const ASKS_UNREAD = "What this session waits on couldn't be read. Pull down to read it again.";
 export const IDLE_REFRESH_MS = 30_000;
 
 export function LiveSessionScreen({ route }: Pick<NativeStackScreenProps<FactoryStack, 'LiveSession'>, 'route'>) {
@@ -238,7 +240,11 @@ function ConnectedSession({ connection, id }: { readonly connection: BrokerConne
                 testID="live-session-status"
             >
                 {/* A session that ended answers the transcript with a refusal: "ended" says it. */}
-                <FailureBanners states={gone ? [state] : [state, transcriptState(view)]} />
+                <FailureBanners states={gone ? [state] : [state, transcriptState(view), waiting.state]} />
+                {/* No list read yet: the session may still wait on something, which isn't "nothing". */}
+                {!gone && waiting.state.kind === 'failed' && waiting.state.list === null ? (
+                    <Banner tone="warning">{ASKS_UNREAD}</Banner>
+                ) : null}
                 {gone ? <Banner tone="info">{SESSION_GONE}</Banner> : null}
                 {view.unreadable > 0 ? <Banner tone="warning">{UNREADABLE(view.unreadable)}</Banner> : null}
             </View>
