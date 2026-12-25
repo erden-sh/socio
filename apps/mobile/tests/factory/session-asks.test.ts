@@ -104,6 +104,7 @@ vi.mock('../../src/factory/phone-ui', () => ({
     FactoryButton: (props: Record<string, unknown>) => h('button', props),
     FactoryField: (props: Record<string, unknown>) => h('field', props),
     WideBox: ({ children }: { children: ReactNode }) => h('wide', null, children),
+    CommandText: ({ command }: { command: string }) => h('text', null, command),
     TapCard: ({ children, onPress, testID }: { children: ReactNode; onPress: () => void; testID: string }) =>
         h('card', { onPress, testID }, children),
 }));
@@ -242,6 +243,20 @@ describe("a session request's sheet", () => {
         expect(posts().map((call) => call.body)).toEqual([
             { id: 42, decision: 'allow', reason: 'Checked the commits' },
         ]);
+    });
+
+    it('says what a permission asks in words, never its JSON, on the card and in the sheet (factory-330)', async () => {
+        const words = (tree: ReactTestRenderer) =>
+            tree.root
+                .findAllByType('text' as never)
+                .flatMap((node) => [node.props.children].flat())
+                .filter((child): child is string => typeof child === 'string');
+        for (const view of [await card(42), await sheet(42)]) {
+            const shown = words(view.tree);
+            expect(shown).toContain('Push 2 commits to main');
+            expect(shown).toContain('git push origin main');
+            expect(shown.some((line) => line.includes('{') || line.includes('"command"'))).toBe(false);
+        }
     });
 
     it('keeps the sheet open and says why when the broker refuses', async () => {

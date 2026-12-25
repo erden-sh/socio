@@ -21,6 +21,7 @@ import {
     FORM_AT_TERMINAL,
     SESSION_ASK_GONE,
     sessionAskKind,
+    sessionAskRequest,
     sessionAskText,
     sessionAskWord,
     togglePick,
@@ -297,7 +298,10 @@ describe("an interactive session's request in the Inbox", () => {
     it("says what each asks, in the session's words", () => {
         expect(sessionAskText(byId(43))).toBe('Delete the 2019 tags too?');
         expect(sessionAskText(byId(44))).toBe('Where should the index go?');
-        expect(sessionAskText(byId(42))).toContain('git push origin main');
+        // A permission says what the tool asks to do, never its JSON (factory-330).
+        expect(sessionAskText(byId(42))).toBe('Push 2 commits to main');
+        expect(sessionAskRequest(byId(42))?.command).toBe('git push origin main');
+        expect(sessionAskRequest(byId(43))).toBeNull();
         const two = { ...byId(43), questions: [question, { ...question, question: 'And the 2020 ones?' }] };
         expect(sessionAskText(two)).toBe('Delete the 2019 tags too? (and 1 more question)');
         expect(FORM_AT_TERMINAL).toContain('at the terminal');
