@@ -13,9 +13,20 @@ const calls = {
     setCommitGuard: vi.fn(),
     setWorkspaceScreenOpener: vi.fn(),
     setScannedLinkOpener: vi.fn(),
+    clearWebViewData: vi.fn(() => Promise.resolve(true)),
+    admitWorkspace: vi.fn(() => Promise.resolve('found')),
 };
+/** The order the launch's first steps ran in. */
+const order: string[] = [];
 /** What the stood-in store says: open with a workspace on the phone, or on its first launch. */
-const store = { gate: 'app' as 'app' | 'add-workspace' | 'locked' };
+const store = {
+    gate: 'app' as 'app' | 'add-workspace' | 'locked',
+    /** The open workspace's session (sync/session.ts): still good, or past its expiry. */
+    session: 'signed-in' as 'signed-in' | 'expired',
+};
+/** The open workspace, as a copy an earlier build kept (5806 or 5832). */
+const KEPT = { origin: 'https://acme.example.com', name: 'Acme' };
+const SCOPE = { fetch: vi.fn(), workspace: KEPT };
 
 const OPEN = { kind: 'open' };
 const IDLE = { kind: 'idle' };
@@ -99,6 +110,12 @@ function mockNeighbors(socioSignIn: boolean) {
     vi.doMock('../../src/factory/plugin-gate', () => ({
         pluginGuard: () => 'plugin-guard',
         pluginState: { subscribe: () => () => undefined, get: () => PLUGIN_IDLE },
+        admitWorkspace: calls.admitWorkspace,
+    }));
+    vi.doMock('../../modules/socio-device', () => ({ clearWebViewData: calls.clearWebViewData }));
+    vi.doMock('../../src/live', () => ({
+        useWorkspaceScope: () => SCOPE,
+        useSessionState: () => store.session,
     }));
     vi.doMock('../../src/platform/fetch', () => ({ appFetch: vi.fn() }));
     vi.doMock('../../src/platform/user-agent', () => ({ APP_USER_AGENT: 'Socio-test/1' }));
@@ -133,7 +150,17 @@ beforeEach(() => {
     for (const call of Object.values(calls)) {
         call.mockClear();
     }
+    order.length = 0;
+    calls.clearWebViewData.mockImplementation(() => {
+        order.push('clear-web-data');
+        return Promise.resolve(true);
+    });
+    calls.startLaunch.mockImplementation(() => {
+        order.push('start-launch');
+    });
+    calls.admitWorkspace.mockImplementation(() => Promise.resolve('found'));
     store.gate = 'app';
+    store.session = 'signed-in';
 });
 afterEach(() => {
     vi.resetModules();
@@ -161,6 +188,8 @@ describe('SOCIO_SIGN_IN off (the default until socio-78 PR 6)', () => {
         expect(calls.setCommitGuard).not.toHaveBeenCalled();
         expect(calls.setWorkspaceScreenOpener).not.toHaveBeenCalled();
         expect(calls.setScannedLinkOpener).not.toHaveBeenCalled();
+        // Access's cookies are its sign-in while it is the way in: nothing clears them.
+        expect(calls.clearWebViewData).not.toHaveBeenCalled();
     });
 
     it('lands a tester who signed in to a workspace on 5806 or 5832, or none, on Access, never Add a workspace', async () => {
@@ -194,5 +223,66 @@ describe('SOCIO_SIGN_IN on (#470, for socio-78 PR 6)', () => {
         expect(names.indexOf('plugin-cover')).toBeLessThan(names.indexOf('plugin-connection'));
         expect(names.indexOf('plugin-connection')).toBeLessThan(names.indexOf('factory-screens'));
         expect(names).not.toContain('access-gate');
+    });
+});
+
+describe('the first launch of the Socio-only build, from each state a tester’s phone can be in', () => {
+    it('Access-paired (5834 to 5901): the web views’ stores are cleared before anything else runs', async () => {
+        await launched(true);
+        expect(calls.clearWebViewData).toHaveBeenCalledTimes(1);
+        expect(order).toEqual(['clear-web-data', 'start-launch']);
+    });
+
+    it('a clearing that fails holds nothing up: the launch goes on, with no error screen', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        calls.clearWebViewData.mockImplementation(() => Promise.reject(new Error('no context')));
+        try {
+            store.gate = 'add-workspace';
+            const names = await launched(true);
+            expect(calls.startLaunch).toHaveBeenCalledTimes(1);
+            expect(names).toContain('socio-onboarding');
+            expect(names).not.toContain('launch-failed');
+            expect(warn).toHaveBeenCalledTimes(1);
+        } finally {
+            warn.mockRestore();
+        }
+    });
+
+    it('no stored workspace: one Socio sign-in, Add a workspace, with no error or lock screen', async () => {
+        store.gate = 'add-workspace';
+        const names = await launched(true);
+        expect(names).toContain('socio-onboarding');
+        for (const other of ['socio-locked', 'factory-screens', 'workspace-failed', 'signing-out']) {
+            expect(names).not.toContain(other);
+        }
+        expect(calls.admitWorkspace).not.toHaveBeenCalled();
+    });
+
+    it('a stored workspace whose session is good goes straight in, and the plugin check runs behind it', async () => {
+        const names = await launched(true);
+        expect(names).toContain('factory-screens');
+        expect(names).not.toContain('socio-locked');
+        expect(calls.admitWorkspace).toHaveBeenCalledTimes(1);
+        const [deps, signal] = calls.admitWorkspace.mock.calls[0] as unknown as [Record<string, unknown>, AbortSignal];
+        expect(deps).toMatchObject({ request: SCOPE.fetch, origin: KEPT.origin, workspace: KEPT.name });
+        expect(typeof deps.open).toBe('function');
+        expect(signal.aborted).toBe(false);
+    });
+
+    it('a stored workspace whose session ran out shows the sign-in for it, and reads nothing', async () => {
+        store.session = 'expired';
+        const names = await launched(true);
+        expect(names).toContain('socio-locked');
+        expect(names).not.toContain('plugin-connection');
+        expect(names).not.toContain('factory-screens');
+        expect(calls.admitWorkspace).not.toHaveBeenCalled();
+    });
+
+    it('a stored workspace the server ended or locked shows the same sign-in, never the Factory', async () => {
+        store.gate = 'locked';
+        const names = await launched(true);
+        expect(names).toContain('socio-locked');
+        expect(names).not.toContain('factory-screens');
+        expect(calls.admitWorkspace).not.toHaveBeenCalled();
     });
 });

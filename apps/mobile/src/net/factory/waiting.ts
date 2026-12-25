@@ -15,7 +15,7 @@ import { readJson } from '../read-body';
 export const CLIENT_NAME = 'factory-mobile/1';
 
 export interface BrokerConnection {
-    /** `https://factory.erden.sh`, no trailing slash. */
+    /** The origin the clients address the broker at (the transport's `PLUGIN_ROUTE_ORIGIN`), no trailing slash. */
     readonly origin: string;
     readonly fetch: FetchFunction;
     /** The headers that authenticate a request; read at each call, since a sign-in may renew them. */

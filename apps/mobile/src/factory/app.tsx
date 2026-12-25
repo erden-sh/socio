@@ -7,6 +7,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
+import { clearWebViewData } from '../../modules/socio-device';
 import { setCommitGuard } from '../data';
 import { ActiveWorkspace } from '../live/active-scope';
 import { onPlatform, page, pageSheet, sheet } from '../navigation/presets';
@@ -40,9 +41,9 @@ import { NewSessionSheet } from './new-session-sheet';
 import { FactoryNotificationAskSheet, NotificationAskLayout } from './notification-ask';
 import { FactoryLocked, FactoryOnboarding } from './onboarding';
 import { FactoryButton } from './phone-ui';
-import { PluginConnectionProvider } from './plugin-connection';
 import { pluginGuard, pluginState } from './plugin-gate';
 import { PluginCoverLayer } from './plugin-screens';
+import { retireAccess } from './retire-access';
 import { scannedLinkOpener } from './scanned-link';
 import { SessionInfoSheet } from './session-info-sheet';
 import { FactoryGate } from './sign-in';
@@ -53,6 +54,7 @@ import '../../global.css';
 import { FactoryTabs } from './tabs-navigator';
 import { ToolDetailsSheet } from './tool-details-sheet';
 import { TranscriptImageViewer } from './transcript-image-viewer';
+import { WorkspaceScreens } from './workspace-screens';
 
 // The Factory app's root (variant.ts `factory`; a Socio-family app for agent sessions,
 // memos/FACTORY-MOBILE-APP.md). It is compiled into the factory build alone: src/entry.ts
@@ -139,10 +141,15 @@ const FIXTURE: BrokerConnection | null =
 
 applySystemColors();
 SplashScreen.preventAutoHideAsync().catch(() => {});
+/** How the plugin check opens the plugin: natively, with the app's fetch. */
+const openPlugin = nativePluginOpener({ fetch: appFetch, userAgent: APP_USER_AGENT });
 if (SOCIO_SIGN_IN) {
+    // What the old Cloudflare Access sign-in left in the web views' stores goes first (retire-access.ts). Only
+    // with the flag on: off, Access is still the way in, and its cookies are its sign-in.
+    void retireAccess(clearWebViewData);
     startLaunch();
     // A sign-in is committed only when the workspace has the Factory plugin for this person.
-    setCommitGuard(pluginGuard(nativePluginOpener({ fetch: appFetch, userAgent: APP_USER_AGENT })));
+    setCommitGuard(pluginGuard(openPlugin));
 }
 
 /** The onboarding stack's container, so a scanned workspace link can bring Add a workspace back to the top. */
@@ -263,11 +270,11 @@ function Gate({ theme }: { readonly theme: (typeof THEMES)['light'] }) {
     if (gate === 'locked') {
         return <LockedNavigation theme={theme} />;
     }
-    // The Factory's screens read the workspace's Factory plugin with the workspace's sign-in: no Access.
+    // The Factory's screens read the workspace's Factory plugin with the workspace's sign-in, checked as they open.
     return (
-        <PluginConnectionProvider>
+        <WorkspaceScreens open={openPlugin} locked={<LockedNavigation theme={theme} />}>
             <Navigation theme={theme} />
-        </PluginConnectionProvider>
+        </WorkspaceScreens>
     );
 }
 

@@ -160,8 +160,15 @@ public final class SocioDeviceModule: Module {
     // Sign-out: nothing a WebView kept stays. The page editor runs
     // incognito (a non-persistent data store), so this is the second lock:
     // every kind of website data in the default store (cookies, storage,
-    // caches), since the beginning of time.
+    // caches), since the beginning of time, and every cookie of the app's
+    // shared cookie storage, which a WebView with sharedCookiesEnabled (the
+    // Factory app's old Cloudflare Access sign-in) reads and fills. No request
+    // of the app's reads that storage: each sends its cookies by hand.
     AsyncFunction("clearWebViewData") { (promise: Promise) in
+      let shared = HTTPCookieStorage.shared
+      for cookie in shared.cookies ?? [] {
+        shared.deleteCookie(cookie)
+      }
       let store = WKWebsiteDataStore.default()
       store.removeData(
         ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(),

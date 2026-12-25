@@ -34,10 +34,9 @@ describe('the Factory app’s root', () => {
 
     it('commits a sign-in only through the plugin check, opened natively with no web view', () => {
         const app = read('app.tsx');
-        expect(app).toContain(
-            'setCommitGuard(pluginGuard(nativePluginOpener({ fetch: appFetch, userAgent: APP_USER_AGENT })));',
-        );
-        expect(app).not.toMatch(/WebView|webview/);
+        expect(app).toContain('const openPlugin = nativePluginOpener({ fetch: appFetch, userAgent: APP_USER_AGENT });');
+        expect(app).toContain('setCommitGuard(pluginGuard(openPlugin));');
+        expect(app).not.toContain('react-native-webview');
         const root = app.slice(app.indexOf('export function FactoryApp'), app.indexOf('function Gate'));
         // The checking and stop screens are a cover around every screen of the app.
         const cover = root.slice(root.indexOf('<PluginCoverLayer>'), root.indexOf('</PluginCoverLayer>'));
@@ -61,7 +60,7 @@ describe('the Factory app’s root', () => {
         const gate = read('app.tsx').slice(read('app.tsx').indexOf('function Gate'));
         expect(gate).toContain("gate === 'add-workspace'");
         expect(gate).toContain("gate === 'locked'");
-        expect(gate).toContain('<PluginConnectionProvider>');
+        expect(gate).toContain('<WorkspaceScreens open={openPlugin}');
         expect(gate).not.toContain('<FactoryGate>');
     });
 
