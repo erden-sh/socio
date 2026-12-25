@@ -10,6 +10,7 @@ import { createPluginSession } from '../../src/net/factory/plugin-session';
 import { createPluginConnection, flatten, PLUGIN_ROUTE_ORIGIN } from '../../src/net/factory/plugin-transport';
 import { loadProjects } from '../../src/net/factory/projects';
 import { loadSessions, loadSessionText, replyToSession } from '../../src/net/factory/sessions';
+import { brokerTaskId, qualifiedTaskId } from '../../src/net/factory/task-ids';
 import { loadTranscriptImage, loadTranscriptPage } from '../../src/net/factory/transcript';
 import {
     acknowledgeResult,
@@ -376,8 +377,9 @@ describe('every view through the plugin, as the broker’s', () => {
         const list = await loadWaiting(connection);
         const direct = readWaiting(machine().waiting);
         expect(list.unreadable).toBe(0);
+        // Each task id carries its machine.
         expect(list.items.map((item) => [item.type, item.task])).toEqual(
-            direct.items.map((item) => [item.type, item.task]),
+            direct.items.map((item) => [item.type, item.task === null ? null : qualifiedTaskId('beastie', item.task)]),
         );
         // Each session request is the kind it is: a permission, a question with its choices, a form with its fields.
         expect(list.sessionApprovals.map(({ questions, form }) => ({ questions, form }))).toEqual(
@@ -660,8 +662,12 @@ describe('one item’s reads, from the machine that holds it', () => {
         const { connection, calls } = fakePlugin();
         const list = await loadWaiting(connection);
         const question = list.items.find((item) => item.type === 'question')!;
-        expect((await loadChat(connection, question.task)).items.length).toBeGreaterThan(0);
-        expect(calls('chat')[0]!.searchParams.get('task')).toBe(question.task);
+        expect(question.task).toBe('t-ada-1@beastie');
+        const chat = await loadChat(connection, question.task);
+        expect(chat.items.length).toBeGreaterThan(0);
+        expect(chat.task).toBe(question.task);
+        // The machine is asked with its broker's own id.
+        expect(calls('chat')[0]!.searchParams.get('task')).toBe('t-ada-1');
         const approval = list.items.find((item) => item.type === 'approval')!;
         const detail = await loadApprovalDetail(connection, (approval as { id: number }).id);
         expect(detail).toMatchObject({ id: (approval as { id: number }).id, task: approval.task, tool: 'Bash' });
@@ -989,7 +995,7 @@ describe('actions, through the plugin to the machine that holds what they act on
         return { ...fake, work, waiting };
     };
 
-    it('sends each action once, with the broker’s own body, to the machine the owner map names', async () => {
+    it('sends each action once, with the broker’s own body, to the machine its task or session is on', async () => {
         const { connection, posts, work, waiting } = await twoMachines();
         const question = waiting.items.find((item) => item.type === 'question')!;
         await answerQuestion(connection, question as { task: string; question: string }, 'Wait for main');
@@ -1008,14 +1014,36 @@ describe('actions, through the plugin to the machine that holds what they act on
             'a:session-send',
             'a:session-ack',
         ]);
+        // A task's id goes back as its broker's own.
+        expect([question.task, result.task, work.tasks[0]!.id].every((id) => id?.endsWith('@a'))).toBe(true);
         expect(posts.map((each) => each.body)).toEqual([
-            { task: question.task, question: (question as { question: string }).question, text: 'Wait for main' },
-            { task: result.task, rev: (result as { rev: number }).rev },
-            { to: work.tasks[0]!.id, text: 'Go on' },
-            { task: work.tasks[0]!.id },
+            {
+                task: brokerTaskId(question.task!),
+                question: (question as { question: string }).question,
+                text: 'Wait for main',
+            },
+            { task: brokerTaskId(result.task!), rev: (result as { rev: number }).rev },
+            { to: brokerTaskId(work.tasks[0]!.id), text: 'Go on' },
+            { task: brokerTaskId(work.tasks[0]!.id) },
             { session: 's-3', text: 'Yes' },
             { session: session.session, rev: session.rev },
         ]);
+    });
+
+    it('stops each machine’s own task when two of them list the same broker id', async () => {
+        const { connection, posts } = fakePlugin({ beastie: machine(), rog: machine() });
+        const tasks = (await loadWork(connection)).tasks.filter((task) => brokerTaskId(task.id) === 't-ada-1');
+        expect(tasks.map((task) => task.id).sort()).toEqual(['t-ada-1@beastie', 't-ada-1@rog']);
+        for (const task of tasks) {
+            await cancelTask(connection, task);
+        }
+        expect(posts.map(({ host, op, body }) => [host, op, body]).sort()).toEqual([
+            ['beastie', 'cancel', { task: 't-ada-1' }],
+            ['rog', 'cancel', { task: 't-ada-1' }],
+        ]);
+        // A task id that names no machine is sent nowhere.
+        await expect(cancelTask(connection, { ...tasks[0]!, id: 't-ada-1' })).rejects.toMatchObject({ status: 404 });
+        expect(posts).toHaveLength(2);
     });
 
     it('decides an approval on its own machine by its broker’s id, two machines’ same ids apart', async () => {
@@ -1048,7 +1076,8 @@ describe('actions, through the plugin to the machine that holds what they act on
     it('starts a task on the machine whose work view lists its profile and folder, and opens its chat there', async () => {
         const { connection, posts, calls } = await twoMachines();
         const task = await startTask(connection, { profile: 'Ada', cwd: '/home/ada/code/web', goal: 'Fix the gate' });
-        expect(task).toBe('t-new-1');
+        // The new task's id comes back with its machine.
+        expect(task).toBe('t-new-1@a');
         expect(posts.at(-1)).toEqual({
             host: 'a',
             op: 'start',
@@ -1062,7 +1091,8 @@ describe('actions, through the plugin to the machine that holds what they act on
             kind: 'review',
         });
         await loadChat(connection, task).catch(() => {});
-        expect(calls('chat').at(-1)!.searchParams.get('machine')).toBe('a');
+        const asked = calls('chat').at(-1)!.searchParams;
+        expect([asked.get('machine'), asked.get('task')]).toEqual(['a', 't-new-1']);
         // A folder no machine lists for that profile goes nowhere.
         await expect(
             startTask(connection, { profile: 'Ada', cwd: '/home/ada/elsewhere', goal: 'Nope' }),
@@ -1123,6 +1153,77 @@ describe('actions, through the plugin to the machine that holds what they act on
         expect(answer.status).toBe(501);
         expect(requests).toHaveLength(asked);
         expect(posts).toEqual([]);
+    });
+});
+
+describe('task ids, each with its machine', () => {
+    /** A machine whose brokers' task ids are the same as the other's, with its own goal on `t-ada-1`'s chat. */
+    function twin(goal: string): Answers {
+        const answers = machine();
+        (answers.chats as Record<string, Obj>)['t-ada-1']!.goal = goal;
+        return answers;
+    }
+
+    it('reads each machine’s own task when two of them list the same broker id', async () => {
+        const { connection, calls } = fakePlugin({ beastie: twin('On beastie'), rog: twin('On rog') });
+        const work = await loadWork(connection);
+        const ids = work.tasks.map((task) => task.id);
+        // Both brokers count t-ada-1; the screens get one id per machine.
+        expect(ids.filter((id) => brokerTaskId(id) === 't-ada-1').sort()).toEqual(['t-ada-1@beastie', 't-ada-1@rog']);
+        expect(new Set(ids).size).toBe(ids.length);
+        for (const host of ['beastie', 'rog']) {
+            const chat = await loadChat(connection, qualifiedTaskId(host, 't-ada-1'));
+            expect(chat).toMatchObject({ task: `t-ada-1@${host}`, goal: `On ${host}` });
+            const asked = calls('chat').at(-1)!.searchParams;
+            expect([asked.get('machine'), asked.get('task')]).toEqual([host, 't-ada-1']);
+        }
+    });
+
+    it('names a task the same way in every view, so the screens can match them up', async () => {
+        const { connection } = fakePlugin({ beastie: machine(), rog: machine() });
+        const work = new Set((await loadWork(connection)).tasks.map((task) => task.id));
+        const waiting = (await loadWaiting(connection)).items.flatMap((item) =>
+            item.task === null ? [] : [item.task],
+        );
+        const parked = (await loadAccounts(connection)).accounts.flatMap((account) =>
+            account.parked.map((p) => p.task),
+        );
+        const projects = await loadProjects(connection);
+        const goals = projects.available ? projects.projects.flatMap((p) => p.goals.flatMap((g) => g.taskIds)) : [];
+        expect(waiting.length).toBeGreaterThan(0);
+        expect(parked.length).toBeGreaterThan(0);
+        for (const id of [...waiting, ...parked, ...goals]) {
+            expect(id).toMatch(/@(beastie|rog)$/);
+        }
+        // What the work list lists, every other view names by the same id.
+        expect([...waiting, ...parked].every((id) => work.has(id))).toBe(true);
+        expect(goals.filter((id) => work.has(id)).length).toBeGreaterThan(0);
+    });
+
+    it('refuses a task id that names no machine, or one no view lists, before asking anything', async () => {
+        const { connection, state, calls } = fakePlugin({ beastie: machine(), rog: machine() });
+        await loadWork(connection);
+        await expect(loadChat(connection, 't-ada-1')).rejects.toMatchObject({ status: 404 });
+        await expect(loadChat(connection, 't-ada-1@')).rejects.toMatchObject({ status: 404 });
+        await expect(loadChat(connection, 't-ada-1@laptop')).rejects.toMatchObject({ status: 404 });
+        state.machines = { beastie: machine() };
+        await loadWork(connection);
+        await expect(loadChat(connection, 't-ada-1@rog')).rejects.toMatchObject({ status: 404 });
+        expect(calls('chat')).toEqual([]);
+        await loadChat(connection, 't-ada-1@beastie');
+        expect(calls('chat').length).toBe(1);
+    });
+
+    it('keeps a task id whole through navigation params and links', async () => {
+        const { connection, calls } = fakePlugin({ beastie: machine(), rog: machine() });
+        const id = (await loadWork(connection)).tasks.find((task) => task.id.endsWith('@rog'))!.id;
+        // React Navigation's params are plain values, and a link carries the id encoded in its path.
+        const param = (JSON.parse(JSON.stringify({ task: id })) as { task: string }).task;
+        const linked = decodeURIComponent(new URL(`socio-factory://chat/${encodeURIComponent(id)}`).pathname.slice(1));
+        expect([param, linked]).toEqual([id, id]);
+        await loadChat(connection, linked);
+        expect(calls('chat').at(-1)!.searchParams.get('machine')).toBe('rog');
+        expect(brokerTaskId(id)).not.toContain('@');
     });
 });
 
