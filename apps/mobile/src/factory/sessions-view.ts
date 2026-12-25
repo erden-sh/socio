@@ -5,6 +5,7 @@ import type { WaitingList } from '../net/factory/waiting';
 import type { WorkTask } from '../net/factory/work';
 
 import { inboxSections, shortAge } from './inbox-view';
+import { taskRequest } from './request-view';
 import { whoLine } from './work-view';
 
 // What the Sessions tab (board S1) says, without React Native, so Node tests hold it. The tab lists
@@ -61,18 +62,32 @@ export const ENDED_NOT_DECIDED = 'Task ended, not decided';
 const words = (text: string) => text.replaceAll('_', ' ');
 const capital = (text: string) => (text === '' ? text : text[0]!.toUpperCase() + text.slice(1));
 
-/** The newest question or approval waiting on each task: what the Inbox shows for it. */
+/**
+ * The newest question or approval waiting on each task, as the Inbox card says it: a question's words,
+ * an approval's request in words ("Push 3 commits to main"), never the tool's JSON (5832 feedback).
+ */
 function waitingByTask(waiting: WaitingList | null): ReadonlyMap<string, string> {
     const byTask = new Map<string, string>();
     for (const item of waiting === null ? [] : inboxSections(waiting).needsYou) {
         if (!byTask.has(item.task)) {
+            byTask.set(item.task, item.type === 'approval' ? taskRequest(item.text, null).title : item.text);
+        }
+    }
+    return byTask;
+}
+
+/** Each ended task's newest result, from the waiting list's Finished (board S1: "Done", then what it said). */
+function resultByTask(waiting: WaitingList | null): ReadonlyMap<string, string> {
+    const byTask = new Map<string, string>();
+    for (const item of waiting === null ? [] : inboxSections(waiting).finished) {
+        if (!byTask.has(item.task) && item.text.trim() !== '') {
             byTask.set(item.task, item.text);
         }
     }
     return byTask;
 }
 
-function taskRow(task: WorkTask, asked: string | undefined): SessionRow {
+function taskRow(task: WorkTask, asked: string | undefined, result: string | undefined): SessionRow {
     const base = {
         key: `task:${task.id}`,
         title: task.goal,
@@ -90,7 +105,7 @@ function taskRow(task: WorkTask, asked: string | undefined): SessionRow {
             ...base,
             state: capital(words(task.state)),
             tone: failed ? 'failed' : 'quiet',
-            preview: null,
+            preview: result ?? null,
             rank: 2,
         };
     }
@@ -144,8 +159,9 @@ export function sessionRows(
     waiting: WaitingList | null,
 ): readonly SessionRow[] {
     const asked = waitingByTask(waiting);
+    const results = resultByTask(waiting);
     const rows = [
-        ...(tasks ?? []).map((task) => taskRow(task, asked.get(task.id))),
+        ...(tasks ?? []).map((task) => taskRow(task, asked.get(task.id), results.get(task.id))),
         ...(sessions ?? []).map(sessionRow),
     ];
     return rows.sort((a, b) => a.rank - b.rank || newestFirst(a, b));
@@ -170,7 +186,7 @@ export function chatSubtitle(task: WorkTask | null, state: string, waitingOnYou:
         ? WAITING_ON_YOU
         : task === null
           ? capital(words(state))
-          : taskRow(task, undefined).state;
+          : taskRow(task, undefined, undefined).state;
     return task?.account == null ? shown : `${shown} · ${task.account}`;
 }
 
@@ -203,5 +219,5 @@ export const DISCARD_SESSION: MenuAction = { name: 'discard', label: 'Discard', 
 
 /** A task's state as its Sessions row says it: "Waiting on you" while the Inbox has its question. */
 export function taskStateWord(task: WorkTask, waiting: WaitingList | null): string {
-    return taskRow(task, waitingByTask(waiting).get(task.id)).state;
+    return taskRow(task, waitingByTask(waiting).get(task.id), undefined).state;
 }
