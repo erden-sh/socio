@@ -147,7 +147,8 @@ interface FakeOptions {
     epoch: string;
     /** Held until it settles: every view's answer (made when asked), and every call to a machine. */
     holdViews: Promise<void> | null;
-    holdCalls: Promise<void> | null;
+    /** Held until it settles: every call to a machine for one op (`session`, `approval`). */
+    holdOps: Record<string, Promise<void>>;
 }
 
 /** A workspace and its Factory plugin: the launch, the handoff, the views and the calls, every request kept. */
@@ -168,7 +169,7 @@ function fakePlugin(start: Readonly<Record<string, Answers>> = { beastie: machin
         failingDetails: new Set(),
         epoch: 'e-1',
         holdViews: null,
-        holdCalls: null,
+        holdOps: {},
         machines: start,
     };
     let lastChange: Obj = { rev: 12, changed: false, epoch: 'e-1' };
@@ -227,7 +228,7 @@ function fakePlugin(start: Readonly<Record<string, Answers>> = { beastie: machin
         if (answers === undefined) {
             return json({ error: 'unknown_machine' }, 404);
         }
-        await state.holdCalls;
+        await state.holdOps[view];
         if (view === 'approval' && state.failingDetails.has(host)) {
             return json({ error: 'The broker answered 500.' }, 502);
         }
@@ -417,24 +418,65 @@ describe('every view through the plugin, as the broker’s', () => {
         expect(calls('session').length).toBe(read * 2);
     });
 
-    it('shares a read between views, each stopping only its own wait', async () => {
-        const { connection, state } = fakePlugin();
-        await loadWork(connection);
-        let release!: () => void;
-        state.holdCalls = new Promise((resolve) => {
-            release = resolve;
-        });
+    it('shares a reply between Waiting and Sessions, each stopping only its own wait', async () => {
+        const text = clip(fixtureAnswers(NOW).sessionTexts['s-3']!, 300).text;
+        for (const leaves of ['waiting', 'sessions'] as const) {
+            const { connection, state, calls } = fakePlugin();
+            await loadWork(connection);
+            const gate = barrier();
+            state.holdOps.session = gate.wait;
+            const leaving = new AbortController();
+            const waiting = loadWaiting(connection, leaves === 'waiting' ? leaving.signal : undefined);
+            const sessions = loadSessions(connection, leaves === 'sessions' ? leaving.signal : undefined);
+            // Both wait on the one read of each session they share.
+            await vi.waitFor(() => expect(calls('session').length).toBe(4));
+            await new Promise((resolve) => setTimeout(resolve, 5));
+            expect(calls('session').filter((url) => url.searchParams.get('id') === 's-3').length).toBe(1);
+            leaving.abort();
+            await expect(leaves === 'waiting' ? waiting : sessions).rejects.toBeInstanceOf(AbortedError);
+            gate.open();
+            if (leaves === 'waiting') {
+                expect((await sessions).sessions.find((each) => each.id === 's-3')!.text).toBe(text);
+            } else {
+                expect((await waiting).sessions.find((each) => each.session === 's-3')!.text).toBe(text);
+            }
+            expect(calls('session').length).toBe(4);
+        }
+    });
+
+    it('shares an approval’s request between two reads of Waiting, each stopping only its own wait', async () => {
+        const { connection, state, calls } = fakePlugin();
+        const gate = barrier();
+        state.holdOps.approval = gate.wait;
         const leaving = new AbortController();
-        const waiting = loadWaiting(connection, leaving.signal);
-        const sessions = loadSessions(connection);
-        await new Promise((resolve) => setTimeout(resolve, 10));
+        const first = loadWaiting(connection, leaving.signal);
+        const second = loadWaiting(connection);
+        await vi.waitFor(() => expect(calls('approval').length).toBe(4));
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        expect(calls('approval').length).toBe(4);
         leaving.abort();
-        await expect(waiting).rejects.toBeInstanceOf(AbortedError);
-        release();
-        const list = await sessions;
-        expect(list.sessions.find((each) => each.id === 's-3')!.text).toBe(
-            clip(fixtureAnswers(NOW).sessionTexts['s-3']!, 300).text,
-        );
+        await expect(first).rejects.toBeInstanceOf(AbortedError);
+        gate.open();
+        const list = await second;
+        expect(list.sessionApprovals.find((item) => item.questions !== null)!.questions![0]!.options.length).toBe(2);
+        expect(calls('approval').length).toBe(4);
+    });
+
+    it('keeps a reply another view is still reading when one view finishes without it', async () => {
+        const { connection, state, calls } = fakePlugin();
+        await loadWork(connection);
+        const gate = barrier();
+        state.holdOps.session = gate.wait;
+        const sessions = loadSessions(connection);
+        await vi.waitFor(() => expect(calls('session').length).toBe(4));
+        // Waiting lists only some of them, and finishes first.
+        state.machines = { beastie: { ...machine(), waiting: { now: NOW, items: [] } } };
+        await loadWaiting(connection);
+        gate.open();
+        await sessions;
+        state.machines = { beastie: machine() };
+        await loadSessions(connection);
+        expect(calls('session').length).toBe(4);
     });
 
     it('leaves a question whose request can’t be read out, counted, never shown as a permission', async () => {
@@ -563,6 +605,38 @@ describe('one item’s reads, from the machine that holds it', () => {
         expect(calls('session').at(-1)!.searchParams.get('machine')).toBe('b');
     });
 
+    it('goes by the freshest view, whichever answer came back last', async () => {
+        const { connection, state, calls } = fakePlugin({ a: machine() });
+        const gate = barrier();
+        state.holdViews = gate.wait;
+        // Waiting is read at revision 12 with the session on a, and its answer is held back.
+        const waiting = loadWaiting(connection);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        state.holdViews = null;
+        state.rev = 13;
+        state.machines = { b: machine() };
+        await loadSessions(connection);
+        gate.open();
+        await waiting;
+        await loadSessionText(connection, { id: 's-3' });
+        expect(calls('session').at(-1)!.searchParams.get('machine')).toBe('b');
+        // So does an older epoch's answer that comes after a new one's.
+        const late = barrier();
+        state.holdViews = late.wait;
+        const old = loadWaiting(connection);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        state.holdViews = null;
+        state.epoch = 'e-2';
+        state.rev = 1;
+        state.machines = { c: machine() };
+        await loadSessions(connection);
+        late.open();
+        await old;
+        await loadSessionText(connection, { id: 's-3' });
+        expect(calls('session').at(-1)!.searchParams.get('machine')).toBe('c');
+        expect(connection.machines()).toEqual([{ machine: 'c', ageMs: 1000, stale: false }]);
+    });
+
     it('refuses actions before anything is sent, until they come through the plugin', async () => {
         const { connection, requests } = fakePlugin();
         const answer = await connection.fetch(`${PLUGIN_ROUTE_ORIGIN}/api/answer`, { method: 'POST', body: '{}' });
@@ -602,10 +676,8 @@ describe('changes, through the plugin’s held poll', () => {
 
     it('reads again a view that came back older than the poll’s first answer', async () => {
         const { connection, state } = fakePlugin();
-        let release!: () => void;
-        state.holdViews = new Promise((resolve) => {
-            release = resolve;
-        });
+        const gate = barrier();
+        state.holdViews = gate.wait;
         const work = loadWork(connection);
         await new Promise((resolve) => setTimeout(resolve, 5));
         state.holdViews = null;
@@ -614,7 +686,7 @@ describe('changes, through the plugin’s held poll', () => {
         const stop = connection.changes!(heard);
         await new Promise((resolve) => setTimeout(resolve, 10));
         expect(heard).not.toHaveBeenCalled();
-        release();
+        gate.open();
         await work;
         await vi.waitFor(() => expect(heard).toHaveBeenCalledTimes(1));
         stop();
@@ -630,3 +702,12 @@ describe('changes, through the plugin’s held poll', () => {
         expect(calls('changes').length).toBe(polled);
     });
 });
+
+/** A promise to hold a fake's answers on, and the way to let them go. */
+function barrier() {
+    let open!: () => void;
+    const wait = new Promise<void>((resolve) => {
+        open = resolve;
+    });
+    return { wait, open };
+}

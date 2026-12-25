@@ -99,19 +99,25 @@ export function createPluginConnection({
     signal: scope,
     sleep = wait,
 }: PluginTransportOptions): PluginConnection {
-    /** Each view's latest read: which machines list each task and session, its epoch, and how recent it is. */
-    const holders = new Map<View, { held: Map<string, Set<string>>; epoch: string | null; order: number }>();
-    let reads = 0;
-    /** Each view's latest read's revision and epoch, the change poll's baseline. */
-    const marks = new Map<View, { rev: number; epoch: string }>();
+    /** Each view's freshest read: which machines list each task and session, and how fresh it is. */
+    const holders = new Map<View, Fresh & { held: Map<string, Set<string>> }>();
+    /** Counts the view reads asked, so an answer can be told from one asked later. */
+    let asked = 0;
+    /** Each view's freshest read, the change poll's baseline. */
+    const marks = new Map<View, Fresh>();
     let machines: PluginMachine[] | null = null;
+    /** The read the machines came from. */
+    let machinesFrom: Fresh | null = null;
     /** An approval's id here, by its machine and its broker's id, and back. */
     const approvalIds = new Map<string, number>();
     const approvalOf = new Map<number, { machine: string; id: number }>();
     /** What the pushes leave out, as read from the machines: an approval's request while it waits. */
     const requests = new Map<string, Promise<{ tool: string; input: unknown } | null>>();
     /** A session's last reply, clipped, for the one state it is in, by its machine and id. */
-    const replies = new Map<string, { state: string; read: Promise<{ text: string; more: boolean } | null> }>();
+    const replies = new Map<
+        string,
+        { state: string; read: Promise<{ text: string; more: boolean } | null>; settled: boolean }
+    >();
     /** The sessions each view listed last, whose replies are kept. */
     const replyUsers = new Map<View, Set<string>>();
     /** The change poll's latest answer: a view read older than it is read again. */
@@ -147,16 +153,32 @@ export function createPluginConnection({
         return mine;
     };
 
-    const learn = (view: View, body: Json) => {
-        if (Array.isArray(body.machines)) {
+    /**
+     * Takes what a view read says of the machines and the items' places, unless a fresher read already did: the
+     * answers to reads asked together can come back in any order, an older epoch's after a new one's.
+     */
+    const learn = (view: View, body: Json, order: number) => {
+        const fresh: Fresh = {
+            epoch: typeof body.epoch === 'string' ? body.epoch : null,
+            rev: typeof body.rev === 'number' ? body.rev : 0,
+            order,
+        };
+        // A view that left the poll's answer behind (it was asked before a push the poll already saw) reads again.
+        if (polled !== null && typeof body.rev === 'number' && (body.epoch !== polled.epoch || body.rev < polled.rev)) {
+            readAllAgain();
+        }
+        const before = holders.get(view);
+        if (before !== undefined && fresher(before, fresh)) {
+            return;
+        }
+        marks.set(view, fresh);
+        if (Array.isArray(body.machines) && (machinesFrom === null || !fresher(machinesFrom, fresh))) {
+            machinesFrom = fresh;
             machines = body.machines.filter(isRecord).map((row) => ({
                 machine: String(row.machine),
                 ageMs: typeof row.ageMs === 'number' ? row.ageMs : 0,
                 stale: row.stale === true,
             }));
-        }
-        if (typeof body.rev === 'number' && typeof body.epoch === 'string') {
-            marks.set(view, { rev: body.rev, epoch: body.epoch });
         }
         const held = new Map<string, Set<string>>();
         for (const value of Object.values(body)) {
@@ -178,19 +200,15 @@ export function createPluginConnection({
                 }
             }
         }
-        holders.set(view, { held, epoch: typeof body.epoch === 'string' ? body.epoch : null, order: ++reads });
-        // A view that left the poll's answer behind (it was asked before a push the poll already saw) reads again.
-        if (polled !== null && typeof body.rev === 'number' && (body.epoch !== polled.epoch || body.rev < polled.rev)) {
-            readAllAgain();
-        }
+        holders.set(view, { ...fresh, held });
     };
 
     /**
-     * The machine that holds `item`, or why there is none to ask: the most recent view read that lists it decides,
-     * among the views of the latest epoch, and only a machine the latest read still lists counts.
+     * The machine that holds `item`, or why there is none to ask: the freshest view read that lists it decides,
+     * among the views of the freshest read's epoch, and only a machine the freshest read lists counts.
      */
     const machineOf = (item: string): string | Response => {
-        const shown = [...holders.values()].sort((a, b) => b.order - a.order);
+        const shown = [...holders.values()].sort((a, b) => (fresher(a, b) ? -1 : fresher(b, a) ? 1 : 0));
         const epoch = shown[0]?.epoch ?? null;
         const kept = new Set((machines ?? []).map((each) => each.machine));
         const found = new Set<string>();
@@ -281,22 +299,30 @@ export function createPluginConnection({
             const read = callOn(machine, 'session', new URLSearchParams({ id }), scope)
                 .then((answer) => objectOf(answer, scope))
                 .then((body) => (typeof body?.text === 'string' ? clip(body.text, 300) : null));
-            const made = { state, read };
+            const made = { state, read, settled: false };
             entry = made;
             replies.set(key, made);
             read.then(
-                (value) => value === null && replies.get(key) === made && replies.delete(key),
+                (value) => {
+                    made.settled = true;
+                    if (value === null && replies.get(key) === made) {
+                        replies.delete(key);
+                    }
+                },
                 () => replies.get(key) === made && replies.delete(key),
             );
         }
         return waitOn(entry.read, signal).catch(rethrowAbortElse(null));
     };
 
-    /** Keeps the replies of the sessions some view still lists, `view`'s now being `listed`. */
+    /**
+     * Keeps the replies of the sessions some view lists, `view`'s now being `listed` (said before it reads them),
+     * and every read still out.
+     */
     const keepReplies = (view: View, listed: Set<string>) => {
         replyUsers.set(view, listed);
-        for (const key of replies.keys()) {
-            if (![...replyUsers.values()].some((users) => users.has(key))) {
+        for (const [key, entry] of replies) {
+            if (entry.settled && ![...replyUsers.values()].some((users) => users.has(key))) {
                 replies.delete(key);
             }
         }
@@ -305,6 +331,7 @@ export function createPluginConnection({
     /** The waiting list as the broker's own: each approval's request, id and kind, each session's reply. */
     const fillWaiting = async (body: Json, signal?: AbortSignal) => {
         const items = Array.isArray(body.items) ? body.items : [];
+        keepReplies('waiting', listedSessions(items, 'session'));
         const filled = await eachAtMost(DETAIL_READS_AT_ONCE, items, async (item: unknown) => {
             if (!isRecord(item) || typeof item.machine !== 'string') {
                 return item;
@@ -329,13 +356,13 @@ export function createPluginConnection({
             return item;
         });
         sweep(requests, filled, (item) => (item.type === 'approval' ? approvalOf.get(Number(item.id)) : undefined));
-        keepReplies('waiting', listedSessions(items, 'session'));
         return { ...body, items: filled };
     };
 
     /** The sessions list as the broker's own: each session's last reply. */
     const fillSessions = async (body: Json, signal?: AbortSignal) => {
         const sessions = Array.isArray(body.sessions) ? body.sessions : [];
+        keepReplies('sessions', listedSessions(sessions, 'id'));
         const filled = await eachAtMost(DETAIL_READS_AT_ONCE, sessions, async (item: unknown) => {
             if (!isRecord(item) || typeof item.machine !== 'string' || typeof item.id !== 'string') {
                 return item;
@@ -347,11 +374,11 @@ export function createPluginConnection({
             const reply = await replyOf(item.machine, item.id, `${item.state}\n${item.since}`, signal);
             return reply === null ? item : { ...item, ...reply };
         });
-        keepReplies('sessions', listedSessions(sessions, 'id'));
         return { ...body, sessions: filled };
     };
 
     const readView = async (view: View, signal?: AbortSignal) => {
+        const order = ++asked;
         const answer = await session.fetch(`/api/app/${view}`, { headers: { accept: 'application/json' }, signal });
         if (!answer.ok) {
             return answer;
@@ -360,7 +387,7 @@ export function createPluginConnection({
         if (!isRecord(body)) {
             return json(502, { error: 'Factory’s answer wasn’t a view.' });
         }
-        learn(view, body);
+        learn(view, body, order);
         const flat = flatten(view, body);
         const filled =
             view === 'waiting'
@@ -502,6 +529,21 @@ export function createPluginConnection({
             };
         },
     };
+}
+
+/** How fresh a view read is: its epoch, its revision, and the order it was asked in. */
+interface Fresh {
+    readonly epoch: string | null;
+    readonly rev: number;
+    readonly order: number;
+}
+
+/** Whether `a` is fresher than `b`: in one epoch by revision, then by when it was asked; across epochs, by the latter. */
+function fresher(a: Fresh, b: Fresh): boolean {
+    if (a.epoch === b.epoch && a.rev !== b.rev) {
+        return a.rev > b.rev;
+    }
+    return a.order > b.order;
 }
 
 /** A joined view as the broker's own: each machine's other fields at the top (the first's; plain lists joined). */
