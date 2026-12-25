@@ -1,9 +1,13 @@
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { View } from 'react-native';
 
-import { Banner, Screen, Text, usePullToRefresh } from '../ui';
+import { useToneColor } from '../theme/native-colors';
+import { useScheme } from '../theme/scheme';
+import { theme, type ToneName } from '../theme/theme';
+import { Banner, GroupedCard, Screen, Squircle, Text, usePullToRefresh } from '../ui';
 
-import { BACKLOG_UNAVAILABLE, NO_BACKLOG_PROJECTS, type ProjectRow, projectRows } from './backlog-view';
+import { BACKLOG_UNAVAILABLE, NO_BACKLOG_PROJECTS, type ProjectRow, projectRows, projectTone } from './backlog-view';
 import { useConnection } from './connection';
 import { FailureBanners } from './failure-banners';
 import { TapRow } from './phone-ui';
@@ -56,31 +60,66 @@ function ConnectedProjects({ connection }: { readonly connection: NonNullable<Re
                     {NO_BACKLOG_PROJECTS}
                 </Text>
             ) : null}
-            {rows?.map((row) => (
-                <ProjectRowView
-                    key={row.id}
-                    row={row}
-                    onPress={() => navigation.navigate('ProjectsProject', { project: row.id })}
-                />
-            ))}
+            {rows === null || rows.length === 0 ? null : (
+                <GroupedCard testID="projects-list">
+                    {rows.map((row, index) => (
+                        <ProjectRowView
+                            key={row.id}
+                            row={row}
+                            separated={index > 0}
+                            onPress={() => navigation.navigate('ProjectsProject', { project: row.id })}
+                        />
+                    ))}
+                </GroupedCard>
+            )}
         </Screen>
     );
 }
 
-function ProjectRowView({ row, onPress }: { readonly row: ProjectRow; readonly onPress: () => void }) {
+function ProjectRowView({
+    row,
+    separated,
+    onPress,
+}: {
+    readonly row: ProjectRow;
+    readonly separated: boolean;
+    readonly onPress: () => void;
+}) {
     return (
         <TapRow
+            bare
+            separated={separated}
             onPress={onPress}
             label={`${row.name}, ${row.line}`}
             hint="Opens what's in progress and to do."
             testID={`projects-${row.id}`}
         >
-            <Text variant="row-title" numberOfLines={1}>
-                {row.name}
-            </Text>
-            <Text variant="meta" numberOfLines={2}>
-                {row.line}
-            </Text>
+            <View className="flex-row items-center gap-3">
+                <ProjectTile name={row.name} tone={projectTone(row.id)} />
+                <View className="min-w-0 flex-1 gap-0.5">
+                    <Text variant="row-title" numberOfLines={1}>
+                        {row.name}
+                    </Text>
+                    <Text variant="meta" numberOfLines={2}>
+                        {row.line}
+                    </Text>
+                </View>
+            </View>
         </TapRow>
     );
 }
+
+/** A project's tile (board P1): its first letter in its tone, on the tone's tint over the card. */
+function ProjectTile({ name, tone }: { readonly name: string; readonly tone: ToneName }) {
+    const { tiles } = theme[useScheme()].tones[tone];
+    const color = useToneColor(tone);
+    return (
+        <Squircle size={TILE_PT} color={tiles.card}>
+            <Text variant="row-title" style={{ color }}>
+                {name.trim().charAt(0).toUpperCase()}
+            </Text>
+        </Squircle>
+    );
+}
+
+const TILE_PT = 36;

@@ -16,9 +16,14 @@ vi.mock('../../src/factory/use-backlog', () => ({
 }));
 vi.mock('../../src/factory/connection', () => ({ useConnection: () => ({ origin: 'https://factory.example' }) }));
 vi.mock('@react-navigation/native', () => ({ useNavigation: () => ({ navigate: vi.fn() }) }));
+vi.mock('react-native', () => ({ View: (props: Record<string, unknown>) => h('view', props) }));
+vi.mock('../../src/theme/native-colors', () => ({ useToneColor: () => '#fa0' }));
+vi.mock('../../src/theme/scheme', () => ({ useScheme: () => 'dark' }));
 vi.mock('../../src/factory/failure-banners', () => ({ FailureBanners: () => null }));
 vi.mock('../../src/ui', () => ({
     Banner: ({ children }: { children: ReactNode }) => h('banner', null, children),
+    GroupedCard: ({ children }: { children: ReactNode }) => h('grouped', null, children),
+    Squircle: ({ children }: { children: ReactNode }) => h('tile', null, children),
     Screen: ({ children }: { children: ReactNode }) => h('screen', null, children),
     Text: ({ children, testID }: { children: ReactNode; testID?: string }) => h('text', { testID }, children),
     usePullToRefresh: () => null,

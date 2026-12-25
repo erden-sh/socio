@@ -47,6 +47,17 @@ export function projectRows(answer: BacklogAnswer | null): readonly ProjectRow[]
     });
 }
 
+/** The tones a project's tile takes, by its id: the same project keeps its tone wherever the list puts it. */
+const PROJECT_TONES = ['emerald', 'amber', 'indigo', 'sky', 'rose', 'violet', 'orange', 'mint', 'slate'] as const;
+
+export function projectTone(id: string): (typeof PROJECT_TONES)[number] {
+    let hash = 0;
+    for (const char of id) {
+        hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+    }
+    return PROJECT_TONES[hash % PROJECT_TONES.length] ?? 'slate';
+}
+
 export function findStream(answer: BacklogAnswer | null, id: string): BacklogStream | null {
     return answer?.available ? (answer.streams.find((stream) => stream.id === id) ?? null) : null;
 }

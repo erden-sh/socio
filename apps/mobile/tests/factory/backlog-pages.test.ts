@@ -8,6 +8,7 @@ import {
     itemLine,
     moreDoneLine,
     projectSections,
+    projectTone,
     pullRequestName,
     stateWord,
 } from '../../src/factory/backlog-view';
@@ -48,6 +49,11 @@ describe("a backlog item's words", () => {
         expect(pullRequestName('https://gitlab.example/x/-/merge_requests/2')).toBe(
             'https://gitlab.example/x/-/merge_requests/2',
         );
+    });
+
+    it("gives a project's tile the same tone by its id, wherever it is listed", () => {
+        expect(projectTone('factory')).toBe(projectTone('factory'));
+        expect(new Set(['socio', 'factory', 'erden'].map(projectTone)).size).toBeGreaterThan(1);
     });
 
     it('shows the latest done ones and counts the rest', () => {
