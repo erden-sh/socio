@@ -19,11 +19,16 @@ import { RequestDetail, RequestSummary } from './request-summary';
 import { taskRequest } from './request-view';
 import { SigninCard } from './signin-card';
 import { useWaiting } from './use-waiting';
-import { SESSION_REQUESTS_TITLE, WaitingSessionCard } from './waiting-session-card';
+import {
+    SESSION_REQUESTS_TITLE,
+    WAITING_SESSIONS_TITLE,
+    WaitingSessionCard,
+    WaitingSessionStateCard,
+} from './waiting-session-card';
 import { groupWaiting, metaLine, NOTHING_WAITING, SIGN_IN_NEEDED } from './waiting-view';
 
-// Waiting on you: interactive sessions' requests, then tasks' questions, approvals and finished work,
-// across every session and account. Answer, reply, approve or deny, or dismiss. The list is the broker's (`GET /api/waiting`); each action is one
+// Waiting on you: interactive sessions' requests, sessions waiting on you, then tasks' questions,
+// approvals and finished work, across every session and account. Answer, reply, approve or deny, or dismiss. The list is the broker's (`GET /api/waiting`); each action is one
 // POST, and the list is read again after it. No model runs here.
 
 const EDGES = ['right', 'bottom', 'left'] as const;
@@ -53,12 +58,18 @@ function ConnectedWaiting({
     const groups = list === null ? [] : groupWaiting(list);
     // Interactive sessions' requests first: a session asks in its terminal if nobody answers soon.
     const sessionAsks = list === null ? [] : [...list.sessionApprovals].sort((a, b) => b.at - a.at);
+    // Then sessions waiting on you with nothing to answer here, newest first, as the iOS Inbox shows them.
+    const sessions = list === null ? [] : [...list.sessions].sort((a, b) => b.at - a.at);
     const signins = list?.signins ?? [];
     return (
         <Screen testID="waiting-screen" edges={EDGES} refreshControl={refreshControl}>
             {header}
             {state.kind === 'failed' ? <Banner tone="error">{state.message}</Banner> : null}
-            {state.kind === 'ready' && groups.length === 0 && sessionAsks.length === 0 && signins.length === 0 ? (
+            {state.kind === 'ready' &&
+            groups.length === 0 &&
+            sessionAsks.length === 0 &&
+            sessions.length === 0 &&
+            signins.length === 0 ? (
                 <Text tone="muted" className="text-center">
                     {NOTHING_WAITING}
                 </Text>
@@ -69,6 +80,20 @@ function ConnectedWaiting({
                     {sessionAsks.map((item) => (
                         <WaitingSessionCard
                             key={item.id}
+                            item={item}
+                            now={list?.now ?? Date.now()}
+                            connection={connection}
+                            done={refresh}
+                        />
+                    ))}
+                </View>
+            )}
+            {sessions.length === 0 ? null : (
+                <View className="gap-3">
+                    <Text variant="section">{WAITING_SESSIONS_TITLE}</Text>
+                    {sessions.map((item) => (
+                        <WaitingSessionStateCard
+                            key={`${item.session}:${item.rev}`}
                             item={item}
                             now={list?.now ?? Date.now()}
                             connection={connection}

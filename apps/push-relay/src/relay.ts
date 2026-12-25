@@ -9,7 +9,7 @@
 //          403             the id exists with another secret
 //          409             the id exists bound to another VAPID key, platform, bundle id or APNs host
 //                          (a registration is never rebound)
-//          400             anything invalid, including a bundle id outside the app's three variants
+//          400             anything invalid, including a bundle id outside the app's four variants
 //          429             with Retry-After: the caller's address or everyone together called
 //                          the registration routes too often (rate-limiting bindings, per location,
 //                          before anything reads D1), or the D1 write budget (src/write-budget.ts,
@@ -60,11 +60,12 @@ import {
 import { canonicalKey, checkVapid } from './vapid';
 import { DEFAULT_REGISTRATION_WRITE_BUDGET, WRITE_COST } from './write-budget';
 
-/** The bundle ids (iOS) and application ids (Android) of the app's three variants (apps/mobile/variant.ts). */
+/** The bundle ids (iOS) and application ids (Android) of the app's four variants (apps/mobile/variant.ts). */
 export const BUNDLE_IDS: readonly string[] = [
     'com.ingenioventures.socio',
     'com.ingenioventures.socio.preview',
     'com.ingenioventures.socio.dev',
+    'com.ingenioventures.socio.factory',
 ];
 
 /**

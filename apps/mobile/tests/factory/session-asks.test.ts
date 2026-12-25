@@ -117,7 +117,7 @@ const { SessionAskSheet } = await import('../../src/factory/session-ask-sheet');
 const { ApprovalSheet } = await import('../../src/factory/inbox-sheets');
 const { ApprovalPanel } = await import('../../src/factory/approval-panel');
 const { WaitingScreen } = await import('../../src/factory/waiting-screen');
-const { SESSION_REQUESTS_TITLE } = await import('../../src/factory/waiting-session-card');
+const { SESSION_REQUESTS_TITLE, WAITING_SESSIONS_TITLE } = await import('../../src/factory/waiting-session-card');
 const { NOTHING_WAITING } = await import('../../src/factory/waiting-view');
 
 /** Lets the fixture's reads and the decision's request settle. */
@@ -478,6 +478,87 @@ describe("Android's Waiting page: interactive sessions' requests (factory-317)",
             current.list = { ...list, items: [], sessions: [], sessionApprovals: [], signins: [] };
             const empty = await page();
             expect(words(empty.tree.root)).toContain(NOTHING_WAITING);
+        } finally {
+            current.list = list;
+        }
+    });
+});
+
+describe("Android's Waiting page: sessions waiting on you (factory-334)", () => {
+    // The iOS Inbox's "Got it" cards (inbox-screen.tsx SessionCard), on Android's one-page home.
+    const words = (node: ReactTestRenderer['root']) =>
+        node
+            .findAllByType('text' as never)
+            .flatMap((text) => [text.props.children].flat())
+            .filter((child): child is string => typeof child === 'string');
+    const waiting = list.sessions[0];
+    const later = { ...waiting, session: 's-9', name: 'docs-pass', rev: NOW - 60_000, at: NOW - 60_000, text: '' };
+    const page = () => mount(h(WaitingScreen, {}));
+    const cardOf = (view: Awaited<ReturnType<typeof page>>, session: string) =>
+        view.tree.root.findByProps({ testID: `waiting-session-${session}` });
+
+    it('shows each waiting session after the requests and before the tasks, newest first', async () => {
+        current.list = { ...list, sessions: [waiting, later] };
+        try {
+            const view = await page();
+            const shown = words(view.tree.root);
+            expect(shown.indexOf(SESSION_REQUESTS_TITLE)).toBeLessThan(shown.indexOf(WAITING_SESSIONS_TITLE));
+            const cards = view.tree.root
+                .findAll(
+                    (node) =>
+                        (node.type as unknown) === 'factory-card' &&
+                        /^waiting-(session-s-\d+|question-|approval-|result-)/.test(String(node.props.testID)),
+                )
+                .map((node) => String(node.props.testID));
+            expect(cards.slice(0, 2)).toEqual(['waiting-session-s-9', 'waiting-session-s-3']);
+            expect(cards.length).toBeGreaterThan(2);
+            expect(words(cardOf(view, 's-3'))).toEqual([
+                'registry-cleanup',
+                'Needs you · Alice · Registry · 25 min ago',
+                'Delete the 2019 tags too? Nothing has pulled them since March.',
+            ]);
+            // A session with no last message shows no empty line.
+            expect(words(cardOf(view, 's-9'))).toEqual(['docs-pass', 'Needs you · Alice · Registry · 1 min ago']);
+        } finally {
+            current.list = list;
+        }
+    });
+
+    it('acknowledges with Got it at the state it was shown in, and reads the list again', async () => {
+        refresh.mockClear();
+        const view = await page();
+        await act(() => cardOf(view, 's-3').findByProps({ testID: 'waiting-session-s-3-ack' }).props.onPress());
+        await settle();
+        expect(posts()).toEqual([expect.objectContaining({ body: { session: 's-3', rev: waiting.rev } })]);
+        expect(posts()[0].url).toContain('/api/session-ack');
+        expect(refresh).toHaveBeenCalled();
+        expect(cardOf(view, 's-3').findAllByType('banner' as never)).toHaveLength(0);
+    });
+
+    it('says why the broker refused Got it, in that card', async () => {
+        refuse.message = 'The session moved on.';
+        const view = await page();
+        await act(() => cardOf(view, 's-3').findByProps({ testID: 'waiting-session-s-3-ack' }).props.onPress());
+        await settle();
+        expect(
+            cardOf(view, 's-3')
+                .findAllByType('banner' as never)
+                .map((node) => node.props.children),
+        ).toEqual(['The session moved on.']);
+    });
+
+    it("opens the session's live page", async () => {
+        const view = await page();
+        await act(() => cardOf(view, 's-3').findByProps({ testID: 'waiting-session-s-3-open' }).props.onPress());
+        expect(navigate).toHaveBeenCalledWith('LiveSession', { id: 's-3' });
+    });
+
+    it('never says nothing is waiting while a session waits', async () => {
+        current.list = { ...list, items: [], sessionApprovals: [], signins: [] };
+        try {
+            const view = await page();
+            expect(words(view.tree.root)).not.toContain(NOTHING_WAITING);
+            expect(words(view.tree.root)).toContain(WAITING_SESSIONS_TITLE);
         } finally {
             current.list = list;
         }
