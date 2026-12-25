@@ -1,31 +1,36 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { fixtureAnswers, fixtureRead } from '../../src/factory/dev/fixture-broker';
+import { fixtureAnswers, fixtureRead, fixtureWrite } from '../../src/factory/dev/fixture-broker';
 import type { AuthedFetch } from '../../src/net/authed-fetch';
 import { AbortedError } from '../../src/net/errors';
 import { loadAccounts } from '../../src/net/factory/accounts';
-import { loadChat } from '../../src/net/factory/chat';
+import { loadChat, sendMessage } from '../../src/net/factory/chat';
 import { clip } from '../../src/net/factory/plugin-details';
 import { createPluginSession } from '../../src/net/factory/plugin-session';
 import { createPluginConnection, flatten, PLUGIN_ROUTE_ORIGIN } from '../../src/net/factory/plugin-transport';
 import { loadProjects } from '../../src/net/factory/projects';
-import { loadSessions, loadSessionText } from '../../src/net/factory/sessions';
+import { loadSessions, loadSessionText, replyToSession } from '../../src/net/factory/sessions';
 import { loadTranscriptImage, loadTranscriptPage } from '../../src/net/factory/transcript';
 import {
+    acknowledgeResult,
+    acknowledgeSession,
+    answerQuestion,
     BrokerError,
     BrokerUnreachableError,
+    decideApproval,
     loadApprovalDetail,
     loadWaiting,
     readWaiting,
 } from '../../src/net/factory/waiting';
-import { loadWork } from '../../src/net/factory/work';
+import { cancelTask, loadWork, startTask } from '../../src/net/factory/work';
 import type { FetchFunction } from '../../src/net/fetch-function';
 
 // The Factory app's reads through the Factory plugin on the workspace (socio-78 PRs 6a-2 and 6a-3), over the plugin
 // session (plugin-session.test.ts): every view and one item's reads, routed by the owner map, what the push leaves
-// out read back, and the change poll, answered by a fake plugin. Each machine is a fixture broker whose views go
-// through the broker's push cut (link-app.ts `phoneViews`) and the plugin's join (phone.ts `view`); one item's reads
-// are relayed to the machine named (app-call.ts), with its pending answers and the calls it lets go.
+// out read back, the change poll, and the actions (6b-1), answered by a fake plugin. Each machine is a fixture broker
+// whose views go through the broker's push cut (link-app.ts `phoneViews`) and the plugin's join (phone.ts `view`);
+// one item's reads and actions are relayed to the machine named (app-call.ts), with its pending answers and the
+// calls it lets go.
 
 const NOW = Date.UTC(2026, 11, 11, 9, 41);
 const WORKSPACE = 'https://acme.example.test';
@@ -72,8 +77,12 @@ function machine(): Answers {
 }
 
 /** A machine with only some of its lists: no sessions listed, or nothing waiting. */
-function without(...lists: ('sessions' | 'waiting')[]): Answers {
+function without(...lists: ('sessions' | 'waiting' | 'work')[]): Answers {
     const answers = machine();
+    if (lists.includes('work')) {
+        (answers.work as Obj).tasks = [];
+        (answers.work as Obj).profiles = [];
+    }
     if (lists.includes('sessions')) {
         (answers.sessions as Obj).sessions = [];
     }
@@ -191,6 +200,7 @@ function fakePlugin(start: Readonly<Record<string, Answers>> = { beastie: machin
     let session = 0;
     const live = new Set<string>();
     const pending = new Map<string, Response>();
+    const posts: { host: string; op: string; body: Obj }[] = [];
     const state: FakeOptions & { launches: number; machines: Readonly<Record<string, Answers>> } = {
         launches: 0,
         slowCalls: 0,
@@ -282,6 +292,18 @@ function fakePlugin(start: Readonly<Record<string, Answers>> = { beastie: machin
             return json({ error: 'unknown_machine' }, 404);
         }
         await state.holdOps[view];
+        if (init.method === 'POST') {
+            // An action, run once by that machine's broker: kept, and answered as the fixture broker answers.
+            posts.push({ host, op: view, body: JSON.parse(String(init.body)) as Obj });
+            const done = fixtureWrite(new URL(`https://broker.invalid/api/${view}`));
+            if (state.slowCalls > 0) {
+                state.slowCalls -= 1;
+                const id = `call-${pending.size + 1}`;
+                pending.set(id, done);
+                return json({ pending: id }, 202);
+            }
+            return done;
+        }
         if (view === 'approval' && state.failingDetails.has(host)) {
             return json({ error: 'The broker answered 500.' }, 502);
         }
@@ -311,7 +333,7 @@ function fakePlugin(start: Readonly<Record<string, Answers>> = { beastie: machin
         sleep: () => new Promise((resolve) => setTimeout(resolve, 1)),
     });
     const calls = (op: string) => requests.filter((r) => r.url.pathname === `/api/app/${op}`).map((r) => r.url);
-    return { plugin, requests, state, live, scope, connection, calls };
+    return { plugin, requests, state, live, scope, connection, calls, posts };
 }
 
 describe('every view through the plugin, as the broker’s', () => {
@@ -809,12 +831,103 @@ describe('one item’s reads, from the machine that holds it', () => {
         expect(await owner(true)).toBe('b');
         expect(await owner(false)).toBe('b');
     });
+});
 
-    it('refuses actions before anything is sent, until they come through the plugin', async () => {
-        const { connection, requests } = fakePlugin();
-        const answer = await connection.fetch(`${PLUGIN_ROUTE_ORIGIN}/api/answer`, { method: 'POST', body: '{}' });
+describe('actions, through the plugin to the machine that holds what they act on', () => {
+    /** Two machines, everything of the fixture's on a alone, its views read. */
+    const twoMachines = async () => {
+        const fake = fakePlugin({ a: machine(), b: without('sessions', 'waiting', 'work') });
+        const [work, waiting] = [await loadWork(fake.connection), await loadWaiting(fake.connection)];
+        await loadSessions(fake.connection);
+        return { ...fake, work, waiting };
+    };
+
+    it('sends each action once, with the broker’s own body, to the machine the owner map names', async () => {
+        const { connection, posts, work, waiting } = await twoMachines();
+        const question = waiting.items.find((item) => item.type === 'question')!;
+        await answerQuestion(connection, question as { task: string; question: string }, 'Wait for main');
+        const result = waiting.items.find((item) => item.type === 'result')!;
+        await acknowledgeResult(connection, result as Parameters<typeof acknowledgeResult>[1]);
+        await sendMessage(connection, work.tasks[0]!.id, 'Go on');
+        await cancelTask(connection, work.tasks[0]!);
+        await replyToSession(connection, { id: 's-3' }, 'Yes');
+        const session = waiting.sessions[0]!;
+        await acknowledgeSession(connection, session);
+        expect(posts.map(({ host, op }) => `${host}:${op}`)).toEqual([
+            'a:answer',
+            'a:ack',
+            'a:send',
+            'a:cancel',
+            'a:session-send',
+            'a:session-ack',
+        ]);
+        expect(posts[0]!.body).toEqual({
+            task: question.task,
+            question: (question as { question: string }).question,
+            text: 'Wait for main',
+        });
+        expect(posts[2]!.body).toEqual({ to: work.tasks[0]!.id, text: 'Go on' });
+        expect(posts[5]!.body).toEqual({ session: session.session, rev: session.rev });
+    });
+
+    it('decides an approval on its own machine by its broker’s id, two machines’ same ids apart', async () => {
+        const { connection, posts } = fakePlugin({ beastie: machine(), rog: machine() });
+        const list = await loadWaiting(connection);
+        for (const item of list.sessionApprovals) {
+            await decideApproval(connection, item, 'allow', 'Checked the diff');
+        }
+        expect(posts.map(({ host, body }) => `${host}:${String(body.id)}`).sort()).toEqual([
+            'beastie:42',
+            'beastie:43',
+            'beastie:44',
+            'rog:42',
+            'rog:43',
+            'rog:44',
+        ]);
+        expect(posts[0]!.body).toMatchObject({ decision: 'allow', reason: 'Checked the diff' });
+    });
+
+    it('starts a task on the machine whose work view lists its profile and folder, and opens its chat there', async () => {
+        const { connection, posts, calls } = await twoMachines();
+        const task = await startTask(connection, { profile: 'Ada', cwd: '/home/ada/code/web', goal: 'Fix the gate' });
+        expect(task).toBe('t-new-1');
+        expect(posts.at(-1)).toMatchObject({
+            host: 'a',
+            op: 'start',
+            body: { profile: 'Ada', cwd: '/home/ada/code/web' },
+        });
+        await loadChat(connection, task).catch(() => {});
+        expect(calls('chat').at(-1)!.searchParams.get('machine')).toBe('a');
+        // A folder no machine lists for that profile goes nowhere.
+        await expect(
+            startTask(connection, { profile: 'Ada', cwd: '/home/ada/elsewhere', goal: 'Nope' }),
+        ).rejects.toMatchObject({ status: 404 });
+        expect(posts).toHaveLength(1);
+    });
+
+    it('sends a write once, and says to look before trying again when its machine didn’t answer in time', async () => {
+        const { connection, state, posts, work } = await twoMachines();
+        state.slowCalls = 1;
+        state.letGo = true;
+        await expect(sendMessage(connection, work.tasks[0]!.id, 'Go on')).rejects.toMatchObject({
+            status: 504,
+            message: 'a didn’t answer in time. Pull to refresh to see whether it went through.',
+        });
+        expect(posts).toHaveLength(1);
+    });
+
+    it('sends nothing it can’t place, and no Claude sign-in code until the plugin relays one', async () => {
+        const { connection, posts, requests } = await twoMachines();
+        await expect(sendMessage(connection, 'no-such-task', 'Hi')).rejects.toMatchObject({ status: 404 });
+        await expect(decideApproval(connection, { id: 999 }, 'deny', 'No')).rejects.toMatchObject({ status: 404 });
+        const asked = requests.length;
+        const answer = await connection.fetch(`${PLUGIN_ROUTE_ORIGIN}/api/signin-code`, {
+            method: 'POST',
+            body: JSON.stringify({ account: 'Claude main', code: 'abc' }),
+        });
         expect(answer.status).toBe(501);
-        expect(requests).toEqual([]);
+        expect(requests).toHaveLength(asked);
+        expect(posts).toEqual([]);
     });
 });
 

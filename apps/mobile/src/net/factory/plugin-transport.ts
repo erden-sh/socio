@@ -30,7 +30,11 @@ import type { BrokerConnection } from './waiting';
 //   go (404 `no_call`) is a timeout.
 // - **Changes** are the plugin's held poll, `GET /api/app/changes?since=&epoch=&wait=`: an answer newer than the
 //   views read, or of a new epoch (the plugin restarted), is heard as `reconnected`, which reads every view.
-// - **Actions** come in the next change (6b): until then a write is refused here, before anything is sent.
+// - **Actions** (socio-78 6b-1: answer, approve, send, ack, start, cancel, session-send, session-ack) go the same way,
+//   `POST /api/app/<op>?machine=<m>` with the broker's own body, to the machine the owner map names for the task or
+//   session they act on; an approval by this connection's id goes to its machine with its broker's id, and a new task
+//   to the machine whose work view lists its profile and folder. A write is sent once: one the plugin let go, or still
+//   pending, says so rather than "try again". A Claude sign-in code isn't relayed by the plugin yet: refused, unsent.
 //
 // Everything stops with the workspace scope's signal. Node-only, like the rest of src/net.
 
@@ -50,6 +54,21 @@ const ITEM_READS: Readonly<Record<string, { op: string; key: 'task' | 'id' }>> =
     '/api/session': { op: 'session', key: 'id' },
     '/api/session/transcript': { op: 'session/transcript', key: 'id' },
     '/api/session/image': { op: 'session/image', key: 'id' },
+};
+
+/**
+ * The broker's actions, by the path the clients post to: the op, and the body field naming the task or session the
+ * owner map routes by (approve goes by its approval id, start by its profile and folder).
+ */
+const ACTIONS: Readonly<Record<string, { op: string; by: 'task' | 'to' | 'session' | 'id' | 'profile' }>> = {
+    '/api/answer': { op: 'answer', by: 'task' },
+    '/api/approve': { op: 'approve', by: 'id' },
+    '/api/send': { op: 'send', by: 'to' },
+    '/api/ack': { op: 'ack', by: 'task' },
+    '/api/start': { op: 'start', by: 'profile' },
+    '/api/cancel': { op: 'cancel', by: 'task' },
+    '/api/session-send': { op: 'session-send', by: 'session' },
+    '/api/session-ack': { op: 'session-ack', by: 'session' },
 };
 
 /** Where the clients' requests are addressed: a name for the route, never a host the app reaches. */
@@ -284,7 +303,15 @@ export function createPluginConnection({
                     continue;
                 }
                 // A task list's and a session list's items name themselves by `id`; an approval's `id` is its broker's.
-                const named = [item.task, item.session, ...(view === 'work' || view === 'sessions' ? [item.id] : [])];
+                const named = [
+                    item.task,
+                    item.session,
+                    ...(view === 'work' || view === 'sessions' ? [item.id] : []),
+                    // A work view's profile, by each folder it starts tasks in: where a new task goes.
+                    ...(view === 'work' && typeof item.label === 'string' && Array.isArray(item.cwds)
+                        ? item.cwds.map((cwd: unknown) => profileKey(item.label as string, cwd))
+                        : []),
+                ];
                 for (const name of named) {
                     if (typeof name === 'string') {
                         const set = listed.get(name) ?? new Set<string>();
@@ -319,13 +346,24 @@ export function createPluginConnection({
     };
 
     /** One call to a machine, its pending answer followed. */
-    const callOn = async (machine: string, op: string, query: URLSearchParams, signal?: AbortSignal) => {
+    const callOn = async (machine: string, op: string, query: URLSearchParams, signal?: AbortSignal, body?: Json) => {
         const ask = new URLSearchParams({ machine });
         for (const [name, value] of query) {
             ask.append(name, value);
         }
         const accept = { accept: 'application/json' };
-        let answer = await session.fetch(`/api/app/${op}?${ask}`, { headers: accept, signal });
+        const timedOut = body === undefined ? readTimedOut : writeTimedOut;
+        let answer = await session.fetch(
+            `/api/app/${op}?${ask}`,
+            body === undefined
+                ? { headers: accept, signal }
+                : {
+                      method: 'POST',
+                      headers: { ...accept, 'content-type': 'application/json' },
+                      body: JSON.stringify(body),
+                      signal,
+                  },
+        );
         for (let tries = 0; answer.status === 202 && tries < PENDING_TRIES; tries++) {
             const pending = await readJson(answer, signal).catch(rethrowAbortElse(null));
             const id = isRecord(pending) && typeof pending.pending === 'string' ? pending.pending : null;
@@ -526,11 +564,53 @@ export function createPluginConnection({
         return json(answer.status, { ...body, approvals });
     };
 
-    const route = async (url: string, init: { method?: string; signal?: AbortSignal | null }) => {
+    /** One action on the machine that holds what it acts on, sent once. */
+    const act = async (pathname: string, raw: unknown, signal?: AbortSignal) => {
+        if (pathname === '/api/signin-code') {
+            return json(501, { error: 'Claude sign-ins from the phone come with the next Factory plugin update.' });
+        }
+        const action = ACTIONS[pathname];
+        let body: unknown = null;
+        try {
+            body = typeof raw === 'string' ? JSON.parse(raw) : null;
+        } catch {
+            body = null;
+        }
+        if (action === undefined || !isRecord(body)) {
+            return json(404, { error: 'not found' });
+        }
+        let machine: string | Response;
+        if (action.by === 'id') {
+            const held = approvalOf.get(Number(body.id));
+            if (held === undefined) {
+                return json(404, { error: NOT_PLACED });
+            }
+            machine = held.machine;
+            body = { ...body, id: held.id };
+        } else if (action.by === 'profile') {
+            machine = machineOf(profileKey(String(body.profile), body.cwd));
+        } else {
+            machine = machineOf(String(body[action.by] ?? ''));
+        }
+        if (machine instanceof Response) {
+            return machine;
+        }
+        const answer = await callOn(machine, action.op, new URLSearchParams(), signal, body as Json);
+        if (action.op === 'start' && answer.ok) {
+            // The new task is on that machine until a view says otherwise, so its chat opens before Work is read.
+            const started = await objectOf(answer.clone(), signal);
+            if (typeof started?.task === 'string' && !owners.has(started.task)) {
+                owners.set(started.task, { rev: -1, order: ++asked, machines: new Set([machine]) });
+            }
+        }
+        return answer;
+    };
+
+    const route = async (url: string, init: { method?: string; body?: unknown; signal?: AbortSignal | null }) => {
         const signal = init.signal ?? undefined;
         const { pathname, searchParams } = new URL(url);
         if ((init.method ?? 'GET') !== 'GET') {
-            return json(501, { error: 'Factory takes actions from the phone in the next update.' });
+            return act(pathname, init.body, signal);
         }
         const view = pathname.startsWith('/api/') ? pathname.slice('/api/'.length) : '';
         if (Object.hasOwn(PLUGIN_VIEWS, view)) {
@@ -676,7 +756,15 @@ function listedSessions(items: readonly unknown[], field: 'session' | 'id'): Set
     return keys;
 }
 
-const timedOut = (machine: string) => json(504, { error: `${machine} didn’t answer in time. Try again.` });
+const readTimedOut = (machine: string) => json(504, { error: `${machine} didn’t answer in time. Try again.` });
+/** A write the machine didn't answer may still have been done: never "try again" blindly. */
+const writeTimedOut = (machine: string) =>
+    json(504, { error: `${machine} didn’t answer in time. Pull to refresh to see whether it went through.` });
+
+/** The owner map's name for a profile's folder, where a new task of it starts. */
+function profileKey(label: string, cwd: unknown): string {
+    return `profile\n${label}\n${String(cwd)}`;
+}
 
 /** Keeps only the requests of the approvals still waiting. */
 function sweep(
