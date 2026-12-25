@@ -1,4 +1,4 @@
-import { AbortedError } from '../errors';
+import { AbortedError, NetworkError } from '../errors';
 import { readJson } from '../read-body';
 
 import { askedForm, askedQuestions, clip, readRequest, requestText } from './plugin-details';
@@ -164,13 +164,22 @@ export function createPluginConnection({
     /**
      * The plugin run (epoch) the owner map is of. Epochs are opaque and answers come back in any order, so an answer
      * of an epoch the map isn't of asks the plugin which run is current (`/api/app/changes` with no wait) before it
-     * counts: the current run's replaces the map at once, and an answer of any other run counts for nothing. Runs
-     * found not current (`stale`) are ignored with no ask; the change poll takes its epoch as current.
+     * counts, with an ask sent after that answer came: the current run's replaces the map at once, and an answer of
+     * any other run counts for nothing. An ask's answer never undoes one asked later. Runs an ask found not current
+     * (`stale`) are ignored with no ask; the change poll takes its epoch as current. A view that didn't
+     * count is read again once, and an ask that fails fails the read: no view is shown that the map doesn't follow.
      */
+    let tick = 0;
     let run: string | null = null;
+    /** When the ask that set `run` was sent: an ask sent before it can't undo it. */
+    let runAt = 0;
     const stale = new Set<string>();
-    let confirming: Promise<string | null> | null = null;
-    const adopt = (epoch: string) => {
+    let confirming: { readonly at: number; readonly done: Promise<string> } | null = null;
+    const adopt = (epoch: string, at: number) => {
+        if (at < runAt) {
+            return;
+        }
+        runAt = at;
         if (epoch === run) {
             return;
         }
@@ -184,19 +193,25 @@ export function createPluginConnection({
         machinesFrom = null;
         machines = null;
     };
-    /** The plugin's current run, asked once for every answer waiting on it; null when it can't be told. */
-    const confirm = () => {
-        confirming ??= session
-            .fetch('/api/app/changes?since=0&wait=0', { headers: { accept: 'application/json' } })
-            .then(async (answer) => {
-                const body = await readJson(answer).catch(() => null);
-                return answer.ok && isRecord(body) && typeof body.epoch === 'string' ? body.epoch : null;
-            })
-            .catch(() => null)
-            .finally(() => {
-                confirming = null;
-            });
-        return confirming;
+    /** The plugin's current run, from an ask sent after `arrived`: one still out is shared only if sent after it. */
+    const confirm = (arrived: number) => {
+        if (confirming === null || confirming.at < arrived) {
+            const at = ++tick;
+            const done = session
+                .fetch('/api/app/changes?since=0&wait=0', { headers: { accept: 'application/json' } })
+                .then(async (answer) => {
+                    const body = answer.ok ? await readJson(answer).catch(rethrowAbortElse(null)) : null;
+                    if (!isRecord(body) || typeof body.epoch !== 'string') {
+                        throw new Error(`Factory answered ${answer.status} to which run is current.`);
+                    }
+                    adopt(body.epoch, at);
+                    return body.epoch;
+                });
+            const mine = { at, done };
+            confirming = mine;
+            done.catch(() => {}).finally(() => confirming === mine && (confirming = null));
+        }
+        return confirming.done;
     };
     /** Whether an answer of `epoch` counts, the current run asked for first when it may have changed. */
     const current = async (epoch: string | null, signal?: AbortSignal) => {
@@ -204,21 +219,17 @@ export function createPluginConnection({
             return true;
         }
         if (run === null) {
-            adopt(epoch);
+            adopt(epoch, 0);
             return true;
         }
         if (stale.has(epoch)) {
             return false;
         }
-        const now = await waitOn(confirm(), signal);
-        if (now === null) {
-            return false;
-        }
-        adopt(now);
+        const now = await waitOn(confirm(++tick), signal);
         if (epoch !== now) {
             stale.add(epoch);
         }
-        return epoch === now;
+        return epoch === run;
     };
 
     /** The freshest placement of `name` among the views' latest reads, kept in the owner map, or none. */
@@ -247,11 +258,11 @@ export function createPluginConnection({
         }
         // An answer from a plugin run another answer already replaced counts for nothing, whatever order it came in.
         if (!(await current(epoch, signal))) {
-            return;
+            return false;
         }
         const before = placed.get(view);
         if (before !== undefined && fresher(before, fresh)) {
-            return;
+            return true;
         }
         if (Array.isArray(body.machines) && (machinesFrom === null || !fresher(machinesFrom, fresh))) {
             machinesFrom = fresh;
@@ -285,6 +296,7 @@ export function createPluginConnection({
         for (const name of new Set([...listed.keys(), ...(before?.items.keys() ?? [])])) {
             settle(name);
         }
+        return true;
     };
 
     /** The machine that holds `item`, or why there is none to ask: one lookup in the owner map. */
@@ -447,7 +459,7 @@ export function createPluginConnection({
         return { ...body, sessions: filled };
     };
 
-    const readView = async (view: View, signal?: AbortSignal) => {
+    const readView = async (view: View, signal?: AbortSignal, again = true): Promise<Response> => {
         const order = ++asked;
         const answer = await session.fetch(`/api/app/${view}`, { headers: { accept: 'application/json' }, signal });
         if (!answer.ok) {
@@ -457,7 +469,19 @@ export function createPluginConnection({
         if (!isRecord(body)) {
             return json(502, { error: 'Factory’s answer wasn’t a view.' });
         }
-        await learn(view, body, order, signal);
+        let counted: boolean;
+        try {
+            counted = await learn(view, body, order, signal);
+        } catch (error) {
+            if (error instanceof AbortedError || error instanceof NetworkError) {
+                throw error;
+            }
+            return json(502, { error: 'Factory couldn’t say which of its runs is current. Pull to refresh.' });
+        }
+        if (!counted) {
+            // An answer of a run that isn't current: the view is read again, never shown out of step with the map.
+            return again ? readView(view, signal, false) : json(503, { error: 'Factory restarted. Pull to refresh.' });
+        }
         const flat = flatten(view, body);
         const filled =
             view === 'waiting'
@@ -542,6 +566,7 @@ export function createPluginConnection({
                     wait: first ? '0' : String(CHANGES_WAIT_S),
                     ...(epoch === null ? {} : { epoch }),
                 });
+                const at = ++tick;
                 const answer = await session.fetch(`/api/app/changes?${query}`, {
                     signal,
                     timeoutMs: (CHANGES_WAIT_S + 15) * 1000,
@@ -559,7 +584,7 @@ export function createPluginConnection({
                 epoch = body.epoch;
                 polled = { rev: body.rev, epoch: body.epoch };
                 // The poll's answer is the plugin's own: its run is the current one.
-                adopt(body.epoch);
+                adopt(body.epoch, at);
                 failures = 0;
                 if (heard) {
                     tell();
