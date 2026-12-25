@@ -150,6 +150,7 @@ vi.mock('../../src/factory/phone-ui', () => ({
         h('title', { label, onPress }, children),
     WorkingLine: ({ text }: { text: string }) => h('working', { text }),
     WideBox: ({ children, testID }: { children: ReactNode; testID?: string }) => h('wide', { testID }, children),
+    CommandText: ({ command }: { command: string }) => h('text', null, command),
 }));
 vi.mock('../../src/factory/sheet-parts', () => ({
     SheetBody: ({ children, testID }: { children: ReactNode; testID: string }) => h('sheet', { testID }, children),
@@ -577,9 +578,12 @@ describe('a request the session waits on, at the end of its transcript (board S2
         expect(words(tree)).toContain('Needs your approval');
         // Only this session's request: the question and the form are other sessions'.
         expect(cards(tree)).toEqual(['live-session-ask-42']);
-        // The whole request: its folder and its full input, from GET /api/approval.
+        // The whole request in words, from GET /api/approval: its description, its command and its
+        // folder, never the input's JSON (factory-330).
         expect(words(tree)).toContain('/home/ada/code/web');
-        expect(words(tree)).toContain('"description": "Push 2 commits to main"');
+        expect(words(tree)).toContain('Push 2 commits to main');
+        expect(words(tree)).toContain('git push origin main');
+        expect(words(tree)).not.toContain('"description"');
         await press(tree, 'inbox-session-ask-decide-deny');
         act(() =>
             (button(tree, 'inbox-session-ask-decide-reason').props.onChangeText as (text: string) => void)(

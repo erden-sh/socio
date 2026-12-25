@@ -11,6 +11,7 @@ import type {
 } from '../net/factory/waiting';
 import type { WorkList } from '../net/factory/work';
 
+import { requestFromText, type RequestView } from './request-view';
 import { ago } from './waiting-view';
 
 // What the Inbox says about the broker's waiting list (board I1–I3), without React Native, so Node
@@ -197,7 +198,12 @@ export function sessionAskWord(item: SessionApproval): string {
     return sessionAskKind(item) === 'permission' ? KIND_WORD.approval : KIND_WORD.question;
 }
 
-/** A session request's card text: the question, the form's message, or the tool and its input. */
+/** A permission's request in words (factory-330), from the list's text; null for a question or a form. */
+export function sessionAskRequest(item: SessionApproval): RequestView | null {
+    return sessionAskKind(item) === 'permission' ? requestFromText(item.text) : null;
+}
+
+/** A session request's card text: the question, the form's message, or what the tool asks to do. */
 export function sessionAskText(item: SessionApproval): string {
     const kind = sessionAskKind(item);
     if (kind === 'question') {
@@ -210,7 +216,7 @@ export function sessionAskText(item: SessionApproval): string {
     if (kind === 'form') {
         return item.form?.message === '' || item.form === null ? 'A form to fill in.' : item.form.message;
     }
-    return item.text;
+    return requestFromText(item.text).title;
 }
 
 /**

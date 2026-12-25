@@ -30,6 +30,7 @@ import {
     oneChoiceAnswer,
     questionKey,
     quickChoices,
+    sessionAskRequest,
     sessionAskText,
     sessionAskWord,
     sessionStateWord,
@@ -38,6 +39,7 @@ import {
     endedCheckNote,
 } from './inbox-view';
 import { FactoryButton, FactoryCard, TapCard } from './phone-ui';
+import { RequestSummary } from './request-summary';
 import { ENDED_NOT_ANSWERED, ENDED_NOT_DECIDED, taskEnded } from './sessions-view';
 import { useWaiting } from './use-waiting';
 import { useWork } from './use-work';
@@ -387,6 +389,7 @@ export function SessionAskCard({
     const open = () => navigation.navigate('InboxSessionAsk', { id: item.id });
     const word = sessionAskWord(item);
     const text = sessionAskText(item);
+    const request = sessionAskRequest(item);
     const choices = quickChoices(item);
     const question = item.questions?.[0];
     const choose = async (label: string) => {
@@ -414,9 +417,13 @@ export function SessionAskCard({
                     {shortAge(item.at, now)}
                 </Text>
             </View>
-            <Text variant="body" numberOfLines={3}>
-                {text}
-            </Text>
+            {request === null ? (
+                <Text variant="body" numberOfLines={3}>
+                    {text}
+                </Text>
+            ) : (
+                <RequestSummary view={request} preview testID={`inbox-session-ask-${item.id}-request`} />
+            )}
             {problem === null ? null : <Banner tone="error">{problem}</Banner>}
             {choices === null ? (
                 <View className="flex-row justify-end">
