@@ -188,6 +188,18 @@ describe('the Factory plugin guard', () => {
         expect(pluginState.get().status).toEqual({ kind: 'idle' });
     });
 
+    it('the person going back after the check answered, before the guard resumes, clears the check and stops', async () => {
+        pluginState.reset();
+        for (const reason of ['missing', 'not-member', 'not-set-up', 'too-old'] as const) {
+            const back = new AbortController();
+            // The abort runs in a continuation registered before the guard's own, so the signal is gone when it resumes.
+            const answer = Promise.resolve(reason);
+            void answer.then(() => back.abort());
+            await expect(pluginGuard(member, () => answer)(staged, back.signal)).rejects.toBeInstanceOf(AbortedError);
+            expect(pluginState.get().status).toEqual({ kind: 'idle' });
+        }
+    });
+
     it('the check itself throws AbortedError when the signal went while its answer came', async () => {
         const back = new AbortController();
         const open: OpenPluginSession = () => {
