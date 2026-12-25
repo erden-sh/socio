@@ -2,7 +2,7 @@ import type { WorkspaceManifest } from '@socio/shared/device-sign-in';
 
 import { workspaceLayout } from '../data/layout';
 import type { StagedLogo } from '../data/logo';
-import { type SignInOutcome, signInAndCommit } from '../data/sign-in-flow';
+import { type GuardForm, type SignInOutcome, signInAndCommit } from '../data/sign-in-flow';
 import { rootState } from '../navigation/root-gate';
 
 import { commitStaged } from './add-workspace';
@@ -33,6 +33,8 @@ export interface SignInInput {
     /** The probe's manifest; null when signing in again, or on a server with none. */
     readonly manifest: WorkspaceManifest | null;
     readonly signal: AbortSignal;
+    /** The form's part around the build's commit guard (data/sign-in-flow.ts GuardForm). */
+    readonly guardForm?: GuardForm;
 }
 
 /** Signs in and commits; a committed outcome has moved the logo and refreshed the gate. */
@@ -45,6 +47,7 @@ export async function signIn(input: SignInInput): Promise<SignInOutcome> {
             logo: input.logo.kind === 'file' ? `logo.${input.logo.extension}` : null,
             manifest: input.manifest,
             signal: input.signal,
+            guardForm: input.guardForm,
         },
         { store: store(), hash: sha256Hex, fetch: appFetch, userAgent: APP_USER_AGENT, randomBytes },
     );

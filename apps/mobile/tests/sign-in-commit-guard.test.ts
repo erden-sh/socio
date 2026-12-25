@@ -228,4 +228,72 @@ describe('the commit guard', { timeout: 20_000 }, () => {
         );
         expect(await store.registry.list()).toEqual([]);
     });
+
+    describe('the form around the guard (socio-188: iOS offers to save only a sign-in that goes through)', () => {
+        /** A form that records its call in `steps`, beside the guard's own. */
+        const recording = (steps: string[]) => ({
+            passed: async () => {
+                steps.push('passed');
+            },
+        });
+
+        it('gives the password back once the guard passes, before the commit', async () => {
+            const server = workspace();
+            const { store } = await launch(device, { now: () => T0 });
+            const steps: string[] = [];
+            setCommitGuard(async () => {
+                steps.push('guard');
+                expect(await store.registry.list()).toEqual([]);
+                return null;
+            });
+            const outcome = await signInAndCommit({ ...request, guardForm: recording(steps) }, deps(store, server));
+            expect(outcome).toMatchObject({ kind: 'committed' });
+            expect(steps).toEqual(['guard', 'passed']);
+        });
+
+        it('leaves it out when the guard turns the sign-in away, or throws', async () => {
+            const server = workspace();
+            const { store } = await launch(device, { now: () => T0 });
+            const steps: string[] = [];
+            setCommitGuard(async () => {
+                steps.push('guard');
+                return { kind: 'not-signed-in', status: null, code: null };
+            });
+            await signInAndCommit({ ...request, guardForm: recording(steps) }, deps(store, server));
+            expect(steps).toEqual(['guard']);
+            steps.length = 0;
+            setCommitGuard(() => {
+                steps.push('guard');
+                return Promise.reject(new Error('boom'));
+            });
+            const thrown = await signInAndCommit({ ...request, guardForm: recording(steps) }, deps(store, server));
+            expect(thrown).toMatchObject({ kind: 'problem', problem: { kind: 'unreachable' } });
+            expect(steps).toEqual(['guard']);
+        });
+
+        it('never calls it without a guard (Socio’s builds), so their password saving is unchanged', async () => {
+            const server = workspace();
+            const { store } = await launch(device, { now: () => T0 });
+            const steps: string[] = [];
+            const outcome = await signInAndCommit({ ...request, guardForm: recording(steps) }, deps(store, server));
+            expect(outcome).toMatchObject({ kind: 'committed' });
+            expect(steps).toEqual([]);
+        });
+
+        it('never calls it when the password is refused before the guard', async () => {
+            const server = workspace();
+            const { store } = await launch(device, { now: () => T0 });
+            const steps: string[] = [];
+            setCommitGuard(async () => {
+                steps.push('guard');
+                return null;
+            });
+            const outcome = await signInAndCommit(
+                { ...request, password: 'wrong', guardForm: recording(steps) },
+                deps(store, server),
+            );
+            expect(outcome).toMatchObject({ kind: 'problem', problem: { kind: 'wrong-credentials' } });
+            expect(steps).toEqual([]);
+        });
+    });
 });

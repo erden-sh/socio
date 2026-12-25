@@ -8,7 +8,7 @@ import type { SocialProvider, WorkspaceManifest } from '@socio/shared/device-sig
 import { characterFor } from '@socio/shared/mascot';
 
 import type { SheetStart } from '../data/sheet-sign-ins';
-import type { SignInOutcome } from '../data/sign-in-flow';
+import { hasCommitGuard, type SignInOutcome } from '../data/sign-in-flow';
 import type { NativeFailure, SocialSignInOutcome } from '../data/social-sign-in';
 import { useSay } from '../i18n/use-t';
 import { gettingIn, type Words } from '../i18n/words';
@@ -225,6 +225,12 @@ async function socialShown(provider: SocialProvider, outcome: SocialSignInOutcom
     }
 }
 
+/** Runs `change` (a field's new value), and resolves once the next frame has drawn it. */
+export function fieldDrawn(change: () => void): Promise<void> {
+    change();
+    return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+}
+
 export function SignInScreen({ route }: StaticScreenProps<SignInParams>) {
     const { origin, host, name, logo, methods } = route.params;
     const navigation = useNavigation();
@@ -241,6 +247,8 @@ export function SignInScreen({ route }: StaticScreenProps<SignInParams>) {
     const footer = signInFooter(methods, password);
     const [email, setEmail] = useState('');
     const [secret, setSecret] = useState('');
+    /** A commit guard runs on this sign-in, or turned it away (GuardForm). */
+    const [guarding, setGuarding] = useState(false);
     const passwordField = useRef<TextInputInstance>(null);
     const [busy, setBusy] = useState(false);
     const [shown, setShown] = useState<Shown | null>(null);
@@ -277,13 +285,39 @@ export function SignInScreen({ route }: StaticScreenProps<SignInParams>) {
         }
         const own = new AbortController();
         controller.current = own;
+        const typed = secret;
+        if (hasCommitGuard()) {
+            // A build's check (the factory app's plugin check) may cover the form or turn the sign-in away. The
+            // field is emptied, and made no password field, before the form goes busy: busy makes it read-only,
+            // which ends its editing, and iOS takes the password to offer for saving as it does (socio-188).
+            await fieldDrawn(() => {
+                setGuarding(true);
+                setSecret('');
+            });
+        }
         setBusy(true);
         setShown(null);
         setShownBySocial(false);
         let next: Shown | null;
         try {
             next = await settle(
-                await signIn({ origin, email, password: secret, logo, manifest, signal: own.signal }),
+                await signIn({
+                    origin,
+                    email,
+                    password: typed,
+                    logo,
+                    manifest,
+                    signal: own.signal,
+                    // The build's check let the sign-in on: the password is back before the commit takes the
+                    // form away (GuardForm, socio-188).
+                    guardForm: {
+                        passed: () =>
+                            fieldDrawn(() => {
+                                setGuarding(false);
+                                setSecret(typed);
+                            }),
+                    },
+                }),
                 say,
             );
         } catch (error) {
@@ -475,12 +509,18 @@ export function SignInScreen({ route }: StaticScreenProps<SignInParams>) {
                         ref={passwordField}
                         label={say(gettingIn('sign-in.password'))}
                         value={secret}
-                        onChangeText={setSecret}
+                        onChangeText={(text) => {
+                            // Typing again after a refusal: a password field again.
+                            setGuarding(false);
+                            setSecret(text);
+                        }}
                         secureTextEntry
                         autoCapitalize="none"
                         autoCorrect={false}
-                        autoComplete="current-password"
-                        textContentType="password"
+                        // While a commit guard runs, and after it turned the sign-in away, no password field, so iOS
+                        // doesn't offer to save it (socio-188). A pass or typing again makes it one again.
+                        autoComplete={guarding ? 'off' : 'current-password'}
+                        textContentType={guarding ? 'none' : 'password'}
                         returnKeyType="go"
                         onSubmitEditing={() => void submit()}
                         editable={!busy}

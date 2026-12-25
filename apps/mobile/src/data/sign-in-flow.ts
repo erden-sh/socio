@@ -108,6 +108,21 @@ interface SignInBase {
      * challenge is bound to. Otherwise it is chosen here.
      */
     readonly installId?: string;
+    /** The form's part around the build's commit guard (see GuardForm); runs only when a guard is set. */
+    readonly guardForm?: GuardForm;
+}
+
+/**
+ * The password form around a build's commit guard (the factory app's plugin check, socio-188). iOS
+ * offers to save a password when its field ends editing still holding it, then goes out of sight. A
+ * guard's screens cover the form, and a refused sign-in has nothing to save. So in a build with a
+ * guard (`hasCommitGuard`) the form empties its password field, and makes it no password field,
+ * before it goes busy (busy makes the field read-only, which ends its editing). `passed` runs once the
+ * guard lets the sign-in on: the field gets the password back, and resolves once that is drawn, before
+ * the person check and the commit. Socio's builds set no guard, so none of this runs there.
+ */
+export interface GuardForm {
+    passed(): Promise<void>;
 }
 
 /** The password form's sign-in, or any other method's staged one. */
@@ -168,12 +183,25 @@ export function setCommitGuard(guard: CommitGuard | null): void {
     commitGuard = guard;
 }
 
-async function runCommitGuard(staged: StagedSignIn, signal: AbortSignal | undefined): Promise<SignInProblem | null> {
+/** Whether this build checks a sign-in before it commits (the factory app); Socio's builds don't. */
+export function hasCommitGuard(): boolean {
+    return commitGuard !== null;
+}
+
+async function runCommitGuard(
+    staged: StagedSignIn,
+    signal: AbortSignal | undefined,
+    form: GuardForm | undefined,
+): Promise<SignInProblem | null> {
     if (commitGuard === null) {
         return null;
     }
     try {
-        return await commitGuard(staged, signal);
+        const refusal = await commitGuard(staged, signal);
+        if (refusal === null) {
+            await form?.passed();
+        }
+        return refusal;
     } catch {
         // Whatever stopped the guard, the staged session goes: nothing is left signed in on the server.
         await staged.cancel();
@@ -222,7 +250,7 @@ export async function signInAndCommit(request: SignInRequest, deps: SignInFlowDe
     await releaseIfAborted(staged, request.signal);
     // A build's own check of the workspace (the factory app's plugin check), before the person check and
     // the commit, so a refusal asks nothing of the person and writes nothing.
-    const refusal = await runCommitGuard(staged, request.signal);
+    const refusal = await runCommitGuard(staged, request.signal, request.guardForm);
     if (refusal !== null) {
         await staged.cancel();
         // The person going back while the guard ran wins over the guard's own answer.
