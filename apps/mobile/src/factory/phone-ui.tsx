@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { Platform, Pressable, ScrollView, TextInput, useWindowDimensions, View, type ViewProps } from 'react-native';
 
 import {
+    AppSymbol,
     Button,
     type ButtonProps,
     Field,
@@ -11,6 +12,7 @@ import {
     textMetrics,
     useCardSurface,
 } from '../ui';
+import type { SymbolName } from '../ui/symbols';
 
 import { BUTTON_SLOP, shownText, slopTo, TOUCH_TARGET_PT } from './phone-rules';
 
@@ -132,6 +134,47 @@ export function TapRow({
         </Pressable>
     );
 }
+
+/**
+ * A chip under a bar (board S2's goal): an icon and a short label on a pill, 28 pt tall, its touch area
+ * grown to 48 pt. With no `onPress` it only shows (a screen reader reads it as text).
+ */
+export function TapChip({
+    onPress,
+    icon,
+    label,
+    hint,
+    testID,
+}: {
+    readonly onPress: (() => void) | null;
+    readonly icon: SymbolName;
+    readonly label: string;
+    readonly hint: string;
+    readonly testID?: string;
+}) {
+    return (
+        <Pressable
+            accessible
+            accessibilityRole={onPress === null ? 'text' : 'button'}
+            accessibilityLabel={label}
+            {...(onPress === null ? {} : { accessibilityHint: hint })}
+            disabled={onPress === null}
+            onPress={onPress ?? undefined}
+            hitSlop={slopTo(CHIP_PT)}
+            testID={testID}
+            style={{ height: CHIP_PT, maxWidth: CHIP_MAX_PT }}
+            className="flex-row items-center gap-1.5 self-center rounded-full bg-muted px-2.5 active:opacity-80"
+        >
+            <AppSymbol name={icon} size={13} color="muted-foreground" />
+            <Text variant="meta" weight="medium" numberOfLines={1} className="shrink">
+                {label}
+            </Text>
+        </Pressable>
+    );
+}
+
+const CHIP_PT = 28;
+const CHIP_MAX_PT = 260;
 
 /**
  * A picture a person taps to see whole (a transcript's image): the picture is the target, its touch
