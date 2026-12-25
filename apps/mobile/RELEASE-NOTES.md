@@ -5,7 +5,28 @@ build's "What to Test" in TestFlight (AGENTS.md, Versions). An entry is `## <ver
 <YYYY-MM-DD>)`, or `(build pending)` until it is uploaded, then a short **What to test** list in plain
 words, grouped by screen.
 
-## 0.2.21 (build pending)
+## 0.2.22 (build pending)
+
+The buttons at the end of the top bar on iPhone in the same order as on Android, and going back from the email code screen stops that sign-in.
+
+**What to test**
+
+Top bar (iPhone)
+
+- In Home, your account picture is at the edge of the top bar, with ⋯ just inside it. In 0.2.21 the two were swapped. Tap each: the picture opens your account, ⋯ opens its menu.
+- Open a room that has socios: its ⋯ is at the edge, and the socios' icons are just inside it. ⋯ opens the room's menu, and the icons open Members.
+- In Home, open the Board as an admin: + (New issue) is at the edge, then Select. Tap Select: Done is at the edge, then Select all.
+- Open a page: Edit is at the edge, then Ask, then ⋯, when the page offers them. In a dataset view: Views at the edge, then Options, then ⋯. In Media: New folder at the edge, then Upload. On a Space's Pages tab: Keep offline at the edge, then New folder and New page.
+- Each button still does what it did before; only its place changed.
+- On Android nothing changes: the same buttons in the same order as in 0.2.21.
+
+Signing in
+
+- Sign in with "Email me a code": type the code, and while it's still signing in, go back. Socio stays on the sign-in screen and doesn't sign you in a moment later. On a fast connection this is hard to catch; what matters is that going back never leaves you signed in.
+- Sign in with a code the usual way: it signs you in as before.
+- Sign in with your password: it works as before, and if your phone offered to save the password before, it still does.
+
+## 0.2.21 (build 5675, 2026-12-24)
 
 Menus that close when Socio locks, so nothing in them runs, and on older Android phones the lock's own fingerprint prompt back while Socio is locked.
 

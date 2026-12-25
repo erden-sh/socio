@@ -18,6 +18,7 @@ import { Banner, Screen, Text, usePullToRefresh } from '../ui';
 
 import { useConnection } from './connection';
 import { FailureBanners } from './failure-banners';
+import { KindHead, ResultTile } from './inbox-kind';
 import {
     finishedLine,
     INBOX_EMPTY,
@@ -25,12 +26,14 @@ import {
     inboxBadge,
     inboxEmpty,
     inboxSections,
+    KIND_LOOK,
     KIND_WORD,
     type NeedsYou,
     needsYouCards,
     oneChoiceAnswer,
     questionKey,
     quickChoices,
+    resultLook,
     sessionAskRequest,
     sessionAskText,
     sessionAskWord,
@@ -56,8 +59,9 @@ import { SIGN_IN_NEEDED, ago } from './waiting-view';
 export type InboxStack = {
     InboxRoot: undefined;
     InboxAnswer: { task: string; question: string };
-    InboxApproval: { id: number };
-    InboxSessionAsk: { id: number };
+    /** `approve`: opened from the card's Approve, at Approve's reason (board I1). */
+    InboxApproval: { id: number; approve?: boolean };
+    InboxSessionAsk: { id: number; approve?: boolean };
     InboxSession: { task: string };
 };
 
@@ -189,7 +193,7 @@ function ConnectedInbox({ connection }: { readonly connection: BrokerConnection 
 
 const cardKey = (item: NeedsYou) => (item.type === 'approval' ? `a:${item.id}` : `q:${questionKey(item)}`);
 
-function NeedsYouCard({
+export function NeedsYouCard({
     item,
     now,
     navigation,
@@ -226,17 +230,16 @@ function NeedsYouCard({
     const text = needsYouText(item);
     return (
         <TapCard onPress={open} testID={`inbox-${item.type}-${item.task}`}>
-            <View className="flex-row items-center gap-2">
-                <Text variant="footnote" weight="semibold" tone={item.type === 'approval' ? 'primary' : 'default'}>
-                    {word}
-                </Text>
-                <Text variant="footnote" tone="muted" className="flex-1" numberOfLines={1}>
-                    {item.label}
-                </Text>
-                <Text variant="footnote" tone="muted">
-                    {shortAge(item.at, now)}
-                </Text>
-            </View>
+            <KindHead
+                look={KIND_LOOK[item.type]}
+                word={word}
+                who={item.label}
+                corner={
+                    <Text variant="footnote" tone="muted">
+                        {shortAge(item.at, now)}
+                    </Text>
+                }
+            />
             {item.type === 'approval' ? (
                 <RequestSummary
                     view={taskRequest(item.text, null)}
@@ -249,7 +252,13 @@ function NeedsYouCard({
                 </Text>
             )}
             {problem === null ? null : <Banner tone="error">{problem}</Banner>}
-            <View className="flex-row flex-wrap items-center justify-end gap-2">
+            <View
+                className={
+                    item.type === 'approval'
+                        ? 'flex-row flex-wrap items-center gap-2'
+                        : 'flex-row flex-wrap items-center justify-end gap-2'
+                }
+            >
                 {choices.map((choice, index) => (
                     <FactoryButton
                         key={choice.label}
@@ -262,15 +271,61 @@ function NeedsYouCard({
                     />
                 ))}
                 {choices.length === 0 ? null : <View className="flex-1" />}
-                <FactoryButton
-                    label={item.type === 'approval' ? 'Approve…' : 'Reply'}
-                    variant={item.type === 'approval' ? 'tinted' : 'ghost'}
-                    // Several cards have a Reply: the hint says which one this is.
-                    accessibilityHint={`${word} from ${item.label}: ${text}`}
-                    onPress={open}
-                />
+                {item.type === 'approval' ? (
+                    <ApproveButtons
+                        hint={`${word} from ${item.label}: ${text}`}
+                        details={open}
+                        approve={() => navigation.navigate('InboxApproval', { id: item.id, approve: true })}
+                        testID={`inbox-approval-${item.id}`}
+                    />
+                ) : (
+                    <FactoryButton
+                        label="Reply"
+                        variant="ghost"
+                        // Several cards have a Reply: the hint says which one this is.
+                        accessibilityHint={`${word} from ${item.label}: ${text}`}
+                        onPress={open}
+                    />
+                )}
             </View>
         </TapCard>
+    );
+}
+
+/**
+ * An approval card's buttons (board I1): Details opens the request's sheet; Approve opens it at Approve's
+ * reason. Approving always takes a reason (kept on record with the decision), so it is never one tap
+ * from the card: the sheet shows the whole request above the reason, and Approve stays off there until
+ * the request's detail has loaded.
+ */
+function ApproveButtons({
+    hint,
+    details,
+    approve,
+    testID,
+}: {
+    readonly hint: string;
+    readonly details: () => void;
+    readonly approve: () => void;
+    readonly testID: string;
+}) {
+    return (
+        <>
+            <FactoryButton
+                label="Details"
+                variant="secondary"
+                accessibilityHint={`Shows the request. ${hint}`}
+                onPress={details}
+                testID={`${testID}-details`}
+            />
+            <FactoryButton
+                label="Approve"
+                variant="primary"
+                accessibilityHint={`Asks why, then approves. ${hint}`}
+                onPress={approve}
+                testID={`${testID}-approve`}
+            />
+        </>
     );
 }
 
@@ -293,17 +348,17 @@ export function UnansweredCard({ item, now }: { readonly item: NeedsYou; readonl
             className="gap-1 rounded-3xl p-4"
             testID={`inbox-unanswered-${item.type}-${item.task}`}
         >
-            <View className="flex-row items-center gap-2">
-                <Text variant="footnote" weight="semibold" tone="muted">
-                    {word}
-                </Text>
-                <Text variant="footnote" tone="muted" className="flex-1" numberOfLines={1}>
-                    {item.label}
-                </Text>
-                <Text variant="footnote" tone="muted">
-                    {shortAge(item.at, now)}
-                </Text>
-            </View>
+            <KindHead
+                look={KIND_LOOK[item.type]}
+                word={word}
+                who={item.label}
+                quiet
+                corner={
+                    <Text variant="footnote" tone="muted">
+                        {shortAge(item.at, now)}
+                    </Text>
+                }
+            />
             {item.type === 'approval' ? (
                 <RequestSummary view={taskRequest(item.text, null)} preview />
             ) : (
@@ -342,7 +397,8 @@ function FinishedRow({
     };
     return (
         <FactoryCard className="gap-2 rounded-3xl p-4" testID={`inbox-result-${item.task}`}>
-            <View className="flex-row items-center gap-2">
+            <View className="flex-row items-center gap-3">
+                <ResultTile look={resultLook(item)} />
                 <View className="flex-1 gap-0.5">
                     <Text variant="row-title" numberOfLines={1}>
                         {item.goal}
@@ -397,17 +453,16 @@ function SessionCard({
     };
     return (
         <FactoryCard className="gap-2 rounded-3xl p-4" testID={`inbox-session-${item.session}`}>
-            <View className="flex-row items-center gap-2">
-                <Text variant="footnote" weight="semibold">
-                    {KIND_WORD.session}
-                </Text>
-                <Text variant="footnote" tone="muted" numberOfLines={1} className="min-w-0 flex-1">
-                    {item.label}
-                </Text>
-                <Text variant="footnote" tone="muted">
-                    {shortAge(item.at, now)}
-                </Text>
-            </View>
+            <KindHead
+                look={KIND_LOOK.session}
+                word={KIND_WORD.session}
+                who={item.label}
+                corner={
+                    <Text variant="footnote" tone="muted">
+                        {shortAge(item.at, now)}
+                    </Text>
+                }
+            />
             <Text variant="row-title" numberOfLines={1}>
                 {item.name}
             </Text>
@@ -469,17 +524,16 @@ export function SessionAskCard({
     };
     return (
         <TapCard onPress={open} testID={`inbox-session-ask-${item.id}`}>
-            <View className="flex-row items-center gap-2">
-                <Text variant="footnote" weight="semibold" tone={word === KIND_WORD.approval ? 'primary' : 'default'}>
-                    {word}
-                </Text>
-                <Text variant="footnote" tone="muted" className="flex-1" numberOfLines={1}>
-                    {item.name}
-                </Text>
-                <Text variant="footnote" tone="muted">
-                    {shortAge(item.at, now)}
-                </Text>
-            </View>
+            <KindHead
+                look={KIND_LOOK[word === KIND_WORD.approval ? 'approval' : 'question']}
+                word={word}
+                who={item.name}
+                corner={
+                    <Text variant="footnote" tone="muted">
+                        {shortAge(item.at, now)}
+                    </Text>
+                }
+            />
             {request === null ? (
                 <Text variant="body" numberOfLines={3}>
                     {text}
@@ -489,13 +543,22 @@ export function SessionAskCard({
             )}
             {problem === null ? null : <Banner tone="error">{problem}</Banner>}
             {choices === null ? (
-                <View className="flex-row justify-end">
-                    <FactoryButton
-                        label={word === KIND_WORD.approval ? 'Approve…' : 'Reply'}
-                        variant={word === KIND_WORD.approval ? 'tinted' : 'ghost'}
-                        accessibilityHint={`${word} from ${item.name}: ${text}`}
-                        onPress={open}
-                    />
+                <View className={word === KIND_WORD.approval ? 'flex-row gap-2' : 'flex-row justify-end gap-2'}>
+                    {word === KIND_WORD.approval ? (
+                        <ApproveButtons
+                            hint={`${word} from ${item.name}: ${text}`}
+                            details={open}
+                            approve={() => navigation.navigate('InboxSessionAsk', { id: item.id, approve: true })}
+                            testID={`inbox-session-ask-${item.id}`}
+                        />
+                    ) : (
+                        <FactoryButton
+                            label="Reply"
+                            variant="ghost"
+                            accessibilityHint={`${word} from ${item.name}: ${text}`}
+                            onPress={open}
+                        />
+                    )}
                 </View>
             ) : (
                 <View className="flex-row flex-wrap gap-2">

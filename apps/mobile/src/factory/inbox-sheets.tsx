@@ -230,6 +230,7 @@ function ConnectedApproval({
             <DecideButtons
                 busy={busy}
                 canApprove={detail.kind === 'ready'}
+                start={route.params.approve === true ? 'allow' : null}
                 onDecide={decide}
                 testID="inbox-approval-decide"
             />

@@ -1,4 +1,5 @@
 import type { BrokerConnection } from '../../net/factory/waiting';
+import { carriesMetadata, fromBase64 } from '../jpeg-metadata';
 
 import { FIXTURE_ICON_PNG } from './fixture-images';
 
@@ -865,19 +866,157 @@ export function fixtureRead(answers: ReturnType<typeof fixtureAnswers>, url: URL
     }
 }
 
-/** What a write answers: success, changing nothing; a started task gets a new id. */
-export function fixtureWrite(url: URL): Response {
-    return url.pathname === '/api/start' ? json({ ok: true, task: 't-new-1' }) : json({ ok: true });
+/** The broker's bounds for a reply's pictures (factory/broker/src/uploads.ts, socio-plugins#285). */
+const UPLOAD_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
+const UPLOAD_MAX_BYTES = 640 * 1024;
+const UPLOAD_QUOTA_FILES = 20;
+const UPLOAD_QUOTA_BYTES = 5 * 1024 * 1024;
+const ATTACHMENTS_MAX = 4;
+const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
+
+/** The pictures each session holds: attachment id to its bytes. */
+export type FixtureUploads = Map<string, Map<string, number>>;
+
+const bodyOf = (init: { body?: unknown } | undefined): Record<string, unknown> => {
+    try {
+        const parsed: unknown = typeof init?.body === 'string' ? JSON.parse(init.body) : null;
+        return parsed !== null && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
+    } catch {
+        return {};
+    }
+};
+
+/**
+ * What a write answers: success, changing nothing; a started task gets a new id. A reply's pictures
+ * are the broker's (socio-plugins#285): `session/upload` keeps each one's size under the session it is
+ * for, refused as the broker refuses (a session it doesn't show, the type, 413 too large or the quota),
+ * and `session-send` takes only the ids its session holds.
+ */
+export function fixtureWrite(
+    url: URL,
+    body: Record<string, unknown> = {},
+    uploads: FixtureUploads = new Map(),
+    known: (session: string) => boolean = () => true,
+): Response {
+    switch (url.pathname) {
+        case '/api/start':
+            return json({ ok: true, task: 't-new-1' });
+        case '/api/session/upload': {
+            const session = String(body.session ?? '');
+            if (!known(session)) {
+                return json({ error: `no session ${session}` }, 400);
+            }
+            const type = String(body.media_type ?? '');
+            const data = body.data;
+            if (!UPLOAD_TYPES.has(type)) {
+                return json({ error: 'media_type must be image/png, image/jpeg, image/gif or image/webp' }, 400);
+            }
+            if (typeof data !== 'string' || data === '' || data.length % 4 !== 0 || !BASE64.test(data)) {
+                return json({ error: 'data must be the picture as base64' }, 400);
+            }
+            // The app's own rule, held here so the simulator's flow proves it: a picture never leaves the
+            // phone with metadata (EXIF and its GPS, XMP, comments; jpeg-metadata.ts). The broker itself
+            // doesn't check this. Bytes that start as a JPEG must be a whole one with none; others (the
+            // tests' made-up payloads) pass.
+            const picture = type === 'image/jpeg' ? fromBase64(data) : null;
+            if (picture !== null && picture[0] === 0xff && picture[1] === 0xd8 && carriesMetadata(picture)) {
+                return json(
+                    { error: 'fixture: the picture still carries metadata (EXIF, GPS, XMP or a comment)' },
+                    400,
+                );
+            }
+            const padding = data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0;
+            const bytes = (data.length / 4) * 3 - padding;
+            if (bytes > UPLOAD_MAX_BYTES) {
+                return json({ error: 'image too large to send' }, 413);
+            }
+            const held = uploads.get(session) ?? new Map<string, number>();
+            const total = [...held.values()].reduce((sum, size) => sum + size, 0);
+            if (held.size >= UPLOAD_QUOTA_FILES || total + bytes > UPLOAD_QUOTA_BYTES) {
+                return json(
+                    { error: 'this session has too many attachments; they are removed when the session ends' },
+                    413,
+                );
+            }
+            // Unique across every session (the broker's are random), so another session's id never passes.
+            const made = [...uploads.values()].reduce((sum, each) => sum + each.size, 0);
+            const attachment = (made + 1).toString(16).padStart(32, '0');
+            held.set(attachment, bytes);
+            uploads.set(session, held);
+            return json({ attachment, media_type: type, bytes });
+        }
+        case '/api/session-send': {
+            const session = String(body.session ?? '');
+            if (!known(session)) {
+                return json({ error: `no session ${session}` }, 400);
+            }
+            const ids = body.attachments ?? [];
+            if (!Array.isArray(ids) || ids.length > ATTACHMENTS_MAX) {
+                return json({ error: `attachments is a list of at most ${ATTACHMENTS_MAX} attachment ids` }, 400);
+            }
+            const held = uploads.get(session);
+            const missing = ids.find((id) => held?.has(String(id)) !== true);
+            if (missing !== undefined) {
+                return json({ error: `no attachment ${String(missing).slice(0, 64)}` }, 404);
+            }
+            return json({ ok: true, via: 'socket' });
+        }
+        default:
+            return json({ ok: true });
+    }
+}
+
+/** The session whose replies with words the fixture broker loses (docs-search, at the Sessions list's end). */
+export const LOSES_REPLIES = 's-4';
+/** How long the broker lists a reply that wasn't delivered. */
+const LOST_FOR_MS = 3_600_000;
+
+function withUndelivered(
+    list: ReturnType<typeof fixtureAnswers>['sessions'],
+    lost: readonly { readonly session: string; readonly at: number }[],
+) {
+    return {
+        ...list,
+        sessions: list.sessions.map((entry) => ({
+            ...entry,
+            undelivered: lost.filter((reply) => reply.session === entry.id).map(({ at }) => ({ at, state: 'expired' })),
+        })),
+    };
 }
 
 /** A connection whose every request answers from the fixtures, the way a broker would. */
 export function createFixtureBroker(clock: () => number = Date.now): BrokerConnection {
+    const uploads: FixtureUploads = new Map();
+    // Words sent to LOSES_REPLIES wait unconfirmed and are listed as expired (socio-plugins#283), so the
+    // session page's Not delivered card and its Send again can be seen; the real broker lists one after
+    // its 10 minutes. A reply of pictures only goes through, as everywhere else.
+    const lost: { readonly session: string; readonly at: number }[] = [];
     return {
         origin: 'https://factory.example',
         headers: () => ({}),
         fetch: async (input, init) => {
             const url = new URL(input);
-            return (init?.method ?? 'GET') === 'POST' ? fixtureWrite(url) : fixtureRead(fixtureAnswers(clock()), url);
+            const now = clock();
+            const answers = fixtureAnswers(now);
+            // The broker keeps an hour's: older ones are dropped, not just left out of the list.
+            for (let index = lost.length - 1; index >= 0; index -= 1) {
+                if (now - lost[index]!.at >= LOST_FOR_MS) {
+                    lost.splice(index, 1);
+                }
+            }
+            if ((init?.method ?? 'GET') !== 'POST') {
+                return url.pathname === '/api/sessions'
+                    ? json(withUndelivered(answers.sessions, lost))
+                    : fixtureRead(answers, url);
+            }
+            const body = bodyOf(init);
+            const answer = fixtureWrite(url, body, uploads, (session) => session in answers.sessionTexts);
+            const words = typeof body.text === 'string' ? body.text.trim() : '';
+            if (url.pathname === '/api/session-send' && answer.ok && body.session === LOSES_REPLIES && words !== '') {
+                lost.push({ session: LOSES_REPLIES, at: now });
+                return json({ ok: true, via: 'inbox', state: 'queued', receipt: 'unconfirmed' });
+            }
+            return answer;
         },
         // Nothing changes on its own, so there are no signals to send.
         changes: () => () => {},

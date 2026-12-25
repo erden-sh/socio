@@ -66,6 +66,7 @@ vi.mock('react-native', () => ({
 vi.mock('../../src/ui', () => ({
     Banner: ({ children, tone }: { children: ReactNode; tone: string }) => h('banner', { tone }, children),
     Text: ({ children }: { children: ReactNode }) => h('text', null, children),
+    ToneTile: (props: { tone: string; icon: string }) => h('tone-tile', props),
     Screen: ({ children }: { children: ReactNode }) => h('screen', null, children),
     usePullToRefresh: (refresh: () => Promise<void>) => {
         pull.refresh = refresh;
@@ -203,6 +204,16 @@ describe("Capacity's layout (factory-328)", () => {
             [true, false],
             [true, true],
             [true, true],
+        ]);
+        // C1: each account leads with its harness's tile, a generic glyph, never a logo.
+        expect(
+            groups[0]!
+                .findAll((node) => (node.type as unknown) === 'tone-tile')
+                .map((node) => [node.props.tone, node.props.icon]),
+        ).toEqual([
+            ['orange', 'sparkles'],
+            ['orange', 'sparkles'],
+            ['indigo', 'terminal'],
         ]);
         expect(rows(groups[1]!, 'tap-row')).toEqual([
             [true, false],

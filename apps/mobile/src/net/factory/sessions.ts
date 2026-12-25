@@ -25,12 +25,40 @@ export interface FactorySession {
     readonly more: boolean;
     /** Whether the phone can reply into it. */
     readonly reply: boolean;
+    /**
+     * The phone's replies of the last hour that ended not delivered (socio-plugins#283): when the broker
+     * took each (its clock) and its state (`expired`, `refused`, `held`, `unconfirmed`, `error`, or a
+     * newer one). Time and state only: the broker keeps no reply's text here.
+     */
+    readonly undelivered: readonly UndeliveredReply[];
+}
+
+export interface UndeliveredReply {
+    readonly at: number;
+    readonly state: string;
+}
+
+/** The broker's undelivered list, leniently: an entry it can't read is skipped, not the whole session. */
+function readUndelivered(raw: unknown): UndeliveredReply[] {
+    if (!Array.isArray(raw)) {
+        return [];
+    }
+    return raw.flatMap((entry: unknown) =>
+        isRecord(entry) && typeof entry.at === 'number' && Number.isFinite(entry.at) && typeof entry.state === 'string'
+            ? [{ at: entry.at, state: entry.state }]
+            : [],
+    );
 }
 
 export interface SessionsList {
     readonly sessions: readonly FactorySession[];
     /** The broker's clock, in milliseconds since the epoch. */
     readonly now: number;
+    /**
+     * This phone's clock when the list arrived (set by loadSessions, kept with the list through caching),
+     * to line the broker's times up with this phone's. Absent for a list read some other way.
+     */
+    readonly readAt?: number;
 }
 
 type Json = Readonly<Record<string, unknown>>;
@@ -61,6 +89,7 @@ function readSession(raw: unknown): FactorySession {
         text: typeof raw.text === 'string' ? raw.text : '',
         more: raw.more === true,
         reply: raw.reply === true,
+        undelivered: readUndelivered(raw.undelivered),
     };
 }
 
@@ -76,7 +105,8 @@ export function readSessions(raw: unknown): SessionsList {
 }
 
 export async function loadSessions(connection: BrokerConnection, signal?: AbortSignal): Promise<SessionsList> {
-    return readSessions(await call(connection, 'GET', '/api/sessions', undefined, signal));
+    const list = readSessions(await call(connection, 'GET', '/api/sessions', undefined, signal));
+    return { ...list, readAt: Date.now() };
 }
 
 /** One session's whole last message (the list clips it at 300 characters). */
@@ -96,14 +126,66 @@ export async function loadSessionText(
 }
 
 /**
- * Replies into an interactive session (`POST /api/session-send`): through Claude Code's own
- * cross-session socket, which gives no receipt, so success means the broker handed it over, not that
- * the session has read it. The broker types into the tmux pane only when nothing could be written.
+ * What the broker said became of a reply (socio-plugins#283). A session that runs the factory-delivery
+ * mod takes it through its inbox: `delivered` on the mod's receipt, `queued` once the mod took it and
+ * waits for the busy session to be free, `waiting` while the mod hasn't taken it yet (it waits behind an
+ * earlier message and expires if the mod doesn't take it within 10 minutes). Any other session gets it
+ * through Claude Code's socket, which gives no receipt: `handed-over`, as does an answer this app
+ * doesn't know.
+ */
+export type ReplyOutcome = 'delivered' | 'queued' | 'waiting' | 'handed-over';
+
+/** The broker's answer to `POST /api/session-send`, read as its outcome. */
+export function replyOutcome(answer: unknown): ReplyOutcome {
+    if (!isRecord(answer) || answer.via !== 'inbox') {
+        return 'handed-over';
+    }
+    if (answer.state === 'delivered') {
+        return 'delivered';
+    }
+    if (answer.state === 'queued') {
+        return answer.receipt === 'taken' ? 'queued' : 'waiting';
+    }
+    return 'handed-over';
+}
+
+/**
+ * Replies into an interactive session (`POST /api/session-send`), and says what became of it
+ * (`ReplyOutcome`). A reply the broker could not deliver is an error `not delivered: <detail>`
+ * (delivery-words.ts words it).
  */
 export async function replyToSession(
     connection: BrokerConnection,
     session: Pick<FactorySession, 'id'>,
     text: string,
-): Promise<void> {
-    await call(connection, 'POST', '/api/session-send', { session: session.id, text });
+    attachments: readonly string[] = [],
+): Promise<ReplyOutcome> {
+    const answer = await call(
+        connection,
+        'POST',
+        '/api/session-send',
+        attachments.length === 0
+            ? { session: session.id, text }
+            : { session: session.id, text, attachments: [...attachments] },
+    );
+    return replyOutcome(answer);
+}
+
+/**
+ * One picture for a later reply (`POST /api/session/upload`, socio-plugins#285): JPEG, PNG, GIF or WebP
+ * as base64, at most 640 KiB, saved in the broker's own folder for that session and removed when the
+ * session ends. Answers its attachment id; a refusal is the broker's (413 too large or the session's
+ * quota).
+ */
+export async function uploadSessionImage(
+    connection: BrokerConnection,
+    session: Pick<FactorySession, 'id'>,
+    image: { readonly mediaType: string; readonly data: string },
+): Promise<string> {
+    const answer = await call(connection, 'POST', '/api/session/upload', {
+        session: session.id,
+        media_type: image.mediaType,
+        data: image.data,
+    });
+    return str(isRecord(answer) ? answer.attachment : undefined, 'attachment');
 }

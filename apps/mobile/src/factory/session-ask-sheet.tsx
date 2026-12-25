@@ -78,10 +78,18 @@ export function SessionAskSheet({ route }: Pick<Props, 'route'>) {
             </SheetBody>
         );
     }
-    return <ConnectedSessionAsk connection={connection} id={route.params.id} />;
+    return <ConnectedSessionAsk connection={connection} id={route.params.id} approve={route.params.approve === true} />;
 }
 
-function ConnectedSessionAsk({ connection, id }: { readonly connection: BrokerConnection; readonly id: number }) {
+function ConnectedSessionAsk({
+    connection,
+    id,
+    approve,
+}: {
+    readonly connection: BrokerConnection;
+    readonly id: number;
+    readonly approve: boolean;
+}) {
     const navigation = useNavigation<SheetNavigation>();
     const { state, refresh } = useWaiting(connection);
     const list = state.kind === 'loading' ? null : state.list;
@@ -111,7 +119,7 @@ function ConnectedSessionAsk({ connection, id }: { readonly connection: BrokerCo
         <SheetBody testID="inbox-session-ask">
             <SheetHead title={item.name} subtitle={[sessionAskWord(item), item.label, ago(item.at, now)].join(' · ')} />
             {kind === 'permission' ? (
-                <PermissionBody connection={connection} item={item} busy={busy} decide={decide} />
+                <PermissionBody connection={connection} item={item} busy={busy} decide={decide} approve={approve} />
             ) : null}
             {kind === 'question' ? (
                 <QuestionBody
@@ -158,6 +166,7 @@ export function PermissionBody({
     busy,
     decide,
     decideTestID = 'inbox-session-ask-decide',
+    approve = false,
 }: {
     readonly connection: BrokerConnection;
     readonly item: SessionApproval;
@@ -165,6 +174,8 @@ export function PermissionBody({
     readonly decide: (decision: 'allow' | 'deny', reason: string) => void;
     /** The decision buttons' test id: one per card where several show at once (Android's Waiting page). */
     readonly decideTestID?: string;
+    /** Opened from the card's Approve: at Approve's reason. */
+    readonly approve?: boolean;
 }) {
     const detail = useApprovalDetail(connection, item.id);
     return (
@@ -183,7 +194,13 @@ export function PermissionBody({
             {detail.kind === 'failed' ? (
                 <Banner tone="error">{`The full request could not be loaded, so it can only be denied. ${detail.message}`}</Banner>
             ) : null}
-            <DecideButtons busy={busy} canApprove={detail.kind === 'ready'} onDecide={decide} testID={decideTestID} />
+            <DecideButtons
+                busy={busy}
+                canApprove={detail.kind === 'ready'}
+                onDecide={decide}
+                start={approve ? 'allow' : null}
+                testID={decideTestID}
+            />
         </>
     );
 }
