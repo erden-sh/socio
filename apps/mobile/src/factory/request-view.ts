@@ -102,7 +102,8 @@ function readObject(json: string): Input | null {
 
 /**
  * The fields that came whole in a JSON object cut off before its end (the list's 600 characters):
- * the object closed after its last complete top-level field. Empty when not even one came whole.
+ * the object closed after its last complete top-level field, a value cut just before its comma
+ * included. Empty when not even one came whole.
  */
 export function wholeFields(json: string): Input {
     const ends: number[] = [];
@@ -125,6 +126,12 @@ export function wholeFields(json: string): Input {
         } else if (char === ',' && depth === 1) {
             ends.push(at);
         }
+    }
+    // Cut right after a value that can't go on (a closed string, object or array, or a literal), with
+    // no comma yet: that value came whole too. A number might be cut mid-digits, so it never counts.
+    const trimmed = json.trimEnd();
+    if (!quoted && depth === 1 && /(["}\]]|true|false|null)$/.test(trimmed)) {
+        ends.push(trimmed.length);
     }
     for (const end of ends.reverse()) {
         const read = readObject(`${json.slice(0, end)}}`);

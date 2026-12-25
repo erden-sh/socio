@@ -128,6 +128,26 @@ describe('wholeFields', () => {
         expect(wholeFields('{"a":"\\",","b":1,"c')).toEqual({ a: '",', b: 1 });
         expect(wholeFields('{"a":"unfinished')).toEqual({});
     });
+
+    it('keeps a value the cut falls right after, before its comma, but never a number (Sol r2 on #466)', () => {
+        expect(wholeFields('{"a":"x","b":"done"')).toEqual({ a: 'x', b: 'done' });
+        expect(wholeFields('{"a":"x","b":{"c":[1]}')).toEqual({ a: 'x', b: { c: [1] } });
+        expect(wholeFields('{"a":"x","b":[1,2] ')).toEqual({ a: 'x', b: [1, 2] });
+        expect(wholeFields('{"a":"x","b":true')).toEqual({ a: 'x', b: true });
+        expect(wholeFields('{"a":"x","b":12')).toEqual({ a: 'x' });
+        expect(wholeFields('{"a":"x","b":"say \\"')).toEqual({ a: 'x' });
+        expect(wholeFields('{"a":"x","b"')).toEqual({ a: 'x' });
+        expect(wholeFields('{"command":"git push"')).toEqual({ command: 'git push' });
+    });
+
+    it('reads a 600-character list text cut right after the command', () => {
+        const command = `echo ${'x'.repeat(577)}`;
+        const raw = `Bash ${JSON.stringify({ command, description: 'Long' })}`.slice(0, 600);
+        expect(raw.endsWith('"')).toBe(true);
+        const view = requestFromText(raw);
+        expect(view.command).toBe(command);
+        expect(view.title).toBe(shortCommand(command));
+    });
 });
 
 describe('requestFromDetail (the approval detail)', () => {
