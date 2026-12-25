@@ -5,6 +5,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { readClipboardImage, writePastedImage } from '../platform/pasted-image';
 
 import { fitResize, fitsUpload, JPEG_QUALITIES, type PrepareResult } from './attach-rules';
+import { stripJpegBase64 } from './jpeg-metadata';
 
 // The phone's half of a reply's pictures (attach-rules.ts has the rules):
 // - Photos is the system photo picker (PHPicker on iOS 14 and later, the Photo Picker on Android),
@@ -13,8 +14,9 @@ import { fitResize, fitsUpload, JPEG_QUALITIES, type PrepareResult } from './att
 // - Paste reads the clipboard's picture only on the tap (`getImageAsync`): iOS may ask "Allow Paste"
 //   then, Android shows its clipboard toast.
 // - Each picture is rendered again by expo-image-manipulator as JPEG, its long edge at most
-//   LONG_EDGE_PX, at lower qualities until it fits the broker's cap. Every file the manipulator or
-//   the picker writes is deleted at once; only the base64 stays, in memory.
+//   LONG_EDGE_PX, at lower qualities until it fits the broker's cap, then stripped of every piece of
+//   metadata (jpeg-metadata.ts: EXIF and its GPS, XMP, comments). Every file the manipulator or the
+//   picker writes is deleted at once; only the base64 stays, in memory.
 
 const removeQuietly = (uri: string) => {
     try {
@@ -42,7 +44,12 @@ export async function prepareImage(uri: string): Promise<PrepareResult> {
             for (const compress of JPEG_QUALITIES) {
                 const saved = await image.saveAsync({ format: SaveFormat.JPEG, compress, base64: true });
                 removeQuietly(saved.uri);
-                const data = saved.base64 ?? '';
+                // No metadata leaves the phone (EXIF and its GPS, XMP, comments), whatever the platform's
+                // encoder kept: the picture goes on to a Claude session (jpeg-metadata.ts).
+                const data = stripJpegBase64(saved.base64 ?? '');
+                if (data === null) {
+                    return { kind: 'failed' };
+                }
                 if (fitsUpload(data)) {
                     return {
                         kind: 'ready',
