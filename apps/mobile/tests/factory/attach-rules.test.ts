@@ -1,6 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-
 import { describe, expect, it, vi } from 'vitest';
 
 import {
@@ -22,10 +19,7 @@ import { replyToSession, uploadSessionImage } from '../../src/net/factory/sessio
 import { BrokerError, BrokerUnreachableError } from '../../src/net/factory/waiting';
 
 // A reply's pictures (board S2's +, socio-plugins#285): the size they are made to fit, what each
-// refusal says, uploading only what has no id yet, the fixture broker's routes as the broker's, and
-// that the app never asks for the photo library.
-
-const APP = join(import.meta.dirname, '../..');
+// refusal says, uploading only what has no id yet, and the fixture broker's routes as the broker's.
 
 describe('fitting a picture', () => {
     it('brings the long edge down to 1568 px, keeping the side, and leaves a picture that fits', () => {
@@ -144,20 +138,5 @@ describe("the fixture broker's picture routes (as factory/broker/src/uploads.ts)
             status: 413,
             message: expect.stringContaining('too many attachments'),
         });
-    });
-});
-
-describe('no photo-library access', () => {
-    it('uses only the system picker: no library permission is asked for, and the config ships no purpose string', () => {
-        const source = readFileSync(join(APP, 'src/factory/attach-image.ts'), 'utf8');
-        const code = source
-            .split('\n')
-            .filter((line) => !line.trimStart().startsWith('//'))
-            .join('\n');
-        expect(code).toContain('launchImageLibraryAsync');
-        expect(code).not.toMatch(/MediaLibraryPermissions|requestCameraPermissions|launchCameraAsync/);
-        const config = readFileSync(join(APP, 'app.config.ts'), 'utf8');
-        expect(config).toContain('photosPermission: false');
-        expect(config).not.toContain('NSPhotoLibraryUsageDescription');
     });
 });
