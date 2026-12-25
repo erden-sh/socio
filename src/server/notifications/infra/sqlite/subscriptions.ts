@@ -28,7 +28,7 @@ export class SqlitePushSubscriptions extends SqliteRepository implements PushSub
         return this.write('save push subscription', async () => {
             await this.db
                 .insert(pushSubscriptions)
-                .values({ id, userId, ...input, createdAt, failures: 0 })
+                .values({ id, userId, ...input, app: input.app ?? null, createdAt, failures: 0 })
                 .onConflictDoUpdate({
                     target: pushSubscriptions.endpoint,
                     set: {
@@ -36,6 +36,7 @@ export class SqlitePushSubscriptions extends SqliteRepository implements PushSub
                         p256dh: input.p256dh,
                         auth: input.auth,
                         device: input.device,
+                        app: input.app ?? null,
                         failures: 0,
                     },
                 });
