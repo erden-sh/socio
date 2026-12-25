@@ -196,6 +196,7 @@ function ConnectedSession({ connection, id }: { readonly connection: BrokerConne
                     <View className="pb-3">
                         <TranscriptRowView
                             row={item}
+                            session={id}
                             onOpenTools={(key) => navigation.navigate('ToolDetails', { session: id, group: key })}
                         />
                     </View>

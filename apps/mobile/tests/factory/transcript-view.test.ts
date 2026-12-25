@@ -69,7 +69,7 @@ describe('the rows', () => {
             { id: id(), at: T, kind: 'note', text: 'Moved to another account' },
         ]);
         expect(
-            rows.map((row) => (row.kind === 'tools' ? row.group.title : row.kind === 'message' ? row.text : row.text)),
+            rows.map((row) => (row.kind === 'tools' ? row.group.title : row.kind === 'image' ? row.key : row.text)),
         ).toEqual([
             'Do it',
             'Ran 2 commands',

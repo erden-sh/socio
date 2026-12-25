@@ -250,6 +250,16 @@ name: factory-screens
 - assertVisible: 'Decline'
 - waitForAnimationToEnd
 - takeScreenshot: 05c-live-session
+# The person's pictures at its start (socio-plugins#284): one over the broker's cap and one it can't read,
+# each a plain line, never an empty box.
+- scrollUntilVisible:
+    element:
+      text: 'Image too large to show'
+    direction: UP
+    timeout: 30000
+- assertVisible: "Image can't be shown"
+- waitForAnimationToEnd
+- takeScreenshot: 05q-session-image-lines
 - swipe:
     start: 2%, 50%
     end: 90%, 50%
@@ -279,6 +289,25 @@ name: factory-screens
 - assertNotVisible: '.*\*\*main\*\*.*'
 - waitForAnimationToEnd
 - takeScreenshot: 05m-session-markdown
+# The picture the icon's Read returned, under its card (S2's inline image); a tap shows it whole.
+- scrollUntilVisible:
+    element:
+      text: 'Image from a tool'
+    direction: UP
+    centerElement: true
+    timeout: 30000
+- waitForAnimationToEnd
+- takeScreenshot: 05o-session-image
+- tapOn: 'Image from a tool'
+- extendedWaitUntil:
+    visible:
+      id: 'transcript-image-viewer'
+    timeout: 10000
+- waitForAnimationToEnd
+- takeScreenshot: 05p-image-viewer
+- tapOn:
+    id: 'transcript-image-close'
+- waitForAnimationToEnd
 # Centered: the scroll stops once the row is in the window, which can leave it under the bar's
 # transparent top, where a tap reaches the bar's title and opens the session's info (factory-325).
 - scrollUntilVisible:

@@ -42,6 +42,23 @@ export type TranscriptItem =
           /** The tool's own failure flag. */
           readonly error: boolean;
       }
+    | {
+          readonly id: string;
+          readonly at: number | null;
+          readonly kind: 'image';
+          /** The person's own picture, or one in a tool's result (paired with its call by `toolUseId`). */
+          readonly from: 'user' | 'tool';
+          readonly toolUseId: string | null;
+          /** The id `GET /api/session/image` takes; null for a picture the broker can't read (another source or type). */
+          readonly image: string | null;
+          readonly mediaType: string | null;
+          /** From the picture's header; null when the broker read none. */
+          readonly width: number | null;
+          readonly height: number | null;
+          readonly bytes: number | null;
+          /** Over the broker's picture cap (640 KiB): never given, so never asked for. */
+          readonly tooLarge: boolean;
+      }
     | { readonly id: string; readonly at: number | null; readonly kind: 'note'; readonly text: string }
     | { readonly id: string; readonly at: number | null; readonly kind: 'turn-end'; readonly ok: boolean };
 
@@ -76,6 +93,10 @@ const str = (value: unknown, name: string): string => {
 };
 const numOrNull = (value: unknown): number | null =>
     typeof value === 'number' && Number.isFinite(value) ? value : null;
+const positive = (value: unknown): number | null =>
+    typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null;
+/** The picture types the broker gives (socio-plugins#284 IMAGE_TYPES) and the phone draws. */
+export const IMAGE_TYPES: ReadonlySet<string> = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 const STATES: ReadonlySet<string> = new Set<SessionState>(['needs-you', 'idle', 'working', 'unknown']);
 
 function readItem(raw: unknown): TranscriptItem {
@@ -109,6 +130,24 @@ function readItem(raw: unknown): TranscriptItem {
                 more,
                 error: raw.error === true,
             };
+        case 'image': {
+            const image = typeof raw.image === 'string' && raw.image !== '' ? raw.image : null;
+            const mediaType =
+                typeof raw.media_type === 'string' && IMAGE_TYPES.has(raw.media_type) ? raw.media_type : null;
+            return {
+                ...at,
+                kind: 'image',
+                from: raw.from === 'tool' ? 'tool' : 'user',
+                toolUseId,
+                // A type this app can't draw is a picture it can't show.
+                image: mediaType === null ? null : image,
+                mediaType,
+                width: positive(raw.width),
+                height: positive(raw.height),
+                bytes: positive(raw.bytes),
+                tooLarge: raw.too_large === true,
+            };
+        }
         case 'note':
             return { ...at, kind: 'note', text: str(raw.text, 'note') };
         case 'turn-end':
@@ -150,6 +189,29 @@ export function readTranscript(raw: unknown): TranscriptPage {
         unreadable,
     };
 }
+
+/**
+ * One picture of a session's transcript (`GET /api/session/image?id=&image=`): its bytes as a data URI,
+ * read from the transcript on each request (the broker sends it no-store). The broker answers 413
+ * for one over its cap and 404 for an id that no longer fits (the transcript was rewritten).
+ */
+export async function loadTranscriptImage(
+    connection: BrokerConnection,
+    session: string,
+    image: string,
+    signal?: AbortSignal,
+): Promise<string> {
+    const path = `/api/session/image?id=${encodeURIComponent(session)}&image=${encodeURIComponent(image)}`;
+    const answer = await call(connection, 'GET', path, undefined, signal);
+    const type = isRecord(answer) ? answer.media_type : undefined;
+    const data = isRecord(answer) ? answer.data : undefined;
+    if (typeof type !== 'string' || !IMAGE_TYPES.has(type) || typeof data !== 'string' || !BASE64.test(data)) {
+        throw new TypeError("The broker's picture isn't one this app can show.");
+    }
+    return `data:${type};base64,${data}`;
+}
+
+const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 
 export async function loadTranscriptPage(
     connection: BrokerConnection,
