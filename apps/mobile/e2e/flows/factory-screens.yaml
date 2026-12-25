@@ -244,13 +244,12 @@ name: factory-screens
 # Its goal shows as a chip under the bar, and (i) sits next to ⋯ (S2).
 - assertVisible:
     id: 'chat-goal'
-- assertVisible:
-    id: 'chat-info'
+# The bar's buttons go by their label on iOS (their identifier isn't exposed to Maestro).
+- assertVisible: 'Details'
 - waitForAnimationToEnd
 - takeScreenshot: 05i-parked-chat
 # (i) opens the task's info (S3).
-- tapOn:
-    id: 'chat-info'
+- tapOn: 'Details'
 - extendedWaitUntil:
     visible:
       id: 'session-info'
@@ -330,8 +329,7 @@ name: factory-screens
     id: 'tool-details-close'
 - waitForAnimationToEnd
 # (i) opens the session's info (S3), as the title does.
-- tapOn:
-    id: 'live-session-info'
+- tapOn: 'Details'
 - extendedWaitUntil:
     visible: 'Replies from this phone.*'
     timeout: 10000
