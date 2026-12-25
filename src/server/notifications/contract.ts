@@ -113,6 +113,8 @@ export interface NotificationContentInput {
     icon?: string;
     image?: NotificationImage;
     tag?: string;
+    /** What sent it, when not Socio itself (`PersonNotice.source`): which apps' targets it goes to (`targetsFor`). */
+    source?: string;
     /** The title names its sender already: shown as it is, not "<from>: <title>". */
     titleOnly?: boolean;
     /**

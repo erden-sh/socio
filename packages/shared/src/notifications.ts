@@ -48,7 +48,17 @@ export interface NotificationTarget {
      * the code, and `label` where it has none.
      */
     labelCode?: NotificationTargetLabelCode;
+    /**
+     * The app it belongs to, when not Socio's own (a push subscription the
+     * Factory app made: `factory`). It gets only that plugin's notices
+     * (source `plugin:<app>`), and those skip the person's other targets on
+     * the channel while they have one (`targetsFor`, server notifications).
+     */
+    app?: string;
 }
+
+/** A push subscription's `app`: a plugin's id, the app its notices go to. */
+export const NOTIFICATION_TARGET_APP = /^[a-z0-9][a-z0-9-]{0,62}$/;
 
 /** `NotificationTarget.labelCode`: a target the server names in its own words. */
 export const NOTIFICATION_TARGET_LABEL_CODES = ['telegram.unnamed'] as const;

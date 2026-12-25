@@ -19,6 +19,7 @@ export const pushSubscriptions = sqliteTable('notification_push_subscriptions', 
     createdAt: ms().notNull(),
     lastSentAt: ms(),
     failures: int().notNull(),
+    app: str(),
 });
 
 export const notifications = sqliteTable('notifications', {

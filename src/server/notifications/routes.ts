@@ -2,6 +2,7 @@ import { Hono, type MiddlewareHandler } from 'hono';
 import { z } from 'zod';
 
 import type { AppEnv } from '@socio/foundation/http/app-env';
+import { NOTIFICATION_TARGET_APP } from '@socio/shared/notifications';
 import { isTabId } from '@socio/shared/notifications/presence';
 
 import { allowedEndpoint } from './push.js';
@@ -73,6 +74,8 @@ export function notificationRoutes(service: NotificationService) {
                 endpoint: z.string().url().max(2000),
                 keys: z.object({ p256dh: base64url, auth: base64url }),
                 installed: z.boolean().optional(),
+                // The app it belongs to, when not Socio's own (the Factory app: `factory`).
+                app: z.string().regex(NOTIFICATION_TARGET_APP).optional(),
             })
             .safeParse(await c.req.json().catch(() => null));
         if (!parsed.success) {
@@ -93,15 +96,20 @@ export function notificationRoutes(service: NotificationService) {
         // The service worker's renewal can't tell the installed app from the
         // browser: it keeps the label the device had.
         const known =
-            parsed.data.installed === undefined ? await service.push.byEndpoint(parsed.data.endpoint) : undefined;
+            parsed.data.installed === undefined || parsed.data.app === undefined
+                ? await service.push.byEndpoint(parsed.data.endpoint)
+                : undefined;
+        const mine = known?.userId === c.get('user').id;
         const row = await service.push.subscribe(c.get('user').id, {
             endpoint: parsed.data.endpoint,
             p256dh: parsed.data.keys.p256dh,
             auth: parsed.data.keys.auth,
             device:
-                known?.userId === c.get('user').id
+                mine && parsed.data.installed === undefined
                     ? known.device
                     : deviceLabel(c.req.header('user-agent'), parsed.data.installed ?? false),
+            // A renewal that doesn't say keeps the app the device had.
+            app: parsed.data.app ?? (mine ? known.app : null),
         });
         return c.json({ id: row.id, label: row.device }, 201);
     });

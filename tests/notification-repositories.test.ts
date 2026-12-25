@@ -103,7 +103,13 @@ it('keeps one subscription per endpoint, moved to whoever subscribed last', asyn
         createdAt: 10,
         lastSentAt: null,
         failures: 0,
+        app: null,
     });
+    // The Factory app's, then the same endpoint as Socio's own again: the app follows what it is saved as.
+    await repos.subscriptions.save('ignored', 'bob', { ...keys(1), app: 'factory' }, 99);
+    expect((await repos.subscriptions.byId('s1'))?.app).toBe('factory');
+    await repos.subscriptions.save('ignored', 'bob', keys(1), 99);
+    expect((await repos.subscriptions.byId('s1'))?.app).toBeNull();
     await repos.subscriptions.sent('s2', 50);
     expect(await repos.subscriptions.byId('s2')).toMatchObject({
         lastSentAt: 50,
@@ -283,4 +289,20 @@ it('rolls back every repository write in a failed unit of work', async () => {
     });
     expect(await repos.inApp.unseen('alice', 0, 5)).toEqual([]);
     expect(db.isTransaction).toBe(false);
+});
+
+it('migration 5 gives push subscriptions an app, none for those before it', () => {
+    const db = new DatabaseSync(':memory:');
+    cleanup.push(() => db.close());
+    const before = {
+        ...notificationsSchema,
+        migrations: (notificationsSchema.migrations ?? []).filter((m) => m.version < 5),
+    };
+    migrate(db, [before]);
+    db.prepare(
+        "INSERT INTO notification_push_subscriptions(id, userId, endpoint, p256dh, auth, device, createdAt) VALUES ('s-1', 'alice', 'https://fcm.googleapis.com/fcm/send/1', 'k', 'a', 'Chrome', 1)",
+    ).run();
+    migrate(db, [notificationsSchema]);
+    expect(db.prepare('SELECT id, app FROM notification_push_subscriptions').all()).toEqual([{ id: 's-1', app: null }]);
+    expect(schemaDrift(db, notificationTables)).toEqual([]);
 });

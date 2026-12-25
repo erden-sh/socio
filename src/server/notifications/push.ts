@@ -190,6 +190,7 @@ export class PushChannel implements NotificationChannel, PushKeysShape {
             id: row.id,
             label: row.device,
             createdAt: row.createdAt,
+            ...(row.app ? { app: row.app } : {}),
         }));
     }
     async note(userId: string) {

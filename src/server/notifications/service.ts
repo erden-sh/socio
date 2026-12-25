@@ -67,6 +67,18 @@ export type NotificationRetention = () => {
  * (presence), the limits, and the record of each notification and where
  * it went.
  */
+/**
+ * The targets a notice goes to on one channel, by its `source`: a target
+ * an app made (`app`, the Factory app's `factory`) gets only that plugin's
+ * notices (`plugin:<app>`), and a plugin's notice goes only to the targets
+ * of its app while the person has one, else to Socio's own.
+ */
+export function targetsFor<T extends { app?: string }>(targets: readonly T[], source: string | undefined): T[] {
+    const app = source?.startsWith('plugin:') ? source.slice('plugin:'.length) : undefined;
+    const ofApp = app ? targets.filter((target) => target.app === app) : [];
+    return ofApp.length ? ofApp : targets.filter((target) => !target.app);
+}
+
 export class NotificationService
     implements NotifierShape, NotificationChannelsShape, AppDeliveriesShape, InAppNoticesShape
 {
@@ -433,6 +445,7 @@ export class NotificationService
                 path: input.path,
                 icon: input.icon ?? '/icons/icon-192.png',
                 ...(tag ? { tag } : {}),
+                ...(input.source ? { source: input.source } : {}),
                 ...(input.titleOnly ? { titleOnly: true } : {}),
                 ...(input.hideText ? { hideText: true } : {}),
                 ...(input.safeTitle ? { safeTitle: true } : {}),
@@ -572,7 +585,7 @@ export class NotificationService
                 continue;
             }
             const report = { channel: channelId, sent: 0, failed: 0 };
-            const targets = await channel.targets(userId);
+            const targets = targetsFor(await channel.targets(userId), content.source);
             if (signal?.aborted) {
                 return reports;
             }

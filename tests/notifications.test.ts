@@ -25,6 +25,7 @@ import { IMAGE_TTL_MS } from '../src/server/notifications/domain/rules.js';
 import { PresenceTracker, TAB_FRESH_MS, TELEGRAM_FRESH_MS } from '../src/server/notifications/presence.js';
 import { allowedEndpoint } from '../src/server/notifications/push.js';
 import { deviceLabel } from '../src/server/notifications/routes.js';
+import { targetsFor } from '../src/server/notifications/service.js';
 import { brainPath } from '../src/server/notifications/tools.js';
 
 import { englishT } from './helpers/server-text.js';
@@ -803,3 +804,61 @@ it.each([201, 410, 500])(
         expect(remove).not.toHaveBeenCalled();
     },
 );
+
+it('targetsFor: an app’s targets take only its plugin’s notices, which skip Socio’s own targets while it has one', () => {
+    const web: { id: string; app?: string } = { id: 'web' };
+    const factory: { id: string; app?: string } = { id: 'factory', app: 'factory' };
+    const other: { id: string; app?: string } = { id: 'other', app: 'other' };
+    const ids = (targets: { id: string }[]) => targets.map((target) => target.id);
+    expect(ids(targetsFor([web, factory, other], undefined))).toEqual(['web']);
+    expect(ids(targetsFor([web, factory, other], 'plugin:factory'))).toEqual(['factory']);
+    expect(ids(targetsFor([web, factory], 'plugin:reports'))).toEqual(['web']);
+    expect(ids(targetsFor([web, other], 'plugin:factory'))).toEqual(['web']);
+    expect(ids(targetsFor([factory], undefined))).toEqual([]);
+    // A source that only looks like a plugin's is Socio's own.
+    expect(ids(targetsFor([web, factory], 'factory'))).toEqual(['web']);
+});
+
+it('sends a plugin’s notices to its app’s subscriptions only, and Socio’s to the others', async () => {
+    const push = await fakePushService();
+    const { as, platform } = await setup();
+    const alice = await as('alice');
+    const subscribe = (path: string, extra: Record<string, unknown> = {}) =>
+        alice('/api/notifications/push/subscriptions', {
+            method: 'POST',
+            body: JSON.stringify({ endpoint: `${push.base}${path}`, keys: browserKeys().keys, ...extra }),
+        });
+    expect((await subscribe('/push/web')).status).toBe(201);
+    const notice = (source?: string) =>
+        platform.notifications.notifyPerson({
+            userId: 'alice',
+            trigger: 'test',
+            causeId: null,
+            from: 'Factory',
+            title: 'Approval waiting',
+            message: 'host-a',
+            path: '/plugins/factory',
+            tag: 'plugin:factory:t',
+            replaces: true,
+            ...(source ? { source } : {}),
+        });
+    const paths = () => push.pushes.splice(0).map((p) => p.path);
+    // No Factory subscription yet: its notice goes to Socio's own.
+    await notice('plugin:factory');
+    expect(paths()).toEqual(['/push/web']);
+    expect((await subscribe('/push/factory', { app: 'factory', installed: true })).status).toBe(201);
+    expect((await subscribe('/push/bad', { app: 'Not An Id' })).status).toBe(400);
+    await notice('plugin:factory');
+    expect(paths()).toEqual(['/push/factory']);
+    await notice();
+    expect(paths()).toEqual(['/push/web']);
+    await notice('plugin:reports');
+    expect(paths()).toEqual(['/push/web']);
+    // Renewed without `app` (a token refresh): it stays the Factory app's.
+    expect((await subscribe('/push/factory')).status).toBe(201);
+    expect((await platform.notifications.push.byEndpoint(`${push.base}/push/factory`))?.app).toBe('factory');
+    const targets = (await (await alice('/api/notifications/channels')).json()) as {
+        channels: { id: string; targets: { app?: string }[] }[];
+    };
+    expect(targets.channels.find((c) => c.id === 'push')!.targets.map((t) => t.app ?? null)).toEqual([null, 'factory']);
+});
