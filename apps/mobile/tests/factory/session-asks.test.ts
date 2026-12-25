@@ -475,7 +475,7 @@ describe("Android's Waiting page: interactive sessions' requests (factory-317)",
             const view = await page();
             expect(words(view.tree.root)).not.toContain(NOTHING_WAITING);
             expect(words(view.tree.root)).toContain(SESSION_REQUESTS_TITLE);
-            current.list = { ...list, items: [], sessions: [], sessionApprovals: [] };
+            current.list = { ...list, items: [], sessions: [], sessionApprovals: [], signins: [] };
             const empty = await page();
             expect(words(empty.tree.root)).toContain(NOTHING_WAITING);
         } finally {
