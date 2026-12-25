@@ -46,8 +46,15 @@ describe("the Factory app's surfaces", () => {
 
     it("draws a card on the grouped page's cell, else the plain page's surface, and a sheet as a grouped page", () => {
         const phone = source('phone-ui');
-        expect(phone.match(/useCardSurface\(\)/g)?.length, 'FactoryCard, TapRow and TapCard').toBe(3);
+        expect(phone.match(/useCardSurface\(\)/g)?.length, 'FactoryCard, FactoryGroup, TapRow and TapCard').toBe(4);
         expect(phone).not.toMatch(/border-border/);
         expect(source('sheet-parts')).toMatch(/<GroupedPage>/);
+    });
+
+    it("tints a session's request card amber, as the board does (L3, S2; factory-328)", () => {
+        const panel = source('session-ask-panel');
+        // Amber at 12 % over the page is the board's #fff3e0 on white; the ring is amber at a quarter.
+        expect(panel).toMatch(/border border-tone-amber\/25 bg-tone-amber-tint/);
+        expect(panel).not.toMatch(/paused-banner/);
     });
 });

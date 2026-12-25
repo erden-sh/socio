@@ -75,8 +75,10 @@ vi.mock('../../src/ui', () => ({
 vi.mock('../../src/ui/cx', () => ({ cx: (...names: string[]) => names.filter(Boolean).join(' ') }));
 vi.mock('../../src/factory/phone-ui', () => ({
     FactoryCard: (props: Record<string, unknown>) => h('factory-card', props),
-    TapRow: ({ children }: { children: ReactNode }) => h('tap-row', null, children),
-    TapCard: ({ children }: { children: ReactNode }) => h('tap-card', null, children),
+    TapRow: ({ children, ...props }: { children: ReactNode }) => h('tap-row', props, children),
+    TapCard: ({ children, ...props }: { children: ReactNode }) => h('tap-card', props, children),
+    FactoryGroup: ({ children, testID }: { children: ReactNode; testID?: string }) =>
+        h('factory-group', { testID }, children),
 }));
 vi.mock('../../src/factory/sessions-screen', () => ({ RowBody: () => null }));
 
@@ -161,5 +163,62 @@ describe("An account's page when a read fails", () => {
         const tree = page();
         expect(texts(tree, 'text')).not.toContain('Nothing runs on it now.');
         expect(texts(tree, 'banner')).toContain('Sessions could not be read.');
+    });
+});
+
+describe("Capacity's layout (factory-328)", () => {
+    const machine = (id: string) => ({
+        id,
+        label: id,
+        state: 'ok',
+        load5: 1,
+        cores: 8,
+        memoryUsed: 0.4,
+        gatesRunning: 0,
+        gatesQueued: 0,
+        readAt: NOW,
+    });
+
+    it('groups the accounts in one card and the machines in another, rows split by hairlines (board L4, C1)', () => {
+        const second = { ...ACCOUNTS.list.accounts[0], account: 'Second' };
+        const third = { ...ACCOUNTS.list.accounts[0], account: 'Third', harness: 'codex' };
+        Object.assign(states, {
+            accounts: {
+                kind: 'ready',
+                list: { ...ACCOUNTS.list, accounts: [...ACCOUNTS.list.accounts, second, third] },
+            },
+            machines: { kind: 'ready', list: { shown: true, machines: [machine('beastie'), machine('rog')], at: NOW } },
+            work: READY_WORK,
+            sessions: READY_SESSIONS,
+            waiting: READY_WAITING,
+        });
+        const tree = render(h(CapacityScreen));
+        const groups = tree.root.findAll((node) => (node.type as unknown) === 'factory-group');
+        expect(groups.map((group) => group.props.testID)).toEqual(['capacity-accounts', 'capacity-machines']);
+        const rows = (group: (typeof groups)[number], type: string) =>
+            group
+                .findAll((node) => (node.type as unknown) === type)
+                .map((node) => [node.props.bare, node.props.separated]);
+        expect(rows(groups[0]!, 'tap-card')).toEqual([
+            [true, false],
+            [true, true],
+            [true, true],
+        ]);
+        expect(rows(groups[1]!, 'tap-row')).toEqual([
+            [true, false],
+            [true, true],
+        ]);
+    });
+
+    it('draws no empty card when there are no accounts or machines to show', () => {
+        Object.assign(states, {
+            accounts: { kind: 'ready', list: { ...ACCOUNTS.list, accounts: [] } },
+            machines: { kind: 'ready', list: { shown: true, machines: [], at: NOW } },
+            work: READY_WORK,
+            sessions: READY_SESSIONS,
+            waiting: READY_WAITING,
+        });
+        const tree = render(h(CapacityScreen));
+        expect(tree.root.findAll((node) => (node.type as unknown) === 'factory-group')).toHaveLength(0);
     });
 });

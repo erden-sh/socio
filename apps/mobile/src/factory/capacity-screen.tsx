@@ -25,7 +25,7 @@ import {
 import { useConnection } from './connection';
 import { FailureBanners } from './failure-banners';
 import { Meter } from './meter';
-import { FactoryCard, TapCard, TapRow } from './phone-ui';
+import { FactoryCard, FactoryGroup, TapCard, TapRow } from './phone-ui';
 import { attentionNote } from './sessions-view';
 import { useAccounts } from './use-accounts';
 import { useMachines } from './use-machines';
@@ -98,32 +98,44 @@ function ConnectedCapacity({ connection }: { readonly connection: BrokerConnecti
                 />
             </View>
             <Text variant="section">Accounts</Text>
-            {accountList?.accounts.map((account) => (
-                <AccountRow
-                    key={`${account.harness}:${account.account}`}
-                    account={account}
-                    list={accountList}
-                    now={now}
-                    onPress={() =>
-                        navigation.navigate('CapacityAccount', { harness: account.harness, account: account.account })
-                    }
-                />
-            ))}
+            {accountList === null || accountList.accounts.length === 0 ? null : (
+                // One card for every account, rows split by hairlines (board L4, C1).
+                <FactoryGroup testID="capacity-accounts">
+                    {accountList.accounts.map((account, index) => (
+                        <AccountRow
+                            key={`${account.harness}:${account.account}`}
+                            account={account}
+                            list={accountList}
+                            now={now}
+                            separated={index > 0}
+                            onPress={() =>
+                                navigation.navigate('CapacityAccount', {
+                                    harness: account.harness,
+                                    account: account.account,
+                                })
+                            }
+                        />
+                    ))}
+                </FactoryGroup>
+            )}
             {accountList !== null && accountList.accounts.length === 0 ? (
                 <Text tone="muted">No accounts are shown to this phone.</Text>
             ) : null}
             <Text variant="section">Machines</Text>
             {machineAnswer !== null && !machineAnswer.shown ? <Text tone="muted">{NO_MACHINES}</Text> : null}
-            {machineAnswer?.shown === true
-                ? machineAnswer.machines.map((machine) => (
-                      <MachineRow
-                          key={machine.id}
-                          machine={machine}
-                          now={machineAnswer.at}
-                          onPress={() => navigation.navigate('CapacityMachine', { id: machine.id })}
-                      />
-                  ))
-                : null}
+            {machineAnswer?.shown === true && machineAnswer.machines.length > 0 ? (
+                <FactoryGroup testID="capacity-machines">
+                    {machineAnswer.machines.map((machine, index) => (
+                        <MachineRow
+                            key={machine.id}
+                            machine={machine}
+                            now={machineAnswer.at}
+                            separated={index > 0}
+                            onPress={() => navigation.navigate('CapacityMachine', { id: machine.id })}
+                        />
+                    ))}
+                </FactoryGroup>
+            ) : null}
         </Screen>
     );
 }
@@ -146,11 +158,13 @@ function AccountRow({
     account,
     list,
     now,
+    separated,
     onPress,
 }: {
     readonly account: AccountUsage;
     readonly list: AccountsList;
     readonly now: number;
+    readonly separated: boolean;
     readonly onPress: () => void;
 }) {
     const [five, week] = meters(account, list.thresholds);
@@ -160,7 +174,12 @@ function AccountRow({
     // Not one element for screen readers: its name opens the account, and each meter is a progress
     // bar of its own (Sol r1 on #249). The whole card stays a target for a finger.
     return (
-        <TapCard onPress={onPress} testID={`capacity-account-${account.harness}-${account.account}`}>
+        <TapCard
+            onPress={onPress}
+            bare
+            separated={separated}
+            testID={`capacity-account-${account.harness}-${account.account}`}
+        >
             <View
                 accessible
                 accessibilityRole="button"
@@ -205,10 +224,12 @@ const DOT: Readonly<Record<ReturnType<typeof machineTone>, string>> = {
 function MachineRow({
     machine,
     now,
+    separated,
     onPress,
 }: {
     readonly machine: Machine;
     readonly now: number;
+    readonly separated: boolean;
     readonly onPress: () => void;
 }) {
     const name = machineName(machine);
@@ -218,6 +239,8 @@ function MachineRow({
             onPress={onPress}
             label={`${name}. ${line}`}
             hint="Opens its load and gates."
+            bare
+            separated={separated}
             testID={`capacity-machine-${machine.id}`}
         >
             <Text variant="row-title" numberOfLines={1}>
