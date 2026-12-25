@@ -534,7 +534,8 @@ export function fixtureAnswers(now: number) {
             ],
             [
                 'assistant',
-                'One sign-in test fails on main too, so it is not from this change. I opened #245 with the icon.',
+                // Claude Code writes Markdown: the app renders it (bold, code, a list, a link).
+                'One sign-in test fails on **main** too, so it is not from this change. I opened [#245](https://github.com/example/web/pull/245) with the icon:\n\n- `assets/icon.png` and its dark twin\n- `app.config.ts` points at both',
                 30,
             ],
             ['turn-end', 30],
