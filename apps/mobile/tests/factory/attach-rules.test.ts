@@ -115,12 +115,12 @@ describe("the fixture broker's picture routes (as factory/broker/src/uploads.ts)
         const broker = createFixtureBroker(() => 0);
         const id = await uploadSessionImage(broker, session, jpeg);
         expect(id).toMatch(/^[0-9a-f]{32}$/);
-        await expect(replyToSession(broker, session, '', [id])).resolves.toBeUndefined();
+        await expect(replyToSession(broker, session, '', [id])).resolves.toBe('handed-over');
         // Another session's id is refused, even while that session holds a picture of its own (Sol r1).
         const own = await uploadSessionImage(broker, { id: 's-2' }, jpeg);
         expect(own).not.toBe(id);
         await expect(replyToSession(broker, { id: 's-2' }, 'x', [id])).rejects.toMatchObject({ status: 404 });
-        await expect(replyToSession(broker, { id: 's-2' }, 'x', [own])).resolves.toBeUndefined();
+        await expect(replyToSession(broker, { id: 's-2' }, 'x', [own])).resolves.toBe('handed-over');
         await expect(uploadSessionImage(broker, { id: 's-nope' }, jpeg)).rejects.toMatchObject({ status: 400 });
     });
 

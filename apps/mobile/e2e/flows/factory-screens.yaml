@@ -287,6 +287,62 @@ name: factory-screens
 - assertVisible: 'Decline'
 - waitForAnimationToEnd
 - takeScreenshot: 05c-live-session
+# The composer's + (S2, socio-plugins#285): Photos is the system picker, which asks for no library
+# access (no prompt, no purpose string); the picked picture waits as a chip, then uploads with Send.
+- tapOn: 'Add a picture'
+- waitForAnimationToEnd
+- tapOn: 'Photos'
+- extendedWaitUntil:
+    visible: 'Collections'
+    timeout: 30000
+- waitForAnimationToEnd
+- takeScreenshot: 05s-attach-picker
+# The simulator's first sample photo.
+- tapOn:
+    point: 15%, 42%
+- extendedWaitUntil:
+    visible:
+      id: 'live-session-attachment-0'
+    timeout: 30000
+- waitForAnimationToEnd
+- takeScreenshot: 05t-attach-chip
+- tapOn: 'Send reply'
+- extendedWaitUntil:
+    visible: 'Handed over.*'
+    timeout: 30000
+- assertNotVisible:
+    id: 'live-session-attachment-0'
+- waitForAnimationToEnd
+- takeScreenshot: 05u-attach-sent
+# A reply the broker later lists as not delivered (socio-plugins#283; the fixture broker loses words sent
+# to docs-search): its card at the transcript's end says when, why and what was sent, and Send again puts
+# the words back in the box, sending nothing.
+- tapOn:
+    id: 'live-session-composer-input'
+- inputText: 'Index it into apps/docs.'
+- tapOn: 'Send reply'
+- extendedWaitUntil:
+    visible: 'Waiting: it may expire.*'
+    timeout: 30000
+# The composer has no standard dismiss action: a downward swipe over the transcript hides the keyboard.
+- swipe:
+    start: 50%, 35%
+    end: 50%, 75%
+- waitForAnimationToEnd
+- scrollUntilVisible:
+    element:
+      id: 'live-session-undelivered-0'
+    direction: DOWN
+- assertVisible: 'It expired before the session took it.'
+- waitForAnimationToEnd
+- takeScreenshot: 05v-undelivered
+- tapOn:
+    id: 'live-session-undelivered-0-again'
+- assertNotVisible:
+    id: 'live-session-undelivered-0'
+- assertVisible: 'Index it into apps/docs.'
+- waitForAnimationToEnd
+- takeScreenshot: 05w-send-again
 # The person's pictures at its start (socio-plugins#284): one over the broker's cap and one it can't read,
 # each a plain line, never an empty box.
 - scrollUntilVisible:

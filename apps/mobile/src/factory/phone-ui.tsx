@@ -1,5 +1,14 @@
 import type { ReactNode } from 'react';
-import { Platform, Pressable, ScrollView, TextInput, useWindowDimensions, View, type ViewProps } from 'react-native';
+import {
+    Image,
+    Platform,
+    Pressable,
+    ScrollView,
+    TextInput,
+    useWindowDimensions,
+    View,
+    type ViewProps,
+} from 'react-native';
 
 import {
     AppSymbol,
@@ -350,6 +359,8 @@ export function FactoryComposer({
     sendLabel,
     onSend,
     busy = false,
+    canSend,
+    leading,
     testID,
 }: {
     readonly label: string;
@@ -359,14 +370,18 @@ export function FactoryComposer({
     readonly sendLabel: string;
     readonly onSend: () => void;
     readonly busy?: boolean;
+    /** Send is on: by default, while something is typed. A draft of pictures alone sends too. */
+    readonly canSend?: boolean;
+    /** What goes before the field, outside it (board S2's +). */
+    readonly leading?: ReactNode;
     readonly testID?: string;
 }) {
     const { fontScale } = useWindowDimensions();
-    return (
+    const field = (
         <View
-            className="flex-row items-end gap-1 rounded-3xl border border-input bg-card pr-1 pl-4 dark:bg-input/30"
+            className="min-w-0 flex-1 flex-row items-end gap-1 rounded-3xl border border-input bg-card pr-1 pl-4 dark:bg-input/30"
             style={{ minHeight: TOUCH_TARGET_PT + 4 }}
-            testID={testID}
+            {...(leading === undefined ? { testID } : {})}
         >
             <TextInput
                 accessibilityLabel={label}
@@ -389,7 +404,7 @@ export function FactoryComposer({
                     icon="send"
                     iconOnly
                     busy={busy}
-                    disabled={value.trim() === ''}
+                    disabled={!(canSend ?? value.trim() !== '')}
                     onPress={onSend}
                     hitSlop={BUTTON_SLOP}
                     {...(testID === undefined ? {} : { testID: `${testID}-send` })}
@@ -397,7 +412,75 @@ export function FactoryComposer({
             </View>
         </View>
     );
+    if (leading === undefined) {
+        return field;
+    }
+    return (
+        <View className="flex-row items-end gap-2" testID={testID}>
+            {leading}
+            {field}
+        </View>
+    );
 }
+
+/** Board S2's + beside the composer: drawn only, inside the menu that takes its tap. */
+export function ComposerPlus({ disabled = false }: { readonly disabled?: boolean }) {
+    return (
+        <View
+            className={
+                disabled
+                    ? 'items-center justify-center rounded-full border border-input bg-card opacity-50 dark:bg-input/30'
+                    : 'items-center justify-center rounded-full border border-input bg-card dark:bg-input/30'
+            }
+            style={{ width: TOUCH_TARGET_PT + 4, height: TOUCH_TARGET_PT + 4 }}
+        >
+            <AppSymbol name="plus" size={22} color="foreground" />
+        </View>
+    );
+}
+
+/** A picture waiting in a draft (board S2): its thumbnail and a button that takes it out. */
+export function AttachmentChip({
+    uri,
+    label,
+    removeLabel,
+    onRemove,
+    disabled = false,
+    testID,
+}: {
+    readonly uri: string;
+    /** What screen readers call the picture ("Picture 1 of 2"). */
+    readonly label: string;
+    readonly removeLabel: string;
+    readonly onRemove: () => void;
+    readonly disabled?: boolean;
+    readonly testID?: string;
+}) {
+    return (
+        <View className="flex-row items-center gap-1 rounded-2xl bg-muted p-1" testID={testID}>
+            <Image
+                source={{ uri }}
+                accessible
+                accessibilityRole="image"
+                accessibilityLabel={label}
+                resizeMode="cover"
+                style={{ width: ATTACHMENT_THUMB_PT, height: ATTACHMENT_THUMB_PT, borderRadius: 12 }}
+            />
+            <Button
+                label={removeLabel}
+                icon="x"
+                iconOnly
+                variant="ghost"
+                disabled={disabled}
+                onPress={onRemove}
+                hitSlop={BUTTON_SLOP}
+                {...(testID === undefined ? {} : { testID: `${testID}-remove` })}
+            />
+        </View>
+    );
+}
+
+const ATTACHMENT_THUMB_PT = 48;
 
 /** "Working · 12 s" with the frame's three dots (S2): drawn still, so Reduce Motion has nothing to stop. */
 export function WorkingLine({ text, testID }: { readonly text: string; readonly testID?: string }) {

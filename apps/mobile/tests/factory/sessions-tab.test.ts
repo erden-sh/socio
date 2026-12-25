@@ -17,7 +17,7 @@ import {
     WAITING_ON_YOU,
 } from '../../src/factory/sessions-view';
 import { showsRawId } from '../../src/net/factory/names';
-import { type FactorySession, readSessions, replyToSession } from '../../src/net/factory/sessions';
+import { type FactorySession, readSessions, replyOutcome, replyToSession } from '../../src/net/factory/sessions';
 import { type BrokerConnection, readWaiting } from '../../src/net/factory/waiting';
 import { readWork, type WorkTask } from '../../src/net/factory/work';
 
@@ -208,10 +208,25 @@ describe('a reply into an interactive session', () => {
                 return new Response(JSON.stringify({ ok: true }), { status: 200 });
             },
         };
-        await replyToSession(connection, { id: 's-4' }, 'Yes, open the PR.');
+        await expect(replyToSession(connection, { id: 's-4' }, 'Yes, open the PR.')).resolves.toBe('handed-over');
         expect(sent).toEqual([
             { url: 'https://factory.example/api/session-send', body: { session: 's-4', text: 'Yes, open the PR.' } },
         ]);
+    });
+
+    it("reads what became of it from the broker's answer (socio-plugins#283)", () => {
+        expect(replyOutcome({ ok: true, via: 'inbox', state: 'delivered' })).toBe('delivered');
+        expect(replyOutcome({ ok: true, via: 'inbox', state: 'queued', receipt: 'taken', detail: 'queued: …' })).toBe(
+            'queued',
+        );
+        expect(replyOutcome({ ok: true, via: 'inbox', state: 'queued', receipt: 'unconfirmed' })).toBe('waiting');
+        // A queued answer with no receipt is not known to be taken: it waits.
+        expect(replyOutcome({ ok: true, via: 'inbox', state: 'queued' })).toBe('waiting');
+        expect(replyOutcome({ ok: true, via: 'socket' })).toBe('handed-over');
+        expect(replyOutcome({ ok: true, via: 'tmux' })).toBe('handed-over');
+        expect(replyOutcome({ ok: true, via: 'inbox', state: 'something-new' })).toBe('handed-over');
+        expect(replyOutcome({ ok: true })).toBe('handed-over');
+        expect(replyOutcome(null)).toBe('handed-over');
     });
 });
 
@@ -243,7 +258,10 @@ describe('the screens', () => {
     });
 
     it('an interactive session says a reply was handed over, not read (the socket gives no receipt)', () => {
-        expect(source('live-session-screen.tsx')).toContain("HANDED_OVER = 'Handed over.");
+        expect(source('session-reply.tsx')).toContain("HANDED_OVER = REPLY_OUTCOME_TEXT['handed-over']");
+        expect(source('delivery-words.ts')).toContain(
+            "'handed-over': 'Handed over. The session reads it when it next looks.'",
+        );
     });
 });
 

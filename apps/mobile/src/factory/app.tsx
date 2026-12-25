@@ -37,6 +37,7 @@ import { NewSessionSheet } from './new-session-sheet';
 import { FactoryNotificationAskSheet, NotificationAskLayout } from './notification-ask';
 import { FactoryLocked, FactoryOnboarding } from './onboarding';
 import { FactoryButton } from './phone-ui';
+import { PluginConnectionProvider } from './plugin-connection';
 import { pluginGuard, pluginState } from './plugin-gate';
 import { openPluginSession, PluginProbeView } from './plugin-probe-view';
 import { PluginCoverLayer } from './plugin-screens';
@@ -64,8 +65,9 @@ import { TranscriptImageViewer } from './transcript-image-viewer';
 // sign-in commits only when the workspace has the Factory plugin for them (plugin-gate.ts: a commit guard on
 // Socio's sign-in, which launches the plugin in a hidden web view, plugin-probe-view.tsx, and reads its
 // /api/status; the checking and stop screens draw over everything, plugin-screens.tsx). Once a workspace is on
-// the phone the Factory's screens show, still reaching the broker through Cloudflare Access and its pairing
-// (sign-in.tsx): that path is temporary, until the plugin carries the factory's data.
+// the phone the Factory's screens show, reading through the workspace's Factory plugin with the workspace's own
+// sign-in (plugin-connection.tsx: the plugin session held natively, src/net/factory/plugin-session.ts, and the
+// transport, plugin-transport.ts), never through Access: Access and its pairing are the flag-off path only.
 
 const fonts = Platform.OS === 'ios' ? 'ios' : 'android';
 const THEMES = { light: navigationTheme('light', fonts), dark: navigationTheme('dark', fonts) };
@@ -260,10 +262,11 @@ function Gate({ theme }: { readonly theme: (typeof THEMES)['light'] }) {
     if (gate === 'locked') {
         return <LockedNavigation theme={theme} />;
     }
+    // The Factory's screens read the workspace's Factory plugin with the workspace's sign-in: no Access.
     return (
-        <FactoryGate>
+        <PluginConnectionProvider>
             <Navigation theme={theme} />
-        </FactoryGate>
+        </PluginConnectionProvider>
     );
 }
 
