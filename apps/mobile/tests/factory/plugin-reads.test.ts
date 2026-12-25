@@ -533,6 +533,36 @@ describe('one item’s reads, from the machine that holds it', () => {
         expect(calls('session').at(-1)!.searchParams.get('machine')).toBe('c');
     });
 
+    it('never lets an old run’s answer write into the new run’s map, however the answers interleave', async () => {
+        for (let delay = 0; delay < 12; delay++) {
+            const { connection, state } = fakePlugin({ a: machine() });
+            state.rev = 101;
+            await loadSessions(connection);
+            // Work is answered by the old run, and held; the plugin restarts, and Sessions' ask is held too.
+            const old = barrier();
+            state.after.work = old.wait;
+            const work = loadWork(connection);
+            await new Promise((resolve) => setTimeout(resolve, 5));
+            state.epoch = 'e-2';
+            state.rev = 1;
+            state.machines = { b: machine() };
+            const ask = barrier();
+            state.holdChange = ask.wait;
+            const sessions = loadSessions(connection);
+            await new Promise((resolve) => setTimeout(resolve, 5));
+            // Both let go together, the ask some turns after the old answer.
+            old.open();
+            for (let turn = 0; turn < delay; turn++) {
+                await Promise.resolve();
+            }
+            ask.open();
+            await Promise.allSettled([work, sessions]);
+            state.rev = 2;
+            await loadSessions(connection);
+            expect(connection.machines()).toEqual([{ machine: 'b', ageMs: 1000, stale: false }]);
+        }
+    });
+
     it('fails a view whose run can’t be confirmed, never showing it out of step with the owner map', async () => {
         for (const fails of ['status', 'network'] as const) {
             const { connection, state, calls } = fakePlugin({ a: machine() });
