@@ -1,6 +1,6 @@
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 
 import { webComposer } from '../i18n/words';
@@ -15,7 +15,7 @@ import {
     type WaitingResult,
     type WaitingSession,
 } from '../net/factory/waiting';
-import { SwipeRow } from '../screens/swipe-row';
+import { SwipeGroupProvider, SwipeRow, useSwipeGroup } from '../screens/swipe-row';
 import { AppSymbol, Banner, RowSeparator, Screen, Text, useCardSurface, usePullToRefresh } from '../ui';
 
 import { useConnection } from './connection';
@@ -106,12 +106,20 @@ function ConnectedInbox({ connection }: { readonly connection: BrokerConnection 
         // The badge sits on the tab, which is this stack's parent.
         navigation.getParent()?.setOptions({ tabBarBadge: badge });
     }, [navigation, badge]);
+    // Finished's rows swipe as one group: one open at a time, and a scroll closes it (as Chats' rows).
+    const swipes = useSwipeGroup();
     const now = list?.now ?? Date.now();
     const cards = sections === null ? [] : needsYouCards(sections);
     const unreadable = sections === null ? null : unreadableLine(sections);
     const endedNote = endedCheckNote(work.state, sections);
     return (
-        <Screen testID="inbox-screen" edges={EDGES} grouped refreshControl={refreshControl}>
+        <Screen
+            testID="inbox-screen"
+            edges={EDGES}
+            grouped
+            refreshControl={refreshControl}
+            scrollHandlers={swipes.handlers}
+        >
             <FailureBanners states={[state, work.state]} />
             {endedNote === null ? null : (
                 <Banner tone="warning" testID="inbox-ended-unchecked">
@@ -181,7 +189,9 @@ function ConnectedInbox({ connection }: { readonly connection: BrokerConnection 
                 </View>
             ) : null}
             {sections !== null && sections.finished.length > 0 ? (
-                <FinishedSection finished={sections.finished} now={now} connection={connection} done={refresh} />
+                <SwipeGroupProvider value={swipes.value}>
+                    <FinishedSection finished={sections.finished} now={now} connection={connection} done={refresh} />
+                </SwipeGroupProvider>
             ) : null}
         </Screen>
     );
@@ -389,33 +399,56 @@ export function FinishedSection({
 }) {
     const { recent, earlier } = finishedSplit(finished, now);
     const [open, setOpen] = useState(false);
-    const [busy, setBusy] = useState(false);
+    // Dismiss all stays busy until its own run ends, whatever single rows finish meanwhile.
+    const [bulkBusy, setBulkBusy] = useState(false);
+    const bulkRunning = useRef(false);
+    // The results being dismissed now: a second swipe or action on one sends nothing more.
+    const pending = useRef(new Set<string>());
     const [problem, setProblem] = useState<string | null>(null);
-    const dismiss = async (items: readonly WaitingResult[]) => {
-        setBusy(true);
+    const dismiss = async (items: readonly WaitingResult[], bulk: boolean) => {
+        if (bulk && bulkRunning.current) {
+            return;
+        }
+        const fresh = items.filter((item) => !pending.current.has(resultKey(item)));
+        if (fresh.length === 0) {
+            return;
+        }
+        for (const item of fresh) {
+            pending.current.add(resultKey(item));
+        }
+        if (bulk) {
+            bulkRunning.current = true;
+            setBulkBusy(true);
+        }
         setProblem(null);
         const reasons: string[] = [];
         // One at a time, each with its own rev: a result that changed since stays.
-        for (const item of items) {
+        for (const item of fresh) {
             await acknowledgeResult(connection, item).catch((error: unknown) => {
                 reasons.push(error instanceof Error ? error.message : 'That did not go through.');
             });
         }
         if (reasons.length > 0) {
-            setProblem(dismissAllProblem(reasons.length, items.length, reasons[0] ?? ''));
+            setProblem(dismissAllProblem(reasons.length, fresh.length, reasons[0] ?? ''));
         }
-        setBusy(false);
         await done();
+        for (const item of fresh) {
+            pending.current.delete(resultKey(item));
+        }
+        if (bulk) {
+            bulkRunning.current = false;
+            setBulkBusy(false);
+        }
     };
     const rows = (items: readonly WaitingResult[], testID: string) => (
         <FactoryGroup testID={testID}>
             {items.map((item, index) => (
                 <FinishedRow
-                    key={`${item.task}:${item.rev}`}
+                    key={resultKey(item)}
                     item={item}
                     now={now}
                     separated={index > 0}
-                    onDismiss={() => void dismiss([item])}
+                    onDismiss={() => void dismiss([item], false)}
                 />
             ))}
         </FactoryGroup>
@@ -451,9 +484,9 @@ export function FinishedSection({
                     <FactoryButton
                         label={DISMISS_ALL}
                         variant="ghost"
-                        busy={busy}
+                        busy={bulkBusy}
                         accessibilityHint={DISMISS_ALL_HINT}
-                        onPress={() => void dismiss(earlier)}
+                        onPress={() => void dismiss(earlier, true)}
                         testID="inbox-finished-dismiss-all"
                     />
                 </View>
@@ -462,6 +495,8 @@ export function FinishedSection({
         </View>
     );
 }
+
+const resultKey = (item: WaitingResult) => `${item.task}:${item.rev}`;
 
 /** The trailing swipe's one action on a finished row: "Dismiss", the app's own word for it (bundled, every language). */
 const DISMISS_SWIPE = {

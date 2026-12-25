@@ -59,25 +59,35 @@ describe('which finished items fold', () => {
 // The screen, with Socio's components and the Inbox's other parts stood in for by plain elements.
 const acks: { task: string; rev: number }[] = [];
 const refusing = new Set<string>();
+// Acks held open until the test lets them go, for overlapping dismissals.
+const held: { hold: boolean; release: (() => void)[] } = { hold: false, release: [] };
 vi.mock('../../src/net/factory/waiting', async (original) => ({
     ...(await original<object>()),
     acknowledgeResult: (_connection: unknown, item: WaitingResult) => {
         acks.push({ task: item.task, rev: item.rev });
+        if (held.hold) {
+            return new Promise<void>((resolve) => held.release.push(resolve));
+        }
         return refusing.has(item.task) ? Promise.reject(new Error('the result changed')) : Promise.resolve();
     },
 }));
-vi.mock('@react-navigation/native', () => ({ useNavigation: () => ({}) }));
+vi.mock('@react-navigation/native', () => ({ useNavigation: () => ({ getParent: () => undefined }) }));
 vi.mock('react-native', () => ({ View: (props: Record<string, unknown>) => h('view', props) }));
 vi.mock('../../src/ui', () => ({
     AppSymbol: ({ name }: { name: string }) => h('icon', { name }),
     Banner: ({ children, tone }: { children: ReactNode; tone: string }) => h('banner', { tone }, children),
     Text: ({ children }: { children: ReactNode }) => h('text', null, children),
-    Screen: ({ children }: { children: ReactNode }) => h('screen', null, children),
+    Screen: ({ children, scrollHandlers }: { children: ReactNode; scrollHandlers?: unknown }) =>
+        h('screen', { scrollHandlers }, children),
     RowSeparator: () => h('separator'),
     useCardSurface: () => ({ backgroundColor: '#222' }),
     usePullToRefresh: () => undefined,
 }));
+const swipeGroup = { value: { group: 'finished' }, handlers: { scrollEventThrottle: 16 } };
 vi.mock('../../src/screens/swipe-row', () => ({
+    useSwipeGroup: () => swipeGroup,
+    SwipeGroupProvider: ({ children, value }: { children: ReactNode; value: unknown }) =>
+        h('swipe-group', { value }, children),
     SwipeRow: (props: { children: ReactNode; trailing: unknown; testID?: string }) =>
         h('swipe', { trailing: props.trailing, testID: props.testID }, props.children),
 }));
@@ -91,14 +101,30 @@ vi.mock('../../src/factory/phone-ui', () => ({
         h('button', { label: props.label, onPress: props.onPress, testID: props.testID, busy: props.busy }),
 }));
 vi.mock('../../src/factory/inbox-kind', () => ({ KindHead: () => null, ResultTile: () => h('tile') }));
-vi.mock('../../src/factory/connection', () => ({ useConnection: () => null }));
+const signedIn = { connection: null as BrokerConnection | null };
+vi.mock('../../src/factory/connection', () => ({ useConnection: () => signedIn.connection }));
 vi.mock('../../src/factory/failure-banners', () => ({ FailureBanners: () => null }));
 vi.mock('../../src/factory/request-summary', () => ({ RequestSummary: () => null }));
 vi.mock('../../src/factory/signin-card', () => ({ SigninCard: () => null }));
-vi.mock('../../src/factory/use-waiting', () => ({ useWaiting: () => ({}) }));
-vi.mock('../../src/factory/use-work', () => ({ useWork: () => ({}) }));
+const waitingList = {
+    now: NOW,
+    unreadable: 0,
+    items: [result('new', 2), result('old-1', 30, 4)],
+    sessions: [],
+    sessionApprovals: [],
+    signins: [],
+};
+vi.mock('../../src/factory/use-waiting', () => ({
+    useWaiting: () => ({ state: { kind: 'ready', list: waitingList }, refresh: () => Promise.resolve() }),
+}));
+vi.mock('../../src/factory/use-work', () => ({
+    useWork: () => ({
+        state: { kind: 'ready', list: { now: NOW, kinds: [], profiles: [], tasks: [] } },
+        refresh: () => Promise.resolve(),
+    }),
+}));
 
-const { FinishedSection } = await import('../../src/factory/inbox-screen');
+const { FinishedSection, InboxScreen } = await import('../../src/factory/inbox-screen');
 const connection = {} as BrokerConnection;
 const done = vi.fn(() => Promise.resolve());
 
@@ -123,8 +149,19 @@ describe('the Finished section', () => {
     beforeEach(() => {
         acks.length = 0;
         refusing.clear();
+        held.hold = false;
+        held.release.length = 0;
         done.mockClear();
     });
+    const releaseAll = async () => {
+        await act(async () => {
+            // Each ack let go starts the next one a few turns later: keep letting go until none comes.
+            for (let round = 0; round < 10; round += 1) {
+                held.release.splice(0).forEach((release) => release());
+                await new Promise((resolve) => setTimeout(resolve, 0));
+            }
+        });
+    };
     const list = [result('new', 2), result('old-1', 30, 4), result('old-2', 80, 7)];
 
     it('shows the last day, folds the rest into one line, and opens it on a tap', async () => {
@@ -194,5 +231,58 @@ describe('the Finished section', () => {
         expect(banners.map((node) => node.props.children)).toEqual([
             '1 of 2 items were not dismissed: the result changed',
         ]);
+    });
+
+    it('sends one ack for a row however often it is swiped while its ack is out', async () => {
+        held.hold = true;
+        const tree = await render(list);
+        const [action] = byId(tree, 'inbox-result-new-swipe')[0]!.props.trailing as { onPress: () => void }[];
+        const row = byId(tree, 'inbox-result-new')[0]!;
+        await act(async () => {
+            action!.onPress();
+            action!.onPress();
+            (row.props.onAccessibilityAction as (event: unknown) => void)({ nativeEvent: { actionName: 'dismiss' } });
+        });
+        expect(acks).toEqual([{ task: 'new', rev: 1 }]);
+        await releaseAll();
+        expect(done).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps Dismiss all busy, and sends no second run, while a row dismissed meanwhile finishes first', async () => {
+        held.hold = true;
+        const tree = await render(list);
+        const dismissAll = () => byId(tree, 'inbox-finished-dismiss-all')[0]!;
+        await act(async () => (dismissAll().props.onPress as () => void)());
+        expect(dismissAll().props.busy).toBe(true);
+        const [action] = byId(tree, 'inbox-result-new-swipe')[0]!.props.trailing as { onPress: () => void }[];
+        await act(async () => action!.onPress());
+        expect(acks.map((ack) => ack.task)).toEqual(['old-1', 'new']);
+        // The row's ack ends first; Dismiss all is still on its first item.
+        await act(async () => {
+            held.release.pop()!();
+            await Promise.resolve();
+        });
+        expect(dismissAll().props.busy).toBe(true);
+        await act(async () => (dismissAll().props.onPress as () => void)());
+        expect(acks.map((ack) => ack.task)).toEqual(['old-1', 'new']);
+        await releaseAll();
+        expect(acks.map((ack) => ack.task)).toEqual(['old-1', 'new', 'old-2']);
+        expect(dismissAll().props.busy).toBe(false);
+    });
+});
+
+describe("the Inbox's swipe rows", () => {
+    it('swipe as one group, which the page closes as a scroll begins', async () => {
+        signedIn.connection = connection;
+        let tree!: ReactTestRenderer;
+        await act(async () => {
+            tree = create(h(InboxScreen));
+        });
+        signedIn.connection = null;
+        const screen = tree.root.find((node) => (node.type as unknown) === 'screen');
+        expect(screen.props.scrollHandlers).toBe(swipeGroup.handlers);
+        const group = tree.root.find((node) => (node.type as unknown) === 'swipe-group');
+        expect(group.props.value).toBe(swipeGroup.value);
+        expect(group.findAll((node) => (node.type as unknown) === 'swipe').length).toBeGreaterThan(0);
     });
 });
