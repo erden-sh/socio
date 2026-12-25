@@ -215,6 +215,7 @@ vi.mock('../../src/factory/sheet-parts', () => ({
     SheetHead: (props: Record<string, unknown>) => h('sheet-head', props),
 }));
 vi.mock('../../src/factory/phone-ui', () => ({
+    FactoryCard: (props: Record<string, unknown>) => h('factory-card', props),
     FactoryButton: (props: Record<string, unknown>) => h('factory-button', props),
 }));
 vi.mock('../../src/factory/connection', () => ({

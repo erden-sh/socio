@@ -1,5 +1,5 @@
 import { createContext, type ReactNode, use } from 'react';
-import { type ColorValue, Platform, PlatformColor, StyleSheet, View } from 'react-native';
+import { type ColorValue, Platform, PlatformColor, StyleSheet, View, type ViewStyle } from 'react-native';
 
 import { useColors, useScheme } from '../theme/scheme';
 
@@ -23,6 +23,26 @@ export function useGroupedColor(role: GroupedRole): ColorValue {
     const scheme = useScheme();
     const colors = useColors();
     return Platform.OS === 'ios' ? PlatformColor(IOS_GROUPED[role]) : colors[ANDROID_GROUPED[scheme][role]];
+}
+
+/**
+ * A card's surface (a card that stands alone, not a grouped list's row). On a grouped page the grouped
+ * cell with no border, as the system's grouped rows. On a plain page the secondary background in Dark;
+ * in Light the cell, white, with a hairline ring, since a faint gray fill on white reads as a pressed or
+ * disabled row (the Factory board's tool rows, L3).
+ */
+export function useCardSurface(): ViewStyle {
+    const grouped = useOnGroupedPage();
+    const light = useScheme() === 'light';
+    const cell = useGroupedColor('cell');
+    const plainCell = useGroupedColor('plainCell');
+    const separator = useGroupedColor('separator');
+    if (grouped) {
+        return { backgroundColor: cell };
+    }
+    return light
+        ? { backgroundColor: cell, borderWidth: StyleSheet.hairlineWidth, borderColor: separator }
+        : { backgroundColor: plainCell };
 }
 
 /** Marks its content as on a grouped page (its sections' rows take the grouped cell color). */

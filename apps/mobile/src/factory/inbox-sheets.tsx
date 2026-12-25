@@ -1,7 +1,6 @@
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp, NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useEffect, useState } from 'react';
-import { View } from 'react-native';
 
 import {
     answerQuestion,
@@ -18,7 +17,7 @@ import { useConnection } from './connection';
 import { DecideButtons } from './decide-buttons';
 import type { InboxStack } from './inbox-screen';
 import { ANSWERED, type Closable, findApproval, findQuestion, sheetSubtitle, submitThenClose } from './inbox-view';
-import { FactoryButton, FactoryField, WideBox } from './phone-ui';
+import { FactoryButton, FactoryCard, FactoryField, WideBox } from './phone-ui';
 import { SheetBody, SheetHead } from './sheet-parts';
 import { useWaiting } from './use-waiting';
 import { SIGN_IN_NEEDED } from './waiting-view';
@@ -201,7 +200,7 @@ function ConnectedApproval({
             />
             <Text variant="body">{item.text}</Text>
             {detail.kind === 'ready' ? (
-                <View className="gap-2 rounded-3xl border border-border bg-card p-4">
+                <FactoryCard className="gap-2 rounded-3xl p-4">
                     <Text variant="meta">Folder</Text>
                     <WideBox>
                         <Text mono>{detail.detail.cwd}</Text>
@@ -210,7 +209,7 @@ function ConnectedApproval({
                     <WideBox>
                         <Text mono>{detail.detail.input}</Text>
                     </WideBox>
-                </View>
+                </FactoryCard>
             ) : null}
             {detail.kind === 'failed' ? (
                 <Banner tone="error">{`The full request could not be loaded, so it can only be denied. ${detail.message}`}</Banner>

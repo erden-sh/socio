@@ -38,7 +38,7 @@ import {
     sessionAskWord,
     togglePick,
 } from './inbox-view';
-import { FactoryButton, FactoryField } from './phone-ui';
+import { FactoryButton, FactoryCard, FactoryField } from './phone-ui';
 import { RequestSummary } from './request-summary';
 import { requestFromDetail, requestFromText } from './request-view';
 import { SheetBody, SheetHead } from './sheet-parts';
@@ -167,7 +167,7 @@ export function PermissionBody({
     return (
         <>
             {detail.kind === 'ready' ? (
-                <View className="gap-2 rounded-3xl border border-border bg-card p-4">
+                <FactoryCard className="gap-2 rounded-3xl p-4">
                     <RequestSummary
                         view={requestFromDetail(detail.detail.tool, detail.detail.input)}
                         testID="session-ask-request"
@@ -178,7 +178,7 @@ export function PermissionBody({
                         </Text>
                         {detail.detail.cwd}
                     </Text>
-                </View>
+                </FactoryCard>
             ) : (
                 <RequestSummary view={requestFromText(item.text)} testID="session-ask-request" />
             )}

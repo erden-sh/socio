@@ -38,7 +38,7 @@ import {
     unreadableLine,
     endedCheckNote,
 } from './inbox-view';
-import { FactoryButton, TapCard } from './phone-ui';
+import { FactoryButton, FactoryCard, TapCard } from './phone-ui';
 import { RequestSummary } from './request-summary';
 import { ENDED_NOT_ANSWERED, ENDED_NOT_DECIDED, taskEnded } from './sessions-view';
 import { useWaiting } from './use-waiting';
@@ -65,7 +65,7 @@ const EDGES = ['right', 'bottom', 'left'] as const;
 export function InboxScreen() {
     const connection = useConnection();
     return connection === null ? (
-        <Screen testID="inbox-screen" edges={EDGES} centered>
+        <Screen testID="inbox-screen" edges={EDGES} grouped centered>
             <Banner tone="info">{SIGN_IN_NEEDED}</Banner>
         </Screen>
     ) : (
@@ -95,7 +95,7 @@ function ConnectedInbox({ connection }: { readonly connection: BrokerConnection 
     const unreadable = sections === null ? null : unreadableLine(sections);
     const endedNote = endedCheckNote(work.state, sections);
     return (
-        <Screen testID="inbox-screen" edges={EDGES} refreshControl={refreshControl}>
+        <Screen testID="inbox-screen" edges={EDGES} grouped refreshControl={refreshControl}>
             <FailureBanners states={[state, work.state]} />
             {endedNote === null ? null : (
                 <Banner tone="warning" testID="inbox-ended-unchecked">
@@ -228,10 +228,10 @@ function UnansweredCard({ item, now }: { readonly item: NeedsYou; readonly now: 
     const word = KIND_WORD[item.type];
     const line = item.type === 'approval' ? ENDED_NOT_DECIDED : ENDED_NOT_ANSWERED;
     return (
-        <View
+        <FactoryCard
             accessible
             accessibilityLabel={`${word} from ${item.label}, ${ago(item.at, now)}. ${sentence(item.text)} ${line}.`}
-            className="gap-1 rounded-3xl border border-border bg-card p-4"
+            className="gap-1 rounded-3xl p-4"
             testID={`inbox-unanswered-${item.type}-${item.task}`}
         >
             <View className="flex-row items-center gap-2">
@@ -251,7 +251,7 @@ function UnansweredCard({ item, now }: { readonly item: NeedsYou; readonly now: 
             <Text variant="footnote" tone="muted">
                 {line}
             </Text>
-        </View>
+        </FactoryCard>
     );
 }
 
@@ -278,7 +278,7 @@ function FinishedRow({
         await done();
     };
     return (
-        <View className="gap-2 rounded-3xl border border-border bg-card p-4" testID={`inbox-result-${item.task}`}>
+        <FactoryCard className="gap-2 rounded-3xl p-4" testID={`inbox-result-${item.task}`}>
             <View className="flex-row items-center gap-2">
                 <View className="flex-1 gap-0.5">
                     <Text variant="row-title" numberOfLines={1}>
@@ -301,7 +301,7 @@ function FinishedRow({
             <View className="flex-row justify-end">
                 <FactoryButton label="Dismiss" variant="ghost" busy={busy} onPress={() => void dismiss()} />
             </View>
-        </View>
+        </FactoryCard>
     );
 }
 
@@ -333,7 +333,7 @@ function SessionCard({
         await done();
     };
     return (
-        <View className="gap-2 rounded-3xl border border-border bg-card p-4" testID={`inbox-session-${item.session}`}>
+        <FactoryCard className="gap-2 rounded-3xl p-4" testID={`inbox-session-${item.session}`}>
             <View className="flex-row items-center gap-2">
                 <Text variant="footnote" weight="semibold">
                     {KIND_WORD.session}
@@ -362,7 +362,7 @@ function SessionCard({
                     onPress={() => void acknowledge()}
                 />
             </View>
-        </View>
+        </FactoryCard>
     );
 }
 

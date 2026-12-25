@@ -33,7 +33,7 @@ export function ProjectsScreen() {
     const connection = useConnection();
     if (connection === null) {
         return (
-            <Screen testID="projects-screen" edges={EDGES} centered>
+            <Screen testID="projects-screen" edges={EDGES} grouped centered>
                 <Banner tone="info">Sign in to the factory to see its projects.</Banner>
             </Screen>
         );
@@ -55,7 +55,7 @@ function ConnectedProjects({ connection }: { readonly connection: NonNullable<Re
     const waitingList = waiting.state.kind === 'loading' ? null : waiting.state.list;
     const attention = attentionNote(waiting.state);
     return (
-        <Screen testID="projects-screen" edges={EDGES} refreshControl={refreshControl}>
+        <Screen testID="projects-screen" edges={EDGES} grouped refreshControl={refreshControl}>
             <FailureBanners states={[projects.state, work.state, waiting.state]} />
             {attention === null ? null : <Banner tone="warning">{attention}</Banner>}
             {answer !== null && !answer.available ? (

@@ -12,7 +12,7 @@ import type { FactoryStack } from './chat-screen';
 import { useConnection } from './connection';
 import { FailureBanners } from './failure-banners';
 import { submitThenClose } from './inbox-view';
-import { FactoryButton } from './phone-ui';
+import { FactoryButton, FactoryCard } from './phone-ui';
 import {
     LIVE_SESSION_GONE,
     liveSessionInfo,
@@ -176,14 +176,14 @@ function InfoBody({
                 ))}
             </GroupedCard>
             {info.usageTitle === null ? null : (
-                <View className="gap-1 rounded-3xl border border-border bg-card p-4" accessible>
+                <FactoryCard className="gap-1 rounded-3xl p-4" accessible>
                     <Text weight="semibold">{info.usageTitle}</Text>
                     {info.usage.map((line) => (
                         <Text key={line} variant="meta">
                             {line}
                         </Text>
                     ))}
-                </View>
+                </FactoryCard>
             )}
             {children}
         </SheetBody>
