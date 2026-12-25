@@ -29,7 +29,7 @@ export interface InboxSections {
     readonly needsYou: readonly NeedsYou[];
     /** Questions and approvals left open by a task that has ended: shown, never answered (newest first). */
     readonly unanswered: readonly NeedsYou[];
-    /** Interactive sessions waiting on the owner. */
+    /** Interactive sessions waiting on the owner (`needs-you` only: an idle one is its Sessions row, board S1). */
     readonly sessions: readonly WaitingSession[];
     /** Interactive sessions' permission requests and questions (the factory-agent ask hook). */
     readonly sessionApprovals: readonly SessionApproval[];
@@ -42,13 +42,22 @@ export interface InboxSections {
 
 const newestFirst = (a: { readonly at: number }, b: { readonly at: number }) => b.at - a.at;
 
+/**
+ * The interactive sessions that wait on the owner, newest first. The broker's list also holds sessions
+ * that went idle after a finished turn (past `http.idle_minutes`): those ask nothing, so they stay out
+ * of Needs you, the badge and Android's Waiting. Their last message is their Sessions row (board I1, S1).
+ */
+export function sessionsNeedingYou(list: Pick<WaitingList, 'sessions'>): readonly WaitingSession[] {
+    return list.sessions.filter((item) => item.state === 'needs-you').sort(newestFirst);
+}
+
 /** `ended`: the tasks known to have ended (done, failed, canceled), from the work list. */
 export function inboxSections(list: WaitingList, ended: ReadonlySet<string> = new Set()): InboxSections {
     const asks = list.items.filter((item): item is NeedsYou => item.type !== 'result').sort(newestFirst);
     return {
         needsYou: asks.filter((item) => !ended.has(item.task)),
         unanswered: asks.filter((item) => ended.has(item.task)),
-        sessions: [...list.sessions].sort(newestFirst),
+        sessions: sessionsNeedingYou(list),
         sessionApprovals: [...list.sessionApprovals].sort(newestFirst),
         finished: list.items.filter((item): item is WaitingResult => item.type === 'result').sort(newestFirst),
         signins: [...list.signins].sort(newestFirst),

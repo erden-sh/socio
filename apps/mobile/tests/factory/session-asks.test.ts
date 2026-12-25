@@ -553,6 +553,26 @@ describe("Android's Waiting page: sessions waiting on you (factory-334)", () => 
         expect(navigate).toHaveBeenCalledWith('LiveSession', { id: 's-3' });
     });
 
+    it('leaves idle sessions out, as the Inbox does, and says nothing waits when only they are listed', async () => {
+        const idle = { ...waiting, session: 's-4', name: 'docs-search', state: 'idle' };
+        current.list = { ...list, sessions: [idle, waiting] };
+        try {
+            const view = await page();
+            expect(view.tree.root.findAllByProps({ testID: 'waiting-session-s-4' })).toHaveLength(0);
+            expect(cardOf(view, 's-3')).toBeTruthy();
+        } finally {
+            current.list = list;
+        }
+        current.list = { ...list, items: [], sessionApprovals: [], signins: [], sessions: [idle] };
+        try {
+            const view = await page();
+            expect(words(view.tree.root)).not.toContain(WAITING_SESSIONS_TITLE);
+            expect(words(view.tree.root)).toContain(NOTHING_WAITING);
+        } finally {
+            current.list = list;
+        }
+    });
+
     it('never says nothing is waiting while a session waits', async () => {
         current.list = { ...list, items: [], sessionApprovals: [], signins: [] };
         try {
