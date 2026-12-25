@@ -6,7 +6,10 @@ import { View } from 'react-native';
 import {
     acknowledgeResult,
     acknowledgeSession,
+    ANSWERED_ON_PHONE,
     type BrokerConnection,
+    decideApproval,
+    type SessionApproval,
     type WaitingResult,
     type WaitingSession,
 } from '../net/factory/waiting';
@@ -24,11 +27,14 @@ import {
     KIND_WORD,
     type NeedsYou,
     needsYouCards,
+    oneChoiceAnswer,
     questionKey,
+    quickChoices,
+    sessionAskText,
+    sessionAskWord,
     sessionStateWord,
     shortAge,
     unreadableLine,
-    sessionAsksLine,
     endedCheckNote,
 } from './inbox-view';
 import { FactoryButton, TapCard } from './phone-ui';
@@ -46,6 +52,7 @@ export type InboxStack = {
     InboxRoot: undefined;
     InboxAnswer: { task: string; question: string };
     InboxApproval: { id: number };
+    InboxSessionAsk: { id: number };
     InboxSession: { task: string };
 };
 
@@ -84,7 +91,6 @@ function ConnectedInbox({ connection }: { readonly connection: BrokerConnection 
     const now = list?.now ?? Date.now();
     const cards = sections === null ? [] : needsYouCards(sections);
     const unreadable = sections === null ? null : unreadableLine(sections);
-    const sessionAsks = sections === null ? null : sessionAsksLine(sections);
     const endedNote = endedCheckNote(work.state, sections);
     return (
         <Screen testID="inbox-screen" edges={EDGES} refreshControl={refreshControl}>
@@ -95,11 +101,6 @@ function ConnectedInbox({ connection }: { readonly connection: BrokerConnection 
                 </Banner>
             )}
             {unreadable === null ? null : <Banner tone="warning">{unreadable}</Banner>}
-            {sessionAsks === null ? null : (
-                <Banner tone="warning" testID="inbox-session-asks">
-                    {sessionAsks}
-                </Banner>
-            )}
             {sections !== null && inboxEmpty(sections) ? (
                 <View className="items-center gap-1 py-16" testID="inbox-empty">
                     <Text variant="title3" weight="semibold">
@@ -124,6 +125,15 @@ function ConnectedInbox({ connection }: { readonly connection: BrokerConnection 
                                 key={`s:${item.session}:${item.rev}`}
                                 item={item}
                                 now={now}
+                                connection={connection}
+                                done={refresh}
+                            />
+                        ) : item.type === 'approval' && item.interactive ? (
+                            <SessionAskCard
+                                key={`sa:${item.id}`}
+                                item={item}
+                                now={now}
+                                navigation={navigation}
                                 connection={connection}
                                 done={refresh}
                             />
@@ -351,5 +361,96 @@ function SessionCard({
                 />
             </View>
         </View>
+    );
+}
+
+/**
+ * An interactive session's request (the factory-agent ask hook): a permission, a question or a form.
+ * A question with one answer and a few choices shows them as chips (board I1), each answering at once;
+ * anything else opens the request's sheet. The session waits about 90 s, then asks in its terminal.
+ */
+export function SessionAskCard({
+    item,
+    now,
+    navigation,
+    connection,
+    done,
+}: {
+    readonly item: SessionApproval;
+    readonly now: number;
+    readonly navigation: Navigation;
+    readonly connection: BrokerConnection;
+    readonly done: () => Promise<void>;
+}) {
+    const [busy, setBusy] = useState(false);
+    const [problem, setProblem] = useState<string | null>(null);
+    const open = () => navigation.navigate('InboxSessionAsk', { id: item.id });
+    const word = sessionAskWord(item);
+    const text = sessionAskText(item);
+    const choices = quickChoices(item);
+    const question = item.questions?.[0];
+    const choose = async (label: string) => {
+        if (question === undefined) {
+            return;
+        }
+        setBusy(true);
+        setProblem(null);
+        await decideApproval(connection, item, 'allow', ANSWERED_ON_PHONE, oneChoiceAnswer(question, label)).catch(
+            (error: unknown) => setProblem(error instanceof Error ? error.message : 'That did not go through.'),
+        );
+        setBusy(false);
+        await done();
+    };
+    return (
+        <TapCard onPress={open} testID={`inbox-session-ask-${item.id}`}>
+            <View className="flex-row items-center gap-2">
+                <Text variant="footnote" weight="semibold" tone={word === KIND_WORD.approval ? 'primary' : 'default'}>
+                    {word}
+                </Text>
+                <Text variant="footnote" tone="muted" className="flex-1" numberOfLines={1}>
+                    {item.name}
+                </Text>
+                <Text variant="footnote" tone="muted">
+                    {shortAge(item.at, now)}
+                </Text>
+            </View>
+            <Text variant="body" numberOfLines={3}>
+                {text}
+            </Text>
+            {problem === null ? null : <Banner tone="error">{problem}</Banner>}
+            {choices === null ? (
+                <View className="flex-row justify-end">
+                    <FactoryButton
+                        label={word === KIND_WORD.approval ? 'Approve…' : 'Reply'}
+                        variant={word === KIND_WORD.approval ? 'tinted' : 'ghost'}
+                        accessibilityHint={`${word} from ${item.name}: ${text}`}
+                        onPress={open}
+                    />
+                </View>
+            ) : (
+                <View className="flex-row flex-wrap gap-2">
+                    {choices.map((label, index) => (
+                        <FactoryButton
+                            key={label}
+                            label={label}
+                            variant="secondary"
+                            disabled={busy}
+                            accessibilityHint={`Answers ${item.name}: ${text}`}
+                            onPress={() => void choose(label)}
+                            testID={`inbox-session-ask-${item.id}-choice-${index}`}
+                        />
+                    ))}
+                    {/* The card itself isn't a screen reader element: Reply opens the sheet, with the choices'
+                        descriptions, an answer of the person's own, Decline and Open session. */}
+                    <FactoryButton
+                        label="Reply"
+                        variant="ghost"
+                        accessibilityHint={`${word} from ${item.name}: ${text}`}
+                        onPress={open}
+                        testID={`inbox-session-ask-${item.id}-reply`}
+                    />
+                </View>
+            )}
+        </TapCard>
     );
 }

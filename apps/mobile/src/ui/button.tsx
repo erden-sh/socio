@@ -38,6 +38,8 @@ export interface ButtonProps {
     readonly disabled?: boolean;
     /** Working: a spinner in place of the icon, and no taps until it ends. */
     readonly busy?: boolean;
+    /** A choice that stays picked (one of several answers): screen readers say "selected". Left out, it says nothing. */
+    readonly selected?: boolean;
     readonly accessibilityHint?: string;
     readonly testID?: string;
     /** Extends the touch area past the drawn button (the Factory app's 48 pt targets); none by default. */
@@ -72,6 +74,7 @@ export function Button({
     iconOnly = false,
     disabled = false,
     busy = false,
+    selected,
     accessibilityHint,
     testID,
     hitSlop,
@@ -95,7 +98,7 @@ export function Button({
             accessibilityRole="button"
             accessibilityLabel={label}
             accessibilityHint={accessibilityHint}
-            accessibilityState={{ disabled: inactive, busy }}
+            accessibilityState={{ disabled: inactive, busy, ...(selected === undefined ? {} : { selected }) }}
             disabled={inactive}
             onPress={onPress}
             hitSlop={hitSlop}

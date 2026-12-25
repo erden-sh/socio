@@ -1,5 +1,7 @@
 import type { ResourceState } from '../net/factory/resource';
 import type {
+    ApprovalAnswers,
+    AskedQuestion,
     SessionApproval,
     WaitingApproval,
     WaitingList,
@@ -49,9 +51,15 @@ export function inboxSections(list: WaitingList, ended: ReadonlySet<string> = ne
     };
 }
 
-/** Needs you as the Inbox shows it: tasks' questions and approvals and waiting sessions, newest first. */
-export function needsYouCards(sections: InboxSections): readonly (NeedsYou | WaitingSession)[] {
-    return [...sections.needsYou, ...sections.sessions].sort(newestFirst);
+/** A card in Needs you: a task's question or approval, a session's request, or a session waiting. */
+export type NeedsYouCard = NeedsYou | SessionApproval | WaitingSession;
+
+/**
+ * Needs you as the Inbox shows it, newest first: tasks' questions and approvals, interactive sessions'
+ * requests, and waiting sessions.
+ */
+export function needsYouCards(sections: InboxSections): readonly NeedsYouCard[] {
+    return [...sections.needsYou, ...sections.sessionApprovals, ...sections.sessions].sort(newestFirst);
 }
 
 /** The tab's badge: how many need you, or none at zero. */
@@ -92,19 +100,6 @@ export function unreadableLine(sections: InboxSections): string | null {
     return shown === 0
         ? `${what} couldn't be read by this version of the app. Update the app to see ${count === 1 ? 'it' : 'them'}.`
         : `${what} couldn't be read by this version of the app; the rest are here.`;
-}
-
-/**
- * What the Inbox says while interactive sessions' requests wait, which this version can't answer yet,
- * or null when none do. They are counted in the badge, and keep the Inbox from saying nothing needs you.
- */
-export function sessionAsksLine(sections: InboxSections): string | null {
-    const count = sections.sessionApprovals.length;
-    if (count === 0) {
-        return null;
-    }
-    const what = count === 1 ? 'A session is' : `${count} sessions are`;
-    return `${what} waiting on a permission or a question you can't answer here yet. Answer in the session's terminal.`;
 }
 
 /** A card's kind, in its word. */
@@ -191,3 +186,95 @@ export function endedCheckNote(work: ResourceState<WorkList>, sections: InboxSec
         ? "Which tasks have ended couldn't be checked, so a question here may be from a task that has ended."
         : "Which tasks have ended couldn't be checked again, so a question here may be from a task that has ended since.";
 }
+
+/** What an interactive session's request is: a question (AskUserQuestion), an MCP form, or a permission. */
+export function sessionAskKind(item: SessionApproval): 'question' | 'form' | 'permission' {
+    return item.questions !== null ? 'question' : item.form !== null ? 'form' : 'permission';
+}
+
+/** A session request's card word: "Question" for a question or a form, "Approval" for a permission. */
+export function sessionAskWord(item: SessionApproval): string {
+    return sessionAskKind(item) === 'permission' ? KIND_WORD.approval : KIND_WORD.question;
+}
+
+/** A session request's card text: the question, the form's message, or the tool and its input. */
+export function sessionAskText(item: SessionApproval): string {
+    const kind = sessionAskKind(item);
+    if (kind === 'question') {
+        const [first, ...rest] = item.questions ?? [];
+        const text = first?.question ?? item.text;
+        return rest.length === 0
+            ? text
+            : `${text} (and ${rest.length} more ${rest.length === 1 ? 'question' : 'questions'})`;
+    }
+    if (kind === 'form') {
+        return item.form?.message === '' || item.form === null ? 'A form to fill in.' : item.form.message;
+    }
+    return item.text;
+}
+
+/**
+ * The choices a card offers as one tap each (board I1's chips): only for one question with one answer
+ * and at most four choices, so a tap can answer the whole request. Null otherwise (the sheet asks).
+ */
+export function quickChoices(item: SessionApproval): readonly string[] | null {
+    const questions = item.questions;
+    if (questions === null || questions.length !== 1) {
+        return null;
+    }
+    const [only] = questions;
+    if (only === undefined || only.multi || only.options.length === 0 || only.options.length > 4) {
+        return null;
+    }
+    return only.options.map((option) => option.label);
+}
+
+/** The answer one tapped choice makes, for a request with a single question. */
+export function oneChoiceAnswer(question: AskedQuestion, label: string): ApprovalAnswers {
+    return { [question.question]: label };
+}
+
+/**
+ * What the person picked or typed, as the answers the broker takes (each question's text to its
+ * answer; several labels joined with ", ", as Claude Code joins them), or null while a question has
+ * no answer. A typed answer, when there is one, wins over the picks.
+ */
+export function questionAnswers(
+    questions: readonly AskedQuestion[],
+    picked: Readonly<Record<string, readonly string[]>>,
+    typed: Readonly<Record<string, string>> = {},
+): ApprovalAnswers | null {
+    const answers: Record<string, string> = {};
+    for (const question of questions) {
+        const own = (typed[question.question] ?? '').trim();
+        const picks = (picked[question.question] ?? []).filter((label) =>
+            question.options.some((option) => option.label === label),
+        );
+        const answer = own !== '' ? own : picks.join(', ');
+        if (answer === '') {
+            return null;
+        }
+        answers[question.question] = answer;
+    }
+    return answers;
+}
+
+/** A pick toggled: one answer replaces the last, several add or remove it. */
+export function togglePick(question: AskedQuestion, current: readonly string[], label: string): readonly string[] {
+    if (!question.multi) {
+        return [label];
+    }
+    return current.includes(label) ? current.filter((each) => each !== label) : [...current, label];
+}
+
+/** A session's request the sheet was opened for, if the list still has it. */
+export function findSessionApproval(list: WaitingList | null, id: number): SessionApproval | null {
+    return list?.sessionApprovals.find((item) => item.id === id) ?? null;
+}
+
+/** What a session request's sheet says once it has left the list. */
+export const SESSION_ASK_GONE =
+    'This is no longer waiting: it was answered, or the session stopped waiting and asked in its terminal.';
+
+/** A form this app can't fill in yet. */
+export const FORM_AT_TERMINAL = 'This form is filled in at the terminal for now. You can decline it here.';

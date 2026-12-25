@@ -15,6 +15,7 @@ import { InboxScreen } from './inbox-screen';
 import { AnswerSheet, ApprovalSheet } from './inbox-sheets';
 import { GoalPage, ProjectPage, TaskPage } from './projects-pages';
 import { ProjectsScreen } from './projects-screen';
+import { SessionAskSheet } from './session-ask-sheet';
 import { SessionsScreen } from './sessions-screen';
 import { FACTORY_TABS, factoryWayOut, type FactoryScreenId, type FactoryTab } from './tabs';
 
@@ -44,6 +45,10 @@ const MORE: Readonly<Partial<Record<FactoryScreenId, Readonly<Record<string, Tab
         InboxAnswer: { screen: AnswerSheet, options: () => onPlatform(sheet({ detent: 0.6 }), Platform.OS, glass()) },
         InboxApproval: {
             screen: ApprovalSheet,
+            options: () => onPlatform(sheet({ detent: 0.6 }), Platform.OS, glass()),
+        },
+        InboxSessionAsk: {
+            screen: SessionAskSheet,
             options: () => onPlatform(sheet({ detent: 0.6 }), Platform.OS, glass()),
         },
         InboxSession: {

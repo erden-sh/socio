@@ -1,0 +1,261 @@
+import { createElement as h, type ReactNode } from 'react';
+import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { createFixtureBroker, fixtureAnswers } from '../../src/factory/dev/fixture-broker';
+import { type BrokerConnection, readWaiting, type SessionApproval } from '../../src/net/factory/waiting';
+
+// An interactive session's requests in the Inbox, pressed as a person would (Sol r1 on #460): the
+// card's chips and Reply, and the sheet's choices, own answers, permission decisions and Decline, each
+// checked by what reaches the broker. Socio's components are stood in for by plain elements, and the
+// fixture broker answers the reads.
+
+const NOW = Date.UTC(2026, 11, 24, 9, 41);
+const fixture = createFixtureBroker(() => NOW);
+const calls: { url: string; method: string; body: unknown }[] = [];
+/** When set, `POST /api/approve` is refused with this message. */
+const refuse: { message: string | null } = { message: null };
+const broker: BrokerConnection = {
+    ...fixture,
+    fetch: (input, init) => {
+        const method = init?.method ?? 'GET';
+        calls.push({ url: input, method, body: init?.body === undefined ? null : JSON.parse(String(init.body)) });
+        if (method === 'POST') {
+            return Promise.resolve(
+                refuse.message === null
+                    ? Response.json({ ok: true })
+                    : Response.json({ error: refuse.message }, { status: 409 }),
+            );
+        }
+        return fixture.fetch(input, init);
+    },
+};
+const posts = () => calls.filter((call) => call.method === 'POST');
+
+/** Two questions, the second taking several answers: no single tap answers them. */
+const TWO_QUESTIONS = {
+    type: 'approval',
+    interactive: true,
+    id: 45,
+    goal: 'registry-cleanup',
+    session: 's-3',
+    account: 'Codex',
+    label: 'Alice · Registry',
+    chat: false,
+    text: 'AskUserQuestion {"questions":[]}',
+    more: false,
+    questions: [
+        {
+            question: 'Which registry?',
+            header: '',
+            multi: false,
+            options: [
+                { label: 'Old', description: '' },
+                { label: 'New', description: '' },
+            ],
+        },
+        {
+            question: 'Which tags?',
+            header: '',
+            multi: true,
+            options: [
+                { label: 'v1', description: '' },
+                { label: 'v2', description: '' },
+            ],
+        },
+    ],
+    at: NOW - 60_000,
+    waited: 60,
+    notices: 1,
+    escalated: false,
+};
+const raw = fixtureAnswers(NOW).waiting as { items: unknown[] };
+const list = readWaiting({ ...raw, items: [...raw.items, TWO_QUESTIONS] });
+const ask = (id: number) => list.sessionApprovals.find((item) => item.id === id) as SessionApproval;
+
+const navigate = vi.fn();
+const goBack = vi.fn();
+const refresh = vi.fn(() => Promise.resolve());
+
+// The sheet closes only while it still shows (inbox-view.ts submitThenClose).
+vi.mock('@react-navigation/native', () => ({ useNavigation: () => ({ navigate, goBack, isFocused: () => true }) }));
+vi.mock('../../src/factory/connection', () => ({ useConnection: () => broker }));
+vi.mock('../../src/factory/use-waiting', () => ({
+    useWaiting: () => ({ state: { kind: 'ready', list }, refresh }),
+}));
+vi.mock('../../src/factory/use-work', () => ({ useWork: () => ({ state: { kind: 'loading' }, refresh }) }));
+vi.mock('../../src/factory/failure-banners', () => ({ FailureBanners: () => null }));
+vi.mock('react-native', () => ({
+    View: ({ children }: { children?: ReactNode }) => h('view', null, children),
+    ScrollView: ({ children }: { children?: ReactNode }) => h('scroll', null, children),
+    Platform: { OS: 'ios' },
+}));
+vi.mock('../../src/ui', () => ({
+    Banner: ({ children, tone }: { children: ReactNode; tone: string }) => h('banner', { tone }, children),
+    Text: ({ children }: { children: ReactNode }) => h('text', null, children),
+    Screen: ({ children }: { children: ReactNode }) => h('screen', null, children),
+    usePullToRefresh: () => undefined,
+}));
+vi.mock('../../src/factory/sheet-parts', () => ({
+    SheetBody: ({ children }: { children: ReactNode }) => h('sheet', null, children),
+    SheetHead: ({ title }: { title: string }) => h('head', { title }),
+}));
+vi.mock('../../src/factory/phone-ui', () => ({
+    FactoryButton: (props: Record<string, unknown>) => h('button', props),
+    FactoryField: (props: Record<string, unknown>) => h('field', props),
+    WideBox: ({ children }: { children: ReactNode }) => h('wide', null, children),
+    TapCard: ({ children, onPress, testID }: { children: ReactNode; onPress: () => void; testID: string }) =>
+        h('card', { onPress, testID }, children),
+}));
+
+const { SessionAskCard } = await import('../../src/factory/inbox-screen');
+const { SessionAskSheet } = await import('../../src/factory/session-ask-sheet');
+
+/** Lets the fixture's reads and the decision's request settle. */
+const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+
+async function mount(element: ReturnType<typeof h>) {
+    let tree!: ReactTestRenderer;
+    await act(() => {
+        tree = create(element);
+    });
+    await settle();
+    const byTestID = (testID: string) => tree.root.findByProps({ testID });
+    const press = async (testID: string) => {
+        await act(() => byTestID(testID).props.onPress());
+        await settle();
+    };
+    const type = (testID: string, text: string) => act(() => byTestID(testID).props.onChangeText(text));
+    const banners = () => tree.root.findAllByType('banner' as never).map((node) => node.props.children as string);
+    return { tree, byTestID, press, type, banners };
+}
+
+const card = (id: number, done = vi.fn(() => Promise.resolve())) =>
+    mount(h(SessionAskCard, { item: ask(id), now: NOW, navigation: { navigate } as never, connection: broker, done }));
+const sheet = (id: number) => mount(h(SessionAskSheet, { route: { params: { id } } } as never));
+
+beforeEach(() => {
+    calls.length = 0;
+    refuse.message = null;
+    navigate.mockClear();
+    goBack.mockClear();
+});
+
+describe("a session question's card", () => {
+    it('answers with the chip tapped, and reads the list again', async () => {
+        const done = vi.fn(() => Promise.resolve());
+        const view = await card(43, done);
+        await view.press('inbox-session-ask-43-choice-1');
+        expect(posts()).toEqual([
+            {
+                url: expect.stringContaining('/api/approve'),
+                method: 'POST',
+                body: {
+                    id: 43,
+                    decision: 'allow',
+                    reason: 'answered on the phone',
+                    answers: { 'Delete the 2019 tags too?': 'Keep them' },
+                },
+            },
+        ]);
+        expect(done).toHaveBeenCalled();
+    });
+
+    it('keeps Reply beside the chips, so a screen reader can open the sheet', async () => {
+        const view = await card(43);
+        expect(view.byTestID('inbox-session-ask-43-reply').props.accessibilityHint).toContain(
+            'Delete the 2019 tags too?',
+        );
+        await view.press('inbox-session-ask-43-reply');
+        expect(navigate).toHaveBeenCalledWith('InboxSessionAsk', { id: 43 });
+        expect(posts()).toEqual([]);
+    });
+
+    it("says why a chip's answer was refused", async () => {
+        refuse.message = 'This request was already answered.';
+        const view = await card(43);
+        await view.press('inbox-session-ask-43-choice-0');
+        expect(view.banners()).toEqual(['This request was already answered.']);
+    });
+});
+
+describe("a session request's sheet", () => {
+    it('answers one question with one answer by its choice, and closes', async () => {
+        const view = await sheet(43);
+        await view.press('session-question-0-choice-0');
+        expect(posts().map((call) => call.body)).toEqual([
+            {
+                id: 43,
+                decision: 'allow',
+                reason: 'answered on the phone',
+                answers: { 'Delete the 2019 tags too?': 'Delete them' },
+            },
+        ]);
+        expect(goBack).toHaveBeenCalled();
+    });
+
+    it("sends the person's own answer with Answer", async () => {
+        const view = await sheet(43);
+        view.type('session-question-0-own', '  Keep the newest ten ');
+        await view.press('session-question-answer');
+        expect(posts().map((call) => (call.body as { answers: unknown }).answers)).toEqual([
+            { 'Delete the 2019 tags too?': 'Keep the newest ten' },
+        ]);
+    });
+
+    it('picks an answer per question, several for a multi question, says what is picked, then sends them', async () => {
+        const view = await sheet(45);
+        expect(view.byTestID('session-question-answer').props.disabled).toBe(true);
+        await view.press('session-question-0-choice-1');
+        await view.press('session-question-1-choice-0');
+        await view.press('session-question-1-choice-1');
+        expect(posts()).toEqual([]);
+        expect(view.byTestID('session-question-0-choice-1').props.selected).toBe(true);
+        expect(view.byTestID('session-question-0-choice-0').props.selected).toBe(false);
+        // A second tap takes a pick back.
+        await view.press('session-question-1-choice-1');
+        expect(view.byTestID('session-question-1-choice-1').props.selected).toBe(false);
+        await view.press('session-question-1-choice-1');
+        await view.press('session-question-answer');
+        expect(posts().map((call) => (call.body as { answers: unknown }).answers)).toEqual([
+            { 'Which registry?': 'New', 'Which tags?': 'v1, v2' },
+        ]);
+    });
+
+    it('declines a question or a form with the reason the app records', async () => {
+        for (const id of [43, 44]) {
+            calls.length = 0;
+            const view = await sheet(id);
+            await view.press('inbox-session-ask-decline');
+            expect(posts().map((call) => call.body)).toEqual([
+                { id, decision: 'deny', reason: 'declined on the phone' },
+            ]);
+            view.tree.unmount();
+        }
+    });
+
+    it('approves a permission once its detail has loaded, with the reason typed', async () => {
+        const view = await sheet(42);
+        await view.press('inbox-session-ask-decide-approve');
+        view.type('inbox-session-ask-decide-reason', 'Checked the commits');
+        await view.press('inbox-session-ask-decide-confirm');
+        expect(posts().map((call) => call.body)).toEqual([
+            { id: 42, decision: 'allow', reason: 'Checked the commits' },
+        ]);
+    });
+
+    it('keeps the sheet open and says why when the broker refuses', async () => {
+        refuse.message = 'This request was already answered.';
+        const view = await sheet(43);
+        await view.press('inbox-session-ask-decline');
+        expect(goBack).not.toHaveBeenCalled();
+        expect(view.banners()).toContain('This request was already answered.');
+    });
+
+    it("opens the session's live page in the sheet's place", async () => {
+        const view = await sheet(43);
+        await act(() => view.tree.root.findByProps({ label: 'Open session' }).props.onPress());
+        expect(goBack).toHaveBeenCalled();
+        expect(navigate).toHaveBeenCalledWith('LiveSession', { id: 's-3' });
+    });
+});
