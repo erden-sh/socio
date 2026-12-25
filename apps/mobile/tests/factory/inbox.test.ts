@@ -26,6 +26,7 @@ import {
     sessionAskWord,
     togglePick,
     sessionStateWord,
+    sessionsNeedingYou,
     shortAge,
     sheetSubtitle,
     unreadableLine,
@@ -139,6 +140,29 @@ describe('the Inbox', () => {
         expect(inboxEmpty(onlySession)).toBe(false);
         expect(inboxBadge(onlySession)).toBe('1');
         expect(needsYouCards(onlySession)).toHaveLength(1);
+    });
+
+    it("leaves idle sessions' finished reports out of Needs you and the badge (5832 feedback, board I1 and S1)", () => {
+        const waiting = list.sessions.find((item) => item.state === 'needs-you')!;
+        const idle = list.sessions.find((item) => item.state === 'idle')!;
+        // The fixture lists both, as the broker does.
+        expect(idle).toMatchObject({ session: 's-4', name: 'docs-search' });
+        const sections = inboxSections(list, ended);
+        expect(sections.sessions.map((item) => item.session)).toEqual([waiting.session]);
+        expect(needsYouCards(sections).some((card) => card.type === 'session' && card.session === 's-4')).toBe(false);
+        // Only idle sessions waiting: nothing needs you, no badge, and the Inbox says so.
+        const idleOnly = inboxSections({
+            ...list,
+            items: [],
+            sessionApprovals: [],
+            signins: [],
+            sessions: [idle, { ...idle, session: 's-8', name: 'other', state: 'idle' }],
+        });
+        expect(idleOnly.sessions).toEqual([]);
+        expect(inboxBadge(idleOnly)).toBe(undefined);
+        expect(needsYouCards(idleOnly)).toEqual([]);
+        expect(inboxEmpty(idleOnly)).toBe(true);
+        expect(sessionsNeedingYou({ sessions: [idle, waiting] })).toEqual([waiting]);
     });
 
     it('never says nothing needs you when it left items out, and says what it could not read', () => {
