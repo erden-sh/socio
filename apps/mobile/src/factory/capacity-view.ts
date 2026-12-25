@@ -113,6 +113,16 @@ export function roomCount(list: AccountsList): string {
     return `${room} of ${list.accounts.length}`;
 }
 
+/** The working tile's words (board C1): "session working" for one, else "sessions working" (0, 2, or none read). */
+export function workingLabel(count: number | null): string {
+    return count === 1 ? 'session working' : 'sessions working';
+}
+
+/** The room tile's words: "account with room" when the phone is shown one account ("1 of 1"), else plural. */
+export function roomLabel(list: AccountsList | null): string {
+    return list?.accounts.length === 1 ? 'account with room' : 'accounts with room';
+}
+
 /** The Sessions tab's rows that are working now: what "working" counts, so both tabs agree. */
 export function workingCount(rows: readonly SessionRow[]): number {
     return rows.filter((row) => row.tone === 'working').length;

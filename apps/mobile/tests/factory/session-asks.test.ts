@@ -92,8 +92,10 @@ vi.mock('react-native', () => ({
     ScrollView: ({ children }: { children?: ReactNode }) => h('scroll', null, children),
     Platform: { OS: 'ios' },
 }));
+vi.mock('../../src/theme/native-colors', () => ({ useToneColor: (tone: string) => `tone:${tone}` }));
 vi.mock('../../src/ui', () => ({
     Banner: ({ children, tone }: { children: ReactNode; tone: string }) => h('banner', { tone }, children),
+    ToneTile: (props: Record<string, unknown>) => h('tile', props),
     Text: ({ children }: { children: ReactNode }) => h('text', null, children),
     Screen: ({ children }: { children: ReactNode }) => h('screen', null, children),
     usePullToRefresh: () => undefined,

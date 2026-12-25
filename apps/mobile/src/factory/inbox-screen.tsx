@@ -18,6 +18,7 @@ import { Banner, Screen, Text, usePullToRefresh } from '../ui';
 
 import { useConnection } from './connection';
 import { FailureBanners } from './failure-banners';
+import { KindHead, ResultTile } from './inbox-kind';
 import {
     finishedLine,
     INBOX_EMPTY,
@@ -25,12 +26,14 @@ import {
     inboxBadge,
     inboxEmpty,
     inboxSections,
+    KIND_LOOK,
     KIND_WORD,
     type NeedsYou,
     needsYouCards,
     oneChoiceAnswer,
     questionKey,
     quickChoices,
+    resultLook,
     sessionAskRequest,
     sessionAskText,
     sessionAskWord,
@@ -226,17 +229,16 @@ function NeedsYouCard({
     const text = needsYouText(item);
     return (
         <TapCard onPress={open} testID={`inbox-${item.type}-${item.task}`}>
-            <View className="flex-row items-center gap-2">
-                <Text variant="footnote" weight="semibold" tone={item.type === 'approval' ? 'primary' : 'default'}>
-                    {word}
-                </Text>
-                <Text variant="footnote" tone="muted" className="flex-1" numberOfLines={1}>
-                    {item.label}
-                </Text>
-                <Text variant="footnote" tone="muted">
-                    {shortAge(item.at, now)}
-                </Text>
-            </View>
+            <KindHead
+                look={KIND_LOOK[item.type]}
+                word={word}
+                who={item.label}
+                corner={
+                    <Text variant="footnote" tone="muted">
+                        {shortAge(item.at, now)}
+                    </Text>
+                }
+            />
             {item.type === 'approval' ? (
                 <RequestSummary
                     view={taskRequest(item.text, null)}
@@ -293,17 +295,17 @@ export function UnansweredCard({ item, now }: { readonly item: NeedsYou; readonl
             className="gap-1 rounded-3xl p-4"
             testID={`inbox-unanswered-${item.type}-${item.task}`}
         >
-            <View className="flex-row items-center gap-2">
-                <Text variant="footnote" weight="semibold" tone="muted">
-                    {word}
-                </Text>
-                <Text variant="footnote" tone="muted" className="flex-1" numberOfLines={1}>
-                    {item.label}
-                </Text>
-                <Text variant="footnote" tone="muted">
-                    {shortAge(item.at, now)}
-                </Text>
-            </View>
+            <KindHead
+                look={KIND_LOOK[item.type]}
+                word={word}
+                who={item.label}
+                quiet
+                corner={
+                    <Text variant="footnote" tone="muted">
+                        {shortAge(item.at, now)}
+                    </Text>
+                }
+            />
             {item.type === 'approval' ? (
                 <RequestSummary view={taskRequest(item.text, null)} preview />
             ) : (
@@ -342,7 +344,8 @@ function FinishedRow({
     };
     return (
         <FactoryCard className="gap-2 rounded-3xl p-4" testID={`inbox-result-${item.task}`}>
-            <View className="flex-row items-center gap-2">
+            <View className="flex-row items-center gap-3">
+                <ResultTile look={resultLook(item)} />
                 <View className="flex-1 gap-0.5">
                     <Text variant="row-title" numberOfLines={1}>
                         {item.goal}
@@ -397,17 +400,16 @@ function SessionCard({
     };
     return (
         <FactoryCard className="gap-2 rounded-3xl p-4" testID={`inbox-session-${item.session}`}>
-            <View className="flex-row items-center gap-2">
-                <Text variant="footnote" weight="semibold">
-                    {KIND_WORD.session}
-                </Text>
-                <Text variant="footnote" tone="muted" numberOfLines={1} className="min-w-0 flex-1">
-                    {item.label}
-                </Text>
-                <Text variant="footnote" tone="muted">
-                    {shortAge(item.at, now)}
-                </Text>
-            </View>
+            <KindHead
+                look={KIND_LOOK.session}
+                word={KIND_WORD.session}
+                who={item.label}
+                corner={
+                    <Text variant="footnote" tone="muted">
+                        {shortAge(item.at, now)}
+                    </Text>
+                }
+            />
             <Text variant="row-title" numberOfLines={1}>
                 {item.name}
             </Text>
@@ -469,17 +471,16 @@ export function SessionAskCard({
     };
     return (
         <TapCard onPress={open} testID={`inbox-session-ask-${item.id}`}>
-            <View className="flex-row items-center gap-2">
-                <Text variant="footnote" weight="semibold" tone={word === KIND_WORD.approval ? 'primary' : 'default'}>
-                    {word}
-                </Text>
-                <Text variant="footnote" tone="muted" className="flex-1" numberOfLines={1}>
-                    {item.name}
-                </Text>
-                <Text variant="footnote" tone="muted">
-                    {shortAge(item.at, now)}
-                </Text>
-            </View>
+            <KindHead
+                look={KIND_LOOK[word === KIND_WORD.approval ? 'approval' : 'question']}
+                word={word}
+                who={item.name}
+                corner={
+                    <Text variant="footnote" tone="muted">
+                        {shortAge(item.at, now)}
+                    </Text>
+                }
+            />
             {request === null ? (
                 <Text variant="body" numberOfLines={3}>
                     {text}
