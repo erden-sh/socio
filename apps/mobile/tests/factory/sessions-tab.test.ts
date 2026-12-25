@@ -243,7 +243,7 @@ describe('the screens', () => {
     });
 
     it('an interactive session says a reply was handed over, not read (the socket gives no receipt)', () => {
-        expect(source('live-session-screen.tsx')).toContain("HANDED_OVER = 'Handed over.");
+        expect(source('session-reply.tsx')).toContain("HANDED_OVER = 'Handed over.");
     });
 });
 

@@ -857,19 +857,105 @@ export function fixtureRead(answers: ReturnType<typeof fixtureAnswers>, url: URL
     }
 }
 
-/** What a write answers: success, changing nothing; a started task gets a new id. */
-export function fixtureWrite(url: URL): Response {
-    return url.pathname === '/api/start' ? json({ ok: true, task: 't-new-1' }) : json({ ok: true });
+/** The broker's bounds for a reply's pictures (factory/broker/src/uploads.ts, socio-plugins#285). */
+const UPLOAD_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
+const UPLOAD_MAX_BYTES = 640 * 1024;
+const UPLOAD_QUOTA_FILES = 20;
+const UPLOAD_QUOTA_BYTES = 5 * 1024 * 1024;
+const ATTACHMENTS_MAX = 4;
+const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
+
+/** The pictures each session holds: attachment id to its bytes. */
+export type FixtureUploads = Map<string, Map<string, number>>;
+
+const bodyOf = (init: { body?: unknown } | undefined): Record<string, unknown> => {
+    try {
+        const parsed: unknown = typeof init?.body === 'string' ? JSON.parse(init.body) : null;
+        return parsed !== null && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
+    } catch {
+        return {};
+    }
+};
+
+/**
+ * What a write answers: success, changing nothing; a started task gets a new id. A reply's pictures
+ * are the broker's (socio-plugins#285): `session/upload` keeps each one's size under the session it is
+ * for, refused as the broker refuses (a session it doesn't show, the type, 413 too large or the quota),
+ * and `session-send` takes only the ids its session holds.
+ */
+export function fixtureWrite(
+    url: URL,
+    body: Record<string, unknown> = {},
+    uploads: FixtureUploads = new Map(),
+    known: (session: string) => boolean = () => true,
+): Response {
+    switch (url.pathname) {
+        case '/api/start':
+            return json({ ok: true, task: 't-new-1' });
+        case '/api/session/upload': {
+            const session = String(body.session ?? '');
+            if (!known(session)) {
+                return json({ error: `no session ${session}` }, 400);
+            }
+            const type = String(body.media_type ?? '');
+            const data = body.data;
+            if (!UPLOAD_TYPES.has(type)) {
+                return json({ error: 'media_type must be image/png, image/jpeg, image/gif or image/webp' }, 400);
+            }
+            if (typeof data !== 'string' || data === '' || data.length % 4 !== 0 || !BASE64.test(data)) {
+                return json({ error: 'data must be the picture as base64' }, 400);
+            }
+            const padding = data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0;
+            const bytes = (data.length / 4) * 3 - padding;
+            if (bytes > UPLOAD_MAX_BYTES) {
+                return json({ error: 'image too large to send' }, 413);
+            }
+            const held = uploads.get(session) ?? new Map<string, number>();
+            const total = [...held.values()].reduce((sum, size) => sum + size, 0);
+            if (held.size >= UPLOAD_QUOTA_FILES || total + bytes > UPLOAD_QUOTA_BYTES) {
+                return json(
+                    { error: 'this session has too many attachments; they are removed when the session ends' },
+                    413,
+                );
+            }
+            const attachment = (held.size + 1).toString(16).padStart(32, '0');
+            held.set(attachment, bytes);
+            uploads.set(session, held);
+            return json({ attachment, media_type: type, bytes });
+        }
+        case '/api/session-send': {
+            const session = String(body.session ?? '');
+            if (!known(session)) {
+                return json({ error: `no session ${session}` }, 400);
+            }
+            const ids = body.attachments ?? [];
+            if (!Array.isArray(ids) || ids.length > ATTACHMENTS_MAX) {
+                return json({ error: `attachments is a list of at most ${ATTACHMENTS_MAX} attachment ids` }, 400);
+            }
+            const held = uploads.get(session);
+            const missing = ids.find((id) => held?.has(String(id)) !== true);
+            if (missing !== undefined) {
+                return json({ error: `no attachment ${String(missing).slice(0, 64)}` }, 404);
+            }
+            return json({ ok: true, via: 'socket' });
+        }
+        default:
+            return json({ ok: true });
+    }
 }
 
 /** A connection whose every request answers from the fixtures, the way a broker would. */
 export function createFixtureBroker(clock: () => number = Date.now): BrokerConnection {
+    const uploads: FixtureUploads = new Map();
     return {
         origin: 'https://factory.example',
         headers: () => ({}),
         fetch: async (input, init) => {
             const url = new URL(input);
-            return (init?.method ?? 'GET') === 'POST' ? fixtureWrite(url) : fixtureRead(fixtureAnswers(clock()), url);
+            const answers = fixtureAnswers(clock());
+            return (init?.method ?? 'GET') === 'POST'
+                ? fixtureWrite(url, bodyOf(init), uploads, (session) => session in answers.sessionTexts)
+                : fixtureRead(answers, url);
         },
         // Nothing changes on its own, so there are no signals to send.
         changes: () => () => {},

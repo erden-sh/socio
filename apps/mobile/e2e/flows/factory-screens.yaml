@@ -283,6 +283,33 @@ name: factory-screens
 - assertVisible: 'Decline'
 - waitForAnimationToEnd
 - takeScreenshot: 05c-live-session
+# The composer's + (S2, socio-plugins#285): Photos is the system picker, which asks for no library
+# access (no prompt, no purpose string); the picked picture waits as a chip, then uploads with Send.
+- tapOn: 'Add a picture'
+- waitForAnimationToEnd
+- tapOn: 'Photos'
+- extendedWaitUntil:
+    visible: 'Collections'
+    timeout: 30000
+- waitForAnimationToEnd
+- takeScreenshot: 05s-attach-picker
+# The simulator's first sample photo.
+- tapOn:
+    point: 15%, 42%
+- extendedWaitUntil:
+    visible:
+      id: 'live-session-attachment-0'
+    timeout: 30000
+- waitForAnimationToEnd
+- takeScreenshot: 05t-attach-chip
+- tapOn: 'Send reply'
+- extendedWaitUntil:
+    visible: 'Handed over.*'
+    timeout: 30000
+- assertNotVisible:
+    id: 'live-session-attachment-0'
+- waitForAnimationToEnd
+- takeScreenshot: 05u-attach-sent
 # The person's pictures at its start (socio-plugins#284): one over the broker's cap and one it can't read,
 # each a plain line, never an empty box.
 - scrollUntilVisible:

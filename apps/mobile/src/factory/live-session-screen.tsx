@@ -12,17 +12,17 @@ import { useBarInset } from '../navigation/bar-inset';
 import { useNativeBar } from '../navigation/native-bar';
 import { debounced } from '../net/factory/debounce';
 import { CHANGE_DELAY_MS, type ResourceState } from '../net/factory/resource';
-import { type FactorySession, replyToSession, type SessionsList } from '../net/factory/sessions';
+import type { FactorySession, SessionsList } from '../net/factory/sessions';
 import { type TranscriptReader, type TranscriptView, transcriptReaderFor } from '../net/factory/transcript';
 import type { BrokerConnection } from '../net/factory/waiting';
 import { Banner, keyboardScroll, Screen, Text, usePullToRefresh } from '../ui';
 
 import type { FactoryStack } from './chat-screen';
 import { useConnection } from './connection';
-import { deliveryFailureText } from './delivery-words';
 import { FailureBanners } from './failure-banners';
-import { FactoryButton, FactoryComposer, TapTitle, WorkingLine } from './phone-ui';
+import { FactoryButton, TapTitle, WorkingLine } from './phone-ui';
 import { asksFor, SessionAskPanel } from './session-ask-panel';
+import { SessionReply } from './session-reply';
 import { sessionRows } from './sessions-view';
 import { TranscriptRowView } from './transcript-parts';
 import {
@@ -30,7 +30,6 @@ import {
     EARLIER_HINT,
     liveSubtitle,
     NOTHING_YET,
-    REPLY_PLACEHOLDER,
     transcriptRows,
     UNREADABLE,
     workingLine,
@@ -49,7 +48,7 @@ import { useWaiting } from './use-waiting';
 
 const EDGES = ['right', 'bottom', 'left'] as const;
 
-export const HANDED_OVER = 'Handed over. The session reads it when it next looks.';
+export { HANDED_OVER } from './session-reply';
 export const SESSION_GONE = 'This session has ended.';
 
 /** How often what came since is read while the session works, and otherwise. */
@@ -263,7 +262,7 @@ function ConnectedSession({ connection, id }: { readonly connection: BrokerConne
                     <View className="gap-3 px-4 pt-2" style={{ paddingBottom: insets.bottom + 8 }}>
                         {working ? <Working since={since} /> : null}
                         {session?.reply === true ? (
-                            <Reply connection={connection} session={session} done={replied} />
+                            <SessionReply connection={connection} session={session} done={replied} />
                         ) : null}
                     </View>
                 ) : (
@@ -353,51 +352,4 @@ function Earlier({ reader, view }: { readonly reader: TranscriptReader; readonly
             onPress={() => void reader.loadEarlier()}
         />
     ) : null;
-}
-
-function Reply({
-    connection,
-    session,
-    done,
-}: {
-    readonly connection: BrokerConnection;
-    readonly session: FactorySession;
-    readonly done: () => Promise<void>;
-}) {
-    const [draft, setDraft] = useState('');
-    const [busy, setBusy] = useState(false);
-    const [said, setSaid] = useState<{ readonly tone: 'info' | 'error'; readonly text: string } | null>(null);
-    const send = async () => {
-        setBusy(true);
-        setSaid(null);
-        const failure = await replyToSession(connection, session, draft.trim()).then(
-            () => null,
-            (error: unknown) =>
-                error instanceof Error ? deliveryFailureText(error.message) : 'That did not go through.',
-        );
-        if (failure === null) {
-            setDraft('');
-            setSaid({ tone: 'info', text: HANDED_OVER });
-        } else {
-            setSaid({ tone: 'error', text: failure });
-        }
-        setBusy(false);
-        await done();
-    };
-    // The frame's + and mic are left out: the broker's session-send takes text only (no attachment or voice route).
-    return (
-        <View className="gap-2" testID="live-session-reply">
-            {said === null ? null : <Banner tone={said.tone}>{said.text}</Banner>}
-            <FactoryComposer
-                label="Reply"
-                placeholder={REPLY_PLACEHOLDER}
-                value={draft}
-                onChangeText={setDraft}
-                sendLabel="Send reply"
-                busy={busy}
-                onSend={() => void send()}
-                testID="live-session-composer"
-            />
-        </View>
-    );
 }

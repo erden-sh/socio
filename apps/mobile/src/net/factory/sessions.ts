@@ -104,6 +104,33 @@ export async function replyToSession(
     connection: BrokerConnection,
     session: Pick<FactorySession, 'id'>,
     text: string,
+    attachments: readonly string[] = [],
 ): Promise<void> {
-    await call(connection, 'POST', '/api/session-send', { session: session.id, text });
+    await call(
+        connection,
+        'POST',
+        '/api/session-send',
+        attachments.length === 0
+            ? { session: session.id, text }
+            : { session: session.id, text, attachments: [...attachments] },
+    );
+}
+
+/**
+ * One picture for a later reply (`POST /api/session/upload`, socio-plugins#285): JPEG, PNG, GIF or WebP
+ * as base64, at most 640 KiB, saved in the broker's own folder for that session and removed when the
+ * session ends. Answers its attachment id; a refusal is the broker's (413 too large or the session's
+ * quota).
+ */
+export async function uploadSessionImage(
+    connection: BrokerConnection,
+    session: Pick<FactorySession, 'id'>,
+    image: { readonly mediaType: string; readonly data: string },
+): Promise<string> {
+    const answer = await call(connection, 'POST', '/api/session/upload', {
+        session: session.id,
+        media_type: image.mediaType,
+        data: image.data,
+    });
+    return str(isRecord(answer) ? answer.attachment : undefined, 'attachment');
 }

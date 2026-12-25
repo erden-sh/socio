@@ -18,24 +18,28 @@ const calls: { url: string; method: string; body: string }[] = [];
 const signals = new Set<(change: { type: string; task: string | null }) => void>();
 const answer: { fn: ((url: URL) => unknown) | null } = { fn: null };
 /** A new connection per test: the screens share one transcript reader per connection and session. */
-const makeBroker = (): BrokerConnection => ({
-    ...fixture,
-    fetch: (input, init) => {
-        calls.push({ url: input, method: init?.method ?? 'GET', body: String(init?.body ?? '') });
-        const own = answer.fn?.(new URL(input));
-        if (own instanceof Error) {
-            return Promise.reject(own);
-        }
-        if (own instanceof Response) {
-            return Promise.resolve(own);
-        }
-        return own === undefined ? fixture.fetch(input, init) : Promise.resolve(Response.json(own));
-    },
-    changes: (listener) => {
-        signals.add(listener);
-        return () => signals.delete(listener);
-    },
-});
+const makeBroker = (): BrokerConnection => {
+    // Its own fixture broker, so the pictures a test uploads start from none.
+    const base = createFixtureBroker(() => NOW);
+    return {
+        ...fixture,
+        fetch: (input, init) => {
+            calls.push({ url: input, method: init?.method ?? 'GET', body: String(init?.body ?? '') });
+            const own = answer.fn?.(new URL(input));
+            if (own instanceof Error) {
+                return Promise.reject(own);
+            }
+            if (own instanceof Response) {
+                return Promise.resolve(own);
+            }
+            return own === undefined ? base.fetch(input, init) : Promise.resolve(Response.json(own));
+        },
+        changes: (listener) => {
+            signals.add(listener);
+            return () => signals.delete(listener);
+        },
+    };
+};
 const current = { broker: makeBroker() };
 /** A clean slate: a new connection, no requests or signal listeners, the fixture's own answers. */
 function fresh() {
@@ -170,8 +174,25 @@ vi.mock('../../src/factory/phone-ui', () => ({
     TapTitle: ({ children, label, onPress }: { children: ReactNode; label: string; onPress: (() => void) | null }) =>
         h('title', { label, onPress }, children),
     WorkingLine: ({ text }: { text: string }) => h('working', { text }),
+    ComposerPlus: ({ disabled }: { disabled?: boolean }) => h('plus', { disabled }),
+    AttachmentChip: (props: Record<string, unknown>) => h('chip', props),
     WideBox: ({ children, testID }: { children: ReactNode; testID?: string }) => h('wide', { testID }, children),
     CommandText: ({ command }: { command: string }) => h('text', null, command),
+}));
+/** What the + gives next: the picker's or the clipboard's picture, prepared (attach-image.ts). */
+const picked: { result: unknown; sources: string[] } = { result: null, sources: [] };
+vi.mock('../../src/factory/attach-image', () => ({
+    pickPhoto: () => {
+        picked.sources.push('photos');
+        return Promise.resolve(picked.result);
+    },
+    pastePhoto: () => {
+        picked.sources.push('paste');
+        return Promise.resolve(picked.result);
+    },
+}));
+vi.mock('../../src/screens/action-menu', () => ({
+    ActionMenu: (props: { children: ReactNode }) => h('menu', props, props.children),
 }));
 vi.mock('../../src/factory/sheet-parts', () => ({
     SheetBody: ({ children, testID }: { children: ReactNode; testID: string }) => h('sheet', { testID }, children),
@@ -480,6 +501,169 @@ describe('what the screen does when the person acts, or the broker signals', () 
         ]);
         expect(banners[0]?.props.tone).toBe('error');
         expect(composer().props.value).toBe('Merge it.');
+    });
+
+    describe("the composer's + (board S2, socio-plugins#285)", () => {
+        const PICTURE = { mediaType: 'image/jpeg', data: 'AAAA', width: 1568, height: 1176 };
+        const open = async () => {
+            const tree = await render(h(LiveSessionScreen, { route: { params: { id: 's-1' } } } as never));
+            const composer = () => tree.root.find((node) => (node.type as unknown) === 'composer');
+            const menu = () => (composer().props.leading as { props: Record<string, unknown> }).props;
+            const choose = async (name: string) => {
+                await act(async () => {
+                    (menu().request as { onAction: (name: string) => void }).onAction(name);
+                    await new Promise((resolve) => setTimeout(resolve, 10));
+                });
+            };
+            const send = async () => {
+                await act(async () => {
+                    (composer().props.onSend as () => void)();
+                    await new Promise((resolve) => setTimeout(resolve, 10));
+                });
+            };
+            const chips = () => tree.root.findAll((node) => (node.type as unknown) === 'chip');
+            const banners = () =>
+                tree.root.findAll((node) => (node.type as unknown) === 'banner').map((node) => node.props.children);
+            const posts = () =>
+                calls
+                    .filter((call) => call.method === 'POST')
+                    .map((call) => ({
+                        path: new URL(call.url).pathname,
+                        body: JSON.parse(call.body) as Record<string, unknown>,
+                    }));
+            return { tree, composer, menu, choose, send, chips, banners, posts };
+        };
+        beforeEach(() => {
+            picked.result = { kind: 'ready', image: PICTURE };
+            picked.sources.length = 0;
+        });
+
+        it('offers Photos and Paste image, and shows a picked picture as a chip with Remove', async () => {
+            const view = await open();
+            expect((view.menu().request as { actions: { name: string; label: string }[] }).actions).toEqual([
+                expect.objectContaining({ name: 'photos', label: 'Photos' }),
+                expect.objectContaining({ name: 'paste', label: 'Paste image' }),
+            ]);
+            expect(view.composer().props.canSend).toBe(false);
+            await view.choose('photos');
+            expect(picked.sources).toEqual(['photos']);
+            expect(view.chips().map((chip) => chip.props.uri)).toEqual(['data:image/jpeg;base64,AAAA']);
+            expect(view.chips()[0]?.props.label).toBe('Picture 1 of 1');
+            // A picture alone can be sent; nothing uploads until Send.
+            expect(view.composer().props.canSend).toBe(true);
+            expect(view.posts()).toEqual([]);
+            act(() => (view.chips()[0]!.props.onRemove as () => void)());
+            expect(view.chips()).toEqual([]);
+        });
+
+        it('uploads each picture first, then sends the words with their ids, and clears the draft', async () => {
+            const view = await open();
+            await view.choose('photos');
+            await view.choose('paste');
+            act(() => (view.composer().props.onChangeText as (text: string) => void)(' Look at these. '));
+            await view.send();
+            expect(view.posts()).toEqual([
+                { path: '/api/session/upload', body: { session: 's-1', media_type: 'image/jpeg', data: 'AAAA' } },
+                { path: '/api/session/upload', body: { session: 's-1', media_type: 'image/jpeg', data: 'AAAA' } },
+                {
+                    path: '/api/session-send',
+                    body: {
+                        session: 's-1',
+                        text: 'Look at these.',
+                        attachments: ['00000000000000000000000000000001', '00000000000000000000000000000002'],
+                    },
+                },
+            ]);
+            expect(view.chips()).toEqual([]);
+            expect(view.composer().props.value).toBe('');
+            expect(view.banners()).toEqual(['Handed over. The session reads it when it next looks.']);
+        });
+
+        it('sends a reply with no picture as before, with no attachments field', async () => {
+            const view = await open();
+            act(() => (view.composer().props.onChangeText as (text: string) => void)('Merge it.'));
+            await view.send();
+            expect(view.posts()).toEqual([{ path: '/api/session-send', body: { session: 's-1', text: 'Merge it.' } }]);
+        });
+
+        for (const [error, said] of [
+            [
+                'image too large to send',
+                "This picture is too large to send, even made smaller. Your reply hasn't been sent.",
+            ],
+            [
+                'this session has too many attachments; they are removed when the session ends',
+                "This session already holds as many pictures as it can take. They're removed when it ends. Your reply hasn't been sent.",
+            ],
+        ] as const) {
+            it(`says the broker's 413 "${error.slice(0, 24)}…" plainly, keeps the draft, and sends nothing`, async () => {
+                answer.fn = (url) =>
+                    url.pathname === '/api/session/upload' ? Response.json({ error }, { status: 413 }) : undefined;
+                const view = await open();
+                await view.choose('photos');
+                act(() => (view.composer().props.onChangeText as (text: string) => void)('Look.'));
+                await view.send();
+                expect(view.banners()).toEqual([said]);
+                expect(view.posts().map((post) => post.path)).toEqual(['/api/session/upload']);
+                expect(view.chips()).toHaveLength(1);
+                expect(view.composer().props.value).toBe('Look.');
+            });
+        }
+
+        it('says a failed upload plainly and keeps the draft', async () => {
+            answer.fn = (url) =>
+                url.pathname === '/api/session/upload' ? Response.json({ error: 'boom' }, { status: 500 }) : undefined;
+            const view = await open();
+            await view.choose('photos');
+            await view.send();
+            expect(view.banners()).toEqual(["The picture didn't upload. Your reply hasn't been sent; try again."]);
+            expect(view.chips()).toHaveLength(1);
+        });
+
+        it('sends the uploaded ids again after a failed send, without uploading twice', async () => {
+            let refuse = true;
+            answer.fn = (url) =>
+                url.pathname === '/api/session-send' && refuse
+                    ? Response.json({ error: 'not delivered: no socket' }, { status: 400 })
+                    : undefined;
+            const view = await open();
+            await view.choose('photos');
+            await view.send();
+            expect(view.chips()).toHaveLength(1);
+            refuse = false;
+            await view.send();
+            expect(view.posts().map((post) => post.path)).toEqual([
+                '/api/session/upload',
+                '/api/session-send',
+                '/api/session-send',
+            ]);
+            expect(view.posts()[2]?.body.attachments).toEqual(['00000000000000000000000000000001']);
+            expect(view.chips()).toEqual([]);
+        });
+
+        it('says why a picture was not added, and nothing for a canceled picker', async () => {
+            const view = await open();
+            picked.result = { kind: 'none' };
+            await view.choose('paste');
+            expect(view.banners()).toEqual(['There is no picture to paste.']);
+            picked.result = { kind: 'too-large' };
+            await view.choose('photos');
+            expect(view.banners()).toEqual(['This picture is too large to send, even made smaller.']);
+            picked.result = { kind: 'cancelled' };
+            await view.choose('photos');
+            expect(view.banners()).toEqual([]);
+            expect(view.chips()).toEqual([]);
+        });
+
+        it('turns the + off at four pictures', async () => {
+            const view = await open();
+            for (let index = 0; index < 4; index++) {
+                await view.choose('photos');
+            }
+            expect(view.chips()).toHaveLength(4);
+            expect(view.menu().disabled).toBe(true);
+            expect(view.chips()[3]?.props.label).toBe('Picture 4 of 4');
+        });
     });
 
     it("shows the session's messages as Markdown, the person's in their bubble, links to the system browser only", async () => {
