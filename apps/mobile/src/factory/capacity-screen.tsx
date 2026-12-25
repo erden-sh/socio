@@ -224,8 +224,8 @@ function AccountRow({
     );
 }
 
-/** C1's account tile, 32 pt. */
-const ROW_TILE_PT = 32;
+/** C1's account tile, 36 pt (an 18 pt glyph). */
+const ROW_TILE_PT = 36;
 
 const DOT: Readonly<Record<ReturnType<typeof machineTone>, string>> = {
     ok: 'bg-tone-emerald',
