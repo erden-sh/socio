@@ -11,6 +11,8 @@ import type {
     WaitingSignin,
 } from '../net/factory/waiting';
 import type { WorkList } from '../net/factory/work';
+import type { ToneName } from '../theme/theme';
+import type { SymbolName } from '../ui/symbols';
 
 import { requestFromText, type RequestView } from './request-view';
 import { ago } from './waiting-view';
@@ -133,6 +135,32 @@ export const KIND_WORD: Readonly<Record<NeedsYou['type'] | 'session', string>> =
     approval: 'Approval',
     session: 'Session',
 };
+
+/** A card's kind as the board draws it (I1): its icon on a tile in the kind's tone, the word in that tone. */
+export interface KindLook {
+    readonly tone: ToneName;
+    readonly icon: SymbolName;
+}
+
+/**
+ * Each kind's look. Question and Approval are I1's; the board has no session or sign-in card, so those
+ * take a tone no other kind uses (violet for a session, as its row in Sessions; mint, the app's own, for
+ * a sign-in to an account).
+ */
+export const KIND_LOOK: Readonly<Record<NeedsYou['type'] | 'session' | 'signin', KindLook>> = {
+    question: { tone: 'amber', icon: 'message-circle-question' },
+    approval: { tone: 'sky', icon: 'shield-check' },
+    session: { tone: 'violet', icon: 'messages-square' },
+    signin: { tone: 'mint', icon: 'key-round' },
+};
+
+/**
+ * A finished task's look (I1's Finished row): done in emerald, failed in rose. The board's row shows a
+ * merged PR's icon; the broker's result names no PR, so a plain check stands in for it.
+ */
+export function resultLook(item: Pick<WaitingResult, 'state'>): KindLook {
+    return item.state === 'failed' ? { tone: 'rose', icon: 'circle-alert' } : { tone: 'emerald', icon: 'circle-check' };
+}
 
 /** How long ago, as a card's corner says it: "4 min", "3 h", "now". */
 export function shortAge(at: number, now: number): string {
