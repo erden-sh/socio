@@ -269,7 +269,7 @@ describe('the first launch of the Socio-only build, from each state a tester’s
         expect(signal.aborted).toBe(false);
     });
 
-    it('a stored workspace whose session ran out shows the sign-in for it, and reads nothing', async () => {
+    it('a stored workspace whose session ran out shows the sign-in for it, and reads nothing through the plugin', async () => {
         store.session = 'expired';
         const names = await launched(true);
         expect(names).toContain('socio-locked');
