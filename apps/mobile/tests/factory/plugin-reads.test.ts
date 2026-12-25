@@ -7,7 +7,7 @@ import { loadAccounts } from '../../src/net/factory/accounts';
 import { loadChat, sendMessage } from '../../src/net/factory/chat';
 import { clip } from '../../src/net/factory/plugin-details';
 import { createPluginSession } from '../../src/net/factory/plugin-session';
-import { createPluginConnection, flatten, PLUGIN_ROUTE_ORIGIN } from '../../src/net/factory/plugin-transport';
+import { createPluginConnection, flatten } from '../../src/net/factory/plugin-transport';
 import { loadProjects } from '../../src/net/factory/projects';
 import { loadSessions, loadSessionText, replyToSession } from '../../src/net/factory/sessions';
 import { brokerTaskId, qualifiedTaskId } from '../../src/net/factory/task-ids';
