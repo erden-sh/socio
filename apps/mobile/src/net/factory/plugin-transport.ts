@@ -4,10 +4,10 @@ import { readJson } from '../read-body';
 import { askedForm, askedQuestions, clip, readRequest, requestText } from './plugin-details';
 import { bind, type PluginSession, waitOn } from './plugin-session';
 import { brokerTaskId, qualifiedTaskId, taskMachine } from './task-ids';
-import type { BrokerConnection } from './waiting';
+import { type BrokerConnection, steadyNow } from './waiting';
 
 // The Factory app's reads through the Factory plugin on the workspace (socio-78 PR 6), in place of the broker's own
-// phone API behind Cloudflare Access. Every screen's client (waiting.ts, work.ts, …) still asks for the broker's
+// phone API that the app once reached through Cloudflare Access. Every screen's client (waiting.ts, work.ts, …) still asks for the broker's
 // paths through `call`; this transport answers them from the plugin (socio-plugins factory/plugin/src/server/phone.ts
 // and app-call.ts), so the clients and their tests stay as they are:
 //
@@ -20,7 +20,8 @@ import type { BrokerConnection } from './waiting';
 // - **What a push leaves out** is read back from its machine (plugin-details.ts): an approval's whole request
 //   (its text, an AskUserQuestion's questions, an elicitation's form), kept while it waits, and a session's last
 //   reply, kept while its state does. A question or form whose request can't be read is left unreadable (the Inbox
-//   counts it) rather than shown as a permission.
+//   counts it) rather than shown as a permission. An open Claude sign-in is pushed as a flag with its account
+//   (socio-plugins#287): its page is read from its machine (`signin`), kept in memory while it is listed.
 // - **Approval ids** are each broker's own count, so two machines can both have approval 1: the views name each
 //   approval by an id of this connection's (`approvalId`), and a request about one goes to its machine by its own.
 // - **Task ids** are each broker's own count too, so two machines can both have `t-2`: every task id the views and
@@ -36,12 +37,13 @@ import type { BrokerConnection } from './waiting';
 //   reading, which machines.ts reads as it reads a broker's Live snapshot.
 // - **Changes** are the plugin's held poll, `GET /api/app/changes?since=&epoch=&wait=`: an answer newer than the
 //   views read, or of a new epoch (the plugin restarted), is heard as `reconnected`, which reads every view.
-// - **Actions** (socio-78 6b-1: answer, approve, send, ack, start, cancel, session-send, session-ack) go the same way,
+// - **Actions** (socio-78 6b: answer, approve, send, ack, start, cancel, session-send, session-ack, session/upload,
+//   signin-code) go the same way,
 //   `POST /api/app/<op>?machine=<m>` with the broker's own body: about a task to the machine its id names, with the
 //   broker's own id; about a session to the machine the owner map names; an approval by this connection's id to its
 //   machine with its broker's id; a new task to the machine whose work view lists its profile and folder, its id
-//   answered with that machine. A write is sent once: one the plugin let go, or still
-//   pending, says so rather than "try again". A Claude sign-in code isn't relayed by the plugin yet: refused, unsent.
+//   answered with that machine; a sign-in's code to the machine whose waiting list shows it open. A write is sent
+//   once: one the plugin let go, or still pending, says so rather than "try again".
 //
 // Everything stops with the workspace scope's signal. Node-only, like the rest of src/net.
 
@@ -67,16 +69,20 @@ const ITEM_READS: Readonly<Record<string, { op: string; key: 'task' | 'id' }>> =
  * The broker's actions, by the path the clients post to: the op, and the body field naming what it acts on: a task
  * (its id names the machine), a session (the owner map's), an approval (this connection's id), or a profile and folder.
  */
-const ACTIONS: Readonly<Record<string, { op: string; by: 'task' | 'to' | 'session' | 'id' | 'profile' }>> = {
-    '/api/answer': { op: 'answer', by: 'task' },
-    '/api/approve': { op: 'approve', by: 'id' },
-    '/api/send': { op: 'send', by: 'to' },
-    '/api/ack': { op: 'ack', by: 'task' },
-    '/api/start': { op: 'start', by: 'profile' },
-    '/api/cancel': { op: 'cancel', by: 'task' },
-    '/api/session-send': { op: 'session-send', by: 'session' },
-    '/api/session-ack': { op: 'session-ack', by: 'session' },
-};
+const ACTIONS: Readonly<Record<string, { op: string; by: 'task' | 'to' | 'session' | 'id' | 'profile' | 'account' }>> =
+    {
+        '/api/signin-code': { op: 'signin-code', by: 'account' },
+        '/api/answer': { op: 'answer', by: 'task' },
+        '/api/approve': { op: 'approve', by: 'id' },
+        '/api/send': { op: 'send', by: 'to' },
+        '/api/ack': { op: 'ack', by: 'task' },
+        '/api/start': { op: 'start', by: 'profile' },
+        '/api/cancel': { op: 'cancel', by: 'task' },
+        '/api/session-send': { op: 'session-send', by: 'session' },
+        '/api/session-ack': { op: 'session-ack', by: 'session' },
+        // One picture for a later reply, base64 in JSON (socio-plugins#285): to the session's machine.
+        '/api/session/upload': { op: 'session/upload', by: 'session' },
+    };
 
 /** Where the clients' requests are addressed: a name for the route, never a host the app reaches. */
 export const PLUGIN_ROUTE_ORIGIN = 'https://factory-plugin.invalid';
@@ -151,7 +157,13 @@ export function createPluginConnection({
     const approvalIds = new Map<string, number>();
     const approvalOf = new Map<number, { machine: string; id: number }>();
     /** What the pushes leave out, as read from the machines: an approval's request while it waits. */
-    const requests = new Map<string, Promise<{ tool: string; input: unknown } | null>>();
+    const requests = new Map<string, Promise<ReturnType<typeof readRequest>>>();
+    /**
+     * An open Claude sign-in's page, by its machine, account and attempt (when it opened, `at`: a renewed sign-in is
+     * a new page), read while the waiting list shows it (memory only, never in a push or a log), for one plugin run,
+     * with when it runs out on this phone's steady clock (`steadyNow`, as the Waiting client counts it).
+     */
+    const signins = new Map<string, Promise<{ url: string; until: number } | null>>();
     /** A session's last reply, clipped, for the one state it is in, by its machine and id. */
     const replies = new Map<
         string,
@@ -221,6 +233,7 @@ export function createPluginConnection({
         run = epoch;
         owners.clear();
         placed.clear();
+        signins.clear();
         machinesFrom = null;
         machines = null;
     };
@@ -319,6 +332,10 @@ export function createPluginConnection({
                 const named = [
                     item.session,
                     ...(view === 'sessions' ? [item.id] : []),
+                    // An open sign-in, by its account: where its code goes.
+                    ...(view === 'waiting' && item.type === 'signin' && typeof item.account === 'string'
+                        ? [signinKey(item.account)]
+                        : []),
                     // A work view's profile, by each folder it starts tasks in: where a new task goes.
                     ...(view === 'work' && typeof item.label === 'string' && Array.isArray(item.cwds)
                         ? item.cwds.map((cwd: unknown) => profileKey(item.label as string, cwd))
@@ -504,6 +521,29 @@ export function createPluginConnection({
         return waitOn(read, signal).catch(rethrowAbortElse(null));
     };
 
+    /** An open sign-in's page from its machine, read once while it is listed; null when it can't be read. */
+    const signinOf = (machine: string, account: string, at: unknown, signal?: AbortSignal) => {
+        const key = signinAttempt(machine, account, at);
+        let read = signins.get(key);
+        if (read === undefined) {
+            read = limited(async () => {
+                const body = await objectOf(
+                    await callOn(machine, 'signin', new URLSearchParams({ account }), scope),
+                    scope,
+                );
+                return typeof body?.url === 'string' && typeof body.expires_in === 'number'
+                    ? { url: body.url, until: steadyNow() + Math.max(0, body.expires_in) * 1000 }
+                    : null;
+            });
+            signins.set(key, read);
+            read.then(
+                (value) => value === null && signins.get(key) === read && signins.delete(key),
+                () => signins.get(key) === read && signins.delete(key),
+            );
+        }
+        return waitOn(read, signal).catch(rethrowAbortElse(null));
+    };
+
     /** A session's last reply from its machine, clipped, read once per state it is in; null when it can't be read. */
     const replyOf = (machine: string, id: string, state: string, signal?: AbortSignal) => {
         const key = `${machine}\n${id}`;
@@ -596,9 +636,24 @@ export function createPluginConnection({
                             return asks ? { type: 'approval', interactive: item.interactive, id } : { ...item, id };
                         }
                         const { text, more } = requestText(request);
+                        // The broker's own questions and form when its read sends them (socio-plugins#288), else
+                        // made from the tool's input the same way.
+                        const questions = request.questions !== undefined ? request.questions : askedQuestions(request);
+                        const form = request.form !== undefined ? request.form : askedForm(request);
                         return item.interactive === true
-                            ? { ...item, id, text, more, questions: askedQuestions(request), form: askedForm(request) }
+                            ? { ...item, id, text, more, questions, form }
                             : { ...item, id, text, more };
+                    }
+                    if (item.type === 'signin' && typeof item.account === 'string') {
+                        // The page to open, read from its machine: a push carries only that a sign-in is open.
+                        const page = await inTime(signinOf(item.machine, item.account, item.at, signal));
+                        return page === null
+                            ? item
+                            : {
+                                  ...item,
+                                  url: page.url,
+                                  expires_in: Math.max(0, Math.round((page.until - steadyNow()) / 1000)),
+                              };
                     }
                     if (item.type === 'session' && typeof item.session === 'string' && item.more === true) {
                         const reply = await inTime(
@@ -611,6 +666,18 @@ export function createPluginConnection({
             ),
         );
         sweep(requests, filled, (item) => (item.type === 'approval' ? approvalOf.get(Number(item.id)) : undefined));
+        const open = new Set(
+            items.flatMap((item: unknown) =>
+                isRecord(item) && item.type === 'signin' && typeof item.machine === 'string'
+                    ? [signinAttempt(item.machine, String(item.account), item.at)]
+                    : [],
+            ),
+        );
+        for (const key of signins.keys()) {
+            if (!open.has(key)) {
+                signins.delete(key);
+            }
+        }
         return { ...body, items: filled };
     };
 
@@ -713,9 +780,6 @@ export function createPluginConnection({
 
     /** One action on the machine that holds what it acts on, sent once. */
     const act = async (pathname: string, raw: unknown, signal?: AbortSignal) => {
-        if (pathname === '/api/signin-code') {
-            return json(501, { error: 'Claude sign-ins from the phone come with the next Factory plugin update.' });
-        }
         const action = ACTIONS[pathname];
         let body: unknown = null;
         try {
@@ -751,7 +815,9 @@ export function createPluginConnection({
         const machine =
             action.by === 'profile'
                 ? machineOf(profileKey(String(body.profile), body.cwd), true)
-                : machineOf(String(body[action.by] ?? ''), true);
+                : action.by === 'account'
+                  ? machineOf(signinKey(String(body.account)), true)
+                  : machineOf(String(body[action.by] ?? ''), true);
         return machine instanceof Response ? machine : send(machine, body);
     };
 
@@ -984,6 +1050,16 @@ const writeTimedOut = (machine: string) =>
     json(504, { error: `${machine} didn’t answer in time. Pull to refresh to see whether it went through.` });
 
 /** The owner map's name for a profile's folder, where a new task of it starts. */
+/** One sign-in attempt's key in the page cache: its machine, its account and when it opened. */
+function signinAttempt(machine: string, account: string, at: unknown): string {
+    return `${machine}\n${account}\n${String(at)}`;
+}
+
+/** An open sign-in's name in the owner map, by its account's label: where its code goes. */
+function signinKey(account: string): string {
+    return `signin\n${account}`;
+}
+
 function profileKey(label: string, cwd: unknown): string {
     return `profile\n${label}\n${String(cwd)}`;
 }

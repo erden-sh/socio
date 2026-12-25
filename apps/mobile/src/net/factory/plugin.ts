@@ -43,12 +43,12 @@ export interface StatusAnswer {
 }
 
 /**
- * Opens a launch URL in a web view and asks `/api/status` from inside it. Rejects when the page can't load or
- * the request gets no answer; rejects with AbortedError when `signal` aborts.
+ * Opens a launch URL and asks `/api/status` with the plugin session it sets (plugin-open.ts, natively). Rejects
+ * when the launch isn't taken or a request gets no answer; rejects with AbortedError when `signal` aborts.
  */
 export type OpenPluginSession = (url: string, signal: AbortSignal) => Promise<StatusAnswer>;
 
-/** What the check asks with: the staged session's requests and origin, and the web view that opens the plugin. */
+/** What the check asks with: the staged session's requests and origin, and the way to open the plugin. */
 export interface PluginCheckDeps {
     readonly request: AuthedFetch;
     /** The workspace's exact origin. */

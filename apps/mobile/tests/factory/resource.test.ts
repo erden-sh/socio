@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { NOTHING } from '../../src/factory/use-resource';
-import type { Change } from '../../src/net/factory/bridge';
 import { CHANGE_DELAY_MS, createResource } from '../../src/net/factory/resource';
+import type { Change } from '../../src/net/factory/waiting';
 import { BrokerUnreachableError } from '../../src/net/factory/waiting';
 
 const flush = () => vi.advanceTimersByTimeAsync(0);

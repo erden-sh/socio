@@ -1,11 +1,10 @@
 import { type AccountsList, loadAccounts } from './accounts';
-import type { Change } from './bridge';
 import { LOCAL_MACHINE_ID, loadMachines, MACHINES_REFRESH_MS, type MachinesAnswer } from './machines';
 import { createNameBook, type NameBook, taskName, THIS_MACHINE } from './names';
 import { loadProjects, type ProjectsAnswer } from './projects';
 import { createResource, type Resource } from './resource';
 import { loadSessions, type SessionsList } from './sessions';
-import { type BrokerConnection, loadWaiting, type WaitingList } from './waiting';
+import { type BrokerConnection, type Change, loadWaiting, type WaitingList } from './waiting';
 import { loadWork, type WorkList } from './work';
 
 // The factory app's data client: every broker read the screens show, one live resource each, shared

@@ -1,6 +1,11 @@
 import type { CommitGuard } from '../data';
 import { AbortedError } from '../net/errors';
-import { checkFactoryPlugin, type OpenPluginSession, type PluginCheck } from '../net/factory/plugin';
+import {
+    checkFactoryPlugin,
+    type OpenPluginSession,
+    type PluginCheck,
+    type PluginCheckDeps,
+} from '../net/factory/plugin';
 
 // The factory app's check of a workspace, run once a sign-in is staged and before anything commits
 // (data/sign-in-flow.ts `setCommitGuard`): the workspace must have the Factory plugin, and this person must be
@@ -60,7 +65,7 @@ export const pluginState = createPluginState();
 export const clearPluginStop = () => pluginState.reset();
 
 /**
- * The commit guard, with the web view that opens the plugin (`open`). `found` lets the sign-in go on; every other
+ * The commit guard, with the way to open the plugin (`open`, natively: plugin-open.ts). `found` lets the sign-in go on; every other
  * answer but `failed` stops it, with the status set before
  * the refusal returns (the root shows the stop screen at once); `failed` refuses as `unreachable`, so the sign-in
  * screen says "couldn't be reached" with Try again: a stall never says the plugin is missing.
@@ -109,6 +114,37 @@ export function pluginGuard(
         // Nobody is signed in: the sign-in signed the session out.
         return { kind: 'not-signed-in', status: null, code: null };
     };
+}
+
+/**
+ * The same check for a workspace already on the phone, as its screens open (workspace-screens.tsx): one an
+ * earlier build added (5806 and 5832 kept a Socio workspace their flag then left unread), or one this build did
+ * whose plugin changed since. Its screens show at once, with no checking cover; a stop reason publishes the stop
+ * screen over them, whose Switch workspace opens Add a workspace. `failed` publishes nothing: the screens say
+ * themselves that the plugin can't be reached. A session the workspace ended answers the launch 401, which the
+ * scope's authedFetch turns into the lock screen. Resolves with the check's answer, or null once `signal` aborts.
+ */
+export async function admitWorkspace(
+    deps: PluginCheckDeps & { readonly workspace: string },
+    signal: AbortSignal,
+    check: typeof checkFactoryPlugin = checkFactoryPlugin,
+): Promise<PluginCheck | null> {
+    let found: PluginCheck;
+    try {
+        found = await check({ request: deps.request, origin: deps.origin, open: deps.open }, signal);
+    } catch (error) {
+        if (error instanceof AbortedError) {
+            return null;
+        }
+        throw error;
+    }
+    if (signal.aborted) {
+        return null;
+    }
+    if (found !== 'found' && found !== 'failed') {
+        pluginState.set({ kind: 'stopped', workspace: deps.workspace, reason: found });
+    }
+    return found;
 }
 
 /** The stop screen's words for each reason (board frame O6), for `workspace`. */

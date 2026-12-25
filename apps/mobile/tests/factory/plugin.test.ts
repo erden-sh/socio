@@ -14,7 +14,8 @@ import {
     type OpenPluginSession,
     statusCheck,
 } from '../../src/net/factory/plugin';
-import { createProbeHost, onOrigin, probeScript, readProbeMessage } from '../../src/net/factory/plugin-probe';
+import { nativePluginOpener } from '../../src/net/factory/plugin-open';
+import type { FetchFunction } from '../../src/net/fetch-function';
 import type { StagedSignIn } from '../../src/net/sign-in';
 
 const ORIGIN = 'https://w.example';
@@ -111,7 +112,7 @@ describe('the Factory plugin check', () => {
         }
     });
 
-    it('a web view that can’t load the page is failed', async () => {
+    it('a plugin that can’t be opened is failed', async () => {
         expect(await check(launched, () => Promise.reject(new Error('The page didn’t load.')))).toBe('failed');
     });
 
@@ -149,7 +150,7 @@ describe('the Factory plugin guard', () => {
         }
     });
 
-    it('hands the check the staged session, its origin and the web view', async () => {
+    it('hands the check the staged session, its origin and the way to open the plugin', async () => {
         const seen: unknown[] = [];
         await pluginGuard(member, (deps) => {
             seen.push(deps);
@@ -232,104 +233,89 @@ describe('the Factory plugin guard', () => {
     });
 });
 
-describe('the plugin check’s web view', () => {
-    const ids = () => {
-        let n = 0;
-        return () => `probe-${++n}`;
+describe('the plugin check’s native open', () => {
+    const PLUGIN = new URL(LAUNCH).origin;
+    type Sent = { url: string; method: string; headers: Record<string, string>; credentials: string; redirect: string };
+    /** A fetch that answers the handoff with `handoff` and `/api/status` with `status`, keeping what was sent. */
+    const plugin = (handoff: () => Response, status: () => Response = () => json(200, { factory: true, api: 1 })) => {
+        const sent: Sent[] = [];
+        const fetch = ((url: string, init: Sent & { signal: AbortSignal }) => {
+            sent.push({
+                url,
+                method: init.method,
+                headers: init.headers,
+                credentials: init.credentials,
+                redirect: init.redirect,
+            });
+            if (init.signal.aborted) {
+                return Promise.reject(new Error('aborted'));
+            }
+            return Promise.resolve(url === LAUNCH ? handoff() : status());
+        }) as unknown as FetchFunction;
+        return { sent, fetch };
     };
-
-    it('asks /api/status from inside the page, with its cookie, and reads only its own probe’s answer', () => {
-        const script = probeScript('probe-1');
-        expect(script).toContain('"/api/status"');
-        expect(script).toContain("credentials: 'same-origin'");
-        expect(
-            readProbeMessage(JSON.stringify({ probe: 'probe-1', status: 200, body: '{"factory":true}' }), 'probe-1'),
-        ).toEqual({ status: 200, body: { factory: true } });
-        expect(readProbeMessage(JSON.stringify({ probe: 'probe-1', status: 403, body: 'nope' }), 'probe-1')).toEqual({
-            status: 403,
-            body: null,
+    const taken = () =>
+        new Response(null, {
+            status: 303,
+            headers: [
+                ['location', '/api/status'],
+                ['set-cookie', 'other=1; Path=/'],
+                ['set-cookie', '__Host-cb_app=s3ss; Path=/; Secure; HttpOnly'],
+            ],
         });
-        expect(readProbeMessage(JSON.stringify({ probe: 'probe-2', status: 200, body: '{}' }), 'probe-1')).toBeNull();
-        expect(readProbeMessage('not json', 'probe-1')).toBeNull();
-        expect(readProbeMessage(JSON.stringify({ probe: 'probe-1', error: 'down' }), 'probe-1')).toEqual({
-            error: 'down',
+    const open = (fetch: FetchFunction, timeoutMs?: number) =>
+        nativePluginOpener({ fetch, userAgent: 'Socio-test/1', ...(timeoutMs === undefined ? {} : { timeoutMs }) });
+
+    it('redeems the launch URL with redirects off, then asks /api/status with the plugin’s own cookie alone', async () => {
+        const { sent, fetch } = plugin(taken);
+        await expect(open(fetch)(LAUNCH, new AbortController().signal)).resolves.toEqual({
+            status: 200,
+            body: { factory: true, api: 1 },
         });
-    });
-
-    const runScript = async (fetch: (url: string, init: unknown) => Promise<unknown>) => {
-        const posted: unknown[] = [];
-        const window = { ReactNativeWebView: { postMessage: (data: string) => posted.push(JSON.parse(data)) } };
-        const calls: unknown[] = [];
-        const stub = (url: string, init: unknown) => {
-            calls.push({ url, init });
-            return fetch(url, init);
-        };
-        // The script as the web view runs it, with the page's fetch and the bridge stubbed.
-        // oxlint-disable-next-line typescript/no-implied-eval -- runs the generated page script under test
-        new Function('window', 'fetch', probeScript('probe-1'))(window, stub);
-        await new Promise((resolve) => setTimeout(resolve, 0));
-        return { posted, calls };
-    };
-
-    it('runs in the page: asks /api/status with its cookie and posts the status and body', async () => {
-        const { posted, calls } = await runScript(() =>
-            Promise.resolve({ status: 403, text: () => Promise.resolve('{"error":"not_owner"}') }),
-        );
-        expect(calls).toEqual([
-            {
-                url: '/api/status',
-                init: { credentials: 'same-origin', redirect: 'manual', headers: { accept: 'application/json' } },
-            },
+        expect(sent.map(({ url, headers }) => [url, headers.cookie ?? null])).toEqual([
+            [LAUNCH, null],
+            [`${PLUGIN}/api/status`, '__Host-cb_app=s3ss'],
         ]);
-        expect(posted).toEqual([{ probe: 'probe-1', status: 403, body: '{"error":"not_owner"}' }]);
-        expect(readProbeMessage(JSON.stringify(posted[0]), 'probe-1')).toEqual({
-            status: 403,
-            body: { error: 'not_owner' },
-        });
+        for (const each of sent) {
+            expect(each).toMatchObject({ method: 'GET', credentials: 'omit', redirect: 'manual' });
+            expect(each.headers['user-agent']).toBe('Socio-test/1');
+        }
+        // Nothing of one check is kept for the next: its handoff goes with no cookie again.
+        await open(fetch)(LAUNCH, new AbortController().signal);
+        expect(sent[2]!.headers.cookie).toBeUndefined();
     });
 
-    it('runs in the page: a request that fails posts its error', async () => {
-        const { posted } = await runScript(() => Promise.reject(new Error('offline')));
-        expect(posted).toEqual([{ probe: 'probe-1', error: 'offline' }]);
+    it('gives /api/status’s refusals to the check as they are', async () => {
+        const { fetch } = plugin(taken, () => json(403, { error: 'not_owner' }));
+        const answer = await open(fetch)(LAUNCH, new AbortController().signal);
+        expect(statusCheck(answer)).toBe('not-member');
+        const { fetch: old } = plugin(taken, () => new Response('Not found', { status: 404 }));
+        expect(statusCheck(await open(old)(LAUNCH, new AbortController().signal))).toBe('too-old');
     });
 
-    it('stays on the plugin’s origin', () => {
-        expect(onOrigin(`${new URL(LAUNCH).origin}/api/status`, new URL(LAUNCH).origin)).toBe(true);
-        expect(onOrigin('https://elsewhere.example/', new URL(LAUNCH).origin)).toBe(false);
-        expect(onOrigin('nonsense', new URL(LAUNCH).origin)).toBe(false);
+    it('asks nothing more when the handoff isn’t taken, and the check says failed', async () => {
+        for (const handoff of [
+            () => new Response('no', { status: 400 }),
+            () => new Response(null, { status: 303, headers: { location: '/api/status' } }),
+            () => new Response('', { status: 200, headers: { 'set-cookie': '__Host-cb_app=s3ss; Path=/' } }),
+        ]) {
+            const { sent, fetch } = plugin(handoff);
+            await expect(open(fetch)(LAUNCH, new AbortController().signal)).rejects.toThrow();
+            expect(sent).toHaveLength(1);
+            expect(await check(launched, open(fetch))).toBe('failed');
+        }
     });
 
-    it('holds one probe until its answer, then shows none', async () => {
-        const host = createProbeHost(ids());
-        const heard: Array<string | null> = [];
-        host.subscribe(() => heard.push(host.current()?.id ?? null));
-        const answer = host.open(LAUNCH, new AbortController().signal);
-        expect(host.current()).toEqual({ id: 'probe-1', url: LAUNCH, origin: 'https://app-factory.w.example' });
-        host.message('probe-1', JSON.stringify({ probe: 'probe-1', status: 200, body: '{"api":1}' }));
-        await expect(answer).resolves.toEqual({ status: 200, body: { api: 1 } });
-        expect(host.current()).toBeNull();
-        expect(heard).toEqual(['probe-1', null]);
-    });
-
-    it('a page that fails, a newer probe and the signal each end it', async () => {
-        const host = createProbeHost(ids());
-        const failed = host.open(LAUNCH, new AbortController().signal);
-        host.fail('probe-1', 'The page didn’t load.');
-        await expect(failed).rejects.toThrow('The page didn’t load.');
-
-        const first = host.open(LAUNCH, new AbortController().signal);
-        const second = host.open(LAUNCH, new AbortController().signal);
-        await expect(first).rejects.toThrow('Another check started.');
-        // A late answer to the first changes nothing.
-        host.message('probe-2', JSON.stringify({ probe: 'probe-2', status: 200, body: '{}' }));
-        host.message('probe-3', JSON.stringify({ probe: 'probe-3', status: 200, body: '{}' }));
-        await expect(second).resolves.toEqual({ status: 200, body: {} });
-
+    it('a stalled answer is no answer past the deadline; the person going back is AbortedError', async () => {
+        const stalled = ((_url: string, init: { signal: AbortSignal }) =>
+            new Promise((_resolve, reject) => {
+                init.signal.addEventListener('abort', () => reject(new Error('aborted')));
+            })) as unknown as FetchFunction;
+        await expect(open(stalled, 5)(LAUNCH, new AbortController().signal)).rejects.toBeInstanceOf(NetworkError);
         const back = new AbortController();
-        const going = host.open(LAUNCH, back.signal);
+        const going = open(stalled)(LAUNCH, back.signal);
         back.abort();
         await expect(going).rejects.toBeInstanceOf(AbortedError);
-        expect(host.current()).toBeNull();
     });
 });
 
