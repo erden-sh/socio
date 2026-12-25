@@ -862,3 +862,46 @@ it('sends a plugin’s notices to its app’s subscriptions only, and Socio’s 
     };
     expect(targets.channels.find((c) => c.id === 'push')!.targets.map((t) => t.app ?? null)).toEqual([null, 'factory']);
 });
+
+it('pushes a plugin’s notice with its own tag as the push’s tag and topic, the same for one tag', async () => {
+    const push = await fakePushService();
+    const { platform } = await setup();
+    const browser = browserKeys();
+    await platform.notifications.push.subscribe('alice', {
+        endpoint: `${push.base}/push/one`,
+        ...browser.keys,
+        device: 'Edge on Windows',
+    });
+    // As plugins/notices.ts sends it: waiting, then settled with the same tag.
+    for (const [title, replaces] of [
+        ['Approval waiting', false],
+        ['Approved', true],
+    ] as const) {
+        await platform.notifications.notifyPerson({
+            userId: 'alice',
+            source: 'plugin:factory',
+            trigger: 'plugin_notice',
+            causeId: 'plugin:factory:approval.t-1',
+            from: 'Factory',
+            title,
+            message: 'host-a',
+            path: '/plugins/factory',
+            tag: 'plugin:factory:approval.t-1',
+            titleOnly: true,
+            ...(replaces ? { replaces: true } : {}),
+        });
+    }
+    expect(push.pushes).toHaveLength(2);
+    const [first, second] = push.pushes.map((sent) => ({
+        topic: sent.headers.topic,
+        payload: decrypt(sent.body, browser.ecdh, browser.auth),
+    }));
+    expect(first!.payload).toMatchObject({
+        title: 'Approval waiting',
+        tag: 'plugin:factory:approval.t-1',
+        link: '/plugins/factory',
+    });
+    expect(second!.payload).toMatchObject({ title: 'Approved', tag: 'plugin:factory:approval.t-1' });
+    expect(first!.topic).toMatch(/^[A-Za-z0-9_-]{32}$/);
+    expect(second!.topic).toBe(first!.topic);
+});

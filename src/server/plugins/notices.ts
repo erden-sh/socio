@@ -15,9 +15,12 @@
  * - **What.** A title and a message, plain one-line labels: an email
  *   address is refused, so no notice carries one. The page it opens is the
  *   plugin's own. Its tag goes under the plugin's own space
- *   (`plugin:<id>:<tag>`): a notice with the same tag replaces the one
- *   before; `replaces` clears it from the person's devices (as an
- *   approval's settled push does, #256).
+ *   (`plugin:<id>:<tag>`), never another's: it is the push's tag (and Web
+ *   Push topic), so a browser shows the newer of one tag in place of the
+ *   older, as it does Socio's own; a phone app replaces by tag only where
+ *   the app does (the Factory app, for its plugin's). `replaces` sends it
+ *   whatever the person is doing, never as a toast (as an approval's
+ *   settled push does, #256).
  * - **How often.** At most `PLUGIN_NOTICES_PER_MINUTE` a minute per plugin
  *   and `PLUGIN_NOTICES_PER_PERSON_PER_MINUTE` per person, on this process.
  */
@@ -140,9 +143,17 @@ export class PluginNotices {
             };
         }
         const now = this.now();
-        const limited =
-            this.allow(id, now, PLUGIN_NOTICES_PER_MINUTE) ??
-            this.allow(`${id}\u0000${person.userId}`, now, PLUGIN_NOTICES_PER_PERSON_PER_MINUTE);
+        // Both limits are checked before either counts, so a refused notice takes nothing from anyone's.
+        const keys = [
+            [id, PLUGIN_NOTICES_PER_MINUTE],
+            [`${id}\u0000${person.userId}`, PLUGIN_NOTICES_PER_PERSON_PER_MINUTE],
+        ] as const;
+        const limited = keys.map(([key, max]) => this.wait(key, now, max)).find((wait) => wait !== undefined);
+        if (!limited) {
+            for (const [key] of keys) {
+                this.count(key, now);
+            }
+        }
         if (limited) {
             return {
                 ok: false,
@@ -173,13 +184,18 @@ export class PluginNotices {
         return { ok: true, sent: reached };
     }
 
-    /** Counts one notice against `key`'s minute; a refusal says when to try again. */
-    private allow(key: string, now: number, max: number): { retryAfterSeconds: number } | undefined {
+    /** Whether `key` has had `max` notices this minute: when to try again, else nothing. */
+    private wait(key: string, now: number, max: number): { retryAfterSeconds: number } | undefined {
         const within = (this.recent.get(key) ?? []).filter((at) => now - at < MINUTE);
-        if (within.length >= max) {
-            this.recent.set(key, within);
-            return { retryAfterSeconds: Math.max(1, Math.ceil((within[0]! + MINUTE - now) / 1000)) };
-        }
+        this.recent.set(key, within);
+        return within.length >= max
+            ? { retryAfterSeconds: Math.max(1, Math.ceil((within[0]! + MINUTE - now) / 1000)) }
+            : undefined;
+    }
+
+    /** Counts one notice sent against `key`'s minute. */
+    private count(key: string, now: number) {
+        const within = this.recent.get(key) ?? [];
         within.push(now);
         this.recent.set(key, within);
         // Keys of a quiet minute go, so the map holds only who sent lately.
@@ -190,7 +206,6 @@ export class PluginNotices {
                 }
             }
         }
-        return undefined;
     }
 }
 

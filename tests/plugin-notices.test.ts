@@ -110,11 +110,11 @@ describe('POST /api/plugins/<id>/notify', () => {
     it('takes the plugin’s own identity and proof only, for its own id', async () => {
         const w = await noticesWorld();
         const body = { person: w.opaque('notifier', 'bob'), tag: 't', title: 'Hi' };
-        expect((await w.send('notifier', body, {})).status).toBe(401);
-        expect((await w.send('notifier', body, w.own('seeded'))).status).toBe(401);
-        expect(
-            (await w.send('notifier', body, { ...w.own('notifier'), 'x-cb-plugin-proof': w.proof('seeded') })).status,
-        ).toBe(401);
+        for (const headers of [{}, w.own('seeded'), { ...w.own('notifier'), 'x-cb-plugin-proof': w.proof('seeded') }]) {
+            const response = await w.send('notifier', body, headers);
+            expect(response.status).toBe(401);
+            expect(await response.json()).toMatchObject({ code: 'plugins.identity_refused' });
+        }
         expect(w.rows()).toEqual([]);
     });
 
@@ -125,9 +125,9 @@ describe('POST /api/plugins/<id>/notify', () => {
         expect(await plain.json()).toMatchObject({ code: 'plugins.notify_not_allowed' });
         // Disabled, its service is refused before the route (401); the route refuses it too.
         await w.platform.plugins.setEnabled('notifier', false);
-        expect((await w.send('notifier', { person: w.opaque('notifier', 'bob'), tag: 't', title: 'Hi' })).status).toBe(
-            401,
-        );
+        const disabled = await w.send('notifier', { person: w.opaque('notifier', 'bob'), tag: 't', title: 'Hi' });
+        expect(disabled.status).toBe(401);
+        expect(await disabled.json()).toMatchObject({ code: 'plugins.identity_refused' });
         expect(
             await w.platform.plugins.notices.notify('notifier', {
                 person: w.opaque('notifier', 'bob'),
@@ -214,6 +214,10 @@ describe('POST /api/plugins/<id>/notify', () => {
         expect(limited.status).toBe(429);
         expect(Number(limited.headers.get('retry-after'))).toBeGreaterThan(0);
         expect(await limited.json()).toMatchObject({ code: 'plugins.notices_limited' });
+        // Refused ones count against nobody: Bob's burst keeps the plugin's minute for others.
+        for (let i = 0; i < 60; i++) {
+            expect((await w.send('notifier', { person, tag: `again${i}`, title: 'Hi' })).status).toBe(429);
+        }
         // Someone else is still reached.
         expect(
             (await w.send('notifier', { person: w.opaque('notifier', 'alice'), tag: 't', title: 'Hi' })).status,
