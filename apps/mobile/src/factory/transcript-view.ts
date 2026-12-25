@@ -117,9 +117,41 @@ export type TranscriptRow =
           readonly more: boolean;
       }
     | { readonly kind: 'tools'; readonly key: string; readonly group: ToolGroup }
+    | {
+          readonly kind: 'image';
+          readonly key: string;
+          /** The person's picture sits on their side; a tool's at full width, under its call's card. */
+          readonly who: 'user' | 'tool';
+          readonly image: string | null;
+          readonly width: number | null;
+          readonly height: number | null;
+          readonly tooLarge: boolean;
+      }
     | { readonly kind: 'note'; readonly key: string; readonly text: string; readonly failed: boolean };
 
 export const CUT_MESSAGE = 'The factory sent the start of this message only.';
+export const IMAGE_TOO_LARGE = 'Image too large to show';
+export const IMAGE_CANT_SHOW = "Image can't be shown";
+
+/** The longest side of a picture's thumbnail in the transcript, in points. */
+export const THUMB_MAX = 240;
+
+/**
+ * A thumbnail's size from the picture's own (its aspect kept, its longer side at most THUMB_MAX and
+ * at most `room` wide, never larger than the picture); a square when the broker read no size.
+ */
+export function thumbSize(
+    width: number | null,
+    height: number | null,
+    room: number,
+): { readonly width: number; readonly height: number } {
+    const most = Math.max(1, Math.min(THUMB_MAX, room));
+    if (width === null || height === null) {
+        return { width: Math.min(160, most), height: Math.min(160, most) };
+    }
+    const scale = Math.min(1, most / Math.max(width, height), room / width);
+    return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
+}
 
 const shownNameOf = (name: string) => {
     const parts = name.split('__');
@@ -172,6 +204,10 @@ export function transcriptRows(items: readonly TranscriptItem[]): readonly Trans
     });
     const rows: TranscriptRow[] = [];
     let open: { key: string; kind: ToolKind; name: string; calls: ToolCall[] } | null = null;
+    // A tool's pictures show under the card of the run that holds their call (by `tool_use_id`), wherever
+    // its result came: parallel calls of other kinds can come between a call and its result.
+    const groupOfCall = new Map<string, string>();
+    const pictures = new Map<string, TranscriptRow[]>();
     const close = () => {
         if (open !== null) {
             rows.push({ kind: 'tools', key: open.key, group: groupOf(open.key, open.kind, open.calls) });
@@ -202,10 +238,34 @@ export function transcriptRows(items: readonly TranscriptItem[]): readonly Trans
                     open = { key: item.id, kind, name: item.name, calls: [] };
                 }
                 open?.calls.push(call);
+                if (item.toolUseId !== null && open !== null) {
+                    groupOfCall.set(item.toolUseId, open.key);
+                }
                 break;
             }
             case 'tool-result':
                 break; // shown with its call
+            case 'image': {
+                const row: TranscriptRow = {
+                    kind: 'image',
+                    key: item.id,
+                    who: item.from,
+                    image: item.image,
+                    width: item.width,
+                    height: item.height,
+                    tooLarge: item.tooLarge,
+                };
+                const group =
+                    item.from === 'tool' && item.toolUseId !== null ? groupOfCall.get(item.toolUseId) : undefined;
+                if (group === undefined) {
+                    // The person's picture, or a tool's whose call isn't on these pages: where it is.
+                    close();
+                    rows.push(row);
+                } else {
+                    pictures.set(group, [...(pictures.get(group) ?? []), row]);
+                }
+                break;
+            }
             case 'user':
             case 'assistant':
                 close();
@@ -224,7 +284,9 @@ export function transcriptRows(items: readonly TranscriptItem[]): readonly Trans
         }
     }
     close();
-    return rows;
+    return pictures.size === 0
+        ? rows
+        : rows.flatMap((row) => (row.kind === 'tools' ? [row, ...(pictures.get(row.key) ?? [])] : [row]));
 }
 
 function titleOf(kind: ToolKind, calls: readonly ToolCall[]): string {

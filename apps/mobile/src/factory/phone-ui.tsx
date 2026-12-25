@@ -177,6 +177,50 @@ const CHIP_PT = 28;
 const CHIP_MAX_PT = 260;
 
 /**
+ * A picture a person taps to see whole (a transcript's image): the picture is the target, its touch
+ * area grown to 48 pt when it is smaller, one element for screen readers with its label.
+ */
+export function TapImage({
+    onPress,
+    label,
+    hint,
+    size,
+    end = false,
+    children,
+    testID,
+}: {
+    readonly onPress: (() => void) | null;
+    readonly label: string;
+    readonly hint: string;
+    readonly size: { readonly width: number; readonly height: number };
+    /** On the person's side (the end), else the start. */
+    readonly end?: boolean;
+    readonly children: ReactNode;
+    readonly testID?: string;
+}) {
+    return (
+        <Pressable
+            accessible
+            accessibilityRole={onPress === null ? 'image' : 'imagebutton'}
+            accessibilityLabel={label}
+            {...(onPress === null ? {} : { accessibilityHint: hint })}
+            disabled={onPress === null}
+            onPress={onPress ?? undefined}
+            hitSlop={slopTo(Math.min(size.width, size.height))}
+            testID={testID}
+            style={size}
+            className={
+                end
+                    ? 'self-end overflow-hidden rounded-2xl bg-muted active:opacity-80'
+                    : 'self-start overflow-hidden rounded-2xl bg-muted active:opacity-80'
+            }
+        >
+            {children}
+        </Pressable>
+    );
+}
+
+/**
  * A card a person taps to open (an Inbox item): the whole card is a target, 48 pt tall at least. It is
  * not an element of its own for screen readers, which would hide everything inside it (its buttons
  * included): a card holds a button that does the same, and that button is what VoiceOver reaches.

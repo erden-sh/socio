@@ -16,6 +16,9 @@ import { MODULE_IDS } from '@socio/shared/modules';
  * - `notification_images`: an image's bytes behind a random token, for
  *   7 days.
  * - `notification_settings`: the sealed Web Push key pair.
+ * - `notification_push_subscriptions.app` (5): the app a subscription
+ *   belongs to when not Socio's own (`factory`): only that plugin's notices
+ *   go to it.
  * - `notification_approval_pushes`: each approval's push to its person,
  *   claimed once: whether its waiting push went out (`pushedAt`) and how
  *   it was settled (`resolution`, `resolvedAt`), so a retry, a restart or
@@ -65,6 +68,16 @@ export const notificationsSchema: SchemaSet = {
             compatible:
                 'It adds a nullable column: an older build never reads it and still shows title and body, which the newer one keeps writing in the recipient’s language at the time.',
             up: `ALTER TABLE notification_in_app ADD COLUMN words TEXT;`,
+        },
+        {
+            // A push subscription an app other than Socio's own made (the
+            // Factory app): it gets only that plugin's notices.
+            version: 5,
+            name: 'push subscription app',
+            phase: 'expand',
+            compatible:
+                'It adds a nullable column: an older build never reads it, so it sends every notice to every subscription, the Factory app’s included, as it did before.',
+            up: `ALTER TABLE notification_push_subscriptions ADD COLUMN app TEXT;`,
         },
     ],
 };

@@ -94,6 +94,11 @@ vi.mock('react-native', () => ({
     Linking: { openURL: (url: string) => openURL(url) },
 }));
 // Socio's chat renderer, stood in for by its text (with what it was given), so the rows' words read as before.
+// A picture row reads through expo-image: stood in for by its row (transcript-image.test.ts draws it).
+vi.mock('../../src/factory/transcript-image', () => ({
+    TranscriptImageRow: ({ row, session }: { row: { key: string }; session: string }) =>
+        h('picture', { row, session, testID: `transcript-image:${row.key}` }),
+}));
 vi.mock('../../src/screens/chat-markdown', () => ({
     MarkdownView: ({ markdown, ...rest }: { markdown: string }) => h('text', { ...rest, markdown, md: true }, markdown),
 }));
@@ -216,7 +221,13 @@ describe("an interactive session's screen", () => {
             'Ran 3 commands, pnpm icon:render --pose rest · 1 min',
             'Read a file, app.config.ts',
             'Edited 2 files, 7 lines added, 1 removed, app.config.ts, README.md',
+            'Read a file, icon.png',
             'Ran a command, pnpm gate · 4 s · 1 failed',
+        ]);
+        // The picture the Read returned, under its card, reading this session's pictures (socio-plugins#284).
+        const pictures = tree.root.findAll((node) => (node.type as unknown) === 'picture');
+        expect(pictures.map((node) => [node.props.session, (node.props.row as { who: string }).who])).toEqual([
+            ['s-1', 'tool'],
         ]);
         const composer = tree.root.find((node) => (node.type as unknown) === 'composer');
         expect(composer.props).toMatchObject({
@@ -326,7 +337,7 @@ describe('a run of tool calls, in its sheet', () => {
         expect(words(edits)).toContain('-   icon: "./assets/placeholder.png",');
 
         const gate = await render(
-            h(ToolDetailsSheet, { route: { params: { session: 's-1', group: key(3) } } } as never),
+            h(ToolDetailsSheet, { route: { params: { session: 's-1', group: key(4) } } } as never),
         );
         expect(words(gate)).toContain('Failed');
         expect(words(gate)).toContain('$ pnpm gate');
@@ -350,7 +361,7 @@ describe('a run of tool calls, in its sheet', () => {
             return { tone: node.props.tone as string, box: String(box?.props.className ?? '') };
         };
         const gate = await render(
-            h(ToolDetailsSheet, { route: { params: { session: 's-1', group: key(3) } } } as never),
+            h(ToolDetailsSheet, { route: { params: { session: 's-1', group: key(4) } } } as never),
         );
         const failed = output(gate, '1 failed, 412 passed');
         expect(failed.tone).toBe('destructive');

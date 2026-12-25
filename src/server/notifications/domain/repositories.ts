@@ -20,6 +20,8 @@ export interface PushSubscription {
     createdAt: number;
     lastSentAt: number | null;
     failures: number;
+    /** The app it belongs to (`NotificationTarget.app`); null: Socio's own. */
+    app: string | null;
 }
 
 /** What a browser subscribes with. */
@@ -28,6 +30,8 @@ export interface PushSubscriptionInput {
     p256dh: string;
     auth: string;
     device: string;
+    /** The app it belongs to (`NotificationTarget.app`); none: Socio's own. */
+    app?: string | null;
 }
 
 /** What a notification is recorded with: the turn's, never the model's. */
