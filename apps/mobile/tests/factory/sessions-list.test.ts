@@ -31,8 +31,17 @@ vi.mock('react-native', () => ({ View: (props: Record<string, unknown>) => h('vi
 vi.mock('../../src/theme/native-colors', () => ({ useToneColor: (tone: string) => `tone:${tone}` }));
 vi.mock('../../src/ui', () => ({
     Banner: ({ children }: { children: ReactNode }) => h('banner', null, children),
-    Text: ({ children, tone, style }: { children: ReactNode; tone?: string; style?: unknown }) =>
-        h('text', { tone, style }, children),
+    Text: ({
+        children,
+        tone,
+        style,
+        className,
+    }: {
+        children: ReactNode;
+        tone?: string;
+        style?: unknown;
+        className?: string;
+    }) => h('text', { tone, style, className }, children),
     Screen: ({ children }: { children: ReactNode }) => h('screen', null, children),
     RowSeparator: (props: Record<string, unknown>) => h('separator', props),
     usePullToRefresh: () => undefined,
@@ -104,6 +113,12 @@ describe('the Sessions list (factory-328)', () => {
         const idle = stateOf('session:s-4');
         expect(idle).toMatchObject({ words: 'Idle', tone: 'muted' });
         expect(idle.dot.props.className).toContain('bg-muted-foreground');
+        // A long reason wraps beside the dot, which keeps its size (Sol r1 on #481).
+        const parked = tree.root.find((candidate) => candidate.props.testID === 'sessions-task:t-ada-5-state');
+        const words = parked.find((candidate) => (candidate.type as unknown) === 'text');
+        expect(words.props.children).toBe('Parked: the 5-hour limit');
+        expect(words.props.className).toBe('min-w-0 flex-1');
+        expect(idle.dot.props.className).toContain('shrink-0');
         // The dot is decoration: a screen reader reads the words.
         expect(idle.dot.props.accessibilityElementsHidden).toBe(true);
     });

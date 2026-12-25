@@ -36,10 +36,10 @@ const EDGES = ['right', 'bottom', 'left'] as const;
 
 /** The dot beside each state, in its color; waiting's is the amber tone, set as a style (RowState). */
 const DOT: Readonly<Record<RowTone, string>> = {
-    waiting: 'size-2 rounded-full',
-    working: 'size-2 rounded-full bg-primary',
-    failed: 'size-2 rounded-full bg-destructive',
-    quiet: 'size-2 rounded-full bg-muted-foreground',
+    waiting: 'size-2 shrink-0 rounded-full',
+    working: 'size-2 shrink-0 rounded-full bg-primary',
+    failed: 'size-2 shrink-0 rounded-full bg-destructive',
+    quiet: 'size-2 shrink-0 rounded-full bg-muted-foreground',
 };
 
 const TONE: Readonly<Record<RowTone, 'primary' | 'destructive' | 'muted' | 'default'>> = {
@@ -175,7 +175,7 @@ function RowState({ row }: { readonly row: SessionRow }) {
     const amber = useToneColor('amber');
     const waiting = row.tone === 'waiting';
     return (
-        <View className="flex-row items-center gap-1.5" testID={`sessions-${row.key}-state`}>
+        <View className="flex-row items-center gap-1.5 self-stretch" testID={`sessions-${row.key}-state`}>
             <View
                 className={DOT[row.tone]}
                 style={waiting ? { backgroundColor: amber } : undefined}
@@ -183,7 +183,14 @@ function RowState({ row }: { readonly row: SessionRow }) {
                 importantForAccessibility="no"
                 testID={`sessions-${row.key}-dot`}
             />
-            <Text variant="meta" weight="semibold" tone={TONE[row.tone]} style={waiting ? { color: amber } : undefined}>
+            {/* The words wrap beside the fixed dot: a long reason at a large text size stays on the screen (Sol r1 on #481). */}
+            <Text
+                variant="meta"
+                weight="semibold"
+                tone={TONE[row.tone]}
+                className="min-w-0 flex-1"
+                style={waiting ? { color: amber } : undefined}
+            >
                 {row.state}
             </Text>
         </View>
