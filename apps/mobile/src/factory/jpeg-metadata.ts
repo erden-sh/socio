@@ -55,21 +55,36 @@ export function toBase64(bytes: Uint8Array): string {
 const startsWith = (bytes: Uint8Array, at: number, text: string) =>
     [...text].every((char, index) => bytes[at + index] === char.charCodeAt(0));
 
-/** One segment before the image data: its marker and where its payload sits. */
-interface Segment {
+/** A piece of a JPEG between its SOI and its EOI: a marker segment, or a scan's entropy-coded data. */
+interface Part {
+    readonly kind: 'segment' | 'data';
+    /** The segment's marker (0 for data). */
     readonly marker: number;
     readonly start: number;
     readonly end: number;
 }
 
-/** A JPEG's segments up to its first scan, and where the scan starts; null for bytes that aren't a JPEG. */
-export function jpegSegments(bytes: Uint8Array): { segments: Segment[]; scan: number } | null {
+const isRestart = (marker: number) => marker >= 0xd0 && marker <= 0xd7;
+/** A frame header (SOF0 to SOF15), which says the picture's size and components; C4, C8 and CC aren't. */
+const isFrame = (marker: number) =>
+    marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
+
+/**
+ * A whole JPEG walked from SOI to EOI: every marker segment, every scan's data, and whether bytes follow
+ * the EOI (another image, or anything appended). Null for bytes that aren't a whole JPEG: no SOI, a
+ * segment running past the end, a scan before a well-formed frame header (its length 8 + 3 per component,
+ * a width), a scan header of the wrong length, a scan with no entropy-coded byte, no scan at all, or no
+ * EOI. It checks the structure, not that the entropy-coded data decodes to a picture.
+ */
+export function jpegParts(bytes: Uint8Array): { parts: Part[]; trailing: boolean } | null {
     if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) {
         return null;
     }
-    const segments: Segment[] = [];
+    const parts: Part[] = [];
+    let scans = 0;
+    let frame = false;
     let at = 2;
-    while (at + 4 <= bytes.length) {
+    while (at + 2 <= bytes.length) {
         if (bytes[at] !== 0xff) {
             return null;
         }
@@ -78,30 +93,89 @@ export function jpegSegments(bytes: Uint8Array): { segments: Segment[]; scan: nu
             at += 1; // fill byte
             continue;
         }
-        if (marker === 0xda) {
-            return { segments, scan: at };
+        if (marker === 0xd9) {
+            if (scans === 0) {
+                return null;
+            }
+            parts.push({ kind: 'segment', marker, start: at, end: at + 2 });
+            return { parts, trailing: at + 2 < bytes.length };
         }
-        if (marker === 0xd9 || (marker >= 0xd0 && marker <= 0xd7) || marker === 0x01) {
-            return null; // the image ends (or a restart) before any scan: not a picture to send
+        if (marker === 0xd8 || marker === 0x00) {
+            return null;
+        }
+        if (isRestart(marker) || marker === 0x01) {
+            parts.push({ kind: 'segment', marker, start: at, end: at + 2 });
+            at += 2;
+            continue;
+        }
+        if (at + 4 > bytes.length) {
+            return null;
         }
         const length = (bytes[at + 2]! << 8) | bytes[at + 3]!;
         if (length < 2 || at + 2 + length > bytes.length) {
             return null;
         }
-        segments.push({ marker, start: at, end: at + 2 + length });
+        parts.push({ kind: 'segment', marker, start: at, end: at + 2 + length });
         at += 2 + length;
+        if (isFrame(marker)) {
+            // Precision, height, width, then 3 bytes per component; a height of 0 may come later (DNL).
+            const components = length >= 8 ? bytes[at - length + 7]! : 0;
+            const width = length >= 8 ? (bytes[at - length + 5]! << 8) | bytes[at - length + 6]! : 0;
+            if (components < 1 || length !== 8 + 3 * components || width === 0) {
+                return null;
+            }
+            frame = true;
+        }
+        if (marker !== 0xda) {
+            continue;
+        }
+        // A scan: its header names 1 to 4 components (length 6 + 2 per component), then entropy-coded
+        // data runs to the next marker that isn't a stuffed byte (FF 00) or a restart (FF D0 to D7).
+        const components = bytes[at - length + 2] ?? 0;
+        if (!frame || components < 1 || components > 4 || length !== 6 + 2 * components) {
+            return null;
+        }
+        scans += 1;
+        // Fill bytes and restart markers carry no data: a scan needs one entropy-coded byte at least (a plain
+        // byte, or FF 00 for an FF).
+        let end = at;
+        let coded = false;
+        while (end + 1 < bytes.length) {
+            if (bytes[end] === 0xff) {
+                const next = bytes[end + 1]!;
+                if (next !== 0x00 && !isRestart(next) && next !== 0xff) {
+                    break;
+                }
+                coded ||= next === 0x00;
+                end += next === 0xff ? 1 : 2;
+                continue;
+            }
+            coded = true;
+            end += 1;
+        }
+        if (end + 1 >= bytes.length) {
+            return null; // the data runs to the end: no EOI
+        }
+        if (!coded) {
+            return null; // a scan with no data
+        }
+        parts.push({ kind: 'data', marker: 0, start: at, end });
+        at = end;
     }
     return null;
 }
 
-/** Whether a segment stays: the image's own, JFIF, the ICC profile and Adobe's color transform. */
-function keeps(bytes: Uint8Array, segment: Segment): boolean {
-    const { marker, start } = segment;
+/** Whether a part stays: the image's own, JFIF, the ICC profile and Adobe's color transform. */
+function keeps(bytes: Uint8Array, part: Part): boolean {
+    const { kind, marker, start } = part;
+    if (kind === 'data') {
+        return true;
+    }
     if (marker === 0xfe) {
         return false; // a comment
     }
     if (marker < 0xe0 || marker > 0xef) {
-        return true; // tables, frame, restart interval: the image itself
+        return true; // tables, frame, scans, restarts, the end: the image itself
     }
     const payload = start + 4;
     return (
@@ -111,31 +185,31 @@ function keeps(bytes: Uint8Array, segment: Segment): boolean {
     );
 }
 
-/** The JPEG without its metadata (EXIF and its GPS, XMP, other APPn, comments); null for bytes that aren't a JPEG. */
+/**
+ * The JPEG without its metadata: every APPn segment but JFIF, ICC and Adobe, and every comment, wherever
+ * they sit (between scans too), and nothing after its EOI. Null for bytes that aren't a whole JPEG.
+ */
 export function stripJpegMetadata(bytes: Uint8Array): Uint8Array | null {
-    const found = jpegSegments(bytes);
+    const found = jpegParts(bytes);
     if (found === null) {
         return null;
     }
-    const kept = found.segments.filter((segment) => keeps(bytes, segment));
-    const size =
-        2 + kept.reduce((sum, segment) => sum + (segment.end - segment.start), 0) + (bytes.length - found.scan);
-    const out = new Uint8Array(size);
+    const kept = found.parts.filter((part) => keeps(bytes, part));
+    const out = new Uint8Array(2 + kept.reduce((sum, part) => sum + (part.end - part.start), 0));
     out[0] = 0xff;
     out[1] = 0xd8;
     let at = 2;
-    for (const segment of kept) {
-        out.set(bytes.subarray(segment.start, segment.end), at);
-        at += segment.end - segment.start;
+    for (const part of kept) {
+        out.set(bytes.subarray(part.start, part.end), at);
+        at += part.end - part.start;
     }
-    out.set(bytes.subarray(found.scan), at);
     return out;
 }
 
-/** Whether a JPEG still carries metadata that could say where or by whom it was taken. */
+/** Whether a JPEG may still say where or by whom it was taken: dropped segments, bytes after its EOI, or not a whole JPEG. */
 export function carriesMetadata(bytes: Uint8Array): boolean {
-    const found = jpegSegments(bytes);
-    return found === null || found.segments.some((segment) => !keeps(bytes, segment));
+    const found = jpegParts(bytes);
+    return found === null || found.trailing || found.parts.some((part) => !keeps(bytes, part));
 }
 
 /** A JPEG's base64 without its metadata; null when it isn't a JPEG. */
