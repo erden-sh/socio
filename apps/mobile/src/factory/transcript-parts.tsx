@@ -1,13 +1,16 @@
-import { View } from 'react-native';
+import { Linking, View } from 'react-native';
 
+import { MarkdownView } from '../screens/chat-markdown';
 import { useToneColor } from '../theme/native-colors';
 import { AppSymbol, Text } from '../ui';
 
 import { TapRow } from './phone-ui';
+import { outsideLink, transcriptMarkdown } from './transcript-markdown';
 import { CUT_MESSAGE, diffCounts, groupLabel, groupLine, type ToolGroup, type TranscriptRow } from './transcript-view';
 
 // An interactive session's transcript rows (board S2): the person's messages as bubbles on the right,
-// the model's as text at full width, notes as a quiet line, and each run of tool calls as a card with
+// the model's as text at full width (both in Markdown, Socio's chat renderer without a workspace;
+// links open in the system browser), notes as a quiet line, and each run of tool calls as a card with
 // its icon, what it did, what it acted on and a chevron, which opens its details (S5). A run with a
 // failed call has its icon and its count in the destructive tone.
 
@@ -22,9 +25,7 @@ export function TranscriptRowView({
         case 'message':
             return row.who === 'user' ? (
                 <View className="max-w-[85%] gap-1 self-end rounded-2xl bg-user-bubble px-4 py-2">
-                    <Text tone="on-bubble" selectable>
-                        {row.text}
-                    </Text>
+                    <MessageMarkdown text={row.text} surface="own" />
                     {row.more ? (
                         <Text tone="on-bubble" variant="meta">
                             {CUT_MESSAGE}
@@ -33,7 +34,7 @@ export function TranscriptRowView({
                 </View>
             ) : (
                 <View className="gap-1">
-                    <Text selectable>{row.text}</Text>
+                    <MessageMarkdown text={row.text} />
                     {row.more ? (
                         <Text variant="meta" tone="muted">
                             {CUT_MESSAGE}
@@ -49,6 +50,25 @@ export function TranscriptRowView({
             );
         case 'tools':
             return <ToolRow group={row.group} onPress={() => onOpenTools(row.key)} />;
+    }
+}
+
+function MessageMarkdown({ text, surface }: { readonly text: string; readonly surface?: 'own' }) {
+    return (
+        <MarkdownView
+            markdown={transcriptMarkdown(text)}
+            origin=""
+            onLink={openOutside}
+            selectable
+            {...(surface === undefined ? {} : { surface })}
+        />
+    );
+}
+
+function openOutside(href: string) {
+    const url = outsideLink(href);
+    if (url !== null) {
+        Linking.openURL(url).catch((error: unknown) => console.warn('[factory] link not opened', error));
     }
 }
 

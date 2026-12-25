@@ -156,23 +156,8 @@ const NO_IMAGE = () => ({ uri: '' });
 const NO_VIDEO = () => <View />;
 const MD4C = { latexMath: false, admonitions: true } as const;
 
-/**
- * Markdown already made safe (markdown.ts), in the chat reply's style with the platform's prose
- * (type-scale.ts's `proseOf`: iOS's text styles, Material's on Android): a chat's by default, an issue's or a page's where
- * those show it. Taps go through useOpenLink unless `onLink` takes them (a
- * page's links to pages).
- */
-export function MarkdownBlock({
-    markdown,
-    onLink,
-    prose = 'chat',
-    cell,
-    align,
-    surface,
-    selectable = false,
-}: {
-    markdown: string;
-    onLink?: (url: string) => void;
+/** How a Markdown block looks: a chat's prose by default, in a bubble or a table's cell where it sits. */
+interface MarkdownLook {
     prose?: ProseKind;
     /** A person's message (CB-415): in their bubble's colors, its links plain (the web's `onBubble`). */
     surface?: BubbleSurface;
@@ -182,30 +167,73 @@ export function MarkdownBlock({
     cell?: 'header' | 'body';
     /** A cell's column alignment, from the table's delimiter row. */
     align?: 'left' | 'center' | 'right' | null;
-}) {
-    const scheme = useScheme();
-    const { fontScale } = useWindowDimensions();
+}
+
+/**
+ * Markdown already made safe (markdown.ts), in the chat reply's style with the platform's prose
+ * (type-scale.ts's `proseOf`: iOS's text styles, Material's on Android): a chat's by default, an issue's or a page's where
+ * those show it. Taps go through useOpenLink unless `onLink` takes them (a
+ * page's links to pages).
+ */
+export function MarkdownBlock({
+    markdown,
+    onLink,
+    ...look
+}: { markdown: string; onLink?: (url: string) => void } & MarkdownLook) {
     const { workspace } = useWorkspaceScope();
     const openLink = useOpenLink();
+    return (
+        <MarkdownView
+            markdown={markdown}
+            origin={workspace.origin}
+            onLink={(href) => {
+                if (onLink === undefined) {
+                    // A page of the workspace opens its screen in the app when it has one (CB-413).
+                    openLink(href, { app: true });
+                } else {
+                    onLink(href);
+                }
+            }}
+            {...look}
+        />
+    );
+}
+
+/**
+ * MarkdownBlock without a workspace: the same renderer and style, with the origin whose issue links
+ * are chips (`''`: none) and what a tapped link does given by the caller. The Factory app's
+ * transcripts use it (it has no Socio workspace); MarkdownBlock is it with the workspace's.
+ */
+export function MarkdownView({
+    markdown,
+    origin,
+    onLink,
+    prose = 'chat',
+    cell,
+    align,
+    surface,
+    selectable = false,
+}: {
+    markdown: string;
+    /** The workspace's origin, for its issue links' chips; `''` where there is none. */
+    origin: string;
+    /** A tapped link, once a status chip's has been turned into its issue's (tappedLink). */
+    onLink: (href: string) => void;
+} & MarkdownLook) {
+    const scheme = useScheme();
+    const { fontScale } = useWindowDimensions();
     const markdownStyle = useMemo(
         () =>
             bubbleStyle(
                 cellStyle(
-                    replyStyle(
-                        colorsOf(scheme),
-                        theme[scheme].tones,
-                        scheme === 'dark',
-                        fontScale,
-                        workspace.origin,
-                        prose,
-                    ),
+                    replyStyle(colorsOf(scheme), theme[scheme].tones, scheme === 'dark', fontScale, origin, prose),
                     cell,
                     align,
                 ),
                 colorsOf(scheme),
                 surface,
             ),
-        [scheme, fontScale, workspace.origin, prose, cell, align, surface],
+        [scheme, fontScale, origin, prose, cell, align, surface],
     );
     return (
         <EnrichedMarkdownText
@@ -220,13 +248,7 @@ export function MarkdownBlock({
             onLinkPress={({ url }) => {
                 // A status chip beside an issue link opens its issue, as the web's badge is in the link (CB-414).
                 const href = tappedLink(url);
-                if (href === null) {
-                    return;
-                }
-                if (onLink === undefined) {
-                    // A page of the workspace opens its screen in the app when it has one (CB-413).
-                    openLink(href, { app: true });
-                } else {
+                if (href !== null) {
                     onLink(href);
                 }
             }}

@@ -255,6 +255,15 @@ name: factory-screens
     timeout: 30000
 - waitForAnimationToEnd
 - takeScreenshot: 05j-session-transcript
+# Its messages are Markdown (the 5832 feedback: marks showed raw): no ** or backticks on screen.
+- scrollUntilVisible:
+    element:
+      text: '.*its dark twin.*'
+    direction: UP
+    timeout: 30000
+- assertNotVisible: '.*\*\*main\*\*.*'
+- waitForAnimationToEnd
+- takeScreenshot: 05m-session-markdown
 # Centered: the scroll stops once the row is in the window, which can leave it under the bar's
 # transparent top, where a tap reaches the bar's title and opens the session's info (factory-325).
 - scrollUntilVisible:

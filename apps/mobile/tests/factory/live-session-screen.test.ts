@@ -26,6 +26,9 @@ const makeBroker = (): BrokerConnection => ({
         if (own instanceof Error) {
             return Promise.reject(own);
         }
+        if (own instanceof Response) {
+            return Promise.resolve(own);
+        }
         return own === undefined ? fixture.fetch(input, init) : Promise.resolve(Response.json(own));
     },
     changes: (listener) => {
@@ -51,6 +54,7 @@ const pull: { refresh: (() => Promise<void>) | null } = { refresh: null };
 const list: { props: Record<string, unknown> } = { props: {} };
 const sessions = readSessions(fixtureAnswers(NOW).sessions);
 const navigate = vi.fn();
+const openURL = vi.fn((_url: string) => Promise.resolve(true));
 const goBack = vi.fn();
 const share = vi.fn((_content: unknown) => Promise.resolve({ action: 'sharedAction' }));
 const bar: { last: { title: string; edge?: string; titleView?: { element: () => ReactNode } } | null } = { last: null };
@@ -80,6 +84,11 @@ vi.mock('react-native', () => ({
     ActivityIndicator: () => h('spinner'),
     Platform: { OS: 'ios' },
     Share: { share: (content: unknown) => share(content) },
+    Linking: { openURL: (url: string) => openURL(url) },
+}));
+// Socio's chat renderer, stood in for by its text (with what it was given), so the rows' words read as before.
+vi.mock('../../src/screens/chat-markdown', () => ({
+    MarkdownView: ({ markdown, ...rest }: { markdown: string }) => h('text', { ...rest, markdown, md: true }, markdown),
 }));
 vi.mock('@legendapp/list/keyboard', () => ({
     // The list's own props are kept, so a test can scroll it, reach its start, and see what it follows.
@@ -411,6 +420,50 @@ describe('what the screen does when the person acts, or the broker signals', () 
         );
         expect(refreshSessions).toHaveBeenCalled();
         expect(transcriptReads().length).toBeGreaterThan(reads);
+    });
+
+    it("says why a reply wasn't delivered in plain words, and keeps the draft", async () => {
+        answer.fn = (url) =>
+            url.pathname === '/api/session-send'
+                ? Response.json(
+                      {
+                          error: "not delivered: held at factory-app: needs the owner's approval in that session; it is dropped if nobody answers before the dialog expires",
+                      },
+                      { status: 400 },
+                  )
+                : undefined;
+        const tree = await render(h(LiveSessionScreen, { route: { params: { id: 's-1' } } } as never));
+        const composer = () => tree.root.find((node) => (node.type as unknown) === 'composer');
+        act(() => (composer().props.onChangeText as (text: string) => void)('Merge it.'));
+        await act(async () => {
+            (composer().props.onSend as () => void)();
+            await new Promise((resolve) => setTimeout(resolve, 10));
+        });
+        const banners = tree.root.findAll((node) => (node.type as unknown) === 'banner');
+        expect(banners.map((node) => node.props.children)).toEqual([
+            'Not delivered: factory-app asks for your OK in its terminal before it takes a message. If nobody allows it before that prompt expires, the message is dropped.',
+        ]);
+        expect(banners[0]?.props.tone).toBe('error');
+        expect(composer().props.value).toBe('Merge it.');
+    });
+
+    it("shows the session's messages as Markdown, the person's in their bubble, links to the system browser only", async () => {
+        const tree = await render(h(LiveSessionScreen, { route: { params: { id: 's-1' } } } as never));
+        const rows = tree.root.findAll((node) => node.props.md === true);
+        expect(rows.length).toBeGreaterThan(1);
+        for (const row of rows) {
+            expect(row.props.origin).toBe('');
+            expect(row.props.selectable).toBe(true);
+        }
+        const mine = rows.find((row) => row.props.markdown === 'Is #245 ready?');
+        expect(mine?.props.surface).toBe('own');
+        expect(rows.find((row) => row.props.surface === undefined)).toBeTruthy();
+        const onLink = rows[0]!.props.onLink as (href: string) => void;
+        openURL.mockClear();
+        onLink('https://github.com/erden-sh/socio/pull/245');
+        onLink('/issues/CB-3');
+        onLink('javascript:alert(1)');
+        expect(openURL.mock.calls).toEqual([['https://github.com/erden-sh/socio/pull/245']]);
     });
 
     it('reads earlier messages when the list nears its start', async () => {
