@@ -1,8 +1,9 @@
-import { useSyncExternalStore } from 'react';
-import { ActivityIndicator, Image, StyleSheet, View } from 'react-native';
+import { type ReactNode, useSyncExternalStore } from 'react';
+import { ActivityIndicator, Image, View } from 'react-native';
 
 import RULO from '../../assets/factory/icon-512.png';
 import { rootState } from '../navigation/root-gate';
+import { CoverLayer } from '../screens/cover-layer';
 import { Screen, Text } from '../ui';
 
 import { FactoryButton } from './phone-ui';
@@ -52,19 +53,21 @@ export function StoppedScreen({ workspace, reason }: { readonly workspace: strin
     );
 }
 
-/** What draws over the app while the plugin check runs or has stopped the sign-in; null otherwise. */
-export function PluginOverlay() {
+/**
+ * The app's screens (`children`), covered while the plugin check runs or has stopped the sign-in: Socio's
+ * `CoverLayer`, so the sign-in form underneath takes no touch, focus or Back and the keyboard goes down.
+ */
+export function PluginCoverLayer({ children }: { readonly children: ReactNode }) {
     const { status } = useSyncExternalStore(pluginState.subscribe, pluginState.get);
-    if (status.kind === 'checking') {
-        return (
-            <View style={StyleSheet.absoluteFill} className="bg-background">
-                <CheckingScreen workspace={status.workspace} />
-            </View>
-        );
-    }
-    return status.kind === 'stopped' ? (
-        <View style={StyleSheet.absoluteFill} className="bg-background">
+    const cover =
+        status.kind === 'checking' ? (
+            <CheckingScreen workspace={status.workspace} />
+        ) : status.kind === 'stopped' ? (
             <StoppedScreen workspace={status.workspace} reason={status.reason} />
-        </View>
-    ) : null;
+        ) : null;
+    return (
+        <CoverLayer closed={cover !== null} cover={cover} testID="factory-plugin">
+            {children}
+        </CoverLayer>
+    );
 }

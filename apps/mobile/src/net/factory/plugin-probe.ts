@@ -138,3 +138,28 @@ export function createProbeHost(newId: () => string): ProbeHost {
         fail: (id, reason) => end(id, new Error(reason)),
     };
 }
+
+/**
+ * The probe web view's navigation and storage settings, for `os`.
+ * - Every navigation is decided by the exact-origin rule alone: the whitelist takes everything (`*`), because
+ *   react-native-webview opens a URL the whitelist refuses in the phone's browser before it asks
+ *   `onShouldStartLoadWithRequest`; off the plugin's origin the page just doesn't go.
+ * - iOS: incognito, a store that keeps nothing. Android's incognito clears the app's whole cookie store when it
+ *   mounts (Cloudflare Access's and the broker's included) and keeps what comes after, so Android uses the app's
+ *   store: the plugin session cookie stays there, host-only on the plugin's origin, until it expires or a sign-out
+ *   clears every web view's data (src/data/sign-out.ts).
+ */
+export function probeWebViewSettings(
+    origin: string,
+    os: 'ios' | 'android',
+): {
+    readonly originWhitelist: string[];
+    readonly onShouldStartLoadWithRequest: (request: { readonly url: string }) => boolean;
+    readonly incognito: boolean;
+} {
+    return {
+        originWhitelist: ['*'],
+        onShouldStartLoadWithRequest: (request) => onOrigin(request.url, origin),
+        incognito: os === 'ios',
+    };
+}

@@ -37,7 +37,7 @@ import { FactoryLocked, FactoryOnboarding } from './onboarding';
 import { FactoryButton } from './phone-ui';
 import { pluginGuard, pluginState } from './plugin-gate';
 import { PluginProbeView, probeHost } from './plugin-probe-view';
-import { PluginOverlay } from './plugin-screens';
+import { PluginCoverLayer } from './plugin-screens';
 import { scannedLinkOpener } from './scanned-link';
 import { SessionInfoSheet } from './session-info-sheet';
 import { FactoryGate } from './sign-in';
@@ -159,24 +159,25 @@ export function FactoryApp() {
                     <SafeAreaProvider>
                         {/* A workspace that requires the app lock gets it here too, as in Socio. */}
                         <AppLockLayer launched={launch.kind === 'open'}>
-                            {FIXTURE !== null ? (
-                                <ConnectionProvider value={FIXTURE}>
-                                    <Navigation theme={THEMES[scheme]} />
-                                </ConnectionProvider>
-                            ) : launch.kind !== 'open' ? (
-                                <LaunchFailed />
-                            ) : signingOut.kind !== 'idle' ? (
-                                <SigningOut status={signingOut} />
-                            ) : (
-                                <ActiveWorkspace
-                                    source={activeScope}
-                                    failed={(workspaceId) => <WorkspaceFailed workspaceId={workspaceId} />}
-                                >
-                                    <Gate theme={THEMES[scheme]} />
-                                </ActiveWorkspace>
-                            )}
-                            {/* The plugin check, while it asks and when it said no: over everything. */}
-                            <PluginOverlay />
+                            {/* The plugin check, while it asks and when it said no: a cover over everything. */}
+                            <PluginCoverLayer>
+                                {FIXTURE !== null ? (
+                                    <ConnectionProvider value={FIXTURE}>
+                                        <Navigation theme={THEMES[scheme]} />
+                                    </ConnectionProvider>
+                                ) : launch.kind !== 'open' ? (
+                                    <LaunchFailed />
+                                ) : signingOut.kind !== 'idle' ? (
+                                    <SigningOut status={signingOut} />
+                                ) : (
+                                    <ActiveWorkspace
+                                        source={activeScope}
+                                        failed={(workspaceId) => <WorkspaceFailed workspaceId={workspaceId} />}
+                                    >
+                                        <Gate theme={THEMES[scheme]} />
+                                    </ActiveWorkspace>
+                                )}
+                            </PluginCoverLayer>
                             <PluginProbeView />
                         </AppLockLayer>
                         <SystemBars />

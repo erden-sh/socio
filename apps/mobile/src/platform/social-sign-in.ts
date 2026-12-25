@@ -31,7 +31,7 @@ import { launchedStore } from './device-store';
 import { appFetch } from './fetch';
 import { finish } from './sign-in';
 import { APP_USER_AGENT } from './user-agent';
-import { BUILD_VARIANT } from './variant';
+import { BUILD_VARIANT, IS_FACTORY_BUILD } from './variant';
 
 // Google and Apple sign-in, bound (CB-570): src/data/social-sign-in.ts with the phone's own
 // sign-ins: socio-google-signin (Google's SDK on iOS, Credential Manager on Android) and
@@ -49,6 +49,7 @@ export const SOCIAL_BUILD: SocialBuild = {
     platform: os,
     googleIos: GOOGLE_IOS_CLIENT_ID !== null,
     apple: os === 'ios' && extra.appleSignIn === true,
+    off: IS_FACTORY_BUILD,
 };
 
 /** Whether this build may stand a test account in for Google and Apple: development only. */

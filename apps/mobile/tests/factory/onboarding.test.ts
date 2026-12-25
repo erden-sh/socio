@@ -36,10 +36,23 @@ describe('the Factory app’s root', () => {
         const app = read('app.tsx');
         expect(app).toContain('setCommitGuard(pluginGuard((url, signal) => probeHost.open(url, signal)));');
         const root = app.slice(app.indexOf('export function FactoryApp'), app.indexOf('function Gate'));
-        expect(root).toContain('<PluginOverlay />');
         expect(root).toContain('<PluginProbeView />');
-        // The checking and stop screens draw after (over) the workspace's screens.
-        expect(root.indexOf('<PluginOverlay />')).toBeGreaterThan(root.indexOf('<Gate'));
+        // The checking and stop screens are a cover around every screen of the app.
+        const cover = root.slice(root.indexOf('<PluginCoverLayer>'), root.indexOf('</PluginCoverLayer>'));
+        for (const screens of ['<Navigation', '<Gate', '<LaunchFailed', '<SigningOut']) {
+            expect(cover).toContain(screens);
+        }
+    });
+
+    it('covers the sign-in with Socio’s CoverLayer while the check asks or has stopped it', () => {
+        const screens = read('plugin-screens.tsx');
+        expect(screens).toContain("import { CoverLayer } from '../screens/cover-layer';");
+        expect(screens).toContain('<CoverLayer closed={cover !== null} cover={cover} testID="factory-plugin">');
+    });
+
+    it('offers no Google or Apple sign-in in the Factory build, on either platform', () => {
+        const social = readFileSync(join(import.meta.dirname, '../../src/platform/social-sign-in.ts'), 'utf8');
+        expect(social).toContain('off: IS_FACTORY_BUILD,');
     });
 
     it('shows onboarding with no workspace, the lock for a locked copy, and the Factory otherwise', () => {
@@ -49,11 +62,11 @@ describe('the Factory app’s root', () => {
         expect(gate).toContain('<FactoryGate>');
     });
 
-    it('keeps the probe’s web view on the plugin’s origin, incognito', () => {
-        const view = read('plugin-probe-view.tsx');
-        expect(view).toContain('incognito');
-        expect(view).toContain('originWhitelist={[origin]}');
-        expect(view).toContain('onShouldStartLoadWithRequest={(request) => onOrigin(request.url, origin)}');
+    it('takes the probe web view’s navigation and storage settings from probeWebViewSettings', () => {
+        // Their behavior: tests/factory/probe-navigation.test.ts.
+        expect(read('plugin-probe-view.tsx')).toContain(
+            "{...probeWebViewSettings(origin, Platform.OS === 'ios' ? 'ios' : 'android')}",
+        );
     });
 
     it('has no invite-link way in: this app claims no links, so an invite opens Socio', () => {

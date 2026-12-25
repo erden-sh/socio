@@ -246,7 +246,7 @@ describe("the Factory app's words", () => {
         // The root draws the Factory's screens (the fixture's, or the gate's: onboarding, the lock, the tabs) inside it.
         const root = app.slice(app.indexOf('export function FactoryApp'), app.indexOf('function Gate'));
         expect(root.indexOf('<I18nRoot>')).toBeGreaterThan(-1);
-        for (const screens of ['<Navigation', '<Gate', '<PluginOverlay']) {
+        for (const screens of ['<Navigation', '<Gate', '<PluginCoverLayer']) {
             expect(root.indexOf('<I18nRoot>')).toBeLessThan(root.indexOf(screens));
             expect(root.lastIndexOf(screens)).toBeLessThan(root.indexOf('</I18nRoot>'));
         }

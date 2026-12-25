@@ -19,8 +19,8 @@ import { FactoryAddWorkspaceScreen } from './add-workspace-screen';
 // The Factory app's way into a Socio workspace (memos/factory-ux, Onboarding): Socio's own screens, the same
 // ones Socio's gate shows with no workspace on the phone, under the Factory's first screen. The route names are
 // Socio's, because the screens navigate to each other by name; each takes the preset the route table gives it.
-// Whether Apple, Google or the system sign-in sheet shows is the build's own config (platform/social-sign-in.ts,
-// sheet-sign-in.ts): the Factory build has none of those, so the sign-in offers an email and password, or a code.
+// Apple and Google are off in the Factory build on both platforms (`SOCIAL_BUILD.off`, platform/social-sign-in.ts),
+// and it has no sign-in sheet (sheet-sign-in.ts), so the sign-in offers an email and password, or a code.
 
 const preset = (name: keyof typeof ROUTES) => onPlatform(ROUTES[name].preset, Platform.OS, hasLiquidGlass());
 

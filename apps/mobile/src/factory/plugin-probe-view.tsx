@@ -1,14 +1,14 @@
 import { useRef, useSyncExternalStore } from 'react';
-import { View } from 'react-native';
+import { Platform, View } from 'react-native';
 import WebView from 'react-native-webview';
 
-import { createProbeHost, onOrigin, probeScript } from '../net/factory/plugin-probe';
+import { createProbeHost, onOrigin, probeScript, probeWebViewSettings } from '../net/factory/plugin-probe';
 import { randomId } from '../platform/crypto';
 
 // The plugin check's hidden web view (net/factory/plugin-probe.ts has the protocol). It mounts only while a check
 // asks: it loads the launch URL (the plugin origin's sign-in handoff, which sets the plugin's HttpOnly session
-// cookie and sends the page on to /api/status), then asks /api/status from inside the page. Incognito, and gone once
-// the probe settles, so nothing of the plugin session stays on the phone. It never leaves the plugin's origin.
+// cookie and sends the page on to /api/status), then asks /api/status from inside the page, and unmounts once the
+// probe settles. It never leaves the plugin's origin; what it keeps on each platform is `probeWebViewSettings`'.
 
 export const probeHost = createProbeHost(randomId);
 
@@ -36,9 +36,7 @@ export function PluginProbeView() {
                     view.current = page;
                 }}
                 source={{ uri: url }}
-                incognito
-                originWhitelist={[origin]}
-                onShouldStartLoadWithRequest={(request) => onOrigin(request.url, origin)}
+                {...probeWebViewSettings(origin, Platform.OS === 'ios' ? 'ios' : 'android')}
                 onLoadEnd={(event) => {
                     if (asked.current === id || !onOrigin(event.nativeEvent.url, origin) || event.nativeEvent.loading) {
                         return;

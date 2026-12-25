@@ -53,10 +53,15 @@ export interface SocialBuild {
     readonly googleIos: boolean;
     /** Sign in with Apple: iOS, in a build with the entitlement (`extra.appleSignIn`). */
     readonly apple: boolean;
+    /** A build that offers neither on any platform: the Factory app, which has no client ids of its own yet. */
+    readonly off?: boolean;
 }
 
 /** Whether this build, on this platform, can carry out `provider`'s sign-in at all. */
 export function buildOffers(provider: SocialProvider, build: SocialBuild): boolean {
+    if (build.off === true) {
+        return false;
+    }
     if (provider === 'apple') {
         return build.platform === 'ios' && build.apple;
     }
