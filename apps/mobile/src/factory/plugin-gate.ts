@@ -68,23 +68,38 @@ export function pluginGuard(
     open: OpenPluginSession,
     check: typeof checkFactoryPlugin = checkFactoryPlugin,
 ): CommitGuard {
+    // Each check owns the status only while it is the newest: one that a newer check replaced, or whose person went
+    // back, publishes nothing.
+    let newest = 0;
     return async (staged, signal) => {
-        pluginState.set({ kind: 'checking', workspace: staged.workspaceName });
-        const found: PluginCheck = await check({ request: staged.request, origin: staged.origin, open }, signal).catch(
-            (error: unknown) => {
+        const mine = ++newest;
+        const publish = (status: PluginStatus) => {
+            if (mine === newest && signal?.aborted !== true) {
+                pluginState.set(status);
+            }
+        };
+        const settle = () => {
+            if (mine === newest) {
                 pluginState.set(IDLE);
-                throw error;
-            },
-        );
-        if (found === 'found') {
-            pluginState.set(IDLE);
-            return null;
+            }
+        };
+        publish({ kind: 'checking', workspace: staged.workspaceName });
+        let found: PluginCheck;
+        try {
+            found = await check({ request: staged.request, origin: staged.origin, open }, signal);
+        } catch (error) {
+            settle();
+            throw error;
         }
-        if (found === 'failed') {
-            pluginState.set(IDLE);
+        if (mine !== newest) {
+            // A newer check runs: this one says nothing on screen, and this sign-in goes no further.
             return { kind: 'unreachable', status: null, code: null };
         }
-        pluginState.set({ kind: 'stopped', workspace: staged.workspaceName, reason: found });
+        if (found === 'found' || found === 'failed') {
+            settle();
+            return found === 'found' ? null : { kind: 'unreachable', status: null, code: null };
+        }
+        publish({ kind: 'stopped', workspace: staged.workspaceName, reason: found });
         // Nobody is signed in: the sign-in signed the session out.
         return { kind: 'not-signed-in', status: null, code: null };
     };

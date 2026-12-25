@@ -69,11 +69,7 @@ export async function checkFactoryPlugin(
     timeoutMs = PLUGIN_CHECK_TIMEOUT_MS,
 ): Promise<PluginCheck> {
     const own = new AbortController();
-    let timedOut = false;
-    const timer = setTimeout(() => {
-        timedOut = true;
-        own.abort();
-    }, timeoutMs);
+    const timer = setTimeout(() => own.abort(), timeoutMs);
     const stop = () => own.abort(signal?.reason);
     if (signal?.aborted === true) {
         stop();
@@ -86,10 +82,13 @@ export async function checkFactoryPlugin(
     );
     clearTimeout(timer);
     signal?.removeEventListener('abort', stop);
+    // The person went back: whatever the answer was, it is not theirs to hear any more.
+    if (signal?.aborted === true) {
+        throw 'error' in outcome && outcome.error instanceof AbortedError
+            ? outcome.error
+            : new AbortedError(origin, signal.reason);
+    }
     if ('error' in outcome) {
-        if (outcome.error instanceof AbortedError && !timedOut && signal?.aborted === true) {
-            throw outcome.error;
-        }
         return 'failed';
     }
     return outcome.found;
