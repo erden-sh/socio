@@ -101,6 +101,8 @@ vi.mock('../../src/factory/sheet-parts', () => ({
     SheetHead: ({ title }: { title: string }) => h('head', { title }),
 }));
 vi.mock('../../src/factory/phone-ui', () => ({
+    FactoryCard: ({ children, testID }: { children: ReactNode; testID?: string }) =>
+        h('factory-card', { testID }, children),
     FactoryButton: (props: Record<string, unknown>) => h('button', props),
     FactoryField: (props: Record<string, unknown>) => h('field', props),
     WideBox: ({ children }: { children: ReactNode }) => h('wide', null, children),

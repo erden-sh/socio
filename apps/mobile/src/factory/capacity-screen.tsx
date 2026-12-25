@@ -25,7 +25,7 @@ import {
 import { useConnection } from './connection';
 import { FailureBanners } from './failure-banners';
 import { Meter } from './meter';
-import { TapCard, TapRow } from './phone-ui';
+import { FactoryCard, TapCard, TapRow } from './phone-ui';
 import { attentionNote } from './sessions-view';
 import { useAccounts } from './use-accounts';
 import { useMachines } from './use-machines';
@@ -50,7 +50,7 @@ const EDGES = ['right', 'bottom', 'left'] as const;
 export function CapacityScreen() {
     const connection = useConnection();
     return connection === null ? (
-        <Screen testID="capacity-screen" edges={EDGES} centered>
+        <Screen testID="capacity-screen" edges={EDGES} grouped centered>
             <Banner tone="info">Sign in to the factory to see its capacity.</Banner>
         </Screen>
     ) : (
@@ -82,7 +82,7 @@ function ConnectedCapacity({ connection }: { readonly connection: BrokerConnecti
     const attention = attentionNote(waiting.state);
     const now = accountList?.now ?? Date.now();
     return (
-        <Screen testID="capacity-screen" edges={EDGES} refreshControl={refreshControl}>
+        <Screen testID="capacity-screen" edges={EDGES} grouped refreshControl={refreshControl}>
             <FailureBanners states={[accounts.state, machines.state, work.state, sessions.state, waiting.state]} />
             {attention === null ? null : <Banner tone="warning">{attention}</Banner>}
             <View className="flex-row gap-3">
@@ -130,15 +130,15 @@ function ConnectedCapacity({ connection }: { readonly connection: BrokerConnecti
 
 function Stat({ value, label, testID }: { readonly value: string; readonly label: string; readonly testID: string }) {
     return (
-        <View
+        <FactoryCard
             accessible
             accessibilityLabel={`${value} ${label}`}
             testID={testID}
-            className="flex-1 gap-0.5 rounded-3xl border border-border bg-card p-4"
+            className="flex-1 gap-0.5 rounded-3xl p-4"
         >
             <Text variant="title">{value}</Text>
             <Text variant="meta">{label}</Text>
-        </View>
+        </FactoryCard>
     );
 }
 

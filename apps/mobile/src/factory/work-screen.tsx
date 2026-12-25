@@ -9,7 +9,7 @@ import { Banner, Screen, Text, usePullToRefresh } from '../ui';
 
 import type { FactoryStack } from './chat-screen';
 import { useConnection } from './connection';
-import { FactoryButton, FactoryField } from './phone-ui';
+import { FactoryButton, FactoryCard, FactoryField } from './phone-ui';
 import { useStart } from './use-start';
 import { useWork } from './use-work';
 import { NO_WORK, orderTasks, startProblem, stateLine, usageLine, workMetaLine } from './work-view';
@@ -82,7 +82,7 @@ function TaskCard({
     };
     const usage = usageLine(task);
     return (
-        <View className="gap-2 rounded-2xl border border-border bg-card p-4" testID={`work-${task.id}`}>
+        <FactoryCard className="gap-2 rounded-2xl p-4" testID={`work-${task.id}`}>
             <Text variant="row-title">{task.goal}</Text>
             <Text variant="meta">{workMetaLine(task, now)}</Text>
             <Text>{stateLine(task)}</Text>
@@ -98,7 +98,7 @@ function TaskCard({
             {task.open ? (
                 <FactoryButton label="Stop" variant="destructive" busy={busy} onPress={() => void stop()} />
             ) : null}
-        </View>
+        </FactoryCard>
     );
 }
 
@@ -139,7 +139,7 @@ export function StartTask({
         return null;
     }
     return (
-        <View className="gap-2 rounded-2xl border border-border bg-card p-4" testID="work-start">
+        <FactoryCard className="gap-2 rounded-2xl p-4" testID="work-start">
             <Text variant="row-title">Start a task</Text>
             <Text variant="section">Account profile</Text>
             <View className="flex-row flex-wrap gap-2">
@@ -176,6 +176,6 @@ export function StartTask({
                 accessibilityHint={missing ?? undefined}
                 onPress={() => void start()}
             />
-        </View>
+        </FactoryCard>
     );
 }
