@@ -114,7 +114,7 @@ vi.mock('../../src/factory/phone-ui', () => ({
         h('card', { onPress, testID }, children),
 }));
 
-const { SessionAskCard, UnansweredCard } = await import('../../src/factory/inbox-screen');
+const { NeedsYouCard, SessionAskCard, UnansweredCard } = await import('../../src/factory/inbox-screen');
 const { SessionAskSheet } = await import('../../src/factory/session-ask-sheet');
 const { ApprovalSheet } = await import('../../src/factory/inbox-sheets');
 const { ApprovalPanel } = await import('../../src/factory/approval-panel');
@@ -370,6 +370,95 @@ describe("a task's approval (factory-332)", () => {
         await view.press('approval-41-decide-confirm');
         expect(posts().map((call) => call.body)).toEqual([{ id: 41, decision: 'allow', reason: 'Checked' }]);
     });
+});
+
+describe("an approval card's Details and Approve (board I1)", () => {
+    const words = (tree: ReactTestRenderer) =>
+        tree.root
+            .findAllByType('text' as never)
+            .flatMap((node) => [node.props.children].flat())
+            .filter((child): child is string => typeof child === 'string');
+    const task = list.items.find((entry) => entry.type === 'approval' && entry.id === 41)!;
+    const cards = [
+        {
+            name: "a task's approval",
+            mount: () =>
+                mount(
+                    h(NeedsYouCard, {
+                        item: task as never,
+                        now: NOW,
+                        navigation: { navigate } as never,
+                        connection: broker,
+                        done: vi.fn(() => Promise.resolve()),
+                    }),
+                ),
+            prefix: 'inbox-approval-41',
+            route: 'InboxApproval',
+            id: 41,
+            request: 'Push 3 commits to example/plugins#31',
+        },
+        {
+            name: "a session's permission",
+            mount: () => card(42),
+            prefix: 'inbox-session-ask-42',
+            route: 'InboxSessionAsk',
+            id: 42,
+            request: 'Push 2 commits to main',
+        },
+    ];
+
+    for (const entry of cards) {
+        it(`${entry.name}: shows the request, and both buttons open its sheet without deciding`, async () => {
+            const view = await entry.mount();
+            expect(words(view.tree)).toContain(entry.request);
+            await view.press(`${entry.prefix}-details`);
+            expect(navigate).toHaveBeenLastCalledWith(entry.route, { id: entry.id });
+            await view.press(`${entry.prefix}-approve`);
+            expect(navigate).toHaveBeenLastCalledWith(entry.route, { id: entry.id, approve: true });
+            expect(view.byTestID(`${entry.prefix}-approve`).props.accessibilityHint).toContain(entry.request);
+            expect(posts()).toEqual([]);
+        });
+    }
+
+    const sheets = [
+        {
+            name: "a task's approval",
+            mount: (approve?: boolean) => mount(h(ApprovalSheet, { route: { params: { id: 41, approve } } } as never)),
+            prefix: 'inbox-approval-decide',
+            id: 41,
+            command: 'git push origin gates/arm64-images',
+        },
+        {
+            name: "a session's permission",
+            mount: (approve?: boolean) =>
+                mount(h(SessionAskSheet, { route: { params: { id: 42, approve } } } as never)),
+            prefix: 'inbox-session-ask-decide',
+            id: 42,
+            command: 'git push origin main',
+        },
+    ];
+
+    for (const entry of sheets) {
+        it(`${entry.name}: Approve opens the sheet at its reason, under the whole request, and sends nothing until confirmed`, async () => {
+            const view = await entry.mount(true);
+            expect(words(view.tree)).toContain(entry.command);
+            const confirm = view.byTestID(`${entry.prefix}-confirm`);
+            expect(confirm.props.label).toBe('Approve');
+            expect(confirm.props.disabled).toBe(true);
+            expect(posts()).toEqual([]);
+            view.type(`${entry.prefix}-reason`, 'Checked the commits');
+            await view.press(`${entry.prefix}-confirm`);
+            expect(posts().map((call) => call.body)).toEqual([
+                { id: entry.id, decision: 'allow', reason: 'Checked the commits' },
+            ]);
+        });
+
+        it(`${entry.name}: Details opens the sheet at Deny and Approve`, async () => {
+            const view = await entry.mount();
+            expect(view.tree.root.findAllByProps({ testID: `${entry.prefix}-reason` })).toEqual([]);
+            expect(view.byTestID(`${entry.prefix}-deny`).props.label).toBe('Deny');
+        });
+    }
 });
 
 describe("Android's Waiting page: interactive sessions' requests (factory-317)", () => {

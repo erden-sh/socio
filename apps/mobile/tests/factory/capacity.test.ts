@@ -21,6 +21,7 @@ import {
     statusNote,
     workingCount,
     workingLabel,
+    harnessLook,
     workingTotal,
 } from '../../src/factory/capacity-view';
 import { createFixtureBroker } from '../../src/factory/dev/fixture-broker';
@@ -97,6 +98,13 @@ describe("the tiles' words (board C1)", () => {
         expect(roomLabel(list(3))).toBe('accounts with room');
         expect(roomLabel(list(0))).toBe('accounts with room');
         expect(roomLabel(null)).toBe('accounts with room');
+    });
+
+    it("give each account's harness a generic glyph, and any other harness a neutral one", () => {
+        expect(harnessLook('claude')).toEqual({ tone: 'orange', icon: 'sparkles' });
+        expect(harnessLook('codex')).toEqual({ tone: 'indigo', icon: 'terminal' });
+        expect(harnessLook('gemini')).toEqual({ tone: 'slate', icon: 'bot' });
+        expect(harnessLook('')).toEqual({ tone: 'slate', icon: 'bot' });
     });
 });
 
