@@ -655,6 +655,35 @@ describe('what the screen does when the person acts, or the broker signals', () 
             expect(view.chips()).toEqual([]);
         });
 
+        it('holds Send while a picture is still being prepared, then sends it with the words (Sol r1)', async () => {
+            let ready: (result: unknown) => void = () => undefined;
+            picked.result = new Promise((resolve) => {
+                ready = resolve;
+            });
+            const view = await open();
+            act(() => (view.composer().props.onChangeText as (text: string) => void)('Look.'));
+            expect(view.composer().props.canSend).toBe(true);
+            await view.choose('paste');
+            expect(view.composer().props.canSend).toBe(false);
+            // A Send that gets through anyway (a tap as the button turns off) sends nothing.
+            await view.send();
+            expect(view.posts()).toEqual([]);
+            await act(async () => {
+                ready({ kind: 'ready', image: PICTURE });
+                await new Promise((resolve) => setTimeout(resolve, 10));
+            });
+            expect(view.chips()).toHaveLength(1);
+            expect(view.composer().props.canSend).toBe(true);
+            await view.send();
+            expect(view.posts().map((post) => post.path)).toEqual(['/api/session/upload', '/api/session-send']);
+            expect(view.posts()[1]?.body).toEqual({
+                session: 's-1',
+                text: 'Look.',
+                attachments: ['00000000000000000000000000000001'],
+            });
+            expect(view.chips()).toEqual([]);
+        });
+
         it('turns the + off at four pictures', async () => {
             const view = await open();
             for (let index = 0; index < 4; index++) {

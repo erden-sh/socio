@@ -72,6 +72,11 @@ export function SessionReply({
     };
 
     const send = async () => {
+        // A picture still being prepared would arrive during the send and be cleared unsent (Sol r1 on #497).
+        if (busy || adding) {
+            return;
+        }
+        const sent = new Set(images.map((item) => item.key));
         setBusy(true);
         setSaid(null);
         let ids: string[];
@@ -94,7 +99,7 @@ export function SessionReply({
         );
         if (failure === null) {
             setDraft('');
-            setImages([]);
+            setImages((list) => list.filter((item) => !sent.has(item.key)));
             setSaid({ tone: 'info', text: HANDED_OVER });
         } else {
             setSaid({ tone: 'error', text: failure });
@@ -130,7 +135,7 @@ export function SessionReply({
                 onChangeText={setDraft}
                 sendLabel="Send reply"
                 busy={busy}
-                canSend={draft.trim() !== '' || images.length > 0}
+                canSend={!adding && (draft.trim() !== '' || images.length > 0)}
                 onSend={() => void send()}
                 leading={
                     <ActionMenu
