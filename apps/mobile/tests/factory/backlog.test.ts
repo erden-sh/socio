@@ -92,6 +92,25 @@ describe("a page of the plugin's backlog", () => {
         expect(groups.notStarted.map((item) => item.id)).toEqual(['factory-240']);
         expect(groups.closed.map((item) => item.id)).toEqual(['factory-227']);
     });
+
+    it('orders a group by rank, ties by id, and an item with no rank last', () => {
+        const items = readBacklogPage({
+            items: [
+                { id: 'f-9', stream: 'f', title: 'No rank' },
+                { id: 'f-3', stream: 'f', title: 'Rank 30', rank: 30 },
+                { id: 'f-2', stream: 'f', title: 'Rank 10, tie', rank: 10 },
+                { id: 'f-1', stream: 'f', title: 'Rank 10, tie', rank: 10 },
+                { id: 'f-5', stream: 'f', title: 'Rank 20', rank: 20 },
+            ],
+        }).items;
+        expect(itemsByCategory(items, 'f').notStarted.map((item) => item.id)).toEqual([
+            'f-1',
+            'f-2',
+            'f-5',
+            'f-3',
+            'f-9',
+        ]);
+    });
 });
 
 describe('the whole backlog', () => {
