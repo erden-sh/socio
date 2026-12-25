@@ -3,6 +3,7 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createFixtureBroker, fixtureAnswers } from '../../src/factory/dev/fixture-broker';
+import { goalRoute } from '../../src/factory/goal-link';
 import { goalOfTask } from '../../src/factory/projects-view';
 import { readProjects } from '../../src/net/factory/projects';
 import { readWaiting } from '../../src/net/factory/waiting';
@@ -32,7 +33,6 @@ vi.mock('react-native', () => ({
 }));
 vi.mock('@react-navigation/native', () => ({
     useNavigation: () => ({ navigate, dispatch }),
-    CommonActions: { navigate: (action: unknown) => ({ type: 'NAVIGATE', payload: action }) },
 }));
 vi.mock('../../src/navigation/native-bar', () => ({
     useNativeBar: (options: { right?: readonly Item[] }) => {
@@ -115,21 +115,13 @@ describe("a task chat's bar (board S2)", () => {
 });
 
 describe("a task chat's goal chip (board S2)", () => {
-    it("shows the goal the task works toward, and opens it in the Projects tab on iOS, back to Projects' list", async () => {
+    it('shows the goal the task works toward, and opens it in the Projects tab on iOS', async () => {
         const tree = await open('t-ada-1');
         const [chip] = chips(tree);
         expect(chip?.props).toMatchObject({ icon: 'flag', label: 'Ship the sign-in screen', testID: 'chat-goal' });
         act(() => (chip!.props.onPress as () => void)());
-        expect(dispatch).toHaveBeenCalledWith({
-            type: 'NAVIGATE',
-            payload: {
-                name: 'Home',
-                params: {
-                    screen: 'Projects',
-                    params: { screen: 'ProjectsGoal', params: { project: 'p-web', goal: 'g-1' }, initial: false },
-                },
-            },
-        });
+        // The route itself is goal-link.test.ts's, through React Navigation's own routers.
+        expect(dispatch).toHaveBeenCalledWith(goalRoute('p-web', 'g-1'));
     });
 
     it('only shows on Android, whose home has no goal pages', async () => {

@@ -1,4 +1,4 @@
-import { CommonActions, useNavigation } from '@react-navigation/native';
+import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp, NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform, View } from 'react-native';
@@ -13,6 +13,7 @@ import { ApprovalPanel } from './approval-panel';
 import { ChatNotices } from './chat-notices';
 import { mergeItems, NOTHING_YET, toolLine, turnEndLine } from './chat-view';
 import { useConnection } from './connection';
+import { goalRoute } from './goal-link';
 import { FactoryButton, FactoryCard, FactoryField, TapChip, TapTitle, WideBox } from './phone-ui';
 import { goalOfTask } from './projects-view';
 import { askedLine, QuestionPanel } from './question-panel';
@@ -233,7 +234,8 @@ function useChatBar(connection: BrokerConnection, task: string, page: ChatPage |
 
 /**
  * The goal the task works toward, under the bar (board S2), once Projects has it. On iOS it opens the
- * goal's page in the Projects tab; Android's home has no goal pages, so there it only shows.
+ * goal's page in the Projects tab, over the list (goal-link.ts); Android's home has no goal pages, so
+ * there it only shows.
  */
 function GoalChip({ connection, task }: { readonly connection: BrokerConnection; readonly task: string }) {
     const navigation = useNavigation();
@@ -248,24 +250,7 @@ function GoalChip({ connection, task }: { readonly connection: BrokerConnection;
             icon="flag"
             label={goal.title}
             hint="Shows the goal in Projects"
-            onPress={
-                hasFactoryTabs(Platform.OS)
-                    ? () =>
-                          navigation.dispatch(
-                              CommonActions.navigate({
-                                  name: 'Home',
-                                  params: {
-                                      screen: 'Projects',
-                                      params: {
-                                          screen: 'ProjectsGoal',
-                                          params: { project: project.id, goal: goal.id },
-                                          initial: false,
-                                      },
-                                  },
-                              }),
-                          )
-                    : null
-            }
+            onPress={hasFactoryTabs(Platform.OS) ? () => navigation.dispatch(goalRoute(project.id, goal.id)) : null}
             testID="chat-goal"
         />
     );
