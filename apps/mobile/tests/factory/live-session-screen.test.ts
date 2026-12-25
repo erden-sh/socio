@@ -588,10 +588,26 @@ describe('a request the session waits on, at the end of its transcript (board S2
         await answeredAndGone(tree, before);
     });
 
-    it('offers a form only Decline, and says it is filled in at the terminal', async () => {
+    it('fills a form in: Send waits for its required field, then sends each field by name', async () => {
         const tree = await render(h(LiveSessionScreen, { route: { params: { id: 's-4' } } } as never));
         expect(words(tree)).toContain('Where should the index go?');
-        expect(words(tree)).toContain('This form is filled in at the terminal for now.');
+        expect(button(tree, 'session-form-send').props.disabled).toBe(true);
+        act(() => (button(tree, 'session-form-folder').props.onChangeText as (text: string) => void)('docs/index'));
+        await press(tree, 'session-form-rebuild-Yes');
+        expect(button(tree, 'session-form-send').props.disabled).toBe(false);
+        const before = counts();
+        await press(tree, 'session-form-send');
+        expect(JSON.parse(posts()[0]!.body)).toEqual({
+            id: 44,
+            decision: 'allow',
+            reason: 'answered on the phone',
+            answers: { folder: 'docs/index', rebuild: true },
+        });
+        await answeredAndGone(tree, before);
+    });
+
+    it('declines a form', async () => {
+        const tree = await render(h(LiveSessionScreen, { route: { params: { id: 's-4' } } } as never));
         const before = counts();
         await press(tree, 'live-session-ask-44-decline');
         expect(JSON.parse(posts()[0]!.body)).toEqual({ id: 44, decision: 'deny', reason: 'declined on the phone' });
@@ -607,6 +623,18 @@ describe('a request the session waits on, at the end of its transcript (board S2
         expect(words(tree)).toContain('Sent. The session takes it from here.');
         expect(button(tree, 'session-question-0-choice-0').props.disabled).toBe(true);
         expect(button(tree, 'live-session-ask-43-decline').props.disabled).toBe(true);
+        expect(posts()).toHaveLength(1);
+    });
+
+    it('keeps a sent form shut when the list then fails to read (Sol r2 on #462)', async () => {
+        const tree = await render(h(LiveSessionScreen, { route: { params: { id: 's-4' } } } as never));
+        act(() => (button(tree, 'session-form-folder').props.onChangeText as (text: string) => void)('docs/index'));
+        waitingDown.value = true;
+        await press(tree, 'session-form-send');
+        expect(cards(tree)).toEqual(['live-session-ask-44']);
+        expect(button(tree, 'session-form-send').props.disabled).toBe(true);
+        expect(button(tree, 'session-form-rebuild-Yes').props.disabled).toBe(true);
+        expect(button(tree, 'session-form-folder').props.editable).toBe(false);
         expect(posts()).toHaveLength(1);
     });
 

@@ -1,11 +1,12 @@
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp, NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useState } from 'react';
-import { View } from 'react-native';
+import { Platform, View } from 'react-native';
 
 import {
     ANSWERED_ON_PHONE,
     type ApprovalAnswers,
+    type AskedForm,
     type AskedQuestion,
     type BrokerConnection,
     decideApproval,
@@ -16,6 +17,16 @@ import { Banner, Text } from '../ui';
 import type { FactoryStack } from './chat-screen';
 import { useConnection } from './connection';
 import { DecideButtons } from './decide-buttons';
+import {
+    fieldLabel,
+    fieldValue,
+    formAnswer,
+    formFillable,
+    type FormValues,
+    typedText,
+    withoutValue,
+    withValue,
+} from './form-view';
 import type { InboxStack } from './inbox-screen';
 import { useAction, useApprovalDetail } from './inbox-sheets';
 import {
@@ -36,10 +47,22 @@ import { ago, SIGN_IN_NEEDED } from './waiting-view';
 // `ask` hook put it in the broker's queue, and the session waits for the answer (about 90 s, then it
 // asks in its terminal and the request leaves the list). A permission is approved or denied with a
 // reason; an AskUserQuestion is answered with its choices, or the person's own words; an MCP form is
-// declined here (its fields come later). Open session pushes the session's live page.
+// filled in and sent (FormBody), or declined; one with a field the phone can't fill in is filled in at
+// the terminal, or declined here. Open session pushes the session's live page.
 
 type Props = NativeStackScreenProps<InboxStack, 'InboxSessionAsk'>;
 type SheetNavigation = NativeStackNavigationProp<InboxStack & FactoryStack>;
+
+/** How a form's empty choice reads (a list may offer "" as an option): two quotes, as the value it sends. */
+export const EMPTY_OPTION = '""';
+
+/** An option's caption: the empty one as two quotes, marked further if a real option already reads so. */
+export function optionCaption(option: string, options: readonly string[]): string {
+    if (option !== '') {
+        return option;
+    }
+    return options.includes(EMPTY_OPTION) ? `${EMPTY_OPTION} (empty)` : EMPTY_OPTION;
+}
 
 /** The reason the app records for a question or form the person declined. */
 export const DECLINED_ON_PHONE = 'declined on the phone';
@@ -95,15 +118,12 @@ function ConnectedSessionAsk({ connection, id }: { readonly connection: BrokerCo
                     answer={(answers) => decide('allow', ANSWERED_ON_PHONE, answers)}
                 />
             ) : null}
-            {kind === 'form' ? (
-                <>
-                    {item.form?.message ? (
-                        <Text variant="title3" weight="semibold">
-                            {item.form.message}
-                        </Text>
-                    ) : null}
-                    <Text tone="muted">{FORM_AT_TERMINAL}</Text>
-                </>
+            {kind === 'form' && item.form !== null ? (
+                <FormBody
+                    form={item.form}
+                    busy={busy}
+                    send={(content) => decide('allow', ANSWERED_ON_PHONE, content)}
+                />
             ) : null}
             {problem === null ? null : <Banner tone="error">{problem}</Banner>}
             {kind === 'permission' ? null : (
@@ -251,6 +271,107 @@ export function QuestionBody({
                     testID="session-question-answer"
                 />
             )}
+        </>
+    );
+}
+
+/**
+ * An MCP form: its message, then each field (text, a number, yes or no, a choice from a list) and
+ * Send. Send waits for the required fields; the broker checks the rest and says why it refuses. A
+ * form with a field the app can't fill in is filled in at the terminal.
+ */
+export function FormBody({
+    form,
+    busy,
+    send,
+}: {
+    readonly form: AskedForm;
+    readonly busy: boolean;
+    readonly send: (content: ApprovalAnswers) => void;
+}) {
+    const [values, setValues] = useState<FormValues>({});
+    const set = (name: string, value: string | boolean) => setValues(withValue(values, name, value));
+    const answer = formAnswer(form.fields, values);
+    const fillable = formFillable(form);
+    return (
+        <>
+            {form.message === '' ? null : (
+                <Text variant="title3" weight="semibold">
+                    {form.message}
+                </Text>
+            )}
+            {fillable ? null : <Text tone="muted">{FORM_AT_TERMINAL}</Text>}
+            {fillable
+                ? form.fields.map((field) =>
+                      field.type === 'boolean' || field.type === 'enum' ? (
+                          <View key={field.name} className="gap-2" testID={`session-form-${field.name}`}>
+                              <Text variant="meta">{fieldLabel(field)}</Text>
+                              <View className="flex-row flex-wrap gap-2">
+                                  {(field.type === 'boolean' ? [true, false] : (field.options ?? [])).map(
+                                      (option, index) => {
+                                          const label =
+                                              option === true
+                                                  ? 'Yes'
+                                                  : option === false
+                                                    ? 'No'
+                                                    : optionCaption(option, field.options ?? []);
+                                          const on = fieldValue(values, field.name) === option;
+                                          return (
+                                              <FactoryButton
+                                                  // A choice is told apart by its place, never its caption.
+                                                  key={typeof option === 'boolean' ? label : `option-${index}`}
+                                                  label={label}
+                                                  variant={on ? 'primary' : 'secondary'}
+                                                  selected={on}
+                                                  disabled={busy}
+                                                  // An optional field's pick, tapped again, is taken back.
+                                                  onPress={() =>
+                                                      on && !field.required
+                                                          ? setValues(withoutValue(values, field.name))
+                                                          : set(field.name, option)
+                                                  }
+                                                  testID={
+                                                      typeof option === 'boolean'
+                                                          ? `session-form-${field.name}-${label}`
+                                                          : `session-form-${field.name}-option-${index}`
+                                                  }
+                                              />
+                                          );
+                                      },
+                                  )}
+                              </View>
+                          </View>
+                      ) : (
+                          <FactoryField
+                              key={field.name}
+                              label={fieldLabel(field)}
+                              value={typedText(values, field.name)}
+                              onChangeText={(text) => set(field.name, text)}
+                              // A number may be negative: iOS's number pads have no minus, so its keyboard
+                              // with digits and punctuation; Android's numeric one has the minus.
+                              keyboardType={
+                                  field.type === 'integer' || field.type === 'number'
+                                      ? Platform.OS === 'ios'
+                                          ? 'numbers-and-punctuation'
+                                          : 'numeric'
+                                      : 'default'
+                              }
+                              editable={!busy}
+                              testID={`session-form-${field.name}`}
+                          />
+                      ),
+                  )
+                : null}
+            {fillable && answer.kind === 'missing' ? <Text variant="footnote">{answer.line}</Text> : null}
+            {fillable ? (
+                <FactoryButton
+                    label="Send"
+                    busy={busy}
+                    disabled={busy || answer.kind !== 'ready'}
+                    onPress={() => (answer.kind === 'ready' ? send(answer.content) : undefined)}
+                    testID="session-form-send"
+                />
+            ) : null}
         </>
     );
 }

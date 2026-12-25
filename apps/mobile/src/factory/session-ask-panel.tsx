@@ -10,14 +10,15 @@ import {
 } from '../net/factory/waiting';
 import { Banner, Text } from '../ui';
 
-import { FORM_AT_TERMINAL, sessionAskKind } from './inbox-view';
+import { sessionAskKind } from './inbox-view';
 import { FactoryButton } from './phone-ui';
-import { DECLINED_ON_PHONE, PermissionBody, QuestionBody } from './session-ask-sheet';
+import { DECLINED_ON_PHONE, FormBody, PermissionBody, QuestionBody } from './session-ask-sheet';
 import { ago } from './waiting-view';
 
 // A request the session waits on, at the end of its transcript (board S2's "Needs your approval"
 // card): a permission with Deny and Approve and their reason, a question with its choices, or a form
-// to decline. The same bodies as the Inbox's sheet; here the card stays, and the transcript and the
+// to fill in and send (or, with a field the phone can't fill in, to fill in at the terminal), each one
+// declinable. The same bodies as the Inbox's sheet; here the card stays, and the transcript and the
 // waiting list are read again after the answer, which takes the card away.
 
 export const NEEDS_APPROVAL = 'Needs your approval';
@@ -91,11 +92,12 @@ export function SessionAskPanel({
                     answer={(answers) => void decide('allow', ANSWERED_ON_PHONE, answers)}
                 />
             ) : null}
-            {kind === 'form' ? (
-                <>
-                    {item.form?.message ? <Text weight="semibold">{item.form.message}</Text> : null}
-                    <Text tone="muted">{FORM_AT_TERMINAL}</Text>
-                </>
+            {kind === 'form' && item.form !== null ? (
+                <FormBody
+                    form={item.form}
+                    busy={off}
+                    send={(content) => void decide('allow', ANSWERED_ON_PHONE, content)}
+                />
             ) : null}
             {problem === null ? null : <Banner tone="error">{problem}</Banner>}
             {sent ? <Text tone="muted">{ASK_SENT}</Text> : null}
