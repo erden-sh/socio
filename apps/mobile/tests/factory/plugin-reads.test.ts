@@ -206,6 +206,8 @@ interface FakeOptions {
     after: Record<string, Promise<void>>;
     /** Held until it settles: every call to a machine for one op (`session`, `approval`). */
     holdOps: Record<string, Promise<void>>;
+    /** Per view: answered with a refusal (`status`) or a body that isn't JSON (`json`). */
+    brokenViews: Record<string, 'status' | 'json'>;
 }
 
 /** A workspace and its Factory plugin: the launch, the handoff, the views and the calls, every request kept. */
@@ -237,6 +239,7 @@ function fakePlugin(
         before: {},
         after: {},
         holdOps: {},
+        brokenViews: {},
         machines: start,
     };
     const request: AuthedFetch = async (path, init) => {
@@ -271,6 +274,12 @@ function fakePlugin(
         const view = at.pathname.slice('/api/app/'.length);
         if ((VIEWS as readonly string[]).includes(view)) {
             await state.before[view];
+            if (state.brokenViews[view] === 'status') {
+                return json({ error: 'down' }, 503);
+            }
+            if (state.brokenViews[view] === 'json') {
+                return new Response('{"tasks": [', { status: 200, headers: { 'content-type': 'application/json' } });
+            }
             const body = joined(view as (typeof VIEWS)[number], state.machines, state.rev, state.epoch);
             await state.holdViews;
             await state.after[view];
@@ -361,14 +370,23 @@ function fakePlugin(
         signal: scope.signal,
         ...(timeoutMs === undefined ? {} : { timeoutMs }),
     });
+    // What the transport asks of the session, with the machines it held as it asked.
+    const sent: { path: string; machines: readonly string[] | null }[] = [];
     const connection = createPluginConnection({
-        session: plugin,
+        session: {
+            origin: () => plugin.origin(),
+            forget: () => plugin.forget(),
+            fetch: (path, init) => {
+                sent.push({ path, machines: connection.machines()?.map((each) => each.machine) ?? null });
+                return plugin.fetch(path, init);
+            },
+        },
         signal: scope.signal,
         sleep: () => new Promise((resolve) => setTimeout(resolve, 1)),
         ...(detailWaitMs === undefined ? {} : { detailWaitMs }),
     });
     const calls = (op: string) => requests.filter((r) => r.url.pathname === `/api/app/${op}`).map((r) => r.url);
-    return { plugin, requests, state, live, scope, connection, calls, posts };
+    return { plugin, requests, state, live, scope, connection, calls, posts, sent };
 }
 
 describe('every view through the plugin, as the broker’s', () => {
@@ -1046,6 +1064,24 @@ describe('actions, through the plugin to the machine that holds what they act on
         expect(posts).toHaveLength(2);
     });
 
+    it('stops a task only on a machine the run in force lists, and says why when the list can’t be read', async () => {
+        const { connection, state, posts } = fakePlugin({ beastie: machine(), rog: machine() });
+        const task = (await loadWork(connection)).tasks.find((each) => each.id === 't-ada-1@rog')!;
+        // The plugin restarted without rog: a Stop still on screen for rog's task goes nowhere.
+        state.epoch = 'e-2';
+        state.machines = { beastie: machine() };
+        const stop = connection.changes!(() => {});
+        await vi.waitFor(() => expect(connection.machines()).toBeNull());
+        stop();
+        await expect(cancelTask(connection, task)).rejects.toMatchObject({ status: 404 });
+        expect(posts).toEqual([]);
+        // With no list, a refused read of it is the answer, and nothing is sent.
+        const fresh = fakePlugin({ beastie: machine(), rog: machine() });
+        fresh.state.brokenViews.work = 'status';
+        await expect(cancelTask(fresh.connection, task)).rejects.toMatchObject({ status: 503 });
+        expect(fresh.posts).toEqual([]);
+    });
+
     it('decides an approval on its own machine by its broker’s id, two machines’ same ids apart', async () => {
         const { connection, posts } = fakePlugin({ beastie: machine(), rog: machine() });
         const list = await loadWaiting(connection);
@@ -1234,6 +1270,51 @@ describe('task ids, each with its machine', () => {
         expect(calls('chat')).toHaveLength(1);
         await loadChat(connection, 't-ada-1@beastie');
         expect(calls('chat').map((url) => url.searchParams.get('machine'))).toEqual(['rog', 'beastie']);
+    });
+
+    it('says why the machines couldn’t be read, rather than that a task is on none of them', async () => {
+        for (const [broken, status] of [
+            ['status', 503],
+            ['json', 502],
+        ] as const) {
+            const { connection, state, calls } = fakePlugin({ beastie: machine(), rog: machine() });
+            state.brokenViews.work = broken;
+            await expect(loadChat(connection, 't-ada-1@rog')).rejects.toMatchObject({ status });
+            expect(calls('chat')).toEqual([]);
+        }
+    });
+
+    it('sends a task’s read only to a machine the run in force lists, a restart heard at any moment', async () => {
+        for (let ticks = 0; ticks < 60; ticks++) {
+            const { connection, state, sent, calls } = fakePlugin({ beastie: machine(), rog: machine() });
+            // The first read of the machines is held while the plugin restarts without rog, its poll held too.
+            const view = barrier();
+            state.after.work = view.wait;
+            const chat = loadChat(connection, 't-ada-1@rog').then(
+                () => 'read',
+                (error: unknown) => (error as { status?: number }).status,
+            );
+            await vi.waitFor(() => expect(calls('work')).toHaveLength(1));
+            state.epoch = 'e-2';
+            state.machines = { beastie: machine() };
+            const poll = barrier();
+            state.holdChange = poll.wait;
+            const stop = connection.changes!(() => {});
+            await vi.waitFor(() => expect(calls('changes')).toHaveLength(1));
+            // The poll's answer `ticks` microtasks after the view's.
+            view.open();
+            for (let tick = 0; tick < ticks; tick++) {
+                await Promise.resolve();
+            }
+            poll.open();
+            const outcome = await chat;
+            stop();
+            // Whenever the restart was heard, a read that went out went with a list that named its machine.
+            for (const each of sent.filter((one) => one.path.startsWith('/api/app/chat'))) {
+                expect(each.machines ?? []).toContain(new URLSearchParams(each.path.split('?')[1]).get('machine'));
+            }
+            expect(['read', 404]).toContain(outcome);
+        }
     });
 
     it('keeps a task id whole through navigation params and links', async () => {

@@ -339,23 +339,37 @@ export function createPluginConnection({
     };
 
     /**
-     * The machine a task's id names, if the current run's views list it, or why there is none to ask. With no list
-     * yet (none read, or a new plugin run cleared it), a view is read first: an id kept from before is never sent on
-     * the strength of a list that is gone.
+     * `send` to the machine a task's id names, if the current run's views list it; else why there is none to ask.
+     * With no list yet (none read, or a new plugin run cleared it), a view is read first, and a read that fails is
+     * the answer: an id kept from before is never sent on the strength of a list that is gone. The list is checked
+     * and `send` called with nothing asynchronous between, so a restart heard meanwhile can't slip in.
      */
-    const taskMachineOf = async (id: string, signal?: AbortSignal): Promise<string | Response> => {
+    const onTaskMachine = async (
+        id: string,
+        signal: AbortSignal | undefined,
+        send: (machine: string) => Promise<Response>,
+    ): Promise<Response> => {
         const machine = taskMachine(id);
         if (machine === null) {
             return json(404, { error: NOT_PLACED });
         }
-        if (machines === null) {
-            const answer = await readView('work', signal);
-            await answer.body?.cancel();
+        // A list cleared again while the first read was out (another restart) is read once more.
+        for (let tries = 0; tries < 2; tries++) {
+            if (machines === null) {
+                const answer = await readView('work', signal);
+                if (!answer.ok) {
+                    return answer;
+                }
+                await answer.body?.cancel();
+            }
+            const listed = machines as PluginMachine[] | null;
+            if (listed !== null) {
+                return listed.some((each) => each.machine === machine)
+                    ? send(machine)
+                    : json(404, { error: NOT_PLACED });
+            }
         }
-        const listed = machines as PluginMachine[] | null;
-        return listed !== null && listed.some((each) => each.machine === machine)
-            ? machine
-            : json(404, { error: NOT_PLACED });
+        return json(503, { error: 'Factory restarted. Pull to refresh.' });
     };
 
     /** The machine that holds a session or a profile's folder, or why there is none to ask: the owner map's. */
@@ -668,14 +682,17 @@ export function createPluginConnection({
     /** One item's read on its machine: a task's by its id's, with the broker's own id; a chat as the screens hold it. */
     const readItem = async (op: string, query: URLSearchParams, key: 'task' | 'id', signal?: AbortSignal) => {
         const named = query.get(key) ?? '';
-        const machine = key === 'task' ? await taskMachineOf(named, signal) : machineOf(named);
-        if (machine instanceof Response) {
-            return machine;
-        }
-        const ask = new URLSearchParams(query);
         if (key === 'task') {
+            const ask = new URLSearchParams(query);
             ask.set('task', brokerTaskId(named));
+            return onTaskMachine(named, signal, (machine) => readOn(machine, op, ask, signal));
         }
+        const machine = machineOf(named);
+        return machine instanceof Response ? machine : readOn(machine, op, query, signal);
+    };
+
+    /** One item's read on `machine`, asked at once; a chat as the screens hold it. */
+    const readOn = async (machine: string, op: string, ask: URLSearchParams, signal?: AbortSignal) => {
         const answer = await callOn(machine, op, ask, signal);
         if (op !== 'chat') {
             return answer;
@@ -707,36 +724,33 @@ export function createPluginConnection({
         if (action === undefined || !isRecord(body)) {
             return json(404, { error: 'not found' });
         }
-        let machine: string | Response;
-        if (action.by === 'id') {
-            const held = approvalOf.get(Number(body.id));
-            if (held === undefined) {
-                return json(404, { error: NOT_PLACED });
+        /** The action sent once to `machine`; a started task's id answered as the screens hold it. */
+        const send = async (machine: string, payload: Json) => {
+            const answer = await callOn(machine, action.op, new URLSearchParams(), signal, payload);
+            if (action.op === 'start' && answer.ok) {
+                // The new task's id with its machine, so its chat opens there before Work is read.
+                const started = await objectOf(answer.clone(), signal);
+                if (started !== null) {
+                    return json(answer.status, withTaskId(machine, started));
+                }
             }
-            machine = held.machine;
-            body = { ...body, id: held.id };
-        } else if (action.by === 'profile') {
-            machine = machineOf(profileKey(String(body.profile), body.cwd), true);
-        } else if (action.by === 'task' || action.by === 'to') {
+            return answer;
+        };
+        if (action.by === 'task' || action.by === 'to') {
             // A task's machine is its id's; the machine is told its broker's own id.
             const id = String(body[action.by] ?? '');
-            machine = await taskMachineOf(id, signal);
-            body = { ...body, [action.by]: brokerTaskId(id) };
-        } else {
-            machine = machineOf(String(body[action.by] ?? ''), true);
+            const payload = { ...body, [action.by]: brokerTaskId(id) };
+            return onTaskMachine(id, signal, (machine) => send(machine, payload));
         }
-        if (machine instanceof Response) {
-            return machine;
+        if (action.by === 'id') {
+            const held = approvalOf.get(Number(body.id));
+            return held === undefined ? json(404, { error: NOT_PLACED }) : send(held.machine, { ...body, id: held.id });
         }
-        const answer = await callOn(machine, action.op, new URLSearchParams(), signal, body as Json);
-        if (action.op === 'start' && answer.ok) {
-            // The new task's id as the screens hold it, so its chat opens on that machine before Work is read.
-            const started = await objectOf(answer.clone(), signal);
-            if (started !== null) {
-                return json(answer.status, withTaskId(machine, started));
-            }
-        }
-        return answer;
+        const machine =
+            action.by === 'profile'
+                ? machineOf(profileKey(String(body.profile), body.cwd), true)
+                : machineOf(String(body[action.by] ?? ''), true);
+        return machine instanceof Response ? machine : send(machine, body);
     };
 
     const route = async (url: string, init: { method?: string; body?: unknown; signal?: AbortSignal | null }) => {
