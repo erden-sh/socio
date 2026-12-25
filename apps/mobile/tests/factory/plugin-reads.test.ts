@@ -1,32 +1,37 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { fixtureAnswers, fixtureRead } from '../../src/factory/dev/fixture-broker';
+import { fixtureAnswers, fixtureRead, fixtureWrite } from '../../src/factory/dev/fixture-broker';
 import type { AuthedFetch } from '../../src/net/authed-fetch';
 import { AbortedError } from '../../src/net/errors';
 import { loadAccounts } from '../../src/net/factory/accounts';
-import { loadChat } from '../../src/net/factory/chat';
+import { loadChat, sendMessage } from '../../src/net/factory/chat';
 import { clip } from '../../src/net/factory/plugin-details';
 import { createPluginSession } from '../../src/net/factory/plugin-session';
 import { createPluginConnection, flatten, PLUGIN_ROUTE_ORIGIN } from '../../src/net/factory/plugin-transport';
 import { loadProjects } from '../../src/net/factory/projects';
-import { loadSessions, loadSessionText } from '../../src/net/factory/sessions';
+import { loadSessions, loadSessionText, replyToSession } from '../../src/net/factory/sessions';
 import { brokerTaskId, qualifiedTaskId } from '../../src/net/factory/task-ids';
 import { loadTranscriptImage, loadTranscriptPage } from '../../src/net/factory/transcript';
 import {
+    acknowledgeResult,
+    acknowledgeSession,
+    answerQuestion,
     BrokerError,
     BrokerUnreachableError,
+    decideApproval,
     loadApprovalDetail,
     loadWaiting,
     readWaiting,
 } from '../../src/net/factory/waiting';
-import { loadWork } from '../../src/net/factory/work';
+import { cancelTask, loadWork, startTask } from '../../src/net/factory/work';
 import type { FetchFunction } from '../../src/net/fetch-function';
 
 // The Factory app's reads through the Factory plugin on the workspace (socio-78 PRs 6a-2 and 6a-3), over the plugin
 // session (plugin-session.test.ts): every view and one item's reads, routed by the owner map, what the push leaves
-// out read back, and the change poll, answered by a fake plugin. Each machine is a fixture broker whose views go
-// through the broker's push cut (link-app.ts `phoneViews`) and the plugin's join (phone.ts `view`); one item's reads
-// are relayed to the machine named (app-call.ts), with its pending answers and the calls it lets go.
+// out read back, the change poll, and the actions (6b-1), answered by a fake plugin. Each machine is a fixture broker
+// whose views go through the broker's push cut (link-app.ts `phoneViews`) and the plugin's join (phone.ts `view`);
+// one item's reads and actions are relayed to the machine named (app-call.ts), with its pending answers and the
+// calls it lets go.
 
 const NOW = Date.UTC(2026, 11, 11, 9, 41);
 const WORKSPACE = 'https://acme.example.test';
@@ -72,9 +77,25 @@ function machine(): Answers {
     return answers;
 }
 
+/** The fields each action's body must carry, as the broker's phone API checks them. */
+const ACTION_FIELDS: Readonly<Record<string, readonly string[]>> = {
+    answer: ['task', 'question', 'text'],
+    approve: ['id', 'decision', 'reason'],
+    send: ['to', 'text'],
+    ack: ['task', 'rev'],
+    start: ['profile', 'cwd', 'goal'],
+    cancel: ['task'],
+    'session-send': ['session', 'text'],
+    'session-ack': ['session', 'rev'],
+};
+
 /** A machine with only some of its lists: no sessions listed, or nothing waiting. */
-function without(...lists: ('sessions' | 'waiting')[]): Answers {
+function without(...lists: ('sessions' | 'waiting' | 'work')[]): Answers {
     const answers = machine();
+    if (lists.includes('work')) {
+        (answers.work as Obj).tasks = [];
+        (answers.work as Obj).profiles = [];
+    }
     if (lists.includes('sessions')) {
         (answers.sessions as Obj).sessions = [];
     }
@@ -176,6 +197,8 @@ interface FakeOptions {
     holdViews: Promise<void> | null;
     /** The next answer to which run is current is made as asked, then held until this settles. */
     holdChange: Promise<void> | null;
+    /** A write's answer is lost on the way back: its post's, or its result's when asked for. */
+    loseAnswer: 'post' | 'poll' | null;
     /** Which run is current can't be told: no answer, or a refusal. */
     changeFails: 'network' | 'status' | null;
     /** Per view: held before its answer is made (`before`), or after (`after`). */
@@ -198,6 +221,7 @@ function fakePlugin(
     let session = 0;
     const live = new Set<string>();
     const pending = new Map<string, Response>();
+    const posts: { host: string; op: string; body: Obj }[] = [];
     const state: FakeOptions & { launches: number; machines: Readonly<Record<string, Answers>> } = {
         launches: 0,
         slowCalls: 0,
@@ -211,6 +235,7 @@ function fakePlugin(
         holdViews: null,
         holdChange: null,
         changeFails: null,
+        loseAnswer: null,
         before: {},
         after: {},
         holdOps: {},
@@ -278,6 +303,10 @@ function fakePlugin(
             await hold;
             return json(answer);
         }
+        if (at.pathname === '/api/app/call' && state.loseAnswer === 'poll') {
+            state.loseAnswer = null;
+            throw new TypeError('Network request failed');
+        }
         if (at.pathname === '/api/app/call') {
             const id = at.searchParams.get('id') ?? '';
             const answer = pending.get(id);
@@ -296,6 +325,28 @@ function fakePlugin(
             return json({ error: 'unknown_machine' }, 404);
         }
         await state.holdOps[view];
+        if (init.method === 'POST') {
+            // An action, run once by that machine's broker: kept, and answered as the fixture broker answers.
+            const body = JSON.parse(String(init.body)) as Obj;
+            posts.push({ host, op: view, body });
+            // The broker's own checks: each action's fields, as its phone API refuses a body without them.
+            const missing = (ACTION_FIELDS[view] ?? []).filter((field) => body[field] === undefined);
+            if (missing.length > 0) {
+                return json({ error: `missing ${missing.join(', ')}` }, 400);
+            }
+            if (state.loseAnswer === 'post') {
+                state.loseAnswer = null;
+                throw new TypeError('Network request failed');
+            }
+            const done = fixtureWrite(new URL(`https://broker.invalid/api/${view}`));
+            if (state.slowCalls > 0) {
+                state.slowCalls -= 1;
+                const id = `call-${pending.size + 1}`;
+                pending.set(id, done);
+                return json({ pending: id }, 202);
+            }
+            return done;
+        }
         if (view === 'approval' && state.failingDetails.has(host)) {
             return json({ error: 'The broker answered 500.' }, 502);
         }
@@ -335,7 +386,7 @@ function fakePlugin(
         ...(detailWaitMs === undefined ? {} : { detailWaitMs }),
     });
     const calls = (op: string) => requests.filter((r) => r.url.pathname === `/api/app/${op}`).map((r) => r.url);
-    return { plugin, requests, state, live, scope, connection, calls, sent };
+    return { plugin, requests, state, live, scope, connection, calls, posts, sent };
 }
 
 describe('every view through the plugin, as the broker’s', () => {
@@ -951,12 +1002,193 @@ describe('one item’s reads, from the machine that holds it', () => {
         expect(await owner(true)).toBe('b');
         expect(await owner(false)).toBe('b');
     });
+});
 
-    it('refuses actions before anything is sent, until they come through the plugin', async () => {
-        const { connection, requests } = fakePlugin();
-        const answer = await connection.fetch(`${PLUGIN_ROUTE_ORIGIN}/api/answer`, { method: 'POST', body: '{}' });
+describe('actions, through the plugin to the machine that holds what they act on', () => {
+    /** Two machines, everything of the fixture's on a alone, its views read. */
+    const twoMachines = async () => {
+        const fake = fakePlugin({ a: machine(), b: without('sessions', 'waiting', 'work') });
+        const [work, waiting] = [await loadWork(fake.connection), await loadWaiting(fake.connection)];
+        await loadSessions(fake.connection);
+        return { ...fake, work, waiting };
+    };
+
+    it('sends each action once, with the broker’s own body, to the machine its task or session is on', async () => {
+        const { connection, posts, work, waiting } = await twoMachines();
+        const question = waiting.items.find((item) => item.type === 'question')!;
+        await answerQuestion(connection, question as { task: string; question: string }, 'Wait for main');
+        const result = waiting.items.find((item) => item.type === 'result')!;
+        await acknowledgeResult(connection, result as Parameters<typeof acknowledgeResult>[1]);
+        await sendMessage(connection, work.tasks[0]!.id, 'Go on');
+        await cancelTask(connection, work.tasks[0]!);
+        await replyToSession(connection, { id: 's-3' }, 'Yes');
+        const session = waiting.sessions[0]!;
+        await acknowledgeSession(connection, session);
+        expect(posts.map(({ host, op }) => `${host}:${op}`)).toEqual([
+            'a:answer',
+            'a:ack',
+            'a:send',
+            'a:cancel',
+            'a:session-send',
+            'a:session-ack',
+        ]);
+        // A task's id goes back as its broker's own.
+        expect([question.task, result.task, work.tasks[0]!.id].every((id) => id?.endsWith('@a'))).toBe(true);
+        expect(posts.map((each) => each.body)).toEqual([
+            {
+                task: brokerTaskId(question.task!),
+                question: (question as { question: string }).question,
+                text: 'Wait for main',
+            },
+            { task: brokerTaskId(result.task!), rev: (result as { rev: number }).rev },
+            { to: brokerTaskId(work.tasks[0]!.id), text: 'Go on' },
+            { task: brokerTaskId(work.tasks[0]!.id) },
+            { session: 's-3', text: 'Yes' },
+            { session: session.session, rev: session.rev },
+        ]);
+    });
+
+    it('stops each machine’s own task when two of them list the same broker id', async () => {
+        const { connection, posts } = fakePlugin({ beastie: machine(), rog: machine() });
+        const tasks = (await loadWork(connection)).tasks.filter((task) => brokerTaskId(task.id) === 't-ada-1');
+        expect(tasks.map((task) => task.id).sort()).toEqual(['t-ada-1@beastie', 't-ada-1@rog']);
+        for (const task of tasks) {
+            await cancelTask(connection, task);
+        }
+        expect(posts.map(({ host, op, body }) => [host, op, body]).sort()).toEqual([
+            ['beastie', 'cancel', { task: 't-ada-1' }],
+            ['rog', 'cancel', { task: 't-ada-1' }],
+        ]);
+        // A task id that names no machine is sent nowhere.
+        await expect(cancelTask(connection, { ...tasks[0]!, id: 't-ada-1' })).rejects.toMatchObject({ status: 404 });
+        expect(posts).toHaveLength(2);
+    });
+
+    it('stops a task only on a machine the run in force lists, and says why when the list can’t be read', async () => {
+        const { connection, state, posts } = fakePlugin({ beastie: machine(), rog: machine() });
+        const task = (await loadWork(connection)).tasks.find((each) => each.id === 't-ada-1@rog')!;
+        // The plugin restarted without rog: a Stop still on screen for rog's task goes nowhere.
+        state.epoch = 'e-2';
+        state.machines = { beastie: machine() };
+        const stop = connection.changes!(() => {});
+        await vi.waitFor(() => expect(connection.machines()).toBeNull());
+        stop();
+        await expect(cancelTask(connection, task)).rejects.toMatchObject({ status: 404 });
+        expect(posts).toEqual([]);
+        // With no list, a refused read of it is the answer, and nothing is sent.
+        const fresh = fakePlugin({ beastie: machine(), rog: machine() });
+        fresh.state.brokenViews.work = 'status';
+        await expect(cancelTask(fresh.connection, task)).rejects.toMatchObject({ status: 503 });
+        expect(fresh.posts).toEqual([]);
+    });
+
+    it('decides an approval on its own machine by its broker’s id, two machines’ same ids apart', async () => {
+        const { connection, posts } = fakePlugin({ beastie: machine(), rog: machine() });
+        const list = await loadWaiting(connection);
+        for (const item of list.sessionApprovals) {
+            await decideApproval(connection, item, 'allow', 'Checked the diff');
+        }
+        expect(posts.map(({ host, body }) => `${host}:${String(body.id)}`).sort()).toEqual([
+            'beastie:42',
+            'beastie:43',
+            'beastie:44',
+            'rog:42',
+            'rog:43',
+            'rog:44',
+        ]);
+        const asked = list.sessionApprovals.find((item) => item.questions !== null)!;
+        await decideApproval(connection, asked, 'allow', 'Answered', {
+            [asked.questions![0]!.question]: 'Delete them',
+        });
+        expect(posts.at(-1)!.body).toEqual({
+            id: 43,
+            decision: 'allow',
+            reason: 'Answered',
+            answers: { [asked.questions![0]!.question]: 'Delete them' },
+        });
+        expect(posts[0]!.body).toMatchObject({ decision: 'allow', reason: 'Checked the diff' });
+    });
+
+    it('starts a task on the machine whose work view lists its profile and folder, and opens its chat there', async () => {
+        const { connection, posts, calls } = await twoMachines();
+        const task = await startTask(connection, { profile: 'Ada', cwd: '/home/ada/code/web', goal: 'Fix the gate' });
+        // The new task's id comes back with its machine.
+        expect(task).toBe('t-new-1@a');
+        expect(posts.at(-1)).toEqual({
+            host: 'a',
+            op: 'start',
+            body: { profile: 'Ada', cwd: '/home/ada/code/web', goal: 'Fix the gate' },
+        });
+        await startTask(connection, { profile: 'Ada', cwd: '/home/ada/code/gates', goal: 'Gate', kind: 'review' });
+        expect(posts.at(-1)!.body).toEqual({
+            profile: 'Ada',
+            cwd: '/home/ada/code/gates',
+            goal: 'Gate',
+            kind: 'review',
+        });
+        await loadChat(connection, task).catch(() => {});
+        const asked = calls('chat').at(-1)!.searchParams;
+        expect([asked.get('machine'), asked.get('task')]).toEqual(['a', 't-new-1']);
+        // A folder no machine lists for that profile goes nowhere.
+        await expect(
+            startTask(connection, { profile: 'Ada', cwd: '/home/ada/elsewhere', goal: 'Nope' }),
+        ).rejects.toMatchObject({ status: 404 });
+        expect(posts).toHaveLength(2);
+    });
+
+    it('sends a write once, and says to look before trying again when its machine didn’t answer in time', async () => {
+        const { connection, state, posts, work } = await twoMachines();
+        state.slowCalls = 1;
+        state.letGo = true;
+        await expect(sendMessage(connection, work.tasks[0]!.id, 'Go on')).rejects.toMatchObject({
+            status: 504,
+            message: 'a didn’t answer in time. Pull to refresh to see whether it went through.',
+        });
+        expect(posts).toHaveLength(1);
+    });
+
+    it('says to look, never to retry, when a write’s answer is lost at its post or its result', async () => {
+        for (const lost of ['post', 'poll'] as const) {
+            const { connection, state, posts, work } = await twoMachines();
+            if (lost === 'poll') {
+                state.slowCalls = 1;
+            }
+            state.loseAnswer = lost;
+            await expect(sendMessage(connection, work.tasks[0]!.id, 'Go on')).rejects.toMatchObject({
+                status: 504,
+                message: 'a’s answer didn’t arrive. Pull to refresh to see whether it went through.',
+            });
+            expect(posts).toHaveLength(1);
+        }
+    });
+
+    it('sends a write only where a view placed what it acts on, even with one machine', async () => {
+        const { connection, state, posts } = fakePlugin({ a: machine() });
+        await loadWork(connection);
+        await expect(sendMessage(connection, 'no-such-task', 'Hi')).rejects.toMatchObject({ status: 404 });
+        await expect(
+            startTask(connection, { profile: 'Ada', cwd: '/home/ada/elsewhere', goal: 'Nope' }),
+        ).rejects.toMatchObject({ status: 404 });
+        // The machine that held the task is gone: the one left isn't sent its write.
+        state.rev = 13;
+        state.machines = { b: without('sessions', 'waiting', 'work') };
+        await loadWork(connection);
+        await expect(sendMessage(connection, 't-ada-1', 'Hi')).rejects.toMatchObject({ status: 404 });
+        expect(posts).toEqual([]);
+    });
+
+    it('sends nothing it can’t place, and no Claude sign-in code until the plugin relays one', async () => {
+        const { connection, posts, requests } = await twoMachines();
+        await expect(sendMessage(connection, 'no-such-task', 'Hi')).rejects.toMatchObject({ status: 404 });
+        await expect(decideApproval(connection, { id: 999 }, 'deny', 'No')).rejects.toMatchObject({ status: 404 });
+        const asked = requests.length;
+        const answer = await connection.fetch(`${PLUGIN_ROUTE_ORIGIN}/api/signin-code`, {
+            method: 'POST',
+            body: JSON.stringify({ account: 'Claude main', code: 'abc' }),
+        });
         expect(answer.status).toBe(501);
-        expect(requests).toEqual([]);
+        expect(requests).toHaveLength(asked);
+        expect(posts).toEqual([]);
     });
 });
 

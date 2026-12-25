@@ -34,7 +34,12 @@ import type { BrokerConnection } from './waiting';
 //   go (404 `no_call`) is a timeout.
 // - **Changes** are the plugin's held poll, `GET /api/app/changes?since=&epoch=&wait=`: an answer newer than the
 //   views read, or of a new epoch (the plugin restarted), is heard as `reconnected`, which reads every view.
-// - **Actions** come in the next change (6b): until then a write is refused here, before anything is sent.
+// - **Actions** (socio-78 6b-1: answer, approve, send, ack, start, cancel, session-send, session-ack) go the same way,
+//   `POST /api/app/<op>?machine=<m>` with the broker's own body: about a task to the machine its id names, with the
+//   broker's own id; about a session to the machine the owner map names; an approval by this connection's id to its
+//   machine with its broker's id; a new task to the machine whose work view lists its profile and folder, its id
+//   answered with that machine. A write is sent once: one the plugin let go, or still
+//   pending, says so rather than "try again". A Claude sign-in code isn't relayed by the plugin yet: refused, unsent.
 //
 // Everything stops with the workspace scope's signal. Node-only, like the rest of src/net.
 
@@ -54,6 +59,21 @@ const ITEM_READS: Readonly<Record<string, { op: string; key: 'task' | 'id' }>> =
     '/api/session': { op: 'session', key: 'id' },
     '/api/session/transcript': { op: 'session/transcript', key: 'id' },
     '/api/session/image': { op: 'session/image', key: 'id' },
+};
+
+/**
+ * The broker's actions, by the path the clients post to: the op, and the body field naming what it acts on: a task
+ * (its id names the machine), a session (the owner map's), an approval (this connection's id), or a profile and folder.
+ */
+const ACTIONS: Readonly<Record<string, { op: string; by: 'task' | 'to' | 'session' | 'id' | 'profile' }>> = {
+    '/api/answer': { op: 'answer', by: 'task' },
+    '/api/approve': { op: 'approve', by: 'id' },
+    '/api/send': { op: 'send', by: 'to' },
+    '/api/ack': { op: 'ack', by: 'task' },
+    '/api/start': { op: 'start', by: 'profile' },
+    '/api/cancel': { op: 'cancel', by: 'task' },
+    '/api/session-send': { op: 'session-send', by: 'session' },
+    '/api/session-ack': { op: 'session-ack', by: 'session' },
 };
 
 /** Where the clients' requests are addressed: a name for the route, never a host the app reaches. */
@@ -294,7 +314,14 @@ export function createPluginConnection({
                 }
                 // A session list's items name themselves by `id`; an approval's `id` is its broker's. A task's machine
                 // is its id's, so tasks aren't placed here.
-                const named = [item.session, ...(view === 'sessions' ? [item.id] : [])];
+                const named = [
+                    item.session,
+                    ...(view === 'sessions' ? [item.id] : []),
+                    // A work view's profile, by each folder it starts tasks in: where a new task goes.
+                    ...(view === 'work' && typeof item.label === 'string' && Array.isArray(item.cwds)
+                        ? item.cwds.map((cwd: unknown) => profileKey(item.label as string, cwd))
+                        : []),
+                ];
                 for (const name of named) {
                     if (typeof name === 'string') {
                         const set = listed.get(name) ?? new Set<string>();
@@ -345,8 +372,8 @@ export function createPluginConnection({
         return json(503, { error: 'Factory restarted. Pull to refresh.' });
     };
 
-    /** The machine that holds a session, or why there is none to ask: one lookup in the owner map. */
-    const machineOf = (item: string): string | Response => {
+    /** The machine that holds a session or a profile's folder, or why there is none to ask: the owner map's. */
+    const machineOf = (item: string, write = false): string | Response => {
         const kept = new Set((machines ?? []).map((each) => each.machine));
         const found = [...(owners.get(item)?.machines ?? [])].filter(
             (machine) => machines === null || kept.has(machine),
@@ -354,7 +381,8 @@ export function createPluginConnection({
         if (found.length === 1) {
             return found[0]!;
         }
-        if (found.length === 0 && machines?.length === 1) {
+        // A read may go to the only machine there is; a write goes only where a view placed what it acts on.
+        if (found.length === 0 && !write && machines?.length === 1) {
             return machines[0]!.machine;
         }
         return json(404, {
@@ -362,14 +390,50 @@ export function createPluginConnection({
         });
     };
 
-    /** One call to a machine, its pending answer followed. */
-    const callOn = async (machine: string, op: string, query: URLSearchParams, signal?: AbortSignal) => {
+    /**
+     * One call to a machine, its pending answer followed. A write that gets no answer, at its post or while its result
+     * is asked for, may still have been done: it says to look, never to try again blindly.
+     */
+    const callOn = async (machine: string, op: string, query: URLSearchParams, signal?: AbortSignal, body?: Json) => {
+        if (body === undefined) {
+            return exchangeCall(machine, op, query, signal);
+        }
+        try {
+            return await exchangeCall(machine, op, query, signal, body);
+        } catch (error) {
+            if (error instanceof NetworkError) {
+                return json(504, {
+                    error: `${machine}’s answer didn’t arrive. Pull to refresh to see whether it went through.`,
+                });
+            }
+            throw error;
+        }
+    };
+
+    const exchangeCall = async (
+        machine: string,
+        op: string,
+        query: URLSearchParams,
+        signal?: AbortSignal,
+        body?: Json,
+    ) => {
         const ask = new URLSearchParams({ machine });
         for (const [name, value] of query) {
             ask.append(name, value);
         }
         const accept = { accept: 'application/json' };
-        let answer = await session.fetch(`/api/app/${op}?${ask}`, { headers: accept, signal });
+        const timedOut = body === undefined ? readTimedOut : writeTimedOut;
+        let answer = await session.fetch(
+            `/api/app/${op}?${ask}`,
+            body === undefined
+                ? { headers: accept, signal }
+                : {
+                      method: 'POST',
+                      headers: { ...accept, 'content-type': 'application/json' },
+                      body: JSON.stringify(body),
+                      signal,
+                  },
+        );
         for (let tries = 0; answer.status === 202 && tries < PENDING_TRIES; tries++) {
             const pending = await readJson(answer, signal).catch(rethrowAbortElse(null));
             const id = isRecord(pending) && typeof pending.pending === 'string' ? pending.pending : null;
@@ -645,11 +709,55 @@ export function createPluginConnection({
         return json(answer.status, { ...withTaskId(machine, body), approvals });
     };
 
-    const route = async (url: string, init: { method?: string; signal?: AbortSignal | null }) => {
+    /** One action on the machine that holds what it acts on, sent once. */
+    const act = async (pathname: string, raw: unknown, signal?: AbortSignal) => {
+        if (pathname === '/api/signin-code') {
+            return json(501, { error: 'Claude sign-ins from the phone come with the next Factory plugin update.' });
+        }
+        const action = ACTIONS[pathname];
+        let body: unknown = null;
+        try {
+            body = typeof raw === 'string' ? JSON.parse(raw) : null;
+        } catch {
+            body = null;
+        }
+        if (action === undefined || !isRecord(body)) {
+            return json(404, { error: 'not found' });
+        }
+        /** The action sent once to `machine`; a started task's id answered as the screens hold it. */
+        const send = async (machine: string, payload: Json) => {
+            const answer = await callOn(machine, action.op, new URLSearchParams(), signal, payload);
+            if (action.op === 'start' && answer.ok) {
+                // The new task's id with its machine, so its chat opens there before Work is read.
+                const started = await objectOf(answer.clone(), signal);
+                if (started !== null) {
+                    return json(answer.status, withTaskId(machine, started));
+                }
+            }
+            return answer;
+        };
+        if (action.by === 'task' || action.by === 'to') {
+            // A task's machine is its id's; the machine is told its broker's own id.
+            const id = String(body[action.by] ?? '');
+            const payload = { ...body, [action.by]: brokerTaskId(id) };
+            return onTaskMachine(id, signal, (machine) => send(machine, payload));
+        }
+        if (action.by === 'id') {
+            const held = approvalOf.get(Number(body.id));
+            return held === undefined ? json(404, { error: NOT_PLACED }) : send(held.machine, { ...body, id: held.id });
+        }
+        const machine =
+            action.by === 'profile'
+                ? machineOf(profileKey(String(body.profile), body.cwd), true)
+                : machineOf(String(body[action.by] ?? ''), true);
+        return machine instanceof Response ? machine : send(machine, body);
+    };
+
+    const route = async (url: string, init: { method?: string; body?: unknown; signal?: AbortSignal | null }) => {
         const signal = init.signal ?? undefined;
         const { pathname, searchParams } = new URL(url);
         if ((init.method ?? 'GET') !== 'GET') {
-            return json(501, { error: 'Factory takes actions from the phone in the next update.' });
+            return act(pathname, init.body, signal);
         }
         const view = pathname.startsWith('/api/') ? pathname.slice('/api/'.length) : '';
         if (Object.hasOwn(PLUGIN_VIEWS, view)) {
@@ -864,7 +972,15 @@ function listedSessions(items: readonly unknown[], field: 'session' | 'id'): Set
     return keys;
 }
 
-const timedOut = (machine: string) => json(504, { error: `${machine} didn’t answer in time. Try again.` });
+const readTimedOut = (machine: string) => json(504, { error: `${machine} didn’t answer in time. Try again.` });
+/** A write the machine didn't answer may still have been done: never "try again" blindly. */
+const writeTimedOut = (machine: string) =>
+    json(504, { error: `${machine} didn’t answer in time. Pull to refresh to see whether it went through.` });
+
+/** The owner map's name for a profile's folder, where a new task of it starts. */
+function profileKey(label: string, cwd: unknown): string {
+    return `profile\n${label}\n${String(cwd)}`;
+}
 
 /** Keeps only the requests of the approvals still waiting. */
 function sweep(
