@@ -1,5 +1,5 @@
 {
-    "release": "v0.77.0",
+    "release": "v0.78.0",
     "checksums": {
         "actors 1": "9fc7cb2d0be2e471",
         "agent-grants 1": "a35fe99c70199332",
@@ -160,6 +160,7 @@
         "notifications 2": "976e60337d15b27e",
         "notifications 3": "60f781c9e159b29c",
         "notifications 4": "3b1f23b2d39e32bc",
+        "notifications 5": "403b18ae34417694",
         "operations 1": "2281df58288bc575",
         "operations 2": "70d5e0ef99273a1a",
         "operations 3": "a629c1f7fcda893d",
