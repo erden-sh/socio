@@ -34,6 +34,7 @@ import {
     UNREADABLE,
     workingLine,
 } from './transcript-view';
+import { UndeliveredReplies } from './undelivered-replies';
 import { useSessions } from './use-sessions';
 import { useWaiting } from './use-waiting';
 
@@ -165,6 +166,16 @@ function ConnectedSession({ connection, id }: { readonly connection: BrokerConne
         listRef.current?.scrollToEnd({ animated: true }).catch(() => {});
     };
     const gone = list !== null && session === null;
+    // Send again on an undelivered reply: its words go back in the box, counted so each tap lands once.
+    const [again, setAgain] = useState<{ readonly id: number; readonly text: string } | null>(null);
+    const undelivered =
+        session === null || list === null ? null : (
+            <UndeliveredReplies
+                session={session}
+                brokerNow={list.now}
+                onSendAgain={(text) => setAgain((last) => ({ id: (last?.id ?? 0) + 1, text }))}
+            />
+        );
     const header = (
         <View className="gap-3 pb-4">
             {/* Board S2's task and goal chips: an interactive session has neither (/api/sessions sends
@@ -219,8 +230,9 @@ function ConnectedSession({ connection, id }: { readonly connection: BrokerConne
                 onScroll={(event) => follow.scroll(isAtEnd(event.nativeEvent))}
                 ListHeaderComponent={header}
                 ListFooterComponent={
-                    asks.length === 0 ? null : (
+                    asks.length === 0 && (session?.undelivered.length ?? 0) === 0 ? null : (
                         <View className="gap-3">
+                            {undelivered}
                             {asks.map((item) => (
                                 <SessionAskPanel
                                     key={item.id}
@@ -262,7 +274,7 @@ function ConnectedSession({ connection, id }: { readonly connection: BrokerConne
                     <View className="gap-3 px-4 pt-2" style={{ paddingBottom: insets.bottom + 8 }}>
                         {working ? <Working since={since} /> : null}
                         {session?.reply === true ? (
-                            <SessionReply connection={connection} session={session} done={replied} />
+                            <SessionReply connection={connection} session={session} done={replied} again={again} />
                         ) : null}
                     </View>
                 ) : (

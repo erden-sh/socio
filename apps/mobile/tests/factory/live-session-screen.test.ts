@@ -1,5 +1,5 @@
 import { createElement as h, type ReactNode } from 'react';
-import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createFixtureBroker, fixtureAnswers } from '../../src/factory/dev/fixture-broker';
@@ -200,6 +200,8 @@ vi.mock('../../src/factory/sheet-parts', () => ({
 }));
 
 const { LiveSessionScreen, freshest } = await import('../../src/factory/live-session-screen');
+const { forgetReplies } = await import('../../src/factory/reply-memory');
+const { NO_PREVIEW } = await import('../../src/factory/undelivered-replies');
 const { ToolDetailsSheet } = await import('../../src/factory/tool-details-sheet');
 const { CHANGE_DELAY_MS } = await import('../../src/net/factory/resource');
 
@@ -569,6 +571,66 @@ describe('what the screen does when the person acts, or the broker signals', () 
                 ],
             ]);
             expect(view.draft).toBe('Merge it.');
+        });
+    });
+
+    describe('a reply the broker later lists as not delivered (socio-plugins#283)', () => {
+        beforeEach(() => forgetReplies());
+
+        const listing = (undelivered: readonly { at: number; state: string }[], now = NOW) => ({
+            kind: 'ready',
+            list: {
+                now,
+                sessions: sessions.sessions.map((entry) => (entry.id === 's-1' ? { ...entry, undelivered } : entry)),
+            },
+        });
+        const texts = (node: ReactTestInstance) =>
+            node.findAll((child) => (child.type as unknown) === 'text').map((child) => child.props.children);
+
+        it('shows its words, when and why, and Send again puts them back in the box without sending', async () => {
+            answer.fn = (url) =>
+                url.pathname === '/api/session-send'
+                    ? { ok: true, via: 'inbox', state: 'queued', receipt: 'unconfirmed' }
+                    : undefined;
+            const screen = () => h(LiveSessionScreen, { route: { params: { id: 's-1' } } } as never);
+            const tree = await render(screen());
+            const composer = () => tree.root.find((node) => (node.type as unknown) === 'composer');
+            act(() => (composer().props.onChangeText as (text: string) => void)('Merge it.'));
+            await act(async () => {
+                (composer().props.onSend as () => void)();
+                await new Promise((resolve) => setTimeout(resolve, 10));
+            });
+            expect(composer().props.value).toBe('');
+            const card = () => tree.root.findAll((node) => node.props.testID === 'live-session-undelivered-0');
+            expect(card()).toEqual([]);
+
+            // The next read lists it as expired, on the broker's clock.
+            sessionState.value = listing([{ at: NOW + 1000, state: 'expired' }], NOW + 60_000);
+            await act(async () => {
+                tree.update(screen());
+                await new Promise((resolve) => setTimeout(resolve, 10));
+            });
+            const [shown] = card();
+            expect(texts(shown!)).toEqual([
+                'Not delivered · just now',
+                'It expired before the session took it.',
+                'Merge it.',
+            ]);
+            const sends = calls.filter((call) => call.url.includes('/api/session-send')).length;
+            const again = shown!.find((node) => node.props.testID === 'live-session-undelivered-0-again');
+            expect(again.props.label).toBe('Send again');
+            act(() => (again.props.onPress as () => void)());
+            expect(composer().props.value).toBe('Merge it.');
+            expect(card()).toEqual([]);
+            expect(calls.filter((call) => call.url.includes('/api/session-send')).length).toBe(sends);
+        });
+
+        it('says when and why with no words or Send again for a reply this phone did not send', async () => {
+            sessionState.value = listing([{ at: NOW - 5 * 60_000, state: 'refused' }]);
+            const tree = await render(h(LiveSessionScreen, { route: { params: { id: 's-1' } } } as never));
+            const shown = tree.root.find((node) => node.props.testID === 'live-session-undelivered-0');
+            expect(texts(shown).slice(1)).toEqual(['The session turned it away.', NO_PREVIEW]);
+            expect(shown.findAll((node) => (node.type as unknown) === 'button')).toEqual([]);
         });
     });
 

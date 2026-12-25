@@ -25,6 +25,29 @@ export interface FactorySession {
     readonly more: boolean;
     /** Whether the phone can reply into it. */
     readonly reply: boolean;
+    /**
+     * The phone's replies of the last hour that ended not delivered (socio-plugins#283): when the broker
+     * took each (its clock) and its state (`expired`, `refused`, `held`, `unconfirmed`, `error`, or a
+     * newer one). Time and state only: the broker keeps no reply's text here.
+     */
+    readonly undelivered: readonly UndeliveredReply[];
+}
+
+export interface UndeliveredReply {
+    readonly at: number;
+    readonly state: string;
+}
+
+/** The broker's undelivered list, leniently: an entry it can't read is skipped, not the whole session. */
+function readUndelivered(raw: unknown): UndeliveredReply[] {
+    if (!Array.isArray(raw)) {
+        return [];
+    }
+    return raw.flatMap((entry: unknown) =>
+        isRecord(entry) && typeof entry.at === 'number' && Number.isFinite(entry.at) && typeof entry.state === 'string'
+            ? [{ at: entry.at, state: entry.state }]
+            : [],
+    );
 }
 
 export interface SessionsList {
@@ -61,6 +84,7 @@ function readSession(raw: unknown): FactorySession {
         text: typeof raw.text === 'string' ? raw.text : '',
         more: raw.more === true,
         reply: raw.reply === true,
+        undelivered: readUndelivered(raw.undelivered),
     };
 }
 

@@ -958,18 +958,49 @@ export function fixtureWrite(
     }
 }
 
+/** The session whose replies with words the fixture broker loses (docs-search, at the Sessions list's end). */
+export const LOSES_REPLIES = 's-4';
+
+function withUndelivered(
+    list: ReturnType<typeof fixtureAnswers>['sessions'],
+    lost: readonly { readonly session: string; readonly at: number }[],
+) {
+    return {
+        ...list,
+        sessions: list.sessions.map((entry) => ({
+            ...entry,
+            undelivered: lost.filter((reply) => reply.session === entry.id).map(({ at }) => ({ at, state: 'expired' })),
+        })),
+    };
+}
+
 /** A connection whose every request answers from the fixtures, the way a broker would. */
 export function createFixtureBroker(clock: () => number = Date.now): BrokerConnection {
     const uploads: FixtureUploads = new Map();
+    // Words sent to LOSES_REPLIES wait unconfirmed and are listed as expired (socio-plugins#283), so the
+    // session page's Not delivered card and its Send again can be seen; the real broker lists one after
+    // its 10 minutes. A reply of pictures only goes through, as everywhere else.
+    const lost: { readonly session: string; readonly at: number }[] = [];
     return {
         origin: 'https://factory.example',
         headers: () => ({}),
         fetch: async (input, init) => {
             const url = new URL(input);
-            const answers = fixtureAnswers(clock());
-            return (init?.method ?? 'GET') === 'POST'
-                ? fixtureWrite(url, bodyOf(init), uploads, (session) => session in answers.sessionTexts)
-                : fixtureRead(answers, url);
+            const now = clock();
+            const answers = fixtureAnswers(now);
+            if ((init?.method ?? 'GET') !== 'POST') {
+                return url.pathname === '/api/sessions'
+                    ? json(withUndelivered(answers.sessions, lost))
+                    : fixtureRead(answers, url);
+            }
+            const body = bodyOf(init);
+            const answer = fixtureWrite(url, body, uploads, (session) => session in answers.sessionTexts);
+            const words = typeof body.text === 'string' ? body.text.trim() : '';
+            if (url.pathname === '/api/session-send' && answer.ok && body.session === LOSES_REPLIES && words !== '') {
+                lost.push({ session: LOSES_REPLIES, at: now });
+                return json({ ok: true, via: 'inbox', state: 'queued', receipt: 'unconfirmed' });
+            }
+            return answer;
         },
         // Nothing changes on its own, so there are no signals to send.
         changes: () => () => {},
