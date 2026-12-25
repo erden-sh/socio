@@ -23,6 +23,7 @@ import {
     loadWaiting,
     readWaiting,
     sendSigninCode,
+    steadyNow,
 } from '../../src/net/factory/waiting';
 import { cancelTask, loadWork, startTask } from '../../src/net/factory/work';
 import type { FetchFunction } from '../../src/net/fetch-function';
@@ -1220,6 +1221,57 @@ describe('actions, through the plugin to the machine that holds what they act on
         // The page is read once while it stays listed.
         await loadWaiting(connection);
         expect(calls('signin')).toHaveLength(1);
+    });
+
+    /** A machine whose open sign-in has a page of its own: a new attempt (opened later), or the same one. */
+    function renewed(attempt: 'new' | 'same' = 'new'): Answers {
+        const answers = machine();
+        const item = (answers.waiting as { items: Obj[] }).items.find((each) => each.type === 'signin')!;
+        if (attempt === 'new') {
+            item.at = Number(item.at) + 60_000;
+        }
+        item.url = 'https://claude.example/oauth/authorize?state=renewed';
+        return answers;
+    }
+
+    it('reads a renewed sign-in’s own page, even when the list never showed it gone', async () => {
+        const { connection, state, calls } = fakePlugin({ beastie: machine() });
+        const first = (await loadWaiting(connection)).signins[0]!;
+        state.machines = { beastie: renewed() };
+        const again = (await loadWaiting(connection)).signins[0]!;
+        expect(again.url).toBe('https://claude.example/oauth/authorize?state=renewed');
+        expect(again.url).not.toBe(first.url);
+        expect(calls('signin')).toHaveLength(2);
+    });
+
+    it('reads a sign-in’s page again after the plugin restarted', async () => {
+        const { connection, state, calls } = fakePlugin({ beastie: machine() });
+        await loadWaiting(connection);
+        state.epoch = 'e-2';
+        // The same attempt by every field the push carries: only the restart says its page may be another.
+        state.machines = { beastie: renewed('same') };
+        const stop = connection.changes!(() => {});
+        await vi.waitFor(() => expect(connection.machines()).toBeNull());
+        stop();
+        const again = (await loadWaiting(connection)).signins[0]!;
+        expect(again.url).toBe('https://claude.example/oauth/authorize?state=renewed');
+        expect(calls('signin')).toHaveLength(2);
+    });
+
+    it('counts a sign-in’s time on the steady clock, whatever the wall clock does', async () => {
+        const { connection } = fakePlugin({ beastie: machine() });
+        const left = (list: Awaited<ReturnType<typeof loadWaiting>>) => list.signins[0]!.expiresAt! - steadyNow();
+        const first = left(await loadWaiting(connection));
+        const wall = vi.spyOn(Date, 'now').mockReturnValue(Date.now() - 60 * 60_000);
+        try {
+            const back = left(await loadWaiting(connection));
+            expect(back).toBeLessThanOrEqual(first + 1000);
+            wall.mockReturnValue(Date.now() + 2 * 60 * 60_000);
+            const ahead = left(await loadWaiting(connection));
+            expect(ahead).toBeGreaterThan(first - 5000);
+        } finally {
+            wall.mockRestore();
+        }
     });
 
     it('shows a sign-in with nothing to open when its page can’t be read, and asks again next time', async () => {

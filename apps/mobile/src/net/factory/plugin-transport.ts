@@ -4,7 +4,7 @@ import { readJson } from '../read-body';
 import { askedForm, askedQuestions, clip, readRequest, requestText } from './plugin-details';
 import { bind, type PluginSession, waitOn } from './plugin-session';
 import { brokerTaskId, qualifiedTaskId, taskMachine } from './task-ids';
-import type { BrokerConnection } from './waiting';
+import { type BrokerConnection, steadyNow } from './waiting';
 
 // The Factory app's reads through the Factory plugin on the workspace (socio-78 PR 6), in place of the broker's own
 // phone API behind Cloudflare Access. Every screen's client (waiting.ts, work.ts, …) still asks for the broker's
@@ -154,8 +154,9 @@ export function createPluginConnection({
     /** What the pushes leave out, as read from the machines: an approval's request while it waits. */
     const requests = new Map<string, Promise<ReturnType<typeof readRequest>>>();
     /**
-     * An open Claude sign-in's page, by its machine and account, read while the waiting list shows it (memory only,
-     * never in a push or a log), with when it runs out on this phone's clock.
+     * An open Claude sign-in's page, by its machine, account and attempt (when it opened, `at`: a renewed sign-in is
+     * a new page), read while the waiting list shows it (memory only, never in a push or a log), for one plugin run,
+     * with when it runs out on this phone's steady clock (`steadyNow`, as the Waiting client counts it).
      */
     const signins = new Map<string, Promise<{ url: string; until: number } | null>>();
     /** A session's last reply, clipped, for the one state it is in, by its machine and id. */
@@ -227,6 +228,7 @@ export function createPluginConnection({
         run = epoch;
         owners.clear();
         placed.clear();
+        signins.clear();
         machinesFrom = null;
         machines = null;
     };
@@ -515,8 +517,8 @@ export function createPluginConnection({
     };
 
     /** An open sign-in's page from its machine, read once while it is listed; null when it can't be read. */
-    const signinOf = (machine: string, account: string, signal?: AbortSignal) => {
-        const key = `${machine}\n${account}`;
+    const signinOf = (machine: string, account: string, at: unknown, signal?: AbortSignal) => {
+        const key = signinAttempt(machine, account, at);
         let read = signins.get(key);
         if (read === undefined) {
             read = limited(async () => {
@@ -525,7 +527,7 @@ export function createPluginConnection({
                     scope,
                 );
                 return typeof body?.url === 'string' && typeof body.expires_in === 'number'
-                    ? { url: body.url, until: Date.now() + Math.max(0, body.expires_in) * 1000 }
+                    ? { url: body.url, until: steadyNow() + Math.max(0, body.expires_in) * 1000 }
                     : null;
             });
             signins.set(key, read);
@@ -639,13 +641,13 @@ export function createPluginConnection({
                     }
                     if (item.type === 'signin' && typeof item.account === 'string') {
                         // The page to open, read from its machine: a push carries only that a sign-in is open.
-                        const page = await inTime(signinOf(item.machine, item.account, signal));
+                        const page = await inTime(signinOf(item.machine, item.account, item.at, signal));
                         return page === null
                             ? item
                             : {
                                   ...item,
                                   url: page.url,
-                                  expires_in: Math.max(0, Math.round((page.until - Date.now()) / 1000)),
+                                  expires_in: Math.max(0, Math.round((page.until - steadyNow()) / 1000)),
                               };
                     }
                     if (item.type === 'session' && typeof item.session === 'string' && item.more === true) {
@@ -662,7 +664,7 @@ export function createPluginConnection({
         const open = new Set(
             items.flatMap((item: unknown) =>
                 isRecord(item) && item.type === 'signin' && typeof item.machine === 'string'
-                    ? [`${item.machine}\n${String(item.account)}`]
+                    ? [signinAttempt(item.machine, String(item.account), item.at)]
                     : [],
             ),
         );
@@ -1039,6 +1041,11 @@ const writeTimedOut = (machine: string) =>
     json(504, { error: `${machine} didn’t answer in time. Pull to refresh to see whether it went through.` });
 
 /** The owner map's name for a profile's folder, where a new task of it starts. */
+/** One sign-in attempt's key in the page cache: its machine, its account and when it opened. */
+function signinAttempt(machine: string, account: string, at: unknown): string {
+    return `${machine}\n${account}\n${String(at)}`;
+}
+
 /** An open sign-in's name in the owner map, by its account's label: where its code goes. */
 function signinKey(account: string): string {
     return `signin\n${account}`;
