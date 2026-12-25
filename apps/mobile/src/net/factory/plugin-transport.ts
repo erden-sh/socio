@@ -3,6 +3,7 @@ import { readJson } from '../read-body';
 
 import { askedForm, askedQuestions, clip, readRequest, requestText } from './plugin-details';
 import { bind, type PluginSession, waitOn } from './plugin-session';
+import { brokerTaskId, qualifiedTaskId, taskMachine } from './task-ids';
 import type { BrokerConnection } from './waiting';
 
 // The Factory app's reads through the Factory plugin on the workspace (socio-78 PR 6), in place of the broker's own
@@ -22,10 +23,13 @@ import type { BrokerConnection } from './waiting';
 //   counts it) rather than shown as a permission.
 // - **Approval ids** are each broker's own count, so two machines can both have approval 1: the views name each
 //   approval by an id of this connection's (`approvalId`), and a request about one goes to its machine by its own.
+// - **Task ids** are each broker's own count too, so two machines can both have `t-2`: every task id the views and
+//   reads hand the screens carries its machine (task-ids.ts, `t-2@beastie`), and a request about a task goes to the
+//   machine its id names, with the broker's own id. The screens never show one (names.ts).
 // - **One item's reads** (a task's chat, an approval's whole request, a session, its transcript and one picture of
 //   it) go to the one machine that holds it, `GET /api/app/<op>?machine=<m>&…`, run there by its broker and answered
-//   through the plugin. The machine is the owner map's: one map for the plugin's run, from the freshest view read
-//   that lists the item (by its task or session); with only one machine, that one. The plugin answers 202
+//   through the plugin. A task's machine is its id's; a session's is the owner map's: one map for the plugin's run,
+//   from the freshest view read that lists the session; with only one machine, that one. The plugin answers 202
 //   `{ pending }` when the broker takes longer than its wait, and `GET /api/app/call?id=` asks again; a call it let
 //   go (404 `no_call`) is a timeout.
 // - **Changes** are the plugin's held poll, `GET /api/app/changes?since=&epoch=&wait=`: an answer newer than the
@@ -106,7 +110,7 @@ export function createPluginConnection({
     detailWaitMs = DETAIL_WAIT_MS,
 }: PluginTransportOptions): PluginConnection {
     /**
-     * The owner map: the machines that hold each task and session, for one plugin run (epoch). Each view keeps its
+     * The owner map: the machines that hold each session, for one plugin run (epoch). Each view keeps its
      * latest read's placements (which machines it lists each item on), taken only from a read fresher than the one
      * it holds: a higher revision, or the same revision asked later, a total order. An item's owner is the freshest
      * placement among the views' latest reads, worked out again for the items a view's new read adds or drops, so a
@@ -288,8 +292,9 @@ export function createPluginConnection({
                 if (!isRecord(item) || typeof item.machine !== 'string') {
                     continue;
                 }
-                // A task list's and a session list's items name themselves by `id`; an approval's `id` is its broker's.
-                const named = [item.task, item.session, ...(view === 'work' || view === 'sessions' ? [item.id] : [])];
+                // A session list's items name themselves by `id`; an approval's `id` is its broker's. A task's machine
+                // is its id's, so tasks aren't placed here.
+                const named = [item.session, ...(view === 'sessions' ? [item.id] : [])];
                 for (const name of named) {
                     if (typeof name === 'string') {
                         const set = listed.get(name) ?? new Set<string>();
@@ -306,7 +311,16 @@ export function createPluginConnection({
         return true;
     };
 
-    /** The machine that holds `item`, or why there is none to ask: one lookup in the owner map. */
+    /** Whether `machine` is one the last view listed (any, before a view was read). */
+    const listedMachine = (machine: string) => machines === null || machines.some((each) => each.machine === machine);
+
+    /** The machine a task's id names, if a view listed it, or why there is none to ask. */
+    const taskMachineOf = (id: string): string | Response => {
+        const machine = taskMachine(id);
+        return machine !== null && listedMachine(machine) ? machine : json(404, { error: NOT_PLACED });
+    };
+
+    /** The machine that holds a session, or why there is none to ask: one lookup in the owner map. */
     const machineOf = (item: string): string | Response => {
         const kept = new Set((machines ?? []).map((each) => each.machine));
         const found = [...(owners.get(item)?.machines ?? [])].filter(
@@ -554,7 +568,7 @@ export function createPluginConnection({
             // An answer of a run that isn't current: the view is read again, never shown out of step with the map.
             return again ? readView(view, signal, false) : json(503, { error: 'Factory restarted. Pull to refresh.' });
         }
-        const flat = flatten(view, body);
+        const flat = withTaskIds(view, flatten(view, body));
         const filled =
             view === 'waiting'
                 ? await fillWaiting(flat, signal)
@@ -573,27 +587,34 @@ export function createPluginConnection({
         }
         const answer = await callOn(held.machine, 'approval', new URLSearchParams({ id: String(held.id) }), signal);
         const body = await objectOf(answer.clone(), signal);
-        return body === null ? answer : json(answer.status, { ...body, id: mine });
+        return body === null ? answer : json(answer.status, { ...withTaskId(held.machine, body), id: mine });
     };
 
-    /** One item's read on its machine; a chat's approvals with this connection's ids. */
-    const readItem = async (op: string, query: URLSearchParams, key: string, signal?: AbortSignal) => {
-        const machine = machineOf(query.get(key) ?? '');
+    /** One item's read on its machine: a task's by its id's, with the broker's own id; a chat as the screens hold it. */
+    const readItem = async (op: string, query: URLSearchParams, key: 'task' | 'id', signal?: AbortSignal) => {
+        const named = query.get(key) ?? '';
+        const machine = key === 'task' ? taskMachineOf(named) : machineOf(named);
         if (machine instanceof Response) {
             return machine;
         }
-        const answer = await callOn(machine, op, query, signal);
+        const ask = new URLSearchParams(query);
+        if (key === 'task') {
+            ask.set('task', brokerTaskId(named));
+        }
+        const answer = await callOn(machine, op, ask, signal);
         if (op !== 'chat') {
             return answer;
         }
         const body = await objectOf(answer.clone(), signal);
-        if (body === null || !Array.isArray(body.approvals)) {
+        if (body === null) {
             return answer;
         }
-        const approvals = body.approvals.map((each: unknown) =>
-            isRecord(each) && typeof each.id === 'number' ? { ...each, id: approvalId(machine, each.id) } : each,
-        );
-        return json(answer.status, { ...body, approvals });
+        const approvals = Array.isArray(body.approvals)
+            ? body.approvals.map((each: unknown) =>
+                  isRecord(each) && typeof each.id === 'number' ? { ...each, id: approvalId(machine, each.id) } : each,
+              )
+            : body.approvals;
+        return json(answer.status, { ...withTaskId(machine, body), approvals });
     };
 
     const route = async (url: string, init: { method?: string; signal?: AbortSignal | null }) => {
@@ -733,6 +754,75 @@ export function flatten(view: View, body: Json): Json {
         }
     }
     return out;
+}
+
+/** A task id of `machine`'s as the screens hold it; anything that isn't one (null for no task) as it is. */
+const taskIdOf = (machine: string, value: unknown) =>
+    typeof value === 'string' ? qualifiedTaskId(machine, value) : value;
+
+/** An answer of `machine`'s with its `task` as the screens hold it. */
+const withTaskId = (machine: string, body: Json): Json =>
+    'task' in body ? { ...body, task: taskIdOf(machine, body.task) } : body;
+
+/** Each of a list's items that names its machine, through `change`; anything else as it is. */
+function eachPlaced(list: unknown, change: (item: Json, machine: string) => Json): unknown {
+    return Array.isArray(list)
+        ? list.map((item: unknown) =>
+              isRecord(item) && typeof item.machine === 'string' ? change(item, item.machine) : item,
+          )
+        : list;
+}
+
+/**
+ * A view with every task id as the screens hold it (task-ids.ts): a waiting item's task, a task's own id and its
+ * parent's, a parked session's task and a goal's tasks, each with the machine of the item that lists it.
+ */
+export function withTaskIds(view: View, body: Json): Json {
+    switch (view) {
+        case 'waiting':
+            return { ...body, items: eachPlaced(body.items, (item, machine) => withTaskId(machine, item)) };
+        case 'work':
+            return {
+                ...body,
+                tasks: eachPlaced(body.tasks, (task, machine) => ({
+                    ...task,
+                    id: taskIdOf(machine, task.id),
+                    parent: taskIdOf(machine, task.parent),
+                })),
+            };
+        case 'accounts':
+            return {
+                ...body,
+                accounts: eachPlaced(body.accounts, (account, machine) =>
+                    Array.isArray(account.parked)
+                        ? {
+                              ...account,
+                              parked: account.parked.map((parked: unknown) =>
+                                  isRecord(parked) ? withTaskId(machine, parked) : parked,
+                              ),
+                          }
+                        : account,
+                ),
+            };
+        case 'projects':
+            return {
+                ...body,
+                projects: eachPlaced(body.projects, (project, machine) =>
+                    Array.isArray(project.goals)
+                        ? {
+                              ...project,
+                              goals: project.goals.map((goal: unknown) =>
+                                  isRecord(goal) && Array.isArray(goal.task_ids)
+                                      ? { ...goal, task_ids: goal.task_ids.map((id: unknown) => taskIdOf(machine, id)) }
+                                      : goal,
+                              ),
+                          }
+                        : project,
+                ),
+            };
+        case 'sessions':
+            return body;
+    }
 }
 
 /** The machine-and-session keys of a list's items, the session named by `field`. */
