@@ -62,9 +62,16 @@ describe('registrations', () => {
         expect(h.db.rows()[0].vapid_key).toBe(reg.vapidKey);
     });
 
-    it('takes the three variants on both platforms, and nothing else', async () => {
+    it('takes the four variants on both platforms, and nothing else', async () => {
         const h = setup();
         const server = newServer();
+        // The Factory variant (apps/mobile/variant.ts) gets push through the same relay.
+        expect(BUNDLE_IDS).toEqual([
+            'com.ingenioventures.socio',
+            'com.ingenioventures.socio.preview',
+            'com.ingenioventures.socio.dev',
+            'com.ingenioventures.socio.factory',
+        ]);
         for (const bundleId of BUNDLE_IDS) {
             expect((await h.call('POST', '/v1/registrations', newRegistration(server, { bundleId }))).status).toBe(201);
             const android = newRegistration(server, {
@@ -78,6 +85,7 @@ describe('registrations', () => {
         const bad: Record<string, unknown>[] = [
             { bundleId: 'com.example.other' },
             { bundleId: 'com.ingenioventures.socio.dev.personal' },
+            { bundleId: 'com.ingenioventures.socio.factory.dev' },
             { platform: 'web' },
             { apnsEnv: undefined },
             { apnsEnv: 'development' },
