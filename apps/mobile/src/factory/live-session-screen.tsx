@@ -19,6 +19,7 @@ import { Banner, keyboardScroll, Screen, Text, usePullToRefresh } from '../ui';
 
 import type { FactoryStack } from './chat-screen';
 import { useConnection } from './connection';
+import { deliveryFailureText } from './delivery-words';
 import { FailureBanners } from './failure-banners';
 import { FactoryButton, FactoryComposer, TapTitle, WorkingLine } from './phone-ui';
 import { asksFor, SessionAskPanel } from './session-ask-panel';
@@ -354,7 +355,8 @@ function Reply({
         setSaid(null);
         const failure = await replyToSession(connection, session, draft.trim()).then(
             () => null,
-            (error: unknown) => (error instanceof Error ? error.message : 'That did not go through.'),
+            (error: unknown) =>
+                error instanceof Error ? deliveryFailureText(error.message) : 'That did not go through.',
         );
         if (failure === null) {
             setDraft('');

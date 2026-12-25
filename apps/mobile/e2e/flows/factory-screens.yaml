@@ -182,6 +182,22 @@ name: factory-screens
 - assertVisible: '.*Ship the sign-in screen. Waiting on you.*'
 - waitForAnimationToEnd
 - takeScreenshot: 05-sessions
+# Each row's state in its color after a dot (S1); a long one ("Parked: the 5-hour limit") wraps beside it.
+# A row is one button: its words are one label, "<title>. <state>. …".
+- scrollUntilVisible:
+    element:
+      text: '.*Draft the release notes. Parked: the 5-hour limit.*'
+    direction: DOWN
+    centerElement: true
+    timeout: 30000
+- waitForAnimationToEnd
+- takeScreenshot: 05n-sessions-states
+- scrollUntilVisible:
+    element:
+      text: '.*Ship the sign-in screen. Waiting on you.*'
+    direction: UP
+    timeout: 30000
+- waitForAnimationToEnd
 # A task's chat (S2), over the tabs: the goal and its live state in the bar.
 - tapOn:
     id: 'sessions-task:t-ada-1'
@@ -270,6 +286,15 @@ name: factory-screens
     timeout: 30000
 - waitForAnimationToEnd
 - takeScreenshot: 05j-session-transcript
+# Its messages are Markdown (the 5832 feedback: marks showed raw): no ** or backticks on screen.
+- scrollUntilVisible:
+    element:
+      text: '.*its dark twin.*'
+    direction: UP
+    timeout: 30000
+- assertNotVisible: '.*\*\*main\*\*.*'
+- waitForAnimationToEnd
+- takeScreenshot: 05m-session-markdown
 # Centered: the scroll stops once the row is in the window, which can leave it under the bar's
 # transparent top, where a tap reaches the bar's title and opens the session's info (factory-325).
 - scrollUntilVisible:

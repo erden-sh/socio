@@ -6,6 +6,7 @@ import { View } from 'react-native';
 import { useNativeBar } from '../navigation/native-bar';
 import type { BrokerConnection } from '../net/factory/waiting';
 import { cancelTask, type WorkTask } from '../net/factory/work';
+import { useToneColor } from '../theme/native-colors';
 import { Banner, RowSeparator, Screen, Text, usePullToRefresh } from '../ui';
 
 import type { FactoryStack } from './chat-screen';
@@ -32,6 +33,14 @@ import { useWork } from './use-work';
 // flow).
 
 const EDGES = ['right', 'bottom', 'left'] as const;
+
+/** The dot beside each state, in its color; waiting's is the amber tone, set as a style (RowState). */
+const DOT: Readonly<Record<RowTone, string>> = {
+    waiting: 'size-2 shrink-0 rounded-full',
+    working: 'size-2 shrink-0 rounded-full bg-primary',
+    failed: 'size-2 shrink-0 rounded-full bg-destructive',
+    quiet: 'size-2 shrink-0 rounded-full bg-muted-foreground',
+};
 
 const TONE: Readonly<Record<RowTone, 'primary' | 'destructive' | 'muted' | 'default'>> = {
     waiting: 'default',
@@ -151,15 +160,40 @@ export function RowBody({ row, now }: { readonly row: SessionRow; readonly now: 
             <Text variant="row-title" numberOfLines={1}>
                 {row.title}
             </Text>
-            <Text variant="meta" weight="semibold" tone={TONE[row.tone]}>
-                {row.state}
-            </Text>
+            <RowState row={row} />
             {row.preview === null ? null : (
                 <Text tone="muted" numberOfLines={2}>
                     {row.preview}
                 </Text>
             )}
         </>
+    );
+}
+
+/** The row's state in its color, after a dot of it (board S1): amber waiting, teal working, red failed, gray at rest. */
+function RowState({ row }: { readonly row: SessionRow }) {
+    const amber = useToneColor('amber');
+    const waiting = row.tone === 'waiting';
+    return (
+        <View className="flex-row items-center gap-1.5 self-stretch" testID={`sessions-${row.key}-state`}>
+            <View
+                className={DOT[row.tone]}
+                style={waiting ? { backgroundColor: amber } : undefined}
+                accessibilityElementsHidden
+                importantForAccessibility="no"
+                testID={`sessions-${row.key}-dot`}
+            />
+            {/* The words wrap beside the fixed dot: a long reason at a large text size stays on the screen (Sol r1 on #481). */}
+            <Text
+                variant="meta"
+                weight="semibold"
+                tone={TONE[row.tone]}
+                className="min-w-0 flex-1"
+                style={waiting ? { color: amber } : undefined}
+            >
+                {row.state}
+            </Text>
+        </View>
     );
 }
 

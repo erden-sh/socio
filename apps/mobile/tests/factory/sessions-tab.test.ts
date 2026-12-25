@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 import { fixtureAnswers } from '../../src/factory/dev/fixture-broker';
 import { inboxSections } from '../../src/factory/inbox-view';
+import { taskRequest } from '../../src/factory/request-view';
 import {
     attentionNote,
     chatSubtitle,
@@ -67,6 +68,56 @@ describe('the Sessions list (S1)', () => {
         expect(byKey('task:t-ada-1')?.preview).toBe(
             'Build from the stack, or wait for main? Main is 2 commits behind and CI is red on ios-build.',
         );
+    });
+
+    it("says a task's approval in words, as the Inbox card does, never the tool's JSON (5832 feedback)", () => {
+        const approval = waiting.items.find((item) => item.type === 'approval' && item.task === 't-bob-2')!;
+        expect(approval.text).toMatch(/^Bash \{/);
+        const preview = byKey('task:t-bob-2')?.preview ?? '';
+        expect(preview).not.toMatch(/[{}"]/);
+        expect(preview).toBe(taskRequest(approval.text, null).title);
+        for (const row of rows) {
+            expect(row.preview ?? '', row.key).not.toMatch(/^[A-Za-z]+ \{"/);
+        }
+    });
+
+    it("shows a finished task's result under it (S1: Done, then what it said)", () => {
+        expect(byKey('task:t-ada-4')).toMatchObject({ state: 'Done', preview: 'PR #227 merged into main.' });
+        // A finished task with no result in the waiting list shows none.
+        const quiet: WorkTask = { ...work.tasks.find((task) => task.id === 't-ada-4')!, id: 't-quiet' };
+        expect(sessionRows([quiet], null, waiting)[0]?.preview).toBe(null);
+    });
+
+    it("counts a session as waiting only when the broker says needs-you, on the live broker's shape", () => {
+        // broker.ts sessionsView: { id, name, label, account, state, since, text, more, reply }, state from stateOf.
+        const live = readSessions({
+            now: NOW,
+            sessions: (['needs-you', 'working', 'idle', 'unknown', 'shell'] as const).map((state, index) => ({
+                id: `s-live-${index}`,
+                name: `live-${state}`,
+                label: 'Ada · Web',
+                account: 'Claude main',
+                state,
+                since: NOW - index * 60_000,
+                text: `Last message ${index}`,
+                more: false,
+                reply: true,
+            })),
+        });
+        const states = sessionRows(null, live.sessions, null).map((row) => [
+            row.title,
+            row.state,
+            row.tone,
+            row.preview,
+        ]);
+        expect(states).toEqual([
+            ['live-needs-you', WAITING_ON_YOU, 'waiting', 'Last message 0'],
+            ['live-working', 'Working', 'working', 'Last message 1'],
+            ['live-idle', 'Idle', 'quiet', 'Last message 2'],
+            ['live-unknown', 'State unknown', 'quiet', 'Last message 3'],
+            // A state this app doesn't know yet is never waiting.
+            ['live-shell', 'State unknown', 'quiet', 'Last message 4'],
+        ]);
     });
 
     it('never says a task that has ended waits on you, whatever it left open', () => {
