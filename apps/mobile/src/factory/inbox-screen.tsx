@@ -422,11 +422,7 @@ export function SessionAskCard({
                     {text}
                 </Text>
             ) : (
-                <RequestSummary
-                    view={{ ...request, lines: [] }}
-                    commandLines={3}
-                    testID={`inbox-session-ask-${item.id}-request`}
-                />
+                <RequestSummary view={request} preview testID={`inbox-session-ask-${item.id}-request`} />
             )}
             {problem === null ? null : <Banner tone="error">{problem}</Banner>}
             {choices === null ? (

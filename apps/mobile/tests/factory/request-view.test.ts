@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-    LINE_VALUE,
     requestFromDetail,
     requestFromText,
     requestView,
     SHORT_COMMAND,
     shortCommand,
+    wholeFields,
 } from '../../src/factory/request-view';
 
 const PUSH = { command: 'git push origin main', description: 'Push 2 commits to main' };
@@ -17,10 +17,11 @@ describe('requestView (factory-330)', () => {
             title: 'Push 2 commits to main',
             command: 'git push origin main',
             lines: [],
+            full: null,
         });
     });
 
-    it('titles Bash with no description by a short form of its command', () => {
+    it('titles Bash with no description by a short form of its command, which still shows whole', () => {
         const long = `pnpm exec vitest run ${'tests/a-very-long-file-name.test.ts '.repeat(4)}`;
         const view = requestView('Bash', { command: long });
         expect(view.title.length).toBeLessThanOrEqual(SHORT_COMMAND);
@@ -33,16 +34,27 @@ describe('requestView (factory-330)', () => {
     it('keeps Bash fields other than the command and description as lines', () => {
         expect(requestView('Bash', { ...PUSH, timeout: 120000, run_in_background: true }).lines).toEqual([
             { key: 'timeout', value: '120000' },
-            { key: 'run in background', value: 'true' },
+            { key: 'run_in_background', value: 'true' },
         ]);
     });
 
-    it('titles Edit, Write and MultiEdit by the file path, never the content', () => {
+    it('titles Edit, Write and MultiEdit by the file path, and keeps what they write (Sol r1 on #466)', () => {
         for (const tool of ['Edit', 'Write', 'MultiEdit']) {
             const view = requestView(tool, { file_path: '/repo/app.config.ts', old_string: 'a', new_string: 'b' });
-            expect(view).toEqual({ title: `${tool} /repo/app.config.ts`, command: null, lines: [] });
+            expect(view.title).toBe(`${tool} /repo/app.config.ts`);
+            expect(view.lines).toEqual([
+                { key: 'old_string', value: 'a' },
+                { key: 'new_string', value: 'b' },
+            ]);
         }
+        // Two changes to one file never read alike.
+        const one = requestView('Write', { file_path: '/repo/a.ts', content: 'export const a = 1;' });
+        const two = requestView('Write', { file_path: '/repo/a.ts', content: 'export const a = 2;' });
+        expect(one).not.toEqual(two);
         expect(requestView('Write', { content: 'x' }).title).toBe('Write request');
+        expect(requestView('NotebookEdit', { notebook_path: '/n.ipynb', new_source: 'x' }).title).toBe(
+            'NotebookEdit /n.ipynb',
+        );
     });
 
     it('titles WebFetch by its URL', () => {
@@ -61,10 +73,13 @@ describe('requestView (factory-330)', () => {
         ]);
     });
 
-    it('cuts a long value to one line', () => {
-        const [line] = requestView('Grep', { pattern: `a\n${'b'.repeat(400)}` }).lines;
-        expect(line!.value.length).toBeLessThanOrEqual(LINE_VALUE);
-        expect(line!.value).not.toContain('\n');
+    it('never rewrites a value: spaces, line breaks and long text stay exactly (Sol r1 on #466)', () => {
+        const query = `SELECT * FROM t WHERE name = 'a  b'\n  AND x = 1 ${'y'.repeat(400)}`;
+        const view = requestView('mcp__db__query', { query, args: { name: 'a  b', note: 'one\ntwo' } });
+        expect(view.lines).toEqual([
+            { key: 'query', value: query },
+            { key: 'args', value: '{"name":"a  b","note":"one\\ntwo"}' },
+        ]);
     });
 });
 
@@ -74,15 +89,23 @@ describe('requestFromText (the waiting list)', () => {
         expect(requestFromText(`Bash ${JSON.stringify(PUSH, null, 2)}`).title).toBe('Push 2 commits to main');
     });
 
-    it('reads the whole fields of JSON cut off at the list limit', () => {
-        const raw = `Bash {"command":"git push origin main","description":"Push 2 commits to main","timeout":1`;
-        const view = requestFromText(raw.slice(0, raw.length - 3));
+    it('keeps every field that came whole in JSON cut off at the list limit (Sol r1 on #466)', () => {
+        const view = requestFromText(
+            'Bash {"command":"git push origin main","description":"Push 2 commits to main","timeo',
+        );
         expect(view.title).toBe('Push 2 commits to main');
         expect(view.command).toBe('git push origin main');
-        const cut = requestFromText('Bash {"command":"git push origin main","descrip');
-        expect(cut.title).toBe('git push origin main');
+        expect(requestFromText('Bash {"command":"git push origin main","descrip').title).toBe('git push origin main');
         expect(requestFromText('Bash {"command":"git pu').title).toBe('Bash request');
-        expect(requestFromText('Edit {"file_path":"/repo/a\\"b.ts","old_s').title).toBe('Edit /repo/a"b.ts');
+        expect(requestFromText('Edit {"file_path":"/repo/a\\"b, c.ts","old_s').title).toBe('Edit /repo/a"b, c.ts');
+        const generic = requestFromText(
+            'mcp__docs__search {"query":"index, all","filters":{"a":1,"b":2},"limit":5,"cur',
+        );
+        expect(generic.lines).toEqual([
+            { key: 'query', value: 'index, all' },
+            { key: 'filters', value: '{"a":1,"b":2}' },
+            { key: 'limit', value: '5' },
+        ]);
     });
 
     it('keeps text that is not a tool and JSON as it is', () => {
@@ -90,20 +113,35 @@ describe('requestFromText (the waiting list)', () => {
             title: 'Approve the deploy',
             command: null,
             lines: [],
+            full: null,
         });
     });
 });
 
+describe('wholeFields', () => {
+    it('closes the object after its last whole top-level field, or gives nothing', () => {
+        expect(wholeFields('{"a":"x,y","b":[1,2],"c":{"d":"e"},"f":"g')).toEqual({
+            a: 'x,y',
+            b: [1, 2],
+            c: { d: 'e' },
+        });
+        expect(wholeFields('{"a":"\\",","b":1,"c')).toEqual({ a: '",', b: 1 });
+        expect(wholeFields('{"a":"unfinished')).toEqual({});
+    });
+});
+
 describe('requestFromDetail (the approval detail)', () => {
-    it('reads the broker’s printed input', () => {
-        expect(requestFromDetail('Bash', JSON.stringify(PUSH, null, 2))).toEqual(requestView('Bash', PUSH));
+    it('reads the broker’s printed input and keeps it whole for "Show the full request"', () => {
+        const printed = JSON.stringify(PUSH, null, 2);
+        expect(requestFromDetail('Bash', printed)).toEqual(requestView('Bash', PUSH, printed));
     });
 
-    it('shows input that is not a JSON object as one line under the tool', () => {
-        expect(requestFromDetail('Task', 'look around\nthe repo')).toEqual({
+    it('shows input that is not a JSON object exactly, under the tool', () => {
+        expect(requestFromDetail('Task', 'look  around\nthe repo')).toEqual({
             title: 'Task request',
             command: null,
-            lines: [{ key: 'input', value: 'look around the repo' }],
+            lines: [{ key: 'input', value: 'look  around\nthe repo' }],
+            full: 'look  around\nthe repo',
         });
         expect(requestFromDetail('Task', '  ').lines).toEqual([]);
     });

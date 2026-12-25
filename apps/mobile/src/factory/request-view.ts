@@ -5,13 +5,18 @@
 // Both read into one view: a title, the command (Bash's, in monospace), and the rest as `key: value`
 // lines. Pure, so it runs under Node.
 
-/** How a request reads: its title, a command to show in monospace (or null), and the rest as lines. */
+/**
+ * How a request reads: its title, a command to show in monospace (or null), the rest as lines, and the
+ * input whole as the broker printed it (null when only the list's clipped text is known).
+ */
 export interface RequestView {
     readonly title: string;
     readonly command: string | null;
     readonly lines: readonly RequestLine[];
+    readonly full: string | null;
 }
 
+/** A field of the input: its name as sent, and its value exactly (a string as it is, else JSON). */
 export interface RequestLine {
     readonly key: string;
     readonly value: string;
@@ -19,8 +24,6 @@ export interface RequestLine {
 
 /** A Bash command's first line, at most this many characters, when it has no description. */
 export const SHORT_COMMAND = 60;
-/** A value in a `key: value` line, at most this many characters. */
-export const LINE_VALUE = 200;
 
 const FILE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 
@@ -29,33 +32,30 @@ type Input = Readonly<Record<string, unknown>>;
 const isRecord = (value: unknown): value is Input =>
     typeof value === 'object' && value !== null && !Array.isArray(value);
 
-const clip = (text: string, most: number) => (text.length <= most ? text : `${text.slice(0, most - 1).trimEnd()}…`);
-
-/** A command's first line, shortened: what a request with no description is titled by. */
+/** A command's first line, shortened: what a request with no description is titled by (a title only). */
 export function shortCommand(command: string): string {
-    const first = command.trim().split('\n')[0]!.trim();
-    const more = command.trim().includes('\n');
-    return clip(more ? `${first} …` : first, SHORT_COMMAND);
+    const lines = command.trim().split('\n');
+    const first = lines[0]!.trim();
+    const shown = lines.length > 1 ? `${first} …` : first;
+    return shown.length <= SHORT_COMMAND ? shown : `${shown.slice(0, SHORT_COMMAND - 1).trimEnd()}…`;
 }
 
 const text = (value: unknown): string | null => (typeof value === 'string' && value.trim() !== '' ? value : null);
 
-/** A value as one line of words: a string as it is, anything else as compact JSON, cut. */
-function valueLine(value: unknown): string {
-    const shown = typeof value === 'string' ? value : JSON.stringify(value);
-    return clip((shown ?? String(value)).replace(/\s+/g, ' ').trim(), LINE_VALUE);
-}
+// Values are never rewritten: a string shows exactly, spaces and line breaks included, and anything
+// else as its JSON, whose strings keep theirs. The screen wraps them; a card caps its lines.
+const valueOf = (value: unknown): string => (typeof value === 'string' ? value : JSON.stringify(value));
 
 const linesOf = (input: Input, skip: ReadonlySet<string>): RequestLine[] =>
     Object.entries(input)
         .filter(([key, value]) => !skip.has(key) && value !== null && value !== undefined && value !== '')
-        .map(([key, value]) => ({ key: key.replaceAll('_', ' '), value: valueLine(value) }));
+        .map(([key, value]) => ({ key, value: valueOf(value) }));
 
 /** A tool's request in words, from its name and its input (null when the input couldn't be read). */
-export function requestView(tool: string, input: Input | null): RequestView {
+export function requestView(tool: string, input: Input | null, full: string | null = null): RequestView {
     const fallback = `${tool} request`;
     if (input === null) {
-        return { title: fallback, command: null, lines: [] };
+        return { title: fallback, command: null, lines: [], full };
     }
     if (tool === 'Bash') {
         const command = text(input.command);
@@ -64,15 +64,18 @@ export function requestView(tool: string, input: Input | null): RequestView {
             title: description ?? (command === null ? fallback : shortCommand(command)),
             command,
             lines: linesOf(input, new Set(['command', 'description'])),
+            full,
         };
     }
     if (FILE_TOOLS.has(tool)) {
-        const path = text(input.file_path) ?? text(input.notebook_path);
+        const pathKey = text(input.file_path) === null ? 'notebook_path' : 'file_path';
+        const path = text(input[pathKey]);
         return {
             title: path === null ? fallback : `${tool} ${path}`,
             command: null,
-            // What it writes is in the details on the computer: the path says where.
-            lines: [],
+            // What it writes stays in the lines: two changes to one file never read alike.
+            lines: linesOf(input, new Set(path === null ? [] : [pathKey])),
+            full,
         };
     }
     if (tool === 'WebFetch') {
@@ -80,10 +83,11 @@ export function requestView(tool: string, input: Input | null): RequestView {
         return {
             title: url === null ? fallback : `Fetch ${url}`,
             command: null,
-            lines: linesOf(input, new Set(['url'])),
+            lines: linesOf(input, new Set(url === null ? [] : ['url'])),
+            full,
         };
     }
-    return { title: fallback, command: null, lines: linesOf(input, new Set()) };
+    return { title: fallback, command: null, lines: linesOf(input, new Set()), full };
 }
 
 /** A JSON object's text read, or null (not JSON, not an object, or cut off). */
@@ -96,17 +100,39 @@ function readObject(json: string): Input | null {
     }
 }
 
-/** One string field read out of JSON that may be cut off before its end (the list's 600 characters). */
-function fieldOf(json: string, name: string): string | null {
-    const found = new RegExp(`"${name}"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)"`).exec(json);
-    if (found === null) {
-        return null;
+/**
+ * The fields that came whole in a JSON object cut off before its end (the list's 600 characters):
+ * the object closed after its last complete top-level field. Empty when not even one came whole.
+ */
+export function wholeFields(json: string): Input {
+    const ends: number[] = [];
+    let depth = 0;
+    let quoted = false;
+    for (let at = 0; at < json.length; at += 1) {
+        const char = json[at];
+        if (quoted) {
+            if (char === '\\') {
+                at += 1;
+            } else if (char === '"') {
+                quoted = false;
+            }
+        } else if (char === '"') {
+            quoted = true;
+        } else if (char === '{' || char === '[') {
+            depth += 1;
+        } else if (char === '}' || char === ']') {
+            depth -= 1;
+        } else if (char === ',' && depth === 1) {
+            ends.push(at);
+        }
     }
-    try {
-        return JSON.parse(`"${found[1]}"`) as string;
-    } catch {
-        return null;
+    for (const end of ends.reverse()) {
+        const read = readObject(`${json.slice(0, end)}}`);
+        if (read !== null) {
+            return read;
+        }
     }
+    return {};
 }
 
 const TOOL_TEXT = /^([A-Za-z][\w.:-]*)\s+(\{[\s\S]*)$/;
@@ -118,37 +144,24 @@ const TOOL_TEXT = /^([A-Za-z][\w.:-]*)\s+(\{[\s\S]*)$/;
 export function requestFromText(raw: string): RequestView {
     const match = TOOL_TEXT.exec(raw.trim());
     if (match === null) {
-        return { title: raw, command: null, lines: [] };
+        return { title: raw, command: null, lines: [], full: null };
     }
     const tool = match[1]!;
     const json = match[2]!;
-    const whole = readObject(json);
-    if (whole !== null) {
-        return requestView(tool, whole);
-    }
-    // Cut off: only the fields that came whole.
-    const partial: Record<string, string> = {};
-    for (const name of ['description', 'command', 'file_path', 'notebook_path', 'url']) {
-        const value = fieldOf(json, name);
-        if (value !== null) {
-            partial[name] = value;
-        }
-    }
-    const view = requestView(tool, partial);
-    return { ...view, lines: [] };
+    return requestView(tool, readObject(json) ?? wholeFields(json));
 }
 
 /** A request from the approval's detail: its tool and its whole input as the broker prints it. */
 export function requestFromDetail(tool: string, input: string): RequestView {
     const object = readObject(input.trim());
     if (object !== null) {
-        return requestView(tool, object);
+        return requestView(tool, object, input);
     }
-    // Not a JSON object: the input as it is, one line, under the tool's name.
-    const shown = input.trim();
+    // Not a JSON object: the input exactly as it came, under the tool's name.
     return {
         title: `${tool} request`,
         command: null,
-        lines: shown === '' ? [] : [{ key: 'input', value: clip(shown.replace(/\s+/g, ' '), LINE_VALUE) }],
+        lines: input.trim() === '' ? [] : [{ key: 'input', value: input }],
+        full: input,
     };
 }

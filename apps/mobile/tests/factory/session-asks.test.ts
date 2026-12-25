@@ -259,6 +259,23 @@ describe("a session request's sheet", () => {
         }
     });
 
+    it("previews a generic tool's fields on its card, and opens the whole input in the sheet (Sol r1 on #466)", async () => {
+        const words = (tree: ReactTestRenderer) =>
+            tree.root
+                .findAllByType('text' as never)
+                .flatMap((node) => [node.props.children].flat())
+                .filter((child): child is string => typeof child === 'string');
+        const item = { ...ask(42), text: 'mcp__docs__search {"query":"index  v2","limit":5}' };
+        const shown = await mount(
+            h(SessionAskCard, { item, now: NOW, navigation: { navigate } as never, connection: broker, done: vi.fn() }),
+        );
+        expect(words(shown.tree)).toEqual(expect.arrayContaining(['mcp__docs__search request', 'index  v2', '5']));
+        const view = await sheet(42);
+        expect(words(view.tree).some((line) => line.includes('"description": "Push 2 commits to main"'))).toBe(false);
+        await view.press('session-ask-request-full');
+        expect(words(view.tree).some((line) => line.includes('"description": "Push 2 commits to main"'))).toBe(true);
+    });
+
     it('keeps the sheet open and says why when the broker refuses', async () => {
         refuse.message = 'This request was already answered.';
         const view = await sheet(43);
