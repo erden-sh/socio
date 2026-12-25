@@ -16,11 +16,11 @@ import {
     uploadDraft,
     uploadFailureText,
 } from './attach-rules';
-import { deliveryFailureText } from './delivery-words';
+import { deliveryFailureText, REPLY_OUTCOME_TEXT } from './delivery-words';
 import { AttachmentChip, ComposerPlus, FactoryComposer } from './phone-ui';
 import { REPLY_PLACEHOLDER } from './transcript-view';
 
-export const HANDED_OVER = 'Handed over. The session reads it when it next looks.';
+export const HANDED_OVER = REPLY_OUTCOME_TEXT['handed-over'];
 
 // A reply into an interactive session (board S2's composer): the words, and up to ATTACHMENTS_MAX
 // pictures from the + (Photos, the system picker that asks for no library access, or Paste image).
@@ -92,18 +92,18 @@ export function SessionReply({
             setBusy(false);
             return;
         }
-        const failure = await replyToSession(connection, session, draft.trim(), ids).then(
-            () => null,
-            (error: unknown) =>
-                error instanceof Error ? deliveryFailureText(error.message) : 'That did not go through.',
+        const verdict = await replyToSession(connection, session, draft.trim(), ids).then(
+            (outcome): Said => ({ tone: 'info', text: REPLY_OUTCOME_TEXT[outcome] }),
+            (error: unknown): Said => ({
+                tone: 'error',
+                text: error instanceof Error ? deliveryFailureText(error.message) : 'That did not go through.',
+            }),
         );
-        if (failure === null) {
+        if (verdict.tone === 'info') {
             setDraft('');
             setImages((list) => list.filter((item) => !sent.has(item.key)));
-            setSaid({ tone: 'info', text: HANDED_OVER });
-        } else {
-            setSaid({ tone: 'error', text: failure });
         }
+        setSaid(verdict);
         setBusy(false);
         await done();
     };

@@ -497,10 +497,79 @@ describe('what the screen does when the person acts, or the broker signals', () 
         });
         const banners = tree.root.findAll((node) => (node.type as unknown) === 'banner');
         expect(banners.map((node) => node.props.children)).toEqual([
-            'Not delivered: factory-app asks for your OK in its terminal before it takes a message. If nobody allows it before that prompt expires, the message is dropped.',
+            'Not delivered: factory-app is holding the message for an approval and drops it if nobody allows it. Your reply is still here if you want to send it again.',
         ]);
         expect(banners[0]?.props.tone).toBe('error');
         expect(composer().props.value).toBe('Merge it.');
+    });
+
+    describe('what became of a reply, as the broker answers it (socio-plugins#283)', () => {
+        const sendWith = async (reply: Response) => {
+            answer.fn = (url) => (url.pathname === '/api/session-send' ? reply : undefined);
+            const tree = await render(h(LiveSessionScreen, { route: { params: { id: 's-1' } } } as never));
+            const composer = () => tree.root.find((node) => (node.type as unknown) === 'composer');
+            act(() => (composer().props.onChangeText as (text: string) => void)('Merge it.'));
+            await act(async () => {
+                (composer().props.onSend as () => void)();
+                await new Promise((resolve) => setTimeout(resolve, 10));
+            });
+            const banners = tree.root.findAll((node) => (node.type as unknown) === 'banner');
+            return {
+                said: banners.map((node) => [node.props.tone, node.props.children]),
+                draft: composer().props.value as string,
+            };
+        };
+
+        for (const [name, body, said] of [
+            ['delivered', { ok: true, via: 'inbox', state: 'delivered' }, 'Delivered to the session.'],
+            [
+                'queued by the mod while the session is busy',
+                {
+                    ok: true,
+                    via: 'inbox',
+                    state: 'queued',
+                    receipt: 'taken',
+                    detail: 'queued: it arrives when the session is free',
+                },
+                'Queued: it arrives when the session is free.',
+            ],
+            [
+                'waiting for the mod to take it',
+                {
+                    ok: true,
+                    via: 'inbox',
+                    state: 'queued',
+                    receipt: 'unconfirmed',
+                    detail: 'waits behind an earlier message',
+                },
+                "Waiting: it may expire if the session doesn't take it within 10 minutes.",
+            ],
+            [
+                'handed over through the socket',
+                { ok: true, via: 'socket' },
+                'Handed over. The session reads it when it next looks.',
+            ],
+            ['an answer this app does not know', { ok: true }, 'Handed over. The session reads it when it next looks.'],
+        ] as const) {
+            it(`says ${name} in one sentence and clears the draft`, async () => {
+                const view = await sendWith(Response.json(body));
+                expect(view.said).toEqual([['info', said]]);
+                expect(view.draft).toBe('');
+            });
+        }
+
+        it("says the session's mod turned it away, with its reason, and keeps the draft", async () => {
+            const view = await sendWith(
+                Response.json({ error: "not delivered: the session's mod refused it: inbox is full" }, { status: 400 }),
+            );
+            expect(view.said).toEqual([
+                [
+                    'error',
+                    'Not delivered: the session turned the message away (inbox is full). Your reply is still here if you want to send it again.',
+                ],
+            ]);
+            expect(view.draft).toBe('Merge it.');
+        });
     });
 
     describe("the composer's + (board S2, socio-plugins#285)", () => {
