@@ -5,6 +5,9 @@ import { BrokerError, type BrokerConnection, call } from './waiting';
 // has no machines route of its own yet. Live is shown to every paired client while some profile in
 // profiles.yaml lists `live` in `remote:`; with none (or no snapshot yet) it answers 404, which
 // `loadMachines` reports as `shown: false`, never as an error.
+// Through the Factory plugin (`GET /api/live` on the plugin's origin, its README "Live") the answer is the plugin's
+// board instead: every linked machine's latest reading, `{ now, machines: [{ host, at, load, slots, stale }] }`, with
+// no memory and no remote runners. `readMachines` takes either; a plugin machine's id is its name there.
 // Node-only, like waiting.ts. Live's snapshot changes every 30 s and carries no signal on
 // `/api/events`, so the app reads it on a timer (`MACHINES_REFRESH_MS`) rather than holding a second stream.
 
@@ -98,9 +101,43 @@ function readRemote(raw: unknown): Machine {
     };
 }
 
+/** One machine of the plugin's board: its load as the machine read it, and its gate slots summed. */
+function readPluginMachine(raw: unknown): Machine {
+    if (!isRecord(raw) || typeof raw.host !== 'string' || raw.host === '') {
+        throw new TypeError("A machine on the plugin's Live board has no name.");
+    }
+    const load = isRecord(raw.load) ? raw.load : {};
+    const slots = Array.isArray(raw.slots) ? raw.slots.filter(isRecord) : null;
+    const sum = (key: string) => (slots ? slots.reduce((n, slot) => n + (numOrNull(slot[key]) ?? 0), 0) : null);
+    const running = sum('running');
+    const loadWait = sum('loadWait');
+    // A machine whose readings stopped coming (the plugin's `stale`, over 2 minutes) is out of reach for now: like a
+    // remote runner that doesn't answer, its old numbers aren't shown, only when it was last read.
+    const ok = raw.stale !== true;
+    return {
+        id: raw.host,
+        label: raw.host,
+        state: ok ? 'ok' : 'unreachable',
+        load5: ok ? (numOrNull(load.five) ?? numOrNull(load.one)) : null,
+        cores: ok ? numOrNull(load.cores) : null,
+        memoryUsed: null,
+        // As the broker counts them: running or waiting for load, and queued.
+        gatesRunning: ok && running !== null && loadWait !== null ? running + loadWait : null,
+        gatesQueued: ok ? sum('queued') : null,
+        readAt: numOrNull(raw.at),
+    };
+}
+
 export function readMachines(raw: unknown): MachinesAnswer {
     if (!isRecord(raw)) {
         throw new TypeError("Live's snapshot isn't an object.");
+    }
+    if (Array.isArray(raw.machines) && raw.host === undefined) {
+        const now = numOrNull(raw.now);
+        if (now === null) {
+            throw new TypeError("The plugin's Live board has no time.");
+        }
+        return { shown: true, machines: raw.machines.map(readPluginMachine), at: now };
     }
     const at = numOrNull(raw.at);
     if (at === null) {
