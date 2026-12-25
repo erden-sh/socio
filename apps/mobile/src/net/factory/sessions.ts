@@ -96,17 +96,41 @@ export async function loadSessionText(
 }
 
 /**
- * Replies into an interactive session (`POST /api/session-send`): through Claude Code's own
- * cross-session socket, which gives no receipt, so success means the broker handed it over, not that
- * the session has read it. The broker types into the tmux pane only when nothing could be written.
+ * What the broker said became of a reply (socio-plugins#283). A session that runs the factory-delivery
+ * mod takes it through its inbox: `delivered` on the mod's receipt, `queued` once the mod took it and
+ * waits for the busy session to be free, `waiting` while the mod hasn't taken it yet (it waits behind an
+ * earlier message and expires if the mod doesn't take it within 10 minutes). Any other session gets it
+ * through Claude Code's socket, which gives no receipt: `handed-over`, as does an answer this app
+ * doesn't know.
+ */
+export type ReplyOutcome = 'delivered' | 'queued' | 'waiting' | 'handed-over';
+
+/** The broker's answer to `POST /api/session-send`, read as its outcome. */
+export function replyOutcome(answer: unknown): ReplyOutcome {
+    if (!isRecord(answer) || answer.via !== 'inbox') {
+        return 'handed-over';
+    }
+    if (answer.state === 'delivered') {
+        return 'delivered';
+    }
+    if (answer.state === 'queued') {
+        return answer.receipt === 'taken' ? 'queued' : 'waiting';
+    }
+    return 'handed-over';
+}
+
+/**
+ * Replies into an interactive session (`POST /api/session-send`), and says what became of it
+ * (`ReplyOutcome`). A reply the broker could not deliver is an error `not delivered: <detail>`
+ * (delivery-words.ts words it).
  */
 export async function replyToSession(
     connection: BrokerConnection,
     session: Pick<FactorySession, 'id'>,
     text: string,
     attachments: readonly string[] = [],
-): Promise<void> {
-    await call(
+): Promise<ReplyOutcome> {
+    const answer = await call(
         connection,
         'POST',
         '/api/session-send',
@@ -114,6 +138,7 @@ export async function replyToSession(
             ? { session: session.id, text }
             : { session: session.id, text, attachments: [...attachments] },
     );
+    return replyOutcome(answer);
 }
 
 /**
