@@ -158,6 +158,45 @@ describe('the Factory plugin guard', () => {
         expect(seen).toEqual([{ request: staged.request, origin: ORIGIN, open: member }]);
     });
 
+    it('a check a newer one replaced publishes nothing, and its sign-in goes no further', async () => {
+        const answers: Array<(found: Awaited<ReturnType<typeof checkFactoryPlugin>>) => void> = [];
+        const g = pluginGuard(member, () => new Promise((resolve) => answers.push(resolve)));
+        const first = g(staged);
+        const second = g({ ...staged, workspaceName: 'Acme' } as StagedSignIn);
+        expect(pluginState.get().status).toEqual({ kind: 'checking', workspace: 'Acme' });
+        answers[0]!('failed');
+        expect(await first).toEqual({ kind: 'unreachable', status: null, code: null });
+        // The newer check still shows.
+        expect(pluginState.get().status).toEqual({ kind: 'checking', workspace: 'Acme' });
+        answers[1]!('not-member');
+        expect(await second).toEqual({ kind: 'not-signed-in', status: null, code: null });
+        expect(pluginState.get().status).toEqual({ kind: 'stopped', workspace: 'Acme', reason: 'not-member' });
+        pluginState.reset();
+    });
+
+    it('an answer that comes after the person went back publishes no stop', async () => {
+        pluginState.reset();
+        const back = new AbortController();
+        // The real check: /api/status says not_owner, and the person goes back before it is read.
+        const open: OpenPluginSession = () => {
+            back.abort();
+            return Promise.resolve({ status: 403, body: { error: 'not_owner' } });
+        };
+        await expect(
+            pluginGuard(open)({ ...staged, request: launched } as StagedSignIn, back.signal),
+        ).rejects.toBeInstanceOf(AbortedError);
+        expect(pluginState.get().status).toEqual({ kind: 'idle' });
+    });
+
+    it('the check itself throws AbortedError when the signal went while its answer came', async () => {
+        const back = new AbortController();
+        const open: OpenPluginSession = () => {
+            back.abort();
+            return Promise.resolve({ status: 200, body: { factory: true, api: 1 } });
+        };
+        await expect(check(launched, open, back.signal)).rejects.toBeInstanceOf(AbortedError);
+    });
+
     it('words each stop for the workspace, never the server’s text', () => {
         expect(stopCopy('missing', 'Ingenio').title).toBe('Ingenio doesn’t have Factory');
         expect(stopCopy('not-member', 'Ingenio').title).toBe('You’re not in Ingenio’s Factory yet');
@@ -205,6 +244,43 @@ describe('the plugin check’s web view', () => {
         });
     });
 
+    const runScript = async (fetch: (url: string, init: unknown) => Promise<unknown>) => {
+        const posted: unknown[] = [];
+        const window = { ReactNativeWebView: { postMessage: (data: string) => posted.push(JSON.parse(data)) } };
+        const calls: unknown[] = [];
+        const stub = (url: string, init: unknown) => {
+            calls.push({ url, init });
+            return fetch(url, init);
+        };
+        // The script as the web view runs it, with the page's fetch and the bridge stubbed.
+        // oxlint-disable-next-line typescript/no-implied-eval -- runs the generated page script under test
+        new Function('window', 'fetch', probeScript('probe-1'))(window, stub);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        return { posted, calls };
+    };
+
+    it('runs in the page: asks /api/status with its cookie and posts the status and body', async () => {
+        const { posted, calls } = await runScript(() =>
+            Promise.resolve({ status: 403, text: () => Promise.resolve('{"error":"not_owner"}') }),
+        );
+        expect(calls).toEqual([
+            {
+                url: '/api/status',
+                init: { credentials: 'same-origin', redirect: 'manual', headers: { accept: 'application/json' } },
+            },
+        ]);
+        expect(posted).toEqual([{ probe: 'probe-1', status: 403, body: '{"error":"not_owner"}' }]);
+        expect(readProbeMessage(JSON.stringify(posted[0]), 'probe-1')).toEqual({
+            status: 403,
+            body: { error: 'not_owner' },
+        });
+    });
+
+    it('runs in the page: a request that fails posts its error', async () => {
+        const { posted } = await runScript(() => Promise.reject(new Error('offline')));
+        expect(posted).toEqual([{ probe: 'probe-1', error: 'offline' }]);
+    });
+
     it('stays on the plugin’s origin', () => {
         expect(onOrigin(`${new URL(LAUNCH).origin}/api/status`, new URL(LAUNCH).origin)).toBe(true);
         expect(onOrigin('https://elsewhere.example/', new URL(LAUNCH).origin)).toBe(false);
@@ -245,17 +321,18 @@ describe('the plugin check’s web view', () => {
     });
 });
 
-describe('the server’s launch flow, read as the app depends on it', () => {
-    // A source check, not a run of the server: the routes are the server's own, outside this app.
+describe('the server’s launch flow, present in its source', () => {
+    // Source-presence checks only, not a run of the server: they show the routes the app calls are there, not how
+    // they behave (the server's own tests hold the redirect, the code's single use and the cookie's attributes).
     const read = (path: string) => readFileSync(join(__dirname, '../../../../', path), 'utf8');
 
-    it('launches a plugin for a signed-in person, with the next path the app gives', () => {
+    it('has the launch route, open to people as well as admins', () => {
         const routes = read('src/server/plugins/routes.ts');
         expect(routes).toContain("app.post('/plugins/:id/launch'");
         expect(routes).toContain("rest[0] === 'launch'");
     });
 
-    it('redeems the launch code on the plugin’s origin with a host-only session cookie and a redirect', () => {
+    it('has the plugin origin’s /__cb/auth handoff, which sets the plugin session cookie', () => {
         const proxy = read('src/server/apps/proxy.ts');
         expect(proxy).toContain("url.pathname === '/__cb/auth' && c.req.method === 'GET'");
         expect(proxy).toContain("'set-cookie': pluginSessionCookie(settings, session.value, session.maxAgeSeconds)");
