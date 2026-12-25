@@ -338,13 +338,24 @@ export function createPluginConnection({
         return true;
     };
 
-    /** Whether `machine` is one the last view listed (any, before a view was read). */
-    const listedMachine = (machine: string) => machines === null || machines.some((each) => each.machine === machine);
-
-    /** The machine a task's id names, if a view listed it, or why there is none to ask. */
-    const taskMachineOf = (id: string): string | Response => {
+    /**
+     * The machine a task's id names, if the current run's views list it, or why there is none to ask. With no list
+     * yet (none read, or a new plugin run cleared it), a view is read first: an id kept from before is never sent on
+     * the strength of a list that is gone.
+     */
+    const taskMachineOf = async (id: string, signal?: AbortSignal): Promise<string | Response> => {
         const machine = taskMachine(id);
-        return machine !== null && listedMachine(machine) ? machine : json(404, { error: NOT_PLACED });
+        if (machine === null) {
+            return json(404, { error: NOT_PLACED });
+        }
+        if (machines === null) {
+            const answer = await readView('work', signal);
+            await answer.body?.cancel();
+        }
+        const listed = machines as PluginMachine[] | null;
+        return listed !== null && listed.some((each) => each.machine === machine)
+            ? machine
+            : json(404, { error: NOT_PLACED });
     };
 
     /** The machine that holds a session or a profile's folder, or why there is none to ask: the owner map's. */
@@ -657,7 +668,7 @@ export function createPluginConnection({
     /** One item's read on its machine: a task's by its id's, with the broker's own id; a chat as the screens hold it. */
     const readItem = async (op: string, query: URLSearchParams, key: 'task' | 'id', signal?: AbortSignal) => {
         const named = query.get(key) ?? '';
-        const machine = key === 'task' ? taskMachineOf(named) : machineOf(named);
+        const machine = key === 'task' ? await taskMachineOf(named, signal) : machineOf(named);
         if (machine instanceof Response) {
             return machine;
         }
@@ -709,7 +720,7 @@ export function createPluginConnection({
         } else if (action.by === 'task' || action.by === 'to') {
             // A task's machine is its id's; the machine is told its broker's own id.
             const id = String(body[action.by] ?? '');
-            machine = taskMachineOf(id);
+            machine = await taskMachineOf(id, signal);
             body = { ...body, [action.by]: brokerTaskId(id) };
         } else {
             machine = machineOf(String(body[action.by] ?? ''), true);
