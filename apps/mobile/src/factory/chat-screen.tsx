@@ -13,7 +13,7 @@ import { ApprovalPanel } from './approval-panel';
 import { ChatNotices } from './chat-notices';
 import { mergeItems, NOTHING_YET, toolLine, turnEndLine } from './chat-view';
 import { useConnection } from './connection';
-import { FactoryButton, FactoryField, TapTitle, WideBox } from './phone-ui';
+import { FactoryButton, FactoryCard, FactoryField, TapTitle, WideBox } from './phone-ui';
 import { askedLine, QuestionPanel } from './question-panel';
 import { chatSubtitle, taskEnded } from './sessions-view';
 import { useAccounts } from './use-accounts';
@@ -220,13 +220,13 @@ function ChatRow({ item }: { readonly item: ChatItem }) {
             return <Text>{item.text}</Text>;
         case 'tool':
             return (
-                <View className="rounded-xl border border-border bg-muted/60 px-3 py-2">
+                <FactoryCard className="rounded-xl px-3 py-2">
                     <WideBox>
                         <Text mono variant="meta">
                             {toolLine(item)}
                         </Text>
                     </WideBox>
-                </View>
+                </FactoryCard>
             );
         case 'turn-end':
             return (

@@ -17,12 +17,15 @@ const GROUPED = ['inbox-screen', 'projects-screen', 'projects-pages', 'capacity-
 const PLAIN = ['sessions-screen', 'chat-screen', 'live-session-screen'];
 
 describe("the Factory app's surfaces", () => {
-    it('draws every card through FactoryCard, TapRow or TapCard, never bg-card with a border', () => {
+    it('draws every card through FactoryCard, TapRow or TapCard, never with a border of its own', () => {
         const files = readdirSync(dir).filter((name) => name.endsWith('.tsx'));
-        // (The reply box keeps bg-card with its input's border: a field, not a card.)
-        const handDrawn = /\bborder-border\b[^"'`]*\bbg-card\b|\bbg-card\b[^"'`]*\bborder-border\b/;
+        // A card's edge, where it has one, is the surface's hairline (useCardSurface); a hand-drawn
+        // border-border card (bg-card, or a muted fill as a task chat's tool line had) keeps Dark's look
+        // in Light. (The reply box keeps its input's border: a field, not a card.)
         for (const name of files) {
-            expect(readFileSync(join(dir, name), 'utf8'), name).not.toMatch(handDrawn);
+            const text = readFileSync(join(dir, name), 'utf8');
+            expect(text, name).not.toMatch(/\bborder-border\b/);
+            expect(text, name).not.toMatch(/\bbg-card\b[^"'`]*\bp-4\b/);
         }
     });
 
