@@ -243,9 +243,12 @@ describe('New session on its way out (Sol r1)', () => {
 describe("the Factory app's words", () => {
     it("gives the shared components Socio's words, so a menu says Cancel, not its key", () => {
         const app = readFileSync(join(import.meta.dirname, '../../src/factory/app.tsx'), 'utf8');
-        const root = app.slice(app.indexOf('export function FactoryApp'));
+        // The root draws the Factory's screens (the fixture's, or the gate's: onboarding, the lock, the tabs) inside it.
+        const root = app.slice(app.indexOf('export function FactoryApp'), app.indexOf('function Gate'));
         expect(root.indexOf('<I18nRoot>')).toBeGreaterThan(-1);
-        expect(root.indexOf('<I18nRoot>')).toBeLessThan(root.indexOf('<Navigation'));
-        expect(root.lastIndexOf('<Navigation')).toBeLessThan(root.indexOf('</I18nRoot>'));
+        for (const screens of ['<Navigation', '<Gate', '<PluginCoverLayer']) {
+            expect(root.indexOf('<I18nRoot>')).toBeLessThan(root.indexOf(screens));
+            expect(root.lastIndexOf(screens)).toBeLessThan(root.indexOf('</I18nRoot>'));
+        }
     });
 });

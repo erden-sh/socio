@@ -99,6 +99,9 @@ describe('which Google and Apple buttons show', () => {
         // An iOS build without the iOS client id (development) or the entitlement shows neither.
         expect(socialWays(both, IPHONE_DEV)).toEqual([]);
         expect(socialWays(both, { ...IPHONE, googleIos: false })).toEqual(['apple']);
+        // The Factory build offers neither, Android's Google included.
+        expect(socialWays(both, { ...ANDROID, off: true })).toEqual([]);
+        expect(socialWays(both, { ...IPHONE, off: true })).toEqual([]);
         expect(socialWays(manifest(['google']), IPHONE)).toEqual(['google']);
         expect(socialWays(manifest([]), IPHONE)).toEqual([]);
         // No manifest (an older server): none.

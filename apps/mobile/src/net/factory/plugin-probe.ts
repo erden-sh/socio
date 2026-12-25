@@ -1,6 +1,6 @@
 import { AbortedError } from '../errors';
 
-import { FACTORY_STATUS_PATH, type StatusAnswer } from './plugin';
+import { FACTORY_STATUS_PATH, type OpenPluginSession, type StatusAnswer } from './plugin';
 
 // The plugin check's web view, the protocol only (no React Native, so Node tests hold it). A launch URL is the
 // plugin origin's sign-in handoff, whose session cookie is HttpOnly: the web view (src/factory/plugin-probe-view.tsx)
@@ -136,5 +136,63 @@ export function createProbeHost(newId: () => string): ProbeHost {
             end(id, 'error' in answer ? new Error(answer.error) : answer);
         },
         fail: (id, reason) => end(id, new Error(reason)),
+    };
+}
+
+/**
+ * The probe web view's navigation and storage settings, for `os`.
+ * - Every navigation is decided by the exact-origin rule alone: the whitelist takes everything (`*`), because
+ *   react-native-webview opens a URL the whitelist refuses in the phone's browser before it asks
+ *   `onShouldStartLoadWithRequest`; off the plugin's origin the page just doesn't go.
+ * - iOS: incognito, a store that keeps nothing. Android's incognito clears the app's whole cookie store when it
+ *   mounts (Cloudflare Access's and the broker's included) and keeps what comes after, so Android uses the app's
+ *   store, and `forgettingCookies` expires the plugin origin's cookies once each check ends.
+ */
+export function probeWebViewSettings(
+    origin: string,
+    os: 'ios' | 'android',
+): {
+    readonly originWhitelist: string[];
+    readonly onShouldStartLoadWithRequest: (request: { readonly url: string }) => boolean;
+    readonly incognito: boolean;
+} {
+    return {
+        originWhitelist: ['*'],
+        onShouldStartLoadWithRequest: (request) => onOrigin(request.url, origin),
+        incognito: os === 'ios',
+    };
+}
+
+/**
+ * `open`, with `forget` on the launch URL's origin before it and again on every ending (an answer, a failure, the
+ * person going back, a newer check), awaited before the answer goes on: the plugin session the check's web view got
+ * is not kept. The one before clears what a page still loading after an earlier check's end may have set. The stores
+ * of other origins (Cloudflare Access's, the broker's) are `forget`'s to leave alone. A `forget` that fails or leaves
+ * cookies is `onLeft`'s to say, and never changes the answer.
+ */
+export function forgettingCookies(
+    open: OpenPluginSession,
+    forget: (origin: string) => Promise<readonly string[]>,
+    onLeft: (origin: string, left: readonly string[] | Error) => void,
+): OpenPluginSession {
+    const forgetOn = async (url: string) => {
+        let origin: string | null = null;
+        try {
+            origin = new URL(url).origin;
+            const left = await forget(origin);
+            if (left.length > 0) {
+                onLeft(origin, left);
+            }
+        } catch (error) {
+            onLeft(origin ?? url, error instanceof Error ? error : new Error(String(error)));
+        }
+    };
+    return async (url, signal) => {
+        await forgetOn(url);
+        try {
+            return await open(url, signal);
+        } finally {
+            await forgetOn(url);
+        }
     };
 }

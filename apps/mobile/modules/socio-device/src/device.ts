@@ -140,6 +140,14 @@ export async function clearWebViewData(): Promise<boolean> {
 }
 
 /**
+ * The Factory app's plugin check: Android expires every cookie the web views' store sends to `origin` (at Path=/)
+ * and keeps every other origin's, answering the names still there after (none once done). iOS: does nothing, [].
+ */
+export async function forgetOriginCookies(origin: string): Promise<string[]> {
+    return native().forgetOriginCookies(origin);
+}
+
+/**
  * iOS: deletes the app switcher's snapshots of the app (CB-356), everything
  * under Library/SplashBoard/Snapshots and Library/Caches/Snapshots, and resolves
  * how many files went; rejects, once every item was tried, when any is left.

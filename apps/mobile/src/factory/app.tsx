@@ -1,27 +1,44 @@
-import { createStaticNavigation } from '@react-navigation/native';
+import { createNavigationContainerRef, createStaticNavigation, StackActions } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import * as SplashScreen from 'expo-splash-screen';
-import { useEffect } from 'react';
-import { Platform } from 'react-native';
+import { useEffect, useSyncExternalStore } from 'react';
+import { Alert, Platform } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
+import { setCommitGuard } from '../data';
+import { ActiveWorkspace } from '../live/active-scope';
 import { onPlatform, page, pageSheet, sheet } from '../navigation/presets';
+import { useRootGate } from '../navigation/root-gate';
+import { setScannedLinkOpener } from '../navigation/scanned-link';
 import { ScreenBoundary } from '../navigation/screen-boundary';
 import type { BrokerConnection } from '../net/factory/waiting';
+import { activeScope } from '../platform/active-scope';
+import { launchStatus, startLaunch } from '../platform/device-store';
+import { signOutStatus } from '../platform/sign-out';
+import { setWorkspaceScreenOpener, workspaceLinks } from '../platform/workspace-link';
+import { AppLockLayer } from '../screens/app-lock';
 import { I18nRoot } from '../screens/i18n-root';
+import { SigningOut } from '../screens/signing-out';
+import { WorkspaceFailed } from '../screens/workspace-failed';
 import { applySystemColors } from '../theme/native-colors';
 import { navigationTheme } from '../theme/navigation-theme';
 import { useScheme } from '../theme/scheme';
 import { SystemBars } from '../theme/system-bars';
-import { hasLiquidGlass } from '../ui';
+import { Banner, hasLiquidGlass, Screen, Text } from '../ui';
 
 import { ChatScreen } from './chat-screen';
 import { ConnectionProvider } from './connection';
 import { FactoryHome } from './factory-home';
 import { LiveSessionScreen } from './live-session-screen';
 import { NewSessionSheet } from './new-session-sheet';
+import { FactoryLocked, FactoryOnboarding } from './onboarding';
+import { FactoryButton } from './phone-ui';
+import { pluginGuard, pluginState } from './plugin-gate';
+import { openPluginSession, PluginProbeView } from './plugin-probe-view';
+import { PluginCoverLayer } from './plugin-screens';
+import { scannedLinkOpener } from './scanned-link';
 import { SessionInfoSheet } from './session-info-sheet';
 import { FactoryGate } from './sign-in';
 import { factoryWayOut, hasFactoryTabs } from './tabs';
@@ -34,8 +51,14 @@ import { ToolDetailsSheet } from './tool-details-sheet';
 // The Factory app's root (variant.ts `factory`; a Socio-family app for agent sessions,
 // memos/FACTORY-MOBILE-APP.md). It is compiled into the factory build alone: src/entry.ts
 // is replaced by src/factory/entry.ts when APP_VARIANT is factory (metro.config.js), so Socio's
-// bundles never contain this folder. It shares the theme and primitives with Socio. It does not open
-// a Socio workspace or sign in yet; it will sign in with Socio accounts.
+// bundles never contain this folder. It shares the theme, the primitives and the workspace store with Socio.
+//
+// A person signs in to a Socio workspace first (onboarding.tsx: Socio's own add-workspace screens), and the
+// sign-in commits only when the workspace has the Factory plugin for them (plugin-gate.ts: a commit guard on
+// Socio's sign-in, which launches the plugin in a hidden web view, plugin-probe-view.tsx, and reads its
+// /api/status; the checking and stop screens draw over everything, plugin-screens.tsx). Once a workspace is on
+// the phone the Factory's screens show, still reaching the broker through Cloudflare Access and its pairing
+// (sign-in.tsx): that path is temporary, until the plugin carries the factory's data.
 
 const fonts = Platform.OS === 'ios' ? 'ios' : 'android';
 const THEMES = { light: navigationTheme('light', fonts), dark: navigationTheme('dark', fonts) };
@@ -79,6 +102,8 @@ const Stack = createNativeStackNavigator({
     },
 });
 const Navigation = createStaticNavigation(Stack);
+const OnboardingNavigation = createStaticNavigation(FactoryOnboarding);
+const LockedNavigation = createStaticNavigation(FactoryLocked);
 
 // Development builds only: EXPO_PUBLIC_FACTORY_FIXTURE=1 puts the fixture broker (dev/fixture-broker.ts) in
 // place of the sign-in, to see the screens on a simulator. The require sits behind __DEV__, which a
@@ -91,34 +116,105 @@ const FIXTURE: BrokerConnection | null =
 
 applySystemColors();
 SplashScreen.preventAutoHideAsync().catch(() => {});
+startLaunch();
+// A sign-in is committed only when the workspace has the Factory plugin for this person.
+setCommitGuard(pluginGuard(openPluginSession));
+
+/** The onboarding stack's container, so a scanned workspace link can bring Add a workspace back to the top. */
+const onboardingRef = createNavigationContainerRef();
+const openAddWorkspace = () => {
+    if (onboardingRef.isReady()) {
+        onboardingRef.dispatch(StackActions.popTo('AddWorkspace'));
+    }
+};
+// A workspace link the QR scanner reads: held for the first screen, which probes its host.
+setWorkspaceScreenOpener(openAddWorkspace);
+setScannedLinkOpener(
+    scannedLinkOpener({
+        receive: (url) => workspaceLinks.receive(url),
+        notice: (title, message) => Alert.alert(title, message),
+    }),
+);
 
 export function FactoryApp() {
     const scheme = useScheme();
-    // The splash stays until the first frame: the gate draws its own state at once.
+    const launch = useSyncExternalStore(launchStatus.subscribe, launchStatus.get);
+    const signingOut = useSyncExternalStore(signOutStatus.subscribe, signOutStatus.get);
+    const opening = launch.kind === 'opening';
+    // The splash stays until the store has opened: the gate then knows what to show.
     useEffect(() => {
-        void SplashScreen.hideAsync();
-    }, []);
+        if (!opening) {
+            void SplashScreen.hideAsync();
+        }
+    }, [opening]);
+    if (opening) {
+        return null;
+    }
     return (
-        <GestureHandlerRootView style={{ flex: 1 }}>
-            <KeyboardProvider>
-                <SafeAreaProvider>
-                    {/* Socio's words for the shared components (the action menu's Cancel, the error
-                        boundary), which would show their keys without it. In English: the Factory app
-                        doesn't load a language (loadAppLocale), and its own words are English too. */}
-                    <I18nRoot>
-                        {FIXTURE === null ? (
-                            <FactoryGate>
-                                <Navigation theme={THEMES[scheme]} />
-                            </FactoryGate>
-                        ) : (
-                            <ConnectionProvider value={FIXTURE}>
-                                <Navigation theme={THEMES[scheme]} />
-                            </ConnectionProvider>
-                        )}
-                    </I18nRoot>
-                    <SystemBars />
-                </SafeAreaProvider>
-            </KeyboardProvider>
-        </GestureHandlerRootView>
+        // Socio's words for the shared components (the action menu's Cancel, the error boundary, the sign-in
+        // screens), which would show their keys without it.
+        <I18nRoot>
+            <GestureHandlerRootView style={{ flex: 1 }}>
+                <KeyboardProvider>
+                    <SafeAreaProvider>
+                        {/* A workspace that requires the app lock gets it here too, as in Socio. */}
+                        <AppLockLayer launched={launch.kind === 'open'}>
+                            {/* The plugin check, while it asks and when it said no: a cover over everything. */}
+                            <PluginCoverLayer>
+                                {FIXTURE !== null ? (
+                                    <ConnectionProvider value={FIXTURE}>
+                                        <Navigation theme={THEMES[scheme]} />
+                                    </ConnectionProvider>
+                                ) : launch.kind !== 'open' ? (
+                                    <LaunchFailed />
+                                ) : signingOut.kind !== 'idle' ? (
+                                    <SigningOut status={signingOut} />
+                                ) : (
+                                    <ActiveWorkspace
+                                        source={activeScope}
+                                        failed={(workspaceId) => <WorkspaceFailed workspaceId={workspaceId} />}
+                                    >
+                                        <Gate theme={THEMES[scheme]} />
+                                    </ActiveWorkspace>
+                                )}
+                            </PluginCoverLayer>
+                            <PluginProbeView />
+                        </AppLockLayer>
+                        <SystemBars />
+                    </SafeAreaProvider>
+                </KeyboardProvider>
+            </GestureHandlerRootView>
+        </I18nRoot>
+    );
+}
+
+/** What shows by the root gate (navigation/root-gate.ts): onboarding, the lock screen, or the Factory's screens. */
+function Gate({ theme }: { readonly theme: (typeof THEMES)['light'] }) {
+    const gate = useRootGate();
+    // Switch workspace on the stop screen starts the sign-in screens over: a new key is a new stack.
+    const { resets } = useSyncExternalStore(pluginState.subscribe, pluginState.get);
+    if (gate === 'add-workspace') {
+        return <OnboardingNavigation key={resets} ref={onboardingRef} theme={theme} />;
+    }
+    if (gate === 'locked') {
+        return <LockedNavigation theme={theme} />;
+    }
+    return (
+        <FactoryGate>
+            <Navigation theme={theme} />
+        </FactoryGate>
+    );
+}
+
+/** The store didn't open: nothing on the phone was deleted, and Try again opens it again. */
+function LaunchFailed() {
+    return (
+        <Screen testID="launch-failed-screen" centered>
+            <Text accessibilityRole="header" variant="heading" className="text-center">
+                Factory couldn’t open
+            </Text>
+            <Banner tone="error">Your data on this phone couldn’t be read. Nothing was deleted.</Banner>
+            <FactoryButton label="Try again" icon="rotate-ccw" onPress={startLaunch} testID="launch-try-again" />
+        </Screen>
     );
 }
