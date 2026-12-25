@@ -72,6 +72,8 @@ const TWO_QUESTIONS = {
 const raw = fixtureAnswers(NOW).waiting as { items: unknown[] };
 const list = readWaiting({ ...raw, items: [...raw.items, TWO_QUESTIONS] });
 const ask = (id: number) => list.sessionApprovals.find((item) => item.id === id) as SessionApproval;
+/** What the waiting list reads as; a test may swap it and must put it back. */
+const current = { list };
 
 const navigate = vi.fn();
 const goBack = vi.fn();
@@ -81,7 +83,7 @@ const refresh = vi.fn(() => Promise.resolve());
 vi.mock('@react-navigation/native', () => ({ useNavigation: () => ({ navigate, goBack, isFocused: () => true }) }));
 vi.mock('../../src/factory/connection', () => ({ useConnection: () => broker }));
 vi.mock('../../src/factory/use-waiting', () => ({
-    useWaiting: () => ({ state: { kind: 'ready', list }, refresh }),
+    useWaiting: () => ({ state: { kind: 'ready', list: current.list }, refresh }),
 }));
 vi.mock('../../src/factory/use-work', () => ({ useWork: () => ({ state: { kind: 'loading' }, refresh }) }));
 vi.mock('../../src/factory/failure-banners', () => ({ FailureBanners: () => null }));
@@ -114,6 +116,9 @@ const { SessionAskCard, UnansweredCard } = await import('../../src/factory/inbox
 const { SessionAskSheet } = await import('../../src/factory/session-ask-sheet');
 const { ApprovalSheet } = await import('../../src/factory/inbox-sheets');
 const { ApprovalPanel } = await import('../../src/factory/approval-panel');
+const { WaitingScreen } = await import('../../src/factory/waiting-screen');
+const { SESSION_REQUESTS_TITLE } = await import('../../src/factory/waiting-session-card');
+const { NOTHING_WAITING } = await import('../../src/factory/waiting-view');
 
 /** Lets the fixture's reads and the decision's request settle. */
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
@@ -362,5 +367,119 @@ describe("a task's approval (factory-332)", () => {
         view.type('approval-41-decide-reason', 'Checked');
         await view.press('approval-41-decide-confirm');
         expect(posts().map((call) => call.body)).toEqual([{ id: 41, decision: 'allow', reason: 'Checked' }]);
+    });
+});
+
+describe("Android's Waiting page: interactive sessions' requests (factory-317)", () => {
+    // Android's one-page home (factory-home.tsx) is this page. It has not been seen on an Android
+    // device: these render it as the iOS sheet's tests do, with the same request, choices and forms.
+    const words = (node: ReactTestRenderer['root']) =>
+        node
+            .findAllByType('text' as never)
+            .flatMap((text) => [text.props.children].flat())
+            .filter((child): child is string => typeof child === 'string');
+    const page = async () => {
+        const view = await mount(h(WaitingScreen, {}));
+        const cardOf = (id: number) => view.tree.root.findByProps({ testID: `waiting-session-ask-${id}` });
+        const pressIn = async (id: number, testID: string) => {
+            await act(() => cardOf(id).findByProps({ testID }).props.onPress());
+            await settle();
+        };
+        return { ...view, cardOf, pressIn };
+    };
+
+    it('shows every session request first, newest first, before the tasks', async () => {
+        const view = await page();
+        const shown = words(view.tree.root);
+        expect(shown.indexOf(SESSION_REQUESTS_TITLE)).toBe(0);
+        const ids = view.tree.root
+            .findAll(
+                (node) => typeof node.props.testID === 'string' && /^waiting-session-ask-\d+$/.test(node.props.testID),
+            )
+            .filter((node) => (node.type as unknown) === 'factory-card')
+            .map((node) => Number(String(node.props.testID).split('-').at(-1)));
+        const newestFirst = [...list.sessionApprovals].sort((a, b) => b.at - a.at).map((item) => item.id);
+        expect(ids).toEqual(newestFirst);
+        expect(ids.sort()).toEqual([42, 43, 44, 45]);
+        // The permission says what it asks in words, as on iOS (factory-330), never its JSON.
+        expect(words(view.cardOf(42))).toEqual(
+            expect.arrayContaining(['Push 2 commits to main', 'git push origin main']),
+        );
+        expect(words(view.cardOf(42)).some((line) => line.includes('"command"'))).toBe(false);
+    });
+
+    it('approves a permission with the reason typed, once its detail has loaded, and reads the list again', async () => {
+        refresh.mockClear();
+        const view = await page();
+        await view.pressIn(42, 'waiting-session-ask-42-decide-approve');
+        await act(() =>
+            view
+                .cardOf(42)
+                .findByProps({ testID: 'waiting-session-ask-42-decide-reason' })
+                .props.onChangeText('Checked'),
+        );
+        await view.pressIn(42, 'waiting-session-ask-42-decide-confirm');
+        expect(posts().map((call) => call.body)).toEqual([{ id: 42, decision: 'allow', reason: 'Checked' }]);
+        expect(refresh).toHaveBeenCalled();
+    });
+
+    it("answers a question with its choice's tap", async () => {
+        const view = await page();
+        await view.pressIn(43, 'session-question-0-choice-1');
+        expect(posts().map((call) => call.body)).toEqual([
+            {
+                id: 43,
+                decision: 'allow',
+                reason: 'answered on the phone',
+                answers: { 'Delete the 2019 tags too?': 'Keep them' },
+            },
+        ]);
+    });
+
+    it("fills a form in and sends what's filled in", async () => {
+        const view = await page();
+        await act(() =>
+            view.cardOf(44).findByProps({ testID: 'session-form-folder' }).props.onChangeText('docs/index'),
+        );
+        await view.pressIn(44, 'session-form-send');
+        expect(posts().map((call) => call.body)).toEqual([
+            { id: 44, decision: 'allow', reason: 'answered on the phone', answers: { folder: 'docs/index' } },
+        ]);
+    });
+
+    it('declines a question, and says why the broker refused, in that card only', async () => {
+        refuse.message = 'This request was already answered.';
+        const view = await page();
+        await view.pressIn(45, 'waiting-session-ask-45-decline');
+        expect(posts().map((call) => call.body)).toEqual([
+            { id: 45, decision: 'deny', reason: 'declined on the phone' },
+        ]);
+        expect(
+            view
+                .cardOf(45)
+                .findAllByType('banner' as never)
+                .map((node) => node.props.children),
+        ).toEqual(['This request was already answered.']);
+        expect(view.cardOf(43).findAllByType('banner' as never)).toHaveLength(0);
+    });
+
+    it("opens the session's live page", async () => {
+        const view = await page();
+        await view.pressIn(43, 'waiting-session-ask-43-open');
+        expect(navigate).toHaveBeenCalledWith('LiveSession', { id: 's-3' });
+    });
+
+    it('never says nothing is waiting while a session asks', async () => {
+        current.list = { ...list, items: [], sessions: [], signins: [] };
+        try {
+            const view = await page();
+            expect(words(view.tree.root)).not.toContain(NOTHING_WAITING);
+            expect(words(view.tree.root)).toContain(SESSION_REQUESTS_TITLE);
+            current.list = { ...list, items: [], sessions: [], sessionApprovals: [], signins: [] };
+            const empty = await page();
+            expect(words(empty.tree.root)).toContain(NOTHING_WAITING);
+        } finally {
+            current.list = list;
+        }
     });
 });

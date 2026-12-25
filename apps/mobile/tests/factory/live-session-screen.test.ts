@@ -326,9 +326,10 @@ describe('a run of tool calls, in its sheet', () => {
         const commands = await render(
             h(ToolDetailsSheet, { route: { params: { session: 's-1', group: key(0) } } } as never),
         );
-        const fine = output(commands, '$ pnpm icon:render');
+        // The command's result, not its input: a result drawn as a failure would show here (Sol r2 on #457).
+        const fine = output(commands, 'Rendered assets/icon.png (1024 × 1024)');
         expect(fine.tone).toBe('default');
-        expect(fine.box).not.toContain('destructive');
+        expect(fine.box).toBe('rounded-xl bg-muted px-3 py-2');
     });
 
     it('keeps what it read and says a later read failed', async () => {
@@ -464,20 +465,59 @@ describe('what the screen does when the person acts, or the broker signals', () 
         expect(list.props.maintainScrollAtEnd).not.toBe(false);
     });
 
-    it("reads again shortly after a sessions' signal, once for a burst, and not for a task's", async () => {
-        await render(h(LiveSessionScreen, { route: { params: { id: 's-1' } } } as never));
-        const reads = transcriptReads().length;
+    /** Sends each signal to the screen, lets the read delay pass, then lets any read settle. */
+    async function signal(...changes: { type: string; task: string | null }[]) {
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
         try {
             act(() => {
                 for (const listener of signals) {
-                    listener({ type: 'sessions-changed', task: null });
-                    listener({ type: 'session-reply', task: null });
-                    listener({ type: 'task', task: 't-1' });
+                    for (const change of changes) {
+                        listener(change);
+                    }
                 }
             });
             act(() => {
                 vi.advanceTimersByTime(CHANGE_DELAY_MS);
+            });
+        } finally {
+            vi.useRealTimers();
+        }
+        await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 10));
+        });
+    }
+
+    it("doesn't read the transcript again for a task's signal alone (Sol r2 on #456)", async () => {
+        await render(h(LiveSessionScreen, { route: { params: { id: 's-1' } } } as never));
+        const reads = transcriptReads().length;
+        await signal({ type: 'task', task: 't-1' });
+        expect(transcriptReads().length).toBe(reads);
+    });
+
+    it("reads again shortly after a sessions' signal, once for a burst spread over time (Sol r1 on #473)", async () => {
+        await render(h(LiveSessionScreen, { route: { params: { id: 's-1' } } } as never));
+        const reads = transcriptReads().length;
+        const burst = [
+            { type: 'sessions-changed', task: null },
+            { type: 'session-reply', task: null },
+            { type: 'sessions-changed', task: null },
+        ];
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        try {
+            // Each signal in its own turn, well inside the delay of the one before, with any read let settle.
+            for (const change of burst) {
+                act(() => {
+                    for (const listener of signals) {
+                        listener(change);
+                    }
+                });
+                await act(async () => {
+                    await vi.advanceTimersByTimeAsync(CHANGE_DELAY_MS / 2);
+                });
+                expect(transcriptReads().length).toBe(reads);
+            }
+            await act(async () => {
+                await vi.advanceTimersByTimeAsync(CHANGE_DELAY_MS / 2);
             });
         } finally {
             vi.useRealTimers();
