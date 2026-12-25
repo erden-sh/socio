@@ -334,7 +334,7 @@ export function createPluginConnection({
     };
 
     /** The machine that holds `item`, or why there is none to ask: one lookup in the owner map. */
-    const machineOf = (item: string): string | Response => {
+    const machineOf = (item: string, write = false): string | Response => {
         const kept = new Set((machines ?? []).map((each) => each.machine));
         const found = [...(owners.get(item)?.machines ?? [])].filter(
             (machine) => machines === null || kept.has(machine),
@@ -342,7 +342,8 @@ export function createPluginConnection({
         if (found.length === 1) {
             return found[0]!;
         }
-        if (found.length === 0 && machines?.length === 1) {
+        // A read may go to the only machine there is; a write goes only where a view placed what it acts on.
+        if (found.length === 0 && !write && machines?.length === 1) {
             return machines[0]!.machine;
         }
         return json(404, {
@@ -350,8 +351,33 @@ export function createPluginConnection({
         });
     };
 
-    /** One call to a machine, its pending answer followed. */
+    /**
+     * One call to a machine, its pending answer followed. A write that gets no answer, at its post or while its result
+     * is asked for, may still have been done: it says to look, never to try again blindly.
+     */
     const callOn = async (machine: string, op: string, query: URLSearchParams, signal?: AbortSignal, body?: Json) => {
+        if (body === undefined) {
+            return exchangeCall(machine, op, query, signal);
+        }
+        try {
+            return await exchangeCall(machine, op, query, signal, body);
+        } catch (error) {
+            if (error instanceof NetworkError) {
+                return json(504, {
+                    error: `${machine}’s answer didn’t arrive. Pull to refresh to see whether it went through.`,
+                });
+            }
+            throw error;
+        }
+    };
+
+    const exchangeCall = async (
+        machine: string,
+        op: string,
+        query: URLSearchParams,
+        signal?: AbortSignal,
+        body?: Json,
+    ) => {
         const ask = new URLSearchParams({ machine });
         for (const [name, value] of query) {
             ask.append(name, value);
@@ -658,9 +684,9 @@ export function createPluginConnection({
             machine = held.machine;
             body = { ...body, id: held.id };
         } else if (action.by === 'profile') {
-            machine = machineOf(profileKey(String(body.profile), body.cwd));
+            machine = machineOf(profileKey(String(body.profile), body.cwd), true);
         } else {
-            machine = machineOf(String(body[action.by] ?? ''));
+            machine = machineOf(String(body[action.by] ?? ''), true);
         }
         if (machine instanceof Response) {
             return machine;

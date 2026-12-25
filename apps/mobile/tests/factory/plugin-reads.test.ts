@@ -76,6 +76,18 @@ function machine(): Answers {
     return answers;
 }
 
+/** The fields each action's body must carry, as the broker's phone API checks them. */
+const ACTION_FIELDS: Readonly<Record<string, readonly string[]>> = {
+    answer: ['task', 'question', 'text'],
+    approve: ['id', 'decision', 'reason'],
+    send: ['to', 'text'],
+    ack: ['task', 'rev'],
+    start: ['profile', 'cwd', 'goal'],
+    cancel: ['task'],
+    'session-send': ['session', 'text'],
+    'session-ack': ['session', 'rev'],
+};
+
 /** A machine with only some of its lists: no sessions listed, or nothing waiting. */
 function without(...lists: ('sessions' | 'waiting' | 'work')[]): Answers {
     const answers = machine();
@@ -184,6 +196,8 @@ interface FakeOptions {
     holdViews: Promise<void> | null;
     /** The next answer to which run is current is made as asked, then held until this settles. */
     holdChange: Promise<void> | null;
+    /** A write's answer is lost on the way back: its post's, or its result's when asked for. */
+    loseAnswer: 'post' | 'poll' | null;
     /** Which run is current can't be told: no answer, or a refusal. */
     changeFails: 'network' | 'status' | null;
     /** Per view: held before its answer is made (`before`), or after (`after`). */
@@ -218,6 +232,7 @@ function fakePlugin(
         holdViews: null,
         holdChange: null,
         changeFails: null,
+        loseAnswer: null,
         before: {},
         after: {},
         holdOps: {},
@@ -278,6 +293,10 @@ function fakePlugin(
             await hold;
             return json(answer);
         }
+        if (at.pathname === '/api/app/call' && state.loseAnswer === 'poll') {
+            state.loseAnswer = null;
+            throw new TypeError('Network request failed');
+        }
         if (at.pathname === '/api/app/call') {
             const id = at.searchParams.get('id') ?? '';
             const answer = pending.get(id);
@@ -298,7 +317,17 @@ function fakePlugin(
         await state.holdOps[view];
         if (init.method === 'POST') {
             // An action, run once by that machine's broker: kept, and answered as the fixture broker answers.
-            posts.push({ host, op: view, body: JSON.parse(String(init.body)) as Obj });
+            const body = JSON.parse(String(init.body)) as Obj;
+            posts.push({ host, op: view, body });
+            // The broker's own checks: each action's fields, as its phone API refuses a body without them.
+            const missing = (ACTION_FIELDS[view] ?? []).filter((field) => body[field] === undefined);
+            if (missing.length > 0) {
+                return json({ error: `missing ${missing.join(', ')}` }, 400);
+            }
+            if (state.loseAnswer === 'post') {
+                state.loseAnswer = null;
+                throw new TypeError('Network request failed');
+            }
             const done = fixtureWrite(new URL(`https://broker.invalid/api/${view}`));
             if (state.slowCalls > 0) {
                 state.slowCalls -= 1;
@@ -979,13 +1008,14 @@ describe('actions, through the plugin to the machine that holds what they act on
             'a:session-send',
             'a:session-ack',
         ]);
-        expect(posts[0]!.body).toEqual({
-            task: question.task,
-            question: (question as { question: string }).question,
-            text: 'Wait for main',
-        });
-        expect(posts[2]!.body).toEqual({ to: work.tasks[0]!.id, text: 'Go on' });
-        expect(posts[5]!.body).toEqual({ session: session.session, rev: session.rev });
+        expect(posts.map((each) => each.body)).toEqual([
+            { task: question.task, question: (question as { question: string }).question, text: 'Wait for main' },
+            { task: result.task, rev: (result as { rev: number }).rev },
+            { to: work.tasks[0]!.id, text: 'Go on' },
+            { task: work.tasks[0]!.id },
+            { session: 's-3', text: 'Yes' },
+            { session: session.session, rev: session.rev },
+        ]);
     });
 
     it('decides an approval on its own machine by its broker’s id, two machines’ same ids apart', async () => {
@@ -1002,6 +1032,16 @@ describe('actions, through the plugin to the machine that holds what they act on
             'rog:43',
             'rog:44',
         ]);
+        const asked = list.sessionApprovals.find((item) => item.questions !== null)!;
+        await decideApproval(connection, asked, 'allow', 'Answered', {
+            [asked.questions![0]!.question]: 'Delete them',
+        });
+        expect(posts.at(-1)!.body).toEqual({
+            id: 43,
+            decision: 'allow',
+            reason: 'Answered',
+            answers: { [asked.questions![0]!.question]: 'Delete them' },
+        });
         expect(posts[0]!.body).toMatchObject({ decision: 'allow', reason: 'Checked the diff' });
     });
 
@@ -1009,10 +1049,17 @@ describe('actions, through the plugin to the machine that holds what they act on
         const { connection, posts, calls } = await twoMachines();
         const task = await startTask(connection, { profile: 'Ada', cwd: '/home/ada/code/web', goal: 'Fix the gate' });
         expect(task).toBe('t-new-1');
-        expect(posts.at(-1)).toMatchObject({
+        expect(posts.at(-1)).toEqual({
             host: 'a',
             op: 'start',
-            body: { profile: 'Ada', cwd: '/home/ada/code/web' },
+            body: { profile: 'Ada', cwd: '/home/ada/code/web', goal: 'Fix the gate' },
+        });
+        await startTask(connection, { profile: 'Ada', cwd: '/home/ada/code/gates', goal: 'Gate', kind: 'review' });
+        expect(posts.at(-1)!.body).toEqual({
+            profile: 'Ada',
+            cwd: '/home/ada/code/gates',
+            goal: 'Gate',
+            kind: 'review',
         });
         await loadChat(connection, task).catch(() => {});
         expect(calls('chat').at(-1)!.searchParams.get('machine')).toBe('a');
@@ -1020,7 +1067,7 @@ describe('actions, through the plugin to the machine that holds what they act on
         await expect(
             startTask(connection, { profile: 'Ada', cwd: '/home/ada/elsewhere', goal: 'Nope' }),
         ).rejects.toMatchObject({ status: 404 });
-        expect(posts).toHaveLength(1);
+        expect(posts).toHaveLength(2);
     });
 
     it('sends a write once, and says to look before trying again when its machine didn’t answer in time', async () => {
@@ -1032,6 +1079,36 @@ describe('actions, through the plugin to the machine that holds what they act on
             message: 'a didn’t answer in time. Pull to refresh to see whether it went through.',
         });
         expect(posts).toHaveLength(1);
+    });
+
+    it('says to look, never to retry, when a write’s answer is lost at its post or its result', async () => {
+        for (const lost of ['post', 'poll'] as const) {
+            const { connection, state, posts, work } = await twoMachines();
+            if (lost === 'poll') {
+                state.slowCalls = 1;
+            }
+            state.loseAnswer = lost;
+            await expect(sendMessage(connection, work.tasks[0]!.id, 'Go on')).rejects.toMatchObject({
+                status: 504,
+                message: 'a’s answer didn’t arrive. Pull to refresh to see whether it went through.',
+            });
+            expect(posts).toHaveLength(1);
+        }
+    });
+
+    it('sends a write only where a view placed what it acts on, even with one machine', async () => {
+        const { connection, state, posts } = fakePlugin({ a: machine() });
+        await loadWork(connection);
+        await expect(sendMessage(connection, 'no-such-task', 'Hi')).rejects.toMatchObject({ status: 404 });
+        await expect(
+            startTask(connection, { profile: 'Ada', cwd: '/home/ada/elsewhere', goal: 'Nope' }),
+        ).rejects.toMatchObject({ status: 404 });
+        // The machine that held the task is gone: the one left isn't sent its write.
+        state.rev = 13;
+        state.machines = { b: without('sessions', 'waiting', 'work') };
+        await loadWork(connection);
+        await expect(sendMessage(connection, 't-ada-1', 'Hi')).rejects.toMatchObject({ status: 404 });
+        expect(posts).toEqual([]);
     });
 
     it('sends nothing it can’t place, and no Claude sign-in code until the plugin relays one', async () => {
