@@ -17,8 +17,10 @@ import {
     meterWords,
     resetLine,
     roomCount,
+    roomLabel,
     statusNote,
     workingCount,
+    workingLabel,
     workingTotal,
 } from '../../src/factory/capacity-view';
 import { createFixtureBroker } from '../../src/factory/dev/fixture-broker';
@@ -81,6 +83,20 @@ describe('a meter', () => {
         expect(meterRight(five, NOW)).toBe('84% · near its limit · resets in 20 min');
         expect(meterRight(week, NOW)).toBe('92% · at its limit · resets in 36 h');
         expect(meterRight(meters(usage({ resets5h: null }), PARK)[0], NOW)).toBe('40%');
+    });
+});
+
+describe("the tiles' words (board C1)", () => {
+    it('say one session and one account in the singular, any other count in the plural', () => {
+        expect(workingLabel(1)).toBe('session working');
+        for (const count of [0, 2, 12, null]) {
+            expect(workingLabel(count)).toBe('sessions working');
+        }
+        const list = (n: number) => ({ accounts: Array.from({ length: n }, () => usage()), thresholds: PARK }) as never;
+        expect(roomLabel(list(1))).toBe('account with room');
+        expect(roomLabel(list(3))).toBe('accounts with room');
+        expect(roomLabel(list(0))).toBe('accounts with room');
+        expect(roomLabel(null)).toBe('accounts with room');
     });
 });
 

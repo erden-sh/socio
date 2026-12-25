@@ -19,6 +19,8 @@ import {
     LIMIT_WORDS,
     resetLine,
     roomCount,
+    roomLabel,
+    workingLabel,
     toneWord,
     workingTotal,
 } from './capacity-view';
@@ -88,12 +90,12 @@ function ConnectedCapacity({ connection }: { readonly connection: BrokerConnecti
             <View className="flex-row gap-3">
                 <Stat
                     value={working === null ? '–' : String(working)}
-                    label="sessions working"
+                    label={workingLabel(working)}
                     testID="capacity-working"
                 />
                 <Stat
                     value={accountList === null ? '–' : roomCount(accountList)}
-                    label="accounts with room"
+                    label={roomLabel(accountList)}
                     testID="capacity-room"
                 />
             </View>

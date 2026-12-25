@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Linking, View } from 'react-native';
+import { Linking } from 'react-native';
 
 import { type BrokerConnection, sendSigninCode, steadyNow, type WaitingSignin } from '../net/factory/waiting';
 import { Banner, Text } from '../ui';
 
+import { KindHead } from './inbox-kind';
+import { KIND_LOOK } from './inbox-view';
 import { FactoryButton, FactoryCard, FactoryField } from './phone-ui';
 import {
     nextTick,
@@ -84,19 +86,18 @@ export function SigninCard({
     };
     return (
         <FactoryCard className="gap-2 rounded-3xl p-4" testID={`inbox-signin-${item.account}`}>
-            <View className="flex-row items-center gap-2">
-                <Text variant="footnote" weight="semibold" tone="primary">
-                    {SIGNIN_WORD}
-                </Text>
-                <Text variant="footnote" tone="muted" className="flex-1" numberOfLines={1}>
-                    {item.account}
-                </Text>
-                {left === null ? null : (
-                    <Text variant="footnote" tone={expired ? 'destructive' : 'muted'}>
-                        {left}
-                    </Text>
-                )}
-            </View>
+            <KindHead
+                look={KIND_LOOK.signin}
+                word={SIGNIN_WORD}
+                who={item.account}
+                corner={
+                    left === null ? null : (
+                        <Text variant="footnote" tone={expired ? 'destructive' : 'muted'}>
+                            {left}
+                        </Text>
+                    )
+                }
+            />
             <Text variant="body" weight="semibold">
                 {signinTitle(item)}
             </Text>
