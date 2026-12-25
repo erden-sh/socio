@@ -369,6 +369,24 @@ describe('what the screen does when the person acts, or the broker signals', () 
         expect(transcriptReads().at(-1)).toMatch(/^id=s-1&after=/);
     });
 
+    it('reads once when each answer says a new since, and not again because of it (factory-319)', async () => {
+        // The fixture broker on a phone counts since from its clock, so each answer's since is new; the
+        // transcript's since used to start another read, in a loop that starved the JS thread.
+        let answered = 0;
+        answer.fn = (url) => {
+            if (url.pathname !== '/api/session/transcript') {
+                return undefined;
+            }
+            answered += 1;
+            return { ...transcriptOf('s-4'), since: NOW - 7_200_000 + answered, now: NOW + answered };
+        };
+        await render(h(LiveSessionScreen, { route: { params: { id: 's-4' } } } as never));
+        await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 50));
+        });
+        expect(transcriptReads()).toEqual(['id=s-4']);
+    });
+
     it('sends a reply, says it was handed over, and reads the session again', async () => {
         const tree = await render(h(LiveSessionScreen, { route: { params: { id: 's-1' } } } as never));
         const composer = () => tree.root.find((node) => (node.type as unknown) === 'composer');
