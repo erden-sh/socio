@@ -37,6 +37,7 @@ import { NewSessionSheet } from './new-session-sheet';
 import { FactoryNotificationAskSheet, NotificationAskLayout } from './notification-ask';
 import { FactoryLocked, FactoryOnboarding } from './onboarding';
 import { FactoryButton } from './phone-ui';
+import { PluginConnectionProvider } from './plugin-connection';
 import { pluginGuard, pluginState } from './plugin-gate';
 import { openPluginSession, PluginProbeView } from './plugin-probe-view';
 import { PluginCoverLayer } from './plugin-screens';
@@ -260,10 +261,11 @@ function Gate({ theme }: { readonly theme: (typeof THEMES)['light'] }) {
     if (gate === 'locked') {
         return <LockedNavigation theme={theme} />;
     }
+    // The Factory's screens read the workspace's Factory plugin with the workspace's sign-in: no Access.
     return (
-        <FactoryGate>
+        <PluginConnectionProvider>
             <Navigation theme={theme} />
-        </FactoryGate>
+        </PluginConnectionProvider>
     );
 }
 

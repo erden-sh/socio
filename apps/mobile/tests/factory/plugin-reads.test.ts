@@ -1,9 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { fixtureAnswers, fixtureRead } from '../../src/factory/dev/fixture-broker';
 import type { AuthedFetch } from '../../src/net/authed-fetch';
+import { AbortedError } from '../../src/net/errors';
 import { loadAccounts } from '../../src/net/factory/accounts';
 import { loadChat } from '../../src/net/factory/chat';
+import { clip } from '../../src/net/factory/plugin-details';
 import { createPluginSession } from '../../src/net/factory/plugin-session';
 import { createPluginConnection, flatten, PLUGIN_ROUTE_ORIGIN } from '../../src/net/factory/plugin-transport';
 import { loadProjects } from '../../src/net/factory/projects';
@@ -13,11 +15,11 @@ import { BrokerError, loadApprovalDetail, loadWaiting, readWaiting } from '../..
 import { loadWork } from '../../src/net/factory/work';
 import type { FetchFunction } from '../../src/net/fetch-function';
 
-// The Factory app's reads through the Factory plugin on the workspace (socio-78 PR 6a-2), over the plugin session
-// (plugin-session.test.ts): every view and one item's reads, routed by the owner map, answered by a fake plugin. Each
-// machine is a fixture broker whose views go through the broker's push cut (link-app.ts `phoneViews`) and the
-// plugin's join (phone.ts `view`); one item's reads are relayed to the machine named (app-call.ts), with its pending
-// answers and the calls it lets go.
+// The Factory app's reads through the Factory plugin on the workspace (socio-78 PRs 6a-2 and 6a-3), over the plugin
+// session (plugin-session.test.ts): every view and one item's reads, routed by the owner map, what the push leaves
+// out read back, and the change poll, answered by a fake plugin. Each machine is a fixture broker whose views go
+// through the broker's push cut (link-app.ts `phoneViews`) and the plugin's join (phone.ts `view`); one item's reads
+// are relayed to the machine named (app-call.ts), with its pending answers and the calls it lets go.
 
 const NOW = Date.UTC(2026, 11, 11, 9, 41);
 const WORKSPACE = 'https://acme.example.test';
@@ -31,9 +33,36 @@ type Obj = Record<string, unknown>;
 const pick = (from: Obj, fields: readonly string[]) =>
     Object.fromEntries(fields.filter((field) => Object.hasOwn(from, field)).map((field) => [field, from[field]]));
 
-/** A machine: a fixture broker's answers. */
+/** A machine whose approvals' whole requests hold what its waiting list shows (questions, a form's schema). */
 function machine(): Answers {
-    return fixtureAnswers(NOW);
+    const answers = fixtureAnswers(NOW);
+    const approvals = answers.approvals as Record<number, Obj>;
+    approvals[43]!.input = JSON.stringify({
+        questions: [
+            {
+                question: 'Delete the 2019 tags too?',
+                header: 'Old tags',
+                multiSelect: false,
+                options: [
+                    { label: 'Delete them', description: 'Nothing has pulled them since March.' },
+                    { label: 'Keep them', description: 'Leave the 2019 tags where they are.' },
+                ],
+            },
+        ],
+    });
+    approvals[44]!.input = JSON.stringify({
+        server: 'docs',
+        message: 'Where should the index go?',
+        schema: {
+            type: 'object',
+            properties: {
+                folder: { type: 'string', title: 'Folder' },
+                rebuild: { type: 'boolean', title: 'Rebuild now' },
+            },
+            required: ['folder'],
+        },
+    });
+    return answers;
 }
 
 /** A machine that lists no session and has nothing waiting. */
@@ -114,8 +143,14 @@ interface FakeOptions {
     slowCalls: number;
     /** The plugin lets every pending call go (404 `no_call`) on its next ask. */
     letGo: boolean;
-    /** The views' revision. */
+    launchStatus: number;
+    /** The handoff sets no cookie. */
+    noCookie: boolean;
+    /** Answers to the change poll, in order; then the last again, unchanged. */
+    changes: Obj[];
     rev: number;
+    /** Machines whose approval reads fail. */
+    failingDetails: Set<string>;
     /** The views' epoch (the plugin's process). */
     epoch: string;
     /** Held until it settles: every view's answer (made when asked), and every call to a machine. */
@@ -123,6 +158,8 @@ interface FakeOptions {
     /** Per view: held before its answer is made (`before`), or after (`after`). */
     before: Record<string, Promise<void>>;
     after: Record<string, Promise<void>>;
+    /** Held until it settles: every call to a machine for one op (`session`, `approval`). */
+    holdOps: Record<string, Promise<void>>;
 }
 
 /** A workspace and its Factory plugin: the launch, the handoff, the views and the calls, every request kept. */
@@ -136,19 +173,27 @@ function fakePlugin(start: Readonly<Record<string, Answers>> = { beastie: machin
         launches: 0,
         slowCalls: 0,
         letGo: false,
+        launchStatus: 200,
+        noCookie: false,
+        changes: [],
         rev: 12,
+        failingDetails: new Set(),
         epoch: 'e-1',
         holdViews: null,
         before: {},
         after: {},
+        holdOps: {},
         machines: start,
     };
+    let lastChange: Obj = { rev: 12, changed: false, epoch: 'e-1' };
     const request: AuthedFetch = async (path, init) => {
         expect(path).toBe('/api/plugins/factory/launch');
         expect(init?.json).toEqual({ next: '/' });
         state.launches += 1;
         code += 1;
-        return json({ url: `${PLUGIN}/__cb/auth?code=c${code}` });
+        return state.launchStatus === 200
+            ? json({ url: `${PLUGIN}/__cb/auth?code=c${code}` })
+            : json({ error: 'no' }, state.launchStatus);
     };
     const fetch: FetchFunction = async (url, init) => {
         const headers = (init.headers ?? {}) as Record<string, string>;
@@ -160,8 +205,11 @@ function fakePlugin(start: Readonly<Record<string, Answers>> = { beastie: machin
         if (at.pathname === '/__cb/auth') {
             session += 1;
             live.add(`__Host-cb_app=s${session}`);
-            const set = `__Host-cb_app=s${session}; Path=/; HttpOnly; Secure`;
-            return new Response(null, { status: 303, headers: { location: '/', 'set-cookie': set } });
+            const headers: Record<string, string> = { location: '/' };
+            if (!state.noCookie) {
+                headers['set-cookie'] = `__Host-cb_app=s${session}; Path=/; HttpOnly; Secure`;
+            }
+            return new Response(null, { status: 303, headers });
         }
         if (headers.cookie === undefined || !live.has(headers.cookie)) {
             return json({ error: 'Open Factory from Socio' }, 401);
@@ -173,6 +221,10 @@ function fakePlugin(start: Readonly<Record<string, Answers>> = { beastie: machin
             await state.holdViews;
             await state.after[view];
             return json(body);
+        }
+        if (at.pathname === '/api/app/changes') {
+            lastChange = state.changes.shift() ?? { ...lastChange, changed: false };
+            return json(lastChange);
         }
         if (at.pathname === '/api/app/call') {
             const id = at.searchParams.get('id') ?? '';
@@ -190,6 +242,10 @@ function fakePlugin(start: Readonly<Record<string, Answers>> = { beastie: machin
         const answers = state.machines[host];
         if (answers === undefined) {
             return json({ error: 'unknown_machine' }, 404);
+        }
+        await state.holdOps[view];
+        if (view === 'approval' && state.failingDetails.has(host)) {
+            return json({ error: 'The broker answered 500.' }, 502);
         }
         const query = new URLSearchParams(at.search);
         query.delete('machine');
@@ -214,28 +270,153 @@ function fakePlugin(start: Readonly<Record<string, Answers>> = { beastie: machin
     const connection = createPluginConnection({
         session: plugin,
         signal: scope.signal,
+        sleep: () => new Promise((resolve) => setTimeout(resolve, 1)),
     });
     const calls = (op: string) => requests.filter((r) => r.url.pathname === `/api/app/${op}`).map((r) => r.url);
     return { plugin, requests, state, live, scope, connection, calls };
 }
 
 describe('every view through the plugin, as the broker’s', () => {
-    it('reads Waiting as the broker’s, a question or a form left out and counted until its request is read back', async () => {
+    it('reads Waiting with what the push left out read back: requests, questions, forms and replies', async () => {
         const { connection } = fakePlugin();
         const list = await loadWaiting(connection);
         const direct = readWaiting(machine().waiting);
+        expect(list.unreadable).toBe(0);
         expect(list.items.map((item) => [item.type, item.task])).toEqual(
             direct.items.map((item) => [item.type, item.task]),
         );
-        // The push keeps only a request's tool: a permission shows it; a question and a form can't show without
-        // their request (read back in 6a-3), so they are counted, never shown as a permission.
-        expect(list.sessionApprovals.map((item) => [item.text, item.questions, item.form])).toEqual([
-            ['Bash', null, null],
-        ]);
-        expect(list.unreadable).toBe(2);
+        // Each session request is the kind it is: a permission, a question with its choices, a form with its fields.
+        expect(list.sessionApprovals.map(({ questions, form }) => ({ questions, form }))).toEqual(
+            direct.sessionApprovals.map(({ questions, form }) => ({ questions, form })),
+        );
+        expect(list.sessionApprovals[0]!.text).toBe(
+            'Bash {"command":"git push origin main","description":"Push 2 commits to main"}',
+        );
+        const approval = list.items.find((item) => item.type === 'approval')!;
+        expect(approval.text).toMatch(/^Bash \{"command":"git push origin gates\/arm64-images"/);
+        // A session waiting on the person shows its last reply again.
+        const texts = fixtureAnswers(NOW).sessionTexts as Record<string, string>;
+        expect(list.sessions.map((each) => each.text)).toEqual(
+            list.sessions.map((each) => clip(texts[each.session] ?? '', 300).text),
+        );
         // Sign-ins aren't pushed (their page is opened on the phone itself), so none shows through the plugin.
         expect(list.signins).toEqual([]);
         expect(connection.machines()).toEqual([{ machine: 'beastie', ageMs: 1000, stale: false }]);
+    });
+
+    it('reads its whole request once while an approval waits, and a reply once per session state', async () => {
+        const { connection, calls } = fakePlugin();
+        await loadWaiting(connection);
+        await loadWaiting(connection);
+        const ids = calls('approval').map((url) => url.searchParams.get('id'));
+        expect([...ids].sort()).toEqual(['41', '42', '43', '44']);
+        expect(calls('session').length).toBe(2);
+    });
+
+    it('reads a reply again for a new state or once its session has left every view, never keeping old ones', async () => {
+        const { connection, state, calls } = fakePlugin();
+        await loadSessions(connection);
+        const read = calls('session').length;
+        await loadSessions(connection);
+        expect(calls('session').length).toBe(read);
+        state.machines = {};
+        await loadSessions(connection);
+        await loadWaiting(connection);
+        state.machines = { beastie: machine() };
+        await loadSessions(connection);
+        expect(calls('session').length).toBe(read * 2);
+    });
+
+    it('drops a reply that settles after its session left every view (socio-189)', async () => {
+        const { connection, state, calls } = fakePlugin();
+        const gate = barrier();
+        state.holdOps.session = gate.wait;
+        const first = loadSessions(connection);
+        await vi.waitFor(() => expect(calls('session').length).toBeGreaterThan(0));
+        const read = calls('session').length;
+        // The sessions leave every view while their replies are still being read.
+        delete state.holdOps.session;
+        state.machines = { beastie: bare() };
+        await loadSessions(connection);
+        await loadWaiting(connection);
+        gate.open();
+        await first;
+        // Back in a view in the same state: read again, not kept from before.
+        state.machines = { beastie: machine() };
+        await loadSessions(connection);
+        expect(calls('session').length).toBe(read * 2);
+    });
+
+    it('shares a reply between Waiting and Sessions, each stopping only its own wait', async () => {
+        const text = clip(fixtureAnswers(NOW).sessionTexts['s-3']!, 300).text;
+        for (const leaves of ['waiting', 'sessions'] as const) {
+            const { connection, state, calls } = fakePlugin();
+            await loadWork(connection);
+            const gate = barrier();
+            state.holdOps.session = gate.wait;
+            const leaving = new AbortController();
+            const waiting = loadWaiting(connection, leaves === 'waiting' ? leaving.signal : undefined);
+            const sessions = loadSessions(connection, leaves === 'sessions' ? leaving.signal : undefined);
+            // Both wait on the one read of each session they share.
+            await vi.waitFor(() => expect(calls('session').length).toBe(4));
+            await new Promise((resolve) => setTimeout(resolve, 5));
+            expect(calls('session').filter((url) => url.searchParams.get('id') === 's-3').length).toBe(1);
+            leaving.abort();
+            await expect(leaves === 'waiting' ? waiting : sessions).rejects.toBeInstanceOf(AbortedError);
+            gate.open();
+            if (leaves === 'waiting') {
+                expect((await sessions).sessions.find((each) => each.id === 's-3')!.text).toBe(text);
+            } else {
+                expect((await waiting).sessions.find((each) => each.session === 's-3')!.text).toBe(text);
+            }
+            expect(calls('session').length).toBe(4);
+        }
+    });
+
+    it('shares an approval’s request between two reads of Waiting, each stopping only its own wait', async () => {
+        const { connection, state, calls } = fakePlugin();
+        const gate = barrier();
+        state.holdOps.approval = gate.wait;
+        const leaving = new AbortController();
+        const first = loadWaiting(connection, leaving.signal);
+        const second = loadWaiting(connection);
+        await vi.waitFor(() => expect(calls('approval').length).toBe(4));
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        expect(calls('approval').length).toBe(4);
+        leaving.abort();
+        await expect(first).rejects.toBeInstanceOf(AbortedError);
+        gate.open();
+        const list = await second;
+        expect(list.sessionApprovals.find((item) => item.questions !== null)!.questions![0]!.options.length).toBe(2);
+        expect(calls('approval').length).toBe(4);
+    });
+
+    it('keeps a reply another view is still reading when one view finishes without it', async () => {
+        const { connection, state, calls } = fakePlugin();
+        await loadWork(connection);
+        const gate = barrier();
+        state.holdOps.session = gate.wait;
+        const sessions = loadSessions(connection);
+        await vi.waitFor(() => expect(calls('session').length).toBe(4));
+        // Waiting lists only some of them, and finishes first.
+        state.machines = { beastie: { ...machine(), waiting: { now: NOW, items: [] } } };
+        await loadWaiting(connection);
+        gate.open();
+        await sessions;
+        state.machines = { beastie: machine() };
+        await loadSessions(connection);
+        expect(calls('session').length).toBe(4);
+    });
+
+    it('leaves a question whose request can’t be read out, counted, never shown as a permission', async () => {
+        const { connection, state } = fakePlugin();
+        state.failingDetails.add('beastie');
+        const list = await loadWaiting(connection);
+        expect(list.sessionApprovals.map((item) => item.text)).toEqual(['Bash']);
+        expect(list.unreadable).toBe(2);
+        // The next read asks again.
+        state.failingDetails.clear();
+        expect((await loadWaiting(connection)).unreadable).toBe(0);
     });
 
     it('reads Work, Sessions, Accounts and Projects, a machine’s own fields at the top', async () => {
@@ -246,8 +427,7 @@ describe('every view through the plugin, as the broker’s', () => {
         expect(work.kinds).toEqual(answers.work.kinds);
         const sessions = await loadSessions(connection);
         expect(sessions.sessions.map((each) => each.id)).toEqual(answers.sessions.sessions.map((each) => each.id));
-        // The push leaves a session's reply out; it is read back in 6a-3.
-        expect(sessions.sessions[0]!.text).toBe('');
+        expect(sessions.sessions[0]!.text).toBe(clip(answers.sessionTexts['s-1']!, 300).text);
         const accounts = await loadAccounts(connection);
         expect(accounts.accounts.length).toBe(answers.accounts.accounts.length);
         expect(accounts.thresholds).toEqual({ fiveHour: 90, weekly: 90 });
@@ -278,7 +458,7 @@ describe('one item’s reads, from the machine that holds it', () => {
         const approval = list.items.find((item) => item.type === 'approval')!;
         const detail = await loadApprovalDetail(connection, (approval as { id: number }).id);
         expect(detail).toMatchObject({ id: (approval as { id: number }).id, task: approval.task, tool: 'Bash' });
-        const asked = list.sessionApprovals[0]!;
+        const asked = list.sessionApprovals.find((item) => item.questions !== null)!;
         expect(await loadApprovalDetail(connection, asked.id)).toMatchObject({ id: asked.id, session: asked.session });
         expect(
             [...calls('chat'), ...calls('approval')].every((url) => url.searchParams.get('machine') === 'beastie'),
@@ -315,7 +495,7 @@ describe('one item’s reads, from the machine that holds it', () => {
         const list = await loadWaiting(connection);
         const ids = list.sessionApprovals.map((item) => item.id);
         expect(new Set(ids).size).toBe(ids.length);
-        expect(ids.length).toBe(2);
+        expect(ids.length).toBe(6);
         const asked = calls('approval').length;
         for (const item of list.sessionApprovals) {
             await loadApprovalDetail(connection, item.id);
@@ -323,7 +503,7 @@ describe('one item’s reads, from the machine that holds it', () => {
         const opened = calls('approval')
             .slice(asked)
             .map((url) => `${url.searchParams.get('machine')}:${url.searchParams.get('id')}`);
-        expect([...opened].sort()).toEqual(['beastie:42', 'rog:42']);
+        expect([...opened].sort()).toEqual(['beastie:42', 'beastie:43', 'beastie:44', 'rog:42', 'rog:43', 'rog:44']);
     });
 
     it('follows an item to the machine whose latest view lists it, and refuses one it can’t place', async () => {
@@ -462,6 +642,65 @@ describe('one item’s reads, from the machine that holds it', () => {
     });
 });
 
+describe('changes, through the plugin’s held poll', () => {
+    it('reads everything when a machine sent something newer, or the plugin restarted', async () => {
+        const { connection, state } = fakePlugin();
+        await loadWork(connection);
+        state.changes.push(
+            { rev: 12, changed: false, epoch: 'e-1' },
+            { rev: 13, changed: true, epoch: 'e-1' },
+            { rev: 13, changed: false, epoch: 'e-1' },
+            { rev: 1, changed: false, epoch: 'e-2' },
+        );
+        const heard = vi.fn();
+        const stop = connection.changes!(heard);
+        await vi.waitFor(() => expect(state.changes).toEqual([]));
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        stop();
+        expect(heard).toHaveBeenCalledTimes(2);
+        expect(heard).toHaveBeenCalledWith({ type: 'reconnected', task: null });
+    });
+
+    it('hears a push that came between the views and the first poll', async () => {
+        const { connection, state } = fakePlugin();
+        await loadWork(connection);
+        state.changes.push({ rev: 13, changed: true, epoch: 'e-1' });
+        const heard = vi.fn();
+        const stop = connection.changes!(heard);
+        await vi.waitFor(() => expect(heard).toHaveBeenCalledTimes(1));
+        stop();
+    });
+
+    it('reads again a view that came back older than the poll’s first answer', async () => {
+        const { connection, state } = fakePlugin();
+        const gate = barrier();
+        state.holdViews = gate.wait;
+        const work = loadWork(connection);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        state.holdViews = null;
+        state.changes.push({ rev: 13, changed: true, epoch: 'e-1' });
+        const heard = vi.fn();
+        const stop = connection.changes!(heard);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        expect(heard).not.toHaveBeenCalled();
+        gate.open();
+        await work;
+        await vi.waitFor(() => expect(heard).toHaveBeenCalledTimes(1));
+        stop();
+    });
+
+    it('stops polling when the scope closes', async () => {
+        const { connection, scope, calls } = fakePlugin();
+        connection.changes!(vi.fn());
+        await vi.waitFor(() => expect(calls('changes').length).toBeGreaterThan(1));
+        scope.abort();
+        const polled = calls('changes').length;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(calls('changes').length).toBe(polled);
+    });
+});
+
+/** A promise to hold a fake's answers on, and the way to let them go. */
 function barrier() {
     let open!: () => void;
     const wait = new Promise<void>((resolve) => {
