@@ -12,7 +12,7 @@ export const SIGNIN_CODE_LABEL = 'Code from the sign-in page';
 export const SIGNIN_EXPIRED = 'This sign-in ran out. Start it again on the computer.';
 export const SIGNIN_NO_PAGE = 'The sign-in page can’t open from the phone. Finish it on the computer.';
 
-/** Whether the sign-in has run out by the broker's clock (`now`): never when the broker gave no time. */
+/** Whether the sign-in has run out by the steady clock (`now`, `steadyNow()`): never when the broker gave no time. */
 export const signinExpired = (item: Pick<WaitingSignin, 'expiresAt'>, now: number) =>
     item.expiresAt !== null && item.expiresAt <= now;
 
@@ -40,8 +40,9 @@ export function signinWords(item: WaitingSignin, now: number): string {
 /**
  * The code to send when the field changes: the whole code once it's pasted, which is how it arrives
  * from the sign-in page (owner, CB-567: a code field sends itself, no Send button). A paste is a run
- * of at least `PASTE_LENGTH` characters put in at once, over a selection too, so pasting a corrected
- * code over a refused one sends it (Sol r1 on #471). Typing a letter at a time sends nothing: null.
+ * of at least `PASTE_LENGTH` characters put in at once, over a selection too. Typing a letter at a time
+ * sends nothing: null. The card empties the field after a refusal, so pasting the code again, or a
+ * corrected one, always starts from empty and sends (Sol r1 and r2 on #471).
  */
 export function pastedCode(before: string, after: string): string | null {
     const code = after.trim();
@@ -67,14 +68,6 @@ function insertedLength(before: string, after: string): number {
 
 /** A change this long at once is a paste: no code the page shows is shorter. */
 export const PASTE_LENGTH = 8;
-
-/**
- * The broker's clock now: its time when the list was read (`listNow`), moved on by the time the phone
- * has counted since (`readAt` → `deviceNow`), so a sign-in runs out on time with no new read (Sol r1
- * on #471). A device clock set back never moves it backward.
- */
-export const brokerNow = (listNow: number, readAt: number, deviceNow: number) =>
-    listNow + Math.max(0, deviceNow - readAt);
 
 /** When the card should look again: as the minutes left change, the end included; null once it has run out. */
 export function nextTick(item: Pick<WaitingSignin, 'expiresAt'>, now: number): number | null {

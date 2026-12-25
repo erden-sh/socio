@@ -94,9 +94,15 @@ export interface WaitingSignin {
     /** The sign-in page: an https address only, else null (nothing to open). */
     readonly url: string | null;
     readonly at: number;
-    /** When the sign-in runs out, by the broker's clock; null when the broker didn't say. */
+    /**
+     * When the sign-in runs out on the phone's steady clock (`steadyNow()`), counted from when the list
+     * arrived, so a kept copy or a changed device clock never lengthens it; null when the broker didn't say.
+     */
     readonly expiresAt: number | null;
 }
+
+/** The phone's steady clock in ms: it only moves forward, whatever the device's date is set to. */
+export const steadyNow = (): number => performance.now();
 
 /**
  * One of the owner's interactive Claude Code sessions waiting on them (a profile that shows both
@@ -379,7 +385,8 @@ function readSessionApproval(raw: Json): SessionApproval {
  * since, or a malformed one) is left out and counted, never the whole list: an Inbox that shows
  * nothing because of one item hides everything else that waits.
  */
-export function readWaiting(raw: unknown): WaitingList {
+/** Reads `GET /api/waiting`; `readAt` is when it arrived, on the steady clock (sign-ins run out from it). */
+export function readWaiting(raw: unknown, readAt: number = steadyNow()): WaitingList {
     if (!isRecord(raw) || !Array.isArray(raw.items)) {
         throw new TypeError("The broker's waiting list isn't a list.");
     }
@@ -396,7 +403,7 @@ export function readWaiting(raw: unknown): WaitingList {
             } else if (isRecord(entry) && entry.type === 'approval' && entry.interactive === true) {
                 sessionApprovals.push(readSessionApproval(entry));
             } else if (isRecord(entry) && entry.type === 'signin') {
-                signins.push(readSignin(entry, now));
+                signins.push(readSignin(entry, readAt));
             } else {
                 items.push(readItem(entry));
             }
@@ -419,7 +426,7 @@ function signinUrl(value: unknown): string | null {
     }
 }
 
-function readSignin(raw: Json, now: number): WaitingSignin {
+function readSignin(raw: Json, readAt: number): WaitingSignin {
     const expiresIn = raw.expires_in;
     return {
         type: 'signin',
@@ -430,7 +437,7 @@ function readSignin(raw: Json, now: number): WaitingSignin {
         url: signinUrl(raw.url),
         at: num(raw.at, 'time'),
         expiresAt:
-            typeof expiresIn === 'number' && Number.isFinite(expiresIn) ? now + Math.max(0, expiresIn) * 1000 : null,
+            typeof expiresIn === 'number' && Number.isFinite(expiresIn) ? readAt + Math.max(0, expiresIn) * 1000 : null,
     };
 }
 

@@ -64,13 +64,7 @@ function ConnectedWaiting({
                 <View className="gap-3">
                     <Text variant="section">Sign-ins</Text>
                     {signins.map((item) => (
-                        <SigninCard
-                            key={item.id}
-                            item={item}
-                            now={list?.now ?? Date.now()}
-                            connection={connection}
-                            done={refresh}
-                        />
+                        <SigninCard key={item.id} item={item} connection={connection} done={refresh} />
                     ))}
                 </View>
             )}

@@ -3,7 +3,6 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
-    brokerNow,
     nextTick,
     PASTE_LENGTH,
     pastedCode,
@@ -29,10 +28,15 @@ const RAW = {
     at: NOW - 60_000,
     expires_in: 600,
 };
-const read = (raw: Record<string, unknown>) => readWaiting({ items: [raw], now: NOW }).signins[0]!;
+const read = (raw: Record<string, unknown>) => readWaiting({ items: [raw], now: NOW }, NOW).signins[0]!;
+/** Read now, on the steady clock the card counts by. */
+const live = (raw: Record<string, unknown>) => readWaiting({ items: [raw], now: NOW }).signins[0]!;
+const STEADY_TIMERS: { toFake: ('setTimeout' | 'clearTimeout' | 'Date' | 'performance')[] } = {
+    toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'],
+};
 
 describe("the broker's sign-in item", () => {
-    it('reads its page and when it runs out, by the broker’s clock', () => {
+    it('reads its page, and when it runs out on the steady clock from when the list arrived', () => {
         const item = read(RAW);
         expect(item).toMatchObject({ account: 'Work', url: RAW.url, expiresAt: NOW + 600_000 });
         expect(read({ ...RAW, expires_in: undefined }).expiresAt).toBe(null);
@@ -84,9 +88,7 @@ describe('the sign-in card’s words', () => {
         expect(pastedCode('abcdefgh', 'abcdefg')).toBe(null);
     });
 
-    it('moves the broker clock on by the time the phone counted, never back, and looks again on time', () => {
-        expect(brokerNow(NOW, 1_000, 61_000)).toBe(NOW + 60_000);
-        expect(brokerNow(NOW, 61_000, 1_000)).toBe(NOW);
+    it('looks again as the minutes left change, and not once it has run out', () => {
         const item = read(RAW);
         expect(nextTick(item, NOW)).toBe(1);
         expect(nextTick(item, NOW + 30_000)).toBe(30_001);
@@ -122,11 +124,11 @@ describe('the sign-in card', () => {
             return Promise.resolve(Response.json(reply.body, { status: reply.status }));
         },
     };
-    const mount = async (item: WaitingSignin, now = NOW) => {
+    const mount = async (item: WaitingSignin) => {
         const done = vi.fn(() => Promise.resolve());
         let tree!: ReactTestRenderer;
         await act(() => {
-            tree = create(h(SigninCard, { item, now, connection, done }));
+            tree = create(h(SigninCard, { item, connection, done }));
         });
         const byId = (id: string) => tree.root.findByProps({ testID: id });
         const words = () =>
@@ -139,8 +141,8 @@ describe('the sign-in card', () => {
 
     it('opens the sign-in page in the system browser only when it is tapped', async () => {
         openURL.mockClear();
-        const view = await mount(read(RAW));
-        expect(view.words()).toEqual(expect.arrayContaining(['Work needs a Claude sign-in', '10 min left']));
+        const view = await mount(live(RAW));
+        expect(view.words()).toEqual(expect.arrayContaining(['Work needs a Claude sign-in', '9 min left']));
         expect(openURL).not.toHaveBeenCalled();
         await act(() => (view.byId('inbox-signin-Work-open').props.onPress as () => void)());
         expect(openURL.mock.calls).toEqual([[RAW.url]]);
@@ -148,7 +150,7 @@ describe('the sign-in card', () => {
 
     it('sends the pasted code for its account, then reads the list again', async () => {
         posts.length = 0;
-        const view = await mount(read(RAW));
+        const view = await mount(live(RAW));
         const field = () => view.byId('inbox-signin-Work-code');
         await act(() => (field().props.onChangeText as (text: string) => void)('a'));
         expect(posts).toEqual([]);
@@ -165,7 +167,7 @@ describe('the sign-in card', () => {
     it("says the broker's refusal and keeps the card", async () => {
         reply.status = 400;
         reply.body = { error: "Claude Code says: That doesn't look like the full code." };
-        const view = await mount(read(RAW));
+        const view = await mount(live(RAW));
         await act(async () => {
             (view.byId('inbox-signin-Work-code').props.onChangeText as (text: string) => void)('half-of-a-code');
             await new Promise((resolve) => setTimeout(resolve, 0));
@@ -179,7 +181,7 @@ describe('the sign-in card', () => {
         posts.length = 0;
         reply.status = 400;
         reply.body = { error: 'Not the full code.' };
-        const view = await mount(read(RAW));
+        const view = await mount(live(RAW));
         const type = async (text: string) =>
             act(async () => {
                 (view.byId('inbox-signin-Work-code').props.onChangeText as (next: string) => void)(text);
@@ -201,9 +203,9 @@ describe('the sign-in card', () => {
     });
 
     it('runs out on time with no new read: Open goes at the end (Sol r1 on #471)', async () => {
-        vi.useFakeTimers({ now: 1_000_000 });
+        vi.useFakeTimers(STEADY_TIMERS);
         try {
-            const view = await mount(read({ ...RAW, expires_in: 90 }));
+            const view = await mount(live({ ...RAW, expires_in: 90 }));
             expect(view.tree.root.findAllByProps({ testID: 'inbox-signin-Work-open' }).length).toBeGreaterThan(0);
             expect(view.words()).toContain('1 min left');
             await act(async () => {
@@ -220,11 +222,52 @@ describe('the sign-in card', () => {
         }
     });
 
+    it('stays run out when the card comes back with the kept list, and a device clock set back changes nothing (Sol r2 on #471)', async () => {
+        vi.useFakeTimers(STEADY_TIMERS);
+        try {
+            const item = live({ ...RAW, expires_in: 90 });
+            const first = await mount(item);
+            vi.setSystemTime(0);
+            await act(async () => {
+                await vi.advanceTimersByTimeAsync(91_000);
+            });
+            expect(first.words()).toContain(SIGNIN_EXPIRED);
+            await act(() => first.tree.unmount());
+            const again = await mount(item);
+            expect(again.words()).toContain(SIGNIN_EXPIRED);
+            expect(again.tree.root.findAllByProps({ testID: 'inbox-signin-Work-open' })).toHaveLength(0);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('empties the field after a refusal, so the same code pasted again sends (Sol r2 on #471)', async () => {
+        posts.length = 0;
+        reply.status = 503;
+        reply.body = { error: 'The broker is busy.' };
+        const view = await mount(live(RAW));
+        const paste = async (text: string) =>
+            act(async () => {
+                (view.byId('inbox-signin-Work-code').props.onChangeText as (next: string) => void)(text);
+                await new Promise((resolve) => setTimeout(resolve, 0));
+            });
+        await paste('long-valid-code#sta');
+        expect(view.byId('inbox-signin-Work-code').props.value).toBe('');
+        reply.status = 200;
+        reply.body = { account: 'Work', signed_in: true };
+        await paste('long-valid-code#sta');
+        expect(posts.map((post) => (post.body as { code: string }).code)).toEqual([
+            'long-valid-code#sta',
+            'long-valid-code#sta',
+        ]);
+        expect(view.done).toHaveBeenCalledTimes(1);
+    });
+
     it('offers nothing to open once it has run out, or when its page is not https', async () => {
-        const ran = await mount(read(RAW), NOW + 600_000);
+        const ran = await mount(live({ ...RAW, expires_in: 0 }));
         expect(ran.words()).toContain(SIGNIN_EXPIRED);
         expect(ran.tree.root.findAllByProps({ testID: 'inbox-signin-Work-open' })).toHaveLength(0);
-        const unsafe = await mount(read({ ...RAW, url: 'javascript:alert(1)' }));
+        const unsafe = await mount(live({ ...RAW, url: 'javascript:alert(1)' }));
         expect(unsafe.tree.root.findAllByProps({ testID: 'inbox-signin-Work-open' })).toHaveLength(0);
     });
 });

@@ -481,7 +481,8 @@ name: factory-screens
     direction: UP
     centerElement: true
 - assertVisible: 'Claude main needs a Claude sign-in'
-- assertVisible: '9 min left'
+# The countdown moves on while the flow runs: 9 minutes at the start, so 8 or 9 by now.
+- assertVisible: '[89] min left'
 - waitForAnimationToEnd
 - takeScreenshot: 13b-inbox-signin
 - tapOn: 'Sessions'

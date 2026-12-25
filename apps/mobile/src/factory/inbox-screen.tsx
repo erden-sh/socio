@@ -126,7 +126,7 @@ function ConnectedInbox({ connection }: { readonly connection: BrokerConnection 
                     </View>
                     {cards.map((item) =>
                         item.type === 'signin' ? (
-                            <SigninCard key={item.id} item={item} now={now} connection={connection} done={refresh} />
+                            <SigninCard key={item.id} item={item} connection={connection} done={refresh} />
                         ) : item.type === 'session' ? (
                             <SessionCard
                                 key={`s:${item.session}:${item.rev}`}

@@ -1,12 +1,11 @@
 import { useEffect, useState } from 'react';
 import { Linking, View } from 'react-native';
 
-import { type BrokerConnection, sendSigninCode, type WaitingSignin } from '../net/factory/waiting';
+import { type BrokerConnection, sendSigninCode, steadyNow, type WaitingSignin } from '../net/factory/waiting';
 import { Banner, Text } from '../ui';
 
 import { FactoryButton, FactoryCard, FactoryField } from './phone-ui';
 import {
-    brokerNow,
     nextTick,
     OPEN_SIGNIN,
     pastedCode,
@@ -26,33 +25,39 @@ import {
  */
 export function SigninCard({
     item,
-    now,
     connection,
     done,
 }: {
     readonly item: WaitingSignin;
-    readonly now: number;
     readonly connection: BrokerConnection;
     readonly done: () => Promise<void>;
 }) {
     const [code, setCode] = useState('');
     const [busy, setBusy] = useState(false);
     const [problem, setProblem] = useState<string | null>(null);
-    // The broker's clock moves on between reads: the phone counts from when this list arrived.
-    const [readAt, setReadAt] = useState(() => ({ listNow: now, at: Date.now() }));
-    const [deviceNow, setDeviceNow] = useState(() => Date.now());
-    if (readAt.listNow !== now) {
-        setReadAt({ listNow: now, at: Date.now() });
+    // The steady clock, read again as the minutes left change: the deadline was set when the list arrived.
+    const [clock, setClock] = useState(steadyNow);
+    const [seen, setSeen] = useState(item.expiresAt);
+    if (seen !== item.expiresAt) {
+        setSeen(item.expiresAt);
+        setClock(steadyNow());
     }
-    const clock = brokerNow(now, readAt.at, deviceNow);
-    const wait = nextTick(item, clock);
+    const { expiresAt } = item;
     useEffect(() => {
+        // Read the clock here, not at render: a timer that fired late (the app was in the background)
+        // or a render after a long wait catches up at once.
+        const at = steadyNow();
+        if (signinTimeLeft({ expiresAt }, at) !== signinTimeLeft({ expiresAt }, clock)) {
+            setClock(at);
+            return undefined;
+        }
+        const wait = nextTick({ expiresAt }, at);
         if (wait === null) {
             return undefined;
         }
-        const timer = setTimeout(() => setDeviceNow(Date.now()), wait);
+        const timer = setTimeout(() => setClock(steadyNow()), wait);
         return () => clearTimeout(timer);
-    }, [wait, clock]);
+    }, [expiresAt, clock]);
     const expired = signinExpired(item, clock);
     const left = signinTimeLeft(item, clock);
     const send = async (text: string) => {
@@ -64,6 +69,10 @@ export function SigninCard({
         );
         setProblem(failure);
         setBusy(false);
+        if (failure !== null) {
+            // Empty, so the code pasted again (or a corrected one) is a whole paste and sends itself.
+            setCode('');
+        }
         if (failure === null) {
             await done();
         }

@@ -24,7 +24,7 @@ const NOW = Date.UTC(2026, 11, 24, 9, 41);
 describe("the broker's answers", () => {
     it('are read whole: every kind the app knows, none of them left out as unreadable', () => {
         const all = Object.values(BROKER_WAITING_ITEMS);
-        const read = readWaiting({ items: all, now: 1 });
+        const read = readWaiting({ items: all, now: 1 }, 1);
         expect(read.unreadable).toBe(UNREAD_KINDS.length);
         // A task's offered answers (factory-136).
         expect(read.items.find((item) => item.type === 'question')).toMatchObject({
@@ -57,7 +57,7 @@ describe("the broker's answers", () => {
                 more: false,
             }).questions[0]?.choices,
         ).toEqual(BROKER_CHAT_QUESTION.choices);
-        // An account's sign-in (factory-316): its page, and when it runs out by the broker's clock.
+        // An account's sign-in (factory-316): its page, and when it runs out, counted from when the list arrived.
         expect(read.signins).toEqual([
             {
                 type: 'signin',
