@@ -130,8 +130,13 @@ describe('stripping', () => {
         }
     });
 
-    it('refuses bytes that are not a whole JPEG (Sol r1)', () => {
+    it('refuses bytes that are not a whole JPEG (Sol r1, r2)', () => {
         const first = scans(FIXTURE)[0]!;
+        const fixtureParts = jpegParts(FIXTURE)!.parts;
+        const frame = fixtureParts.find((part) => part.marker === 0xc0)!;
+        const data = fixtureParts.find((part) => part.kind === 'data')!;
+        const withoutFrame = join3(FIXTURE.subarray(0, frame.start), FIXTURE.subarray(frame.end));
+        const withoutData = join3(FIXTURE.subarray(0, data.start), FIXTURE.subarray(data.end));
         const sosLength = (FIXTURE[first + 2]! << 8) | FIXTURE[first + 3]!;
         for (const broken of [
             new Uint8Array([0x89, 0x50, 0x4e, 0x47]),
@@ -140,6 +145,9 @@ describe('stripping', () => {
             FIXTURE.subarray(0, first + 2 + sosLength), // cut right after the scan header
             new Uint8Array([0xff, 0xd8, 0xff, 0xda, 0x00, 0x02]),
             new Uint8Array([0xff, 0xd8, 0xff, 0xd9]), // an end with no scan
+            new Uint8Array([0xff, 0xd8, 0xff, 0xda, 0, 8, 1, 1, 0, 0, 0x3f, 0, 0xff, 0xd9]), // a scan, no frame, no data (Sol r2)
+            withoutFrame, // the fixture with its frame header taken out (Sol r2)
+            withoutData, // the fixture with its scan's data taken out (Sol r2)
         ]) {
             expect(jpegParts(broken)).toBeNull();
             expect(stripJpegMetadata(broken)).toBeNull();

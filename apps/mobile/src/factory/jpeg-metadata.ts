@@ -65,11 +65,15 @@ interface Part {
 }
 
 const isRestart = (marker: number) => marker >= 0xd0 && marker <= 0xd7;
+/** A frame header (SOF0 to SOF15), which says the picture's size and components; C4, C8 and CC aren't. */
+const isFrame = (marker: number) =>
+    marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
 
 /**
  * A whole JPEG walked from SOI to EOI: every marker segment, every scan's data, and whether bytes follow
  * the EOI (another image, or anything appended). Null for bytes that aren't a whole JPEG: no SOI, a
- * segment running past the end, a scan header too short, no scan at all, or no EOI.
+ * segment running past the end, a scan before the frame header, a scan header too short, a scan with no
+ * data, no scan at all, or no EOI.
  */
 export function jpegParts(bytes: Uint8Array): { parts: Part[]; trailing: boolean } | null {
     if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) {
@@ -77,6 +81,7 @@ export function jpegParts(bytes: Uint8Array): { parts: Part[]; trailing: boolean
     }
     const parts: Part[] = [];
     let scans = 0;
+    let frame = false;
     let at = 2;
     while (at + 2 <= bytes.length) {
         if (bytes[at] !== 0xff) {
@@ -111,13 +116,16 @@ export function jpegParts(bytes: Uint8Array): { parts: Part[]; trailing: boolean
         }
         parts.push({ kind: 'segment', marker, start: at, end: at + 2 + length });
         at += 2 + length;
+        if (isFrame(marker)) {
+            frame = true;
+        }
         if (marker !== 0xda) {
             continue;
         }
         // A scan: its header names 1 to 4 components (length 6 + 2 per component), then entropy-coded
         // data runs to the next marker that isn't a stuffed byte (FF 00) or a restart (FF D0 to D7).
         const components = bytes[at - length + 2] ?? 0;
-        if (components < 1 || components > 4 || length !== 6 + 2 * components) {
+        if (!frame || components < 1 || components > 4 || length !== 6 + 2 * components) {
             return null;
         }
         scans += 1;
@@ -136,9 +144,10 @@ export function jpegParts(bytes: Uint8Array): { parts: Part[]; trailing: boolean
         if (end + 1 >= bytes.length) {
             return null; // the data runs to the end: no EOI
         }
-        if (end > at) {
-            parts.push({ kind: 'data', marker: 0, start: at, end });
+        if (end === at) {
+            return null; // a scan with no data
         }
+        parts.push({ kind: 'data', marker: 0, start: at, end });
         at = end;
     }
     return null;
