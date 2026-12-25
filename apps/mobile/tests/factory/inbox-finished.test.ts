@@ -74,6 +74,7 @@ vi.mock('../../src/ui', () => ({
     Text: ({ children }: { children: ReactNode }) => h('text', null, children),
     Screen: ({ children }: { children: ReactNode }) => h('screen', null, children),
     RowSeparator: () => h('separator'),
+    useCardSurface: () => ({ backgroundColor: '#222' }),
     usePullToRefresh: () => undefined,
 }));
 vi.mock('../../src/screens/swipe-row', () => ({

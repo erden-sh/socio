@@ -16,7 +16,7 @@ import {
     type WaitingSession,
 } from '../net/factory/waiting';
 import { SwipeRow } from '../screens/swipe-row';
-import { AppSymbol, Banner, RowSeparator, Screen, Text, usePullToRefresh } from '../ui';
+import { AppSymbol, Banner, RowSeparator, Screen, Text, useCardSurface, usePullToRefresh } from '../ui';
 
 import { useConnection } from './connection';
 import { FailureBanners } from './failure-banners';
@@ -484,6 +484,8 @@ function FinishedRow({
     readonly onDismiss: () => void;
 }) {
     const line = finishedRowLine(item);
+    // The row's own fill, so the swipe's pane under it shows only as the row moves (the card's cell color).
+    const fill = useCardSurface().backgroundColor;
     return (
         <SwipeRow
             trailing={[{ ...DISMISS_SWIPE, testID: `inbox-result-${item.task}-dismiss`, onPress: onDismiss }]}
@@ -499,6 +501,7 @@ function FinishedRow({
                     }
                 }}
                 testID={`inbox-result-${item.task}`}
+                style={{ backgroundColor: fill }}
             >
                 {separated ? <RowSeparator inset={60} /> : null}
                 <View className="flex-row items-center gap-3 px-4 py-3">
