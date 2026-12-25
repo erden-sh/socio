@@ -15,11 +15,11 @@ vi.mock('../../src/factory/phone-ui', () => ({
 
 const { DecideButtons } = await import('../../src/factory/decide-buttons');
 
-function render(busy = false) {
+function render(busy = false, start: 'allow' | null = null, canApprove = true) {
     const onDecide = vi.fn();
     let tree!: ReactTestRenderer;
     act(() => {
-        tree = create(h(DecideButtons, { busy, canApprove: true, onDecide, testID: 'd' }));
+        tree = create(h(DecideButtons, { busy, canApprove, onDecide, start, testID: 'd' }));
     });
     const button = (label: string) => tree.root.findByProps({ label });
     const press = (label: string) => act(() => button(label).props.onPress());
@@ -55,5 +55,19 @@ describe('Deny and Approve', () => {
         view.press('Approve');
         expect(view.onDecide).toHaveBeenCalledWith('allow', 'Checked the diff');
         expect(view.tree.root.findByProps({ testID: 'd-reason' }).props.value).toBe('Checked the diff');
+    });
+
+    it("starts at Approve's reason when opened from a card's Approve, and Back returns to both (board I1)", () => {
+        const view = render(false, 'allow');
+        expect(view.button('Approve').props.disabled).toBe(true);
+        view.press('Back');
+        expect(view.button('Deny').props.disabled).toBe(false);
+        expect(view.onDecide).not.toHaveBeenCalled();
+    });
+
+    it('keeps Approve off at its reason until the whole request has loaded', () => {
+        const view = render(false, 'allow', false);
+        view.type('Checked the diff');
+        expect(view.button('Approve').props.disabled).toBe(true);
     });
 });

@@ -13,15 +13,21 @@ export function DecideButtons({
     busy,
     canApprove,
     onDecide,
+    start = null,
     testID,
 }: {
     readonly busy: boolean;
+    /**
+     * Opened from a card's Approve (board I1): straight at Approve's reason, the request shown above it.
+     * Back still returns to Deny and Approve; nothing is decided until the reason is typed and confirmed.
+     */
+    readonly start?: 'allow' | null;
     /** Approve stays off until the whole request has been read. */
     readonly canApprove: boolean;
     readonly onDecide: (decision: 'allow' | 'deny', reason: string) => void;
     readonly testID?: string;
 }) {
-    const [decision, setDecision] = useState<'allow' | 'deny' | null>(null);
+    const [decision, setDecision] = useState<'allow' | 'deny' | null>(start);
     const [reason, setReason] = useState('');
     // Back cancels the decision, so its reason goes too: it never carries over to the other button.
     const back = () => {

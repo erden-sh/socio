@@ -102,8 +102,10 @@ vi.mock('react-native', () => ({
     View: ({ children }: { children?: ReactNode }) => h('view', null, children),
     Linking: { openURL: (url: string) => openURL(url) },
 }));
+vi.mock('../../src/theme/native-colors', () => ({ useToneColor: (tone: string) => `tone:${tone}` }));
 vi.mock('../../src/ui', () => ({
     Banner: ({ children }: { children: ReactNode }) => h('banner', null, children),
+    ToneTile: (props: Record<string, unknown>) => h('tile', props),
     Text: ({ children }: { children: ReactNode }) => h('text', null, children),
 }));
 vi.mock('../../src/factory/phone-ui', () => ({
