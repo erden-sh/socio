@@ -88,6 +88,7 @@ vi.mock('@legendapp/list/keyboard', () => ({
         renderItem: (info: { item: unknown }) => ReactNode;
         keyExtractor: (item: unknown) => string;
         ListHeaderComponent: ReactNode;
+        ListFooterComponent?: ReactNode;
     }) => {
         list.props = props;
         return h(
@@ -95,6 +96,7 @@ vi.mock('@legendapp/list/keyboard', () => ({
             null,
             props.ListHeaderComponent,
             ...props.data.map((item) => h('row', { key: props.keyExtractor(item) }, props.renderItem({ item }))),
+            props.ListFooterComponent ?? null,
         );
     },
 }));
@@ -121,8 +123,19 @@ vi.mock('../../src/factory/phone-ui', () => ({
         onPress: () => void;
         testID: string;
     }) => h('tap-row', { label, onPress, testID }, children),
-    FactoryButton: ({ label, onPress, testID }: { label: string; onPress: () => void; testID?: string }) =>
-        h('button', { label, onPress, testID }),
+    FactoryButton: ({
+        label,
+        onPress,
+        testID,
+        disabled,
+    }: {
+        label: string;
+        onPress: () => void;
+        testID?: string;
+        disabled?: boolean;
+    }) => h('button', { label, onPress, testID, disabled }),
+    FactoryField: (props: { value: string; onChangeText: (text: string) => void; testID?: string }) =>
+        h('field', props),
     FactoryComposer: (props: {
         label: string;
         placeholder: string;
@@ -483,6 +496,143 @@ describe('what the screen does when the person acts, or the broker signals', () 
         expect(tree.root.findAll((node) => (node.type as unknown) === 'working')).toHaveLength(0);
         const title = await render(h(() => bar.last?.titleView?.element() ?? null));
         expect(title.root.find((node) => (node.type as unknown) === 'title').props.label).toMatch(/Waiting on you/);
+    });
+});
+
+describe('a request the session waits on, at the end of its transcript (board S2)', () => {
+    /** The fixture's waiting list, without the requests a POST /api/approve already decided. */
+    const waitingAfterDecisions = () => {
+        const decided = new Set(posts().map((call) => (JSON.parse(call.body) as { id: number }).id));
+        const waiting = fixtureAnswers(NOW).waiting as { items: { id?: number }[] };
+        return { ...waiting, items: waiting.items.filter((item) => item.id === undefined || !decided.has(item.id)) };
+    };
+    /** When true, every waiting read fails as if the broker were away. */
+    const waitingDown = { value: false };
+    beforeEach(() => {
+        fresh();
+        sessionState.value = { kind: 'ready', list: sessions };
+        waitingDown.value = false;
+        // A stateful broker: a decided request leaves the waiting list, as the real one's does.
+        answer.fn = (url) =>
+            url.pathname === '/api/waiting'
+                ? waitingDown.value
+                    ? new TypeError('Network request failed')
+                    : waitingAfterDecisions()
+                : undefined;
+    });
+    const posts = () => calls.filter((call) => call.method === 'POST');
+    const reads = (path: string) =>
+        calls.filter((call) => call.method === 'GET' && new URL(call.url).pathname === path);
+    const button = (tree: ReactTestRenderer, testID: string) => tree.root.findByProps({ testID });
+    const cards = (tree: ReactTestRenderer) =>
+        tree.root
+            .findAll(
+                (node) =>
+                    /^live-session-ask-\d+$/.test(String(node.props.testID ?? '')) && typeof node.type === 'string',
+            )
+            .map((node) => node.props.testID as string);
+    const press = async (tree: ReactTestRenderer, testID: string) => {
+        await act(async () => {
+            (button(tree, testID).props.onPress as () => void)();
+            await new Promise((resolve) => setTimeout(resolve, 10));
+        });
+    };
+    /** After an answer: the transcript and the waiting list are read again, and the card is gone. */
+    const answeredAndGone = async (tree: ReactTestRenderer, before: { transcript: number; waiting: number }) => {
+        expect(reads('/api/session/transcript').length).toBeGreaterThan(before.transcript);
+        expect(reads('/api/waiting').length).toBeGreaterThan(before.waiting);
+        expect(cards(tree)).toEqual([]);
+    };
+    const bannerWords = (tree: ReactTestRenderer) =>
+        tree.root
+            .findAll((node) => (node.type as unknown) === 'banner')
+            .map((node) => [node.props.children].flat().join(''));
+    const counts = () => ({
+        transcript: reads('/api/session/transcript').length,
+        waiting: reads('/api/waiting').length,
+    });
+
+    it('shows a permission with its whole request, and denies it with the reason typed', async () => {
+        const tree = await render(h(LiveSessionScreen, { route: { params: { id: 's-1' } } } as never));
+        expect(words(tree)).toContain('Needs your approval');
+        // Only this session's request: the question and the form are other sessions'.
+        expect(cards(tree)).toEqual(['live-session-ask-42']);
+        // The whole request: its folder and its full input, from GET /api/approval.
+        expect(words(tree)).toContain('/home/ada/code/web');
+        expect(words(tree)).toContain('"description": "Push 2 commits to main"');
+        await press(tree, 'inbox-session-ask-decide-deny');
+        act(() =>
+            (button(tree, 'inbox-session-ask-decide-reason').props.onChangeText as (text: string) => void)(
+                'Not to main from here',
+            ),
+        );
+        const before = counts();
+        await press(tree, 'inbox-session-ask-decide-confirm');
+        expect(posts().map((call) => new URL(call.url).pathname)).toEqual(['/api/approve']);
+        expect(JSON.parse(posts()[0]!.body)).toEqual({ id: 42, decision: 'deny', reason: 'Not to main from here' });
+        await answeredAndGone(tree, before);
+    });
+
+    it('answers a question with one tap on its choice', async () => {
+        const tree = await render(h(LiveSessionScreen, { route: { params: { id: 's-3' } } } as never));
+        expect(words(tree)).toContain('Needs your answer');
+        expect(words(tree)).toContain('Delete the 2019 tags too?');
+        const before = counts();
+        await press(tree, 'session-question-0-choice-1');
+        expect(JSON.parse(posts()[0]!.body)).toEqual({
+            id: 43,
+            decision: 'allow',
+            reason: 'answered on the phone',
+            answers: { 'Delete the 2019 tags too?': 'Keep them' },
+        });
+        await answeredAndGone(tree, before);
+    });
+
+    it('offers a form only Decline, and says it is filled in at the terminal', async () => {
+        const tree = await render(h(LiveSessionScreen, { route: { params: { id: 's-4' } } } as never));
+        expect(words(tree)).toContain('Where should the index go?');
+        expect(words(tree)).toContain('This form is filled in at the terminal for now.');
+        const before = counts();
+        await press(tree, 'live-session-ask-44-decline');
+        expect(JSON.parse(posts()[0]!.body)).toEqual({ id: 44, decision: 'deny', reason: 'declined on the phone' });
+        await answeredAndGone(tree, before);
+    });
+
+    it('takes no second answer once the broker took one, even when the list then fails to read', async () => {
+        const tree = await render(h(LiveSessionScreen, { route: { params: { id: 's-3' } } } as never));
+        waitingDown.value = true;
+        await press(tree, 'session-question-0-choice-1');
+        // The list couldn't be read again, so the card stays: sent, and with its controls off.
+        expect(cards(tree)).toEqual(['live-session-ask-43']);
+        expect(words(tree)).toContain('Sent. The session takes it from here.');
+        expect(button(tree, 'session-question-0-choice-0').props.disabled).toBe(true);
+        expect(button(tree, 'live-session-ask-43-decline').props.disabled).toBe(true);
+        expect(posts()).toHaveLength(1);
+    });
+
+    it("says so when the waiting list can't be read, rather than showing no request", async () => {
+        waitingDown.value = true;
+        const tree = await render(h(LiveSessionScreen, { route: { params: { id: 's-1' } } } as never));
+        expect(cards(tree)).toEqual([]);
+        expect(bannerWords(tree)).toContain("What this session waits on couldn't be read. Pull down to read it again.");
+        // And the read's own failure, as every read's.
+        expect(bannerWords(tree).some((text) => text.startsWith('Offline'))).toBe(true);
+    });
+
+    it('marks the cards it shows as a copy when a later read of the list fails', async () => {
+        const tree = await render(h(LiveSessionScreen, { route: { params: { id: 's-1' } } } as never));
+        expect(cards(tree)).toEqual(['live-session-ask-42']);
+        waitingDown.value = true;
+        await act(async () => {
+            await pull.refresh?.();
+        });
+        expect(cards(tree)).toEqual(['live-session-ask-42']);
+        expect(bannerWords(tree).some((text) => text.startsWith('Offline. Showing what was read'))).toBe(true);
+    });
+
+    it('shows nothing for a session with no request', async () => {
+        const tree = await render(h(LiveSessionScreen, { route: { params: { id: 's-2' } } } as never));
+        expect(cards(tree)).toEqual([]);
     });
 });
 

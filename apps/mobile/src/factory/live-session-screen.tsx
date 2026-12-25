@@ -21,6 +21,7 @@ import type { FactoryStack } from './chat-screen';
 import { useConnection } from './connection';
 import { FailureBanners } from './failure-banners';
 import { FactoryButton, FactoryComposer, TapTitle, WorkingLine } from './phone-ui';
+import { asksFor, SessionAskPanel } from './session-ask-panel';
 import { sessionRows } from './sessions-view';
 import { TranscriptRowView } from './transcript-parts';
 import {
@@ -34,6 +35,7 @@ import {
     workingLine,
 } from './transcript-view';
 import { useSessions } from './use-sessions';
+import { useWaiting } from './use-waiting';
 
 // An interactive session (a Sessions row that isn't a broker task), board S2: its state, its whole
 // transcript (`GET /api/session/transcript`, the person's and the model's messages and the tool calls
@@ -51,6 +53,8 @@ export const SESSION_GONE = 'This session has ended.';
 
 /** How often what came since is read while the session works, and otherwise. */
 export const WORKING_REFRESH_MS = 5000;
+/** When the waiting list can't be read: whether the session waits on the person is unknown. */
+export const ASKS_UNREAD = "What this session waits on couldn't be read. Pull down to read it again.";
 export const IDLE_REFRESH_MS = 30_000;
 
 export function LiveSessionScreen({ route }: Pick<NativeStackScreenProps<FactoryStack, 'LiveSession'>, 'route'>) {
@@ -133,8 +137,12 @@ function ConnectedSession({ connection, id }: { readonly connection: BrokerConne
         return () => clearInterval(timer);
     }, [reader, working]);
     useSessionSignals(connection, reader.refresh);
+    // The session's permission prompts and questions (the factory-agent ask hook), from the waiting list.
+    const waiting = useWaiting(connection);
+    const waitingList = waiting.state.kind === 'loading' ? null : waiting.state.list;
+    const asks = asksFor(waitingList?.sessionApprovals ?? null, id);
     const refreshAll = async () => {
-        await Promise.all([refresh(), reader.refresh()]);
+        await Promise.all([refresh(), reader.refresh(), waiting.refresh()]);
     };
     const refreshControl = usePullToRefresh(refreshAll);
     useSessionBar(id, session, row?.state ?? null);
@@ -203,6 +211,21 @@ function ConnectedSession({ connection, id }: { readonly connection: BrokerConne
                 onMomentumScrollEnd={(event) => follow.momentumEnd(isAtEnd(event.nativeEvent))}
                 onScroll={(event) => follow.scroll(isAtEnd(event.nativeEvent))}
                 ListHeaderComponent={header}
+                ListFooterComponent={
+                    asks.length === 0 ? null : (
+                        <View className="gap-3">
+                            {asks.map((item) => (
+                                <SessionAskPanel
+                                    key={item.id}
+                                    connection={connection}
+                                    item={item}
+                                    now={waitingList?.now ?? Date.now()}
+                                    done={refreshAll}
+                                />
+                            ))}
+                        </View>
+                    )
+                }
                 refreshControl={refreshControl}
                 // It scrolls under iOS's bar, padded by hand: UIKit's inset would move the end the list keeps.
                 contentInsetAdjustmentBehavior="never"
@@ -217,7 +240,11 @@ function ConnectedSession({ connection, id }: { readonly connection: BrokerConne
                 testID="live-session-status"
             >
                 {/* A session that ended answers the transcript with a refusal: "ended" says it. */}
-                <FailureBanners states={gone ? [state] : [state, transcriptState(view)]} />
+                <FailureBanners states={gone ? [state] : [state, transcriptState(view), waiting.state]} />
+                {/* No list read yet: the session may still wait on something, which isn't "nothing". */}
+                {!gone && waiting.state.kind === 'failed' && waiting.state.list === null ? (
+                    <Banner tone="warning">{ASKS_UNREAD}</Banner>
+                ) : null}
                 {gone ? <Banner tone="info">{SESSION_GONE}</Banner> : null}
                 {view.unreadable > 0 ? <Banner tone="warning">{UNREADABLE(view.unreadable)}</Banner> : null}
             </View>
