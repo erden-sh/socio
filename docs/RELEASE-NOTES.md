@@ -33,7 +33,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 - **Notices from plugins:** a service plugin whose manifest asks for the new `notify` permission (the admin sees it on install and on the update that adds it) can send one person who may use it a notification about its own work, through Socio's own notifications: a toast while they use Socio, else their push devices. Only people the plugin was given an id for are found, the text is one-line labels without email addresses, the page it opens is the plugin's own, a notice with the same tag replaces the one before in browsers (the Socio phone app still shows each), and each plugin is limited to 60 a minute, 10 to one person (`POST /api/plugins/<id>/notify`, docs/PLUGINS.md "Notices"). (socio-78)
 
-- **Push for a plugin's own app:** a push subscription can say which app made it (`app`, such as `factory` for the Factory app). It then gets only that plugin's notices, and while a person has one, that plugin's notices go there instead of to their Socio app and browsers; everything else still goes to Socio's own subscriptions only. (socio-78)
+- **Push for a plugin's own app:** a push subscription can say which app made it (`app`, such as `factory` for the Factory app). It then gets only that plugin's notices, and while a person has one, that plugin's notices go only there, never to their Socio app, browsers or a toast in Socio; everything else still goes to Socio's own subscriptions only. (socio-78)
 
 ### Upgrading
 

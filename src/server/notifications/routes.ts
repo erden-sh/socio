@@ -75,6 +75,7 @@ export function notificationRoutes(service: NotificationService) {
                 keys: z.object({ p256dh: base64url, auth: base64url }),
                 installed: z.boolean().optional(),
                 // The app it belongs to, when not Socio's own (the Factory app: `factory`).
+                // The app sends it with every subscription: a new endpoint without it is Socio's own.
                 app: z.string().regex(NOTIFICATION_TARGET_APP).optional(),
             })
             .safeParse(await c.req.json().catch(() => null));
@@ -108,7 +109,7 @@ export function notificationRoutes(service: NotificationService) {
                 mine && parsed.data.installed === undefined
                     ? known.device
                     : deviceLabel(c.req.header('user-agent'), parsed.data.installed ?? false),
-            // A renewal that doesn't say keeps the app the device had.
+            // A renewal of the same endpoint that doesn't say keeps the app it had.
             app: parsed.data.app ?? (mine ? known.app : null),
         });
         return c.json({ id: row.id, label: row.device }, 201);

@@ -12,6 +12,7 @@ import {
     type InAppNotice,
     type NotificationChannelView,
     type NotificationDailyLimits,
+    type NotificationTarget,
 } from '@socio/shared/notifications';
 
 import type { ServerT, ServerTextShape } from '../i18n/contract.js';
@@ -67,16 +68,24 @@ export type NotificationRetention = () => {
  * (presence), the limits, and the record of each notification and where
  * it went.
  */
+/** The app a notice is for: `factory` for `plugin:factory`, else none. */
+const appOf = (source: string | undefined) =>
+    source?.startsWith('plugin:') ? source.slice('plugin:'.length) : undefined;
+
 /**
- * The targets a notice goes to on one channel, by its `source`: a target
- * an app made (`app`, the Factory app's `factory`) gets only that plugin's
- * notices (`plugin:<app>`), and a plugin's notice goes only to the targets
- * of its app while the person has one, else to Socio's own.
+ * The targets a notice goes to, of each channel that is on, by its
+ * `source`: a target an app made (`app`, the Factory app's `factory`) gets
+ * only that plugin's notices (`plugin:<app>`), and while the person has
+ * one on any channel, that plugin's notices go only to those, on every
+ * channel; else, and for every other notice, to Socio's own.
  */
-export function targetsFor<T extends { app?: string }>(targets: readonly T[], source: string | undefined): T[] {
-    const app = source?.startsWith('plugin:') ? source.slice('plugin:'.length) : undefined;
-    const ofApp = app ? targets.filter((target) => target.app === app) : [];
-    return ofApp.length ? ofApp : targets.filter((target) => !target.app);
+export function targetsFor<T extends { app?: string }>(
+    byChannel: readonly (readonly T[])[],
+    source: string | undefined,
+): T[][] {
+    const app = appOf(source);
+    const ofApp = app !== undefined && byChannel.some((targets) => targets.some((target) => target.app === app));
+    return byChannel.map((targets) => targets.filter((target) => (ofApp ? target.app === app : !target.app)));
 }
 
 export class NotificationService
@@ -191,12 +200,20 @@ export class NotificationService
         return views;
     }
 
-    /** The channels that are on and reach the person. */
-    private async reaching(userId: string, signal?: AbortSignal) {
-        return (await this.views(userId, signal)).filter((view) => view.enabled && view.targets.length > 0);
+    /**
+     * The channels that are on and reach the person, each with the targets
+     * a notice from `source` goes to (`targetsFor`): Socio's own without one.
+     */
+    private async reaching(userId: string, signal?: AbortSignal, source?: string) {
+        const on = (await this.views(userId, signal)).filter((view) => view.enabled);
+        const targets = targetsFor(
+            on.map((view) => view.targets),
+            source,
+        );
+        return on.map((view, i) => ({ ...view, targets: targets[i]! })).filter((view) => view.targets.length > 0);
     }
 
-    /** Whether any channel that's on reaches the person (the capability's status). */
+    /** Whether any channel that's on reaches the person with Socio's own notices (the capability's status). */
     async reachable(userId: string) {
         return (await this.reaching(userId)).length > 0;
     }
@@ -401,8 +418,12 @@ export class NotificationService
         const t = this.textFor(input.userId);
         const title = textOf(input.title, t);
         const message = textOf(input.message, t);
-        // One that replaces an earlier push goes to the devices that show it.
-        const presence = input.replaces ? 'away' : this.presence.judge(input.userId, input.threadId);
+        const views = await this.reaching(input.userId, undefined, input.source);
+        // One that replaces an earlier push goes to the devices that show it,
+        // and so does one for a plugin's own app while the person has it:
+        // never a toast in Socio instead.
+        const ofApp = views.some((view) => view.targets.some((target) => target.app));
+        const presence = input.replaces || ofApp ? 'away' : this.presence.judge(input.userId, input.threadId);
         const id = randomUUID();
         const now = Date.now();
         await this.uow.run(
@@ -432,7 +453,6 @@ export class NotificationService
         if (presence !== 'away') {
             return { presence, channels: [] };
         }
-        const views = await this.reaching(input.userId);
         const tag = input.tag ?? input.threadId;
         const channels = await this.deliver(
             id,
@@ -576,19 +596,24 @@ export class NotificationService
         const reports: ChannelReport[] = [];
         // The recipient's language as it is now, once for every channel.
         const t = this.textFor(userId);
-        for (const channelId of channelIds) {
+        const channels = channelIds.flatMap((channelId) => {
+            const channel = this.channels.get(channelId);
+            return channel ? [{ channelId, channel }] : [];
+        });
+        const all: NotificationTarget[][] = [];
+        for (const { channel } of channels) {
             if (signal?.aborted) {
                 return reports;
             }
-            const channel = this.channels.get(channelId);
-            if (!channel) {
-                continue;
+            all.push(await channel.targets(userId));
+        }
+        const scoped = targetsFor(all, content.source);
+        for (const [i, { channelId, channel }] of channels.entries()) {
+            if (signal?.aborted) {
+                return reports;
             }
             const report = { channel: channelId, sent: 0, failed: 0 };
-            const targets = targetsFor(await channel.targets(userId), content.source);
-            if (signal?.aborted) {
-                return reports;
-            }
+            const targets = scoped[i]!;
             for (const target of targets) {
                 if (signal?.aborted) {
                     return reports;
