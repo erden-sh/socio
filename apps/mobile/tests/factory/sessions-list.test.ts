@@ -1,0 +1,80 @@
+import { createElement as h, type ReactNode } from 'react';
+import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { describe, expect, it, vi } from 'vitest';
+
+import { fixtureAnswers } from '../../src/factory/dev/fixture-broker';
+import { readSessions } from '../../src/net/factory/sessions';
+import { readWaiting } from '../../src/net/factory/waiting';
+import { readWork } from '../../src/net/factory/work';
+
+// Sessions as the board draws it (L2, S1; factory-328): a plain list on the page, each row bare, with a
+// hairline above every row but the first, Stop rows included. Socio's components are plain elements,
+// the lists are the fixture broker's.
+
+const NOW = Date.UTC(2026, 11, 24, 9, 41);
+const answers = fixtureAnswers(NOW);
+const read = readWork(answers.work);
+// One open task the phone may not open, so a Stop row sits in the list too (sessions-view.ts).
+const work = { ...read, tasks: [...read.tasks, { ...read.tasks[0]!, id: 't-hidden', chat: false, open: true }] };
+const ready = (list: unknown) => () => ({ state: { kind: 'ready', list }, refresh: () => Promise.resolve() });
+
+vi.mock('../../src/factory/use-work', () => ({ useWork: ready(work) }));
+vi.mock('../../src/factory/use-sessions', () => ({ useSessions: ready(readSessions(answers.sessions)) }));
+vi.mock('../../src/factory/use-waiting', () => ({ useWaiting: ready(readWaiting(answers.waiting)) }));
+vi.mock('../../src/factory/connection', () => ({
+    useConnection: () => ({ origin: 'https://factory.example', fetch: vi.fn(), headers: () => ({}) }),
+}));
+vi.mock('../../src/factory/failure-banners', () => ({ FailureBanners: () => null }));
+vi.mock('@react-navigation/native', () => ({ useNavigation: () => ({ navigate: vi.fn() }) }));
+vi.mock('../../src/navigation/native-bar', () => ({ useNativeBar: () => {} }));
+vi.mock('react-native', () => ({ View: (props: Record<string, unknown>) => h('view', props) }));
+vi.mock('../../src/ui', () => ({
+    Banner: ({ children }: { children: ReactNode }) => h('banner', null, children),
+    Text: ({ children }: { children: ReactNode }) => h('text', null, children),
+    Screen: ({ children }: { children: ReactNode }) => h('screen', null, children),
+    RowSeparator: (props: Record<string, unknown>) => h('separator', props),
+    usePullToRefresh: () => undefined,
+}));
+vi.mock('../../src/factory/phone-ui', () => ({
+    FactoryButton: (props: Record<string, unknown>) => h('button', props),
+    TapRow: ({ children, ...props }: { children: ReactNode }) => h('tap-row', props, children),
+}));
+const { SessionsScreen } = await import('../../src/factory/sessions-screen');
+
+describe('the Sessions list (factory-328)', () => {
+    it('is a plain list: bare rows, a hairline above each but the first, Stop rows too (board L2, S1)', () => {
+        let tree!: ReactTestRenderer;
+        act(() => {
+            tree = create(h(SessionsScreen));
+        });
+        const list = tree.root.find(
+            (node) => (node.type as unknown) === 'view' && node.props.testID === 'sessions-list',
+        );
+        // Each row in order: a tap row's own flags, or a Stop row's hairline (it draws its own).
+        const rows = list.children
+            .filter((child): child is ReactTestRenderer['root'] => typeof child !== 'string')
+            // A component's own node holds its drawn element: look at that.
+            .map((row) => {
+                let host = row;
+                while (typeof host.type !== 'string' && typeof host.children[0] !== 'string' && host.children[0]) {
+                    host = host.children[0];
+                }
+                return host;
+            })
+            .map((row) =>
+                (row.type as unknown) === 'tap-row'
+                    ? { kind: 'tap', bare: row.props.bare, separated: row.props.separated, inset: row.props.inset }
+                    : {
+                          kind: 'stop',
+                          separated: row.findAll((node) => (node.type as unknown) === 'separator').length === 1,
+                      },
+            );
+        expect(rows.length).toBeGreaterThan(3);
+        expect(rows.map((row) => row.separated)).toEqual(rows.map((_, index) => index > 0));
+        for (const row of rows.filter((each) => each.kind === 'tap')) {
+            expect(row).toMatchObject({ bare: true, inset: 0 });
+        }
+        // The task the phone may not open has its Stop row in the same list.
+        expect(rows.some((row) => row.kind === 'stop')).toBe(true);
+    });
+});

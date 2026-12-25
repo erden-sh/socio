@@ -66,7 +66,9 @@ export function SessionAskPanel({
     const off = busy || sent;
     return (
         <View
-            className="gap-3 rounded-3xl border border-paused-banner-border bg-paused-banner p-4"
+            // Amber, as the board's request card (L3, S2): amber at 12 % over the page (#fff3e0 on white,
+            // about #372b1a on Dark) with an amber ring at a quarter, the web's own tone tokens.
+            className="gap-3 rounded-3xl border border-tone-amber/25 bg-tone-amber-tint p-4"
             testID={`live-session-ask-${item.id}`}
         >
             <View className="flex-row items-baseline gap-2">

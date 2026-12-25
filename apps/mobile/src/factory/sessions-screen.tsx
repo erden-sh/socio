@@ -6,12 +6,12 @@ import { View } from 'react-native';
 import { useNativeBar } from '../navigation/native-bar';
 import type { BrokerConnection } from '../net/factory/waiting';
 import { cancelTask, type WorkTask } from '../net/factory/work';
-import { Banner, Screen, Text, usePullToRefresh } from '../ui';
+import { Banner, RowSeparator, Screen, Text, usePullToRefresh } from '../ui';
 
 import type { FactoryStack } from './chat-screen';
 import { useConnection } from './connection';
 import { FailureBanners } from './failure-banners';
-import { FactoryButton, FactoryCard, TapRow } from './phone-ui';
+import { FactoryButton, TapRow } from './phone-ui';
 import {
     attentionNote,
     NO_SESSIONS,
@@ -99,29 +99,40 @@ function ConnectedSessions({ connection }: { readonly connection: BrokerConnecti
                     <Text tone="muted">{NO_SESSIONS_NEXT}</Text>
                 </View>
             ) : null}
-            {rows.map((row) =>
-                row.stop === null ? (
-                    <TapRow
-                        key={row.key}
-                        onPress={open(row)}
-                        label={rowLabel(row, now)}
-                        hint={
-                            row.target?.kind === 'session' ? 'Opens its last message and a reply.' : 'Opens the chat.'
-                        }
-                        testID={`sessions-${row.key}`}
-                    >
-                        <RowBody row={row} now={now} />
-                    </TapRow>
-                ) : (
-                    <StoppableRow
-                        key={row.key}
-                        row={row}
-                        task={row.stop}
-                        now={now}
-                        connection={connection}
-                        done={work.refresh}
-                    />
-                ),
+            {rows.length === 0 ? null : (
+                // A plain list on the page, rows split by hairlines, no card each (board L2, S1).
+                <View testID="sessions-list">
+                    {rows.map((row, index) =>
+                        row.stop === null ? (
+                            <TapRow
+                                key={row.key}
+                                onPress={open(row)}
+                                label={rowLabel(row, now)}
+                                hint={
+                                    row.target?.kind === 'session'
+                                        ? 'Opens its last message and a reply.'
+                                        : 'Opens the chat.'
+                                }
+                                bare
+                                separated={index > 0}
+                                inset={0}
+                                testID={`sessions-${row.key}`}
+                            >
+                                <RowBody row={row} now={now} />
+                            </TapRow>
+                        ) : (
+                            <StoppableRow
+                                key={row.key}
+                                row={row}
+                                task={row.stop}
+                                now={now}
+                                separated={index > 0}
+                                connection={connection}
+                                done={work.refresh}
+                            />
+                        ),
+                    )}
+                </View>
             )}
         </Screen>
     );
@@ -157,12 +168,14 @@ function StoppableRow({
     row,
     task,
     now,
+    separated,
     connection,
     done,
 }: {
     readonly row: SessionRow;
     readonly task: WorkTask;
     readonly now: number;
+    readonly separated: boolean;
     readonly connection: BrokerConnection;
     readonly done: () => Promise<void>;
 }) {
@@ -180,7 +193,8 @@ function StoppableRow({
         await done();
     };
     return (
-        <FactoryCard className="gap-1 rounded-3xl p-4" testID={`sessions-${row.key}`}>
+        <View className="gap-1 py-3" testID={`sessions-${row.key}`}>
+            {separated ? <RowSeparator inset={0} /> : null}
             <RowBody row={row} now={now} />
             {problem === null ? null : <Banner tone="error">{problem}</Banner>}
             <View className="flex-row justify-end">
@@ -192,6 +206,6 @@ function StoppableRow({
                     onPress={() => void stop()}
                 />
             </View>
-        </FactoryCard>
+        </View>
     );
 }

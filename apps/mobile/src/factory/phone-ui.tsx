@@ -1,7 +1,16 @@
 import type { ReactNode } from 'react';
 import { Platform, Pressable, ScrollView, TextInput, useWindowDimensions, View, type ViewProps } from 'react-native';
 
-import { Button, type ButtonProps, Field, type FieldProps, Text, textMetrics, useCardSurface } from '../ui';
+import {
+    Button,
+    type ButtonProps,
+    Field,
+    type FieldProps,
+    RowSeparator,
+    Text,
+    textMetrics,
+    useCardSurface,
+} from '../ui';
 
 import { BUTTON_SLOP, shownText, TOUCH_TARGET_PT } from './phone-rules';
 
@@ -15,6 +24,30 @@ import { BUTTON_SLOP, shownText, TOUCH_TARGET_PT } from './phone-rules';
 export function FactoryCard({ style, ...props }: ViewProps & { readonly className?: string }) {
     const surface = useCardSurface();
     return <View {...props} style={[surface, style]} />;
+}
+
+/**
+ * One card holding a list's rows, as the board groups accounts and machines (L4, C1): the card's
+ * surface once, rows inside it `bare`, each after the first `separated` by a hairline.
+ */
+export function FactoryGroup({ children, testID }: { readonly children: ReactNode; readonly testID?: string }) {
+    const surface = useCardSurface();
+    return (
+        <View testID={testID} style={surface} className="overflow-hidden rounded-3xl">
+            {children}
+        </View>
+    );
+}
+
+/**
+ * How a row sits in a list: on its own card (the default), or `bare` (in a `FactoryGroup`, or a plain
+ * list on the page, as Sessions, L2), with a hairline above it when `separated`, from `inset` points in.
+ */
+export interface RowPlace {
+    readonly bare?: boolean;
+    readonly separated?: boolean;
+    /** Where the hairline starts: the row's text (16, a group's padding), or 0 in a plain list. */
+    readonly inset?: number;
 }
 
 /** Socio's Button, with its touch area grown to 48 pt; it looks the same. */
@@ -70,14 +103,18 @@ export function TapRow({
     hint,
     children,
     testID,
+    bare = false,
+    separated = false,
+    inset = 16,
 }: {
     readonly onPress: (() => void) | null;
     readonly label: string;
     readonly hint?: string;
     readonly children: ReactNode;
     readonly testID?: string;
-}) {
-    const surface = useCardSurface();
+} & RowPlace) {
+    const card = useCardSurface();
+    const surface = bare ? null : card;
     return (
         <Pressable
             accessible
@@ -88,9 +125,10 @@ export function TapRow({
             onPress={onPress ?? undefined}
             testID={testID}
             style={[{ minHeight: TOUCH_TARGET_PT }, surface]}
-            className="rounded-3xl active:opacity-80"
+            className={bare ? 'active:opacity-80' : 'rounded-3xl active:opacity-80'}
         >
-            <View className="gap-1 p-4">{children}</View>
+            {separated ? <RowSeparator inset={inset} /> : null}
+            <View className={bare && inset === 0 ? 'gap-1 py-3' : 'gap-1 p-4'}>{children}</View>
         </Pressable>
     );
 }
@@ -104,21 +142,26 @@ export function TapCard({
     onPress,
     children,
     testID,
+    bare = false,
+    separated = false,
+    inset = 16,
 }: {
     readonly onPress: () => void;
     readonly children: ReactNode;
     readonly testID?: string;
-}) {
-    const surface = useCardSurface();
+} & RowPlace) {
+    const card = useCardSurface();
+    const surface = bare ? null : card;
     return (
         <Pressable
             accessible={false}
             onPress={onPress}
             testID={testID}
             style={[{ minHeight: TOUCH_TARGET_PT }, surface]}
-            className="rounded-3xl active:opacity-80"
+            className={bare ? 'active:opacity-80' : 'rounded-3xl active:opacity-80'}
         >
-            <View className="gap-2 p-4">{children}</View>
+            {separated ? <RowSeparator inset={inset} /> : null}
+            <View className={bare && inset === 0 ? 'gap-2 py-3' : 'gap-2 p-4'}>{children}</View>
         </Pressable>
     );
 }
