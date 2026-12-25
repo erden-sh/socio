@@ -324,7 +324,11 @@ name: factory-screens
 - extendedWaitUntil:
     visible: 'Waiting: it may expire.*'
     timeout: 30000
-- hideKeyboard
+# The composer has no standard dismiss action: a downward swipe over the transcript hides the keyboard.
+- swipe:
+    start: 50%, 35%
+    end: 50%, 75%
+- waitForAnimationToEnd
 - scrollUntilVisible:
     element:
       id: 'live-session-undelivered-0'
