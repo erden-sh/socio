@@ -157,11 +157,14 @@ export function PermissionBody({
     item,
     busy,
     decide,
+    decideTestID = 'inbox-session-ask-decide',
 }: {
     readonly connection: BrokerConnection;
     readonly item: SessionApproval;
     readonly busy: boolean;
     readonly decide: (decision: 'allow' | 'deny', reason: string) => void;
+    /** The decision buttons' test id: one per card where several show at once (Android's Waiting page). */
+    readonly decideTestID?: string;
 }) {
     const detail = useApprovalDetail(connection, item.id);
     return (
@@ -180,12 +183,7 @@ export function PermissionBody({
             {detail.kind === 'failed' ? (
                 <Banner tone="error">{`The full request could not be loaded, so it can only be denied. ${detail.message}`}</Banner>
             ) : null}
-            <DecideButtons
-                busy={busy}
-                canApprove={detail.kind === 'ready'}
-                onDecide={decide}
-                testID="inbox-session-ask-decide"
-            />
+            <DecideButtons busy={busy} canApprove={detail.kind === 'ready'} onDecide={decide} testID={decideTestID} />
         </>
     );
 }
