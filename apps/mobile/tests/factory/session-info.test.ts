@@ -108,6 +108,7 @@ describe('sessionInfo', () => {
             ],
             sessions: [],
             sessionApprovals: [],
+            signins: [],
             unreadable: 0,
             now: NOW,
         } as unknown as WaitingList;

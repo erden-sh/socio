@@ -17,6 +17,7 @@ import { DecideButtons } from './decide-buttons';
 import { FactoryButton, FactoryCard, FactoryField } from './phone-ui';
 import { RequestDetail, RequestSummary } from './request-summary';
 import { taskRequest } from './request-view';
+import { SigninCard } from './signin-card';
 import { useWaiting } from './use-waiting';
 import { groupWaiting, metaLine, NOTHING_WAITING, SIGN_IN_NEEDED } from './waiting-view';
 
@@ -49,15 +50,24 @@ function ConnectedWaiting({
     const refreshControl = usePullToRefresh(refresh);
     const list = state.kind === 'ready' ? state.list : state.kind === 'failed' ? state.list : null;
     const groups = list === null ? [] : groupWaiting(list);
+    const signins = list?.signins ?? [];
     return (
         <Screen testID="waiting-screen" edges={EDGES} refreshControl={refreshControl}>
             {header}
             {state.kind === 'failed' ? <Banner tone="error">{state.message}</Banner> : null}
-            {state.kind === 'ready' && groups.length === 0 ? (
+            {state.kind === 'ready' && groups.length === 0 && signins.length === 0 ? (
                 <Text tone="muted" className="text-center">
                     {NOTHING_WAITING}
                 </Text>
             ) : null}
+            {signins.length === 0 ? null : (
+                <View className="gap-3">
+                    <Text variant="section">Sign-ins</Text>
+                    {signins.map((item) => (
+                        <SigninCard key={item.id} item={item} connection={connection} done={refresh} />
+                    ))}
+                </View>
+            )}
             {groups.map((group) => (
                 <View key={group.kind} className="gap-3">
                     <Text variant="section">{group.title}</Text>

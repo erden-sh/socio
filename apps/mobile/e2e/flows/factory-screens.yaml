@@ -473,6 +473,18 @@ name: factory-screens
 - assertVisible: '.*14 h ago\. I cannot read the brief\. Where is it\? Task ended, not answered\.'
 - waitForAnimationToEnd
 - takeScreenshot: 13-inbox-not-answered
+# An account that needs a Claude sign-in (factory-316): the page opens only on a tap, so the flow
+# doesn't tap it; the card says whose sign-in it is and how long the page stays good.
+- scrollUntilVisible:
+    element:
+      id: 'inbox-signin-Claude main-code'
+    direction: UP
+    centerElement: true
+- assertVisible: 'Claude main needs a Claude sign-in'
+# The countdown moves on while the flow runs: 9 minutes at the start, so 8 or 9 by now.
+- assertVisible: '[89] min left'
+- waitForAnimationToEnd
+- takeScreenshot: 13b-inbox-signin
 - tapOn: 'Sessions'
 - scrollUntilVisible:
     element:

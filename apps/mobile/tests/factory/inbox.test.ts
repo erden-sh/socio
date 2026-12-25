@@ -68,7 +68,7 @@ describe('the Inbox', () => {
         // Only these ones: the Inbox doesn't empty out what still waits.
         expect(inboxSections(list).unanswered).toEqual([]);
         const onlyEnded = inboxSections(
-            { ...list, items: sections.unanswered, sessions: [], sessionApprovals: [] },
+            { ...list, items: sections.unanswered, sessions: [], sessionApprovals: [], signins: [] },
             ended,
         );
         expect(inboxBadge(onlyEnded)).toBe(undefined);
@@ -102,13 +102,14 @@ describe('the Inbox', () => {
     });
 
     it('badges the tab with how many need you, and nothing at zero', () => {
-        // Two questions, an approval, a waiting interactive session and three session requests.
-        expect(inboxBadge(inboxSections(list, ended))).toBe('7');
+        // Two questions, an approval, a waiting interactive session, three session requests and a sign-in.
+        expect(inboxBadge(inboxSections(list, ended))).toBe('8');
         const finishedOnly = {
             ...list,
             items: list.items.filter((item) => item.type === 'result'),
             sessions: [],
             sessionApprovals: [],
+            signins: [],
         };
         expect(inboxBadge(inboxSections(finishedOnly))).toBe(undefined);
     });
@@ -133,7 +134,7 @@ describe('the Inbox', () => {
     });
 
     it('is not empty with only a waiting session, and badges it', () => {
-        const onlySession = inboxSections({ ...list, items: [], sessionApprovals: [] });
+        const onlySession = inboxSections({ ...list, items: [], sessionApprovals: [], signins: [] });
         expect(onlySession.sessions).toHaveLength(1);
         expect(inboxEmpty(onlySession)).toBe(false);
         expect(inboxBadge(onlySession)).toBe('1');
@@ -152,7 +153,9 @@ describe('the Inbox', () => {
             "2 waiting items couldn't be read by this version of the app; the rest are here.",
         );
         expect(unreadableLine(inboxSections(list))).toBe(null);
-        expect(inboxEmpty(inboxSections({ ...list, items: [], sessions: [], sessionApprovals: [] }))).toBe(true);
+        expect(inboxEmpty(inboxSections({ ...list, items: [], sessions: [], sessionApprovals: [], signins: [] }))).toBe(
+            true,
+        );
     });
 
     it("counts a session's permission, question or form alone: never empty, and badged (Sol r1 on #458)", () => {
@@ -161,6 +164,7 @@ describe('the Inbox', () => {
                 ...list,
                 items: [],
                 sessions: [],
+                signins: [],
                 sessionApprovals: list.sessionApprovals.filter((item) => item.id === id),
             });
             expect(only.sessionApprovals, String(id)).toHaveLength(1);
@@ -168,6 +172,14 @@ describe('the Inbox', () => {
             expect(inboxBadge(only), String(id)).toBe('1');
             expect(needsYouCards(only), String(id)).toHaveLength(1);
         }
+    });
+
+    it("counts an account's sign-in alone: never empty, badged, among the cards by time (factory-316)", () => {
+        const only = inboxSections({ ...list, items: [], sessions: [], sessionApprovals: [] });
+        expect(only.signins.map((item) => item.account)).toEqual(['Claude main']);
+        expect(inboxEmpty(only)).toBe(false);
+        expect(inboxBadge(only)).toBe('1');
+        expect(needsYouCards(inboxSections(list, ended)).at(-1)).toMatchObject({ type: 'signin' });
     });
 
     it('says ages the way a card corner does', () => {

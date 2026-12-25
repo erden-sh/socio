@@ -8,6 +8,7 @@ import type {
     WaitingQuestion,
     WaitingResult,
     WaitingSession,
+    WaitingSignin,
 } from '../net/factory/waiting';
 import type { WorkList } from '../net/factory/work';
 
@@ -33,6 +34,8 @@ export interface InboxSections {
     /** Interactive sessions' permission requests and questions (the factory-agent ask hook). */
     readonly sessionApprovals: readonly SessionApproval[];
     readonly finished: readonly WaitingResult[];
+    /** Accounts that need a Claude sign-in (factory-316). */
+    readonly signins: readonly WaitingSignin[];
     /** Items the app could not read, left out. */
     readonly unreadable: number;
 }
@@ -48,24 +51,34 @@ export function inboxSections(list: WaitingList, ended: ReadonlySet<string> = ne
         sessions: [...list.sessions].sort(newestFirst),
         sessionApprovals: [...list.sessionApprovals].sort(newestFirst),
         finished: list.items.filter((item): item is WaitingResult => item.type === 'result').sort(newestFirst),
+        signins: [...list.signins].sort(newestFirst),
         unreadable: list.unreadable,
     };
 }
 
-/** A card in Needs you: a task's question or approval, a session's request, or a session waiting. */
-export type NeedsYouCard = NeedsYou | SessionApproval | WaitingSession;
+/**
+ * A card in Needs you: a task's question or approval, a session's request, a session waiting, or an
+ * account's sign-in.
+ */
+export type NeedsYouCard = NeedsYou | SessionApproval | WaitingSession | WaitingSignin;
 
 /**
  * Needs you as the Inbox shows it, newest first: tasks' questions and approvals, interactive sessions'
  * requests, and waiting sessions.
  */
 export function needsYouCards(sections: InboxSections): readonly NeedsYouCard[] {
-    return [...sections.needsYou, ...sections.sessionApprovals, ...sections.sessions].sort(newestFirst);
+    return [...sections.needsYou, ...sections.sessionApprovals, ...sections.sessions, ...sections.signins].sort(
+        newestFirst,
+    );
 }
 
 /** The tab's badge: how many need you, or none at zero. */
 export function inboxBadge(sections: InboxSections): string | undefined {
-    const count = sections.needsYou.length + sections.sessionApprovals.length + sections.sessions.length;
+    const count =
+        sections.needsYou.length +
+        sections.sessionApprovals.length +
+        sections.sessions.length +
+        sections.signins.length;
     return count === 0 ? undefined : String(count);
 }
 
@@ -76,6 +89,7 @@ export const inboxEmpty = (sections: InboxSections) =>
     sections.unanswered.length === 0 &&
     sections.sessions.length === 0 &&
     sections.sessionApprovals.length === 0 &&
+    sections.signins.length === 0 &&
     sections.finished.length === 0;
 
 /** A waiting session's state, in words: "Needs you", "Idle". */
@@ -97,6 +111,7 @@ export function unreadableLine(sections: InboxSections): string | null {
         sections.unanswered.length +
         sections.sessions.length +
         sections.sessionApprovals.length +
+        sections.signins.length +
         sections.finished.length;
     return shown === 0
         ? `${what} couldn't be read by this version of the app. Update the app to see ${count === 1 ? 'it' : 'them'}.`

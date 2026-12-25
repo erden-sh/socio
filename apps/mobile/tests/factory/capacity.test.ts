@@ -39,7 +39,7 @@ const PARK = { fiveHour: 90, weekly: 90 } as const;
 /** What waits on you, answered and whole. */
 const ANSWERED = {
     kind: 'ready',
-    list: { items: [], sessions: [], sessionApprovals: [], unreadable: 0, now: NOW },
+    list: { items: [], sessions: [], sessionApprovals: [], signins: [], unreadable: 0, now: NOW },
 } as const;
 const NONE = { fiveHour: null, weekly: null } as const;
 

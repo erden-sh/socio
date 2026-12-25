@@ -24,13 +24,13 @@ const NOW = Date.UTC(2026, 11, 24, 9, 41);
 describe("the broker's answers", () => {
     it('are read whole: every kind the app knows, none of them left out as unreadable', () => {
         const all = Object.values(BROKER_WAITING_ITEMS);
-        const read = readWaiting({ items: all, now: 1 });
+        const read = readWaiting({ items: all, now: 1 }, 1);
         expect(read.unreadable).toBe(UNREAD_KINDS.length);
         // A task's offered answers (factory-136).
         expect(read.items.find((item) => item.type === 'question')).toMatchObject({
             choices: [{ label: 'Main', text: 'Build from main.' }],
         });
-        expect(read.items.length + read.sessions.length + read.sessionApprovals.length).toBe(
+        expect(read.items.length + read.sessions.length + read.sessionApprovals.length + read.signins.length).toBe(
             all.length - UNREAD_KINDS.length,
         );
         expect(
@@ -57,6 +57,19 @@ describe("the broker's answers", () => {
                 more: false,
             }).questions[0]?.choices,
         ).toEqual(BROKER_CHAT_QUESTION.choices);
+        // An account's sign-in (factory-316): its page, and when it runs out, counted from when the list arrived.
+        expect(read.signins).toEqual([
+            {
+                type: 'signin',
+                id: 'signin:Work',
+                account: 'Work',
+                goal: 'Sign in to Claude for this account',
+                text: 'Open the sign-in page, sign in, and paste the code it shows here.',
+                url: 'https://claude.example/login',
+                at: 1,
+                expiresAt: 1 + 600_000,
+            },
+        ]);
         for (const detail of Object.values(BROKER_APPROVAL_DETAILS)) {
             expect(readApprovalDetail(detail).id).toBe(detail.id);
         }
