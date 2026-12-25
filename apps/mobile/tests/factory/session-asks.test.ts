@@ -470,7 +470,7 @@ describe("Android's Waiting page: interactive sessions' requests (factory-317)",
     });
 
     it('never says nothing is waiting while a session asks', async () => {
-        current.list = { ...list, items: [], sessions: [] };
+        current.list = { ...list, items: [], sessions: [], signins: [] };
         try {
             const view = await page();
             expect(words(view.tree.root)).not.toContain(NOTHING_WAITING);
