@@ -72,8 +72,9 @@ const isFrame = (marker: number) =>
 /**
  * A whole JPEG walked from SOI to EOI: every marker segment, every scan's data, and whether bytes follow
  * the EOI (another image, or anything appended). Null for bytes that aren't a whole JPEG: no SOI, a
- * segment running past the end, a scan before the frame header, a scan header too short, a scan with no
- * data, no scan at all, or no EOI.
+ * segment running past the end, a scan before a well-formed frame header (its length 8 + 3 per component,
+ * a width), a scan header of the wrong length, a scan with no entropy-coded byte, no scan at all, or no
+ * EOI. It checks the structure, not that the entropy-coded data decodes to a picture.
  */
 export function jpegParts(bytes: Uint8Array): { parts: Part[]; trailing: boolean } | null {
     if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) {
@@ -117,6 +118,12 @@ export function jpegParts(bytes: Uint8Array): { parts: Part[]; trailing: boolean
         parts.push({ kind: 'segment', marker, start: at, end: at + 2 + length });
         at += 2 + length;
         if (isFrame(marker)) {
+            // Precision, height, width, then 3 bytes per component; a height of 0 may come later (DNL).
+            const components = length >= 8 ? bytes[at - length + 7]! : 0;
+            const width = length >= 8 ? (bytes[at - length + 5]! << 8) | bytes[at - length + 6]! : 0;
+            if (components < 1 || length !== 8 + 3 * components || width === 0) {
+                return null;
+            }
             frame = true;
         }
         if (marker !== 0xda) {
@@ -129,22 +136,27 @@ export function jpegParts(bytes: Uint8Array): { parts: Part[]; trailing: boolean
             return null;
         }
         scans += 1;
+        // Fill bytes and restart markers carry no data: a scan needs one entropy-coded byte at least (a plain
+        // byte, or FF 00 for an FF).
         let end = at;
+        let coded = false;
         while (end + 1 < bytes.length) {
             if (bytes[end] === 0xff) {
                 const next = bytes[end + 1]!;
                 if (next !== 0x00 && !isRestart(next) && next !== 0xff) {
                     break;
                 }
+                coded ||= next === 0x00;
                 end += next === 0xff ? 1 : 2;
                 continue;
             }
+            coded = true;
             end += 1;
         }
         if (end + 1 >= bytes.length) {
             return null; // the data runs to the end: no EOI
         }
-        if (end === at) {
+        if (!coded) {
             return null; // a scan with no data
         }
         parts.push({ kind: 'data', marker: 0, start: at, end });
