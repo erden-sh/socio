@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Linking, View } from 'react-native';
 
 import { type BrokerConnection, sendSigninCode, type WaitingSignin } from '../net/factory/waiting';
@@ -6,6 +6,8 @@ import { Banner, Text } from '../ui';
 
 import { FactoryButton, FactoryCard, FactoryField } from './phone-ui';
 import {
+    brokerNow,
+    nextTick,
     OPEN_SIGNIN,
     pastedCode,
     SIGNIN_CODE_LABEL,
@@ -36,8 +38,23 @@ export function SigninCard({
     const [code, setCode] = useState('');
     const [busy, setBusy] = useState(false);
     const [problem, setProblem] = useState<string | null>(null);
-    const expired = signinExpired(item, now);
-    const left = signinTimeLeft(item, now);
+    // The broker's clock moves on between reads: the phone counts from when this list arrived.
+    const [readAt, setReadAt] = useState(() => ({ listNow: now, at: Date.now() }));
+    const [deviceNow, setDeviceNow] = useState(() => Date.now());
+    if (readAt.listNow !== now) {
+        setReadAt({ listNow: now, at: Date.now() });
+    }
+    const clock = brokerNow(now, readAt.at, deviceNow);
+    const wait = nextTick(item, clock);
+    useEffect(() => {
+        if (wait === null) {
+            return undefined;
+        }
+        const timer = setTimeout(() => setDeviceNow(Date.now()), wait);
+        return () => clearTimeout(timer);
+    }, [wait, clock]);
+    const expired = signinExpired(item, clock);
+    const left = signinTimeLeft(item, clock);
     const send = async (text: string) => {
         setBusy(true);
         setProblem(null);
@@ -100,6 +117,13 @@ export function SigninCard({
                         editable={!busy}
                         autoCapitalize="none"
                         autoCorrect={false}
+                        // Return sends what's in the field again, say after a refusal: no Send button.
+                        returnKeyType="send"
+                        onSubmitEditing={() => {
+                            if (code.trim() !== '' && !busy) {
+                                void send(code);
+                            }
+                        }}
                         onChangeText={(next) => {
                             const pasted = pastedCode(code, next);
                             setCode(next);

@@ -3,6 +3,8 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
+    brokerNow,
+    nextTick,
     PASTE_LENGTH,
     pastedCode,
     SIGNIN_EXPIRED,
@@ -73,6 +75,23 @@ describe('the sign-in card’s words', () => {
         expect(pastedCode('', `  ${'x'.repeat(PASTE_LENGTH)}#state  `)).toBe(`${'x'.repeat(PASTE_LENGTH)}#state`);
         expect(pastedCode('abc', 'abcd')).toBe(null);
         expect(pastedCode('', ' '.repeat(PASTE_LENGTH))).toBe(null);
+    });
+
+    it('sends a code pasted over another, of any length (Sol r1 on #471)', () => {
+        expect(pastedCode('refused-code#1', 'correct-code#2')).toBe('correct-code#2');
+        expect(pastedCode('a-long-refused-code#1', 'short#22')).toBe('short#22');
+        expect(pastedCode('abcdefgh', 'abcdefghi')).toBe(null);
+        expect(pastedCode('abcdefgh', 'abcdefg')).toBe(null);
+    });
+
+    it('moves the broker clock on by the time the phone counted, never back, and looks again on time', () => {
+        expect(brokerNow(NOW, 1_000, 61_000)).toBe(NOW + 60_000);
+        expect(brokerNow(NOW, 61_000, 1_000)).toBe(NOW);
+        const item = read(RAW);
+        expect(nextTick(item, NOW)).toBe(1);
+        expect(nextTick(item, NOW + 30_000)).toBe(30_001);
+        expect(nextTick(item, NOW + 600_000)).toBe(null);
+        expect(nextTick({ expiresAt: null }, NOW)).toBe(null);
     });
 });
 
@@ -154,6 +173,51 @@ describe('the sign-in card', () => {
         expect(view.tree.root.findAllByType('banner' as never)).toHaveLength(1);
         expect(view.done).not.toHaveBeenCalled();
         reply.status = 200;
+    });
+
+    it('sends a corrected code pasted over a refused one, and Return sends it again (Sol r1 on #471)', async () => {
+        posts.length = 0;
+        reply.status = 400;
+        reply.body = { error: 'Not the full code.' };
+        const view = await mount(read(RAW));
+        const type = async (text: string) =>
+            act(async () => {
+                (view.byId('inbox-signin-Work-code').props.onChangeText as (next: string) => void)(text);
+                await new Promise((resolve) => setTimeout(resolve, 0));
+            });
+        await type('first-code#one');
+        reply.status = 200;
+        reply.body = { account: 'Work', signed_in: true };
+        await type('fixed-code#two');
+        await act(async () => {
+            (view.byId('inbox-signin-Work-code').props.onSubmitEditing as () => void)();
+            await new Promise((resolve) => setTimeout(resolve, 0));
+        });
+        expect(posts.map((post) => (post.body as { code: string }).code)).toEqual([
+            'first-code#one',
+            'fixed-code#two',
+            'fixed-code#two',
+        ]);
+    });
+
+    it('runs out on time with no new read: Open goes at the end (Sol r1 on #471)', async () => {
+        vi.useFakeTimers({ now: 1_000_000 });
+        try {
+            const view = await mount(read({ ...RAW, expires_in: 90 }));
+            expect(view.tree.root.findAllByProps({ testID: 'inbox-signin-Work-open' }).length).toBeGreaterThan(0);
+            expect(view.words()).toContain('1 min left');
+            await act(async () => {
+                await vi.advanceTimersByTimeAsync(31_000);
+            });
+            expect(view.words()).toContain('Less than a minute left');
+            await act(async () => {
+                await vi.advanceTimersByTimeAsync(60_000);
+            });
+            expect(view.words()).toContain(SIGNIN_EXPIRED);
+            expect(view.tree.root.findAllByProps({ testID: 'inbox-signin-Work-open' })).toHaveLength(0);
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it('offers nothing to open once it has run out, or when its page is not https', async () => {

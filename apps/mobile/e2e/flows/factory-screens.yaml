@@ -477,7 +477,7 @@ name: factory-screens
 # doesn't tap it; the card says whose sign-in it is and how long the page stays good.
 - scrollUntilVisible:
     element:
-      id: 'inbox-signin-Claude main'
+      id: 'inbox-signin-Claude main-code'
     direction: UP
     centerElement: true
 - assertVisible: 'Claude main needs a Claude sign-in'
