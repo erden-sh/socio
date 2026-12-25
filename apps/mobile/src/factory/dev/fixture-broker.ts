@@ -240,7 +240,8 @@ export function fixtureAnswers(now: number) {
             ]),
             account('Codex', 'codex', 18, 9, now + 4 * HOUR, now + 6 * 24 * HOUR, 'ok', []),
             // Near its weekly limit (amber), and one the broker refuses for work (no reading).
-            account('Claude spare', 'claude', 12, 84, now + 3 * HOUR, now + 36 * HOUR, 'ok', []),
+            // Claude's answer may carry no 5-hour window (Claude main's on 2026-12-25): only the weekly one.
+            account('Claude spare', 'claude', null, 84, null, now + 36 * HOUR, 'ok', []),
             account('Codex old', 'codex', null, null, null, null, 'refused', []),
         ],
         thresholds: { five_hour: 90, weekly: 90 },
