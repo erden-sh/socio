@@ -32,11 +32,13 @@ describe('the QR scanner’s hand-off', () => {
 describe('the Factory app’s root', () => {
     const read = (file: string) => readFileSync(join(import.meta.dirname, '../../src/factory', file), 'utf8');
 
-    it('commits a sign-in only through the plugin check, with its web view mounted over everything', () => {
+    it('commits a sign-in only through the plugin check, opened natively with no web view', () => {
         const app = read('app.tsx');
-        expect(app).toContain('setCommitGuard(pluginGuard(openPluginSession));');
+        expect(app).toContain(
+            'setCommitGuard(pluginGuard(nativePluginOpener({ fetch: appFetch, userAgent: APP_USER_AGENT })));',
+        );
+        expect(app).not.toMatch(/WebView|webview/);
         const root = app.slice(app.indexOf('export function FactoryApp'), app.indexOf('function Gate'));
-        expect(root).toContain('<PluginProbeView />');
         // The checking and stop screens are a cover around every screen of the app.
         const cover = root.slice(root.indexOf('<PluginCoverLayer>'), root.indexOf('</PluginCoverLayer>'));
         for (const screens of ['<Navigation', '<Gate', '<LaunchFailed', '<SigningOut']) {
@@ -61,13 +63,6 @@ describe('the Factory app’s root', () => {
         expect(gate).toContain("gate === 'locked'");
         expect(gate).toContain('<PluginConnectionProvider>');
         expect(gate).not.toContain('<FactoryGate>');
-    });
-
-    it('takes the probe web view’s navigation and storage settings from probeWebViewSettings', () => {
-        // Their behavior: tests/factory/probe-navigation.test.ts.
-        expect(read('plugin-probe-view.tsx')).toContain(
-            "{...probeWebViewSettings(origin, Platform.OS === 'ios' ? 'ios' : 'android')}",
-        );
     });
 
     it('has no invite-link way in: this app claims no links, so an invite opens Socio', () => {

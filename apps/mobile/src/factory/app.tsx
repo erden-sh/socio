@@ -13,10 +13,13 @@ import { onPlatform, page, pageSheet, sheet } from '../navigation/presets';
 import { useRootGate } from '../navigation/root-gate';
 import { setScannedLinkOpener } from '../navigation/scanned-link';
 import { ScreenBoundary } from '../navigation/screen-boundary';
+import { nativePluginOpener } from '../net/factory/plugin-open';
 import type { BrokerConnection } from '../net/factory/waiting';
 import { activeScope } from '../platform/active-scope';
 import { launchStatus, startLaunch } from '../platform/device-store';
+import { appFetch } from '../platform/fetch';
 import { signOutStatus } from '../platform/sign-out';
+import { APP_USER_AGENT } from '../platform/user-agent';
 import { setWorkspaceScreenOpener, workspaceLinks } from '../platform/workspace-link';
 import { AppLockLayer } from '../screens/app-lock';
 import { I18nRoot } from '../screens/i18n-root';
@@ -39,7 +42,6 @@ import { FactoryLocked, FactoryOnboarding } from './onboarding';
 import { FactoryButton } from './phone-ui';
 import { PluginConnectionProvider } from './plugin-connection';
 import { pluginGuard, pluginState } from './plugin-gate';
-import { openPluginSession, PluginProbeView } from './plugin-probe-view';
 import { PluginCoverLayer } from './plugin-screens';
 import { scannedLinkOpener } from './scanned-link';
 import { SessionInfoSheet } from './session-info-sheet';
@@ -63,7 +65,7 @@ import { TranscriptImageViewer } from './transcript-image-viewer';
 // screen can show. With it on:
 // A person signs in to a Socio workspace first (onboarding.tsx: Socio's own add-workspace screens), and the
 // sign-in commits only when the workspace has the Factory plugin for them (plugin-gate.ts: a commit guard on
-// Socio's sign-in, which launches the plugin in a hidden web view, plugin-probe-view.tsx, and reads its
+// Socio's sign-in, which launches the plugin natively, src/net/factory/plugin-open.ts, and reads its
 // /api/status; the checking and stop screens draw over everything, plugin-screens.tsx). Once a workspace is on
 // the phone the Factory's screens show, reading through the workspace's Factory plugin with the workspace's own
 // sign-in (plugin-connection.tsx: the plugin session held natively, src/net/factory/plugin-session.ts, and the
@@ -140,7 +142,7 @@ SplashScreen.preventAutoHideAsync().catch(() => {});
 if (SOCIO_SIGN_IN) {
     startLaunch();
     // A sign-in is committed only when the workspace has the Factory plugin for this person.
-    setCommitGuard(pluginGuard(openPluginSession));
+    setCommitGuard(pluginGuard(nativePluginOpener({ fetch: appFetch, userAgent: APP_USER_AGENT })));
 }
 
 /** The onboarding stack's container, so a scanned workspace link can bring Add a workspace back to the top. */
@@ -241,7 +243,6 @@ function WorkspaceApp() {
                                     </ActiveWorkspace>
                                 )}
                             </PluginCoverLayer>
-                            <PluginProbeView />
                         </AppLockLayer>
                         <SystemBars />
                     </SafeAreaProvider>

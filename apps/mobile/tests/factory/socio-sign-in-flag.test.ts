@@ -100,10 +100,8 @@ function mockNeighbors(socioSignIn: boolean) {
         pluginGuard: () => 'plugin-guard',
         pluginState: { subscribe: () => () => undefined, get: () => PLUGIN_IDLE },
     }));
-    vi.doMock('../../src/factory/plugin-probe-view', () => ({
-        openPluginSession: vi.fn(),
-        PluginProbeView: stub('plugin-probe'),
-    }));
+    vi.doMock('../../src/platform/fetch', () => ({ appFetch: vi.fn() }));
+    vi.doMock('../../src/platform/user-agent', () => ({ APP_USER_AGENT: 'Socio-test/1' }));
     vi.doMock('../../src/factory/plugin-screens', () => ({ PluginCoverLayer: stub('plugin-cover') }));
     vi.doMock('../../src/factory/scanned-link', () => ({ scannedLinkOpener: () => vi.fn() }));
     vi.doMock('../../src/factory/session-info-sheet', () => ({ SessionInfoSheet: stub('session-info') }));
@@ -129,7 +127,7 @@ async function launched(socioSignIn: boolean) {
     return names;
 }
 
-const SOCIO_SIGN_IN_PARTS = ['app-lock', 'plugin-cover', 'plugin-probe', 'socio-onboarding', 'socio-locked'];
+const SOCIO_SIGN_IN_PARTS = ['app-lock', 'plugin-cover', 'socio-onboarding', 'socio-locked'];
 
 beforeEach(() => {
     for (const call of Object.values(calls)) {
@@ -187,7 +185,7 @@ describe('SOCIO_SIGN_IN on (#470, for socio-78 PR 6)', () => {
     it('shows Add a workspace on a first launch, under the plugin check’s cover', async () => {
         store.gate = 'add-workspace';
         const names = await launched(true);
-        expect(names).toEqual(expect.arrayContaining(['app-lock', 'plugin-cover', 'socio-onboarding', 'plugin-probe']));
+        expect(names).toEqual(expect.arrayContaining(['app-lock', 'plugin-cover', 'socio-onboarding']));
         expect(names).not.toContain('access-gate');
     });
 
