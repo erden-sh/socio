@@ -4,6 +4,7 @@ import { fixtureAnswers, fixtureRead, fixtureWrite, type FixtureUploads } from '
 import type { AuthedFetch } from '../../src/net/authed-fetch';
 import { AbortedError } from '../../src/net/errors';
 import { loadAccounts } from '../../src/net/factory/accounts';
+import { loadBacklog } from '../../src/net/factory/backlog';
 import { loadChat, sendMessage } from '../../src/net/factory/chat';
 import { clip } from '../../src/net/factory/plugin-details';
 import { createPluginSession } from '../../src/net/factory/plugin-session';
@@ -185,6 +186,8 @@ function joined(view: (typeof VIEWS)[number], machines: Readonly<Record<string, 
 }
 
 interface FakeOptions {
+    /** The plugin's backlog pages by offset (`GET /api/app/backlog`), or null for a plugin without the read. */
+    backlog: Readonly<Record<string, unknown>> | null;
     /** Calls answered 202 before their answer. */
     slowCalls: number;
     /** The plugin lets every pending call go (404 `no_call`) on its next ask. */
@@ -249,6 +252,7 @@ function fakePlugin(
         holdOps: {},
         brokenViews: {},
         machines: start,
+        backlog: null,
     };
     const request: AuthedFetch = async (path, init) => {
         expect(path).toBe('/api/plugins/factory/launch');
@@ -278,6 +282,10 @@ function fakePlugin(
         }
         if (headers.cookie === undefined || !live.has(headers.cookie)) {
             return json({ error: 'Open Factory from Socio' }, 401);
+        }
+        if (at.pathname === '/api/app/backlog') {
+            const page = state.backlog?.[at.searchParams.get('offset') ?? '0'];
+            return page === undefined ? json({ error: 'not found' }, 404) : json(page);
         }
         const view = at.pathname.slice('/api/app/'.length);
         if ((VIEWS as readonly string[]).includes(view)) {
@@ -399,6 +407,29 @@ function fakePlugin(
     const calls = (op: string) => requests.filter((r) => r.url.pathname === `/api/app/${op}`).map((r) => r.url);
     return { plugin, requests, state, live, scope, connection, calls, posts, sent };
 }
+
+describe("the factory's backlog, through the plugin", () => {
+    it("reads the plugin's backlog, page by page, with no machine asked", async () => {
+        const { connection, state, requests } = fakePlugin();
+        state.backlog = {
+            '0': {
+                streams: [{ id: 'factory', name: 'Factory' }],
+                tasks: [{ id: 'factory-1', stream: 'factory', title: 'One' }],
+                nextOffset: 1,
+            },
+            '1': { tasks: [{ id: 'factory-2', stream: 'factory', title: 'Two' }], nextOffset: null },
+        };
+        const answer = await loadBacklog(connection);
+        expect(answer.available && answer.items.map((item) => item.id)).toEqual(['factory-1', 'factory-2']);
+        const asked = requests.filter((r) => r.url.pathname === '/api/app/backlog').map((r) => r.url.search);
+        expect(asked).toEqual(['', '?offset=1']);
+    });
+
+    it('is not there when the plugin has no backlog read yet', async () => {
+        const { connection } = fakePlugin();
+        await expect(loadBacklog(connection)).resolves.toEqual({ available: false });
+    });
+});
 
 describe('every view through the plugin, as the broker’s', () => {
     it('reads Waiting with what the push left out read back: requests, questions, forms and replies', async () => {
