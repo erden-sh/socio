@@ -249,19 +249,17 @@ name: factory-screens
     timeout: 30000
 - waitForAnimationToEnd
 - takeScreenshot: 05j-session-transcript
+# Centered: the scroll stops once the row is in the window, which can leave it under the bar's
+# transparent top, where a tap reaches the bar's title and opens the session's info (factory-325).
 - scrollUntilVisible:
     element: 'Edited 2 files.*'
     direction: UP
-# The first tap after the scroll doesn't reach the row (no press arrives: factory-325), so tap
-# again when the details don't open.
-- retry:
-    maxRetries: 2
-    commands:
-      - tapOn: 'Edited 2 files.*'
-      - extendedWaitUntil:
-          visible:
-            id: 'tool-details'
-          timeout: 10000
+    centerElement: true
+- tapOn: 'Edited 2 files.*'
+- extendedWaitUntil:
+    visible:
+      id: 'tool-details'
+    timeout: 10000
 - waitForAnimationToEnd
 - takeScreenshot: 05k-tool-details
 - tapOn:
