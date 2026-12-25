@@ -19,8 +19,10 @@ const PLAIN = ['sessions-screen', 'chat-screen', 'live-session-screen'];
 describe("the Factory app's surfaces", () => {
     it('draws every card through FactoryCard, TapRow or TapCard, never bg-card with a border', () => {
         const files = readdirSync(dir).filter((name) => name.endsWith('.tsx'));
+        // (The reply box keeps bg-card with its input's border: a field, not a card.)
+        const handDrawn = /\bborder-border\b[^"'`]*\bbg-card\b|\bbg-card\b[^"'`]*\bborder-border\b/;
         for (const name of files) {
-            expect(readFileSync(join(dir, name), 'utf8'), name).not.toMatch(/\bbg-card\b/);
+            expect(readFileSync(join(dir, name), 'utf8'), name).not.toMatch(handDrawn);
         }
     });
 

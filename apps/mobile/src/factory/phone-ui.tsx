@@ -1,5 +1,14 @@
 import type { ReactNode } from 'react';
-import { type ColorValue, Platform, Pressable, ScrollView, TextInput, useWindowDimensions, View, type ViewProps } from 'react-native';
+import {
+    type ColorValue,
+    Platform,
+    Pressable,
+    ScrollView,
+    TextInput,
+    useWindowDimensions,
+    View,
+    type ViewProps,
+} from 'react-native';
 
 import {
     Button,

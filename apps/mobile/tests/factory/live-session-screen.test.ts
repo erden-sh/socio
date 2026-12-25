@@ -112,6 +112,8 @@ vi.mock('../../src/ui', () => ({
     },
 }));
 vi.mock('../../src/factory/phone-ui', () => ({
+    FactoryCard: ({ children, testID }: { children: ReactNode; testID?: string }) =>
+        h('factory-card', { testID }, children),
     TapRow: ({
         children,
         label,

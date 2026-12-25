@@ -13,7 +13,7 @@ import type { FactoryStack } from './chat-screen';
 import { useConnection } from './connection';
 import { FailureBanners } from './failure-banners';
 import { transcriptState } from './live-session-screen';
-import { FactoryButton, WideBox } from './phone-ui';
+import { FactoryButton, FactoryCard, WideBox } from './phone-ui';
 import { SheetBody } from './sheet-parts';
 import {
     type DetailSection,
@@ -132,10 +132,7 @@ function DetailsHead({ details }: { readonly details: ToolDetails }) {
 function Section({ section }: { readonly section: DetailSection }) {
     const destructive = useToneColor('rose');
     return (
-        <View
-            className="gap-3 rounded-3xl border border-border bg-card p-4"
-            testID={`tool-details-call:${section.key}`}
-        >
+        <FactoryCard className="gap-3 rounded-3xl p-4" testID={`tool-details-call:${section.key}`}>
             <View className="flex-row items-start gap-3">
                 {section.path ? (
                     // A path keeps its start and its file's name: a long one is cut in its middle.
@@ -162,7 +159,7 @@ function Section({ section }: { readonly section: DetailSection }) {
                     {note}
                 </Text>
             ))}
-        </View>
+        </FactoryCard>
     );
 }
 

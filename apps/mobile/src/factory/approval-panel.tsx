@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import { View } from 'react-native';
 
 import { type ApprovalDetail, type BrokerConnection, decideApproval, loadApprovalDetail } from '../net/factory/waiting';
 import { Banner, Text } from '../ui';
