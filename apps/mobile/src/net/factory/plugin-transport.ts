@@ -483,29 +483,29 @@ export function createPluginConnection({
 
     /**
      * A view's details within its deadline: `fill` waits on each through `inTime`, which gives null for one still out
-     * past it. Those are kept reading, and once they are in, every view is read again, so one slow machine never holds
-     * the others' items back.
+     * past it. That one keeps reading, and each that comes in with a detail reads every view again (the rereads of
+     * one turn coalesced), so one slow machine never holds the others' items back. One that fails or reads nothing
+     * asks for no reread: the next view's read tries again.
      */
     const withDeadline = async <T>(fill: (inTime: <V>(read: Promise<V | null>) => Promise<V | null>) => Promise<T>) => {
         let timer: ReturnType<typeof setTimeout> | undefined;
         const due = new Promise<'late'>((resolve) => {
             timer = setTimeout(() => resolve('late'), detailWaitMs);
         });
-        const late: Promise<unknown>[] = [];
         try {
             return await fill(async <V>(read: Promise<V | null>) => {
                 const first = await Promise.race([read, due]);
-                if (first === 'late') {
-                    late.push(read);
-                    return null;
+                if (first !== 'late') {
+                    return first;
                 }
-                return first;
+                read.then(
+                    (value) => value !== null && !scope.aborted && readAllAgain(),
+                    () => {},
+                );
+                return null;
             });
         } finally {
             clearTimeout(timer);
-            if (late.length > 0) {
-                void Promise.allSettled(late).then(() => scope.aborted || readAllAgain());
-            }
         }
     };
 

@@ -475,6 +475,42 @@ describe('every view through the plugin, as the broker’s', () => {
         expect(calls('session').length).toBe(read);
     });
 
+    it('reads again as each late detail comes in, never waiting for the slowest, and not for one that failed', async () => {
+        const { connection, state, calls } = fakePlugin(undefined, undefined, 20);
+        const heard = vi.fn();
+        const stop = connection.changes!(heard);
+        await vi.waitFor(() => expect(calls('changes').length).toBeGreaterThan(0));
+        const requests = barrier();
+        const replies = barrier();
+        state.holdOps.approval = requests.wait;
+        state.holdOps.session = replies.wait;
+        const first = await loadWaiting(connection);
+        expect(first.unreadable).toBe(2);
+        // The requests come in while the replies are still out: read again at once.
+        requests.open();
+        await vi.waitFor(() => expect(heard).toHaveBeenCalledTimes(1));
+        expect((await loadWaiting(connection)).unreadable).toBe(0);
+        replies.open();
+        stop();
+        // A late read that fails asks for no reread (no session waiting here, so only the requests are read).
+        const approvalsOnly = machine();
+        const items = (approvalsOnly.waiting as Obj).items as Obj[];
+        (approvalsOnly.waiting as Obj).items = items.filter((item) => item.type !== 'session');
+        const failing = fakePlugin({ beastie: approvalsOnly }, undefined, 20);
+        const quiet = vi.fn();
+        const stopQuiet = failing.connection.changes!(quiet);
+        await vi.waitFor(() => expect(failing.calls('changes').length).toBeGreaterThan(0));
+        const held = barrier();
+        failing.state.holdOps.approval = held.wait;
+        failing.state.failingDetails.add('beastie');
+        await loadWaiting(failing.connection);
+        held.open();
+        await vi.waitFor(() => expect(failing.calls('approval').length).toBeGreaterThan(0));
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(quiet).not.toHaveBeenCalled();
+        stopQuiet();
+    });
+
     it('reads at most four details at once on the connection, whichever views ask', async () => {
         const { connection, state, calls } = fakePlugin({ a: machine(), b: machine() });
         const gate = barrier();
