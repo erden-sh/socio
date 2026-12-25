@@ -1,0 +1,471 @@
+import { describe, expect, it } from 'vitest';
+
+import { fixtureAnswers, fixtureRead } from '../../src/factory/dev/fixture-broker';
+import type { AuthedFetch } from '../../src/net/authed-fetch';
+import { loadAccounts } from '../../src/net/factory/accounts';
+import { loadChat } from '../../src/net/factory/chat';
+import { createPluginSession } from '../../src/net/factory/plugin-session';
+import { createPluginConnection, flatten, PLUGIN_ROUTE_ORIGIN } from '../../src/net/factory/plugin-transport';
+import { loadProjects } from '../../src/net/factory/projects';
+import { loadSessions, loadSessionText } from '../../src/net/factory/sessions';
+import { loadTranscriptImage, loadTranscriptPage } from '../../src/net/factory/transcript';
+import { BrokerError, loadApprovalDetail, loadWaiting, readWaiting } from '../../src/net/factory/waiting';
+import { loadWork } from '../../src/net/factory/work';
+import type { FetchFunction } from '../../src/net/fetch-function';
+
+// The Factory app's reads through the Factory plugin on the workspace (socio-78 PR 6a-2), over the plugin session
+// (plugin-session.test.ts): every view and one item's reads, routed by the owner map, answered by a fake plugin. Each
+// machine is a fixture broker whose views go through the broker's push cut (link-app.ts `phoneViews`) and the
+// plugin's join (phone.ts `view`); one item's reads are relayed to the machine named (app-call.ts), with its pending
+// answers and the calls it lets go.
+
+const NOW = Date.UTC(2026, 11, 11, 9, 41);
+const WORKSPACE = 'https://acme.example.test';
+const PLUGIN = 'https://factory.apps.example.test';
+const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+
+type Answers = ReturnType<typeof fixtureAnswers>;
+const VIEWS = ['waiting', 'work', 'sessions', 'accounts', 'projects'] as const;
+type Obj = Record<string, unknown>;
+const pick = (from: Obj, fields: readonly string[]) =>
+    Object.fromEntries(fields.filter((field) => Object.hasOwn(from, field)).map((field) => [field, from[field]]));
+
+/** A machine: a fixture broker's answers. */
+function machine(): Answers {
+    return fixtureAnswers(NOW);
+}
+
+/** A machine that lists no session and has nothing waiting. */
+function bare(): Answers {
+    const answers = machine();
+    (answers.sessions as Obj).sessions = [];
+    (answers.waiting as Obj).items = [];
+    return answers;
+}
+
+/** The broker's push of one view (link-app.ts `phoneViews`): labels only. */
+function pushed(view: (typeof VIEWS)[number], answers: Answers): Obj {
+    const raw = answers[view] as Obj;
+    if (view === 'waiting') {
+        const items = (raw.items as Obj[])
+            .filter((item) => item.type !== 'signin')
+            .map((item) => {
+                if (item.type === 'approval') {
+                    const fields = [
+                        'type',
+                        'interactive',
+                        'id',
+                        'task',
+                        'session',
+                        'goal',
+                        'account',
+                        'label',
+                        'chat',
+                        'at',
+                        'waited',
+                        'notices',
+                        'escalated',
+                    ];
+                    return { ...pick(item, fields), text: String(item.text).split(' ', 1)[0], more: true };
+                }
+                if (item.type === 'session') {
+                    const fields = ['type', 'session', 'state', 'rev', 'at', 'goal', 'account', 'label', 'chat'];
+                    return { ...pick(item, fields), text: '', more: true };
+                }
+                return item;
+            });
+        return { ...raw, items };
+    }
+    if (view === 'sessions') {
+        const sessions = (raw.sessions as Obj[]).map((each) => ({
+            ...pick(each, ['id', 'name', 'label', 'account', 'state', 'since', 'reply']),
+            text: '',
+            more: true,
+        }));
+        return { ...raw, sessions };
+    }
+    return raw;
+}
+
+/** The plugin's join (phone.ts `view`): lists of objects joined with `machine`, everything else per machine. */
+function joined(view: (typeof VIEWS)[number], machines: Readonly<Record<string, Answers>>, rev: number, epoch: string) {
+    const out: Record<string, unknown[]> = {};
+    const byMachine: Record<string, Obj> = {};
+    const listed = [];
+    for (const host of Object.keys(machines).sort()) {
+        listed.push({ machine: host, at: NOW, receivedAt: NOW, ageMs: 1000, stale: false, has: true });
+        for (const [field, value] of Object.entries(pushed(view, machines[host]!))) {
+            if (Array.isArray(value) && value.every((item) => typeof item === 'object' && item !== null)) {
+                (out[field] ??= []).push(...value.map((item) => ({ ...(item as object), machine: host })));
+            } else {
+                (byMachine[host] ??= {})[field] = value;
+            }
+        }
+    }
+    for (const reserved of ['machines', 'byMachine', 'rev', 'epoch', 'now']) {
+        delete out[reserved];
+    }
+    return { ...out, machines: listed, byMachine, rev, epoch, now: NOW };
+}
+
+interface FakeOptions {
+    /** Calls answered 202 before their answer. */
+    slowCalls: number;
+    /** The plugin lets every pending call go (404 `no_call`) on its next ask. */
+    letGo: boolean;
+    /** The views' revision. */
+    rev: number;
+    /** The views' epoch (the plugin's process). */
+    epoch: string;
+    /** Held until it settles: every view's answer (made when asked), and every call to a machine. */
+    holdViews: Promise<void> | null;
+    /** Per view: held before its answer is made (`before`), or after (`after`). */
+    before: Record<string, Promise<void>>;
+    after: Record<string, Promise<void>>;
+}
+
+/** A workspace and its Factory plugin: the launch, the handoff, the views and the calls, every request kept. */
+function fakePlugin(start: Readonly<Record<string, Answers>> = { beastie: machine() }, timeoutMs?: number) {
+    const requests: { url: URL; cookie: string | undefined }[] = [];
+    let code = 0;
+    let session = 0;
+    const live = new Set<string>();
+    const pending = new Map<string, Response>();
+    const state: FakeOptions & { launches: number; machines: Readonly<Record<string, Answers>> } = {
+        launches: 0,
+        slowCalls: 0,
+        letGo: false,
+        rev: 12,
+        epoch: 'e-1',
+        holdViews: null,
+        before: {},
+        after: {},
+        machines: start,
+    };
+    const request: AuthedFetch = async (path, init) => {
+        expect(path).toBe('/api/plugins/factory/launch');
+        expect(init?.json).toEqual({ next: '/' });
+        state.launches += 1;
+        code += 1;
+        return json({ url: `${PLUGIN}/__cb/auth?code=c${code}` });
+    };
+    const fetch: FetchFunction = async (url, init) => {
+        const headers = (init.headers ?? {}) as Record<string, string>;
+        const at = new URL(url);
+        requests.push({ url: at, cookie: headers.cookie });
+        expect(init.credentials).toBe('omit');
+        expect(init.redirect).toBe('manual');
+        expect(at.origin).toBe(PLUGIN);
+        if (at.pathname === '/__cb/auth') {
+            session += 1;
+            live.add(`__Host-cb_app=s${session}`);
+            const set = `__Host-cb_app=s${session}; Path=/; HttpOnly; Secure`;
+            return new Response(null, { status: 303, headers: { location: '/', 'set-cookie': set } });
+        }
+        if (headers.cookie === undefined || !live.has(headers.cookie)) {
+            return json({ error: 'Open Factory from Socio' }, 401);
+        }
+        const view = at.pathname.slice('/api/app/'.length);
+        if ((VIEWS as readonly string[]).includes(view)) {
+            await state.before[view];
+            const body = joined(view as (typeof VIEWS)[number], state.machines, state.rev, state.epoch);
+            await state.holdViews;
+            await state.after[view];
+            return json(body);
+        }
+        if (at.pathname === '/api/app/call') {
+            const id = at.searchParams.get('id') ?? '';
+            const answer = pending.get(id);
+            if (answer === undefined || state.letGo) {
+                return json({ error: 'no_call' }, 404);
+            }
+            if (state.slowCalls > 0) {
+                state.slowCalls -= 1;
+                return json({ pending: id }, 202);
+            }
+            return answer;
+        }
+        const host = at.searchParams.get('machine') ?? '';
+        const answers = state.machines[host];
+        if (answers === undefined) {
+            return json({ error: 'unknown_machine' }, 404);
+        }
+        const query = new URLSearchParams(at.search);
+        query.delete('machine');
+        const answer = fixtureRead(answers, new URL(`https://broker.invalid/api/${view}?${query}`));
+        if (state.slowCalls > 0) {
+            state.slowCalls -= 1;
+            const id = `call-${pending.size + 1}`;
+            pending.set(id, answer);
+            return json({ pending: id }, 202);
+        }
+        return answer;
+    };
+    const scope = new AbortController();
+    const plugin = createPluginSession({
+        request,
+        workspaceOrigin: WORKSPACE,
+        fetch,
+        userAgent: 'Factory/0.0 (test)',
+        signal: scope.signal,
+        ...(timeoutMs === undefined ? {} : { timeoutMs }),
+    });
+    const connection = createPluginConnection({
+        session: plugin,
+        signal: scope.signal,
+    });
+    const calls = (op: string) => requests.filter((r) => r.url.pathname === `/api/app/${op}`).map((r) => r.url);
+    return { plugin, requests, state, live, scope, connection, calls };
+}
+
+describe('every view through the plugin, as the broker’s', () => {
+    it('reads Waiting as the broker’s, a question or a form left out and counted until its request is read back', async () => {
+        const { connection } = fakePlugin();
+        const list = await loadWaiting(connection);
+        const direct = readWaiting(machine().waiting);
+        expect(list.items.map((item) => [item.type, item.task])).toEqual(
+            direct.items.map((item) => [item.type, item.task]),
+        );
+        // The push keeps only a request's tool: a permission shows it; a question and a form can't show without
+        // their request (read back in 6a-3), so they are counted, never shown as a permission.
+        expect(list.sessionApprovals.map((item) => [item.text, item.questions, item.form])).toEqual([
+            ['Bash', null, null],
+        ]);
+        expect(list.unreadable).toBe(2);
+        // Sign-ins aren't pushed (their page is opened on the phone itself), so none shows through the plugin.
+        expect(list.signins).toEqual([]);
+        expect(connection.machines()).toEqual([{ machine: 'beastie', ageMs: 1000, stale: false }]);
+    });
+
+    it('reads Work, Sessions, Accounts and Projects, a machine’s own fields at the top', async () => {
+        const { connection } = fakePlugin();
+        const answers = fixtureAnswers(NOW);
+        const work = await loadWork(connection);
+        expect(work.tasks.length).toBe(answers.work.tasks.length);
+        expect(work.kinds).toEqual(answers.work.kinds);
+        const sessions = await loadSessions(connection);
+        expect(sessions.sessions.map((each) => each.id)).toEqual(answers.sessions.sessions.map((each) => each.id));
+        // The push leaves a session's reply out; it is read back in 6a-3.
+        expect(sessions.sessions[0]!.text).toBe('');
+        const accounts = await loadAccounts(connection);
+        expect(accounts.accounts.length).toBe(answers.accounts.accounts.length);
+        expect(accounts.thresholds).toEqual({ fiveHour: 90, weekly: 90 });
+        expect(await loadProjects(connection)).toMatchObject({ available: true, rev: 12 });
+    });
+
+    it('reads empty views when no machine of this person’s has pushed one', async () => {
+        const { connection } = fakePlugin({});
+        expect((await loadWaiting(connection)).items).toEqual([]);
+        expect((await loadWork(connection)).tasks).toEqual([]);
+        expect((await loadSessions(connection)).sessions).toEqual([]);
+        expect(connection.machines()).toEqual([]);
+    });
+
+    it('joins plain lists and keeps the first machine’s other fields', () => {
+        const body = { tasks: [], byMachine: { b: { kinds: ['fix', 'docs'], x: 2 }, a: { kinds: ['fix'], x: 1 } } };
+        expect(flatten('work', body)).toMatchObject({ kinds: ['fix', 'docs'], x: 1, tasks: [], profiles: [] });
+    });
+});
+
+describe('one item’s reads, from the machine that holds it', () => {
+    it('reads a question’s chat, a task approval’s whole request and a session request’s', async () => {
+        const { connection, calls } = fakePlugin();
+        const list = await loadWaiting(connection);
+        const question = list.items.find((item) => item.type === 'question')!;
+        expect((await loadChat(connection, question.task)).items.length).toBeGreaterThan(0);
+        expect(calls('chat')[0]!.searchParams.get('task')).toBe(question.task);
+        const approval = list.items.find((item) => item.type === 'approval')!;
+        const detail = await loadApprovalDetail(connection, (approval as { id: number }).id);
+        expect(detail).toMatchObject({ id: (approval as { id: number }).id, task: approval.task, tool: 'Bash' });
+        const asked = list.sessionApprovals[0]!;
+        expect(await loadApprovalDetail(connection, asked.id)).toMatchObject({ id: asked.id, session: asked.session });
+        expect(
+            [...calls('chat'), ...calls('approval')].every((url) => url.searchParams.get('machine') === 'beastie'),
+        ).toBe(true);
+    });
+
+    it('reads a session, its transcript and one of its pictures', async () => {
+        const { connection } = fakePlugin();
+        await loadSessions(connection);
+        expect(await loadSessionText(connection, { id: 's-1' })).toBe(fixtureAnswers(NOW).sessionTexts['s-1']);
+        const page = await loadTranscriptPage(connection, 's-1');
+        const picture = page.items.find((item) => item.kind === 'image' && 'image' in item && item.image !== null) as
+            | { image: string }
+            | undefined;
+        expect(picture).toBeDefined();
+        expect(await loadTranscriptImage(connection, 's-1', picture!.image)).toMatch(/^data:image\/png;base64,/);
+    });
+
+    it('waits for a machine that answers late, and says so when the plugin lets the call go', async () => {
+        const { connection, state } = fakePlugin();
+        await loadSessions(connection);
+        state.slowCalls = 2;
+        expect(await loadSessionText(connection, { id: 's-1' })).toBe(fixtureAnswers(NOW).sessionTexts['s-1']);
+        state.slowCalls = 1;
+        state.letGo = true;
+        await expect(loadSessionText(connection, { id: 's-2' })).rejects.toMatchObject({
+            status: 504,
+            message: 'beastie didn’t answer in time. Try again.',
+        });
+    });
+
+    it('tells two machines’ approvals apart even when their brokers gave them the same id', async () => {
+        const { connection, calls } = fakePlugin({ beastie: machine(), rog: machine() });
+        const list = await loadWaiting(connection);
+        const ids = list.sessionApprovals.map((item) => item.id);
+        expect(new Set(ids).size).toBe(ids.length);
+        expect(ids.length).toBe(2);
+        const asked = calls('approval').length;
+        for (const item of list.sessionApprovals) {
+            await loadApprovalDetail(connection, item.id);
+        }
+        const opened = calls('approval')
+            .slice(asked)
+            .map((url) => `${url.searchParams.get('machine')}:${url.searchParams.get('id')}`);
+        expect([...opened].sort()).toEqual(['beastie:42', 'rog:42']);
+    });
+
+    it('follows an item to the machine whose latest view lists it, and refuses one it can’t place', async () => {
+        const { connection, state, calls } = fakePlugin({ beastie: machine() });
+        await loadSessions(connection);
+        state.machines = { beastie: machine(), rog: machine() };
+        await loadSessions(connection);
+        // Both machines list the fixture's sessions now: which one holds it is ambiguous, so nothing is asked.
+        await expect(loadSessionText(connection, { id: 's-1' })).rejects.toBeInstanceOf(BrokerError);
+        state.machines = { rog: machine() };
+        await loadSessions(connection);
+        await loadWaiting(connection);
+        await loadSessionText(connection, { id: 's-1' });
+        expect(calls('session').at(-1)!.searchParams.get('machine')).toBe('rog');
+        await expect(loadSessionText(connection, { id: 'no-such' })).rejects.toMatchObject({ status: 404 });
+        await expect(loadApprovalDetail(connection, 999)).rejects.toMatchObject({ status: 404 });
+    });
+
+    it('goes by the views of the plugin’s latest run, the view read last first', async () => {
+        const { connection, state, calls } = fakePlugin({ a: machine() });
+        await loadWaiting(connection);
+        await loadSessions(connection);
+        // The plugin restarted, and the session is on another machine now: only Sessions is read again.
+        state.epoch = 'e-2';
+        state.machines = { b: machine() };
+        await loadSessions(connection);
+        await loadSessionText(connection, { id: 's-3' });
+        expect(calls('session').at(-1)!.searchParams.get('machine')).toBe('b');
+    });
+
+    it('goes by the freshest view, whichever answer came back last', async () => {
+        const { connection, state, calls } = fakePlugin({ a: machine() });
+        const gate = barrier();
+        state.holdViews = gate.wait;
+        // Waiting is read at revision 12 with the session on a, and its answer is held back.
+        const waiting = loadWaiting(connection);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        state.holdViews = null;
+        state.rev = 13;
+        state.machines = { b: machine() };
+        await loadSessions(connection);
+        gate.open();
+        await waiting;
+        await loadSessionText(connection, { id: 's-3' });
+        expect(calls('session').at(-1)!.searchParams.get('machine')).toBe('b');
+        // So does an older epoch's answer that comes after a new one's.
+        const late = barrier();
+        state.holdViews = late.wait;
+        const old = loadWaiting(connection);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        state.holdViews = null;
+        state.epoch = 'e-2';
+        state.rev = 1;
+        state.machines = { c: machine() };
+        await loadSessions(connection);
+        late.open();
+        await old;
+        await loadSessionText(connection, { id: 's-3' });
+        expect(calls('session').at(-1)!.searchParams.get('machine')).toBe('c');
+        expect(connection.machines()).toEqual([{ machine: 'c', ageMs: 1000, stale: false }]);
+    });
+
+    it('counts nothing from a plugin run a newer answer replaced, whatever order the asks went in', async () => {
+        const { connection, state, calls } = fakePlugin({ a: machine() });
+        await loadWork(connection);
+        // Sessions is asked first and reaches the plugin's new run; Waiting is asked after it, reaches the old run,
+        // and answers last.
+        const sessionsGate = barrier();
+        const waitingGate = barrier();
+        state.before.sessions = sessionsGate.wait;
+        state.after.waiting = waitingGate.wait;
+        const sessions = loadSessions(connection);
+        const waiting = loadWaiting(connection);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        state.epoch = 'e-2';
+        state.machines = { b: machine() };
+        sessionsGate.open();
+        await sessions;
+        expect(connection.machines()).toEqual([{ machine: 'b', ageMs: 1000, stale: false }]);
+        waitingGate.open();
+        await waiting;
+        expect(connection.machines()).toEqual([{ machine: 'b', ageMs: 1000, stale: false }]);
+        await loadSessionText(connection, { id: 's-3' });
+        expect(calls('session').at(-1)!.searchParams.get('machine')).toBe('b');
+    });
+
+    it('takes an item out once the views that placed it no longer list it, and keeps it while one still does', async () => {
+        const { connection, state, calls } = fakePlugin({ a: machine(), b: bare() });
+        await loadSessions(connection);
+        await loadWaiting(connection);
+        // Sessions no longer lists s-3 on a, but Waiting still does: it is still a's.
+        state.rev = 13;
+        const listsNone = machine();
+        (listsNone.sessions as Obj).sessions = [];
+        state.machines = { a: listsNone, b: bare() };
+        await loadSessions(connection);
+        await loadSessionText(connection, { id: 's-3' });
+        expect(calls('session').at(-1)!.searchParams.get('machine')).toBe('a');
+        // Once Waiting doesn't either, nothing holds it: with two machines there is no one to ask.
+        state.rev = 14;
+        state.machines = { a: bare(), b: bare() };
+        const asked = calls('session').length;
+        await loadWaiting(connection);
+        await expect(loadSessionText(connection, { id: 's-3' })).rejects.toMatchObject({ status: 404 });
+        expect(calls('session').length).toBe(asked);
+    });
+
+    it('clears every place at once on a new plugin run, and then takes only fresher reads', async () => {
+        const { connection, state, calls } = fakePlugin({ a: machine(), b: machine() });
+        await loadWaiting(connection);
+        // A new run at a lower revision: what the old run placed (s-3 on both) counts for nothing.
+        state.epoch = 'e-2';
+        state.rev = 1;
+        state.machines = { a: machine(), b: bare() };
+        const gate = barrier();
+        state.holdViews = gate.wait;
+        const late = loadWaiting(connection);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        state.holdViews = null;
+        // Sessions, read at a fresher revision, places s-3 on b; Waiting's older read answering after it (s-3 on a)
+        // doesn't move it back.
+        state.rev = 2;
+        state.machines = { a: bare(), b: machine() };
+        await loadSessions(connection);
+        gate.open();
+        await late;
+        await loadSessionText(connection, { id: 's-3' });
+        expect(calls('session').at(-1)!.searchParams.get('machine')).toBe('b');
+    });
+
+    it('refuses actions before anything is sent, until they come through the plugin', async () => {
+        const { connection, requests } = fakePlugin();
+        const answer = await connection.fetch(`${PLUGIN_ROUTE_ORIGIN}/api/answer`, { method: 'POST', body: '{}' });
+        expect(answer.status).toBe(501);
+        expect(requests).toEqual([]);
+    });
+});
+
+function barrier() {
+    let open!: () => void;
+    const wait = new Promise<void>((resolve) => {
+        open = resolve;
+    });
+    return { wait, open };
+}
