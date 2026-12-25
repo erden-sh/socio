@@ -1,7 +1,7 @@
 import type { AuthedFetch } from '../authed-fetch';
 import { AbortedError, NetworkError } from '../errors';
 import { type FetchFunction, mergeHeaders, setCookieHeaders } from '../fetch-function';
-import { readJson, readText } from '../read-body';
+import { readText } from '../read-body';
 
 import { FACTORY_LAUNCH_PATH, launchUrl } from './plugin';
 
@@ -10,9 +10,11 @@ import { FACTORY_LAUNCH_PATH, launchUrl } from './plugin';
 // plugin origin's `/__cb/auth?code=…` (single use, under a minute), is redeemed here with the redirect handed back:
 // its 303 sets the plugin's session cookie, which this module keeps in memory, for that origin only, and sends by
 // hand. HttpOnly binds a browser's scripts, not the app: the cookie is never written anywhere, and never sent to any
-// other host. A request the plugin answers 401 (the session expired, or Socio signed it out) launches again once with
-// the workspace session and goes again: Socio's proxy answers that 401 before the plugin sees the request, so nothing
-// it asked was done.
+// other host, and a path that would leave the plugin origin is refused before anything is sent. A 401 drops the
+// session, so the next request launches again with the workspace session. Only a read (GET) goes again by itself,
+// once: Socio's proxy passes a plugin's own 401 on unchanged, so a 401 doesn't prove a write wasn't done, and a write
+// is never sent twice. A 401 to a session another request has already replaced goes again on the new one, with no
+// launch.
 //
 // Everything is bound to the workspace scope's signal: once it aborts (a switch, a sign-out), every exchange stops
 // and a launch still out keeps nothing. Each exchange has a deadline that covers its body as well as its headers
@@ -129,7 +131,8 @@ export function createPluginSession(deps: PluginSessionDeps): PluginSession {
             if (bound.signal.aborted) {
                 throw error instanceof AbortedError ? error : new AbortedError(url, bound.signal.reason);
             }
-            throw error;
+            // A fetch that fails, or a body that breaks off: no answer, as every request of the app's says it.
+            throw error instanceof NetworkError ? error : new NetworkError(url, error);
         } finally {
             bound.release();
         }
@@ -144,10 +147,11 @@ export function createPluginSession(deps: PluginSessionDeps): PluginSession {
                 json: { next: '/' },
                 signal: bound.signal,
             });
-            const reading = readJson(launched, bound.signal);
+            const reading = readText(launched, bound.signal);
             reading.catch(() => {});
-            const body = await waitOn(reading, bound.signal).catch(nullUnlessAbort);
-            return { status: launched.status, body };
+            // A body that breaks off is no answer (NetworkError); only one that isn't JSON is a broken launch.
+            const text = await waitOn(reading, bound.signal);
+            return { status: launched.status, body: parseJson(text) };
         } catch (error) {
             if (bound.timedOut()) {
                 throw new NetworkError(FACTORY_LAUNCH_PATH, error);
@@ -173,8 +177,8 @@ export function createPluginSession(deps: PluginSessionDeps): PluginSession {
             );
         }
         const handoff = await exchange(url, { method: 'GET', headers: {} }, null, [signal], timeoutMs);
-        const kept = sessionCookie(setCookieHeaders(handoff.headers));
         const there = new URL(url).origin;
+        const kept = sessionCookie(setCookieHeaders(handoff.headers), there);
         const location = handoff.headers.get('location');
         if (handoff.status !== 303 || kept === null || location === null) {
             throw new PluginLaunchError(null, 'Factory didn’t take its sign-in link. Open it again.');
@@ -217,7 +221,7 @@ export function createPluginSession(deps: PluginSessionDeps): PluginSession {
             throw new PluginLaunchError(null, 'Factory isn’t open. Open it again.');
         }
         const answer = await exchange(
-            `${there}${path}`,
+            pluginUrl(there, path),
             { method: init.method ?? 'GET', headers: { ...init.headers }, body: init.body },
             kept,
             [init.signal],
@@ -243,17 +247,24 @@ export function createPluginSession(deps: PluginSessionDeps): PluginSession {
             if (stopped !== null) {
                 throw new AbortedError(path, stopped.reason);
             }
+            pluginUrl(origin ?? 'https://plugin.invalid', path);
             if (origin === null || cookie === null) {
                 await ensure(init.signal);
             }
             let { answer, kept } = await request(path, init);
             if (answer.status === 401) {
-                // The session ended at Socio's proxy: launch again, once, and ask again.
-                if (cookie === kept) {
+                const replaced = cookie !== null && cookie !== kept;
+                if (!replaced) {
+                    // This session ended: the next request launches again.
                     cookie = null;
                 }
-                await ensure(init.signal);
-                ({ answer } = await request(path, init));
+                // A read goes again, once, on the session that replaced it, or a new launch's; a write never does.
+                if ((init.method ?? 'GET') === 'GET') {
+                    if (!replaced) {
+                        await ensure(init.signal);
+                    }
+                    ({ answer } = await request(path, init));
+                }
             }
             return new Response(answer.text, { status: answer.status, headers: answer.headers });
         },
@@ -261,21 +272,38 @@ export function createPluginSession(deps: PluginSessionDeps): PluginSession {
     };
 }
 
-/** The plugin session's cookie from a handoff's Set-Cookie headers, as `name=value`: the first that sets one. */
-export function sessionCookie(headers: readonly string[]): string | null {
+/**
+ * The plugin session's cookie from a handoff's Set-Cookie headers, as `name=value`: the apps proxy's own by name
+ * (`__Host-cb_app` over https, `cb_app` over http: foundation's `appSessionCookieName`), never another cookie.
+ */
+export function sessionCookie(headers: readonly string[], origin: string): string | null {
+    const name = new URL(origin).protocol === 'https:' ? '__Host-cb_app' : 'cb_app';
     for (const header of headers) {
         const pair = header.split(';', 1)[0]!.trim();
         const at = pair.indexOf('=');
-        if (
-            at > 0 &&
-            pair.length > at + 1 &&
-            /^[A-Za-z0-9_.-]+$/.test(pair.slice(0, at)) &&
-            !/max-age=0\b/i.test(header)
-        ) {
+        if (at > 0 && pair.slice(0, at) === name && pair.length > at + 1 && !/max-age=0\b/i.test(header)) {
             return pair;
         }
     }
     return null;
+}
+
+/** The plugin origin's URL for `path`, a root-relative path and its query; anything that would leave it throws. */
+export function pluginUrl(origin: string, path: string): string {
+    const url = new URL(path, origin);
+    if (!path.startsWith('/') || path.startsWith('//') || url.origin !== origin || url.username || url.password) {
+        throw new TypeError('A Factory request goes to the plugin’s own paths only.');
+    }
+    return url.href;
+}
+
+/** A body's JSON, or null when it isn't JSON. */
+function parseJson(text: string): unknown {
+    try {
+        return JSON.parse(text) as unknown;
+    } catch {
+        return null;
+    }
 }
 
 /**
@@ -340,14 +368,3 @@ export function waitOn<T>(promise: Promise<T>, signal: AbortSignal | undefined):
         );
     });
 }
-
-const rethrowAbort = (error: unknown) => {
-    if (error instanceof AbortedError) {
-        throw error;
-    }
-};
-
-const nullUnlessAbort = (error: unknown) => {
-    rethrowAbort(error);
-    return null;
-};
