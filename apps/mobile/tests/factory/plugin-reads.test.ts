@@ -143,6 +143,11 @@ interface FakeOptions {
     rev: number;
     /** Machines whose approval reads fail. */
     failingDetails: Set<string>;
+    /** The views' epoch (the plugin's process). */
+    epoch: string;
+    /** Held until it settles: every view's answer (made when asked), and every call to a machine. */
+    holdViews: Promise<void> | null;
+    holdCalls: Promise<void> | null;
 }
 
 /** A workspace and its Factory plugin: the launch, the handoff, the views and the calls, every request kept. */
@@ -161,6 +166,9 @@ function fakePlugin(start: Readonly<Record<string, Answers>> = { beastie: machin
         changes: [],
         rev: 12,
         failingDetails: new Set(),
+        epoch: 'e-1',
+        holdViews: null,
+        holdCalls: null,
         machines: start,
     };
     let lastChange: Obj = { rev: 12, changed: false, epoch: 'e-1' };
@@ -194,7 +202,9 @@ function fakePlugin(start: Readonly<Record<string, Answers>> = { beastie: machin
         }
         const view = at.pathname.slice('/api/app/'.length);
         if ((VIEWS as readonly string[]).includes(view)) {
-            return json(joined(view as (typeof VIEWS)[number], state.machines, state.rev, String(lastChange.epoch)));
+            const body = joined(view as (typeof VIEWS)[number], state.machines, state.rev, state.epoch);
+            await state.holdViews;
+            return json(body);
         }
         if (at.pathname === '/api/app/changes') {
             lastChange = state.changes.shift() ?? { ...lastChange, changed: false };
@@ -217,6 +227,7 @@ function fakePlugin(start: Readonly<Record<string, Answers>> = { beastie: machin
         if (answers === undefined) {
             return json({ error: 'unknown_machine' }, 404);
         }
+        await state.holdCalls;
         if (view === 'approval' && state.failingDetails.has(host)) {
             return json({ error: 'The broker answered 500.' }, 502);
         }
@@ -339,6 +350,19 @@ describe('the plugin session, held natively', () => {
             });
             await expect(plugin.fetch('/api/app/work')).rejects.toBeInstanceOf(NetworkError);
         }
+        // The workspace's launch has its own deadline too.
+        const plugin = createPluginSession({
+            request: (_path, init) =>
+                new Promise((_resolve, reject) => {
+                    init?.signal?.addEventListener('abort', () => reject(new AbortedError('', init.signal?.reason)));
+                }),
+            workspaceOrigin: WORKSPACE,
+            fetch: stalled(false),
+            userAgent: 'Factory/0.0 (test)',
+            signal: new AbortController().signal,
+            timeoutMs: 20,
+        });
+        await expect(plugin.fetch('/api/app/work')).rejects.toBeInstanceOf(NetworkError);
     });
 });
 
@@ -377,6 +401,40 @@ describe('every view through the plugin, as the broker’s', () => {
         const ids = calls('approval').map((url) => url.searchParams.get('id'));
         expect([...ids].sort()).toEqual(['41', '42', '43', '44']);
         expect(calls('session').length).toBe(2);
+    });
+
+    it('reads a reply again for a new state or once its session has left every view, never keeping old ones', async () => {
+        const { connection, state, calls } = fakePlugin();
+        await loadSessions(connection);
+        const read = calls('session').length;
+        await loadSessions(connection);
+        expect(calls('session').length).toBe(read);
+        state.machines = {};
+        await loadSessions(connection);
+        await loadWaiting(connection);
+        state.machines = { beastie: machine() };
+        await loadSessions(connection);
+        expect(calls('session').length).toBe(read * 2);
+    });
+
+    it('shares a read between views, each stopping only its own wait', async () => {
+        const { connection, state } = fakePlugin();
+        await loadWork(connection);
+        let release!: () => void;
+        state.holdCalls = new Promise((resolve) => {
+            release = resolve;
+        });
+        const leaving = new AbortController();
+        const waiting = loadWaiting(connection, leaving.signal);
+        const sessions = loadSessions(connection);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        leaving.abort();
+        await expect(waiting).rejects.toBeInstanceOf(AbortedError);
+        release();
+        const list = await sessions;
+        expect(list.sessions.find((each) => each.id === 's-3')!.text).toBe(
+            clip(fixtureAnswers(NOW).sessionTexts['s-3']!, 300).text,
+        );
     });
 
     it('leaves a question whose request can’t be read out, counted, never shown as a permission', async () => {
@@ -493,6 +551,18 @@ describe('one item’s reads, from the machine that holds it', () => {
         await expect(loadApprovalDetail(connection, 999)).rejects.toMatchObject({ status: 404 });
     });
 
+    it('goes by the views of the plugin’s latest run, the view read last first', async () => {
+        const { connection, state, calls } = fakePlugin({ a: machine() });
+        await loadWaiting(connection);
+        await loadSessions(connection);
+        // The plugin restarted, and the session is on another machine now: only Sessions is read again.
+        state.epoch = 'e-2';
+        state.machines = { b: machine() };
+        await loadSessions(connection);
+        await loadSessionText(connection, { id: 's-3' });
+        expect(calls('session').at(-1)!.searchParams.get('machine')).toBe('b');
+    });
+
     it('refuses actions before anything is sent, until they come through the plugin', async () => {
         const { connection, requests } = fakePlugin();
         const answer = await connection.fetch(`${PLUGIN_ROUTE_ORIGIN}/api/answer`, { method: 'POST', body: '{}' });
@@ -526,6 +596,26 @@ describe('changes, through the plugin’s held poll', () => {
         state.changes.push({ rev: 13, changed: true, epoch: 'e-1' });
         const heard = vi.fn();
         const stop = connection.changes!(heard);
+        await vi.waitFor(() => expect(heard).toHaveBeenCalledTimes(1));
+        stop();
+    });
+
+    it('reads again a view that came back older than the poll’s first answer', async () => {
+        const { connection, state } = fakePlugin();
+        let release!: () => void;
+        state.holdViews = new Promise((resolve) => {
+            release = resolve;
+        });
+        const work = loadWork(connection);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        state.holdViews = null;
+        state.changes.push({ rev: 13, changed: true, epoch: 'e-1' });
+        const heard = vi.fn();
+        const stop = connection.changes!(heard);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        expect(heard).not.toHaveBeenCalled();
+        release();
+        await work;
         await vi.waitFor(() => expect(heard).toHaveBeenCalledTimes(1));
         stop();
     });

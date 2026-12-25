@@ -135,18 +135,37 @@ export function createPluginSession(deps: PluginSessionDeps): PluginSession {
         }
     };
 
+    /** The workspace's answer to the launch, its body read, within one exchange's deadline. */
+    const launchAnswer = async (signal: AbortSignal) => {
+        const bound = bind([signal], timeoutMs);
+        try {
+            const launched = await deps.request(FACTORY_LAUNCH_PATH, {
+                method: 'POST',
+                json: { next: '/' },
+                signal: bound.signal,
+            });
+            const reading = readJson(launched, bound.signal);
+            reading.catch(() => {});
+            const body = await waitOn(reading, bound.signal).catch(nullUnlessAbort);
+            return { status: launched.status, body };
+        } catch (error) {
+            if (bound.timedOut()) {
+                throw new NetworkError(FACTORY_LAUNCH_PATH, error);
+            }
+            throw error;
+        } finally {
+            bound.release();
+        }
+    };
+
     /** The launch, the code redeemed, the cookie kept, unless a forget or the scope's end came first. */
     const launch = async (signal: AbortSignal) => {
         const mine = generation;
-        const launched = await deps.request(FACTORY_LAUNCH_PATH, { method: 'POST', json: { next: '/' }, signal });
-        if (launched.status !== 200) {
-            await readText(launched, signal).catch(rethrowAbort);
-            throw new PluginLaunchError(
-                launched.status,
-                `The workspace answered ${launched.status} to opening Factory.`,
-            );
+        const { status, body } = await launchAnswer(signal);
+        if (status !== 200) {
+            throw new PluginLaunchError(status, `The workspace answered ${status} to opening Factory.`);
         }
-        const url = launchUrl(await readJson(launched, signal).catch(nullUnlessAbort), deps.workspaceOrigin);
+        const url = launchUrl(body, deps.workspaceOrigin);
         if (url === null) {
             throw new PluginLaunchError(
                 null,
@@ -177,7 +196,7 @@ export function createPluginSession(deps: PluginSessionDeps): PluginSession {
     const ensure = (signal: AbortSignal | undefined) => {
         if (launching === null) {
             const stop = new AbortController();
-            const bound = bind([deps.signal, stop.signal], timeoutMs * 2);
+            const bound = bind([deps.signal, stop.signal], null);
             const done = launch(bound.signal).finally(() => {
                 bound.release();
                 if (launching?.stop === stop) {
@@ -299,7 +318,7 @@ export function bind(signals: readonly (AbortSignal | undefined)[], ms: number |
 }
 
 /** `promise`, or AbortedError as soon as `signal` aborts, whichever comes first; the listener goes either way. */
-function waitOn<T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+export function waitOn<T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
     if (signal === undefined) {
         return promise;
     }

@@ -2,7 +2,7 @@ import { AbortedError } from '../errors';
 import { readJson } from '../read-body';
 
 import { askedForm, askedQuestions, clip, readRequest, requestText } from './plugin-details';
-import { bind, type PluginSession } from './plugin-session';
+import { bind, type PluginSession, waitOn } from './plugin-session';
 import type { BrokerConnection } from './waiting';
 
 // The Factory app's reads through the Factory plugin on the workspace (socio-78 PR 6), in place of the broker's own
@@ -99,17 +99,42 @@ export function createPluginConnection({
     signal: scope,
     sleep = wait,
 }: PluginTransportOptions): PluginConnection {
-    /** Each view's latest read: which machines list each task and session. */
-    const holders = new Map<View, Map<string, Set<string>>>();
+    /** Each view's latest read: which machines list each task and session, its epoch, and how recent it is. */
+    const holders = new Map<View, { held: Map<string, Set<string>>; epoch: string | null; order: number }>();
+    let reads = 0;
     /** Each view's latest read's revision and epoch, the change poll's baseline. */
     const marks = new Map<View, { rev: number; epoch: string }>();
     let machines: PluginMachine[] | null = null;
     /** An approval's id here, by its machine and its broker's id, and back. */
     const approvalIds = new Map<string, number>();
     const approvalOf = new Map<number, { machine: string; id: number }>();
-    /** What the pushes leave out, as read from the machines, by what keeps it current. */
+    /** What the pushes leave out, as read from the machines: an approval's request while it waits. */
     const requests = new Map<string, Promise<{ tool: string; input: unknown } | null>>();
-    const replies = new Map<string, Promise<string | null>>();
+    /** A session's last reply, clipped, for the one state it is in, by its machine and id. */
+    const replies = new Map<string, { state: string; read: Promise<{ text: string; more: boolean } | null> }>();
+    /** The sessions each view listed last, whose replies are kept. */
+    const replyUsers = new Map<View, Set<string>>();
+    /** The change poll's latest answer: a view read older than it is read again. */
+    let polled: { rev: number; epoch: string } | null = null;
+    let rereading = false;
+
+    const listeners = new Set<(change: { type: string; task: string | null }) => void>();
+    const tell = () => {
+        for (const listener of [...listeners]) {
+            listener({ type: 'reconnected', task: null });
+        }
+    };
+    /** Every view read again, once, soon: a view came back older than what the poll has seen. */
+    const readAllAgain = () => {
+        if (rereading) {
+            return;
+        }
+        rereading = true;
+        setTimeout(() => {
+            rereading = false;
+            tell();
+        }, 0);
+    };
 
     const approvalId = (machine: string, id: number) => {
         const key = `${machine}\n${id}`;
@@ -153,15 +178,33 @@ export function createPluginConnection({
                 }
             }
         }
-        holders.set(view, held);
+        holders.set(view, { held, epoch: typeof body.epoch === 'string' ? body.epoch : null, order: ++reads });
+        // A view that left the poll's answer behind (it was asked before a push the poll already saw) reads again.
+        if (polled !== null && typeof body.rev === 'number' && (body.epoch !== polled.epoch || body.rev < polled.rev)) {
+            readAllAgain();
+        }
     };
 
-    /** The machine that holds `item` by the latest views, or why there is none to ask. */
+    /**
+     * The machine that holds `item`, or why there is none to ask: the most recent view read that lists it decides,
+     * among the views of the latest epoch, and only a machine the latest read still lists counts.
+     */
     const machineOf = (item: string): string | Response => {
+        const shown = [...holders.values()].sort((a, b) => b.order - a.order);
+        const epoch = shown[0]?.epoch ?? null;
+        const kept = new Set((machines ?? []).map((each) => each.machine));
         const found = new Set<string>();
-        for (const held of holders.values()) {
-            for (const machine of held.get(item) ?? []) {
-                found.add(machine);
+        for (const view of shown) {
+            if (view.epoch !== epoch) {
+                continue;
+            }
+            for (const machine of view.held.get(item) ?? []) {
+                if (machines === null || kept.has(machine)) {
+                    found.add(machine);
+                }
+            }
+            if (found.size > 0) {
+                break;
             }
         }
         if (found.size === 1) {
@@ -216,34 +259,47 @@ export function createPluginConnection({
         const key = `${machine}\n${id}`;
         let read = requests.get(key);
         if (read === undefined) {
-            read = callOn(machine, 'approval', new URLSearchParams({ id: String(id) }), signal)
-                .then((answer) => objectOf(answer, signal))
+            // Shared by every view that shows it: read on the scope's signal, each caller waiting on its own.
+            read = callOn(machine, 'approval', new URLSearchParams({ id: String(id) }), scope)
+                .then((answer) => objectOf(answer, scope))
                 .then(readRequest);
             requests.set(key, read);
             // A failed read is asked again on the next view.
             read.then(
-                (value) => value === null && requests.delete(key),
-                () => requests.delete(key),
+                (value) => value === null && requests.get(key) === read && requests.delete(key),
+                () => requests.get(key) === read && requests.delete(key),
             );
         }
-        return read.catch(rethrowAbortElse(null));
+        return waitOn(read, signal).catch(rethrowAbortElse(null));
     };
 
-    /** A session's last reply from its machine, read once per state it is in; null when it can't be read. */
+    /** A session's last reply from its machine, clipped, read once per state it is in; null when it can't be read. */
     const replyOf = (machine: string, id: string, state: string, signal?: AbortSignal) => {
-        const key = `${machine}\n${id}\n${state}`;
-        let read = replies.get(key);
-        if (read === undefined) {
-            read = callOn(machine, 'session', new URLSearchParams({ id }), signal)
-                .then((answer) => objectOf(answer, signal))
-                .then((body) => (typeof body?.text === 'string' ? body.text : null));
-            replies.set(key, read);
+        const key = `${machine}\n${id}`;
+        let entry = replies.get(key);
+        if (entry?.state !== state) {
+            const read = callOn(machine, 'session', new URLSearchParams({ id }), scope)
+                .then((answer) => objectOf(answer, scope))
+                .then((body) => (typeof body?.text === 'string' ? clip(body.text, 300) : null));
+            const made = { state, read };
+            entry = made;
+            replies.set(key, made);
             read.then(
-                (value) => value === null && replies.delete(key),
-                () => replies.delete(key),
+                (value) => value === null && replies.get(key) === made && replies.delete(key),
+                () => replies.get(key) === made && replies.delete(key),
             );
         }
-        return read.catch(rethrowAbortElse(null));
+        return waitOn(entry.read, signal).catch(rethrowAbortElse(null));
+    };
+
+    /** Keeps the replies of the sessions some view still lists, `view`'s now being `listed`. */
+    const keepReplies = (view: View, listed: Set<string>) => {
+        replyUsers.set(view, listed);
+        for (const key of replies.keys()) {
+            if (![...replyUsers.values()].some((users) => users.has(key))) {
+                replies.delete(key);
+            }
+        }
     };
 
     /** The waiting list as the broker's own: each approval's request, id and kind, each session's reply. */
@@ -268,11 +324,12 @@ export function createPluginConnection({
             }
             if (item.type === 'session' && typeof item.session === 'string' && item.more === true) {
                 const reply = await replyOf(item.machine, item.session, `${item.state}\n${item.rev}`, signal);
-                return reply === null ? item : { ...item, ...clip(reply, 300) };
+                return reply === null ? item : { ...item, ...reply };
             }
             return item;
         });
         sweep(requests, filled, (item) => (item.type === 'approval' ? approvalOf.get(Number(item.id)) : undefined));
+        keepReplies('waiting', listedSessions(items, 'session'));
         return { ...body, items: filled };
     };
 
@@ -286,9 +343,11 @@ export function createPluginConnection({
             if (item.more !== true) {
                 return item;
             }
+            // The state's time, as the waiting list's `rev` names it.
             const reply = await replyOf(item.machine, item.id, `${item.state}\n${item.since}`, signal);
-            return reply === null ? item : { ...item, ...clip(reply, 300) };
+            return reply === null ? item : { ...item, ...reply };
         });
+        keepReplies('sessions', listedSessions(sessions, 'id'));
         return { ...body, sessions: filled };
     };
 
@@ -365,7 +424,6 @@ export function createPluginConnection({
         return json(404, { error: 'not found' });
     };
 
-    const listeners = new Set<(change: { type: string; task: string | null }) => void>();
     let polling: AbortController | null = null;
 
     /** Whether an answer of `rev` and `epoch` is newer than some view read: the oldest view read is the baseline. */
@@ -402,11 +460,10 @@ export function createPluginConnection({
                     : body.changed === true || body.epoch !== epoch || failures > 0;
                 since = body.rev;
                 epoch = body.epoch;
+                polled = { rev: body.rev, epoch: body.epoch };
                 failures = 0;
                 if (heard) {
-                    for (const listener of [...listeners]) {
-                        listener({ type: 'reconnected', task: null });
-                    }
+                    tell();
                 } else if (!first && Date.now() - began < CHANGES_MIN_HOLD_MS) {
                     // Nothing changed, yet the poll wasn't held (a proxy that doesn't hold): never ask in a loop.
                     await sleep(CHANGES_RETRY_MS[0], signal).catch(() => {});
@@ -440,6 +497,7 @@ export function createPluginConnection({
                 if (listeners.size === 0) {
                     polling?.abort();
                     polling = null;
+                    polled = null;
                 }
             };
         },
@@ -468,6 +526,17 @@ export function flatten(view: View, body: Json): Json {
         }
     }
     return out;
+}
+
+/** The machine-and-session keys of a list's items, the session named by `field`. */
+function listedSessions(items: readonly unknown[], field: 'session' | 'id'): Set<string> {
+    const keys = new Set<string>();
+    for (const item of items) {
+        if (isRecord(item) && typeof item.machine === 'string' && typeof item[field] === 'string') {
+            keys.add(`${item.machine}\n${String(item[field])}`);
+        }
+    }
+    return keys;
 }
 
 const timedOut = (machine: string) => json(504, { error: `${machine} didn’t answer in time. Try again.` });
