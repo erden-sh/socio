@@ -142,7 +142,10 @@ export function keptCounts(): { readonly replies: number; readonly dismissed: nu
     return { replies, dismissed: dismissed.size };
 }
 
-/** For tests: forgets everything. */
+/**
+ * Forgets every reply and dismissal: as the workspace's plugin connection closes (plugin-connection.tsx: a switch,
+ * a sign-out, a wipe or a lock), so no reply outlives the sign-in it was sent with. Tests use it too.
+ */
 export function forgetReplies(): void {
     sent.clear();
     dismissed.clear();

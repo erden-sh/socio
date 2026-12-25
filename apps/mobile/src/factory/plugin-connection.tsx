@@ -1,4 +1,4 @@
-import { type ReactNode, useMemo } from 'react';
+import { type ReactNode, useEffect, useMemo } from 'react';
 
 import { useWorkspaceScope } from '../live/scope-context';
 import { createPluginSession } from '../net/factory/plugin-session';
@@ -7,6 +7,7 @@ import { appFetch } from '../platform/fetch';
 import { APP_USER_AGENT } from '../platform/user-agent';
 
 import { ConnectionProvider } from './connection';
+import { forgetReplies } from './reply-memory';
 
 // The screens' connection when the app signs in with the Socio workspace (SOCIO_SIGN_IN, socio-78 PR 6): the open
 // workspace's Factory plugin, opened with the scope's session (net/factory/plugin-session.ts) and read through
@@ -30,5 +31,7 @@ export function PluginConnectionProvider({ children }: { readonly children: Reac
             }),
         [scope],
     );
+    // The replies this phone sent are this sign-in's alone: they go with its connection.
+    useEffect(() => () => forgetReplies(), [scope]);
     return <ConnectionProvider value={connection}>{children}</ConnectionProvider>;
 }

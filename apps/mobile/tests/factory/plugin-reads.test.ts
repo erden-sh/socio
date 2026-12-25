@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { fixtureAnswers, fixtureRead, fixtureWrite } from '../../src/factory/dev/fixture-broker';
+import { fixtureAnswers, fixtureRead, fixtureWrite, type FixtureUploads } from '../../src/factory/dev/fixture-broker';
 import type { AuthedFetch } from '../../src/net/authed-fetch';
 import { AbortedError } from '../../src/net/errors';
 import { loadAccounts } from '../../src/net/factory/accounts';
@@ -9,7 +9,7 @@ import { clip } from '../../src/net/factory/plugin-details';
 import { createPluginSession } from '../../src/net/factory/plugin-session';
 import { createPluginConnection, flatten } from '../../src/net/factory/plugin-transport';
 import { loadProjects } from '../../src/net/factory/projects';
-import { loadSessions, loadSessionText, replyToSession } from '../../src/net/factory/sessions';
+import { loadSessions, loadSessionText, replyToSession, uploadSessionImage } from '../../src/net/factory/sessions';
 import { brokerTaskId, qualifiedTaskId } from '../../src/net/factory/task-ids';
 import { loadTranscriptImage, loadTranscriptPage } from '../../src/net/factory/transcript';
 import {
@@ -90,6 +90,7 @@ const ACTION_FIELDS: Readonly<Record<string, readonly string[]>> = {
     'session-send': ['session', 'text'],
     'session-ack': ['session', 'rev'],
     'signin-code': ['account', 'code'],
+    'session/upload': ['session', 'media_type', 'data'],
 };
 
 /** A machine with only some of its lists: no sessions listed, or nothing waiting. */
@@ -227,6 +228,8 @@ function fakePlugin(
     const live = new Set<string>();
     const pending = new Map<string, Response>();
     const posts: { host: string; op: string; body: Obj }[] = [];
+    /** Each machine's broker keeps its own pictures (the fixture broker's uploads), so a reply can name one. */
+    const uploads = new Map<string, FixtureUploads>();
     const state: FakeOptions & { launches: number; machines: Readonly<Record<string, Answers>> } = {
         launches: 0,
         slowCalls: 0,
@@ -343,7 +346,10 @@ function fakePlugin(
                 state.loseAnswer = null;
                 throw new TypeError('Network request failed');
             }
-            const done = fixtureWrite(new URL(`https://broker.invalid/api/${view}`));
+            if (!uploads.has(host)) {
+                uploads.set(host, new Map());
+            }
+            const done = fixtureWrite(new URL(`https://broker.invalid/api/${view}`), body, uploads.get(host));
             if (state.slowCalls > 0) {
                 state.slowCalls -= 1;
                 const id = `call-${pending.size + 1}`;
@@ -1032,6 +1038,22 @@ describe('actions, through the plugin to the machine that holds what they act on
         await loadSessions(fake.connection);
         return { ...fake, work, waiting };
     };
+
+    it('sends a reply’s picture to its session’s machine, then the reply that names it', async () => {
+        const { connection, posts } = await twoMachines();
+        const picture = { mediaType: 'image/png', data: 'iVBORw0KGgo=' };
+        const attachment = await uploadSessionImage(connection, { id: 's-3' }, picture);
+        await replyToSession(connection, { id: 's-3' }, 'Here', [attachment]);
+        expect(posts).toEqual([
+            { host: 'a', op: 'session/upload', body: { session: 's-3', media_type: 'image/png', data: picture.data } },
+            { host: 'a', op: 'session-send', body: { session: 's-3', text: 'Here', attachments: [attachment] } },
+        ]);
+        // A session no machine lists gets nothing sent.
+        await expect(uploadSessionImage(connection, { id: 's-nobody' }, picture)).rejects.toMatchObject({
+            status: 404,
+        });
+        expect(posts).toHaveLength(2);
+    });
 
     it('sends each action once, with the broker’s own body, to the machine its task or session is on', async () => {
         const { connection, posts, work, waiting } = await twoMachines();

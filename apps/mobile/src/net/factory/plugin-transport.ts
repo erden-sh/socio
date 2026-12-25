@@ -37,7 +37,8 @@ import { type BrokerConnection, steadyNow } from './waiting';
 //   reading, which machines.ts reads as it reads a broker's Live snapshot.
 // - **Changes** are the plugin's held poll, `GET /api/app/changes?since=&epoch=&wait=`: an answer newer than the
 //   views read, or of a new epoch (the plugin restarted), is heard as `reconnected`, which reads every view.
-// - **Actions** (socio-78 6b: answer, approve, send, ack, start, cancel, session-send, session-ack, signin-code) go the same way,
+// - **Actions** (socio-78 6b: answer, approve, send, ack, start, cancel, session-send, session-ack, session/upload,
+//   signin-code) go the same way,
 //   `POST /api/app/<op>?machine=<m>` with the broker's own body: about a task to the machine its id names, with the
 //   broker's own id; about a session to the machine the owner map names; an approval by this connection's id to its
 //   machine with its broker's id; a new task to the machine whose work view lists its profile and folder, its id
@@ -79,6 +80,8 @@ const ACTIONS: Readonly<Record<string, { op: string; by: 'task' | 'to' | 'sessio
         '/api/cancel': { op: 'cancel', by: 'task' },
         '/api/session-send': { op: 'session-send', by: 'session' },
         '/api/session-ack': { op: 'session-ack', by: 'session' },
+        // One picture for a later reply, base64 in JSON (socio-plugins#285): to the session's machine.
+        '/api/session/upload': { op: 'session/upload', by: 'session' },
     };
 
 /** Where the clients' requests are addressed: a name for the route, never a host the app reaches. */
