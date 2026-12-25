@@ -1,5 +1,4 @@
 import type { ReactNode } from 'react';
-import { View } from 'react-native';
 
 import type { AccountUsage } from '../net/factory/accounts';
 import type { Names } from '../net/factory/names';
@@ -8,6 +7,7 @@ import { Banner, Screen, Text, usePullToRefresh } from '../ui';
 
 import { accountMetaLine, NO_ACCOUNTS, parkedLine, windowLine } from './accounts-view';
 import { useConnection } from './connection';
+import { FactoryCard } from './phone-ui';
 import { useAccounts } from './use-accounts';
 import { useNames } from './use-resource';
 
@@ -71,7 +71,7 @@ function AccountCard({
     readonly now: number;
 }) {
     return (
-        <View className="gap-2 rounded-2xl border border-border bg-card p-4" testID={`account-${account.account}`}>
+        <FactoryCard className="gap-2 rounded-2xl p-4" testID={`account-${account.account}`}>
             <Text variant="row-title">{account.account}</Text>
             <Text variant="meta">{accountMetaLine(account)}</Text>
             <Text>{windowLine('5-hour', account.pct5h, account.resets5h, now)}</Text>
@@ -81,6 +81,6 @@ function AccountCard({
                     {parkedLine(names.displayName('task', parked.task), parked.reason, parked.until, now)}
                 </Text>
             ))}
-        </View>
+        </FactoryCard>
     );
 }

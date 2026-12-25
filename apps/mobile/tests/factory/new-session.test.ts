@@ -121,6 +121,7 @@ vi.mock('../../src/ui', () => ({
     ROW_INSET: 16,
 }));
 vi.mock('../../src/factory/phone-ui', () => ({
+    FactoryCard: (props: Record<string, unknown>) => h('factory-card', props),
     FactoryButton: (props: Record<string, unknown>) => h('factory-button', props),
     FactoryField: (props: Record<string, unknown>) => h('factory-field', props),
     PickerRow: (props: Record<string, unknown>) => h('picker-row', props),

@@ -11,7 +11,7 @@ import { Banner, Screen, Text, usePullToRefresh } from '../ui';
 import type { FactoryStack } from './chat-screen';
 import { useConnection } from './connection';
 import { FailureBanners } from './failure-banners';
-import { FactoryButton, TapRow } from './phone-ui';
+import { FactoryButton, FactoryCard, TapRow } from './phone-ui';
 import {
     attentionNote,
     NO_SESSIONS,
@@ -180,7 +180,7 @@ function StoppableRow({
         await done();
     };
     return (
-        <View className="gap-1 rounded-3xl border border-border bg-card p-4" testID={`sessions-${row.key}`}>
+        <FactoryCard className="gap-1 rounded-3xl p-4" testID={`sessions-${row.key}`}>
             <RowBody row={row} now={now} />
             {problem === null ? null : <Banner tone="error">{problem}</Banner>}
             <View className="flex-row justify-end">
@@ -192,6 +192,6 @@ function StoppableRow({
                     onPress={() => void stop()}
                 />
             </View>
-        </View>
+        </FactoryCard>
     );
 }

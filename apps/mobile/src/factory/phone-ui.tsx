@@ -1,12 +1,21 @@
 import type { ReactNode } from 'react';
-import { Platform, Pressable, ScrollView, TextInput, useWindowDimensions, View } from 'react-native';
+import { Platform, Pressable, ScrollView, TextInput, useWindowDimensions, View, type ViewProps } from 'react-native';
 
-import { Button, type ButtonProps, Field, type FieldProps, Text, textMetrics } from '../ui';
+import { Button, type ButtonProps, Field, type FieldProps, Text, textMetrics, useCardSurface } from '../ui';
 
 import { BUTTON_SLOP, shownText, TOUCH_TARGET_PT } from './phone-rules';
 
 // The Factory app's phone rules as components (the rules themselves: phone-rules.ts). Factory screens
 // use these, never the primitives they wrap: tests/factory/phone-rules.test.ts holds that.
+
+/**
+ * A card, as the board draws it (L1–L4): white on a grouped page's gray in Light, a white cell with a
+ * hairline ring on a plain page (`useCardSurface`). Its shape and padding come from `className`.
+ */
+export function FactoryCard({ style, ...props }: ViewProps & { readonly className?: string }) {
+    const surface = useCardSurface();
+    return <View {...props} style={[surface, style]} />;
+}
 
 /** Socio's Button, with its touch area grown to 48 pt; it looks the same. */
 export function FactoryButton(props: Omit<ButtonProps, 'hitSlop'>) {
@@ -68,6 +77,7 @@ export function TapRow({
     readonly children: ReactNode;
     readonly testID?: string;
 }) {
+    const surface = useCardSurface();
     return (
         <Pressable
             accessible
@@ -77,8 +87,8 @@ export function TapRow({
             disabled={onPress === null}
             onPress={onPress ?? undefined}
             testID={testID}
-            style={{ minHeight: TOUCH_TARGET_PT }}
-            className="rounded-3xl border border-border bg-card active:opacity-80"
+            style={[{ minHeight: TOUCH_TARGET_PT }, surface]}
+            className="rounded-3xl active:opacity-80"
         >
             <View className="gap-1 p-4">{children}</View>
         </Pressable>
@@ -99,13 +109,14 @@ export function TapCard({
     readonly children: ReactNode;
     readonly testID?: string;
 }) {
+    const surface = useCardSurface();
     return (
         <Pressable
             accessible={false}
             onPress={onPress}
             testID={testID}
-            style={{ minHeight: TOUCH_TARGET_PT }}
-            className="rounded-3xl border border-border bg-card active:opacity-80"
+            style={[{ minHeight: TOUCH_TARGET_PT }, surface]}
+            className="rounded-3xl active:opacity-80"
         >
             <View className="gap-2 p-4">{children}</View>
         </Pressable>

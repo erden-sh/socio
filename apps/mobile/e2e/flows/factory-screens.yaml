@@ -213,8 +213,29 @@ name: factory-screens
     start: 2%, 50%
     end: 90%, 50%
 - waitForAnimationToEnd
-# (05c, docs-search's live page, is left out: its Sessions row is the list's last, whose tap doesn't
-# open it on the simulator, on main too: factory-319.)
+# An interactive session from its Sessions row, the list's last (S2): docs-search's transcript, with the
+# MCP form it waits on at its end. (This row's tap once opened nothing: the screen read its transcript in a
+# loop that starved the JS thread, factory-319.)
+- scrollUntilVisible:
+    element:
+      id: 'sessions-session:s-4'
+    direction: DOWN
+- tapOn:
+    id: 'sessions-session:s-4'
+- extendedWaitUntil:
+    visible:
+      id: 'live-session-screen'
+    timeout: 30000
+- extendedWaitUntil:
+    visible: 'Where should the index go\?'
+    timeout: 30000
+- assertVisible: 'Decline'
+- waitForAnimationToEnd
+- takeScreenshot: 05c-live-session
+- swipe:
+    start: 2%, 50%
+    end: 90%, 50%
+- waitForAnimationToEnd
 # An interactive session's whole transcript (S2): messages and tool rows; a row opens its details (S5).
 - scrollUntilVisible:
     element:
@@ -234,11 +255,16 @@ name: factory-screens
 - scrollUntilVisible:
     element: 'Edited 2 files.*'
     direction: UP
-- tapOn: 'Edited 2 files.*'
-- extendedWaitUntil:
-    visible:
-      id: 'tool-details'
-    timeout: 10000
+# The first tap after the scroll doesn't reach the row (no press arrives: factory-325), so tap
+# again when the details don't open.
+- retry:
+    maxRetries: 2
+    commands:
+      - tapOn: 'Edited 2 files.*'
+      - extendedWaitUntil:
+          visible:
+            id: 'tool-details'
+          timeout: 10000
 - waitForAnimationToEnd
 - takeScreenshot: 05k-tool-details
 - tapOn:

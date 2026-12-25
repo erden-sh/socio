@@ -126,12 +126,18 @@ function ConnectedSession({ connection, id }: { readonly connection: BrokerConne
     const session = freshest(listed, list, view.head);
     const row = session === null ? null : (sessionRows(null, [session], null)[0] ?? null);
     const rows = transcriptRows(view.items);
-    const since = session?.since ?? null;
+    // Read again when the sessions list says the session moved on: its own since and last words, never
+    // the freshest one's. That one comes from the transcript's head, so a read that answered a new since
+    // would ask for another read, and a broker whose since moves with each answer (the fixture broker's,
+    // counted from its clock) kept the screen reading in a loop that starved the JS thread: the
+    // Sessions tab's docs-search row never opened (factory-319).
+    const listedSince = listed?.since ?? null;
     const clipped = listed?.text ?? null;
+    const since = session?.since ?? null;
     const working = session?.state === 'working';
     useEffect(() => {
         void reader.refresh();
-    }, [reader, since, clipped]);
+    }, [reader, listedSince, clipped]);
     useEffect(() => {
         const timer = setInterval(() => void reader.refresh(), working ? WORKING_REFRESH_MS : IDLE_REFRESH_MS);
         return () => clearInterval(timer);

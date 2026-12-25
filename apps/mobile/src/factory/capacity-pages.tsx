@@ -37,7 +37,7 @@ import type { FactoryStack } from './chat-screen';
 import { useConnection } from './connection';
 import { FailureBanners } from './failure-banners';
 import { Meter } from './meter';
-import { TapRow } from './phone-ui';
+import { FactoryCard, TapRow } from './phone-ui';
 import { RowBody } from './sessions-screen';
 import { attentionNote, rowLabel, type SessionRow } from './sessions-view';
 import { useAccounts } from './use-accounts';
@@ -61,7 +61,7 @@ type MachineProps = Pick<NativeStackScreenProps<CapacityStack, 'CapacityMachine'
 
 function SignIn({ testID }: { readonly testID: string }) {
     return (
-        <Screen testID={testID} edges={EDGES} centered>
+        <Screen testID={testID} edges={EDGES} grouped centered>
             <Banner tone="info">Sign in to the factory to see its capacity.</Banner>
         </Screen>
     );
@@ -100,7 +100,7 @@ function ConnectedAccount({
     const account = findAccount(list, harness, name);
     if (list === null || account === null) {
         return (
-            <Screen testID="capacity-account" edges={EDGES} refreshControl={refreshControl}>
+            <Screen testID="capacity-account" edges={EDGES} grouped refreshControl={refreshControl}>
                 <FailureBanners states={[accounts.state]} />
                 {list === null ? null : <Text tone="muted">{ACCOUNT_GONE}</Text>}
             </Screen>
@@ -123,10 +123,10 @@ function ConnectedAccount({
             : () => navigation.navigate('LiveSession', { id: target.id });
     };
     return (
-        <Screen testID="capacity-account" edges={EDGES} refreshControl={refreshControl}>
+        <Screen testID="capacity-account" edges={EDGES} grouped refreshControl={refreshControl}>
             <FailureBanners states={[accounts.state, work.state, sessions.state, waiting.state]} />
             {attention === null ? null : <Banner tone="warning">{attention}</Banner>}
-            <View className="gap-3 rounded-3xl border border-border bg-card p-4">
+            <FactoryCard className="gap-3 rounded-3xl p-4">
                 <View className="gap-0.5">
                     <Text variant="title">{account.account}</Text>
                     <Text variant="meta">
@@ -149,7 +149,7 @@ function ConnectedAccount({
                     words={meterWords(week)}
                     testID="account-meter-7d"
                 />
-            </View>
+            </FactoryCard>
             {status === null ? null : <Banner tone="warning">{status}</Banner>}
             {limit === null ? null : <Banner tone="warning">{limit}</Banner>}
             {account.parked.length === 0 ? null : (
@@ -200,7 +200,7 @@ function ConnectedMachine({ connection, id }: { readonly connection: BrokerConne
     useNativeBar({ title: machine === null ? 'Machine' : machineName(machine) });
     if (shown === null || machine === null) {
         return (
-            <Screen testID="capacity-machine" edges={EDGES} refreshControl={refreshControl}>
+            <Screen testID="capacity-machine" edges={EDGES} grouped refreshControl={refreshControl}>
                 <FailureBanners states={[machines.state]} />
                 {answer === null ? null : <Text tone="muted">{answer.shown ? MACHINE_GONE : NO_MACHINES}</Text>}
             </Screen>
@@ -212,9 +212,9 @@ function ConnectedMachine({ connection, id }: { readonly connection: BrokerConne
     const loadTone = meterTone(load, 100);
     const memoryTone = meterTone(memory, 100);
     return (
-        <Screen testID="capacity-machine" edges={EDGES} refreshControl={refreshControl}>
+        <Screen testID="capacity-machine" edges={EDGES} grouped refreshControl={refreshControl}>
             <FailureBanners states={[machines.state]} />
-            <View className="gap-3 rounded-3xl border border-border bg-card p-4">
+            <FactoryCard className="gap-3 rounded-3xl p-4">
                 <View className="gap-0.5">
                     <Text variant="title">{machineName(machine)}</Text>
                     <Text variant="meta">{machineLine(machine, shown.at)}</Text>
@@ -239,7 +239,7 @@ function ConnectedMachine({ connection, id }: { readonly connection: BrokerConne
                         testID="machine-meter-memory"
                     />
                 )}
-            </View>
+            </FactoryCard>
         </Screen>
     );
 }
