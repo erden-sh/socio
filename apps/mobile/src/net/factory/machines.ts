@@ -107,7 +107,8 @@ function readPluginMachine(raw: unknown): Machine {
         throw new TypeError("A machine on the plugin's Live board has no name.");
     }
     const load = isRecord(raw.load) ? raw.load : {};
-    const slots = Array.isArray(raw.slots) ? raw.slots.filter(isRecord) : null;
+    // No slots, or an empty list: the machine doesn't report gates, which is unknown rather than none running.
+    const slots = Array.isArray(raw.slots) && raw.slots.length > 0 ? raw.slots.filter(isRecord) : null;
     const sum = (key: string) => (slots ? slots.reduce((n, slot) => n + (numOrNull(slot[key]) ?? 0), 0) : null);
     const running = sum('running');
     const loadWait = sum('loadWait');
