@@ -1,4 +1,5 @@
 import type { CommitGuard } from '../data';
+import { AbortedError } from '../net/errors';
 import { checkFactoryPlugin, type OpenPluginSession, type PluginCheck } from '../net/factory/plugin';
 
 // The factory app's check of a workspace, run once a sign-in is staged and before anything commits
@@ -90,6 +91,11 @@ export function pluginGuard(
         } catch (error) {
             settle();
             throw error;
+        }
+        // The person went back after the answer came and before this resumed: nothing is published, nothing goes on.
+        if (signal?.aborted === true) {
+            settle();
+            throw new AbortedError(staged.origin, signal.reason);
         }
         if (mine !== newest) {
             // A newer check runs: this one says nothing on screen, and this sign-in goes no further.
