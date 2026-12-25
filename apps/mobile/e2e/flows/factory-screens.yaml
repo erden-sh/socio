@@ -150,7 +150,9 @@ name: factory-screens
 - extendedWaitUntil:
     notVisible: 'Send answer'
     timeout: 15000
-- assertVisible: 'Needs you'
+# Back on the Inbox (its header may be scrolled above the window by now).
+- assertVisible:
+    id: 'inbox-screen'
 # The approval sheet (I3): its command shows once the request's detail has loaded.
 - scrollUntilVisible:
     element: 'Push 3 commits to example/plugins#31'
