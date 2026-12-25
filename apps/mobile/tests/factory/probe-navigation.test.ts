@@ -1,9 +1,12 @@
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import Module from 'node:module';
+import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { onOrigin, probeWebViewSettings } from '../../src/net/factory/plugin-probe';
+import { AbortedError } from '../../src/net/errors';
+import { forgettingCookies, onOrigin, probeWebViewSettings } from '../../src/net/factory/plugin-probe';
 
 // The probe web view's navigation, through react-native-webview's own handler (WebViewShared's
 // createOnShouldStartLoadWithRequest, which both platforms' WebView use), with react-native stubbed:
@@ -104,5 +107,69 @@ describe('the plugin check’s web view, navigating', () => {
     it('stays on the exact origin', () => {
         expect(onOrigin(`${ORIGIN}/__cb/auth?code=x`, ORIGIN)).toBe(true);
         expect(onOrigin('https://factory.example.com:8443/', ORIGIN)).toBe(false);
+    });
+});
+
+describe('the plugin check’s cookies, on Android', () => {
+    const URL_ = `${ORIGIN}/__cb/auth?code=one`;
+    const answer = { status: 200, body: { factory: true, api: 1 } };
+
+    function harness(open: () => Promise<{ status: number; body: unknown }>, left: readonly string[] = []) {
+        const events: string[] = [];
+        const said: unknown[] = [];
+        const wrapped = forgettingCookies(
+            () => {
+                events.push('open');
+                return open();
+            },
+            (origin) => {
+                events.push(`forget ${origin}`);
+                return Promise.resolve(left);
+            },
+            (origin, what) => said.push([origin, what]),
+        );
+        return { wrapped, events, said };
+    }
+
+    it('forgets the plugin origin’s cookies before the check and after its answer, before the answer goes on', async () => {
+        const { wrapped, events } = harness(() => Promise.resolve(answer));
+        expect(await wrapped(URL_, new AbortController().signal)).toBe(answer);
+        expect(events).toEqual([`forget ${ORIGIN}`, 'open', `forget ${ORIGIN}`]);
+    });
+
+    it('forgets them when the check fails, is replaced or the person goes back, and the ending stays as it was', async () => {
+        for (const error of [new Error('The page didn’t load.'), new AbortedError(ORIGIN, undefined)]) {
+            const { wrapped, events } = harness(() => Promise.reject(error));
+            await expect(wrapped(URL_, new AbortController().signal)).rejects.toBe(error);
+            expect(events).toEqual([`forget ${ORIGIN}`, 'open', `forget ${ORIGIN}`]);
+        }
+    });
+
+    it('says what a forget left or why it failed, and the answer still goes on', async () => {
+        const { wrapped, said } = harness(() => Promise.resolve(answer), ['cb_app']);
+        expect(await wrapped(URL_, new AbortController().signal)).toBe(answer);
+        expect(said).toEqual([
+            [ORIGIN, ['cb_app']],
+            [ORIGIN, ['cb_app']],
+        ]);
+        const failing = forgettingCookies(
+            () => Promise.resolve(answer),
+            () => Promise.reject(new Error('no store')),
+            (origin, what) => said.push([origin, what instanceof Error ? what.message : what]),
+        );
+        said.length = 0;
+        expect(await failing(URL_, new AbortController().signal)).toBe(answer);
+        expect(said).toEqual([
+            [ORIGIN, 'no store'],
+            [ORIGIN, 'no store'],
+        ]);
+    });
+
+    it('is the Factory app’s way to open the plugin on Android', () => {
+        const view = readFileSync(join(import.meta.dirname, '../../src/factory/plugin-probe-view.tsx'), 'utf8');
+        expect(view).toContain("Platform.OS === 'android'\n        ? forgettingCookies(");
+        expect(view).toContain('forgetOriginCookies,');
+        const app = readFileSync(join(import.meta.dirname, '../../src/factory/app.tsx'), 'utf8');
+        expect(app).toContain('setCommitGuard(pluginGuard(openPluginSession));');
     });
 });

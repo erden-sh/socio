@@ -36,7 +36,7 @@ import { NewSessionSheet } from './new-session-sheet';
 import { FactoryLocked, FactoryOnboarding } from './onboarding';
 import { FactoryButton } from './phone-ui';
 import { pluginGuard, pluginState } from './plugin-gate';
-import { PluginProbeView, probeHost } from './plugin-probe-view';
+import { openPluginSession, PluginProbeView } from './plugin-probe-view';
 import { PluginCoverLayer } from './plugin-screens';
 import { scannedLinkOpener } from './scanned-link';
 import { SessionInfoSheet } from './session-info-sheet';
@@ -118,7 +118,7 @@ applySystemColors();
 SplashScreen.preventAutoHideAsync().catch(() => {});
 startLaunch();
 // A sign-in is committed only when the workspace has the Factory plugin for this person.
-setCommitGuard(pluginGuard((url, signal) => probeHost.open(url, signal)));
+setCommitGuard(pluginGuard(openPluginSession));
 
 /** The onboarding stack's container, so a scanned workspace link can bring Add a workspace back to the top. */
 const onboardingRef = createNavigationContainerRef();

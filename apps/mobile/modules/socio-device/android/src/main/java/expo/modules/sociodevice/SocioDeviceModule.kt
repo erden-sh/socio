@@ -168,7 +168,27 @@ class SocioDeviceModule : Module() {
         promise.resolve(true)
       }
     }.runOnQueue(Queues.MAIN)
+
+    // The Factory app's plugin check (socio-78): the cookies the check's web
+    // view got on one origin go, and every other origin's stay (Cloudflare
+    // Access's and the broker's). Each cookie the store sends to `origin` is
+    // set again expired, at Path=/ (the plugin session's path), then the
+    // store is read again; returns the names still there (none once done).
+    AsyncFunction("forgetOriginCookies") { origin: String, promise: Promise ->
+      val cookies = CookieManager.getInstance()
+      val names = cookieNames(cookies.getCookie(origin))
+      val secure = if (origin.startsWith("https://")) "; Secure" else ""
+      for (name in names) {
+        cookies.setCookie(origin, "$name=; Max-Age=0; Path=/$secure")
+      }
+      cookies.flush()
+      val left = cookieNames(cookies.getCookie(origin)).filter { names.contains(it) }
+      promise.resolve(left)
+    }.runOnQueue(Queues.MAIN)
   }
+
+  private fun cookieNames(header: String?): List<String> =
+    (header ?: "").split(";").map { it.substringBefore("=").trim() }.filter { it.isNotEmpty() }.distinct()
 
   private fun requireItem(path: String) {
     if (!File(path).exists()) {

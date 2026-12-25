@@ -172,6 +172,11 @@ public final class SocioDeviceModule: Module {
     }
     .runOnQueue(.main)
 
+    // Android only (the Factory app's plugin check runs incognito on iOS, a store that keeps nothing).
+    AsyncFunction("forgetOriginCookies") { (_: String) -> [String] in
+      []
+    }
+
     // Sign-out and every other wipe (CB-356): the app switcher's snapshots of
     // the app go, so none shows a workspace that left. iOS writes them as the
     // app goes to the background, into the app's own container:

@@ -34,7 +34,7 @@ describe('the Factory app’s root', () => {
 
     it('commits a sign-in only through the plugin check, with its web view mounted over everything', () => {
         const app = read('app.tsx');
-        expect(app).toContain('setCommitGuard(pluginGuard((url, signal) => probeHost.open(url, signal)));');
+        expect(app).toContain('setCommitGuard(pluginGuard(openPluginSession));');
         const root = app.slice(app.indexOf('export function FactoryApp'), app.indexOf('function Gate'));
         expect(root).toContain('<PluginProbeView />');
         // The checking and stop screens are a cover around every screen of the app.

@@ -2,7 +2,15 @@ import { useRef, useSyncExternalStore } from 'react';
 import { Platform, View } from 'react-native';
 import WebView from 'react-native-webview';
 
-import { createProbeHost, onOrigin, probeScript, probeWebViewSettings } from '../net/factory/plugin-probe';
+import { forgetOriginCookies } from '../../modules/socio-device';
+import type { OpenPluginSession } from '../net/factory/plugin';
+import {
+    createProbeHost,
+    forgettingCookies,
+    onOrigin,
+    probeScript,
+    probeWebViewSettings,
+} from '../net/factory/plugin-probe';
 import { randomId } from '../platform/crypto';
 
 // The plugin check's hidden web view (net/factory/plugin-probe.ts has the protocol). It mounts only while a check
@@ -11,6 +19,19 @@ import { randomId } from '../platform/crypto';
 // probe settles. It never leaves the plugin's origin; what it keeps on each platform is `probeWebViewSettings`'.
 
 export const probeHost = createProbeHost(randomId);
+
+/**
+ * The plugin check's way to open the plugin: the probe, then, on Android, the plugin origin's cookies expired
+ * whatever the ending, so the plugin session isn't kept (iOS's probe is incognito and keeps nothing).
+ */
+export const openPluginSession: OpenPluginSession =
+    Platform.OS === 'android'
+        ? forgettingCookies(
+              (url, signal) => probeHost.open(url, signal),
+              forgetOriginCookies,
+              (origin, left) => console.warn('[factory] the plugin check left cookies on', origin, left),
+          )
+        : (url, signal) => probeHost.open(url, signal);
 
 const HIDDEN = { position: 'absolute', width: 1, height: 1, opacity: 0 } as const;
 
