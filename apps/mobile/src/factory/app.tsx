@@ -31,6 +31,7 @@ import { Banner, hasLiquidGlass, Screen, Text } from '../ui';
 import { ChatScreen } from './chat-screen';
 import { ConnectionProvider } from './connection';
 import { FactoryHome } from './factory-home';
+import { SOCIO_SIGN_IN } from './flags';
 import { LiveSessionScreen } from './live-session-screen';
 import { NewSessionSheet } from './new-session-sheet';
 import { FactoryLocked, FactoryOnboarding } from './onboarding';
@@ -53,6 +54,10 @@ import { ToolDetailsSheet } from './tool-details-sheet';
 // is replaced by src/factory/entry.ts when APP_VARIANT is factory (metro.config.js), so Socio's
 // bundles never contain this folder. It shares the theme, the primitives and the workspace store with Socio.
 //
+// With SOCIO_SIGN_IN off (flags.ts, the default until socio-78 PR 6), the app signs in once, through
+// Cloudflare Access and its pairing (sign-in.tsx), and nothing below about the Socio workspace runs: no store
+// is opened, no commit guard is set, no workspace link is handled, and no onboarding, lock, checking or stop
+// screen can show. With it on:
 // A person signs in to a Socio workspace first (onboarding.tsx: Socio's own add-workspace screens), and the
 // sign-in commits only when the workspace has the Factory plugin for them (plugin-gate.ts: a commit guard on
 // Socio's sign-in, which launches the plugin in a hidden web view, plugin-probe-view.tsx, and reads its
@@ -116,9 +121,11 @@ const FIXTURE: BrokerConnection | null =
 
 applySystemColors();
 SplashScreen.preventAutoHideAsync().catch(() => {});
-startLaunch();
-// A sign-in is committed only when the workspace has the Factory plugin for this person.
-setCommitGuard(pluginGuard(openPluginSession));
+if (SOCIO_SIGN_IN) {
+    startLaunch();
+    // A sign-in is committed only when the workspace has the Factory plugin for this person.
+    setCommitGuard(pluginGuard(openPluginSession));
+}
 
 /** The onboarding stack's container, so a scanned workspace link can bring Add a workspace back to the top. */
 const onboardingRef = createNavigationContainerRef();
@@ -128,15 +135,55 @@ const openAddWorkspace = () => {
     }
 };
 // A workspace link the QR scanner reads: held for the first screen, which probes its host.
-setWorkspaceScreenOpener(openAddWorkspace);
-setScannedLinkOpener(
-    scannedLinkOpener({
-        receive: (url) => workspaceLinks.receive(url),
-        notice: (title, message) => Alert.alert(title, message),
-    }),
-);
+if (SOCIO_SIGN_IN) {
+    setWorkspaceScreenOpener(openAddWorkspace);
+    setScannedLinkOpener(
+        scannedLinkOpener({
+            receive: (url) => workspaceLinks.receive(url),
+            notice: (title, message) => Alert.alert(title, message),
+        }),
+    );
+}
 
+/** The Factory app's root: the Socio workspace sign-in first when SOCIO_SIGN_IN is on, else Access alone. */
 export function FactoryApp() {
+    return SOCIO_SIGN_IN ? <WorkspaceApp /> : <AccessApp />;
+}
+
+/**
+ * The app as before #470 (SOCIO_SIGN_IN off): Access and pairing (sign-in.tsx), then the Factory's screens.
+ * Nothing on the phone from the Socio sign-in is read, so a tester who added a workspace on an earlier
+ * build lands on the Access sign-in, or straight in when still paired.
+ */
+function AccessApp() {
+    const scheme = useScheme();
+    useEffect(() => {
+        void SplashScreen.hideAsync();
+    }, []);
+    return (
+        <I18nRoot>
+            <GestureHandlerRootView style={{ flex: 1 }}>
+                <KeyboardProvider>
+                    <SafeAreaProvider>
+                        {FIXTURE !== null ? (
+                            <ConnectionProvider value={FIXTURE}>
+                                <Navigation theme={THEMES[scheme]} />
+                            </ConnectionProvider>
+                        ) : (
+                            <FactoryGate>
+                                <Navigation theme={THEMES[scheme]} />
+                            </FactoryGate>
+                        )}
+                        <SystemBars />
+                    </SafeAreaProvider>
+                </KeyboardProvider>
+            </GestureHandlerRootView>
+        </I18nRoot>
+    );
+}
+
+/** The app with the Socio workspace sign-in in front (SOCIO_SIGN_IN on). */
+function WorkspaceApp() {
     const scheme = useScheme();
     const launch = useSyncExternalStore(launchStatus.subscribe, launchStatus.get);
     const signingOut = useSyncExternalStore(signOutStatus.subscribe, signOutStatus.get);
