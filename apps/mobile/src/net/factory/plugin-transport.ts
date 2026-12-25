@@ -312,23 +312,37 @@ export function createPluginConnection({
     };
 
     /**
-     * The machine a task's id names, if the current run's views list it, or why there is none to ask. With no list
-     * yet (none read, or a new plugin run cleared it), a view is read first: an id kept from before is never sent on
-     * the strength of a list that is gone.
+     * `send` to the machine a task's id names, if the current run's views list it; else why there is none to ask.
+     * With no list yet (none read, or a new plugin run cleared it), a view is read first, and a read that fails is
+     * the answer: an id kept from before is never sent on the strength of a list that is gone. The list is checked
+     * and `send` called with nothing asynchronous between, so a restart heard meanwhile can't slip in.
      */
-    const taskMachineOf = async (id: string, signal?: AbortSignal): Promise<string | Response> => {
+    const onTaskMachine = async (
+        id: string,
+        signal: AbortSignal | undefined,
+        send: (machine: string) => Promise<Response>,
+    ): Promise<Response> => {
         const machine = taskMachine(id);
         if (machine === null) {
             return json(404, { error: NOT_PLACED });
         }
-        if (machines === null) {
-            const answer = await readView('work', signal);
-            await answer.body?.cancel();
+        // A list cleared again while the first read was out (another restart) is read once more.
+        for (let tries = 0; tries < 2; tries++) {
+            if (machines === null) {
+                const answer = await readView('work', signal);
+                if (!answer.ok) {
+                    return answer;
+                }
+                await answer.body?.cancel();
+            }
+            const listed = machines as PluginMachine[] | null;
+            if (listed !== null) {
+                return listed.some((each) => each.machine === machine)
+                    ? send(machine)
+                    : json(404, { error: NOT_PLACED });
+            }
         }
-        const listed = machines as PluginMachine[] | null;
-        return listed !== null && listed.some((each) => each.machine === machine)
-            ? machine
-            : json(404, { error: NOT_PLACED });
+        return json(503, { error: 'Factory restarted. Pull to refresh.' });
     };
 
     /** The machine that holds a session, or why there is none to ask: one lookup in the owner map. */
@@ -604,14 +618,17 @@ export function createPluginConnection({
     /** One item's read on its machine: a task's by its id's, with the broker's own id; a chat as the screens hold it. */
     const readItem = async (op: string, query: URLSearchParams, key: 'task' | 'id', signal?: AbortSignal) => {
         const named = query.get(key) ?? '';
-        const machine = key === 'task' ? await taskMachineOf(named, signal) : machineOf(named);
-        if (machine instanceof Response) {
-            return machine;
-        }
-        const ask = new URLSearchParams(query);
         if (key === 'task') {
+            const ask = new URLSearchParams(query);
             ask.set('task', brokerTaskId(named));
+            return onTaskMachine(named, signal, (machine) => readOn(machine, op, ask, signal));
         }
+        const machine = machineOf(named);
+        return machine instanceof Response ? machine : readOn(machine, op, query, signal);
+    };
+
+    /** One item's read on `machine`, asked at once; a chat as the screens hold it. */
+    const readOn = async (machine: string, op: string, ask: URLSearchParams, signal?: AbortSignal) => {
         const answer = await callOn(machine, op, ask, signal);
         if (op !== 'chat') {
             return answer;
