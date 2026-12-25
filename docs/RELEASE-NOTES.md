@@ -29,7 +29,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
-### Summary
+## v0.78.0 (2026-12-25)
 
 Plugins that ask for the new notify permission can send notifications to the people who use them, and a push subscription can belong to a plugin's own app, so the Factory app gets Factory's notices on its own. This release adds one notifications migration (expand only).
 
