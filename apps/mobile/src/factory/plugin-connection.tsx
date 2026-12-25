@@ -9,7 +9,7 @@ import { APP_USER_AGENT } from '../platform/user-agent';
 import { ConnectionProvider } from './connection';
 import { forgetReplies } from './reply-memory';
 
-// The screens' connection when the app signs in with the Socio workspace (SOCIO_SIGN_IN, socio-78 PR 6): the open
+// The screens' connection, as the app signs in with the Socio workspace (socio-78 PR 6): the open
 // workspace's Factory plugin, opened with the scope's session (net/factory/plugin-session.ts) and read through
 // /api/app (plugin-transport.ts). It lives as long as this provider and its scope, whichever ends first: a switch,
 // a sign-out, a wipe or the lock (an expired session unmounts this while the scope stays) stops every plugin request,

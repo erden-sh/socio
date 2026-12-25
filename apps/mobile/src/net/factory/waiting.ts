@@ -6,10 +6,16 @@ import { readJson } from '../read-body';
 // app"): `GET /api/waiting` lists what waits on the person across every session and account, and
 // three POSTs answer it. It runs under Node in tests, so it loads no React Native package.
 //
-// - How a request gets through Cloudflare Access and the broker's pairing is the connection's own
-//   `headers` (src/net/factory/connection.ts); this file never sees a token or a cookie.
+// - How a request reaches a broker is the connection's own (plugin-transport.ts, through the workspace's
+//   Factory plugin); this file never sees a token or a cookie.
 // - The broker checks `Origin` on every POST, so each one sends the broker's own origin.
 // - Names are the broker's display labels, never a profile or login name.
+
+/** The broker says something changed: its event type, and the task it is about (null: all of them). */
+export interface Change {
+    readonly type: string;
+    readonly task: string | null;
+}
 
 /** What the app calls itself to the broker, in `X-Factory-Client`. */
 export const CLIENT_NAME = 'factory-mobile/1';
@@ -21,7 +27,7 @@ export interface BrokerConnection {
     /** The headers that authenticate a request; read at each call, since a sign-in may renew them. */
     readonly headers: () => Readonly<Record<string, string>>;
     /** Hears the broker's change signals (a screen then reads again); absent where there is no stream. */
-    readonly changes?: (listener: (change: { type: string; task: string | null }) => void) => () => void;
+    readonly changes?: (listener: (change: Change) => void) => () => void;
 }
 
 interface WaitingBase {
@@ -500,8 +506,8 @@ export async function call(
                 : `The broker answered ${response.status}.`;
         throw new BrokerError(response.status, message);
     }
-    // A success is the broker's own JSON object. Anything else (an Access login page served with a 200
-    // after the sign-in expired, a proxy's page) reached no broker, so nothing the person did went through.
+    // A success is the broker's own JSON object. Anything else (a sign-in page served with a 200
+    // after the session expired, a proxy's page) reached no broker, so nothing the person did went through.
     if (!isRecord(answer)) {
         throw new BrokerError(
             response.status,

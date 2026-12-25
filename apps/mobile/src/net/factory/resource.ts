@@ -1,6 +1,5 @@
-import type { Change } from './bridge';
 import { debounced } from './debounce';
-import { type BrokerConnection, BrokerUnreachableError } from './waiting';
+import { type BrokerConnection, BrokerUnreachableError, type Change } from './waiting';
 
 // One broker read the app keeps live: loaded when something starts watching it, read again on a timer
 // and when the broker's change signal names a type this resource cares about, and stopped when the last

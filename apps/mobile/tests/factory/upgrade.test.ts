@@ -1,3 +1,6 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { admitWorkspace, pluginState } from '../../src/factory/plugin-gate';
@@ -30,6 +33,26 @@ describe('clearing what the Access sign-in left', () => {
         const warn = vi.fn();
         await expect(retireAccess(() => Promise.reject(new Error('no context')), warn)).resolves.toBeUndefined();
         expect(warn).toHaveBeenCalledTimes(1);
+    });
+
+    it('is safe on every launch: the Factory build mounts no web view to fill those stores again', () => {
+        const folder = join(import.meta.dirname, '../../src/factory');
+        const files = readdirSync(folder, { recursive: true, encoding: 'utf8' }).filter((file) => /\.tsx?$/.test(file));
+        expect(files.length).toBeGreaterThan(20);
+        for (const file of files) {
+            expect(readFileSync(join(folder, file), 'utf8'), file).not.toContain('react-native-webview');
+        }
+    });
+
+    it('leaves nothing of Access in the code: no broker address, pairing or bridge', () => {
+        const folder = join(import.meta.dirname, '../../src');
+        const files = readdirSync(folder, { recursive: true, encoding: 'utf8' }).filter((file) => /\.tsx?$/.test(file));
+        for (const file of files) {
+            const text = readFileSync(join(folder, file), 'utf8');
+            expect(text, file).not.toContain('factory.erden.sh');
+            expect(text, file).not.toContain('/api/login');
+            expect(text, file).not.toContain('__factoryListen');
+        }
     });
 });
 

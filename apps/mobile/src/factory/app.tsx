@@ -35,7 +35,6 @@ import { Banner, hasLiquidGlass, Screen, Text } from '../ui';
 import { ChatScreen } from './chat-screen';
 import { ConnectionProvider } from './connection';
 import { FactoryHome } from './factory-home';
-import { SOCIO_SIGN_IN } from './flags';
 import { LiveSessionScreen } from './live-session-screen';
 import { NewSessionSheet } from './new-session-sheet';
 import { FactoryNotificationAskSheet, NotificationAskLayout } from './notification-ask';
@@ -46,7 +45,6 @@ import { PluginCoverLayer } from './plugin-screens';
 import { retireAccess } from './retire-access';
 import { scannedLinkOpener } from './scanned-link';
 import { SessionInfoSheet } from './session-info-sheet';
-import { FactoryGate } from './sign-in';
 import { factoryWayOut, hasFactoryTabs } from './tabs';
 
 import '../../global.css';
@@ -61,17 +59,14 @@ import { WorkspaceScreens } from './workspace-screens';
 // is replaced by src/factory/entry.ts when APP_VARIANT is factory (metro.config.js), so Socio's
 // bundles never contain this folder. It shares the theme, the primitives and the workspace store with Socio.
 //
-// With SOCIO_SIGN_IN off (flags.ts, the default until socio-78 PR 6), the app signs in once, through
-// Cloudflare Access and its pairing (sign-in.tsx), and nothing below about the Socio workspace runs: no store
-// is opened, no commit guard is set, no workspace link is handled, and no onboarding, lock, checking or stop
-// screen can show. With it on:
 // A person signs in to a Socio workspace first (onboarding.tsx: Socio's own add-workspace screens), and the
 // sign-in commits only when the workspace has the Factory plugin for them (plugin-gate.ts: a commit guard on
 // Socio's sign-in, which launches the plugin natively, src/net/factory/plugin-open.ts, and reads its
 // /api/status; the checking and stop screens draw over everything, plugin-screens.tsx). Once a workspace is on
 // the phone the Factory's screens show, reading through the workspace's Factory plugin with the workspace's own
 // sign-in (plugin-connection.tsx: the plugin session held natively, src/net/factory/plugin-session.ts, and the
-// transport, plugin-transport.ts), never through Access: Access and its pairing are the flag-off path only.
+// transport, plugin-transport.ts). There is no other way in (socio-78 6b-2 removed Cloudflare Access and the
+// broker's pairing), so a person signs in once, with Socio.
 
 const fonts = Platform.OS === 'ios' ? 'ios' : 'android';
 const THEMES = { light: navigationTheme('light', fonts), dark: navigationTheme('dark', fonts) };
@@ -141,16 +136,13 @@ const FIXTURE: BrokerConnection | null =
 
 applySystemColors();
 SplashScreen.preventAutoHideAsync().catch(() => {});
+// What the old Cloudflare Access sign-in left in the web views' stores goes first (retire-access.ts).
+void retireAccess(clearWebViewData);
+startLaunch();
 /** How the plugin check opens the plugin: natively, with the app's fetch. */
 const openPlugin = nativePluginOpener({ fetch: appFetch, userAgent: APP_USER_AGENT });
-if (SOCIO_SIGN_IN) {
-    // What the old Cloudflare Access sign-in left in the web views' stores goes first (retire-access.ts). Only
-    // with the flag on: off, Access is still the way in, and its cookies are its sign-in.
-    void retireAccess(clearWebViewData);
-    startLaunch();
-    // A sign-in is committed only when the workspace has the Factory plugin for this person.
-    setCommitGuard(pluginGuard(openPlugin));
-}
+// A sign-in is committed only when the workspace has the Factory plugin for this person.
+setCommitGuard(pluginGuard(openPlugin));
 
 /** The onboarding stack's container, so a scanned workspace link can bring Add a workspace back to the top. */
 const onboardingRef = createNavigationContainerRef();
@@ -160,55 +152,16 @@ const openAddWorkspace = () => {
     }
 };
 // A workspace link the QR scanner reads: held for the first screen, which probes its host.
-if (SOCIO_SIGN_IN) {
-    setWorkspaceScreenOpener(openAddWorkspace);
-    setScannedLinkOpener(
-        scannedLinkOpener({
-            receive: (url) => workspaceLinks.receive(url),
-            notice: (title, message) => Alert.alert(title, message),
-        }),
-    );
-}
+setWorkspaceScreenOpener(openAddWorkspace);
+setScannedLinkOpener(
+    scannedLinkOpener({
+        receive: (url) => workspaceLinks.receive(url),
+        notice: (title, message) => Alert.alert(title, message),
+    }),
+);
 
-/** The Factory app's root: the Socio workspace sign-in first when SOCIO_SIGN_IN is on, else Access alone. */
+/** The Factory app's root: the Socio workspace sign-in in front of the Factory's screens. */
 export function FactoryApp() {
-    return SOCIO_SIGN_IN ? <WorkspaceApp /> : <AccessApp />;
-}
-
-/**
- * The app as before #470 (SOCIO_SIGN_IN off): Access and pairing (sign-in.tsx), then the Factory's screens.
- * Nothing on the phone from the Socio sign-in is read, so a tester who added a workspace on an earlier
- * build lands on the Access sign-in, or straight in when still paired.
- */
-function AccessApp() {
-    const scheme = useScheme();
-    useEffect(() => {
-        void SplashScreen.hideAsync();
-    }, []);
-    return (
-        <I18nRoot>
-            <GestureHandlerRootView style={{ flex: 1 }}>
-                <KeyboardProvider>
-                    <SafeAreaProvider>
-                        {FIXTURE !== null ? (
-                            <ConnectionProvider value={FIXTURE}>
-                                <Navigation theme={THEMES[scheme]} />
-                            </ConnectionProvider>
-                        ) : (
-                            <FactoryGate>
-                                <Navigation theme={THEMES[scheme]} />
-                            </FactoryGate>
-                        )}
-                        <SystemBars />
-                    </SafeAreaProvider>
-                </KeyboardProvider>
-            </GestureHandlerRootView>
-        </I18nRoot>
-    );
-}
-
-/** The app with the Socio workspace sign-in in front (SOCIO_SIGN_IN on). */
-function WorkspaceApp() {
     const scheme = useScheme();
     const launch = useSyncExternalStore(launchStatus.subscribe, launchStatus.get);
     const signingOut = useSyncExternalStore(signOutStatus.subscribe, signOutStatus.get);

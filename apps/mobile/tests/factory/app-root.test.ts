@@ -2,11 +2,9 @@ import { createElement as h, type ReactNode } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-// The Factory app's root with SOCIO_SIGN_IN (src/factory/flags.ts) off and on. Off, the default until the
-// app reads the factory through the plugin (socio-78 PR 6): the app signs in once, through Cloudflare
-// Access and pairing, and nothing of the Socio sign-in runs or shows, even with a workspace a tester
-// added on an earlier build on the phone. On: #470's first launch, as it was. app.tsx's neighbors are
-// stood in for by named elements, and each case loads app.tsx afresh with the flag it names.
+// The Factory app's root: the Socio workspace sign-in in front of the Factory's screens, the only way in since
+// socio-78 6b-2 removed Cloudflare Access. app.tsx's neighbors are stood in for by named elements, and each
+// case loads app.tsx afresh.
 
 const calls = {
     startLaunch: vi.fn(),
@@ -37,8 +35,7 @@ const stub =
     ({ children }: { children?: ReactNode }) =>
         h(name, null, children);
 
-function mockNeighbors(socioSignIn: boolean) {
-    vi.doMock('../../src/factory/flags', () => ({ SOCIO_SIGN_IN: socioSignIn }));
+function mockNeighbors() {
     vi.doMock('@react-navigation/native', () => ({
         createNavigationContainerRef: () => ({ isReady: () => false, dispatch: vi.fn() }),
         createStaticNavigation: (tree: { name: string }) => () => h(tree.name),
@@ -122,7 +119,6 @@ function mockNeighbors(socioSignIn: boolean) {
     vi.doMock('../../src/factory/plugin-screens', () => ({ PluginCoverLayer: stub('plugin-cover') }));
     vi.doMock('../../src/factory/scanned-link', () => ({ scannedLinkOpener: () => vi.fn() }));
     vi.doMock('../../src/factory/session-info-sheet', () => ({ SessionInfoSheet: stub('session-info') }));
-    vi.doMock('../../src/factory/sign-in', () => ({ FactoryGate: stub('access-gate') }));
     vi.doMock('../../src/factory/tabs', () => ({ factoryWayOut: vi.fn(), hasFactoryTabs: () => true }));
     vi.doMock('../../src/factory/tabs-navigator', () => ({ FactoryTabs: stub('tabs') }));
     vi.doMock('../../src/factory/tool-details-sheet', () => ({ ToolDetailsSheet: stub('tool-details') }));
@@ -130,11 +126,11 @@ function mockNeighbors(socioSignIn: boolean) {
     vi.doMock('../../global.css', () => ({}));
 }
 
-/** app.tsx loaded afresh with the flag, and its root rendered: the element names, in order. */
-async function launched(socioSignIn: boolean) {
+/** app.tsx loaded afresh, and its root rendered: the element names, in order. */
+async function launched() {
     vi.resetModules();
     vi.stubGlobal('__DEV__', false);
-    mockNeighbors(socioSignIn);
+    mockNeighbors();
     const { FactoryApp } = await import('../../src/factory/app');
     let tree!: ReactTestRenderer;
     await act(() => {
@@ -143,8 +139,6 @@ async function launched(socioSignIn: boolean) {
     const names = tree.root.findAll((node) => typeof node.type === 'string').map((node) => node.type as string);
     return names;
 }
-
-const SOCIO_SIGN_IN_PARTS = ['app-lock', 'plugin-cover', 'socio-onboarding', 'socio-locked'];
 
 beforeEach(() => {
     for (const call of Object.values(calls)) {
@@ -167,44 +161,9 @@ afterEach(() => {
     vi.unstubAllGlobals();
 });
 
-describe('SOCIO_SIGN_IN off (the default until socio-78 PR 6)', () => {
-    it('is off in this build', async () => {
-        vi.resetModules();
-        vi.doUnmock('../../src/factory/flags');
-        const { SOCIO_SIGN_IN } = await import('../../src/factory/flags');
-        expect(SOCIO_SIGN_IN).toBe(false);
-    });
-
-    it('signs in through Access alone, then the Factory’s screens', async () => {
-        const names = await launched(false);
-        expect(names.indexOf('access-gate')).toBeGreaterThan(-1);
-        expect(names.indexOf('access-gate')).toBeLessThan(names.indexOf('factory-screens'));
-        expect(names.filter((name) => SOCIO_SIGN_IN_PARTS.includes(name))).toEqual([]);
-    });
-
-    it('opens no store, sets no commit guard and handles no workspace link', async () => {
-        await launched(false);
-        expect(calls.startLaunch).not.toHaveBeenCalled();
-        expect(calls.setCommitGuard).not.toHaveBeenCalled();
-        expect(calls.setWorkspaceScreenOpener).not.toHaveBeenCalled();
-        expect(calls.setScannedLinkOpener).not.toHaveBeenCalled();
-        // Access's cookies are its sign-in while it is the way in: nothing clears them.
-        expect(calls.clearWebViewData).not.toHaveBeenCalled();
-    });
-
-    it('lands a tester who signed in to a workspace on 5806 or 5832, or none, on Access, never Add a workspace', async () => {
-        for (const gate of ['app', 'add-workspace', 'locked'] as const) {
-            store.gate = gate;
-            const names = await launched(false);
-            expect(names).toContain('access-gate');
-            expect(names.filter((name) => SOCIO_SIGN_IN_PARTS.includes(name))).toEqual([]);
-        }
-    });
-});
-
-describe('SOCIO_SIGN_IN on (#470, for socio-78 PR 6)', () => {
+describe('the Factory app’s root', () => {
     it('opens the store, sets the plugin check as the commit guard, and handles workspace links', async () => {
-        await launched(true);
+        await launched();
         expect(calls.startLaunch).toHaveBeenCalledTimes(1);
         expect(calls.setCommitGuard).toHaveBeenCalledWith('plugin-guard');
         expect(calls.setWorkspaceScreenOpener).toHaveBeenCalledTimes(1);
@@ -213,22 +172,20 @@ describe('SOCIO_SIGN_IN on (#470, for socio-78 PR 6)', () => {
 
     it('shows Add a workspace on a first launch, under the plugin check’s cover', async () => {
         store.gate = 'add-workspace';
-        const names = await launched(true);
+        const names = await launched();
         expect(names).toEqual(expect.arrayContaining(['app-lock', 'plugin-cover', 'socio-onboarding']));
-        expect(names).not.toContain('access-gate');
     });
 
-    it('shows the Factory’s screens through the workspace’s plugin, never Access, once a workspace is on the phone', async () => {
-        const names = await launched(true);
+    it('shows the Factory’s screens through the workspace’s plugin once a workspace is on the phone', async () => {
+        const names = await launched();
         expect(names.indexOf('plugin-cover')).toBeLessThan(names.indexOf('plugin-connection'));
         expect(names.indexOf('plugin-connection')).toBeLessThan(names.indexOf('factory-screens'));
-        expect(names).not.toContain('access-gate');
     });
 });
 
 describe('the first launch of the Socio-only build, from each state a tester’s phone can be in', () => {
     it('Access-paired (5834 to 5901): the web views’ stores are cleared before anything else runs', async () => {
-        await launched(true);
+        await launched();
         expect(calls.clearWebViewData).toHaveBeenCalledTimes(1);
         expect(order).toEqual(['clear-web-data', 'start-launch']);
     });
@@ -238,7 +195,7 @@ describe('the first launch of the Socio-only build, from each state a tester’s
         calls.clearWebViewData.mockImplementation(() => Promise.reject(new Error('no context')));
         try {
             store.gate = 'add-workspace';
-            const names = await launched(true);
+            const names = await launched();
             expect(calls.startLaunch).toHaveBeenCalledTimes(1);
             expect(names).toContain('socio-onboarding');
             expect(names).not.toContain('launch-failed');
@@ -250,7 +207,7 @@ describe('the first launch of the Socio-only build, from each state a tester’s
 
     it('no stored workspace: one Socio sign-in, Add a workspace, with no error or lock screen', async () => {
         store.gate = 'add-workspace';
-        const names = await launched(true);
+        const names = await launched();
         expect(names).toContain('socio-onboarding');
         for (const other of ['socio-locked', 'factory-screens', 'workspace-failed', 'signing-out']) {
             expect(names).not.toContain(other);
@@ -259,7 +216,7 @@ describe('the first launch of the Socio-only build, from each state a tester’s
     });
 
     it('a stored workspace whose session is good goes straight in, and the plugin check runs behind it', async () => {
-        const names = await launched(true);
+        const names = await launched();
         expect(names).toContain('factory-screens');
         expect(names).not.toContain('socio-locked');
         expect(calls.admitWorkspace).toHaveBeenCalledTimes(1);
@@ -271,7 +228,7 @@ describe('the first launch of the Socio-only build, from each state a tester’s
 
     it('a stored workspace whose session ran out shows the sign-in for it, and reads nothing through the plugin', async () => {
         store.session = 'expired';
-        const names = await launched(true);
+        const names = await launched();
         expect(names).toContain('socio-locked');
         expect(names).not.toContain('plugin-connection');
         expect(names).not.toContain('factory-screens');
@@ -280,7 +237,7 @@ describe('the first launch of the Socio-only build, from each state a tester’s
 
     it('a stored workspace the server ended or locked shows the same sign-in, never the Factory', async () => {
         store.gate = 'locked';
-        const names = await launched(true);
+        const names = await launched();
         expect(names).toContain('socio-locked');
         expect(names).not.toContain('factory-screens');
         expect(calls.admitWorkspace).not.toHaveBeenCalled();

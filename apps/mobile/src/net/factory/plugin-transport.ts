@@ -7,7 +7,7 @@ import { brokerTaskId, qualifiedTaskId, taskMachine } from './task-ids';
 import { type BrokerConnection, steadyNow } from './waiting';
 
 // The Factory app's reads through the Factory plugin on the workspace (socio-78 PR 6), in place of the broker's own
-// phone API behind Cloudflare Access. Every screen's client (waiting.ts, work.ts, …) still asks for the broker's
+// phone API that the app once reached through Cloudflare Access. Every screen's client (waiting.ts, work.ts, …) still asks for the broker's
 // paths through `call`; this transport answers them from the plugin (socio-plugins factory/plugin/src/server/phone.ts
 // and app-call.ts), so the clients and their tests stay as they are:
 //

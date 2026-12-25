@@ -61,7 +61,6 @@ describe('the Factory app’s root', () => {
         expect(gate).toContain("gate === 'add-workspace'");
         expect(gate).toContain("gate === 'locked'");
         expect(gate).toContain('<WorkspaceScreens open={openPlugin}');
-        expect(gate).not.toContain('<FactoryGate>');
     });
 
     it('has no invite-link way in: this app claims no links, so an invite opens Socio', () => {
