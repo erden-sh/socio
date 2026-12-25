@@ -1,0 +1,158 @@
+import { createElement as h, type ReactNode } from 'react';
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
+import { describe, expect, it, vi } from 'vitest';
+
+import {
+    DONE_SHOWN,
+    itemFacts,
+    itemLine,
+    moreDoneLine,
+    projectSections,
+    pullRequestName,
+    stateWord,
+} from '../../src/factory/backlog-view';
+import { type BacklogAnswer, readBacklogPage } from '../../src/net/factory/backlog';
+
+import { BACKLOG_PAGE } from './fixtures/backlog-page';
+
+// A project of the factory's backlog (board P2: its items by state, where the board has goals) and a work
+// item (P4: what to do, who holds it, its pull requests).
+
+const page = readBacklogPage(BACKLOG_PAGE);
+const answer: BacklogAnswer = { available: true, streams: page.streams, items: page.items, unreadable: 0 };
+const NOW = Date.UTC(2026, 11, 25, 22);
+
+describe("a backlog item's words", () => {
+    it('says its priority, state, whether it waits on you, and who holds it', () => {
+        expect(page.items.map(itemLine)).toEqual([
+            'P1 · Doing · Factory Mobile',
+            'P2 · Done',
+            'P2 · Inbox',
+            'P0 · Review · Waiting on you',
+            'P2 · Inbox',
+        ]);
+        expect(stateWord('in_review')).toBe('In review');
+        expect(stateWord('')).toBe('Unknown');
+    });
+
+    it('lists the facts it has, and names a pull request by its repo and number', () => {
+        expect(itemFacts(page.items[0]!, NOW)).toEqual([
+            { label: 'State', value: 'Doing' },
+            { label: 'Priority', value: 'P1' },
+            { label: 'Kind', value: 'Feature' },
+            { label: 'Held by', value: 'Factory Mobile' },
+            { label: 'Changed', value: '2 h ago' },
+            { label: 'Item', value: 'factory-231' },
+        ]);
+        expect(pullRequestName('https://github.com/example/socio/pull/231')).toBe('example/socio#231');
+        expect(pullRequestName('https://gitlab.example/x/-/merge_requests/2')).toBe(
+            'https://gitlab.example/x/-/merge_requests/2',
+        );
+    });
+
+    it('shows the latest done ones and counts the rest', () => {
+        const done = Array.from({ length: DONE_SHOWN + 2 }, (_, n) => ({
+            id: `d-${n}`,
+            stream: 'd',
+            title: `Done ${n}`,
+            category: 'closed',
+            updated_at: NOW - n * 60_000,
+        }));
+        const many = readBacklogPage({ items: done });
+        const sections = projectSections({ available: true, streams: [], items: many.items, unreadable: 0 }, 'd');
+        expect(sections?.done.map((item) => item.id)).toEqual(['d-0', 'd-1', 'd-2', 'd-3', 'd-4']);
+        expect(sections?.moreDone).toBe(2);
+        expect(moreDoneLine(2)).toBe('2 more done');
+    });
+});
+
+const navigate = vi.fn();
+const openURL = vi.fn((_url: string) => Promise.resolve(true));
+vi.mock('../../src/factory/use-backlog', () => ({
+    useBacklog: () => ({ state: { kind: 'ready', list: answer }, refresh: () => Promise.resolve() }),
+}));
+vi.mock('../../src/factory/connection', () => ({ useConnection: () => ({ origin: 'https://factory.example' }) }));
+vi.mock('@react-navigation/native', () => ({ useNavigation: () => ({ navigate }) }));
+vi.mock('../../src/navigation/native-bar', () => ({ useNativeBar: () => {} }));
+vi.mock('../../src/factory/failure-banners', () => ({ FailureBanners: () => null }));
+vi.mock('react-native', () => ({
+    View: (props: Record<string, unknown>) => h('view', props),
+    Linking: { openURL: (url: string) => openURL(url) },
+}));
+vi.mock('../../src/ui', () => ({
+    Banner: ({ children }: { children: ReactNode }) => h('banner', null, children),
+    GroupedCard: ({ children }: { children: ReactNode }) => h('grouped', null, children),
+    RowSeparator: () => h('separator'),
+    ROW_INSET: 16,
+    Screen: ({ children }: { children: ReactNode }) => h('screen', null, children),
+    Text: ({ children }: { children: ReactNode }) => h('text', null, children),
+    usePullToRefresh: () => null,
+}));
+vi.mock('../../src/factory/phone-ui', () => ({
+    FactoryCard: ({ children, testID }: { children: ReactNode; testID?: string }) => h('card', { testID }, children),
+    TapRow: (props: { children: ReactNode; label: string; testID: string; onPress: () => void }) =>
+        h('tap-row', { label: props.label, testID: props.testID, onPress: props.onPress }, props.children),
+}));
+
+const { ItemPage, ProjectPage } = await import('../../src/factory/backlog-pages');
+
+const render = (element: ReturnType<typeof h>) => {
+    let tree!: ReactTestRenderer;
+    act(() => {
+        tree = create(element);
+    });
+    return tree;
+};
+const sectionTitles = (tree: ReactTestRenderer) =>
+    tree.root
+        .findAll((node) => (node.type as unknown) === 'view' && String(node.props.testID ?? '').startsWith('project-'))
+        .map((node: ReactTestInstance) => [
+            node.props.testID,
+            node.findAll((child) => (child.type as unknown) === 'tap-row').map((row) => row.props.label),
+        ]);
+
+describe('a project page (P2)', () => {
+    it("lists its items by state, in progress first, and opens an item's page", () => {
+        const tree = render(h(ProjectPage, { route: { params: { project: 'factory' } } } as never));
+        expect(sectionTitles(tree)).toEqual([
+            ['project-in-progress', ['Rulo icon, P1 · Doing · Factory Mobile']],
+            ['project-to-do', ['Native tabs, P2 · Inbox']],
+            ['project-done', ['Sign-in screen, P2 · Done']],
+        ]);
+        const row = tree.root.find(
+            (node) => node.props.testID === 'backlog-item-factory-231' && (node.type as unknown) === 'tap-row',
+        );
+        act(() => (row.props.onPress as () => void)());
+        expect(navigate).toHaveBeenCalledWith('ProjectsItem', { item: 'factory-231' });
+    });
+
+    it("says the project is gone when the backlog doesn't have it", () => {
+        const tree = render(h(ProjectPage, { route: { params: { project: 'nope' } } } as never));
+        expect(
+            tree.root.findAll((node) => (node.type as unknown) === 'text').map((node) => node.props.children),
+        ).toEqual(["This project isn't in the backlog anymore."]);
+    });
+});
+
+describe('an item page (P4)', () => {
+    it('says what to do, its facts, and opens each pull request in the browser', () => {
+        const tree = render(h(ItemPage, { route: { params: { item: 'factory-227' } } } as never));
+        const words = tree.root.findAll((node) => (node.type as unknown) === 'text').map((node) => node.props.children);
+        expect(words.slice(0, 2)).toEqual(['Sign-in screen', 'Factory · Done']);
+        const prs = tree.root.findAll(
+            (node) => (node.type as unknown) === 'tap-row' && String(node.props.testID).startsWith('item-pr-'),
+        );
+        expect(prs.map((node) => node.props.label)).toEqual(['example/socio#227', 'example/socio#229']);
+        act(() => (prs[1]!.props.onPress as () => void)());
+        expect(openURL).toHaveBeenCalledWith('https://github.com/example/socio/pull/229');
+    });
+
+    it('shows its statement under What to do', () => {
+        const tree = render(h(ItemPage, { route: { params: { item: 'factory-231' } } } as never));
+        const card = tree.root.find((node) => (node.type as unknown) === 'card');
+        expect(card.findAll((node) => (node.type as unknown) === 'text').map((node) => node.props.children)).toEqual([
+            'What to do',
+            'Render Rulo at rest pose on charcoal, check it at 60 px, and wire it into the app config.',
+        ]);
+    });
+});

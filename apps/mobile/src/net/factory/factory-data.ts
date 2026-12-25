@@ -1,4 +1,5 @@
 import { type AccountsList, loadAccounts } from './accounts';
+import { type BacklogAnswer, loadBacklog } from './backlog';
 import { LOCAL_MACHINE_ID, loadMachines, MACHINES_REFRESH_MS, type MachinesAnswer } from './machines';
 import { createNameBook, type NameBook, taskName, THIS_MACHINE } from './names';
 import { loadProjects, type ProjectsAnswer } from './projects';
@@ -51,6 +52,8 @@ export const RELEVANT = {
         reconnected(change) || ACCOUNT_SIGNALS.has(change.type) || ACCOUNT_TASK_SIGNALS.has(change.type),
     sessions: (change: Change) => reconnected(change) || SESSION_SIGNALS.has(change.type),
     projects: (change: Change) => reconnected(change) || change.type === 'projects-changed',
+    // The plugin sends no signal for backlog writes yet: read again on a reconnect, a pull and the timer.
+    backlog: (change: Change) => reconnected(change),
 } as const;
 
 export interface FactoryData {
@@ -62,6 +65,8 @@ export interface FactoryData {
     readonly machines: Resource<MachinesAnswer>;
     /** Projects, their goals and task ids; `available: false` until the broker has the route. */
     readonly projects: Resource<ProjectsAnswer>;
+    /** The factory's backlog (its projects and work items), through the plugin; `available: false` without the read. */
+    readonly backlog: Resource<BacklogAnswer>;
     /** The names every answer so far carried, for the ids other answers give alone. */
     readonly names: NameBook;
 }
@@ -90,6 +95,14 @@ export const LEARN = {
         }
         for (const machine of answer.machines) {
             names.learn('machine', machine.id, machine.id === LOCAL_MACHINE_ID ? THIS_MACHINE : machine.label);
+        }
+    },
+    backlog: (names: NameBook, answer: BacklogAnswer) => {
+        if (!answer.available) {
+            return;
+        }
+        for (const stream of answer.streams) {
+            names.learn('project', stream.id, stream.name);
         }
     },
     projects: (names: NameBook, answer: ProjectsAnswer) => {
@@ -134,6 +147,7 @@ export function createFactoryData(connection: BrokerConnection): FactoryData {
         sessions: createResource(options(loadSessions, LEARN.sessions, RELEVANT.sessions)),
         machines: createResource(options(loadMachines, LEARN.machines, null, MACHINES_REFRESH_MS)),
         projects: createResource(options(loadProjects, LEARN.projects, RELEVANT.projects)),
+        backlog: createResource(options(loadBacklog, LEARN.backlog, RELEVANT.backlog)),
         names,
     };
 }

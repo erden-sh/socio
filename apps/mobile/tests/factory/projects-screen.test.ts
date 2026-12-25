@@ -2,20 +2,17 @@ import { createElement as h, type ReactNode } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 
-import { NO_PROJECTS, PROJECTS_UNAVAILABLE } from '../../src/factory/projects-view';
+import { BACKLOG_UNAVAILABLE, NO_BACKLOG_PROJECTS } from '../../src/factory/backlog-view';
+import { readBacklogPage } from '../../src/net/factory/backlog';
 
-// The Projects tab before the broker has the route (a 404, `available: false`), with none, and with some.
+import { BACKLOG_PAGE } from './fixtures/backlog-page';
 
-const state = { projects: { kind: 'loading' } as unknown };
-const ready = (list: unknown) => ({ state: { kind: 'ready', list }, refresh: () => Promise.resolve() });
-vi.mock('../../src/factory/use-projects', () => ({
-    useProjects: () => ({ state: state.projects, refresh: () => Promise.resolve() }),
-}));
-vi.mock('../../src/factory/use-work', () => ({
-    useWork: () => ready({ now: 0, kinds: [], profiles: [], tasks: [] }),
-}));
-vi.mock('../../src/factory/use-waiting', () => ({
-    useWaiting: () => ready({ now: 0, unreadable: 0, items: [], sessions: [], sessionApprovals: [], signins: [] }),
+// The Projects tab (board P1) on the factory's backlog: without the plugin's read, with no projects, and with
+// the backlog's streams, each with its counts.
+
+const state = { backlog: { kind: 'loading' } as unknown };
+vi.mock('../../src/factory/use-backlog', () => ({
+    useBacklog: () => ({ state: state.backlog, refresh: () => Promise.resolve() }),
 }));
 vi.mock('../../src/factory/connection', () => ({ useConnection: () => ({ origin: 'https://factory.example' }) }));
 vi.mock('@react-navigation/native', () => ({ useNavigation: () => ({ navigate: vi.fn() }) }));
@@ -27,7 +24,6 @@ vi.mock('../../src/ui', () => ({
     usePullToRefresh: () => null,
 }));
 vi.mock('../../src/factory/phone-ui', () => ({
-    FactoryCard: (props: Record<string, unknown>) => h('factory-card', props),
     TapRow: ({ children, label, testID }: { children: ReactNode; label: string; testID: string }) =>
         h('tap-row', { label, testID }, children),
 }));
@@ -35,28 +31,37 @@ vi.mock('../../src/factory/phone-ui', () => ({
 const { ProjectsScreen } = await import('../../src/factory/projects-screen');
 
 const texts = (answer: unknown) => {
-    state.projects = { kind: 'ready', list: answer };
+    state.backlog = { kind: 'ready', list: answer };
     let tree!: ReactTestRenderer;
     act(() => {
         tree = create(h(ProjectsScreen));
     });
     return {
-        texts: tree.root.findAll((node) => (node.type as unknown) === 'text').map((node) => node.props.children),
+        texts: tree.root
+            .findAll((node) => (node.type as unknown) === 'text' && node.props.testID !== undefined)
+            .map((node) => node.props.children),
         rows: tree.root.findAll((node) => (node.type as unknown) === 'tap-row').map((node) => node.props.label),
     };
 };
+const page = readBacklogPage(BACKLOG_PAGE);
 
 describe('the Projects tab', () => {
-    it("says the factory doesn't keep projects yet before the route is there", () => {
-        expect(texts({ available: false })).toEqual({ texts: [PROJECTS_UNAVAILABLE], rows: [] });
+    it("says the workspace doesn't share its backlog when the plugin has no such read", () => {
+        expect(texts({ available: false })).toEqual({ texts: [BACKLOG_UNAVAILABLE], rows: [] });
     });
 
-    it('says how projects are added when there are none', () => {
-        expect(texts({ available: true, rev: 0, now: 0, projects: [] })).toEqual({ texts: [NO_PROJECTS], rows: [] });
+    it('says there are no projects when the backlog has none', () => {
+        expect(texts({ available: true, streams: [], items: [], unreadable: 0 })).toEqual({
+            texts: [NO_BACKLOG_PROJECTS],
+            rows: [],
+        });
     });
 
-    it('lists each project with its line', () => {
-        const project = { id: 'p-1', name: 'Web', state: 'active', goals: [] };
-        expect(texts({ available: true, rev: 1, now: 0, projects: [project] }).rows).toEqual(['Web, No goals yet']);
+    it("lists the backlog's projects, each with what's in progress, to do and waiting on you", () => {
+        expect(texts({ available: true, streams: page.streams, items: page.items, unreadable: 0 }).rows).toEqual([
+            'Erden, 0 in progress · 1 to do',
+            'Factory, 1 in progress · 1 to do',
+            'Socio, 1 in progress · 0 to do · 1 waiting on you',
+        ]);
     });
 });

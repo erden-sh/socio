@@ -1,28 +1,24 @@
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 
-import type { Project } from '../net/factory/projects';
-import type { WaitingList } from '../net/factory/waiting';
-import type { WorkList } from '../net/factory/work';
 import { Banner, Screen, Text, usePullToRefresh } from '../ui';
 
+import { BACKLOG_UNAVAILABLE, NO_BACKLOG_PROJECTS, type ProjectRow, projectRows } from './backlog-view';
 import { useConnection } from './connection';
 import { FailureBanners } from './failure-banners';
 import { TapRow } from './phone-ui';
-import { NO_PROJECTS, PROJECTS_UNAVAILABLE, projectLine, shownProjects } from './projects-view';
-import { attentionNote } from './sessions-view';
-import { useProjects } from './use-projects';
-import { useWaiting } from './use-waiting';
-import { useWork } from './use-work';
+import { useBacklog } from './use-backlog';
 
-// Projects (board P1): each project with its goals counted and what is working or waiting on you in it.
-// A project opens its page in this tab (P2), a goal its page (P3), a task its page (P4). Projects are
-// read only: they are added and changed from the factory on a computer (`factory project`, `factory
-// goal`; BROKER.md), so the board's ⊕ and the repo and checks line wait on routes the broker hasn't got.
+// Projects (board P1): the factory's projects, the backlog's streams (Socio, Factory, Erden), each with what
+// is in progress, what is to do and what waits on you, read through the workspace's Factory plugin
+// (backlog.ts). A project opens its page (P2), an item its page (P4). Read only: items are added and moved
+// from the factory on a computer (`factory work`), so the board's ⊕ waits on a write the app hasn't got.
+// A goal's page (P3) is still the broker's, reached from a session's goal chip, until the backlog has goals.
 
 export type ProjectsStack = {
     ProjectsRoot: undefined;
     ProjectsProject: { project: string };
+    ProjectsItem: { item: string };
     ProjectsGoal: { project: string; goal: string };
     ProjectsTask: { project: string; goal: string; task: string };
 };
@@ -43,68 +39,47 @@ export function ProjectsScreen() {
 
 function ConnectedProjects({ connection }: { readonly connection: NonNullable<ReturnType<typeof useConnection>> }) {
     const navigation = useNavigation<NativeStackNavigationProp<ProjectsStack>>();
-    const projects = useProjects(connection);
-    const work = useWork(connection);
-    const waiting = useWaiting(connection);
-    const refreshControl = usePullToRefresh(async () => {
-        await Promise.all([projects.refresh(), work.refresh(), waiting.refresh()]);
-    });
-    const answer = projects.state.kind === 'loading' ? null : projects.state.list;
-    const shown = shownProjects(answer);
-    const workList = work.state.kind === 'loading' ? null : work.state.list;
-    const waitingList = waiting.state.kind === 'loading' ? null : waiting.state.list;
-    const attention = attentionNote(waiting.state);
+    const backlog = useBacklog(connection);
+    const refreshControl = usePullToRefresh(backlog.refresh);
+    const answer = backlog.state.kind === 'loading' ? null : backlog.state.list;
+    const rows = projectRows(answer);
     return (
         <Screen testID="projects-screen" edges={EDGES} grouped refreshControl={refreshControl}>
-            <FailureBanners states={[projects.state, work.state, waiting.state]} />
-            {attention === null ? null : <Banner tone="warning">{attention}</Banner>}
+            <FailureBanners states={[backlog.state]} />
             {answer !== null && !answer.available ? (
                 <Text tone="muted" testID="projects-unavailable">
-                    {PROJECTS_UNAVAILABLE}
+                    {BACKLOG_UNAVAILABLE}
                 </Text>
             ) : null}
-            {shown !== null && shown.length === 0 ? (
+            {rows !== null && rows.length === 0 ? (
                 <Text tone="muted" testID="projects-empty">
-                    {NO_PROJECTS}
+                    {NO_BACKLOG_PROJECTS}
                 </Text>
             ) : null}
-            {shown?.map((project) => (
-                <ProjectRow
-                    key={project.id}
-                    project={project}
-                    work={workList}
-                    waiting={waitingList}
-                    onPress={() => navigation.navigate('ProjectsProject', { project: project.id })}
+            {rows?.map((row) => (
+                <ProjectRowView
+                    key={row.id}
+                    row={row}
+                    onPress={() => navigation.navigate('ProjectsProject', { project: row.id })}
                 />
             ))}
         </Screen>
     );
 }
 
-function ProjectRow({
-    project,
-    work,
-    waiting,
-    onPress,
-}: {
-    readonly project: Project;
-    readonly work: WorkList | null;
-    readonly waiting: WaitingList | null;
-    readonly onPress: () => void;
-}) {
-    const line = projectLine(project, work, waiting);
+function ProjectRowView({ row, onPress }: { readonly row: ProjectRow; readonly onPress: () => void }) {
     return (
         <TapRow
             onPress={onPress}
-            label={`${project.name}, ${line}`}
-            hint="Opens its goals and what works on it."
-            testID={`projects-${project.id}`}
+            label={`${row.name}, ${row.line}`}
+            hint="Opens what's in progress and to do."
+            testID={`projects-${row.id}`}
         >
             <Text variant="row-title" numberOfLines={1}>
-                {project.name}
+                {row.name}
             </Text>
             <Text variant="meta" numberOfLines={2}>
-                {line}
+                {row.line}
             </Text>
         </TapRow>
     );

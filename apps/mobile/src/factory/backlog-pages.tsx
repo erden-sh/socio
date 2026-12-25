@@ -1,0 +1,222 @@
+import { useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp, NativeStackScreenProps } from '@react-navigation/native-stack';
+import { Fragment } from 'react';
+import { Linking, View } from 'react-native';
+
+import { useNativeBar } from '../navigation/native-bar';
+import type { BacklogItem } from '../net/factory/backlog';
+import type { BrokerConnection } from '../net/factory/waiting';
+import { Banner, GroupedCard, RowSeparator, ROW_INSET, Screen, Text, usePullToRefresh } from '../ui';
+
+import {
+    DONE,
+    findItem,
+    findStream,
+    IN_PROGRESS,
+    ITEM_GONE,
+    itemFacts,
+    itemLine,
+    itemPlace,
+    moreDoneLine,
+    NO_ITEMS,
+    PROJECT_GONE,
+    projectSections,
+    PULL_REQUESTS,
+    pullRequestName,
+    TO_DO,
+    WHAT_TO_DO,
+} from './backlog-view';
+import { useConnection } from './connection';
+import { FailureBanners } from './failure-banners';
+import { FactoryCard, TapRow } from './phone-ui';
+import type { ProjectsStack } from './projects-screen';
+import { useBacklog } from './use-backlog';
+
+// A project (board P2) and a work item (P4) of the factory's backlog, pushed in the Projects tab. The backlog
+// has no goals yet, so P2 lists the project's items by state where the board lists goals: in progress, to
+// do, and the latest done. P4 says what to do, who holds it, and its pull requests, which open in the browser.
+// Read only, as Projects is.
+
+const EDGES = ['right', 'bottom', 'left'] as const;
+
+type ProjectProps = Pick<NativeStackScreenProps<ProjectsStack, 'ProjectsProject'>, 'route'>;
+type ItemProps = Pick<NativeStackScreenProps<ProjectsStack, 'ProjectsItem'>, 'route'>;
+
+function SignIn({ testID }: { readonly testID: string }) {
+    return (
+        <Screen testID={testID} edges={EDGES} grouped centered>
+            <Banner tone="info">Sign in to the factory to see its projects.</Banner>
+        </Screen>
+    );
+}
+
+export function ProjectPage({ route }: ProjectProps) {
+    const connection = useConnection();
+    return connection === null ? (
+        <SignIn testID="projects-project" />
+    ) : (
+        <ConnectedProject connection={connection} id={route.params.project} />
+    );
+}
+
+function ConnectedProject({ connection, id }: { readonly connection: BrokerConnection; readonly id: string }) {
+    const navigation = useNavigation<NativeStackNavigationProp<ProjectsStack>>();
+    const backlog = useBacklog(connection);
+    const refreshControl = usePullToRefresh(backlog.refresh);
+    const answer = backlog.state.kind === 'loading' ? null : backlog.state.list;
+    const stream = findStream(answer, id);
+    const sections = stream === null ? null : projectSections(answer, stream.id);
+    useNativeBar({ title: stream?.name ?? 'Project' });
+    const open = (item: BacklogItem) => () => navigation.navigate('ProjectsItem', { item: item.id });
+    const empty = sections !== null && sections.inProgress.length + sections.toDo.length + sections.done.length === 0;
+    return (
+        <Screen testID="projects-project" edges={EDGES} grouped refreshControl={refreshControl}>
+            <FailureBanners states={[backlog.state]} />
+            {answer !== null && stream === null ? <Text tone="muted">{PROJECT_GONE}</Text> : null}
+            {empty ? <Text tone="muted">{NO_ITEMS}</Text> : null}
+            {sections === null ? null : (
+                <>
+                    <ItemSection
+                        title={IN_PROGRESS}
+                        items={sections.inProgress}
+                        open={open}
+                        testID="project-in-progress"
+                    />
+                    <ItemSection title={TO_DO} items={sections.toDo} open={open} testID="project-to-do" />
+                    <ItemSection title={DONE} items={sections.done} open={open} testID="project-done" />
+                    {sections.moreDone === 0 ? null : <Text tone="muted">{moreDoneLine(sections.moreDone)}</Text>}
+                </>
+            )}
+        </Screen>
+    );
+}
+
+/** One section of a project's items, as one grouped card of rows; nothing when it has none. */
+function ItemSection({
+    title,
+    items,
+    open,
+    testID,
+}: {
+    readonly title: string;
+    readonly items: readonly BacklogItem[];
+    readonly open: (item: BacklogItem) => () => void;
+    readonly testID: string;
+}) {
+    if (items.length === 0) {
+        return null;
+    }
+    return (
+        <View className="gap-2" testID={testID}>
+            <View className="flex-row items-baseline justify-between">
+                <Text variant="section">{title}</Text>
+                <Text tone="muted">{String(items.length)}</Text>
+            </View>
+            <GroupedCard>
+                {items.map((item, index) => {
+                    const line = itemLine(item);
+                    return (
+                        <TapRow
+                            key={item.id}
+                            bare
+                            separated={index > 0}
+                            onPress={open(item)}
+                            label={`${item.title}, ${line}`}
+                            hint="Opens the item."
+                            testID={`backlog-item-${item.id}`}
+                        >
+                            <Text variant="row-title" numberOfLines={2}>
+                                {item.title}
+                            </Text>
+                            <Text variant="meta" numberOfLines={1}>
+                                {line}
+                            </Text>
+                        </TapRow>
+                    );
+                })}
+            </GroupedCard>
+        </View>
+    );
+}
+
+export function ItemPage({ route }: ItemProps) {
+    const connection = useConnection();
+    useNativeBar({ title: 'Task' });
+    return connection === null ? (
+        <SignIn testID="projects-item" />
+    ) : (
+        <ConnectedItem connection={connection} id={route.params.item} />
+    );
+}
+
+function ConnectedItem({ connection, id }: { readonly connection: BrokerConnection; readonly id: string }) {
+    const backlog = useBacklog(connection);
+    const refreshControl = usePullToRefresh(backlog.refresh);
+    const answer = backlog.state.kind === 'loading' ? null : backlog.state.list;
+    const item = findItem(answer, id);
+    const stream = item === null ? null : findStream(answer, item.stream);
+    return (
+        <Screen testID="projects-item" edges={EDGES} grouped refreshControl={refreshControl}>
+            <FailureBanners states={[backlog.state]} />
+            {answer !== null && item === null ? <Text tone="muted">{ITEM_GONE}</Text> : null}
+            {item === null ? null : <ItemBody item={item} place={itemPlace(item, stream)} />}
+        </Screen>
+    );
+}
+
+function ItemBody({ item, place }: { readonly item: BacklogItem; readonly place: string }) {
+    const facts = itemFacts(item, Date.now());
+    return (
+        <>
+            <View accessible className="gap-0.5">
+                <Text variant="title">{item.title}</Text>
+                <Text tone="muted">{place}</Text>
+            </View>
+            {item.statement.trim() === '' ? null : (
+                <FactoryCard className="gap-1 rounded-3xl p-4" testID="item-statement">
+                    <Text variant="meta">{WHAT_TO_DO}</Text>
+                    <Text>{item.statement}</Text>
+                </FactoryCard>
+            )}
+            <GroupedCard testID="item-facts">
+                {facts.map((entry, index) => (
+                    <Fragment key={entry.label}>
+                        {index === 0 ? null : <RowSeparator inset={ROW_INSET} />}
+                        <View
+                            accessible
+                            accessibilityLabel={`${entry.label}: ${entry.value}`}
+                            className="min-h-12 flex-row items-center justify-between gap-3 px-4 py-3"
+                        >
+                            <Text>{entry.label}</Text>
+                            <Text tone="muted" numberOfLines={1} className="min-w-0 shrink text-right">
+                                {entry.value}
+                            </Text>
+                        </View>
+                    </Fragment>
+                ))}
+            </GroupedCard>
+            {item.pullRequests.length === 0 ? null : (
+                <View className="gap-2" testID="item-pull-requests">
+                    <Text variant="section">{PULL_REQUESTS}</Text>
+                    <GroupedCard>
+                        {item.pullRequests.map((url, index) => (
+                            <TapRow
+                                key={url}
+                                bare
+                                separated={index > 0}
+                                onPress={() => void Linking.openURL(url).catch(() => {})}
+                                label={pullRequestName(url)}
+                                hint="Opens the pull request in the browser."
+                                testID={`item-pr-${index}`}
+                            >
+                                <Text variant="row-title" numberOfLines={1}>
+                                    {pullRequestName(url)}
+                                </Text>
+                            </TapRow>
+                        ))}
+                    </GroupedCard>
+                </View>
+            )}
+        </>
+    );
+}

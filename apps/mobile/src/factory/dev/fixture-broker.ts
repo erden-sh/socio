@@ -563,7 +563,67 @@ export function fixtureAnswers(now: number) {
             ['assistant', sessionTexts['s-4']!, 120],
         ]),
     };
-    return { waiting, work, accounts, sessions, live, projects, approvals, chats, sessionTexts, transcripts };
+    // The factory's backlog as the Factory plugin answers it (`GET /api/app/backlog`, backlog.ts): the board's
+    // projects and their items, by state (P1, P2, P4).
+    const iso = (ms: number) => new Date(ms).toISOString();
+    const item = (
+        id: string,
+        stream: string,
+        title: string,
+        state: string,
+        category: string,
+        rank: number,
+        extra: Record<string, unknown> = {},
+    ) => ({
+        id,
+        stream,
+        title,
+        state,
+        category,
+        rank,
+        priority: 'P2',
+        kind: 'feature',
+        statement: '',
+        holder: null,
+        needs_owner: 0,
+        links: null,
+        updated_at: iso(now - rank * MIN),
+        ...extra,
+    });
+    const backlog = {
+        streams: [
+            { id: 'socio', name: 'Socio' },
+            { id: 'factory', name: 'Factory' },
+            { id: 'erden', name: 'Erden' },
+        ],
+        tasks: [
+            item('factory-231', 'factory', 'Rulo icon', 'doing', 'in_progress', 1, {
+                priority: 'P1',
+                holder: 'Factory Mobile',
+                statement:
+                    'Render Rulo at rest pose on charcoal, check it at 60 px, and wire it into the app config for iOS and Android.',
+                links: 'https://github.com/erden-sh/socio/pull/231',
+            }),
+            item('factory-235', 'factory', 'Socio sign-in and plugin check', 'inbox', 'not_started', 2),
+            item('factory-236', 'factory', 'Native tabs', 'inbox', 'not_started', 3),
+            item('factory-227', 'factory', 'Sign-in screen', 'done', 'closed', 4, {
+                links: 'https://github.com/erden-sh/socio/pull/227',
+            }),
+            item('factory-219', 'factory', 'Session list rows', 'done', 'closed', 5),
+            item('factory-224', 'factory', 'Approval cards', 'done', 'closed', 6),
+            item('socio-78', 'socio', 'Checks passing on every push', 'review', 'in_progress', 1, {
+                priority: 'P0',
+                holder: 'Socio Main',
+            }),
+            item('socio-80', 'socio', 'Data views on LAB', 'doing', 'in_progress', 2, { holder: 'Socio Data' }),
+            item('erden-12', 'erden', 'Keep the v1 tags on the old registry for 30 days?', 'inbox', 'not_started', 1, {
+                kind: 'decision',
+                needs_owner: 1,
+            }),
+        ],
+        nextOffset: null,
+    };
+    return { waiting, work, accounts, sessions, live, projects, backlog, approvals, chats, sessionTexts, transcripts };
 }
 
 /** One transcript line: a message, a tool call with its result, or a turn's end, so many minutes ago. */
@@ -804,6 +864,9 @@ export function fixtureRead(answers: ReturnType<typeof fixtureAnswers>, url: URL
     const list = LISTS[url.pathname];
     if (list !== undefined) {
         return json(answers[list]);
+    }
+    if (url.pathname === '/api/backlog') {
+        return json(answers.backlog);
     }
     const query = url.searchParams;
     switch (url.pathname) {
