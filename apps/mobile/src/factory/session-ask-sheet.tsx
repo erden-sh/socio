@@ -38,7 +38,9 @@ import {
     sessionAskWord,
     togglePick,
 } from './inbox-view';
-import { FactoryButton, FactoryCard, FactoryField, WideBox } from './phone-ui';
+import { FactoryButton, FactoryCard, FactoryField } from './phone-ui';
+import { RequestSummary } from './request-summary';
+import { requestFromDetail, requestFromText } from './request-view';
 import { SheetBody, SheetHead } from './sheet-parts';
 import { useWaiting } from './use-waiting';
 import { ago, SIGN_IN_NEEDED } from './waiting-view';
@@ -166,17 +168,19 @@ export function PermissionBody({
         <>
             {detail.kind === 'ready' ? (
                 <FactoryCard className="gap-2 rounded-3xl p-4">
-                    <Text variant="meta">Folder</Text>
-                    <WideBox>
-                        <Text mono>{detail.detail.cwd}</Text>
-                    </WideBox>
-                    <Text variant="meta">{detail.detail.tool}</Text>
-                    <WideBox>
-                        <Text mono>{detail.detail.input}</Text>
-                    </WideBox>
+                    <RequestSummary
+                        view={requestFromDetail(detail.detail.tool, detail.detail.input)}
+                        testID="session-ask-request"
+                    />
+                    <Text variant="footnote" tone="muted" selectable>
+                        <Text variant="footnote" weight="semibold" tone="muted">
+                            {'Folder: '}
+                        </Text>
+                        {detail.detail.cwd}
+                    </Text>
                 </FactoryCard>
             ) : (
-                <Text>{item.text}</Text>
+                <RequestSummary view={requestFromText(item.text)} testID="session-ask-request" />
             )}
             {detail.kind === 'failed' ? (
                 <Banner tone="error">{`The full request could not be loaded, so it can only be denied. ${detail.message}`}</Banner>

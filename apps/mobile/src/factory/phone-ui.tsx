@@ -284,3 +284,34 @@ export function WorkingLine({ text, testID }: { readonly text: string; readonly 
         </View>
     );
 }
+
+/**
+ * A command to approve, in monospace that wraps (board I3, S2; factory-330): the person reads it
+ * whole before deciding, where a WideBox would hide its end off the side. Text never grows wider
+ * than its box, and a token longer than the line breaks inside itself, so the page still never
+ * widens. `lines` caps it on a card; a sheet shows it all.
+ */
+export function CommandText({
+    command,
+    lines,
+    testID,
+}: {
+    readonly command: string;
+    readonly lines?: number;
+    readonly testID?: string;
+}) {
+    return (
+        <View className="rounded-xl bg-muted px-3 py-2">
+            <Text
+                mono
+                variant="meta"
+                tone="default"
+                selectable
+                {...(lines === undefined ? {} : { numberOfLines: lines })}
+                {...(testID === undefined ? {} : { testID })}
+            >
+                {command}
+            </Text>
+        </View>
+    );
+}
