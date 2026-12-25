@@ -41,9 +41,10 @@ describe("the Factory app's surfaces", () => {
         }
     });
 
-    it("fills a card with the grouped page's cell, else the plain page's", () => {
+    it("draws a card on the grouped page's cell, else the plain page's surface, and a sheet as a grouped page", () => {
         const phone = source('phone-ui');
-        expect(phone).toContain("useGroupedColor(useOnGroupedPage() ? 'cell' : 'plainCell')");
+        expect(phone.match(/useCardSurface\(\)/g)?.length, 'FactoryCard, TapRow and TapCard').toBe(3);
         expect(phone).not.toMatch(/border-border/);
+        expect(source('sheet-parts')).toMatch(/<GroupedPage>/);
     });
 });

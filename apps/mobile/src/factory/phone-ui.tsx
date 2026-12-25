@@ -1,25 +1,7 @@
 import type { ReactNode } from 'react';
-import {
-    type ColorValue,
-    Platform,
-    Pressable,
-    ScrollView,
-    TextInput,
-    useWindowDimensions,
-    View,
-    type ViewProps,
-} from 'react-native';
+import { Platform, Pressable, ScrollView, TextInput, useWindowDimensions, View, type ViewProps } from 'react-native';
 
-import {
-    Button,
-    type ButtonProps,
-    Field,
-    type FieldProps,
-    Text,
-    textMetrics,
-    useGroupedColor,
-    useOnGroupedPage,
-} from '../ui';
+import { Button, type ButtonProps, Field, type FieldProps, Text, textMetrics, useCardSurface } from '../ui';
 
 import { BUTTON_SLOP, shownText, TOUCH_TARGET_PT } from './phone-rules';
 
@@ -27,18 +9,12 @@ import { BUTTON_SLOP, shownText, TOUCH_TARGET_PT } from './phone-rules';
 // use these, never the primitives they wrap: tests/factory/phone-rules.test.ts holds that.
 
 /**
- * A card's fill, as the board draws it (L1–L4): on a grouped page (Inbox, Projects, Capacity) the
- * system's grouped cell, white on gray in Light; on a plain page (Sessions, a chat) the secondary
- * background, a faint gray on white. No border either way: iOS's own grouped rows have none.
+ * A card, as the board draws it (L1–L4): white on a grouped page's gray in Light, a white cell with a
+ * hairline ring on a plain page (`useCardSurface`). Its shape and padding come from `className`.
  */
-export function useCardColor(): ColorValue {
-    return useGroupedColor(useOnGroupedPage() ? 'cell' : 'plainCell');
-}
-
-/** A card: a View on the card's fill. Its shape and padding come from `className`. */
 export function FactoryCard({ style, ...props }: ViewProps & { readonly className?: string }) {
-    const background = useCardColor();
-    return <View {...props} style={[{ backgroundColor: background }, style]} />;
+    const surface = useCardSurface();
+    return <View {...props} style={[surface, style]} />;
 }
 
 /** Socio's Button, with its touch area grown to 48 pt; it looks the same. */
@@ -101,7 +77,7 @@ export function TapRow({
     readonly children: ReactNode;
     readonly testID?: string;
 }) {
-    const background = useCardColor();
+    const surface = useCardSurface();
     return (
         <Pressable
             accessible
@@ -111,7 +87,7 @@ export function TapRow({
             disabled={onPress === null}
             onPress={onPress ?? undefined}
             testID={testID}
-            style={{ minHeight: TOUCH_TARGET_PT, backgroundColor: background }}
+            style={[{ minHeight: TOUCH_TARGET_PT }, surface]}
             className="rounded-3xl active:opacity-80"
         >
             <View className="gap-1 p-4">{children}</View>
@@ -133,13 +109,13 @@ export function TapCard({
     readonly children: ReactNode;
     readonly testID?: string;
 }) {
-    const background = useCardColor();
+    const surface = useCardSurface();
     return (
         <Pressable
             accessible={false}
             onPress={onPress}
             testID={testID}
-            style={{ minHeight: TOUCH_TARGET_PT, backgroundColor: background }}
+            style={[{ minHeight: TOUCH_TARGET_PT }, surface]}
             className="rounded-3xl active:opacity-80"
         >
             <View className="gap-2 p-4">{children}</View>
