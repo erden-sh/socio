@@ -294,6 +294,7 @@ export function CommandText({
             <Text
                 mono
                 variant="meta"
+                tone="default"
                 selectable
                 {...(lines === undefined ? {} : { numberOfLines: lines })}
                 {...(testID === undefined ? {} : { testID })}
