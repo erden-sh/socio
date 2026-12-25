@@ -86,10 +86,42 @@ function sweep(now: number): void {
     }
 }
 
+let timer: ReturnType<typeof setTimeout> | null = null;
+
+/** Sweeps again when the oldest reply or dismissal turns an hour old, so nothing outlives it while idle. */
+function schedule(): void {
+    if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+    }
+    let oldest = Infinity;
+    for (const replies of sent.values()) {
+        for (const reply of replies) {
+            oldest = Math.min(oldest, reply.at);
+        }
+    }
+    for (const at of dismissed.values()) {
+        oldest = Math.min(oldest, at);
+    }
+    if (oldest === Infinity) {
+        return;
+    }
+    timer = setTimeout(
+        () => {
+            timer = null;
+            sweep(Date.now());
+            changed();
+            schedule();
+        },
+        Math.max(0, oldest + KEEP_MS - Date.now()),
+    );
+}
+
 /** Keeps a reply the broker took (any outcome that went through), with its pictures counted. */
 export function rememberReply(session: string, text: string, pictures: number, at: number): void {
     sweep(at);
     sent.set(session, [...(sent.get(session) ?? []), { at, text, pictures }].slice(-KEEP_PER_SESSION));
+    schedule();
     changed();
 }
 
@@ -97,6 +129,7 @@ export function rememberReply(session: string, text: string, pictures: number, a
 export function dismissUndelivered(key: string, at: number): void {
     sweep(at);
     dismissed.set(key, at);
+    schedule();
     changed();
 }
 
@@ -113,6 +146,7 @@ export function keptCounts(): { readonly replies: number; readonly dismissed: nu
 export function forgetReplies(): void {
     sent.clear();
     dismissed.clear();
+    schedule();
     changed();
 }
 

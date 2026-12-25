@@ -666,6 +666,27 @@ describe('what the screen does when the person acts, or the broker signals', () 
             expect(cardOf(tree)).toEqual([]);
         });
 
+        it('restores each card in turn, a second Send again as well as the first (Sol r2 on #503)', async () => {
+            const at = Date.now();
+            rememberReply('s-1', 'Older words.', 0, at - 60_000);
+            rememberReply('s-1', 'Newer words.', 0, at);
+            sessionState.value = listing([
+                { at: NOW - 60_000, state: 'expired' },
+                { at: NOW, state: 'refused' },
+            ]);
+            const tree = await render(screen());
+            const composer = () => tree.root.find((node) => (node.type as unknown) === 'composer');
+            const again = (index: number) =>
+                tree.root.find((node) => node.props.testID === `live-session-undelivered-${index}-again`);
+            act(() => (again(0).props.onPress as () => void)());
+            expect(composer().props.value).toBe('Newer words.');
+            act(() => (composer().props.onChangeText as (text: string) => void)(''));
+            // The older card is now the only one.
+            act(() => (again(0).props.onPress as () => void)());
+            expect(composer().props.value).toBe('Older words.');
+            expect(cardOf(tree)).toEqual([]);
+        });
+
         it('offers Send again only while the session has a reply box (Sol r1 on #503)', async () => {
             rememberReply('s-1', 'Earlier words.', 0, Date.now());
             sessionState.value = listing([{ at: NOW, state: 'expired' }], NOW, false);

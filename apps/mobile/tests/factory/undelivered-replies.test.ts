@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createFixtureBroker, fixtureAnswers, LOSES_REPLIES } from '../../src/factory/dev/fixture-broker';
 import {
@@ -152,6 +152,28 @@ describe('an undelivered reply, matched to what this phone sent', () => {
         expect(keptCounts()).toEqual({ replies: 1, dismissed: 0 });
         dismissUndelivered('s-1|2', LOCAL + KEEP_MS);
         expect(keptCounts()).toEqual({ replies: 0, dismissed: 1 });
+    });
+
+    it('forgets them an hour on while nothing else happens (Sol r2 on #503)', () => {
+        vi.useFakeTimers();
+        try {
+            vi.setSystemTime(LOCAL);
+            rememberReply('s-2', 'Abandoned.', 0, LOCAL);
+            vi.setSystemTime(LOCAL + 10 * MIN);
+            dismissUndelivered('s-2|1', LOCAL + 10 * MIN);
+            const before = replyMemory.version();
+            // The reply turns an hour old 50 minutes on, the dismissal 10 minutes after it.
+            vi.advanceTimersByTime(KEEP_MS - 10 * MIN - 1);
+            expect(keptCounts()).toEqual({ replies: 1, dismissed: 1 });
+            vi.advanceTimersByTime(1);
+            expect(keptCounts()).toEqual({ replies: 0, dismissed: 1 });
+            expect(replyMemory.version()).toBeGreaterThan(before);
+            vi.advanceTimersByTime(10 * MIN);
+            expect(keptCounts()).toEqual({ replies: 0, dismissed: 0 });
+        } finally {
+            forgetReplies();
+            vi.useRealTimers();
+        }
     });
 });
 

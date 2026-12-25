@@ -960,21 +960,18 @@ export function fixtureWrite(
 
 /** The session whose replies with words the fixture broker loses (docs-search, at the Sessions list's end). */
 export const LOSES_REPLIES = 's-4';
+/** How long the broker lists a reply that wasn't delivered. */
+const LOST_FOR_MS = 3_600_000;
 
 function withUndelivered(
     list: ReturnType<typeof fixtureAnswers>['sessions'],
     lost: readonly { readonly session: string; readonly at: number }[],
-    now: number,
 ) {
-    // The broker lists an hour's.
-    const recent = lost.filter((reply) => now - reply.at < 3_600_000);
     return {
         ...list,
         sessions: list.sessions.map((entry) => ({
             ...entry,
-            undelivered: recent
-                .filter((reply) => reply.session === entry.id)
-                .map(({ at }) => ({ at, state: 'expired' })),
+            undelivered: lost.filter((reply) => reply.session === entry.id).map(({ at }) => ({ at, state: 'expired' })),
         })),
     };
 }
@@ -993,9 +990,15 @@ export function createFixtureBroker(clock: () => number = Date.now): BrokerConne
             const url = new URL(input);
             const now = clock();
             const answers = fixtureAnswers(now);
+            // The broker keeps an hour's: older ones are dropped, not just left out of the list.
+            for (let index = lost.length - 1; index >= 0; index -= 1) {
+                if (now - lost[index]!.at >= LOST_FOR_MS) {
+                    lost.splice(index, 1);
+                }
+            }
             if ((init?.method ?? 'GET') !== 'POST') {
                 return url.pathname === '/api/sessions'
-                    ? json(withUndelivered(answers.sessions, lost, now))
+                    ? json(withUndelivered(answers.sessions, lost))
                     : fixtureRead(answers, url);
             }
             const body = bodyOf(init);

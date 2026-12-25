@@ -172,6 +172,8 @@ function ConnectedSession({ connection, id }: { readonly connection: BrokerConne
     const [again, setAgain] = useState<{ readonly id: number; readonly text: string; readonly key: string } | null>(
         null,
     );
+    // Each tap's own number, never reused: a box that took tap 1 must not take a later tap for it (Sol r2).
+    const [taps, setTaps] = useState(0);
     const restored = (taken: number) => {
         if (again !== null && again.id === taken) {
             dismissUndelivered(again.key, Date.now());
@@ -184,7 +186,10 @@ function ConnectedSession({ connection, id }: { readonly connection: BrokerConne
                 session={session}
                 list={list}
                 canRestore={session.reply}
-                onSendAgain={(text, key) => setAgain((last) => ({ id: (last?.id ?? 0) + 1, text, key }))}
+                onSendAgain={(text, key) => {
+                    setTaps(taps + 1);
+                    setAgain({ id: taps + 1, text, key });
+                }}
             />
         );
     const header = (
