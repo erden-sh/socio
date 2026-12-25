@@ -109,8 +109,9 @@ export function iosBarItem(item: BarButtonSpec): NativeStackHeaderItem {
 }
 
 /**
- * iOS's items, from the bar's end inward as UIKit lays them out: the first one
- * said is the one at the edge. `custom` gives the drawn element for a custom item.
+ * iOS's items in the order React Navigation takes them, `custom` giving the
+ * drawn element for a custom item. For the bar's start that is UIKit's: the
+ * first at the edge. For its end, use `iosRightBarItems`.
  */
 export function iosBarItems(
     items: readonly BarItemSpec[],
@@ -204,4 +205,19 @@ export const introTile = (place: TonePlace) => place === 'intro';
 /** A module page's tone, as its bar takes it. */
 export interface BarTone {
     readonly tone: ToneName;
+}
+
+/**
+ * iOS's items for the bar's end, the first one said at the edge as on Android.
+ * native-stack (7.21.1, useHeaderConfigProps) takes `unstable_headerRightItems`
+ * from the start inward and reverses them for UIKit, which lays the first at
+ * the edge; so they go to it reversed. Without this the order showed backwards
+ * on iOS only: Home's ⋯ at the edge instead of the account, a room's members
+ * before its ⋯, a page's Edit away from the edge (tests/navigation pins it).
+ */
+export function iosRightBarItems(
+    items: readonly BarItemSpec[],
+    custom: (item: BarCustomSpec) => NativeStackHeaderItem,
+): NativeStackHeaderItem[] {
+    return iosBarItems([...items].reverse(), custom);
 }

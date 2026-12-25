@@ -17,6 +17,7 @@ import {
     barSearch,
     barSignature,
     iosBarItems,
+    iosRightBarItems,
     MODULE_TONE_PLACE,
     toneBarOptions,
 } from './bar-items';
@@ -173,7 +174,7 @@ export function useNativeBar(bar: NativeBar): void {
             unstable_headerLeftItems: undefined,
         };
         if (Platform.OS === 'ios') {
-            options.unstable_headerRightItems = () => iosBarItems(pressed, customItem(right));
+            options.unstable_headerRightItems = () => iosRightBarItems(pressed, customItem(right));
             if (left.length > 0) {
                 options.unstable_headerLeftItems = () => iosBarItems(pressedLeft, customItem(left));
             }

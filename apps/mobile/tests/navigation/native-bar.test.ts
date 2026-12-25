@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
 
 import { describe, expect, it, vi } from 'vitest';
 
@@ -9,6 +10,7 @@ import {
     introTile,
     iosBarItem,
     iosBarItems,
+    iosRightBarItems,
     MODULE_TONE_PLACE,
     TONE_PLACES,
     toneBarOptions,
@@ -57,6 +59,35 @@ describe('the bar items', () => {
             (item) => ({ type: 'spacing', spacing: item.id.length }),
         );
         expect(items.map((item) => item.type)).toEqual(['button', 'spacing']);
+    });
+
+    it('go to the bar’s end reversed on iOS, so the first said lands at the edge there too', () => {
+        const ids = (items: ReturnType<typeof iosBarItems>) =>
+            items.map((item) => ('identifier' in item ? item.identifier : `custom:${String(item.type)}`));
+        const said = [
+            { id: 'a', label: 'A', symbol: 'ellipsis', onPress: noop },
+            { id: 'b', label: 'B', symbol: 'info.circle', onPress: noop },
+            { id: 'c', label: 'C', symbol: 'plus', onPress: noop },
+        ];
+        expect(ids(iosRightBarItems(said, () => ({ type: 'spacing', spacing: 0 })))).toEqual(['c', 'b', 'a']);
+        // The start keeps its order: React Navigation hands those to UIKit as they are.
+        expect(ids(iosBarItems(said, () => ({ type: 'spacing', spacing: 0 })))).toEqual(['a', 'b', 'c']);
+        const bar = src('navigation/native-bar.tsx');
+        expect(bar).toContain(
+            'options.unstable_headerRightItems = () => iosRightBarItems(pressed, customItem(right));',
+        );
+        // Android lays its row from the start: reversed too, the first at the edge (unchanged).
+        expect(bar).toContain('options.headerRight = () => <MaterialBarItems items={[...pressed].reverse()} />;');
+        expect(bar).toContain('options.headerLeft = () => <MaterialBarItems items={pressedLeft} />;');
+    });
+
+    it('rest on native-stack reversing the end’s items for UIKit, and not the start’s', () => {
+        // Pinned to the installed native-stack: an upgrade that stops reversing would flip every
+        // two-button bar on iOS again, as 7.21.1 did unnoticed.
+        const stack = dirname(createRequire(import.meta.url).resolve('@react-navigation/native-stack/package.json'));
+        const header = readFileSync(join(stack, 'src/views/useHeaderConfigProps.tsx'), 'utf8');
+        expect(header).toContain('rightItems = [...rightItems].reverse();');
+        expect(header).not.toMatch(/leftItems = \[\.\.\.leftItems\]\.reverse\(\)/);
     });
 
     it('set the bar again only when what it shows changes, never for a new handler', () => {
