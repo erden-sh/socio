@@ -241,8 +241,26 @@ name: factory-screens
 - extendedWaitUntil:
     visible: 'Parked: the 5-hour limit\. It resumes in .* min\.'
     timeout: 30000
+# Its goal shows as a chip under the bar, and (i) sits next to ⋯ (S2).
+- assertVisible:
+    id: 'chat-goal'
+- assertVisible:
+    id: 'chat-info'
 - waitForAnimationToEnd
 - takeScreenshot: 05i-parked-chat
+# (i) opens the task's info (S3).
+- tapOn:
+    id: 'chat-info'
+- extendedWaitUntil:
+    visible:
+      id: 'session-info'
+    timeout: 10000
+- waitForAnimationToEnd
+- takeScreenshot: 05r-chat-info
+- swipe:
+    start: 50%, 45%
+    end: 50%, 95%
+- waitForAnimationToEnd
 - swipe:
     start: 2%, 50%
     end: 90%, 50%
@@ -311,9 +329,9 @@ name: factory-screens
 - tapOn:
     id: 'tool-details-close'
 - waitForAnimationToEnd
-# The title opens the session's info (S3).
+# (i) opens the session's info (S3), as the title does.
 - tapOn:
-    id: 'live-session-title'
+    id: 'live-session-info'
 - extendedWaitUntil:
     visible: 'Replies from this phone.*'
     timeout: 10000

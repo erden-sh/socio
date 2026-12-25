@@ -57,7 +57,14 @@ const navigate = vi.fn();
 const openURL = vi.fn((_url: string) => Promise.resolve(true));
 const goBack = vi.fn();
 const share = vi.fn((_content: unknown) => Promise.resolve({ action: 'sharedAction' }));
-const bar: { last: { title: string; edge?: string; titleView?: { element: () => ReactNode } } | null } = { last: null };
+const bar: {
+    last: {
+        title: string;
+        edge?: string;
+        titleView?: { element: () => ReactNode };
+        right?: readonly { id: string; symbol?: string; icon?: string; label: string; onPress: () => void }[];
+    } | null;
+} = { last: null };
 const sessionState: { value: unknown } = { value: { kind: 'ready', list: sessions } };
 
 vi.mock('../../src/factory/connection', () => ({ useConnection: () => current.broker }));
@@ -258,6 +265,23 @@ describe("the session's bar and working line", () => {
         expect(tap.props.label).toBe('factory-app, Waiting on you · Claude main');
         act(() => (tap.props.onPress as () => void)());
         expect(navigate).toHaveBeenCalledWith('SessionInfo', { session: 's-1' });
+    });
+
+    it('has (i) at its end opening its info, and no ⋯: no actions for an interactive session (board S2)', async () => {
+        sessionState.value = { kind: 'ready', list: sessions };
+        await render(h(LiveSessionScreen, { route: { params: { id: 's-1' } } } as never));
+        expect(bar.last?.right?.map((item) => [item.id, item.symbol, item.icon, item.label])).toEqual([
+            ['live-session-info', 'info.circle', 'info', 'Details'],
+        ]);
+        navigate.mockClear();
+        act(() => bar.last?.right?.[0]?.onPress());
+        expect(navigate).toHaveBeenCalledWith('SessionInfo', { session: 's-1' });
+    });
+
+    it('has no (i) while the session is not in the list', async () => {
+        sessionState.value = { kind: 'ready', list: { ...sessions, sessions: [] } };
+        await render(h(LiveSessionScreen, { route: { params: { id: 's-1' } } } as never));
+        expect(bar.last?.right).toEqual([]);
     });
 
     it('says how long it has worked while the broker says it works', async () => {

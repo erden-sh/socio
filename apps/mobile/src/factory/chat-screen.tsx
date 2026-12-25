@@ -1,7 +1,7 @@
-import { useNavigation } from '@react-navigation/native';
+import { CommonActions, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp, NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { View } from 'react-native';
+import { Platform, View } from 'react-native';
 
 import { useNativeBar } from '../navigation/native-bar';
 import { type ChatItem, type ChatPage, loadChat, sendMessage } from '../net/factory/chat';
@@ -13,11 +13,14 @@ import { ApprovalPanel } from './approval-panel';
 import { ChatNotices } from './chat-notices';
 import { mergeItems, NOTHING_YET, toolLine, turnEndLine } from './chat-view';
 import { useConnection } from './connection';
-import { FactoryButton, FactoryCard, FactoryField, TapTitle, WideBox } from './phone-ui';
+import { FactoryButton, FactoryCard, FactoryField, TapChip, TapTitle, WideBox } from './phone-ui';
+import { goalOfTask } from './projects-view';
 import { askedLine, QuestionPanel } from './question-panel';
 import { chatSubtitle, taskEnded } from './sessions-view';
+import { hasFactoryTabs } from './tabs';
 import { useAccounts } from './use-accounts';
 import { useRefreshOnChange } from './use-changes';
+import { useProjects } from './use-projects';
 import { REFRESH_MS, useWaiting } from './use-waiting';
 import { useWork } from './use-work';
 
@@ -97,6 +100,7 @@ function ConnectedChat({ connection, task }: { readonly connection: BrokerConnec
     const accounts = useAccounts(connection);
     return (
         <Screen testID="chat-screen" edges={EDGES} refreshControl={refreshControl}>
+            <GoalChip connection={connection} task={task} />
             <ChatNotices
                 task={task}
                 chat={
@@ -139,8 +143,8 @@ function ConnectedChat({ connection, task }: { readonly connection: BrokerConnec
 
 /**
  * The chat's bar (board S2): the goal as its title, its live state under it, and ⋯ with Stop while the
- * broker says the task is open (S4 adds Move there). The title opens the task's info (S3), once the
- * work list has it. Returns why a stop failed, or null.
+ * broker says the task is open (S4 adds Move there). The title and (i) open the task's info (S3), once
+ * the work list has it. Returns why a stop failed, or null.
  */
 function useChatBar(connection: BrokerConnection, task: string, page: ChatPage | null): string | null {
     const navigation = useNavigation<NativeStackNavigationProp<FactoryStack>>();
@@ -185,8 +189,9 @@ function useChatBar(connection: BrokerConnection, task: string, page: ChatPage |
                 </TapTitle>
             ),
         },
-        right:
-            listed?.open === true
+        // (i) opens the task's info, as the title does; ⋯ (at the edge) holds Stop while the task is open.
+        right: [
+            ...(listed?.open === true
                 ? [
                       {
                           id: 'chat-more',
@@ -196,7 +201,7 @@ function useChatBar(connection: BrokerConnection, task: string, page: ChatPage |
                           onPress: () => {},
                           menu: {
                               actions: [{ name: 'stop', label: 'Stop', destructive: true, icon: 'stop.circle' }],
-                              onAction: (name) => {
+                              onAction: (name: string) => {
                                   if (name === 'stop') {
                                       void stop();
                                   }
@@ -204,9 +209,63 @@ function useChatBar(connection: BrokerConnection, task: string, page: ChatPage |
                           },
                       },
                   ]
-                : [],
+                : []),
+            ...(listed === undefined
+                ? []
+                : [
+                      {
+                          id: 'chat-info',
+                          label: 'Details',
+                          symbol: 'info.circle',
+                          icon: 'info' as const,
+                          iconOnly: true,
+                          hint: "Shows this session's details",
+                          onPress: () => navigation.navigate('SessionInfo', { task }),
+                      },
+                  ]),
+        ],
     });
     return stopProblem;
+}
+
+/**
+ * The goal the task works toward, under the bar (board S2), once Projects has it. On iOS it opens the
+ * goal's page in the Projects tab; Android's home has no goal pages, so there it only shows.
+ */
+function GoalChip({ connection, task }: { readonly connection: BrokerConnection; readonly task: string }) {
+    const navigation = useNavigation();
+    const projects = useProjects(connection);
+    const found = goalOfTask(projects.state.kind === 'loading' ? null : projects.state.list, task);
+    if (found === null) {
+        return null;
+    }
+    const { project, goal } = found;
+    return (
+        <TapChip
+            icon="flag"
+            label={goal.title}
+            hint="Shows the goal in Projects"
+            onPress={
+                hasFactoryTabs(Platform.OS)
+                    ? () =>
+                          navigation.dispatch(
+                              CommonActions.navigate({
+                                  name: 'Home',
+                                  params: {
+                                      screen: 'Projects',
+                                      params: {
+                                          screen: 'ProjectsGoal',
+                                          params: { project: project.id, goal: goal.id },
+                                          initial: false,
+                                      },
+                                  },
+                              }),
+                          )
+                    : null
+            }
+            testID="chat-goal"
+        />
+    );
 }
 
 function ChatRow({ item }: { readonly item: ChatItem }) {

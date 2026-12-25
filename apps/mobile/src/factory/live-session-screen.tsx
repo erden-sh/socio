@@ -274,8 +274,9 @@ function ConnectedSession({ connection, id }: { readonly connection: BrokerConne
 }
 
 /**
- * The bar (board S2): the session's name, its state and account under it, the two together opening its
- * info (S3), as a task's chat does. No ⋯: Stop and Move are task actions, and the broker has none for an
+ * The bar (board S2): the session's name, its state and account under it, the two together and (i)
+ * opening its info (S3), as a task's chat does. No chips: the broker links no task or goal to an
+ * interactive session. No ⋯: Stop and Move are task actions, and the broker has none for an
  * interactive session.
  */
 function useSessionBar(id: string, session: FactorySession | null, state: string | null) {
@@ -286,6 +287,21 @@ function useSessionBar(id: string, session: FactorySession | null, state: string
         title,
         // A transcript under a two-line title: the hard edge keeps the bubbles from showing through it.
         edge: 'hard',
+        // (i) opens its info, as the title does (board S2); no ⋯ (see above).
+        right:
+            session === null
+                ? []
+                : [
+                      {
+                          id: 'live-session-info',
+                          label: 'Details',
+                          symbol: 'info.circle',
+                          icon: 'info',
+                          iconOnly: true,
+                          hint: "Shows this session's details",
+                          onPress: () => navigation.navigate('SessionInfo', { session: id }),
+                      },
+                  ],
         titleView: {
             signature: `${title}|${subtitle ?? ''}|${session === null ? '' : 'info'}`,
             element: () => (
