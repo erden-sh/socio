@@ -81,6 +81,12 @@ afterEach(() => {
 });
 
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+/** Runs the one frame queued now, and what it lets go on. */
+const oneFrame = async () => {
+    const queued = frames.splice(0);
+    expect(queued).toHaveLength(1);
+    await act(async () => queued[0]());
+};
 /** Runs the frames queued so far, and what they let go on. */
 const drawFrames = async () => {
     for (let round = 0; round < 4 && frames.length > 0; round++) {
@@ -142,7 +148,12 @@ describe('the password field in a build with a commit guard (socio-188)', () => 
         const form = await submitted();
         expect(form.shown()).toEqual({ ...HIDDEN, editable: true });
         expect(form.input()).toBeNull();
-        await drawFrames();
+        // Two frames: after the first it is still editable and nothing is sent.
+        await oneFrame();
+        expect(form.shown()).toEqual({ ...HIDDEN, editable: true });
+        expect(form.input()).toBeNull();
+        await oneFrame();
+        await settle();
         expect(form.shown()).toEqual({ ...HIDDEN, editable: false });
         expect(form.input()?.password).toBe(PASSWORD);
     });
@@ -174,9 +185,51 @@ describe('the password field in a build with a commit guard (socio-188)', () => 
         });
         expect(form.shown()).toEqual({ ...AS_TYPED, editable: false });
         expect(resolved).toBe(false);
-        await drawFrames();
+        await oneFrame();
+        expect(resolved).toBe(false);
+        await oneFrame();
+        await settle();
         expect(resolved).toBe(true);
         await form.finish({ kind: 'committed', id: 'w-1', committed: 'new' });
+    });
+});
+
+describe('Return on the password field', () => {
+    const behavior = async () => {
+        (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+        let tree!: ReactTestRenderer;
+        await act(() => {
+            tree = create(h(SignInScreen, { route: { params: PARAMS } } as never));
+        });
+        await settle();
+        return tree.root.findByProps({ testID: 'sign-in-password' }).props.submitBehavior as string;
+    };
+
+    it('keeps the field editing in a build with a guard, so it ends editing only once emptied', async () => {
+        setCommitGuard(async () => null);
+        expect(await behavior()).toBe('submit');
+    });
+
+    it("blurs and submits in Socio's builds, as before", async () => {
+        expect(await behavior()).toBe('blurAndSubmit');
+    });
+
+    it('sends through the same path as the button, emptied first', async () => {
+        setCommitGuard(async () => null);
+        let tree!: ReactTestRenderer;
+        await act(() => {
+            tree = create(h(SignInScreen, { route: { params: PARAMS } } as never));
+        });
+        await settle();
+        const field = (testID: string) => tree.root.findByProps({ testID });
+        await act(() => field('sign-in-email').props.onChangeText('ada@example.test'));
+        await act(() => field('sign-in-password').props.onChangeText(PASSWORD));
+        signIn.mockImplementation(() => new Promise(() => undefined));
+        await act(() => field('sign-in-password').props.onSubmitEditing());
+        expect(field('sign-in-password').props.value).toBe('');
+        expect(signIn).not.toHaveBeenCalled();
+        await drawFrames();
+        expect(signIn).toHaveBeenCalledWith(expect.objectContaining({ password: PASSWORD }));
     });
 });
 

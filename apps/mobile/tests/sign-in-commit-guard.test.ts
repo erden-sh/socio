@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import type { FetchRequestInit } from 'expo/fetch';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DEACTIVATED_MESSAGE } from '@socio/shared/auth';
 
@@ -235,6 +235,28 @@ describe('the commit guard', { timeout: 20_000 }, () => {
             passed: async () => {
                 steps.push('passed');
             },
+        });
+
+        it('commits nothing until the field has the password back', async () => {
+            const server = workspace();
+            const { store } = await launch(device, { now: () => T0 });
+            setCommitGuard(async () => null);
+            let drawn!: () => void;
+            let asked = false;
+            const form = {
+                passed: () =>
+                    new Promise<void>((resolve) => {
+                        asked = true;
+                        drawn = resolve;
+                    }),
+            };
+            const signing = signInAndCommit({ ...request, guardForm: form }, deps(store, server));
+            await vi.waitFor(() => expect(asked).toBe(true));
+            await new Promise((resolve) => setTimeout(resolve, 20));
+            expect(await store.registry.list()).toEqual([]);
+            drawn();
+            expect(await signing).toMatchObject({ kind: 'committed' });
+            expect(await store.registry.list()).toHaveLength(1);
         });
 
         it('gives the password back once the guard passes, before the commit', async () => {

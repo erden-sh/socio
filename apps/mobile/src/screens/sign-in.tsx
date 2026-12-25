@@ -522,6 +522,9 @@ export function SignInScreen({ route }: StaticScreenProps<SignInParams>) {
                         autoComplete={guarding ? 'off' : 'current-password'}
                         textContentType={guarding ? 'none' : 'password'}
                         returnKeyType="go"
+                        // With a commit guard, Return keeps the field editing until it is emptied (Socio's builds
+                        // keep the default, blur and submit), so iOS never takes the password on Return (socio-188).
+                        submitBehavior={hasCommitGuard() ? 'submit' : 'blurAndSubmit'}
                         onSubmitEditing={() => void submit()}
                         editable={!busy}
                         testID="sign-in-password"
