@@ -34,6 +34,7 @@ import { FactoryHome } from './factory-home';
 import { SOCIO_SIGN_IN } from './flags';
 import { LiveSessionScreen } from './live-session-screen';
 import { NewSessionSheet } from './new-session-sheet';
+import { FactoryNotificationAskSheet, NotificationAskLayout } from './notification-ask';
 import { FactoryLocked, FactoryOnboarding } from './onboarding';
 import { FactoryButton } from './phone-ui';
 import { pluginGuard, pluginState } from './plugin-gate';
@@ -73,10 +74,12 @@ const Stack = createNativeStackNavigator({
     screenLayout: (props) => <ScreenBoundary {...props} findWayOut={factoryWayOut} appName="Factory" />,
     screens: {
         // iOS: the native tabs (tabs.ts), each with its own bar. Android: the one-page home.
+        // With the notification ask beside it (notification-ask.tsx).
         Home: hasFactoryTabs(Platform.OS)
-            ? { screen: FactoryTabs, options: { headerShown: false } }
+            ? { screen: FactoryTabs, layout: NotificationAskLayout, options: { headerShown: false } }
             : {
                   screen: FactoryHome,
+                  layout: NotificationAskLayout,
                   options: onPlatform(page({ title: 'Factory', header: 'large' }), Platform.OS, hasLiquidGlass()),
               },
         // Board S2: a task's chat is pushed over the tabs (the bar hides); so is an interactive session.
@@ -103,6 +106,11 @@ const Stack = createNativeStackNavigator({
         ToolDetails: {
             screen: ToolDetailsSheet,
             options: onPlatform(sheet({ detent: 0.6 }), Platform.OS, hasLiquidGlass()),
+        },
+        // The notification ask's explanation, sized to its words, as Socio's is.
+        NotificationAsk: {
+            screen: FactoryNotificationAskSheet,
+            options: onPlatform(sheet({ detent: 'fit' }), Platform.OS, hasLiquidGlass()),
         },
     },
 });

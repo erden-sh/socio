@@ -216,16 +216,17 @@ export const FACTORY_ICONS = {
 export default ({ config }: ConfigContext): ExpoConfig => {
     const { variant, name, id, scheme } = appVariant(process.env.APP_VARIANT);
     const personalTeam = iosPersonalTeam(process.env);
-    // The Factory app (variant.ts) takes no Socio link domain, app links, sign-in sheet, social sign-in
-    // or push relay yet: each needs its own link path, which the server also reads (@socio/shared). Socio's
-    // own helpers below run on the strictest Socio variant for it meanwhile.
+    // The Factory app (variant.ts) takes no Socio link domain, app links, sign-in sheet or social sign-in
+    // yet: each needs its own link path, which the server also reads (@socio/shared). Socio's own helpers
+    // below run on the strictest Socio variant for it meanwhile. It does take the push relay: the relay
+    // knows its bundle id (apps/push-relay BUNDLE_IDS), and its subscriptions are the Factory plugin's.
     const factory = variant === 'factory';
     const socio = socioVariant(variant);
     const icons = factory ? FACTORY_ICONS : SOCIO_ICONS;
     // SOCIO_BUILD_NUMBER, SOCIO_BUILD_COMMIT and SOCIO_BUILD_DATE (build-stamp.ts): a bad value throws here.
     const stamp = buildStamp(process.env);
     // SOCIO_RELAY_ORIGIN (relay-origin.ts): the push relay this build registers with; unset, none.
-    const relay = factory ? null : relayOrigin(process.env.SOCIO_RELAY_ORIGIN, socio);
+    const relay = relayOrigin(process.env.SOCIO_RELAY_ORIGIN, socio);
     // SOCIO_APS_ENVIRONMENT (aps-environment.ts): the APNs environment of the build's signing; unset,
     // the variant's. The entitlement and extra.apsEnvironment both take it.
     const aps = apsEnvironment(process.env.SOCIO_APS_ENVIRONMENT, socio);

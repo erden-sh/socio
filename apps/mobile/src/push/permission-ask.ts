@@ -15,7 +15,8 @@ import type { PushPermission } from './subscription';
 // - **Two triggers for now:** the person's first room message whose turn is
 //   still running (the room calls `request('room-turn')`), and accepting a
 //   room invite (`request('invite')`). Approvals and private-chat replies
-//   aren't pushed yet, so they don't ask.
+//   aren't pushed yet, so they don't ask. The Factory app has its own: the
+//   first time something waits on the person (`request('factory-waiting')`).
 // - **The explanation first,** with Allow and Not now; the system prompt only
 //   after Allow. Not now (or closing the explanation) is kept in the registry
 //   (migration 8), and no trigger asks again for `NOT_NOW_MS`.
@@ -40,8 +41,11 @@ export const ASK_COPY = {
 /** How long Not now holds the ask back. */
 export const NOT_NOW_MS = 30 * 24 * 60 * 60 * 1000;
 
-/** What asks: the first room message whose turn is still running, a room invite accepted. */
-export type AskTrigger = 'room-turn' | 'invite';
+/**
+ * What asks: the first room message whose turn is still running, a room invite accepted; in the
+ * Factory app, something waiting on the person (src/factory/notification-ask.tsx).
+ */
+export type AskTrigger = 'room-turn' | 'invite' | 'factory-waiting';
 
 /** Whether this build can have notifications: not in a Personal Team build; `unknown` until checked. */
 export type NotificationAvailability = 'unknown' | 'available' | 'build';
