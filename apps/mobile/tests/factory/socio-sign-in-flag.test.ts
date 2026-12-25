@@ -106,6 +106,7 @@ function mockNeighbors(socioSignIn: boolean) {
     vi.doMock('../../src/factory/tabs', () => ({ factoryWayOut: vi.fn(), hasFactoryTabs: () => true }));
     vi.doMock('../../src/factory/tabs-navigator', () => ({ FactoryTabs: stub('tabs') }));
     vi.doMock('../../src/factory/tool-details-sheet', () => ({ ToolDetailsSheet: stub('tool-details') }));
+    vi.doMock('../../src/factory/transcript-image-viewer', () => ({ TranscriptImageViewer: stub('transcript-image') }));
     vi.doMock('../../global.css', () => ({}));
 }
 

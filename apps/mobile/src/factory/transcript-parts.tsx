@@ -5,20 +5,25 @@ import { useToneColor } from '../theme/native-colors';
 import { AppSymbol, Text } from '../ui';
 
 import { TapRow } from './phone-ui';
+import { TranscriptImageRow } from './transcript-image';
 import { outsideLink, transcriptMarkdown } from './transcript-markdown';
 import { CUT_MESSAGE, diffCounts, groupLabel, groupLine, type ToolGroup, type TranscriptRow } from './transcript-view';
 
 // An interactive session's transcript rows (board S2): the person's messages as bubbles on the right,
 // the model's as text at full width (both in Markdown, Socio's chat renderer without a workspace;
 // links open in the system browser), notes as a quiet line, and each run of tool calls as a card with
-// its icon, what it did, what it acted on and a chevron, which opens its details (S5). A run with a
+// its icon, what it did, what it acted on and a chevron, which opens its details (S5); a picture as its
+// thumbnail (transcript-image.tsx). A run with a
 // failed call has its icon and its count in the destructive tone.
 
 export function TranscriptRowView({
     row,
+    session,
     onOpenTools,
 }: {
     readonly row: TranscriptRow;
+    /** The session whose pictures an image row reads. */
+    readonly session: string;
     readonly onOpenTools: (key: string) => void;
 }) {
     switch (row.kind) {
@@ -50,6 +55,9 @@ export function TranscriptRowView({
             );
         case 'tools':
             return <ToolRow group={row.group} onPress={() => onOpenTools(row.key)} />;
+        case 'image':
+            // Keyed by the picture, so a reset that puts another picture under the same row starts it afresh.
+            return <TranscriptImageRow key={`${session}\n${row.image ?? ''}`} row={row} session={session} />;
     }
 }
 

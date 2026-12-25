@@ -16,6 +16,7 @@ import { useConnection } from './connection';
 import { FactoryButton, FactoryCard, FactoryField, TapTitle, WideBox } from './phone-ui';
 import { askedLine, QuestionPanel } from './question-panel';
 import { chatSubtitle, taskEnded } from './sessions-view';
+import type { TranscriptImageParams } from './transcript-image-viewer';
 import { useAccounts } from './use-accounts';
 import { useRefreshOnChange } from './use-changes';
 import { REFRESH_MS, useWaiting } from './use-waiting';
@@ -34,6 +35,8 @@ export type FactoryStack = {
     SessionInfo: { task: string } | { session: string };
     /** Board S5: a run of an interactive session's tool calls, by its first call's item id. */
     ToolDetails: { session: string; group: string };
+    /** A transcript picture whole (S2's inline image, tapped). */
+    TranscriptImage: TranscriptImageParams;
 };
 
 const EDGES = ['right', 'bottom', 'left'] as const;

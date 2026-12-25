@@ -12,7 +12,12 @@ import { readMachines } from '../../src/net/factory/machines';
 import { showsRawId } from '../../src/net/factory/names';
 import { readProjects } from '../../src/net/factory/projects';
 import { loadSessions, loadSessionText, readSessions } from '../../src/net/factory/sessions';
-import { createTranscriptReader, loadTranscriptPage, readTranscript } from '../../src/net/factory/transcript';
+import {
+    createTranscriptReader,
+    loadTranscriptImage,
+    loadTranscriptPage,
+    readTranscript,
+} from '../../src/net/factory/transcript';
 import {
     acknowledgeResult,
     answerQuestion,
@@ -185,6 +190,7 @@ describe("the fixture sessions' transcripts", () => {
             'Ran 3 commands | pnpm icon:render --pose rest · 1 min',
             'Read a file | app.config.ts',
             'Edited 2 files | app.config.ts, README.md',
+            'Read a file | icon.png',
             'Ran a command | pnpm gate · 4 s · 1 failed',
         ]);
         expect(rows('s-2')).toEqual(['Ran a command | gate --runner arm · running']);
@@ -192,6 +198,42 @@ describe("the fixture sessions' transcripts", () => {
             row.kind === 'tools' && row.group.kind === 'edit' ? [row.group] : [],
         );
         expect(edits.map((group) => [group.added, group.removed])).toEqual([[7, 1]]);
+    });
+
+    it("show pictures as the broker sends them (socio-plugins#284): a tool's under its call, the person's on their side", async () => {
+        const answers = fixtureAnswers(NOW);
+        const images = (session: string) =>
+            transcriptRows(readTranscript(answers.transcripts[session]).items).flatMap((row, index, all) =>
+                row.kind === 'image'
+                    ? [{ who: row.who, image: row.image, tooLarge: row.tooLarge, after: all[index - 1]?.kind }]
+                    : [],
+            );
+        expect(images('s-1')).toEqual([
+            { who: 'tool', image: '120.900.0123456789abcdef.0', tooLarge: false, after: 'tools' },
+        ]);
+        expect(images('s-4')).toEqual([
+            { who: 'user', image: '480.2000000.0123456789abcdef.0', tooLarge: true, after: 'message' },
+            { who: 'user', image: null, tooLarge: false, after: 'image' },
+        ]);
+        const broker = createFixtureBroker(() => NOW);
+        await expect(loadTranscriptImage(broker, 's-1', '120.900.0123456789abcdef.0')).resolves.toMatch(
+            /^data:image\/png;base64,iVBORw0KGgo/,
+        );
+        await expect(loadTranscriptImage(broker, 's-4', '480.2000000.0123456789abcdef.0')).rejects.toMatchObject({
+            status: 413,
+            message: 'image too large to show',
+        });
+        await expect(loadTranscriptImage(broker, 's-1', 'nope')).rejects.toMatchObject({ status: 404 });
+        // Only a session's own pictures: s-1's under s-4, or s-4's under s-1, are no such image (Sol r1 on #483).
+        await expect(loadTranscriptImage(broker, 's-4', '120.900.0123456789abcdef.0')).rejects.toMatchObject({
+            status: 404,
+        });
+        await expect(loadTranscriptImage(broker, 's-1', '480.2000000.0123456789abcdef.0')).rejects.toMatchObject({
+            status: 404,
+        });
+        await expect(loadTranscriptImage(broker, 's-9', '120.900.0123456789abcdef.0')).rejects.toMatchObject({
+            status: 400,
+        });
     });
 
     it('answer the newest page, nothing after it, and refuse a session they lack as the broker does', async () => {
