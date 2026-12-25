@@ -964,12 +964,17 @@ export const LOSES_REPLIES = 's-4';
 function withUndelivered(
     list: ReturnType<typeof fixtureAnswers>['sessions'],
     lost: readonly { readonly session: string; readonly at: number }[],
+    now: number,
 ) {
+    // The broker lists an hour's.
+    const recent = lost.filter((reply) => now - reply.at < 3_600_000);
     return {
         ...list,
         sessions: list.sessions.map((entry) => ({
             ...entry,
-            undelivered: lost.filter((reply) => reply.session === entry.id).map(({ at }) => ({ at, state: 'expired' })),
+            undelivered: recent
+                .filter((reply) => reply.session === entry.id)
+                .map(({ at }) => ({ at, state: 'expired' })),
         })),
     };
 }
@@ -990,7 +995,7 @@ export function createFixtureBroker(clock: () => number = Date.now): BrokerConne
             const answers = fixtureAnswers(now);
             if ((init?.method ?? 'GET') !== 'POST') {
                 return url.pathname === '/api/sessions'
-                    ? json(withUndelivered(answers.sessions, lost))
+                    ? json(withUndelivered(answers.sessions, lost, now))
                     : fixtureRead(answers, url);
             }
             const body = bodyOf(init);

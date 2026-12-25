@@ -32,6 +32,9 @@ const makeBroker = (): BrokerConnection => {
             if (own instanceof Response) {
                 return Promise.resolve(own);
             }
+            if (own instanceof Promise) {
+                return own as Promise<Response>;
+            }
             return own === undefined ? base.fetch(input, init) : Promise.resolve(Response.json(own));
         },
         changes: (listener) => {
@@ -200,7 +203,7 @@ vi.mock('../../src/factory/sheet-parts', () => ({
 }));
 
 const { LiveSessionScreen, freshest } = await import('../../src/factory/live-session-screen');
-const { forgetReplies } = await import('../../src/factory/reply-memory');
+const { forgetReplies, rememberReply } = await import('../../src/factory/reply-memory');
 const { NO_PREVIEW } = await import('../../src/factory/undelivered-replies');
 const { ToolDetailsSheet } = await import('../../src/factory/tool-details-sheet');
 const { CHANGE_DELAY_MS } = await import('../../src/net/factory/resource');
@@ -577,13 +580,24 @@ describe('what the screen does when the person acts, or the broker signals', () 
     describe('a reply the broker later lists as not delivered (socio-plugins#283)', () => {
         beforeEach(() => forgetReplies());
 
-        const listing = (undelivered: readonly { at: number; state: string }[], now = NOW) => ({
+        /** The sessions list with s-1's undelivered replies, read now on this phone's clock. */
+        const listing = (undelivered: readonly { at: number; state: string }[], now = NOW, reply = true) => ({
             kind: 'ready',
             list: {
                 now,
-                sessions: sessions.sessions.map((entry) => (entry.id === 's-1' ? { ...entry, undelivered } : entry)),
+                readAt: Date.now(),
+                sessions: sessions.sessions.map((entry) =>
+                    entry.id === 's-1' ? { ...entry, undelivered, reply } : entry,
+                ),
             },
         });
+        const screen = () => h(LiveSessionScreen, { route: { params: { id: 's-1' } } } as never);
+        const cardOf = (tree: ReactTestRenderer) =>
+            tree.root.findAll(
+                (node) => typeof node.type === 'string' && node.props.testID === 'live-session-undelivered-0',
+            );
+        const againOf = (tree: ReactTestRenderer) =>
+            tree.root.findAll((node) => node.props.testID === 'live-session-undelivered-0-again');
         const texts = (node: ReactTestInstance) =>
             node.findAll((child) => (child.type as unknown) === 'text').map((child) => child.props.children);
 
@@ -592,7 +606,6 @@ describe('what the screen does when the person acts, or the broker signals', () 
                 url.pathname === '/api/session-send'
                     ? { ok: true, via: 'inbox', state: 'queued', receipt: 'unconfirmed' }
                     : undefined;
-            const screen = () => h(LiveSessionScreen, { route: { params: { id: 's-1' } } } as never);
             const tree = await render(screen());
             const composer = () => tree.root.find((node) => (node.type as unknown) === 'composer');
             act(() => (composer().props.onChangeText as (text: string) => void)('Merge it.'));
@@ -623,6 +636,50 @@ describe('what the screen does when the person acts, or the broker signals', () 
             expect(composer().props.value).toBe('Merge it.');
             expect(card()).toEqual([]);
             expect(calls.filter((call) => call.url.includes('/api/session-send')).length).toBe(sends);
+        });
+
+        it("holds Send again's words while a send is going, so its success doesn't clear them (Sol r1 on #503)", async () => {
+            rememberReply('s-1', 'Earlier words.', 0, Date.now());
+            sessionState.value = listing([{ at: NOW, state: 'expired' }]);
+            const reply: { resolve: (response: Response) => void } = { resolve: () => {} };
+            answer.fn = (url) =>
+                url.pathname === '/api/session-send'
+                    ? new Promise<Response>((resolve) => {
+                          reply.resolve = resolve;
+                      })
+                    : undefined;
+            const tree = await render(screen());
+            const composer = () => tree.root.find((node) => (node.type as unknown) === 'composer');
+            act(() => (composer().props.onChangeText as (text: string) => void)('New words.'));
+            await act(async () => {
+                (composer().props.onSend as () => void)();
+                await new Promise((resolve) => setTimeout(resolve, 10));
+            });
+            act(() => (againOf(tree)[0]!.props.onPress as () => void)());
+            expect(composer().props.value).toBe('New words.');
+            expect(cardOf(tree)).toHaveLength(1);
+            await act(async () => {
+                reply.resolve(Response.json({ ok: true, via: 'socket' }));
+                await new Promise((resolve) => setTimeout(resolve, 10));
+            });
+            expect(composer().props.value).toBe('Earlier words.');
+            expect(cardOf(tree)).toEqual([]);
+        });
+
+        it('offers Send again only while the session has a reply box (Sol r1 on #503)', async () => {
+            rememberReply('s-1', 'Earlier words.', 0, Date.now());
+            sessionState.value = listing([{ at: NOW, state: 'expired' }], NOW, false);
+            const tree = await render(screen());
+            expect(texts(cardOf(tree)[0]!)).toContain('Earlier words.');
+            expect(againOf(tree)).toEqual([]);
+            sessionState.value = listing([{ at: NOW, state: 'expired' }], NOW + 1, true);
+            await act(async () => {
+                tree.update(screen());
+                await new Promise((resolve) => setTimeout(resolve, 10));
+            });
+            act(() => (againOf(tree)[0]!.props.onPress as () => void)());
+            const composer = tree.root.find((node) => (node.type as unknown) === 'composer');
+            expect(composer.props.value).toBe('Earlier words.');
         });
 
         it('says when and why with no words or Send again for a reply this phone did not send', async () => {

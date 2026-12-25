@@ -5,6 +5,7 @@ import {
     dismissUndelivered,
     forgetReplies,
     KEEP_MS,
+    keptCounts,
     MATCH_MS,
     rememberReply,
     replyMemory,
@@ -19,8 +20,8 @@ const BROKER = Date.UTC(2026, 11, 25, 9, 0);
 /** This phone's clock runs 30 s ahead of the broker's. */
 const LOCAL = BROKER + 30_000;
 const MIN = 60_000;
-const rows = (entries: readonly { at: number; state: string }[], brokerNow = BROKER, localNow = LOCAL) =>
-    undeliveredRows('s-1', entries, brokerNow, localNow, replyMemory.version());
+const rows = (entries: readonly { at: number; state: string }[], localNow = LOCAL) =>
+    undeliveredRows('s-1', entries, { brokerNow: BROKER, readAt: LOCAL }, localNow, replyMemory.version());
 
 beforeEach(() => forgetReplies());
 
@@ -118,9 +119,39 @@ describe('an undelivered reply, matched to what this phone sent', () => {
     it('drops a reply once Send again put it back in the box', () => {
         rememberReply('s-1', 'Merge it.', 0, LOCAL);
         const before = replyMemory.version();
-        dismissUndelivered(`s-1|${BROKER}`);
+        dismissUndelivered(`s-1|${BROKER}`, LOCAL);
         expect(replyMemory.version()).toBeGreaterThan(before);
         expect(rows([{ at: BROKER, state: 'expired' }])).toEqual([]);
+    });
+
+    it("keeps each card's words when another card is dismissed (Sol r1 on #503)", () => {
+        rememberReply('s-1', 'first', 0, LOCAL - MIN);
+        rememberReply('s-1', 'second', 0, LOCAL);
+        const entries = [
+            { at: BROKER - 15_000, state: 'expired' },
+            { at: BROKER, state: 'expired' },
+        ];
+        expect(rows(entries).map((row) => row.text)).toEqual(['second', 'first']);
+        dismissUndelivered(`s-1|${BROKER}`, LOCAL);
+        expect(rows(entries).map((row) => row.text)).toEqual(['first']);
+    });
+
+    it('lines the clocks up by when the list arrived, not by now', () => {
+        // A list read 5 minutes ago, shown now: the reply still matches, and its age counts from now.
+        rememberReply('s-1', 'Merge it.', 0, LOCAL - MIN);
+        const [row] = rows([{ at: BROKER - MIN, state: 'expired' }], LOCAL + 5 * MIN);
+        expect(row?.text).toBe('Merge it.');
+        expect(row?.title).toBe('Not delivered · 6 min ago');
+    });
+
+    it("forgets every session's old replies and dismissals without another send to it", () => {
+        rememberReply('s-2', 'Abandoned.', 0, LOCAL - KEEP_MS);
+        dismissUndelivered('s-2|1', LOCAL - KEEP_MS);
+        expect(keptCounts()).toEqual({ replies: 1, dismissed: 1 });
+        rememberReply('s-1', 'Later.', 0, LOCAL);
+        expect(keptCounts()).toEqual({ replies: 1, dismissed: 0 });
+        dismissUndelivered('s-1|2', LOCAL + KEEP_MS);
+        expect(keptCounts()).toEqual({ replies: 0, dismissed: 1 });
     });
 });
 
@@ -134,5 +165,14 @@ describe("the fixture broker's lost replies", () => {
             { at: BROKER, state: 'expired' },
         ]);
         expect(list.sessions.find((entry) => entry.id === 's-1')?.undelivered).toEqual([]);
+    });
+
+    it('lists them for an hour, as the broker does', async () => {
+        const clock = { now: BROKER };
+        const broker = createFixtureBroker(() => clock.now);
+        await replyToSession(broker, { id: LOSES_REPLIES }, 'Index it.');
+        clock.now = BROKER + 2 * 3_600_000;
+        const list = readSessions(await (await broker.fetch('https://factory.example/api/sessions', {})).json());
+        expect(list.sessions.find((entry) => entry.id === LOSES_REPLIES)?.undelivered).toEqual([]);
     });
 });

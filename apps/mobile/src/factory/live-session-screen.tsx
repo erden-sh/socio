@@ -21,6 +21,7 @@ import type { FactoryStack } from './chat-screen';
 import { useConnection } from './connection';
 import { FailureBanners } from './failure-banners';
 import { FactoryButton, TapTitle, WorkingLine } from './phone-ui';
+import { dismissUndelivered } from './reply-memory';
 import { asksFor, SessionAskPanel } from './session-ask-panel';
 import { SessionReply } from './session-reply';
 import { sessionRows } from './sessions-view';
@@ -166,14 +167,24 @@ function ConnectedSession({ connection, id }: { readonly connection: BrokerConne
         listRef.current?.scrollToEnd({ animated: true }).catch(() => {});
     };
     const gone = list !== null && session === null;
-    // Send again on an undelivered reply: its words go back in the box, counted so each tap lands once.
-    const [again, setAgain] = useState<{ readonly id: number; readonly text: string } | null>(null);
+    // Send again on an undelivered reply: its words go to the box, counted so each tap lands once, and
+    // its card goes once the box took them (not before: a send still going holds them back).
+    const [again, setAgain] = useState<{ readonly id: number; readonly text: string; readonly key: string } | null>(
+        null,
+    );
+    const restored = (taken: number) => {
+        if (again !== null && again.id === taken) {
+            dismissUndelivered(again.key, Date.now());
+            setAgain(null);
+        }
+    };
     const undelivered =
         session === null || list === null ? null : (
             <UndeliveredReplies
                 session={session}
-                brokerNow={list.now}
-                onSendAgain={(text) => setAgain((last) => ({ id: (last?.id ?? 0) + 1, text }))}
+                list={list}
+                canRestore={session.reply}
+                onSendAgain={(text, key) => setAgain((last) => ({ id: (last?.id ?? 0) + 1, text, key }))}
             />
         );
     const header = (
@@ -274,7 +285,13 @@ function ConnectedSession({ connection, id }: { readonly connection: BrokerConne
                     <View className="gap-3 px-4 pt-2" style={{ paddingBottom: insets.bottom + 8 }}>
                         {working ? <Working since={since} /> : null}
                         {session?.reply === true ? (
-                            <SessionReply connection={connection} session={session} done={replied} again={again} />
+                            <SessionReply
+                                connection={connection}
+                                session={session}
+                                done={replied}
+                                again={again}
+                                restored={restored}
+                            />
                         ) : null}
                     </View>
                 ) : (

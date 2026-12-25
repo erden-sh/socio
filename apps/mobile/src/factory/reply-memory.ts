@@ -48,7 +48,8 @@ export interface UndeliveredRow {
 }
 
 const sent = new Map<string, SentReply[]>();
-const dismissed = new Set<string>();
+/** Dismissed entries, by key, with when this phone dismissed them. */
+const dismissed = new Map<string, number>();
 const listeners = new Set<() => void>();
 let version = 0;
 
@@ -68,17 +69,44 @@ export const replyMemory = {
     version: (): number => version,
 };
 
+/** Forgets every session's replies, and every dismissal, older than an hour. */
+function sweep(now: number): void {
+    for (const [session, replies] of sent) {
+        const kept = replies.filter((reply) => now - reply.at < KEEP_MS);
+        if (kept.length === 0) {
+            sent.delete(session);
+        } else if (kept.length < replies.length) {
+            sent.set(session, kept);
+        }
+    }
+    for (const [key, at] of dismissed) {
+        if (now - at >= KEEP_MS) {
+            dismissed.delete(key);
+        }
+    }
+}
+
 /** Keeps a reply the broker took (any outcome that went through), with its pictures counted. */
 export function rememberReply(session: string, text: string, pictures: number, at: number): void {
-    const kept = (sent.get(session) ?? []).filter((reply) => at - reply.at < KEEP_MS);
-    sent.set(session, [...kept, { at, text, pictures }].slice(-KEEP_PER_SESSION));
+    sweep(at);
+    sent.set(session, [...(sent.get(session) ?? []), { at, text, pictures }].slice(-KEEP_PER_SESSION));
     changed();
 }
 
-/** Hides an undelivered reply once Send again put it back in the box. */
-export function dismissUndelivered(key: string): void {
-    dismissed.add(key);
+/** Hides an undelivered reply once Send again put its words back in the box. */
+export function dismissUndelivered(key: string, at: number): void {
+    sweep(at);
+    dismissed.set(key, at);
     changed();
+}
+
+/** For tests: how many replies and dismissals are kept, across sessions. */
+export function keptCounts(): { readonly replies: number; readonly dismissed: number } {
+    let replies = 0;
+    for (const list of sent.values()) {
+        replies += list.length;
+    }
+    return { replies, dismissed: dismissed.size };
 }
 
 /** For tests: forgets everything. */
@@ -88,27 +116,32 @@ export function forgetReplies(): void {
     changed();
 }
 
+/** The two clocks, read together: the broker's `now` in a list and this phone's when that list arrived. */
+export interface ListClock {
+    readonly brokerNow: number;
+    readonly readAt: number;
+}
+
 /**
  * The session's undelivered replies, newest first, each matched to the reply this phone sent nearest
- * its time (one reply per entry; the clocks lined up by the list's `brokerNow` against `localNow`).
- * `_version` is replyMemory's, so a caller works them out again when the memory changes.
+ * its time (one reply per entry; the clocks lined up by `clock`, read when the list arrived). Every
+ * entry is matched before the dismissed ones are left out, so dismissing one never moves its words to
+ * another. `localNow` is this phone's time now, for "5 min ago". `_version` is replyMemory's, so a
+ * caller works them out again when the memory changes.
  */
 export function undeliveredRows(
     session: string,
     entries: readonly UndeliveredReply[],
-    brokerNow: number,
+    clock: ListClock,
     localNow: number,
     _version: number,
 ): UndeliveredRow[] {
-    const offset = localNow - brokerNow;
+    const offset = clock.readAt - clock.brokerNow;
     const mine = (sent.get(session) ?? []).filter((reply) => localNow - reply.at < KEEP_MS);
     const used = new Set<SentReply>();
     const rows: UndeliveredRow[] = [];
     for (const entry of [...entries].sort((a, b) => b.at - a.at)) {
         const key = `${session}|${entry.at}`;
-        if (dismissed.has(key)) {
-            continue;
-        }
         const at = entry.at + offset;
         let match: SentReply | null = null;
         for (const reply of mine) {
@@ -119,6 +152,9 @@ export function undeliveredRows(
         }
         if (match !== null) {
             used.add(match);
+        }
+        if (dismissed.has(key)) {
+            continue;
         }
         const pictures = match?.pictures ?? 0;
         rows.push({

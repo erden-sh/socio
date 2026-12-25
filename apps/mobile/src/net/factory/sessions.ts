@@ -54,6 +54,11 @@ export interface SessionsList {
     readonly sessions: readonly FactorySession[];
     /** The broker's clock, in milliseconds since the epoch. */
     readonly now: number;
+    /**
+     * This phone's clock when the list arrived (set by loadSessions, kept with the list through caching),
+     * to line the broker's times up with this phone's. Absent for a list read some other way.
+     */
+    readonly readAt?: number;
 }
 
 type Json = Readonly<Record<string, unknown>>;
@@ -100,7 +105,8 @@ export function readSessions(raw: unknown): SessionsList {
 }
 
 export async function loadSessions(connection: BrokerConnection, signal?: AbortSignal): Promise<SessionsList> {
-    return readSessions(await call(connection, 'GET', '/api/sessions', undefined, signal));
+    const list = readSessions(await call(connection, 'GET', '/api/sessions', undefined, signal));
+    return { ...list, readAt: Date.now() };
 }
 
 /** One session's whole last message (the list clips it at 300 characters). */
