@@ -17,10 +17,9 @@
  *   plugin's own. Its tag goes under the plugin's own space
  *   (`plugin:<id>:<tag>`), never another's: it is the push's tag (and Web
  *   Push topic), so a browser shows the newer of one tag in place of the
- *   older, as it does Socio's own; a phone app replaces by tag only where
- *   the app does (the Factory app, for its plugin's). `replaces` sends it
- *   whatever the person is doing, never as a toast (as an approval's
- *   settled push does, #256).
+ *   older, as it does Socio's own (the Socio phone app shows each).
+ *   `replaces` sends it whatever the person is doing, never as a toast (as
+ *   an approval's settled push does, #256).
  * - **How often.** At most `PLUGIN_NOTICES_PER_MINUTE` a minute per plugin
  *   and `PLUGIN_NOTICES_PER_PERSON_PER_MINUTE` per person, on this process.
  */
