@@ -1,4 +1,5 @@
 import type { BrokerConnection } from '../../net/factory/waiting';
+import { carriesMetadata, fromBase64 } from '../jpeg-metadata';
 
 import { FIXTURE_ICON_PNG } from './fixture-images';
 
@@ -904,6 +905,17 @@ export function fixtureWrite(
             }
             if (typeof data !== 'string' || data === '' || data.length % 4 !== 0 || !BASE64.test(data)) {
                 return json({ error: 'data must be the picture as base64' }, 400);
+            }
+            // The app's own rule, held here so the simulator's flow proves it: a picture never leaves the
+            // phone with metadata (EXIF and its GPS, XMP, comments; jpeg-metadata.ts). The broker itself
+            // doesn't check this. Bytes that start as a JPEG must be a whole one with none; others (the
+            // tests' made-up payloads) pass.
+            const picture = type === 'image/jpeg' ? fromBase64(data) : null;
+            if (picture !== null && picture[0] === 0xff && picture[1] === 0xd8 && carriesMetadata(picture)) {
+                return json(
+                    { error: 'fixture: the picture still carries metadata (EXIF, GPS, XMP or a comment)' },
+                    400,
+                );
             }
             const padding = data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0;
             const bytes = (data.length / 4) * 3 - padding;
