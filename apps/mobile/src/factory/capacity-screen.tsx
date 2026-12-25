@@ -5,7 +5,7 @@ import { View } from 'react-native';
 import type { AccountsList, AccountUsage } from '../net/factory/accounts';
 import type { Machine } from '../net/factory/machines';
 import type { BrokerConnection } from '../net/factory/waiting';
-import { Banner, Screen, Text, usePullToRefresh } from '../ui';
+import { Banner, Screen, Text, ToneTile, usePullToRefresh } from '../ui';
 import { cx } from '../ui/cx';
 
 import { percent } from './accounts-view';
@@ -18,6 +18,7 @@ import {
     NO_MACHINES,
     LIMIT_WORDS,
     resetLine,
+    harnessLook,
     roomCount,
     roomLabel,
     workingLabel,
@@ -171,6 +172,7 @@ function AccountRow({
 }) {
     const [five, week] = meters(account, list.thresholds);
     const reset = resetLine(account, list.thresholds, now);
+    const look = harnessLook(account.harness);
     const name =
         reset === null ? `${account.account}, ${account.harness}` : `${account.account}, ${account.harness}. ${reset}`;
     // Not one element for screen readers: its name opens the account, and each meter is a progress
@@ -182,40 +184,48 @@ function AccountRow({
             separated={separated}
             testID={`capacity-account-${account.harness}-${account.account}`}
         >
-            <View
-                accessible
-                accessibilityRole="button"
-                accessibilityLabel={name}
-                accessibilityHint="Opens its usage and what runs on it."
-                onAccessibilityTap={onPress}
-                className="flex-row items-baseline gap-2"
-            >
-                <Text variant="row-title" numberOfLines={1} className="min-w-0 flex-1">
-                    {account.account}
-                </Text>
-                {reset === null ? null : <Text variant="meta">{reset}</Text>}
-            </View>
-            <View className="flex-row gap-4">
-                <Meter
-                    label="5-hour"
-                    right={percent(five.pct)}
-                    note={toneWord(five.tone, LIMIT_WORDS)}
-                    pct={five.pct}
-                    tone={five.tone}
-                    words={meterWords(five)}
-                />
-                <Meter
-                    label="Weekly"
-                    right={percent(week.pct)}
-                    note={toneWord(week.tone, LIMIT_WORDS)}
-                    pct={week.pct}
-                    tone={week.tone}
-                    words={meterWords(week)}
-                />
+            <View className="flex-row items-start gap-3">
+                <ToneTile tone={look.tone} icon={look.icon} surface="card" size={ROW_TILE_PT} />
+                <View className="min-w-0 flex-1 gap-1">
+                    <View
+                        accessible
+                        accessibilityRole="button"
+                        accessibilityLabel={name}
+                        accessibilityHint="Opens its usage and what runs on it."
+                        onAccessibilityTap={onPress}
+                        className="flex-row items-baseline gap-2"
+                    >
+                        <Text variant="row-title" numberOfLines={1} className="min-w-0 flex-1">
+                            {account.account}
+                        </Text>
+                        {reset === null ? null : <Text variant="meta">{reset}</Text>}
+                    </View>
+                    <View className="flex-row gap-4">
+                        <Meter
+                            label="5-hour"
+                            right={percent(five.pct)}
+                            note={toneWord(five.tone, LIMIT_WORDS)}
+                            pct={five.pct}
+                            tone={five.tone}
+                            words={meterWords(five)}
+                        />
+                        <Meter
+                            label="Weekly"
+                            right={percent(week.pct)}
+                            note={toneWord(week.tone, LIMIT_WORDS)}
+                            pct={week.pct}
+                            tone={week.tone}
+                            words={meterWords(week)}
+                        />
+                    </View>
+                </View>
             </View>
         </TapCard>
     );
 }
+
+/** C1's account tile, 36 pt (an 18 pt glyph). */
+const ROW_TILE_PT = 36;
 
 const DOT: Readonly<Record<ReturnType<typeof machineTone>, string>> = {
     ok: 'bg-tone-emerald',

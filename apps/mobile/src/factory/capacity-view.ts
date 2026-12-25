@@ -5,6 +5,8 @@ import type { FactorySession } from '../net/factory/sessions';
 import type { SessionsList } from '../net/factory/sessions';
 import type { WaitingList } from '../net/factory/waiting';
 import type { WorkList, WorkTask } from '../net/factory/work';
+import type { ToneName } from '../theme/theme';
+import type { SymbolName } from '../ui/symbols';
 
 import { inWords, percent } from './accounts-view';
 import { type SessionRow, sessionRows } from './sessions-view';
@@ -111,6 +113,23 @@ export function hasRoom(account: AccountUsage, thresholds: ParkThresholds): bool
 export function roomCount(list: AccountsList): string {
     const room = list.accounts.filter((account) => hasRoom(account, list.thresholds)).length;
     return `${room} of ${list.accounts.length}`;
+}
+
+/**
+ * An account row's tile (board C1): the harness it is for, as a generic glyph in a tone, never a
+ * provider's logo (no trademark assets in the app): Claude a sparkle in orange, Codex a terminal in
+ * indigo, any other harness a neutral bot in slate. The row's name and its screen-reader label carry the
+ * harness's name.
+ */
+export function harnessLook(harness: string): { readonly tone: ToneName; readonly icon: SymbolName } {
+    switch (harness) {
+        case 'claude':
+            return { tone: 'orange', icon: 'sparkles' };
+        case 'codex':
+            return { tone: 'indigo', icon: 'terminal' };
+        default:
+            return { tone: 'slate', icon: 'bot' };
+    }
 }
 
 /** The working tile's words (board C1): "session working" for one, else "sessions working" (0, 2, or none read). */
