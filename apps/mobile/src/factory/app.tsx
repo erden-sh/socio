@@ -49,6 +49,7 @@ import '../../global.css';
 
 import { FactoryTabs } from './tabs-navigator';
 import { ToolDetailsSheet } from './tool-details-sheet';
+import { TranscriptImageViewer } from './transcript-image-viewer';
 
 // The Factory app's root (variant.ts `factory`; a Socio-family app for agent sessions,
 // memos/FACTORY-MOBILE-APP.md). It is compiled into the factory build alone: src/entry.ts
@@ -111,6 +112,11 @@ const Stack = createNativeStackNavigator({
         NotificationAsk: {
             screen: FactoryNotificationAskSheet,
             options: onPlatform(sheet({ detent: 'fit' }), Platform.OS, hasLiquidGlass()),
+        },
+        // A transcript picture whole, over the session (its own black page; a tap closes it).
+        TranscriptImage: {
+            screen: TranscriptImageViewer,
+            options: { presentation: 'fullScreenModal', headerShown: false, animation: 'fade' },
         },
     },
 });

@@ -388,6 +388,19 @@ export function mountPluginJobReports(app: Hono<AppEnv>, edge: AppEdge | undefin
     });
 }
 
+/**
+ * A service plugin's notice to one person (`POST …/notify`, plugins/notices.ts),
+ * with its own identity (`pluginOwnIdentity`). The route checks the body,
+ * the person and the manifest's `notify` permission, and rate-limits it.
+ */
+export function mountPluginNotices(app: Hono<AppEnv>, edge: AppEdge | undefined) {
+    const plugins = edge && Context.get(edge.services, LegacyPlugins);
+    const guard = pluginOwnIdentity(plugins, { json: true });
+    app.use('/api/plugins/:id/notify', async function pluginNotice(c, next) {
+        return guard(c, next);
+    });
+}
+
 /** Token exchanges a plugin may make in a minute. */
 const DATA_TOKEN_EXCHANGES_PER_MINUTE = 30;
 
@@ -524,5 +537,6 @@ export const pluginsRoutes = {
         mountPluginBackupRequests(app, edge);
         // socio-157: its reports on its own jobs, the same way.
         mountPluginJobReports(app, edge);
+        mountPluginNotices(app, edge);
     },
 };

@@ -11,6 +11,7 @@
     "permissions.social-read": "What the extension permission social:read lets it do.",
     "permissions.social-write": "What the extension permission social:write lets it do.",
     "permissions.person-read": "What the extension permission person:read lets it do. Socio is the product's name.",
+    "permissions.notify": "What the extension permission notify lets it do: send the person notifications (push, the app's toast) about its own work.",
     "audience.admins": "Choice of who can use an installed extension: the workspace's admins only.",
     "audience.members": "Choice of who can use an installed extension: every member of the workspace, admins included.",
     "display.inside": "Badge: the extension's page shows inside Socio (the product), in a frame.",

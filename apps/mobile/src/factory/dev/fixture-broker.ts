@@ -1,5 +1,7 @@
 import type { BrokerConnection } from '../../net/factory/waiting';
 
+import { FIXTURE_ICON_PNG } from './fixture-images';
+
 // A broker made of fixtures, for seeing the factory screens without one (a simulator, a screenshot for a
 // pull request): every read the app makes answers from the data below, every write succeeds and changes
 // nothing. Development builds only: app.tsx loads it behind __DEV__ and EXPO_PUBLIC_FACTORY_FIXTURE=1,
@@ -522,6 +524,8 @@ export function fixtureAnswers(now: number) {
                 35,
                 0,
             ],
+            ['tool', 'Read', { file_path: '/home/ada/code/web/assets/icon.png' }, '[image]', 34, 0],
+            ['image', 'tool', 'icon', 34],
             ['assistant', 'The icon is in, and it reads well at 60 px. Running the gate once more.', 34],
             [
                 'tool',
@@ -552,6 +556,8 @@ export function fixtureAnswers(now: number) {
         ]),
         's-4': transcriptOf(sessions.sessions[3]!, now, [
             ['user', 'Why does the docs index take so long to rebuild?', 140],
+            ['image', 'user', 'huge', 140],
+            ['image', 'user', 'unread', 140],
             bash('Time the rebuild', 'time pnpm docs:index', 'indexed 1,204 pages\nreal 3m12s', 135, 192),
             ['assistant', sessionTexts['s-4']!, 120],
         ]),
@@ -572,7 +578,33 @@ type TranscriptLine =
           error?: boolean,
           running?: boolean,
       ]
-    | readonly [kind: 'turn-end', minutesAgo: number];
+    | readonly [kind: 'turn-end', minutesAgo: number]
+    // A picture (socio-plugins#284): the person's, or in the result of the tool call on the line before it.
+    | readonly [kind: 'image', from: 'user' | 'tool', picture: keyof typeof FIXTURE_PICTURES, minutesAgo: number];
+
+/**
+ * The fixtures' pictures by their ids: one the broker gives, one over its cap (too_large, never given)
+ * and one it can't read (another source: `image` null).
+ */
+const FIXTURE_PICTURES = {
+    icon: {
+        image: '120.900.0123456789abcdef.0',
+        media_type: 'image/png',
+        width: 240,
+        height: 160,
+        bytes: 1625,
+        too_large: false,
+    },
+    huge: {
+        image: '480.2000000.0123456789abcdef.0',
+        media_type: 'image/png',
+        width: 3024,
+        height: 4032,
+        bytes: 2_400_000,
+        too_large: true,
+    },
+    unread: { image: null, media_type: null, width: null, height: null, bytes: null, too_large: false },
+} as const;
 
 function bash(
     description: string,
@@ -602,6 +634,20 @@ function transcriptOf(
                 return [{ id: `${id}:0`, ts: at(line[2]), kind: line[0], text: line[1], more: false }];
             case 'turn-end':
                 return [{ id: `${id}:0`, ts: at(line[1]), kind: 'turn-end', ok: true }];
+            case 'image': {
+                const [, from, picture, minutesAgo] = line;
+                // A tool's picture pairs with the call on the line before (its toolu_ id, as the tool line gives it).
+                return [
+                    {
+                        id: `${id}:0`,
+                        ts: at(minutesAgo),
+                        kind: 'image',
+                        from,
+                        tool_use_id: from === 'tool' ? `toolu_${index}` : null,
+                        ...FIXTURE_PICTURES[picture],
+                    },
+                ];
+            }
             case 'tool': {
                 const [, name, input, output, minutesAgo, tookSeconds, error = false, running = false] = line;
                 const call = { id: `${id}:0`, ts: at(minutesAgo), kind: 'tool', name, input: JSON.stringify(input) };
@@ -771,6 +817,28 @@ export function fixtureRead(answers: ReturnType<typeof fixtureAnswers>, url: URL
         case '/api/session': {
             const found = answers.sessionTexts[query.get('id') ?? ''];
             return found === undefined ? json(NOT_FOUND, 404) : json({ text: found });
+        }
+        case '/api/session/image': {
+            const id = query.get('id') ?? '';
+            const found = answers.transcripts[id] as { items: readonly Record<string, unknown>[] } | undefined;
+            if (found === undefined) {
+                return json({ error: `no session ${id}` }, 400);
+            }
+            // Only a picture this session's own transcript holds, as the broker's id names its line there.
+            const held = found.items.some(
+                (item) => item.kind === 'image' && item.image !== null && item.image === query.get('image'),
+            );
+            const picture = Object.values(FIXTURE_PICTURES).find(
+                (each) => each.image !== null && each.image === query.get('image'),
+            );
+            if (!held || picture === undefined) {
+                return json({ error: 'no such image in this session' }, 404);
+            }
+            if (picture.too_large) {
+                return json({ error: 'image too large to show' }, 413);
+            }
+            const { too_large: _tooLarge, ...shown } = picture;
+            return json({ session: id, ...shown, data: FIXTURE_ICON_PNG });
         }
         case '/api/session/transcript': {
             const id = query.get('id') ?? '';

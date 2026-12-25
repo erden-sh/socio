@@ -12,7 +12,7 @@ import {
     useCardSurface,
 } from '../ui';
 
-import { BUTTON_SLOP, shownText, TOUCH_TARGET_PT } from './phone-rules';
+import { BUTTON_SLOP, shownText, slopTo, TOUCH_TARGET_PT } from './phone-rules';
 
 // The Factory app's phone rules as components (the rules themselves: phone-rules.ts). Factory screens
 // use these, never the primitives they wrap: tests/factory/phone-rules.test.ts holds that.
@@ -129,6 +129,50 @@ export function TapRow({
         >
             {separated ? <RowSeparator inset={inset} /> : null}
             <View className={bare && inset === 0 ? 'gap-1 py-3' : 'gap-1 p-4'}>{children}</View>
+        </Pressable>
+    );
+}
+
+/**
+ * A picture a person taps to see whole (a transcript's image): the picture is the target, its touch
+ * area grown to 48 pt when it is smaller, one element for screen readers with its label.
+ */
+export function TapImage({
+    onPress,
+    label,
+    hint,
+    size,
+    end = false,
+    children,
+    testID,
+}: {
+    readonly onPress: (() => void) | null;
+    readonly label: string;
+    readonly hint: string;
+    readonly size: { readonly width: number; readonly height: number };
+    /** On the person's side (the end), else the start. */
+    readonly end?: boolean;
+    readonly children: ReactNode;
+    readonly testID?: string;
+}) {
+    return (
+        <Pressable
+            accessible
+            accessibilityRole={onPress === null ? 'image' : 'imagebutton'}
+            accessibilityLabel={label}
+            {...(onPress === null ? {} : { accessibilityHint: hint })}
+            disabled={onPress === null}
+            onPress={onPress ?? undefined}
+            hitSlop={slopTo(Math.min(size.width, size.height))}
+            testID={testID}
+            style={size}
+            className={
+                end
+                    ? 'self-end overflow-hidden rounded-2xl bg-muted active:opacity-80'
+                    : 'self-start overflow-hidden rounded-2xl bg-muted active:opacity-80'
+            }
+        >
+            {children}
         </Pressable>
     );
 }

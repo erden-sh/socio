@@ -281,6 +281,7 @@ const PERMISSIONS = {
     'social:read': 'social-read',
     'social:write': 'social-write',
     'person:read': 'person-read',
+    notify: 'notify',
 } as const;
 
 /**

@@ -14,6 +14,7 @@ import {
     PLUGIN_JOB_EVERY_MIN_SECONDS,
     PLUGIN_JOB_ID,
 } from '@socio/shared/plugins/plugin-jobs';
+import { PLUGIN_NOTICE_BODY_MAX_BYTES } from '@socio/shared/plugins/plugin-notices';
 import { PLUGIN_PAGE_VIEW_CODES } from '@socio/shared/plugins/plugin-pages';
 import { PluginSpecError } from '@socio/shared/plugins/plugin-service';
 import {
@@ -231,6 +232,10 @@ export function pluginRoutes(
         }
         // A plugin's own backup request (CB-458): its identity and proof, checked at the edge and below.
         if (rest[0] === 'backup' && rest[1] === 'request' && rest.length === 2) {
+            return next();
+        }
+        // Its own notices to one person, the same way.
+        if (rest[0] === 'notify' && rest.length === 1 && c.req.method === 'POST') {
             return next();
         }
         // Its own job reports and retirements (socio-157), the same way.
@@ -864,6 +869,43 @@ export function pluginRoutes(
         },
     );
     // The plugin no longer runs this job: it is forgotten (and leaves /metrics).
+    // A plugin's notice to one person (notices.ts): its own identity and proof, for its own id.
+    app.post(
+        '/plugins/:id/notify',
+        bodyLimit({
+            maxSize: PLUGIN_NOTICE_BODY_MAX_BYTES,
+            onError: (c) =>
+                c.json({ error: 'A notice is a JSON object of at most 4 KB.', code: 'plugins.notice_invalid' }, 400),
+        }),
+        async (c) => {
+            const id = c.req.param('id');
+            const caller = c.get('pluginService');
+            if (caller?.pluginId !== id || !caller.identity) {
+                return c.json(
+                    { error: 'Send the plugin’s own identity token and its proof.', code: 'plugins.identity_required' },
+                    401,
+                );
+            }
+            const body = (await c.req.json().catch(() => undefined)) as unknown;
+            if (!body || typeof body !== 'object' || Array.isArray(body)) {
+                return c.json(
+                    { error: 'A notice is a JSON object of at most 4 KB.', code: 'plugins.notice_invalid' },
+                    400,
+                );
+            }
+            const result = await plugins.notices.notify(id, body);
+            if (!result.ok) {
+                if (result.retryAfterSeconds) {
+                    c.header('Retry-After', String(result.retryAfterSeconds));
+                }
+                return c.json(
+                    { error: result.error, code: result.code, ...(result.params ? { params: result.params } : {}) },
+                    result.status,
+                );
+            }
+            return c.json({ sent: result.sent });
+        },
+    );
     app.delete('/plugins/:id/jobs/:job', async (c) => {
         const own = ownJob(c);
         if ('refusal' in own) {
