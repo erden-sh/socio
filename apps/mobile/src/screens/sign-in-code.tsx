@@ -96,6 +96,8 @@ export function SignInCodeScreen({ route }: StaticScreenProps<SignInCodeParams>)
     const [shown, setShown] = useState<Shown | null>(null);
     const [now, setNow] = useState(() => Date.now());
     const mounted = useRef(true);
+    // Going back ends a redeem in flight (and the build's check of the workspace after it): nothing commits.
+    const redeeming = useRef<AbortController | null>(null);
 
     const origin = params?.origin ?? held?.origin ?? null;
     const name = params?.name ?? held?.name ?? '';
@@ -106,6 +108,7 @@ export function SignInCodeScreen({ route }: StaticScreenProps<SignInCodeParams>)
         mounted.current = true;
         return () => {
             mounted.current = false;
+            redeeming.current?.abort();
         };
     }, []);
 
@@ -214,7 +217,9 @@ export function SignInCodeScreen({ route }: StaticScreenProps<SignInCodeParams>)
         let startOver = false;
         let wrongCode = false;
         try {
-            const redeemed = await codeFlow().redeem({ origin, typed, logo });
+            const own = new AbortController();
+            redeeming.current = own;
+            const redeemed = await codeFlow().redeem({ origin, typed, logo, signal: own.signal });
             if (redeemed.kind === 'no-request') {
                 startOver = true;
                 next = { line: CODE_REQUEST_GONE, detail: null, openWeb: false };

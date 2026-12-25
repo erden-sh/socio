@@ -14,10 +14,11 @@ import {
     type WorkspaceManifest,
 } from '@socio/shared/device-sign-in';
 
-import { signInAndCommit, type SignInOutcome, type Store } from '../src/data';
+import { setCommitGuard, signInAndCommit, type SignInOutcome, type Store } from '../src/data';
 import { CODE_PENDING_KEY, type CodeFlow, createCodeFlow } from '../src/data/code-flow';
 import type { StagedLogo } from '../src/data/logo';
 import {
+    AbortedError,
     AUTH_SESSION_PATH,
     CODE_REDEEM_PATH,
     CODE_TRIES_USED,
@@ -242,18 +243,19 @@ function flowOn(store: Store, server: ReturnType<typeof workspace>, clock: { now
         links: LINKS,
         now: () => clock.now,
         request: (input) => requestSignInCode({ ...input, fetch: server.fetch, userAgent: USER_AGENT }),
-        redeem: (job, installId) =>
+        redeem: (job, installId, signal) =>
             redeemSignInCode({
                 ...job,
                 installId,
+                signal,
                 label: deviceLabel('android'),
                 fetch: server.fetch,
                 userAgent: USER_AGENT,
                 now: () => clock.now,
             }),
-        signIn: ({ origin, email, stage }) =>
+        signIn: ({ origin, email, stage, signal }) =>
             signInAndCommit(
-                { origin, email, logo: null, stage },
+                { origin, email, logo: null, stage, signal },
                 {
                     store,
                     hash: sha256,
@@ -522,6 +524,69 @@ describe('redeeming', () => {
         for (const secret of [code, body.verifier, body.requestId]) {
             expect(all).not.toContain(secret);
         }
+    });
+
+    it('a code used up and then refused by the build’s commit guard: the request is dead and starts over', async () => {
+        const { flow, server } = await setUp();
+        await send(flow);
+        const code = server.sent.get('ada@example.test')!;
+        setCommitGuard(async () => ({ kind: 'unreachable', status: null, code: null }));
+        const result = await redeem(flow, code);
+        setCommitGuard(null);
+        expect(result.kind === 'outcome' && result.startOver).toBe(true);
+        expect(result.kind === 'outcome' && kindOf(result.outcome)).toBe('problem');
+        expect(device.keychain.has(CODE_PENDING_KEY)).toBe(false);
+    });
+
+    it('going back while the build’s commit guard checks the workspace: nothing commits, the session is signed out, the code is gone', async () => {
+        const { flow, server, store } = await setUp();
+        await send(flow);
+        const code = server.sent.get('ada@example.test')!;
+        const back = new AbortController();
+        setCommitGuard(
+            (_staged, signal) =>
+                new Promise((_resolve, reject) => {
+                    signal?.addEventListener('abort', () => reject(new AbortedError(ORIGIN, signal.reason)));
+                    back.abort();
+                }),
+        );
+        await expect(
+            flow.redeem({ origin: ORIGIN, typed: code, logo: MASCOT, signal: back.signal }),
+        ).rejects.toBeInstanceOf(AbortedError);
+        setCommitGuard(null);
+        expect(await store.registry.list()).toEqual([]);
+        expect(server.fetch.calls.filter((call) => new URL(call.url).pathname === LOGOUT_PATH)).toHaveLength(1);
+        // The server used the code up, so the request is dead too.
+        expect(device.keychain.has(CODE_PENDING_KEY)).toBe(false);
+    });
+
+    it('going back while the redeem request itself is stalled: it is cancelled, and the flow’s queue is not held', async () => {
+        const { flow, server, clock, store } = await setUp();
+        await send(flow);
+        const code = server.sent.get('ada@example.test')!;
+        const real = server.fetch;
+        let stalledRedeem = false;
+        const stalling = Object.assign(
+            (url: string, init: Parameters<typeof real>[1]) => {
+                if (url.endsWith(CODE_REDEEM_PATH)) {
+                    stalledRedeem = true;
+                    return new Promise<Response>((_resolve, reject) => {
+                        init.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+                    });
+                }
+                return real(url, init);
+            },
+            { calls: real.calls },
+        );
+        const stalledFlow = flowOn(store, { ...server, fetch: stalling as typeof real }, clock);
+        const back = new AbortController();
+        const pending = stalledFlow.redeem({ origin: ORIGIN, typed: code, logo: MASCOT, signal: back.signal });
+        await vi.waitFor(() => expect(stalledRedeem).toBe(true));
+        back.abort();
+        await expect(pending).rejects.toBeDefined();
+        // The queue is free: the next call on the same flow answers at once.
+        expect((await stalledFlow.pending())?.email).toBe('ada@example.test');
+        expect(await store.registry.list()).toEqual([]);
     });
 
     it('5 wrong tries, then `too_many`: the request is dead and starts over', async () => {
