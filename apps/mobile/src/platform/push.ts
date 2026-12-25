@@ -47,7 +47,7 @@ import { appState } from './app-state';
 import { randomBytes } from './crypto';
 import { appFetch } from './fetch';
 import { APP_USER_AGENT } from './user-agent';
-import { BUILD_VARIANT } from './variant';
+import { BUILD_VARIANT, IS_FACTORY_BUILD } from './variant';
 
 // Push on the phone (src/push/subscription.ts): expo-notifications,
 // socio-push and the relay client bound for the push manager, which follows
@@ -75,12 +75,16 @@ const RELAY_ORIGIN = embeddedRelayOrigin(Constants.expoConfig?.extra?.relayOrigi
 
 const APP: PushApp = {
     platform: Platform.OS === 'ios' ? 'ios' : 'android',
-    // The variant's own id: a Personal Team build's isn't one, and it never registers.
-    bundleId: VARIANTS[BUILD_VARIANT].id,
+    // The variant's own id (the Factory app's its own, not the Socio production rules it follows
+    // elsewhere): a Personal Team build's isn't one, and it never registers.
+    bundleId: IS_FACTORY_BUILD ? VARIANTS.factory.id : VARIANTS[BUILD_VARIANT].id,
     // The build's aps-environment (`extra.apsEnvironment`, aps-environment.ts): a development-signed
     // build's tokens are APNs sandbox tokens, whatever its variant.
     apnsEnv: Platform.OS !== 'ios' ? null : apnsEnvironment(Constants.expoConfig?.extra?.apsEnvironment, BUILD_VARIANT),
 };
+
+// The Factory app's subscriptions are the Factory plugin's (its id, `factory`; socio-78): only its notices.
+const SERVER_APP = IS_FACTORY_BUILD ? { serverApp: 'factory' } : {};
 
 /** A relay client for `origin`, which must be one this variant takes as SOCIO_RELAY_ORIGIN. */
 function relayClient(origin: string): RelayClient | null {
@@ -228,6 +232,7 @@ export function startPush(launched: Store): void {
         relayOrigin: RELAY_ORIGIN,
         relayAt,
         app: APP,
+        ...SERVER_APP,
         randomBytes,
         now: Date.now,
         onError: warn,

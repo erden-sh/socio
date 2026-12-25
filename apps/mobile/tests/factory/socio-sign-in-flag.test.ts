@@ -86,6 +86,10 @@ function mockNeighbors(socioSignIn: boolean) {
     vi.doMock('../../src/factory/factory-home', () => ({ FactoryHome: stub('home') }));
     vi.doMock('../../src/factory/live-session-screen', () => ({ LiveSessionScreen: stub('live') }));
     vi.doMock('../../src/factory/new-session-sheet', () => ({ NewSessionSheet: stub('new-session') }));
+    vi.doMock('../../src/factory/notification-ask', () => ({
+        FactoryNotificationAskSheet: stub('notification-ask'),
+        NotificationAskLayout: stub('notification-ask-layout'),
+    }));
     vi.doMock('../../src/factory/onboarding', () => ({
         FactoryOnboarding: { name: 'socio-onboarding' },
         FactoryLocked: { name: 'socio-locked' },

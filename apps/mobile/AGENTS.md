@@ -1244,7 +1244,7 @@ starts after the first scope opens (`device-store.ts`):
 - **Registering** (`ensure`, as each workspace's scope opens, then daily while open): the native token
   (`getDevicePushTokenAsync` only), `GET /api/notifications/channels` (`pushKey`, the push channel's
   targets), the relay's `POST /v1/registrations` with an id and secret chosen and kept first
-  (`socio.<id>.relay`), then `POST /api/notifications/push/subscriptions` with `installed: true`. Each
+  (`socio.<id>.relay`), then `POST /api/notifications/push/subscriptions` with `installed: true` (the Factory app adds `app: "factory"` to every one, never sent to the relay, and registers with its own bundle id). Each
   answer is kept as it comes (the registration, then the subscription id: migration 7), so a kill
   after any step ends with one of each. A 403 or 409 from the relay takes a new id once. A changed
   `pushKey`, or our subscription missing from the targets, makes a fresh registration and keys. A 400

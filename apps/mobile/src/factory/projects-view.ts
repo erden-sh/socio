@@ -167,6 +167,23 @@ export function findGoal(project: Project | null, id: string): Goal | null {
     return project?.goals.find((goal) => goal.id === id) ?? null;
 }
 
+/**
+ * The goal a task works toward and its project (the chat's goal chip, board S2), or null when no goal the
+ * phone sees holds it, or projects can't be shown. A task linked to several goals takes the first.
+ */
+export function goalOfTask(
+    answer: ProjectsAnswer | null,
+    task: string,
+): { readonly project: Project; readonly goal: Goal } | null {
+    for (const project of shownProjects(answer) ?? []) {
+        const goal = project.goals.find((candidate) => candidate.taskIds.includes(task));
+        if (goal !== undefined) {
+            return { project, goal };
+        }
+    }
+    return null;
+}
+
 /** The goal's tasks split for its page: open first, then finished, each in the goal's order. */
 export function goalSections(
     goal: Goal,
