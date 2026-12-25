@@ -494,14 +494,37 @@ describe('what the screen does when the person acts, or the broker signals', () 
         expect(transcriptReads().length).toBe(reads);
     });
 
-    it("reads again shortly after a sessions' signal, once for a burst", async () => {
+    it("reads again shortly after a sessions' signal, once for a burst spread over time (Sol r1 on #473)", async () => {
         await render(h(LiveSessionScreen, { route: { params: { id: 's-1' } } } as never));
         const reads = transcriptReads().length;
-        await signal(
+        const burst = [
             { type: 'sessions-changed', task: null },
             { type: 'session-reply', task: null },
             { type: 'sessions-changed', task: null },
-        );
+        ];
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        try {
+            // Each signal in its own turn, well inside the delay of the one before, with any read let settle.
+            for (const change of burst) {
+                act(() => {
+                    for (const listener of signals) {
+                        listener(change);
+                    }
+                });
+                await act(async () => {
+                    await vi.advanceTimersByTimeAsync(CHANGE_DELAY_MS / 2);
+                });
+                expect(transcriptReads().length).toBe(reads);
+            }
+            await act(async () => {
+                await vi.advanceTimersByTimeAsync(CHANGE_DELAY_MS / 2);
+            });
+        } finally {
+            vi.useRealTimers();
+        }
+        await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 10));
+        });
         expect(transcriptReads().length).toBe(reads + 1);
     });
 
