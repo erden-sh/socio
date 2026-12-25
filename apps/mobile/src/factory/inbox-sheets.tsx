@@ -18,6 +18,7 @@ import { DecideButtons } from './decide-buttons';
 import type { InboxStack } from './inbox-screen';
 import { ANSWERED, type Closable, findApproval, findQuestion, sheetSubtitle, submitThenClose } from './inbox-view';
 import { FactoryButton, FactoryCard, FactoryField, WideBox } from './phone-ui';
+import { CHOICE_PLACEHOLDER } from './question-panel';
 import { SheetBody, SheetHead } from './sheet-parts';
 import { useWaiting } from './use-waiting';
 import { SIGN_IN_NEEDED } from './waiting-view';
@@ -93,9 +94,20 @@ function ConnectedAnswer({
                 {item.text}
             </Text>
             {item.more ? <Text variant="meta">The question is longer; open the session to read it all.</Text> : null}
+            {item.choices.map((choice, index) => (
+                <FactoryButton
+                    key={choice.label}
+                    label={choice.label}
+                    variant={index === 0 ? 'primary' : 'secondary'}
+                    disabled={busy}
+                    accessibilityHint={`Answers: ${choice.text}`}
+                    onPress={() => send(choice.text)}
+                    testID={`inbox-answer-choice-${index}`}
+                />
+            ))}
             <FactoryField
                 label="Your answer"
-                placeholder="Write an answer…"
+                placeholder={item.choices.length === 0 ? 'Write an answer…' : CHOICE_PLACEHOLDER}
                 value={reply}
                 onChangeText={setReply}
                 multiline

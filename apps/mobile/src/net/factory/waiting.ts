@@ -57,9 +57,17 @@ export interface WaitingApproval extends WaitingBase {
     readonly escalated: boolean;
 }
 
+/** An answer a task's question offers as a button: its short label, and the text a tap answers with. */
+export interface QuestionChoice {
+    readonly label: string;
+    readonly text: string;
+}
+
 export interface WaitingQuestion extends WaitingBase {
     readonly type: 'question';
     readonly question: string;
+    /** The answers the task offers (at most 6); none from a broker before factory-136. */
+    readonly choices: readonly QuestionChoice[];
 }
 
 export interface WaitingResult extends WaitingBase {
@@ -219,7 +227,12 @@ function readItem(raw: unknown): WaitingItem {
                 escalated: raw.escalated === true,
             };
         case 'question':
-            return { ...base, type: 'question', question: str(raw.question, 'question id') };
+            return {
+                ...base,
+                type: 'question',
+                question: str(raw.question, 'question id'),
+                choices: readChoices(raw.choices),
+            };
         case 'result': {
             const state = raw.state;
             if (state !== 'done' && state !== 'failed') {
@@ -230,6 +243,25 @@ function readItem(raw: unknown): WaitingItem {
         default:
             throw new TypeError('A waiting item has a kind this app does not know.');
     }
+}
+
+/**
+ * A question's choices: none when the broker sends none (one before factory-136), and only those with
+ * a label and a text (the broker refuses a list that breaks its rules, so none should be left out).
+ */
+export function readChoices(raw: unknown): readonly QuestionChoice[] {
+    if (!Array.isArray(raw)) {
+        return [];
+    }
+    return raw.flatMap((entry: unknown) =>
+        isRecord(entry) &&
+        typeof entry.label === 'string' &&
+        entry.label !== '' &&
+        typeof entry.text === 'string' &&
+        entry.text !== ''
+            ? [{ label: entry.label, text: entry.text }]
+            : [],
+    );
 }
 
 function readSessionItem(raw: Json): WaitingSession {

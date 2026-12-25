@@ -15,17 +15,24 @@ vi.mock('../../src/ui', () => ({
 }));
 vi.mock('../../src/factory/phone-ui', () => ({
     FactoryCard: (props: Record<string, unknown>) => h('factory-card', props),
-    FactoryButton: ({ label }: { label: string }) => h('button', { label }),
-    FactoryField: ({ label }: { label: string }) => h('field', { label }),
+    FactoryButton: ({ label, onPress, testID }: { label: string; onPress?: () => void; testID?: string }) =>
+        h('button', { label, onPress, testID }),
+    FactoryField: ({ label, placeholder }: { label: string; placeholder?: string }) =>
+        h('field', { label, placeholder }),
 }));
 
 const { askedLine, QuestionPanel } = await import('../../src/factory/question-panel');
 
 const NOW = Date.UTC(2026, 11, 11, 9, 41);
 const waiting = readWaiting(fixtureAnswers(NOW).waiting);
-const connection = { fetch: vi.fn() } as never;
+const fetch = vi.fn((_url: string, _init?: { body?: string }) => Promise.resolve(Response.json({ ok: true })));
+const connection = { origin: 'https://factory.example.test', headers: () => ({}), fetch } as never;
 
-const render = (ended: boolean) => {
+const render = (
+    ended: boolean,
+    choices: readonly { label: string; text: string }[] = [],
+    done: () => Promise<void> = async () => {},
+) => {
     let tree!: ReactTestRenderer;
     act(() => {
         tree = create(
@@ -36,7 +43,8 @@ const render = (ended: boolean) => {
                 text: 'I cannot read the brief. Where is it?',
                 asked: askedLine(waiting, 't-ada-4', 'q-3'),
                 ended,
-                done: async () => {},
+                choices,
+                done,
             }),
         );
     });
@@ -64,5 +72,35 @@ describe("a chat's question", () => {
         expect(open.findAllByType('field' as never)).toHaveLength(1);
         expect(open.findAllByType('button' as never)).toHaveLength(1);
         expect(open.findAllByProps({ testID: 'question-q-3-ended' })).toHaveLength(0);
+    });
+
+    it("offers the task's choices as buttons; a tap answers with the choice's text (factory-136)", async () => {
+        const done = vi.fn(() => Promise.resolve());
+        const open = render(
+            false,
+            [
+                { label: 'In the repo', text: 'The brief is docs/brief.md in the repo.' },
+                { label: 'Ask Ada', text: 'Ask Ada for it.' },
+            ],
+            done,
+        );
+        expect(open.findAllByType('button' as never).map((node) => node.props.label)).toEqual([
+            'In the repo',
+            'Ask Ada',
+            'Send reply',
+        ]);
+        expect(open.findByType('field' as never).props.placeholder).toBe('Or write an answer…');
+        await act(async () => {
+            (open.findByProps({ testID: 'question-q-3-choice-0' }).props.onPress as () => void)();
+            await new Promise((resolve) => setTimeout(resolve, 0));
+        });
+        const [url, init] = fetch.mock.calls.at(-1)!;
+        expect(new URL(url).pathname).toBe('/api/answer');
+        expect(JSON.parse(init!.body!)).toEqual({
+            task: 't-ada-4',
+            question: 'q-3',
+            text: 'The brief is docs/brief.md in the repo.',
+        });
+        expect(done).toHaveBeenCalled();
     });
 });

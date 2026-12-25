@@ -83,7 +83,7 @@ export const BROKER_WAITING_ITEMS = {
         notices: 1,
         escalated: false,
     },
-    // broker.ts:3446
+    // broker.ts:3466 (3446 before factory-136 added `choices`, an empty list when the task gave none)
     question: {
         type: 'question',
         task: 't-1',
@@ -94,6 +94,7 @@ export const BROKER_WAITING_ITEMS = {
         chat: true,
         text: 'Which branch?',
         more: false,
+        choices: [{ label: 'Main', text: 'Build from main.' }],
         at: 1,
     },
     // broker.ts:3448
@@ -139,6 +140,13 @@ export const BROKER_WAITING_ITEMS = {
 
 /** The kinds the app doesn't read yet; each shows as "couldn't be read" in the Inbox. */
 export const UNREAD_KINDS: readonly (keyof typeof BROKER_WAITING_ITEMS)[] = ['signin'];
+
+/** `GET /api/chat` questions (broker.ts:3862, with factory-136's `choices`). */
+export const BROKER_CHAT_QUESTION = {
+    id: 'q-1',
+    text: 'Which branch?',
+    choices: [{ label: 'Main', text: 'Build from main.' }],
+};
 
 /** `GET /api/chat` approvals (broker.ts:3840). */
 export const BROKER_CHAT_APPROVAL = { id: 7, text: 'Bash {}', more: false, waited: 30, notices: 1, escalated: false };
