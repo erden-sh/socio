@@ -1,5 +1,5 @@
 import { createElement as h, type ReactNode } from 'react';
-import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createFixtureBroker, fixtureAnswers } from '../../src/factory/dev/fixture-broker';
@@ -31,6 +31,9 @@ const makeBroker = (): BrokerConnection => {
             }
             if (own instanceof Response) {
                 return Promise.resolve(own);
+            }
+            if (own instanceof Promise) {
+                return own as Promise<Response>;
             }
             return own === undefined ? base.fetch(input, init) : Promise.resolve(Response.json(own));
         },
@@ -200,6 +203,8 @@ vi.mock('../../src/factory/sheet-parts', () => ({
 }));
 
 const { LiveSessionScreen, freshest } = await import('../../src/factory/live-session-screen');
+const { forgetReplies, rememberReply } = await import('../../src/factory/reply-memory');
+const { NO_PREVIEW } = await import('../../src/factory/undelivered-replies');
 const { ToolDetailsSheet } = await import('../../src/factory/tool-details-sheet');
 const { CHANGE_DELAY_MS } = await import('../../src/net/factory/resource');
 
@@ -569,6 +574,141 @@ describe('what the screen does when the person acts, or the broker signals', () 
                 ],
             ]);
             expect(view.draft).toBe('Merge it.');
+        });
+    });
+
+    describe('a reply the broker later lists as not delivered (socio-plugins#283)', () => {
+        beforeEach(() => forgetReplies());
+
+        /** The sessions list with s-1's undelivered replies, read now on this phone's clock. */
+        const listing = (undelivered: readonly { at: number; state: string }[], now = NOW, reply = true) => ({
+            kind: 'ready',
+            list: {
+                now,
+                readAt: Date.now(),
+                sessions: sessions.sessions.map((entry) =>
+                    entry.id === 's-1' ? { ...entry, undelivered, reply } : entry,
+                ),
+            },
+        });
+        const screen = () => h(LiveSessionScreen, { route: { params: { id: 's-1' } } } as never);
+        const cardOf = (tree: ReactTestRenderer) =>
+            tree.root.findAll(
+                (node) => typeof node.type === 'string' && node.props.testID === 'live-session-undelivered-0',
+            );
+        const againOf = (tree: ReactTestRenderer) =>
+            tree.root.findAll((node) => node.props.testID === 'live-session-undelivered-0-again');
+        const texts = (node: ReactTestInstance) =>
+            node.findAll((child) => (child.type as unknown) === 'text').map((child) => child.props.children);
+
+        it('shows its words, when and why, and Send again puts them back in the box without sending', async () => {
+            answer.fn = (url) =>
+                url.pathname === '/api/session-send'
+                    ? { ok: true, via: 'inbox', state: 'queued', receipt: 'unconfirmed' }
+                    : undefined;
+            const tree = await render(screen());
+            const composer = () => tree.root.find((node) => (node.type as unknown) === 'composer');
+            act(() => (composer().props.onChangeText as (text: string) => void)('Merge it.'));
+            await act(async () => {
+                (composer().props.onSend as () => void)();
+                await new Promise((resolve) => setTimeout(resolve, 10));
+            });
+            expect(composer().props.value).toBe('');
+            const card = () => tree.root.findAll((node) => node.props.testID === 'live-session-undelivered-0');
+            expect(card()).toEqual([]);
+
+            // The next read lists it as expired, on the broker's clock.
+            sessionState.value = listing([{ at: NOW + 1000, state: 'expired' }], NOW + 60_000);
+            await act(async () => {
+                tree.update(screen());
+                await new Promise((resolve) => setTimeout(resolve, 10));
+            });
+            const [shown] = card();
+            expect(texts(shown!)).toEqual([
+                'Not delivered · just now',
+                'It expired before the session took it.',
+                'Merge it.',
+            ]);
+            const sends = calls.filter((call) => call.url.includes('/api/session-send')).length;
+            const again = shown!.find((node) => node.props.testID === 'live-session-undelivered-0-again');
+            expect(again.props.label).toBe('Send again');
+            act(() => (again.props.onPress as () => void)());
+            expect(composer().props.value).toBe('Merge it.');
+            expect(card()).toEqual([]);
+            expect(calls.filter((call) => call.url.includes('/api/session-send')).length).toBe(sends);
+        });
+
+        it("holds Send again's words while a send is going, so its success doesn't clear them (Sol r1 on #503)", async () => {
+            rememberReply('s-1', 'Earlier words.', 0, Date.now());
+            sessionState.value = listing([{ at: NOW, state: 'expired' }]);
+            const reply: { resolve: (response: Response) => void } = { resolve: () => {} };
+            answer.fn = (url) =>
+                url.pathname === '/api/session-send'
+                    ? new Promise<Response>((resolve) => {
+                          reply.resolve = resolve;
+                      })
+                    : undefined;
+            const tree = await render(screen());
+            const composer = () => tree.root.find((node) => (node.type as unknown) === 'composer');
+            act(() => (composer().props.onChangeText as (text: string) => void)('New words.'));
+            await act(async () => {
+                (composer().props.onSend as () => void)();
+                await new Promise((resolve) => setTimeout(resolve, 10));
+            });
+            act(() => (againOf(tree)[0]!.props.onPress as () => void)());
+            expect(composer().props.value).toBe('New words.');
+            expect(cardOf(tree)).toHaveLength(1);
+            await act(async () => {
+                reply.resolve(Response.json({ ok: true, via: 'socket' }));
+                await new Promise((resolve) => setTimeout(resolve, 10));
+            });
+            expect(composer().props.value).toBe('Earlier words.');
+            expect(cardOf(tree)).toEqual([]);
+        });
+
+        it('restores each card in turn, a second Send again as well as the first (Sol r2 on #503)', async () => {
+            const at = Date.now();
+            rememberReply('s-1', 'Older words.', 0, at - 60_000);
+            rememberReply('s-1', 'Newer words.', 0, at);
+            sessionState.value = listing([
+                { at: NOW - 60_000, state: 'expired' },
+                { at: NOW, state: 'refused' },
+            ]);
+            const tree = await render(screen());
+            const composer = () => tree.root.find((node) => (node.type as unknown) === 'composer');
+            const again = (index: number) =>
+                tree.root.find((node) => node.props.testID === `live-session-undelivered-${index}-again`);
+            act(() => (again(0).props.onPress as () => void)());
+            expect(composer().props.value).toBe('Newer words.');
+            act(() => (composer().props.onChangeText as (text: string) => void)(''));
+            // The older card is now the only one.
+            act(() => (again(0).props.onPress as () => void)());
+            expect(composer().props.value).toBe('Older words.');
+            expect(cardOf(tree)).toEqual([]);
+        });
+
+        it('offers Send again only while the session has a reply box (Sol r1 on #503)', async () => {
+            rememberReply('s-1', 'Earlier words.', 0, Date.now());
+            sessionState.value = listing([{ at: NOW, state: 'expired' }], NOW, false);
+            const tree = await render(screen());
+            expect(texts(cardOf(tree)[0]!)).toContain('Earlier words.');
+            expect(againOf(tree)).toEqual([]);
+            sessionState.value = listing([{ at: NOW, state: 'expired' }], NOW + 1, true);
+            await act(async () => {
+                tree.update(screen());
+                await new Promise((resolve) => setTimeout(resolve, 10));
+            });
+            act(() => (againOf(tree)[0]!.props.onPress as () => void)());
+            const composer = tree.root.find((node) => (node.type as unknown) === 'composer');
+            expect(composer.props.value).toBe('Earlier words.');
+        });
+
+        it('says when and why with no words or Send again for a reply this phone did not send', async () => {
+            sessionState.value = listing([{ at: NOW - 5 * 60_000, state: 'refused' }]);
+            const tree = await render(h(LiveSessionScreen, { route: { params: { id: 's-1' } } } as never));
+            const shown = tree.root.find((node) => node.props.testID === 'live-session-undelivered-0');
+            expect(texts(shown).slice(1)).toEqual(['The session turned it away.', NO_PREVIEW]);
+            expect(shown.findAll((node) => (node.type as unknown) === 'button')).toEqual([]);
         });
     });
 

@@ -25,12 +25,40 @@ export interface FactorySession {
     readonly more: boolean;
     /** Whether the phone can reply into it. */
     readonly reply: boolean;
+    /**
+     * The phone's replies of the last hour that ended not delivered (socio-plugins#283): when the broker
+     * took each (its clock) and its state (`expired`, `refused`, `held`, `unconfirmed`, `error`, or a
+     * newer one). Time and state only: the broker keeps no reply's text here.
+     */
+    readonly undelivered: readonly UndeliveredReply[];
+}
+
+export interface UndeliveredReply {
+    readonly at: number;
+    readonly state: string;
+}
+
+/** The broker's undelivered list, leniently: an entry it can't read is skipped, not the whole session. */
+function readUndelivered(raw: unknown): UndeliveredReply[] {
+    if (!Array.isArray(raw)) {
+        return [];
+    }
+    return raw.flatMap((entry: unknown) =>
+        isRecord(entry) && typeof entry.at === 'number' && Number.isFinite(entry.at) && typeof entry.state === 'string'
+            ? [{ at: entry.at, state: entry.state }]
+            : [],
+    );
 }
 
 export interface SessionsList {
     readonly sessions: readonly FactorySession[];
     /** The broker's clock, in milliseconds since the epoch. */
     readonly now: number;
+    /**
+     * This phone's clock when the list arrived (set by loadSessions, kept with the list through caching),
+     * to line the broker's times up with this phone's. Absent for a list read some other way.
+     */
+    readonly readAt?: number;
 }
 
 type Json = Readonly<Record<string, unknown>>;
@@ -61,6 +89,7 @@ function readSession(raw: unknown): FactorySession {
         text: typeof raw.text === 'string' ? raw.text : '',
         more: raw.more === true,
         reply: raw.reply === true,
+        undelivered: readUndelivered(raw.undelivered),
     };
 }
 
@@ -76,7 +105,8 @@ export function readSessions(raw: unknown): SessionsList {
 }
 
 export async function loadSessions(connection: BrokerConnection, signal?: AbortSignal): Promise<SessionsList> {
-    return readSessions(await call(connection, 'GET', '/api/sessions', undefined, signal));
+    const list = readSessions(await call(connection, 'GET', '/api/sessions', undefined, signal));
+    return { ...list, readAt: Date.now() };
 }
 
 /** One session's whole last message (the list clips it at 300 characters). */

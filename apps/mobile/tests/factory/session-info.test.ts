@@ -138,6 +138,7 @@ describe("an interactive session's info", () => {
         since: NOW - 6 * 60_000,
         text: 'Merge now?',
         more: false,
+        undelivered: [],
         reply: true,
     };
 

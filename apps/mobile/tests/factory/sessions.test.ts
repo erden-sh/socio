@@ -42,6 +42,7 @@ describe('the sessions list', () => {
                     text: 'Done. Shall I merge?',
                     more: false,
                     reply: true,
+                    undelivered: [],
                 },
             ],
             now: 200,

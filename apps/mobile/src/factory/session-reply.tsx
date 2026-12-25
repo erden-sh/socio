@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { View } from 'react-native';
 
 import { type FactorySession, replyToSession, uploadSessionImage } from '../net/factory/sessions';
@@ -18,6 +18,7 @@ import {
 } from './attach-rules';
 import { deliveryFailureText, REPLY_OUTCOME_TEXT } from './delivery-words';
 import { AttachmentChip, ComposerPlus, FactoryComposer } from './phone-ui';
+import { rememberReply } from './reply-memory';
 import { REPLY_PLACEHOLDER } from './transcript-view';
 
 export const HANDED_OVER = REPLY_OUTCOME_TEXT['handed-over'];
@@ -40,10 +41,16 @@ export function SessionReply({
     connection,
     session,
     done,
+    again = null,
+    restored,
 }: {
     readonly connection: BrokerConnection;
     readonly session: FactorySession;
     readonly done: () => Promise<void>;
+    /** A reply that wasn't delivered, to put back in the box (its Send again; `id` counts the taps). */
+    readonly again?: { readonly id: number; readonly text: string } | null;
+    /** Told once the box took `again`'s words, so its card goes. */
+    readonly restored?: (id: number) => void;
 }) {
     const [draft, setDraft] = useState('');
     const [images, setImages] = useState<readonly DraftImage[]>([]);
@@ -51,6 +58,20 @@ export function SessionReply({
     const [adding, setAdding] = useState(false);
     const [said, setSaid] = useState<Said | null>(null);
     const [made, setMade] = useState(0);
+    // Send again replaces the words in the box once per tap, and sends nothing (undelivered-replies.tsx).
+    // Not while a send is going: its success clears the box, so the words wait until it's done. A box
+    // that mounts with one waiting takes it.
+    const [taken, setTaken] = useState<number | null>(null);
+    if (again !== null && again.id !== taken && !busy && !adding) {
+        setTaken(again.id);
+        setDraft(again.text);
+        setSaid(null);
+    }
+    useEffect(() => {
+        if (taken !== null) {
+            restored?.(taken);
+        }
+    }, [taken, restored]);
 
     const add = async (source: 'photos' | 'paste') => {
         setAdding(true);
@@ -92,6 +113,8 @@ export function SessionReply({
             setBusy(false);
             return;
         }
+        // Kept for an hour, so a reply the broker later lists as not delivered shows its words (reply-memory.ts).
+        rememberReply(session.id, draft.trim(), ids.length, Date.now());
         const verdict = await replyToSession(connection, session, draft.trim(), ids).then(
             (outcome): Said => ({ tone: 'info', text: REPLY_OUTCOME_TEXT[outcome] }),
             (error: unknown): Said => ({
