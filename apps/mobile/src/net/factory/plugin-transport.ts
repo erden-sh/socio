@@ -157,6 +157,24 @@ export function createPluginConnection({
      * Takes what a view read says of the machines and the items' places, unless a fresher read already did: the
      * answers to reads asked together can come back in any order, an older epoch's after a new one's.
      */
+    /** The plugin run (epoch) answers count from, and the runs it replaced, whose late answers count for nothing. */
+    let activeEpoch: string | null = null;
+    const retired = new Set<string>();
+    /** Whether an answer of `epoch` counts: a new run's retires the one before; a retired run's never counts. */
+    const current = (epoch: string | null) => {
+        if (epoch === null || epoch === activeEpoch) {
+            return true;
+        }
+        if (retired.has(epoch)) {
+            return false;
+        }
+        if (activeEpoch !== null) {
+            retired.add(activeEpoch);
+        }
+        activeEpoch = epoch;
+        return true;
+    };
+
     const learn = (view: View, body: Json, order: number) => {
         const fresh: Fresh = {
             epoch: typeof body.epoch === 'string' ? body.epoch : null,
@@ -167,12 +185,19 @@ export function createPluginConnection({
         if (polled !== null && typeof body.rev === 'number' && (body.epoch !== polled.epoch || body.rev < polled.rev)) {
             readAllAgain();
         }
+        // An answer from a plugin run another answer already replaced counts for nothing, whatever order it came in.
+        if (!current(fresh.epoch)) {
+            return;
+        }
         const before = holders.get(view);
-        if (before !== undefined && fresher(before, fresh)) {
+        if (before !== undefined && before.epoch === activeEpoch && fresher(before, fresh)) {
             return;
         }
         marks.set(view, fresh);
-        if (Array.isArray(body.machines) && (machinesFrom === null || !fresher(machinesFrom, fresh))) {
+        if (
+            Array.isArray(body.machines) &&
+            (machinesFrom === null || machinesFrom.epoch !== activeEpoch || !fresher(machinesFrom, fresh))
+        ) {
             machinesFrom = fresh;
             machines = body.machines.filter(isRecord).map((row) => ({
                 machine: String(row.machine),
@@ -205,11 +230,11 @@ export function createPluginConnection({
 
     /**
      * The machine that holds `item`, or why there is none to ask: the freshest view read that lists it decides,
-     * among the views of the freshest read's epoch, and only a machine the freshest read lists counts.
+     * among the views of the plugin's current run, and only a machine the freshest read lists counts.
      */
     const machineOf = (item: string): string | Response => {
         const shown = [...holders.values()].sort((a, b) => (fresher(a, b) ? -1 : fresher(b, a) ? 1 : 0));
-        const epoch = shown[0]?.epoch ?? null;
+        const epoch = activeEpoch;
         const kept = new Set((machines ?? []).map((each) => each.machine));
         const found = new Set<string>();
         for (const view of shown) {
@@ -488,6 +513,7 @@ export function createPluginConnection({
                 since = body.rev;
                 epoch = body.epoch;
                 polled = { rev: body.rev, epoch: body.epoch };
+                current(body.epoch);
                 failures = 0;
                 if (heard) {
                     tell();
@@ -538,7 +564,7 @@ interface Fresh {
     readonly order: number;
 }
 
-/** Whether `a` is fresher than `b`: in one epoch by revision, then by when it was asked; across epochs, by the latter. */
+/** Whether `a` is fresher than `b`, both of one plugin run: by revision, then by when it was asked. */
 function fresher(a: Fresh, b: Fresh): boolean {
     if (a.epoch === b.epoch && a.rev !== b.rev) {
         return a.rev > b.rev;

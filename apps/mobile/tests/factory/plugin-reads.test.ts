@@ -147,6 +147,9 @@ interface FakeOptions {
     epoch: string;
     /** Held until it settles: every view's answer (made when asked), and every call to a machine. */
     holdViews: Promise<void> | null;
+    /** Per view: held before its answer is made (`before`), or after (`after`). */
+    before: Record<string, Promise<void>>;
+    after: Record<string, Promise<void>>;
     /** Held until it settles: every call to a machine for one op (`session`, `approval`). */
     holdOps: Record<string, Promise<void>>;
 }
@@ -169,6 +172,8 @@ function fakePlugin(start: Readonly<Record<string, Answers>> = { beastie: machin
         failingDetails: new Set(),
         epoch: 'e-1',
         holdViews: null,
+        before: {},
+        after: {},
         holdOps: {},
         machines: start,
     };
@@ -203,8 +208,10 @@ function fakePlugin(start: Readonly<Record<string, Answers>> = { beastie: machin
         }
         const view = at.pathname.slice('/api/app/'.length);
         if ((VIEWS as readonly string[]).includes(view)) {
+            await state.before[view];
             const body = joined(view as (typeof VIEWS)[number], state.machines, state.rev, state.epoch);
             await state.holdViews;
+            await state.after[view];
             return json(body);
         }
         if (at.pathname === '/api/app/changes') {
@@ -635,6 +642,30 @@ describe('one item’s reads, from the machine that holds it', () => {
         await loadSessionText(connection, { id: 's-3' });
         expect(calls('session').at(-1)!.searchParams.get('machine')).toBe('c');
         expect(connection.machines()).toEqual([{ machine: 'c', ageMs: 1000, stale: false }]);
+    });
+
+    it('counts nothing from a plugin run a newer answer replaced, whatever order the asks went in', async () => {
+        const { connection, state, calls } = fakePlugin({ a: machine() });
+        await loadWork(connection);
+        // Sessions is asked first and reaches the plugin's new run; Waiting is asked after it, reaches the old run,
+        // and answers last.
+        const sessionsGate = barrier();
+        const waitingGate = barrier();
+        state.before.sessions = sessionsGate.wait;
+        state.after.waiting = waitingGate.wait;
+        const sessions = loadSessions(connection);
+        const waiting = loadWaiting(connection);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        state.epoch = 'e-2';
+        state.machines = { b: machine() };
+        sessionsGate.open();
+        await sessions;
+        expect(connection.machines()).toEqual([{ machine: 'b', ageMs: 1000, stale: false }]);
+        waitingGate.open();
+        await waiting;
+        expect(connection.machines()).toEqual([{ machine: 'b', ageMs: 1000, stale: false }]);
+        await loadSessionText(connection, { id: 's-3' });
+        expect(calls('session').at(-1)!.searchParams.get('machine')).toBe('b');
     });
 
     it('refuses actions before anything is sent, until they come through the plugin', async () => {
