@@ -113,6 +113,7 @@ import {
     savePluginConfig,
 } from './infra/repository.js';
 import { PluginJobs } from './jobs.js';
+import { PluginNotices } from './notices.js';
 import { signPluginPerson } from './person.js';
 import { migrateBundledPlugin } from './plugin-schemas.js';
 import { PluginReleaseNotes } from './release-notes.js';
@@ -361,6 +362,8 @@ export class PluginService implements PluginsShape, PluginHostShape {
     readonly releaseNotes: PluginReleaseNotes;
     /** What service plugins report of their own jobs, and the admins' notices about them (socio-157). */
     readonly jobs: PluginJobs;
+    /** Its notices to one person (`POST /api/plugins/<id>/notify`, notices.ts). */
+    readonly notices: PluginNotices;
     /** Each install's adopted manifests, for rollback (socio-173). */
     readonly history: PluginHistory;
     /**
@@ -460,6 +463,26 @@ export class PluginService implements PluginsShape, PluginHostShape {
             installs: () => this.installs(),
             mayUse: (row, person) => this.mayUse(row, person),
             users: () => this.options.users(),
+            log: (line) => this.options.log?.(line),
+        });
+        this.notices = new PluginNotices({
+            plugin: (id) => {
+                const row = this.current(id);
+                return row
+                    ? { enabled: row.enabled, mode: row.mode, permissions: row.permissions, name: row.manifest.name }
+                    : undefined;
+            },
+            people: (id) => {
+                const row = this.current(id);
+                return this.options
+                    .users()
+                    .filter((person) => this.mayUse(row, person))
+                    .map((person) => ({
+                        userId: person.id,
+                        opaque: this.personId(id, person.id),
+                        seed: personSeedOf(this.db, person.id),
+                    }));
+            },
             log: (line) => this.options.log?.(line),
         });
         this.jobs = new PluginJobs(db, {

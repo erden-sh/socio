@@ -29,6 +29,10 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### New
+
+- **Notices from plugins:** a service plugin whose manifest asks for the new `notify` permission (the admin sees it on install and on the update that adds it) can send one person who may use it a notification about its own work, through Socio's own notifications: a toast while they use Socio, else their push devices. Only people the plugin was given an id for are found, the text is one-line labels without email addresses, the page it opens is the plugin's own, a notice with the same tag replaces the one before in browsers (the Socio phone app still shows each), and each plugin is limited to 60 a minute, 10 to one person (`POST /api/plugins/<id>/notify`, docs/PLUGINS.md "Notices"). (socio-78)
+
 ## v0.77.0 (2026-12-24)
 
 Plugins can now give a page to the workspace that shows one of their own dataset views, admins can add and remove plugin catalogs on the Extensions page, an update a plugin installed through Install updates automatically is rolled back when its service doesn't come up, and operators can rotate plugin identities from the server's shell.

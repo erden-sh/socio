@@ -14,9 +14,11 @@ import { Context, Effect, Layer } from 'effect';
 import { appsSettingsFromEnv } from '@socio/foundation/apps/settings';
 import { resolveAppOrigins } from '@socio/foundation/http/app-origin';
 import { operationsSettingsView } from '@socio/foundation/operations/settings-view';
+import { appPolicyInForce } from '@socio/shared/device-sign-in';
 import { parseRegistryCredential, PLUGIN_REGISTRY_SECRET } from '@socio/shared/plugins/registry-auth';
 
 import { AppsRuntimeClient, appsRuntimeFromEnv } from '../apps/runtime-client.js';
+import { Notifier } from '../notifications/contract.js';
 import { catalogHostRefusal, catalogsFromEnv, catalogSourcesFromEnv } from '../plugins/catalog.js';
 import { CATALOG_SECRET_READER } from '../plugins/catalogs.js';
 import { PluginsConfig, PluginsInApps, type PluginsConfigShape, type PluginsInAppsShape } from '../plugins/contract.js';
@@ -24,6 +26,7 @@ import { pluginRegistryAuthFromEnv, pluginServiceTokenFromEnv } from '../plugins
 import { makePlugins, pluginsContext, PluginsHost, type PluginsHostShape } from '../plugins/layer.js';
 import type { PluginService } from '../plugins/service.js';
 import { PluginServiceTag } from '../plugins/tags.js';
+import { WorkspaceSettings } from '../settings/contract.js';
 import { releaseData } from '../updates/releases.js';
 import { Secrets, type WorkspaceSecretsShape } from '../workspace-secrets/contract.js';
 
@@ -187,6 +190,18 @@ export const pluginsLayers = {
                 ensure: (pluginId, name, by) => void serviceAccounts.ensurePluginActor(pluginId, name, by),
                 retire: (pluginId) => serviceAccounts.retirePluginActor(pluginId),
             });
+            // A plugin's notices to one person (plugins/notices.ts): notifications' own path, with the
+            // workspace's choice of whether notifications show their text, read at each send.
+            const notifier = yield* Notifier;
+            const settings = yield* WorkspaceSettings;
+            const platform = yield* LegacyConfig;
+            plugins.notices.useNotifier(
+                async (notice) => {
+                    const { presence, channels } = await notifier.notifyPerson(notice);
+                    return { reached: presence !== 'away' || channels.some((channel) => channel.sent > 0) };
+                },
+                () => appPolicyInForce(settings.settings().appPolicy, platform.appPolicy).notificationText,
+            );
             return pluginsContext(plugins, config).pipe(
                 Context.add(PluginServiceTag, plugins),
                 Context.add(PluginsConfig, config),

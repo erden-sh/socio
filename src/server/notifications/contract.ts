@@ -208,6 +208,11 @@ export interface PersonNotice {
     causeId: string | null;
     /** Who it is from, as the channels name it (the room, a socio). */
     from: string;
+    /**
+     * What sent it, when not Socio itself: `plugin:<id>` for a plugin's
+     * notice (`POST /api/plugins/<id>/notify`, plugins/notices.ts).
+     */
+    source?: string;
     title: NoticeText;
     message: NoticeText;
     path: string;
