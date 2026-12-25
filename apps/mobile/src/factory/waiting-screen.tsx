@@ -17,6 +17,7 @@ import { DecideButtons } from './decide-buttons';
 import { FactoryButton, FactoryCard, FactoryField } from './phone-ui';
 import { RequestDetail, RequestSummary } from './request-summary';
 import { taskRequest } from './request-view';
+import { SigninCard } from './signin-card';
 import { useWaiting } from './use-waiting';
 import { SESSION_REQUESTS_TITLE, WaitingSessionCard } from './waiting-session-card';
 import { groupWaiting, metaLine, NOTHING_WAITING, SIGN_IN_NEEDED } from './waiting-view';
@@ -52,11 +53,12 @@ function ConnectedWaiting({
     const groups = list === null ? [] : groupWaiting(list);
     // Interactive sessions' requests first: a session asks in its terminal if nobody answers soon.
     const sessionAsks = list === null ? [] : [...list.sessionApprovals].sort((a, b) => b.at - a.at);
+    const signins = list?.signins ?? [];
     return (
         <Screen testID="waiting-screen" edges={EDGES} refreshControl={refreshControl}>
             {header}
             {state.kind === 'failed' ? <Banner tone="error">{state.message}</Banner> : null}
-            {state.kind === 'ready' && groups.length === 0 && sessionAsks.length === 0 ? (
+            {state.kind === 'ready' && groups.length === 0 && sessionAsks.length === 0 && signins.length === 0 ? (
                 <Text tone="muted" className="text-center">
                     {NOTHING_WAITING}
                 </Text>
@@ -72,6 +74,14 @@ function ConnectedWaiting({
                             connection={connection}
                             done={refresh}
                         />
+                    ))}
+                </View>
+            )}
+            {signins.length === 0 ? null : (
+                <View className="gap-3">
+                    <Text variant="section">Sign-ins</Text>
+                    {signins.map((item) => (
+                        <SigninCard key={item.id} item={item} connection={connection} done={refresh} />
                     ))}
                 </View>
             )}

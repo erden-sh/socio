@@ -125,7 +125,7 @@ export const BROKER_WAITING_ITEMS = {
         text: 'Merge now?',
         more: false,
     },
-    // broker.ts:3443, an account's sign-in. This app doesn't read it yet: counted as unreadable.
+    // broker.ts waiting() (socio-plugins fdd9b1d5, line 3470), an account's sign-in (factory-316).
     signin: {
         type: 'signin',
         id: 'signin:Work',
@@ -138,8 +138,8 @@ export const BROKER_WAITING_ITEMS = {
     },
 } as const;
 
-/** The kinds the app doesn't read yet; each shows as "couldn't be read" in the Inbox. */
-export const UNREAD_KINDS: readonly (keyof typeof BROKER_WAITING_ITEMS)[] = ['signin'];
+/** The kinds the app doesn't read yet; each shows as "couldn't be read" in the Inbox. None since factory-316. */
+export const UNREAD_KINDS: readonly (keyof typeof BROKER_WAITING_ITEMS)[] = [];
 
 /** `GET /api/chat` questions (broker.ts:3862, with factory-136's `choices`). */
 export const BROKER_CHAT_QUESTION = {

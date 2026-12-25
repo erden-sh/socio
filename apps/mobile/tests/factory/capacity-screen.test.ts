@@ -12,7 +12,7 @@ const READY_WORK = { kind: 'ready', list: { tasks: [], profiles: [], kinds: [], 
 const READY_SESSIONS = { kind: 'ready', list: { sessions: [], now: NOW } } as const;
 const READY_WAITING = {
     kind: 'ready',
-    list: { items: [], sessions: [], sessionApprovals: [], unreadable: 0, now: NOW },
+    list: { items: [], sessions: [], sessionApprovals: [], signins: [], unreadable: 0, now: NOW },
 } as const;
 const ACCOUNTS = {
     kind: 'ready',
