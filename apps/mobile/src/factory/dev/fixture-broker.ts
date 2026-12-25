@@ -26,6 +26,11 @@ export function fixtureAnswers(now: number) {
                 chat: true,
                 text: 'Build from the stack, or wait for main? Main is 2 commits behind and CI is red on ios-build.',
                 more: false,
+                // The answers the task offered (factory-136): each a button that answers with its text.
+                choices: [
+                    { label: 'Build from the stack', text: 'Build from the stack.' },
+                    { label: 'Wait for main', text: 'Wait for main to go green, then build.' },
+                ],
                 at: now - 4 * MIN,
             },
             {
@@ -127,6 +132,10 @@ export function fixtureAnswers(now: number) {
                 chat: true,
                 text: 'Keep the v1 tags on the old registry for 30 days?',
                 more: false,
+                choices: [
+                    { label: 'Yes', text: 'Yes, keep the v1 tags for 30 days.' },
+                    { label: 'No', text: 'No, delete the v1 tags now.' },
+                ],
                 at: now - 18 * MIN,
             },
             // A question its task left open when it ended: the broker kept it open (fixed later), so it
@@ -141,6 +150,7 @@ export function fixtureAnswers(now: number) {
                 chat: true,
                 text: 'I cannot read the brief. Where is it?',
                 more: false,
+                choices: [],
                 at: now - 14 * 60 * MIN,
             },
             {
@@ -363,7 +373,16 @@ export function fixtureAnswers(now: number) {
                     5,
                 ],
             ],
-            [{ id: 'q-1', text: 'Build from the stack, or wait for main?' }],
+            [
+                {
+                    id: 'q-1',
+                    text: 'Build from the stack, or wait for main?',
+                    choices: [
+                        { label: 'Build from the stack', text: 'Build from the stack.' },
+                        { label: 'Wait for main', text: 'Wait for main to go green, then build.' },
+                    ],
+                },
+            ],
         ),
         't-bob-2': chatOf(
             't-bob-2',
@@ -396,7 +415,16 @@ export function fixtureAnswers(now: number) {
                 ['user', 'Retire the old registry.', 60],
                 ['assistant', 'Everything moved to the new registry. Keep the v1 tags on the old one for 30 days?', 18],
             ],
-            [{ id: 'q-2', text: 'Keep the v1 tags on the old registry for 30 days?' }],
+            [
+                {
+                    id: 'q-2',
+                    text: 'Keep the v1 tags on the old registry for 30 days?',
+                    choices: [
+                        { label: 'Yes', text: 'Yes, keep the v1 tags for 30 days.' },
+                        { label: 'No', text: 'No, delete the v1 tags now.' },
+                    ],
+                },
+            ],
         ),
         't-ada-5': chatOf('t-ada-5', 'parked', 'Draft the release notes', now, [
             ['user', 'Draft the release notes for this week.', 90],
@@ -414,7 +442,7 @@ export function fixtureAnswers(now: number) {
                 ['assistant', 'I cannot read the brief. Where is it?', 840],
                 ['assistant', 'PR #227 is merged into main.', 12],
             ],
-            [{ id: 'q-3', text: 'I cannot read the brief. Where is it?' }],
+            [{ id: 'q-3', text: 'I cannot read the brief. Where is it?', choices: [] }],
         ),
     };
     const sessionTexts: Record<string, string> = {
@@ -587,7 +615,11 @@ function chatOf(
     goal: string,
     now: number,
     lines: readonly Line[],
-    questions: readonly { id: string; text: string }[] = [],
+    questions: readonly {
+        id: string;
+        text: string;
+        choices: readonly { label: string; text: string }[];
+    }[] = [],
     approvals: readonly {
         id: number;
         text: string;

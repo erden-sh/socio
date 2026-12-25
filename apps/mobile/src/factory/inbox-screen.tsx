@@ -6,6 +6,7 @@ import { View } from 'react-native';
 import {
     acknowledgeResult,
     acknowledgeSession,
+    answerQuestion,
     ANSWERED_ON_PHONE,
     type BrokerConnection,
     decideApproval,
@@ -141,7 +142,14 @@ function ConnectedInbox({ connection }: { readonly connection: BrokerConnection 
                                 done={refresh}
                             />
                         ) : (
-                            <NeedsYouCard key={cardKey(item)} item={item} now={now} navigation={navigation} />
+                            <NeedsYouCard
+                                key={cardKey(item)}
+                                item={item}
+                                now={now}
+                                navigation={navigation}
+                                connection={connection}
+                                done={refresh}
+                            />
                         ),
                     )}
                 </View>
@@ -182,11 +190,31 @@ function NeedsYouCard({
     item,
     now,
     navigation,
+    connection,
+    done,
 }: {
     readonly item: NeedsYou;
     readonly now: number;
     readonly navigation: Navigation;
+    readonly connection: BrokerConnection;
+    readonly done: () => Promise<void>;
 }) {
+    const [busy, setBusy] = useState(false);
+    const [problem, setProblem] = useState<string | null>(null);
+    // A question's offered answers (board I1's chips): a tap answers with the choice's text.
+    const choose = async (text: string) => {
+        if (item.type !== 'question') {
+            return;
+        }
+        setBusy(true);
+        setProblem(null);
+        await answerQuestion(connection, item, text).catch((error: unknown) =>
+            setProblem(error instanceof Error ? error.message : 'That did not go through.'),
+        );
+        setBusy(false);
+        await done();
+    };
+    const choices = item.type === 'question' ? item.choices : [];
     const open = () =>
         item.type === 'approval'
             ? navigation.navigate('InboxApproval', { id: item.id })
@@ -217,7 +245,20 @@ function NeedsYouCard({
                     {item.text}
                 </Text>
             )}
-            <View className="flex-row justify-end">
+            {problem === null ? null : <Banner tone="error">{problem}</Banner>}
+            <View className="flex-row flex-wrap items-center justify-end gap-2">
+                {choices.map((choice, index) => (
+                    <FactoryButton
+                        key={choice.label}
+                        label={choice.label}
+                        variant="secondary"
+                        disabled={busy}
+                        accessibilityHint={`Answers ${item.label}: ${choice.text}`}
+                        onPress={() => void choose(choice.text)}
+                        testID={`inbox-question-${item.task}-choice-${index}`}
+                    />
+                ))}
+                {choices.length === 0 ? null : <View className="flex-1" />}
                 <FactoryButton
                     label={item.type === 'approval' ? 'Approve…' : 'Reply'}
                     variant={item.type === 'approval' ? 'tinted' : 'ghost'}

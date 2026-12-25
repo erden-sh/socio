@@ -108,6 +108,10 @@ name: factory-screens
     element: 'Build from the stack, or wait for main.*'
     direction: DOWN
     centerElement: true
+# A task's question shows the answers it offers as chips too (factory-136).
+- assertVisible: 'Wait for main'
+- waitForAnimationToEnd
+- takeScreenshot: 01b-inbox-task-choices
 - tapOn:
     text: 'Reply'
     below: 'Build from the stack, or wait for main.*'
@@ -116,6 +120,8 @@ name: factory-screens
     visible: 'Send answer'
     timeout: 30000
 - assertVisible: 'Question · 4 min ago'
+# Its offered answers, each a button (I2).
+- assertVisible: 'Wait for main'
 - waitForAnimationToEnd
 - takeScreenshot: 02-answer-sheet
 # Typing: with the keyboard up, Send answer is still reachable; sending closes the sheet.
