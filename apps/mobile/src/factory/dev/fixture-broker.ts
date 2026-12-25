@@ -918,7 +918,9 @@ export function fixtureWrite(
                     413,
                 );
             }
-            const attachment = (held.size + 1).toString(16).padStart(32, '0');
+            // Unique across every session (the broker's are random), so another session's id never passes.
+            const made = [...uploads.values()].reduce((sum, each) => sum + each.size, 0);
+            const attachment = (made + 1).toString(16).padStart(32, '0');
             held.set(attachment, bytes);
             uploads.set(session, held);
             return json({ attachment, media_type: type, bytes });
