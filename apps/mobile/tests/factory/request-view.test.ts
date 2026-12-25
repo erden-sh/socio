@@ -5,6 +5,7 @@ import {
     requestFromDetail,
     requestFromText,
     requestView,
+    requestWords,
     SHORT_COMMAND,
     shortCommand,
     taskRequest,
@@ -190,6 +191,33 @@ describe('taskRequest (a task approval, factory-332)', () => {
         const view = taskRequest('Push to main', DETAIL);
         expect(view.title).toBe('Push to main');
         expect(view.command).toBe('git push origin main');
+    });
+
+    it("keeps what a sentence's title would have said as a line: path, URL, description (Sol r1 on #467)", () => {
+        const edit = taskRequest('Update the project', {
+            tool: 'Edit',
+            input: '{"file_path":"/work/app/config.ts","old_string":"false","new_string":"true"}',
+        });
+        expect(edit.title).toBe('Update the project');
+        expect(edit.lines).toEqual([
+            { key: 'file_path', value: '/work/app/config.ts' },
+            { key: 'old_string', value: 'false' },
+            { key: 'new_string', value: 'true' },
+        ]);
+        const fetch = taskRequest('Read the docs', { tool: 'WebFetch', input: '{"url":"https://example.com/a"}' });
+        expect(fetch.lines).toEqual([{ key: 'url', value: 'https://example.com/a' }]);
+        const bash = taskRequest('Push to main', DETAIL);
+        expect(bash.command).toBe('git push origin main');
+        expect(bash.lines).toEqual([{ key: 'description', value: 'Push 2 commits to main' }]);
+        const plain = taskRequest('Push it', { tool: 'Bash', input: 'git push' });
+        expect(plain).toMatchObject({ title: 'Push it', command: 'git push', lines: [] });
+    });
+
+    it('says a whole request in one go for a screen reader', () => {
+        expect(requestWords(taskRequest('mcp__docs__search {"query":"alpha","limit":5}', null))).toBe(
+            'mcp__docs__search request. query: alpha. limit: 5',
+        );
+        expect(requestWords(requestView('Bash', PUSH))).toBe('Push 2 commits to main. git push origin main');
     });
 
     it('takes a Bash input that is not JSON as its command', () => {

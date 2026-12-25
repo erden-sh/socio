@@ -101,8 +101,7 @@ vi.mock('../../src/factory/sheet-parts', () => ({
     SheetHead: ({ title }: { title: string }) => h('head', { title }),
 }));
 vi.mock('../../src/factory/phone-ui', () => ({
-    FactoryCard: ({ children, testID }: { children: ReactNode; testID?: string }) =>
-        h('factory-card', { testID }, children),
+    FactoryCard: ({ children, ...props }: { children: ReactNode }) => h('factory-card', props, children),
     FactoryButton: (props: Record<string, unknown>) => h('button', props),
     FactoryField: (props: Record<string, unknown>) => h('field', props),
     WideBox: ({ children }: { children: ReactNode }) => h('wide', null, children),
@@ -111,7 +110,7 @@ vi.mock('../../src/factory/phone-ui', () => ({
         h('card', { onPress, testID }, children),
 }));
 
-const { SessionAskCard } = await import('../../src/factory/inbox-screen');
+const { SessionAskCard, UnansweredCard } = await import('../../src/factory/inbox-screen');
 const { SessionAskSheet } = await import('../../src/factory/session-ask-sheet');
 const { ApprovalSheet } = await import('../../src/factory/inbox-sheets');
 const { ApprovalPanel } = await import('../../src/factory/approval-panel');
@@ -340,6 +339,18 @@ describe("a task's approval (factory-332)", () => {
             expect(shown).toContain('git push origin gates/arm64-images');
             expect(shown).toContain('/home/bob/code/gates');
             expect(noJson(shown)).toBe(false);
+        }
+    });
+
+    it("says an ended task's approval whole: its request on the card and in its label (Sol r1 on #467)", async () => {
+        const item = list.items.find((entry) => entry.type === 'approval' && entry.id === 41)!;
+        for (const query of ['alpha', 'beta']) {
+            const ended = { ...item, text: `mcp__docs__search {"query":"${query}"}` } as typeof item;
+            const view = await mount(h(UnansweredCard, { item: ended as never, now: NOW }));
+            expect(words(view.tree)).toContain(query);
+            const card = view.tree.root.findByProps({ testID: 'inbox-unanswered-approval-t-bob-2' });
+            expect(card.props.accessibilityLabel).toContain(`query: ${query}`);
+            expect(card.props.accessibilityLabel).not.toContain('{');
         }
     });
 

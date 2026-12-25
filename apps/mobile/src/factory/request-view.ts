@@ -188,9 +188,27 @@ export function taskRequest(
     text: string,
     detail: { readonly tool: string; readonly input: string } | null,
 ): RequestView {
+    const sentence = text.trim() !== '' && !isToolText(text);
     if (detail === null) {
         return requestFromText(text);
     }
     const view = requestFromDetail(detail.tool, detail.input);
-    return text.trim() === '' || isToolText(text) ? view : { ...view, title: text };
+    if (!sentence) {
+        return view;
+    }
+    // The sentence takes the title's place, so what the title said (a path, a URL, a description)
+    // comes back as a line: only the command, shown as itself, isn't repeated (Sol r1 on #467).
+    const object = readObject(detail.input.trim());
+    const lines =
+        object === null
+            ? view.lines
+            : linesOf(object, new Set(detail.tool === 'Bash' && view.command !== null ? ['command'] : []));
+    return { ...view, title: text, lines };
+}
+
+/** A request said in one go, for a screen reader or a hint: its title, command and fields. */
+export function requestWords(view: RequestView): string {
+    return [view.title, view.command, ...view.lines.map((line) => `${line.key}: ${line.value}`)]
+        .filter((part): part is string => part !== null && part !== '')
+        .join('. ');
 }

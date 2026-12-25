@@ -40,7 +40,7 @@ import {
 } from './inbox-view';
 import { FactoryButton, FactoryCard, TapCard } from './phone-ui';
 import { RequestSummary } from './request-summary';
-import { taskRequest } from './request-view';
+import { requestWords, taskRequest } from './request-view';
 import { ENDED_NOT_ANSWERED, ENDED_NOT_DECIDED, taskEnded } from './sessions-view';
 import { useWaiting } from './use-waiting';
 import { useWork } from './use-work';
@@ -230,14 +230,15 @@ function NeedsYouCard({
     );
 }
 
-/** A card's words: an approval's request in words (factory-332), a question as it is. */
-const needsYouText = (item: NeedsYou) => (item.type === 'approval' ? taskRequest(item.text, null).title : item.text);
+/** A card's words for a screen reader: an approval's request in words (factory-332), a question as it is. */
+const needsYouText = (item: NeedsYou) =>
+    item.type === 'approval' ? requestWords(taskRequest(item.text, null)) : item.text;
 
 /** Text as a sentence: a period unless it already ends with one, or with ? or !. */
 const sentence = (text: string) => (/[.?!]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`);
 
 /** A question or approval its task left open when it ended: what it asked and when, never a Reply. */
-function UnansweredCard({ item, now }: { readonly item: NeedsYou; readonly now: number }) {
+export function UnansweredCard({ item, now }: { readonly item: NeedsYou; readonly now: number }) {
     const word = KIND_WORD[item.type];
     const line = item.type === 'approval' ? ENDED_NOT_DECIDED : ENDED_NOT_ANSWERED;
     const text = needsYouText(item);
@@ -259,9 +260,13 @@ function UnansweredCard({ item, now }: { readonly item: NeedsYou; readonly now: 
                     {shortAge(item.at, now)}
                 </Text>
             </View>
-            <Text variant="body" tone="muted" numberOfLines={3}>
-                {text}
-            </Text>
+            {item.type === 'approval' ? (
+                <RequestSummary view={taskRequest(item.text, null)} preview />
+            ) : (
+                <Text variant="body" tone="muted" numberOfLines={3}>
+                    {text}
+                </Text>
+            )}
             <Text variant="footnote" tone="muted">
                 {line}
             </Text>
