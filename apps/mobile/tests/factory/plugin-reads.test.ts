@@ -1000,6 +1000,28 @@ describe('task ids, each with its machine', () => {
         expect(calls('chat').length).toBe(1);
     });
 
+    it('reads which machines there are before routing a task, at the start and after the plugin restarted', async () => {
+        const { connection, state, calls } = fakePlugin({ beastie: machine(), rog: machine() });
+        // No view read yet: one is read first, and an id it doesn't list is sent nowhere.
+        await expect(loadChat(connection, 't-ada-1@laptop')).rejects.toMatchObject({ status: 404 });
+        expect(calls('work')).toHaveLength(1);
+        await loadChat(connection, 't-ada-1@rog');
+        expect(calls('chat').map((url) => url.searchParams.get('machine'))).toEqual(['rog']);
+        // The plugin restarted without rog: the poll hears the new run, which clears what the views said.
+        state.epoch = 'e-2';
+        state.machines = { beastie: machine() };
+        const heard = vi.fn();
+        const stop = connection.changes!(heard);
+        await vi.waitFor(() => expect(heard).toHaveBeenCalled());
+        stop();
+        expect(connection.machines()).toBeNull();
+        // A chat still open on rog's task asks nothing of rog: the new run's views don't list it.
+        await expect(loadChat(connection, 't-ada-1@rog')).rejects.toMatchObject({ status: 404 });
+        expect(calls('chat')).toHaveLength(1);
+        await loadChat(connection, 't-ada-1@beastie');
+        expect(calls('chat').map((url) => url.searchParams.get('machine'))).toEqual(['rog', 'beastie']);
+    });
+
     it('keeps a task id whole through navigation params and links', async () => {
         const { connection, calls } = fakePlugin({ beastie: machine(), rog: machine() });
         const id = (await loadWork(connection)).tasks.find((task) => task.id.endsWith('@rog'))!.id;
