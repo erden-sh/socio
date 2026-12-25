@@ -820,13 +820,18 @@ export function fixtureRead(answers: ReturnType<typeof fixtureAnswers>, url: URL
         }
         case '/api/session/image': {
             const id = query.get('id') ?? '';
-            if (answers.transcripts[id] === undefined) {
+            const found = answers.transcripts[id] as { items: readonly Record<string, unknown>[] } | undefined;
+            if (found === undefined) {
                 return json({ error: `no session ${id}` }, 400);
             }
+            // Only a picture this session's own transcript holds, as the broker's id names its line there.
+            const held = found.items.some(
+                (item) => item.kind === 'image' && item.image !== null && item.image === query.get('image'),
+            );
             const picture = Object.values(FIXTURE_PICTURES).find(
                 (each) => each.image !== null && each.image === query.get('image'),
             );
-            if (picture === undefined) {
+            if (!held || picture === undefined) {
                 return json({ error: 'no such image in this session' }, 404);
             }
             if (picture.too_large) {

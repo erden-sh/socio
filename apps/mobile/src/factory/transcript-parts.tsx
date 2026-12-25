@@ -56,7 +56,8 @@ export function TranscriptRowView({
         case 'tools':
             return <ToolRow group={row.group} onPress={() => onOpenTools(row.key)} />;
         case 'image':
-            return <TranscriptImageRow row={row} session={session} />;
+            // Keyed by the picture, so a reset that puts another picture under the same row starts it afresh.
+            return <TranscriptImageRow key={`${session}\n${row.image ?? ''}`} row={row} session={session} />;
     }
 }
 

@@ -23,7 +23,11 @@ export type TranscriptImageParams = {
 };
 
 export function TranscriptImageViewer({ route }: StaticScreenProps<TranscriptImageParams>) {
-    const { session, image, width, height } = route.params;
+    // Keyed by the picture: new params start the page afresh, never showing the one before.
+    return <Viewer key={`${route.params.session}\n${route.params.image}`} {...route.params} />;
+}
+
+function Viewer({ session, image, width, height }: TranscriptImageParams) {
     const connection = useConnection();
     const navigation = useNavigation();
     const insets = useSafeAreaInsets();
@@ -47,16 +51,17 @@ export function TranscriptImageViewer({ route }: StaticScreenProps<TranscriptIma
     const fitted = fittedSize(room, width === null || height === null ? null : { width, height });
     return (
         <View className="flex-1 items-center justify-center bg-black" testID="transcript-image-viewer">
-            {uri !== null ? (
+            {failure !== null ? (
+                <Text tone="muted">{failure === 'too-large' ? IMAGE_TOO_LARGE : IMAGE_CANT_SHOW}</Text>
+            ) : uri !== null ? (
                 <Image
                     source={{ uri }}
                     style={fitted}
                     contentFit="contain"
                     cachePolicy="none"
                     accessibilityLabel="The image, full size"
+                    onError={() => setFailure('failed')}
                 />
-            ) : failure !== null ? (
-                <Text tone="muted">{failure === 'too-large' ? IMAGE_TOO_LARGE : IMAGE_CANT_SHOW}</Text>
             ) : null}
             <View className="absolute right-4" style={{ top: insets.top + 8 }}>
                 <FactoryButton

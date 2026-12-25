@@ -204,15 +204,15 @@ export function transcriptRows(items: readonly TranscriptItem[]): readonly Trans
     });
     const rows: TranscriptRow[] = [];
     let open: { key: string; kind: ToolKind; name: string; calls: ToolCall[] } | null = null;
-    // A tool's pictures come right after its result, inside the run of calls: they show under the run's card.
-    let pictures: TranscriptRow[] = [];
+    // A tool's pictures show under the card of the run that holds their call (by `tool_use_id`), wherever
+    // its result came: parallel calls of other kinds can come between a call and its result.
+    const groupOfCall = new Map<string, string>();
+    const pictures = new Map<string, TranscriptRow[]>();
     const close = () => {
         if (open !== null) {
             rows.push({ kind: 'tools', key: open.key, group: groupOf(open.key, open.kind, open.calls) });
             open = null;
         }
-        rows.push(...pictures);
-        pictures = [];
     };
     for (const [index, item] of items.entries()) {
         switch (item.kind) {
@@ -238,6 +238,9 @@ export function transcriptRows(items: readonly TranscriptItem[]): readonly Trans
                     open = { key: item.id, kind, name: item.name, calls: [] };
                 }
                 open?.calls.push(call);
+                if (item.toolUseId !== null && open !== null) {
+                    groupOfCall.set(item.toolUseId, open.key);
+                }
                 break;
             }
             case 'tool-result':
@@ -252,11 +255,14 @@ export function transcriptRows(items: readonly TranscriptItem[]): readonly Trans
                     height: item.height,
                     tooLarge: item.tooLarge,
                 };
-                if (item.from === 'tool' && open !== null) {
-                    pictures.push(row);
-                } else {
+                const group =
+                    item.from === 'tool' && item.toolUseId !== null ? groupOfCall.get(item.toolUseId) : undefined;
+                if (group === undefined) {
+                    // The person's picture, or a tool's whose call isn't on these pages: where it is.
                     close();
                     rows.push(row);
+                } else {
+                    pictures.set(group, [...(pictures.get(group) ?? []), row]);
                 }
                 break;
             }
@@ -278,7 +284,9 @@ export function transcriptRows(items: readonly TranscriptItem[]): readonly Trans
         }
     }
     close();
-    return rows;
+    return pictures.size === 0
+        ? rows
+        : rows.flatMap((row) => (row.kind === 'tools' ? [row, ...(pictures.get(row.key) ?? [])] : [row]));
 }
 
 function titleOf(kind: ToolKind, calls: readonly ToolCall[]): string {

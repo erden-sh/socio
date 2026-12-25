@@ -30,6 +30,7 @@ const ICON = '120.900.0123456789abcdef.0';
 const HUGE = '480.2000000.0123456789abcdef.0';
 
 const navigate = vi.fn();
+const goBack = vi.fn();
 const reads: string[] = [];
 const fixture = createFixtureBroker(() => NOW);
 /** The fixture broker, counting each picture read. */
@@ -45,20 +46,34 @@ const broker: BrokerConnection = {
 const current: { connection: BrokerConnection | null } = { connection: broker };
 
 vi.mock('react-native', () => ({
+    Linking: { openURL: vi.fn() },
     View: (props: Record<string, unknown>) => h('view', props),
     useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }),
 }));
 vi.mock('expo-image', () => ({ Image: (props: Record<string, unknown>) => h('picture', props) }));
-vi.mock('@react-navigation/native', () => ({ useNavigation: () => ({ navigate }) }));
+vi.mock('@react-navigation/native', () => ({ useNavigation: () => ({ navigate, goBack }) }));
+vi.mock('react-native-safe-area-context', () => ({
+    useSafeAreaInsets: () => ({ top: 47, bottom: 34, left: 0, right: 0 }),
+}));
+vi.mock('../../src/chat/image-viewer', () => ({
+    fittedSize: (room: { width: number; height: number }) => ({ width: room.width, height: room.width }),
+}));
 vi.mock('../../src/factory/connection', () => ({ useConnection: () => current.connection }));
 vi.mock('../../src/ui', () => ({
+    AppSymbol: () => h('symbol'),
     Text: ({ children, ...props }: { children: ReactNode }) => h('text', props, children),
 }));
+// The transcript's other parts, which the row view also draws: not under test here.
+vi.mock('../../src/screens/chat-markdown', () => ({ MarkdownView: () => h('markdown') }));
+vi.mock('../../src/theme/native-colors', () => ({ useToneColor: () => '#fff' }));
 vi.mock('../../src/factory/phone-ui', () => ({
     TapImage: ({ children, ...props }: { children: ReactNode }) => h('tap-image', props, children),
+    FactoryButton: (props: Record<string, unknown>) => h('button', props),
+    TapRow: ({ children }: { children: ReactNode }) => h('tap-row', null, children),
 }));
 
 const { TranscriptImageRow } = await import('../../src/factory/transcript-image');
+const { TranscriptImageViewer } = await import('../../src/factory/transcript-image-viewer');
 
 const page = (items: readonly Record<string, unknown>[]) =>
     readTranscript({ session: 's-1', name: 'x', state: 'idle', since: null, items, next: 'n', prev: null, now: NOW });
@@ -81,6 +96,7 @@ afterEach(() => {
     forgetImages();
     reads.length = 0;
     navigate.mockClear();
+    goBack.mockClear();
     current.connection = broker;
 });
 
@@ -137,6 +153,40 @@ describe("the broker's image items", () => {
             'image tool shot',
             'message',
         ]);
+    });
+});
+
+describe("a tool's picture by its call (Sol r1 on #483)", () => {
+    it('goes under the card of the call that returned it, when calls of another kind came between', () => {
+        const rows = transcriptRows(
+            page([
+                { id: 'c1', ts: 1, kind: 'tool', name: 'Read', input: '{"file_path":"/a.png"}', tool_use_id: 't1' },
+                { id: 'c2', ts: 1, kind: 'tool', name: 'Bash', input: '{"command":"pwd"}', tool_use_id: 't2' },
+                { id: 'r1', ts: 1, kind: 'tool-result', tool_use_id: 't1', text: '[image]' },
+                picture({ id: 'shot', from: 'tool', tool_use_id: 't1' }),
+                { id: 'r2', ts: 1, kind: 'tool-result', tool_use_id: 't2', text: '/home' },
+                { id: 'a', ts: 1, kind: 'assistant', text: 'Seen', more: false },
+            ]).items,
+        );
+        expect(
+            rows.map((row) =>
+                row.kind === 'tools'
+                    ? `tools ${row.group.title}`
+                    : row.kind === 'image'
+                      ? `image ${row.key}`
+                      : row.kind,
+            ),
+        ).toEqual(['tools Read a file', 'image shot', 'tools Ran a command', 'message']);
+    });
+
+    it("stays where it is when its call isn't on the pages read", () => {
+        const rows = transcriptRows(
+            page([
+                { id: 'u', ts: 1, kind: 'user', text: 'Go', more: false },
+                picture({ id: 'stray', from: 'tool', tool_use_id: 't-elsewhere' }),
+            ]).items,
+        );
+        expect(rows.map((row) => row.kind)).toEqual(['message', 'image']);
     });
 });
 
@@ -256,11 +306,40 @@ describe("a picture's row", () => {
     });
 
     it("says too large when the broker answers 413, and can't be shown when it can't be read", async () => {
-        expect(lineOf(await draw(rowOf({ image: HUGE })))).toEqual([IMAGE_TOO_LARGE]);
+        expect(lineOf(await draw(rowOf({ image: HUGE }), 's-4'))).toEqual([IMAGE_TOO_LARGE]);
         expect(lineOf(await draw(rowOf({ key: 'p2', image: 'gone' })))).toEqual([IMAGE_CANT_SHOW]);
         expect(lineOf(await draw(rowOf({ key: 'p3', image: null })))).toEqual([IMAGE_CANT_SHOW]);
         expect(IMAGE_TOO_LARGE).toBe('Image too large to show');
         expect(IMAGE_CANT_SHOW).toBe("Image can't be shown");
+    });
+
+    it("says can't be shown when the bytes don't draw, and stops being a target (Sol r1 on #483)", async () => {
+        const tree = await draw(rowOf());
+        const shown = tree.root.find((node) => (node.type as unknown) === 'picture');
+        act(() => shown.props.onError({ error: 'decode failed' }));
+        expect(lineOf(tree)).toEqual([IMAGE_CANT_SHOW]);
+        expect(tree.root.findAll((node) => (node.type as unknown) === 'tap-image')).toHaveLength(0);
+    });
+
+    it('starts afresh when another picture takes its row (a reset), never keeping the old one (Sol r1 on #483)', async () => {
+        const { TranscriptRowView } = await import('../../src/factory/transcript-parts');
+        let tree!: ReactTestRenderer;
+        const at = (image: string) =>
+            h(TranscriptRowView, { row: rowOf({ image }), session: 's-1', onOpenTools: () => {} });
+        await act(async () => {
+            tree = create(at(ICON));
+            await new Promise((resolve) => setTimeout(resolve, 0));
+        });
+        expect(String(tree.root.find((node) => (node.type as unknown) === 'picture').props.source.uri)).toMatch(
+            /^data:/,
+        );
+        await act(async () => {
+            tree.update(at('gone'));
+            await new Promise((resolve) => setTimeout(resolve, 0));
+        });
+        expect(tree.root.findAll((node) => (node.type as unknown) === 'picture')).toHaveLength(0);
+        expect(lineOf(tree)).toEqual([IMAGE_CANT_SHOW]);
+        expect(reads).toEqual([ICON, 'gone']);
     });
 
     it('waits, tap off, while there is no connection', async () => {
@@ -268,5 +347,60 @@ describe("a picture's row", () => {
         const tree = await draw(rowOf());
         expect(tree.root.find((node) => (node.type as unknown) === 'tap-image').props.onPress).toBe(null);
         expect(reads).toEqual([]);
+    });
+});
+
+describe('the picture, whole', () => {
+    const at = (session: string, image: string) =>
+        h(TranscriptImageViewer, { route: { params: { session, image, width: 240, height: 160 } } } as never);
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+    const pictures = (tree: ReactTestRenderer) => tree.root.findAll((node) => (node.type as unknown) === 'picture');
+    const lines = (tree: ReactTestRenderer) =>
+        tree.root.findAll((node) => (node.type as unknown) === 'text').map((node) => node.props.children);
+
+    it('shows it on its own page, and Close goes back', async () => {
+        let tree!: ReactTestRenderer;
+        await act(async () => {
+            tree = create(at('s-1', ICON));
+            await settle();
+        });
+        expect(String(pictures(tree)[0]!.props.source.uri)).toMatch(/^data:image\/png;base64,/);
+        expect(pictures(tree)[0]!.props.cachePolicy).toBe('none');
+        act(() => tree.root.find((node) => node.props.testID === 'transcript-image-close').props.onPress());
+        expect(goBack).toHaveBeenCalled();
+    });
+
+    it('starts afresh for another picture, never showing the one before (Sol r1 on #483)', async () => {
+        let tree!: ReactTestRenderer;
+        await act(async () => {
+            tree = create(at('s-1', ICON));
+            await settle();
+        });
+        await act(async () => {
+            tree.update(at('s-1', 'gone'));
+            await settle();
+        });
+        expect(pictures(tree)).toHaveLength(0);
+        expect(lines(tree)).toEqual([IMAGE_CANT_SHOW]);
+    });
+
+    it("says can't be shown when the bytes don't draw (Sol r1 on #483)", async () => {
+        let tree!: ReactTestRenderer;
+        await act(async () => {
+            tree = create(at('s-1', ICON));
+            await settle();
+        });
+        act(() => pictures(tree)[0]!.props.onError({ error: 'decode failed' }));
+        expect(pictures(tree)).toHaveLength(0);
+        expect(lines(tree)).toEqual([IMAGE_CANT_SHOW]);
+    });
+
+    it("says too large for the broker's 413", async () => {
+        let tree!: ReactTestRenderer;
+        await act(async () => {
+            tree = create(at('s-4', HUGE));
+            await settle();
+        });
+        expect(lines(tree)).toEqual([IMAGE_TOO_LARGE]);
     });
 });

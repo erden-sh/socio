@@ -224,6 +224,13 @@ describe("the fixture sessions' transcripts", () => {
             message: 'image too large to show',
         });
         await expect(loadTranscriptImage(broker, 's-1', 'nope')).rejects.toMatchObject({ status: 404 });
+        // Only a session's own pictures: s-1's under s-4, or s-4's under s-1, are no such image (Sol r1 on #483).
+        await expect(loadTranscriptImage(broker, 's-4', '120.900.0123456789abcdef.0')).rejects.toMatchObject({
+            status: 404,
+        });
+        await expect(loadTranscriptImage(broker, 's-1', '480.2000000.0123456789abcdef.0')).rejects.toMatchObject({
+            status: 404,
+        });
         await expect(loadTranscriptImage(broker, 's-9', '120.900.0123456789abcdef.0')).rejects.toMatchObject({
             status: 400,
         });

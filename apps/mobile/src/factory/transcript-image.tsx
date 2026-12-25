@@ -84,7 +84,14 @@ export function TranscriptImageRow({ row, session }: { readonly row: ImageRow; r
             testID={`transcript-image:${row.key}`}
         >
             {shown.kind === 'ready' ? (
-                <Image source={{ uri: shown.uri }} style={size} contentFit="cover" cachePolicy="none" />
+                <Image
+                    source={{ uri: shown.uri }}
+                    style={size}
+                    contentFit="cover"
+                    cachePolicy="none"
+                    // Bytes that aren't a picture after all: said, not a blank box to tap.
+                    onError={() => setShown({ kind: 'failed' })}
+                />
             ) : (
                 <View style={size} />
             )}
