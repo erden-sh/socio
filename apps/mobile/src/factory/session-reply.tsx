@@ -18,7 +18,7 @@ import {
 } from './attach-rules';
 import { deliveryFailureText, REPLY_OUTCOME_TEXT } from './delivery-words';
 import { AttachmentChip, ComposerPlus, FactoryComposer } from './phone-ui';
-import { rememberReply } from './reply-memory';
+import { rememberReply, replyLife } from './reply-memory';
 import { REPLY_PLACEHOLDER } from './transcript-view';
 
 export const HANDED_OVER = REPLY_OUTCOME_TEXT['handed-over'];
@@ -98,6 +98,8 @@ export function SessionReply({
             return;
         }
         const sent = new Set(images.map((item) => item.key));
+        // The reply memory's lifetime as this send starts: a send still out when the connection closes keeps nothing.
+        const life = replyLife();
         setBusy(true);
         setSaid(null);
         let ids: string[];
@@ -114,7 +116,7 @@ export function SessionReply({
             return;
         }
         // Kept for an hour, so a reply the broker later lists as not delivered shows its words (reply-memory.ts).
-        rememberReply(session.id, draft.trim(), ids.length, Date.now());
+        rememberReply(session.id, draft.trim(), ids.length, Date.now(), life);
         const verdict = await replyToSession(connection, session, draft.trim(), ids).then(
             (outcome): Said => ({ tone: 'info', text: REPLY_OUTCOME_TEXT[outcome] }),
             (error: unknown): Said => ({

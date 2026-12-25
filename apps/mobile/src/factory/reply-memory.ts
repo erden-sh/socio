@@ -52,6 +52,13 @@ const sent = new Map<string, SentReply[]>();
 const dismissed = new Map<string, number>();
 const listeners = new Set<() => void>();
 let version = 0;
+/** The memory's lifetime: one per plugin connection, ended by `forgetReplies`. */
+let life = 0;
+
+/** The memory's lifetime now: a send takes it as it starts, and its reply is kept only if it hasn't ended. */
+export function replyLife(): number {
+    return life;
+}
 
 function changed() {
     version += 1;
@@ -117,8 +124,20 @@ function schedule(): void {
     );
 }
 
-/** Keeps a reply the broker took (any outcome that went through), with its pictures counted. */
-export function rememberReply(session: string, text: string, pictures: number, at: number): void {
+/**
+ * Keeps a reply the broker took (any outcome that went through), with its pictures counted, unless the memory's
+ * lifetime the send started in (`startedIn`, from `replyLife`) has ended: its connection closed while it was out.
+ */
+export function rememberReply(
+    session: string,
+    text: string,
+    pictures: number,
+    at: number,
+    startedIn: number = life,
+): void {
+    if (startedIn !== life) {
+        return;
+    }
     sweep(at);
     sent.set(session, [...(sent.get(session) ?? []), { at, text, pictures }].slice(-KEEP_PER_SESSION));
     schedule();
@@ -142,8 +161,12 @@ export function keptCounts(): { readonly replies: number; readonly dismissed: nu
     return { replies, dismissed: dismissed.size };
 }
 
-/** For tests: forgets everything. */
+/**
+ * Forgets every reply and dismissal: as the workspace's plugin connection closes (plugin-connection.tsx: a switch,
+ * a sign-out, a wipe or a lock), so no reply outlives the sign-in it was sent with. Tests use it too.
+ */
 export function forgetReplies(): void {
+    life += 1;
     sent.clear();
     dismissed.clear();
     schedule();

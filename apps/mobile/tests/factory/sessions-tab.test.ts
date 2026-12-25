@@ -314,15 +314,10 @@ describe('New session on its way out (Sol r1)', () => {
 describe("the Factory app's words", () => {
     it("gives the shared components Socio's words, so a menu says Cancel, not its key", () => {
         const app = readFileSync(join(import.meta.dirname, '../../src/factory/app.tsx'), 'utf8');
-        // Each root draws the Factory's screens inside it: Access's (SOCIO_SIGN_IN off: the fixture's or the
-        // gate's tabs), and the workspace sign-in's (on: onboarding, the lock, the tabs, the plugin check).
+        // The root draws the Factory's screens inside it: onboarding, the lock, the tabs and the plugin check.
         const roots = [
             [
-                app.slice(app.indexOf('function AccessApp'), app.indexOf('function WorkspaceApp')),
-                ['<Navigation', '<FactoryGate'],
-            ],
-            [
-                app.slice(app.indexOf('function WorkspaceApp'), app.indexOf('function Gate')),
+                app.slice(app.indexOf('export function FactoryApp'), app.indexOf('function Gate')),
                 ['<Navigation', '<Gate', '<PluginCoverLayer'],
             ],
         ] as const;
