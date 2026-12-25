@@ -1,7 +1,16 @@
 import type { ReactNode } from 'react';
 import { Platform, Pressable, ScrollView, TextInput, useWindowDimensions, View, type ViewProps } from 'react-native';
 
-import { Button, type ButtonProps, Field, type FieldProps, RowSeparator, Text, textMetrics, useCardSurface } from '../ui';
+import {
+    Button,
+    type ButtonProps,
+    Field,
+    type FieldProps,
+    RowSeparator,
+    Text,
+    textMetrics,
+    useCardSurface,
+} from '../ui';
 
 import { BUTTON_SLOP, shownText, TOUCH_TARGET_PT } from './phone-rules';
 
