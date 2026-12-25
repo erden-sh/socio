@@ -9,7 +9,13 @@ import { createPluginConnection, flatten, PLUGIN_ROUTE_ORIGIN } from '../../src/
 import { loadProjects } from '../../src/net/factory/projects';
 import { loadSessions, loadSessionText } from '../../src/net/factory/sessions';
 import { loadTranscriptImage, loadTranscriptPage } from '../../src/net/factory/transcript';
-import { BrokerError, loadApprovalDetail, loadWaiting, readWaiting } from '../../src/net/factory/waiting';
+import {
+    BrokerError,
+    BrokerUnreachableError,
+    loadApprovalDetail,
+    loadWaiting,
+    readWaiting,
+} from '../../src/net/factory/waiting';
 import { loadWork } from '../../src/net/factory/work';
 import type { FetchFunction } from '../../src/net/fetch-function';
 
@@ -132,6 +138,10 @@ interface FakeOptions {
     epoch: string;
     /** Held until it settles: every view's answer (made when asked), and every call to a machine. */
     holdViews: Promise<void> | null;
+    /** The next answer to which run is current is made as asked, then held until this settles. */
+    holdChange: Promise<void> | null;
+    /** Which run is current can't be told: no answer, or a refusal. */
+    changeFails: 'network' | 'status' | null;
     /** Per view: held before its answer is made (`before`), or after (`after`). */
     before: Record<string, Promise<void>>;
     after: Record<string, Promise<void>>;
@@ -151,6 +161,8 @@ function fakePlugin(start: Readonly<Record<string, Answers>> = { beastie: machin
         rev: 12,
         epoch: 'e-1',
         holdViews: null,
+        holdChange: null,
+        changeFails: null,
         before: {},
         after: {},
         machines: start,
@@ -187,7 +199,14 @@ function fakePlugin(start: Readonly<Record<string, Answers>> = { beastie: machin
             return json(body);
         }
         if (at.pathname === '/api/app/changes') {
-            return json({ rev: state.rev, changed: false, epoch: state.epoch });
+            const answer = { rev: state.rev, changed: false, epoch: state.epoch };
+            const hold = state.holdChange;
+            state.holdChange = null;
+            await hold;
+            if (state.changeFails === 'network') {
+                throw new TypeError('Network request failed');
+            }
+            return state.changeFails === 'status' ? json({ error: 'down' }, 500) : json(answer);
         }
         if (at.pathname === '/api/app/call') {
             const id = at.searchParams.get('id') ?? '';
@@ -490,6 +509,49 @@ describe('one item’s reads, from the machine that holds it', () => {
         await loadSessionText(connection, { id: 's-3' });
         expect(calls('session').at(-1)!.searchParams.get('machine')).toBe('b');
         expect(connection.machines()?.map((each) => each.machine)).toEqual(['b', 'c']);
+    });
+
+    it('never lets an ask sent before a later answer turn a newer run away, across two restarts', async () => {
+        const { connection, state, calls } = fakePlugin({ a: machine() });
+        await loadSessions(connection);
+        // Run e-2's answer asks which run is current, and that ask's answer (e-2) is held back.
+        state.epoch = 'e-2';
+        state.machines = { b: machine() };
+        const held = barrier();
+        state.holdChange = held.wait;
+        const second = loadSessions(connection);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        // The plugin restarts again: run e-3's answer asks for itself, and counts.
+        state.epoch = 'e-3';
+        state.machines = { c: machine() };
+        await loadSessions(connection);
+        held.open();
+        await second;
+        expect(connection.machines()).toEqual([{ machine: 'c', ageMs: 1000, stale: false }]);
+        await loadSessions(connection);
+        await loadSessionText(connection, { id: 's-3' });
+        expect(calls('session').at(-1)!.searchParams.get('machine')).toBe('c');
+    });
+
+    it('fails a view whose run can’t be confirmed, never showing it out of step with the owner map', async () => {
+        for (const fails of ['status', 'network'] as const) {
+            const { connection, state, calls } = fakePlugin({ a: machine() });
+            await loadSessions(connection);
+            state.epoch = 'e-2';
+            state.machines = { b: machine() };
+            state.changeFails = fails;
+            await expect(loadSessions(connection)).rejects.toBeInstanceOf(
+                fails === 'status' ? BrokerError : BrokerUnreachableError,
+            );
+            // The map and the machines stay as the last view that counted left them, and a read follows them.
+            expect(connection.machines()).toEqual([{ machine: 'a', ageMs: 1000, stale: false }]);
+            await loadSessionText(connection, { id: 's-3' }).catch(() => {});
+            expect(calls('session').at(-1)!.searchParams.get('machine')).toBe('a');
+            // Once it can be told, the new run's view counts.
+            state.changeFails = null;
+            await loadSessions(connection);
+            expect(connection.machines()).toEqual([{ machine: 'b', ageMs: 1000, stale: false }]);
+        }
     });
 
     it('keeps the placement the other views still hold when one view drops an item', async () => {
