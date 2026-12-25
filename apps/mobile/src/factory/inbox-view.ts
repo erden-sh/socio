@@ -207,6 +207,22 @@ export function dismissAllProblem(failed: number, total: number, reason: string)
     return `${failed} of ${total} ${total === 1 ? 'item was' : 'items were'} not dismissed: ${reason}`;
 }
 
+/**
+ * A finished row's second line (I1: "PR #227 merged · Factory Mobile"): what it said, its first line, and
+ * where; with nothing said, how it ended ("Failed · Ada · Web"). A failed one always says Failed first.
+ */
+export function finishedRowLine(item: WaitingResult): string {
+    const said =
+        item.text
+            .split('\n')
+            .find((part) => part.trim() !== '')
+            ?.trim() ?? '';
+    if (said === '') {
+        return finishedLine(item);
+    }
+    return item.state === 'failed' ? `Failed: ${said} · ${item.label}` : `${said} · ${item.label}`;
+}
+
 /** A question's key in the list: the same question answered twice is one card. */
 export const questionKey = (item: Pick<WaitingQuestion, 'task' | 'question'>) => `${item.task}:${item.question}`;
 

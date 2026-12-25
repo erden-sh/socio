@@ -87,6 +87,8 @@ vi.mock('../../src/factory/use-waiting', () => ({
 }));
 vi.mock('../../src/factory/use-work', () => ({ useWork: () => ({ state: { kind: 'loading' }, refresh }) }));
 vi.mock('../../src/factory/failure-banners', () => ({ FailureBanners: () => null }));
+// Finished's swipe rows load gesture-handler and Reanimated: stood in for by their row.
+vi.mock('../../src/screens/swipe-row', () => ({ SwipeRow: ({ children }: { children: ReactNode }) => children }));
 vi.mock('react-native', () => ({
     View: ({ children }: { children?: ReactNode }) => h('view', null, children),
     ScrollView: ({ children }: { children?: ReactNode }) => h('scroll', null, children),

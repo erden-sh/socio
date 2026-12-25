@@ -46,9 +46,10 @@ name: factory-screens
     element:
       id: 'inbox-finished-earlier'
     direction: DOWN
+    centerElement: true
     timeout: 30000
 - assertVisible: '2 finished earlier'
-- assertNotVisible: 'PR #219 merged into main.'
+- assertNotVisible: 'PR #219 merged into main.*'
 - waitForAnimationToEnd
 - takeScreenshot: 01a-inbox-finished
 # Items finished over a day ago fold into one line (I1), opened on a tap.
@@ -56,11 +57,18 @@ name: factory-screens
     id: 'inbox-finished-earlier-toggle'
 - scrollUntilVisible:
     element:
-      text: 'PR #219 merged into main.'
+      text: 'PR #219 merged into main.*'
     direction: DOWN
+    centerElement: true
     timeout: 30000
 - waitForAnimationToEnd
 - takeScreenshot: 01a2-inbox-finished-open
+- scrollUntilVisible:
+    element:
+      id: 'inbox-finished-earlier-toggle'
+    direction: UP
+    centerElement: true
+    timeout: 30000
 - tapOn:
     id: 'inbox-finished-earlier-toggle'
 - scrollUntilVisible:

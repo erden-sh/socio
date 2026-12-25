@@ -6,6 +6,7 @@ import {
     dismissAllProblem,
     FINISHED_RECENT_MS,
     finishedEarlierLine,
+    finishedRowLine,
     finishedSplit,
 } from '../../src/factory/inbox-view';
 import type { BrokerConnection, WaitingResult } from '../../src/net/factory/waiting';
@@ -38,6 +39,16 @@ describe('which finished items fold', () => {
         expect(FINISHED_RECENT_MS).toBe(24 * HOUR);
     });
 
+    it("words a row's second line from what it said and where, and Failed first when it failed", () => {
+        expect(finishedRowLine({ ...result('a', 1), text: '\nPR #227 merged.\nmore', label: 'Factory Mobile' })).toBe(
+            'PR #227 merged. · Factory Mobile',
+        );
+        expect(finishedRowLine({ ...result('a', 1), state: 'failed', text: 'Lint failed.', label: 'Gates' })).toBe(
+            'Failed: Lint failed. · Gates',
+        );
+        expect(finishedRowLine({ ...result('a', 1), text: '', label: 'Main' })).toBe('Done · Main');
+    });
+
     it('says how many folded, and how many Dismiss all could not dismiss', () => {
         expect(finishedEarlierLine(12)).toBe('12 finished earlier');
         expect(dismissAllProblem(1, 1, 'gone')).toBe('1 of 1 item was not dismissed: gone');
@@ -62,10 +73,16 @@ vi.mock('../../src/ui', () => ({
     Banner: ({ children, tone }: { children: ReactNode; tone: string }) => h('banner', { tone }, children),
     Text: ({ children }: { children: ReactNode }) => h('text', null, children),
     Screen: ({ children }: { children: ReactNode }) => h('screen', null, children),
+    RowSeparator: () => h('separator'),
     usePullToRefresh: () => undefined,
+}));
+vi.mock('../../src/screens/swipe-row', () => ({
+    SwipeRow: (props: { children: ReactNode; trailing: unknown; testID?: string }) =>
+        h('swipe', { trailing: props.trailing, testID: props.testID }, props.children),
 }));
 vi.mock('../../src/factory/phone-ui', () => ({
     FactoryCard: ({ children, testID }: { children: ReactNode; testID?: string }) => h('card', { testID }, children),
+    FactoryGroup: ({ children, testID }: { children: ReactNode; testID?: string }) => h('group', { testID }, children),
     TapCard: ({ children }: { children: ReactNode }) => h('tap-card', null, children),
     TapRow: (props: { children: ReactNode; label: string; onPress: () => void; testID?: string }) =>
         h('tap-row', { label: props.label, onPress: props.onPress, testID: props.testID }, props.children),
@@ -93,9 +110,12 @@ async function render(finished: readonly WaitingResult[]): Promise<ReactTestRend
 }
 const byId = (tree: ReactTestRenderer, id: string) =>
     tree.root.findAll((node) => typeof node.type === 'string' && node.props.testID === id);
-const rows = (tree: ReactTestRenderer) =>
+const rows = (tree: ReactTestRenderer): string[] =>
     tree.root
-        .findAll((node) => typeof node.type === 'string' && String(node.props.testID ?? '').startsWith('inbox-result-'))
+        .findAll(
+            (node) =>
+                typeof node.type === 'string' && /^inbox-result-[^-]+(-\d)?$/.test(String(node.props.testID ?? '')),
+        )
         .map((node: ReactTestInstance) => String(node.props.testID).replace('inbox-result-', ''));
 
 describe('the Finished section', () => {
@@ -115,6 +135,33 @@ describe('the Finished section', () => {
         expect(rows(tree)).toEqual(['new', 'old-1', 'old-2']);
         act(() => (byId(tree, 'inbox-finished-earlier-toggle')[0]!.props.onPress as () => void)());
         expect(rows(tree)).toEqual(['new']);
+    });
+
+    it('shows each as one compact row, what it said and where, with no Dismiss button', async () => {
+        const said = { ...result('new', 2), text: 'PR #227 merged into main.\nMore after.', label: 'Factory Mobile' };
+        const tree = await render([said]);
+        const row = byId(tree, 'inbox-result-new')[0]!;
+        expect(row.findAll((node) => (node.type as unknown) === 'text').map((node) => node.props.children)).toEqual([
+            'Goal of new',
+            'PR #227 merged into main. · Factory Mobile',
+            '2 h',
+        ]);
+        expect(tree.root.findAll((node) => (node.type as unknown) === 'button')).toEqual([]);
+    });
+
+    it('dismisses one row by its swipe, or its accessibility action, with its own rev', async () => {
+        const tree = await render(list);
+        const swipe = byId(tree, 'inbox-result-new-swipe')[0]!;
+        const [action] = swipe.props.trailing as { onPress: () => void; name: string }[];
+        expect(action!.name).toBe('dismiss');
+        await act(async () => action!.onPress());
+        expect(acks).toEqual([{ task: 'new', rev: 1 }]);
+        const row = byId(tree, 'inbox-result-new')[0]!;
+        await act(async () =>
+            (row.props.onAccessibilityAction as (event: unknown) => void)({ nativeEvent: { actionName: 'dismiss' } }),
+        );
+        expect(acks).toHaveLength(2);
+        expect(done).toHaveBeenCalledTimes(2);
     });
 
     it('has no folded line when nothing is a day old', async () => {
