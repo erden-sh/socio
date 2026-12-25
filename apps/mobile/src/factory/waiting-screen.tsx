@@ -14,6 +14,7 @@ import { Banner, Screen, Text, usePullToRefresh } from '../ui';
 
 import { useConnection } from './connection';
 import { DecideButtons } from './decide-buttons';
+import { sessionsNeedingYou } from './inbox-view';
 import { FactoryButton, FactoryCard, FactoryField } from './phone-ui';
 import { RequestDetail, RequestSummary } from './request-summary';
 import { taskRequest } from './request-view';
@@ -58,8 +59,9 @@ function ConnectedWaiting({
     const groups = list === null ? [] : groupWaiting(list);
     // Interactive sessions' requests first: a session asks in its terminal if nobody answers soon.
     const sessionAsks = list === null ? [] : [...list.sessionApprovals].sort((a, b) => b.at - a.at);
-    // Then sessions waiting on you with nothing to answer here, newest first, as the iOS Inbox shows them.
-    const sessions = list === null ? [] : [...list.sessions].sort((a, b) => b.at - a.at);
+    // Then sessions waiting on you with nothing to answer here, newest first, as the iOS Inbox shows them:
+    // idle sessions ask nothing and stay out (inbox-view.ts).
+    const sessions = list === null ? [] : sessionsNeedingYou(list);
     const signins = list?.signins ?? [];
     return (
         <Screen testID="waiting-screen" edges={EDGES} refreshControl={refreshControl}>

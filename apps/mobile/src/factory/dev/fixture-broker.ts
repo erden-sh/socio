@@ -193,6 +193,21 @@ export function fixtureAnswers(now: number) {
                 text: 'Delete the 2019 tags too? Nothing has pulled them since March.',
                 more: false,
             },
+            // A session that finished its turn and went idle: the broker lists it, the app leaves it out
+            // of Needs you (inbox-view.ts sessionsNeedingYou).
+            {
+                type: 'session',
+                session: 's-4',
+                state: 'idle',
+                rev: now - 2 * HOUR,
+                at: now - 2 * HOUR,
+                goal: 'docs-search',
+                account: 'Claude main',
+                label: 'Ada · Docs',
+                chat: false,
+                text: 'The index rebuilds in 40 s now. Want me to open a PR?',
+                more: false,
+            },
         ],
     };
     const work = {
