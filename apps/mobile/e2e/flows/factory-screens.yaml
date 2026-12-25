@@ -91,6 +91,15 @@ name: factory-screens
     start: 50%, 45%
     end: 50%, 98%
 - waitForAnimationToEnd
+# The keyboard grew the sheet to its full height: the first swipe takes the keyboard, a second the sheet.
+- runFlow:
+    when:
+      visible: 'Decline'
+    commands:
+      - swipe:
+          start: 50%, 30%
+          end: 50%, 98%
+      - waitForAnimationToEnd
 # The answer sheet (I2), from a task question's Reply, further down.
 - scrollUntilVisible:
     element: 'Build from the stack, or wait for main.*'
